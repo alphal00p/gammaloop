@@ -1,0 +1,619 @@
+{
+  "name": "mu_second_fixture_multiplet",
+  "schema_version": 2,
+  "note": "A few multiplet rules written by hand for the tests of the second contraction (not the output of the writer); the Lorentz structures are those of mj_subset.json, LWa and LWb are the rows of the four-W vertex",
+  "particles": [
+    {
+      "name": "W",
+      "antiname": "W",
+      "multiplet": {
+        "name": "W",
+        "components": {}
+      },
+      "representations": {
+        "W": "A"
+      },
+      "spin": 3,
+      "statistics": "bosonic",
+      "ghost_number": 0,
+      "color": 1,
+      "pdg_code": 9100003
+    },
+    {
+      "name": "G",
+      "antiname": "G",
+      "multiplet": {
+        "name": "G",
+        "components": {}
+      },
+      "representations": {
+        "G": "A"
+      },
+      "spin": 3,
+      "statistics": "bosonic",
+      "ghost_number": 0,
+      "color": 1,
+      "pdg_code": 9100001
+    },
+    {
+      "name": "B",
+      "antiname": "B",
+      "multiplet": {
+        "name": "B",
+        "components": {}
+      },
+      "representations": {},
+      "spin": 3,
+      "statistics": "bosonic",
+      "ghost_number": 0,
+      "color": 1,
+      "pdg_code": 9100009
+    },
+    {
+      "name": "Q",
+      "antiname": "Q~",
+      "multiplet": {
+        "name": "Q",
+        "components": {}
+      },
+      "representations": {
+        "B": "1/6",
+        "G": "F",
+        "W": "F"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "ghost_number": 0,
+      "color": 1,
+      "pdg_code": 9100011
+    },
+    {
+      "name": "Q~",
+      "antiname": "Q",
+      "multiplet": {
+        "name": "Qbar",
+        "components": {}
+      },
+      "representations": {
+        "B": "-1/6",
+        "G": "Fbar",
+        "W": "Fbar"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "ghost_number": 0,
+      "color": 1,
+      "pdg_code": -9100011
+    },
+    {
+      "name": "U",
+      "antiname": "U~",
+      "multiplet": {
+        "name": "U",
+        "components": {}
+      },
+      "representations": {
+        "B": "2/3",
+        "G": "F"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "ghost_number": 0,
+      "color": 1,
+      "pdg_code": 9100013
+    },
+    {
+      "name": "U~",
+      "antiname": "U",
+      "multiplet": {
+        "name": "Ubar",
+        "components": {}
+      },
+      "representations": {
+        "B": "-2/3",
+        "G": "Fbar"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "ghost_number": 0,
+      "color": 1,
+      "pdg_code": -9100013
+    },
+    {
+      "name": "H",
+      "antiname": "H~",
+      "multiplet": {
+        "name": "H",
+        "components": {}
+      },
+      "representations": {
+        "B": "1/2",
+        "W": "F"
+      },
+      "spin": 1,
+      "statistics": "bosonic",
+      "ghost_number": 0,
+      "color": 1,
+      "pdg_code": 9100018
+    },
+    {
+      "name": "H~",
+      "antiname": "H",
+      "multiplet": {
+        "name": "Hdag",
+        "components": {}
+      },
+      "representations": {
+        "B": "-1/2",
+        "W": "Fbar"
+      },
+      "spin": 1,
+      "statistics": "bosonic",
+      "ghost_number": 0,
+      "color": 1,
+      "pdg_code": -9100018
+    },
+    {
+      "name": "gh_W",
+      "antiname": "gh_W~",
+      "multiplet": {
+        "name": "gh_W",
+        "components": {}
+      },
+      "representations": {
+        "W": "A"
+      },
+      "spin": -1,
+      "statistics": "fermionic",
+      "ghost_number": 1,
+      "color": 1,
+      "pdg_code": 9100005
+    },
+    {
+      "name": "gh_W~",
+      "antiname": "gh_W",
+      "multiplet": {
+        "name": "agh_W",
+        "components": {}
+      },
+      "representations": {
+        "W": "A"
+      },
+      "spin": -1,
+      "statistics": "fermionic",
+      "ghost_number": -1,
+      "color": 1,
+      "pdg_code": -9100005
+    }
+  ],
+  "lorentz_structures": [
+    {
+      "name": "L1",
+      "spins": [
+        3,
+        3,
+        3
+      ],
+      "structure": "Metric(idx(1,1),idx(1,2))*P(idx(1,3),1)+(-1)*Metric(idx(1,1),idx(1,2))*P(idx(1,3),2)+(-1)*Metric(idx(1,1),idx(1,3))*P(idx(1,2),1)+Metric(idx(1,1),idx(1,3))*P(idx(1,2),3)+Metric(idx(1,2),idx(1,3))*P(idx(1,1),2)+(-1)*Metric(idx(1,2),idx(1,3))*P(idx(1,1),3)"
+    },
+    {
+      "name": "L2",
+      "spins": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "structure": "Metric(idx(1,1),idx(1,2))*Metric(idx(1,3),idx(1,4))+(-1)*Metric(idx(1,1),idx(1,3))*Metric(idx(1,2),idx(1,4))"
+    },
+    {
+      "name": "L3",
+      "spins": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "structure": "Metric(idx(1,1),idx(1,2))*Metric(idx(1,3),idx(1,4))+(-1)*Metric(idx(1,1),idx(1,4))*Metric(idx(1,2),idx(1,3))"
+    },
+    {
+      "name": "L6",
+      "spins": [
+        3,
+        2,
+        2
+      ],
+      "structure": "Gamma(Bar(idx(1,1)),idx(1,3),dummy(1))*ProjM(dummy(1),idx(1,2))"
+    },
+    {
+      "name": "L7",
+      "spins": [
+        3,
+        2,
+        2
+      ],
+      "structure": "Gamma(Bar(idx(1,1)),idx(1,3),dummy(1))*ProjP(dummy(1),idx(1,2))"
+    },
+    {
+      "name": "L18",
+      "spins": [
+        2,
+        2,
+        1
+      ],
+      "structure": "ProjM(idx(1,2),idx(1,1))"
+    },
+    {
+      "name": "LWa",
+      "spins": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "structure": "Metric(idx(1,1),idx(1,2))*Metric(idx(1,3),idx(1,4))+(-1)*Metric(idx(1,1),idx(1,4))*Metric(idx(1,2),idx(1,3))"
+    },
+    {
+      "name": "LWb",
+      "spins": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "structure": "Metric(idx(1,1),idx(1,3))*Metric(idx(1,2),idx(1,4))+(-1)*Metric(idx(1,1),idx(1,4))*Metric(idx(1,2),idx(1,3))"
+    },
+    {
+      "name": "L57",
+      "spins": [
+        -1,
+        1,
+        1
+      ],
+      "structure": "P(dummy(1),1)*P(dummy(1),2)+(-1)*P(dummy(1),1)*P(dummy(1),3)+P(dummy(1),2)*P(dummy(1),2)+(-1)*P(dummy(1),3)*P(dummy(1),3)"
+    }
+  ],
+  "couplings": [
+    {
+      "name": "GCm_g",
+      "expression": "(1)*g",
+      "orders": [
+        [
+          "GW",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GCm_gs",
+      "expression": "(1)*g_s",
+      "orders": [
+        [
+          "GG",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GCm_9",
+      "expression": "(-1)*1𝑖*(g)^(2)",
+      "orders": [
+        [
+          "GW",
+          2
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GCm_2",
+      "expression": "(1)*1𝑖*(g_s)^(2)",
+      "orders": [
+        [
+          "GG",
+          2
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GCm_5",
+      "expression": "(-1)*1𝑖*g_s",
+      "orders": [
+        [
+          "GG",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GCm_WQQ",
+      "expression": "(-1)*1𝑖*g",
+      "orders": [
+        [
+          "GW",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GCm_37",
+      "expression": "(1)*1𝑖*y_u",
+      "orders": [
+        [
+          "YUK",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_206",
+      "expression": "(-1/8)*(eps)^(-1)*(g)^(3)*(pi)^(-2)",
+      "orders": [
+        [
+          "CT",
+          1
+        ],
+        [
+          "DELTA",
+          1
+        ],
+        [
+          "GW",
+          3
+        ]
+      ],
+      "value": null,
+      "laurent": {
+        "variable": "eps",
+        "terms": {
+          "-1": "(-1/8)*(g)^(3)*(pi)^(-2)"
+        }
+      }
+    }
+  ],
+  "vertex_rules": [
+    {
+      "name": "S0_W_W_W",
+      "particles": [
+        "W",
+        "W",
+        "W"
+      ],
+      "lorentz_structures": [
+        "L1"
+      ],
+      "couplings": [
+        [
+          "GCm_g"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "grassmann_order": [],
+      "operator": "S0",
+      "role": "tree",
+      "loop_order": 0
+    },
+    {
+      "name": "S0_W_W_W_W",
+      "particles": [
+        "W",
+        "W",
+        "W",
+        "W"
+      ],
+      "lorentz_structures": [
+        "LWa",
+        "LWb"
+      ],
+      "couplings": [
+        [
+          "GCm_9",
+          null
+        ],
+        [
+          null,
+          "GCm_9"
+        ]
+      ],
+      "color_structures": [
+        "lab(101)",
+        "lab(102)"
+      ],
+      "grassmann_order": [],
+      "operator": "S0",
+      "role": "tree",
+      "loop_order": 0
+    },
+    {
+      "name": "S0_G_G_G",
+      "particles": [
+        "G",
+        "G",
+        "G"
+      ],
+      "lorentz_structures": [
+        "L1"
+      ],
+      "couplings": [
+        [
+          "GCm_gs"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "grassmann_order": [],
+      "operator": "S0",
+      "role": "tree",
+      "loop_order": 0
+    },
+    {
+      "name": "S0_G_G_G_G",
+      "particles": [
+        "G",
+        "G",
+        "G",
+        "G"
+      ],
+      "lorentz_structures": [
+        "L2",
+        "L3"
+      ],
+      "couplings": [
+        [
+          "GCm_2",
+          null
+        ],
+        [
+          null,
+          "GCm_2"
+        ]
+      ],
+      "color_structures": [
+        "lab(301)",
+        "lab(302)"
+      ],
+      "grassmann_order": [],
+      "operator": "S0",
+      "role": "tree",
+      "loop_order": 0
+    },
+    {
+      "name": "S0_G_U_U~",
+      "particles": [
+        "G",
+        "U",
+        "U~"
+      ],
+      "lorentz_structures": [
+        "L7"
+      ],
+      "couplings": [
+        [
+          "GCm_5"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "grassmann_order": [
+        1,
+        2
+      ],
+      "operator": "S0",
+      "role": "tree",
+      "loop_order": 0
+    },
+    {
+      "name": "S0_G_Q_Q~",
+      "particles": [
+        "G",
+        "Q",
+        "Q~"
+      ],
+      "lorentz_structures": [
+        "L6"
+      ],
+      "couplings": [
+        [
+          "GCm_5"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "grassmann_order": [
+        1,
+        2
+      ],
+      "operator": "S0",
+      "role": "tree",
+      "loop_order": 0
+    },
+    {
+      "name": "S0_W_Q_Q~",
+      "particles": [
+        "W",
+        "Q",
+        "Q~"
+      ],
+      "lorentz_structures": [
+        "L6"
+      ],
+      "couplings": [
+        [
+          "GCm_WQQ"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "grassmann_order": [
+        1,
+        2
+      ],
+      "operator": "S0",
+      "role": "tree",
+      "loop_order": 0
+    },
+    {
+      "name": "S0_Q_U~_H",
+      "particles": [
+        "Q",
+        "U~",
+        "H"
+      ],
+      "lorentz_structures": [
+        "L18"
+      ],
+      "couplings": [
+        [
+          "GCm_37"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "grassmann_order": [
+        0,
+        1
+      ],
+      "operator": "S0",
+      "role": "tree",
+      "loop_order": 0
+    },
+    {
+      "name": "bd_deltaS1_gh_W_H_Hbar_2",
+      "particles": [
+        "gh_W",
+        "H",
+        "H~"
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "lorentz_structures": [
+        "L57"
+      ],
+      "couplings": [
+        [
+          "GC_206"
+        ]
+      ],
+      "loop_order": 1,
+      "role": "breaking",
+      "operator": "bd_deltaS1",
+      "grassmann_order": [
+        0
+      ]
+    }
+  ]
+}

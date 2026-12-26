@@ -1,0 +1,40 @@
+{
+"sm_one_family": {
+"Q": 109,
+"sets": [
+{
+"prime": 2146435201,
+"salt": 31,
+"rows": 1025,
+"rank": 84,
+"kernel": 25
+},
+{
+"prime": 1074266209,
+"salt": 32,
+"rows": 1025,
+"rank": 84,
+"kernel": 25
+}
+]
+},
+"sm": {
+"Q": 571,
+"sets": [
+{
+"prime": 2146435201,
+"salt": 31,
+"rows": 3564,
+"rank": 450,
+"kernel": 121
+},
+{
+"prime": 1074266209,
+"salt": 32,
+"rows": 3564,
+"rank": 450,
+"kernel": 121
+}
+]
+}
+}

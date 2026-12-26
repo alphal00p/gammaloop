@@ -1,0 +1,3402 @@
+{
+  "name": "mu_second_fixture_mj_subset",
+  "note": "Part of the index model of the Standard Model, for the tests of the second contraction: the rules that the multiplet rules of multiplet_fixture.json pair with, and the rules of the graph whose leg join is the counter-example; particles, gauge_groups and reverse_map.particles unchanged",
+  "schema_version": 2,
+  "gauge_groups": [
+    {
+      "name": "G",
+      "coupling": "g_s",
+      "kind": "SU",
+      "n": 3,
+      "native": "color"
+    },
+    {
+      "name": "W",
+      "coupling": "g",
+      "kind": "SU",
+      "n": 2,
+      "native": null
+    },
+    {
+      "name": "B",
+      "coupling": "gp",
+      "kind": "U1",
+      "n": 1,
+      "native": null
+    }
+  ],
+  "particles": [
+    {
+      "name": "G",
+      "antiname": "G",
+      "antitexname": "G",
+      "charge": 0.0,
+      "color": 8,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "G",
+        "components": {}
+      },
+      "pdg_code": 9000001,
+      "propagating": true,
+      "representations": {
+        "G": "A"
+      },
+      "spin": 3,
+      "statistics": "bosonic",
+      "texname": "G",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "gh_G",
+      "antiname": "gh_G~",
+      "antitexname": "gh_G~",
+      "charge": 0.0,
+      "color": 8,
+      "field_kind": "ghost",
+      "ghost_number": 1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "gh_G",
+        "components": {}
+      },
+      "pdg_code": 9000002,
+      "propagating": true,
+      "representations": {
+        "G": "A"
+      },
+      "spin": -1,
+      "statistics": "fermionic",
+      "texname": "gh_G",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "gh_G~",
+      "antiname": "gh_G",
+      "antitexname": "gh_G",
+      "charge": 0.0,
+      "color": 8,
+      "field_kind": "antighost",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "agh_G",
+        "components": {}
+      },
+      "pdg_code": -9000002,
+      "propagating": true,
+      "representations": {
+        "G": "A"
+      },
+      "spin": -1,
+      "statistics": "fermionic",
+      "texname": "gh_G~",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "W1",
+      "antiname": "W1",
+      "antitexname": "W1",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "W",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": 9000003,
+      "propagating": true,
+      "representations": {
+        "W": "A"
+      },
+      "spin": 3,
+      "statistics": "bosonic",
+      "texname": "W1",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "W2",
+      "antiname": "W2",
+      "antitexname": "W2",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "W",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": 9000004,
+      "propagating": true,
+      "representations": {
+        "W": "A"
+      },
+      "spin": 3,
+      "statistics": "bosonic",
+      "texname": "W2",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "W3",
+      "antiname": "W3",
+      "antitexname": "W3",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "W",
+        "components": {
+          "W": 3
+        }
+      },
+      "pdg_code": 9000005,
+      "propagating": true,
+      "representations": {
+        "W": "A"
+      },
+      "spin": 3,
+      "statistics": "bosonic",
+      "texname": "W3",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "gh_W1",
+      "antiname": "gh_W1~",
+      "antitexname": "gh_W1~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "ghost",
+      "ghost_number": 1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "gh_W",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": 9000006,
+      "propagating": true,
+      "representations": {
+        "W": "A"
+      },
+      "spin": -1,
+      "statistics": "fermionic",
+      "texname": "gh_W1",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "gh_W1~",
+      "antiname": "gh_W1",
+      "antitexname": "gh_W1",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "antighost",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "agh_W",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": -9000006,
+      "propagating": true,
+      "representations": {
+        "W": "A"
+      },
+      "spin": -1,
+      "statistics": "fermionic",
+      "texname": "gh_W1~",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "gh_W2",
+      "antiname": "gh_W2~",
+      "antitexname": "gh_W2~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "ghost",
+      "ghost_number": 1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "gh_W",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": 9000007,
+      "propagating": true,
+      "representations": {
+        "W": "A"
+      },
+      "spin": -1,
+      "statistics": "fermionic",
+      "texname": "gh_W2",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "gh_W2~",
+      "antiname": "gh_W2",
+      "antitexname": "gh_W2",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "antighost",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "agh_W",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": -9000007,
+      "propagating": true,
+      "representations": {
+        "W": "A"
+      },
+      "spin": -1,
+      "statistics": "fermionic",
+      "texname": "gh_W2~",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "gh_W3",
+      "antiname": "gh_W3~",
+      "antitexname": "gh_W3~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "ghost",
+      "ghost_number": 1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "gh_W",
+        "components": {
+          "W": 3
+        }
+      },
+      "pdg_code": 9000008,
+      "propagating": true,
+      "representations": {
+        "W": "A"
+      },
+      "spin": -1,
+      "statistics": "fermionic",
+      "texname": "gh_W3",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "gh_W3~",
+      "antiname": "gh_W3",
+      "antitexname": "gh_W3",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "antighost",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "agh_W",
+        "components": {
+          "W": 3
+        }
+      },
+      "pdg_code": -9000008,
+      "propagating": true,
+      "representations": {
+        "W": "A"
+      },
+      "spin": -1,
+      "statistics": "fermionic",
+      "texname": "gh_W3~",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "B",
+      "antiname": "B",
+      "antitexname": "B",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "B",
+        "components": {}
+      },
+      "pdg_code": 9000009,
+      "propagating": true,
+      "representations": {},
+      "spin": 3,
+      "statistics": "bosonic",
+      "texname": "B",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "gh_B",
+      "antiname": "gh_B~",
+      "antitexname": "gh_B~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "ghost",
+      "ghost_number": 1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "gh_B",
+        "components": {}
+      },
+      "pdg_code": 9000010,
+      "propagating": true,
+      "representations": {},
+      "spin": -1,
+      "statistics": "fermionic",
+      "texname": "gh_B",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "gh_B~",
+      "antiname": "gh_B",
+      "antitexname": "gh_B",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "antighost",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "agh_B",
+        "components": {}
+      },
+      "pdg_code": -9000010,
+      "propagating": true,
+      "representations": {},
+      "spin": -1,
+      "statistics": "fermionic",
+      "texname": "gh_B~",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "Q1",
+      "antiname": "Q1~",
+      "antitexname": "Q1~",
+      "charge": 0.0,
+      "color": 3,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "Q",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": 9000011,
+      "propagating": true,
+      "representations": {
+        "B": "1/6",
+        "G": "F",
+        "W": "F"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "Q1",
+      "width": "ZERO",
+      "y_charge": "1/3",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "Q1~",
+      "antiname": "Q1",
+      "antitexname": "Q1",
+      "charge": 0.0,
+      "color": -3,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "Qbar",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": -9000011,
+      "propagating": true,
+      "representations": {
+        "B": "-1/6",
+        "G": "Fbar",
+        "W": "Fbar"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "Q1~",
+      "width": "ZERO",
+      "y_charge": "-1/3",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "Q2",
+      "antiname": "Q2~",
+      "antitexname": "Q2~",
+      "charge": 0.0,
+      "color": 3,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "Q",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": 9000012,
+      "propagating": true,
+      "representations": {
+        "B": "1/6",
+        "G": "F",
+        "W": "F"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "Q2",
+      "width": "ZERO",
+      "y_charge": "1/3",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "Q2~",
+      "antiname": "Q2",
+      "antitexname": "Q2",
+      "charge": 0.0,
+      "color": -3,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "Qbar",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": -9000012,
+      "propagating": true,
+      "representations": {
+        "B": "-1/6",
+        "G": "Fbar",
+        "W": "Fbar"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "Q2~",
+      "width": "ZERO",
+      "y_charge": "-1/3",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "U",
+      "antiname": "U~",
+      "antitexname": "U~",
+      "charge": 0.0,
+      "color": 3,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "U",
+        "components": {}
+      },
+      "pdg_code": 9000013,
+      "propagating": true,
+      "representations": {
+        "B": "2/3",
+        "G": "F"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "U",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "4/3"
+    },
+    {
+      "name": "U~",
+      "antiname": "U",
+      "antitexname": "U",
+      "charge": 0.0,
+      "color": -3,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "Ubar",
+        "components": {}
+      },
+      "pdg_code": -9000013,
+      "propagating": true,
+      "representations": {
+        "B": "-2/3",
+        "G": "Fbar"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "U~",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "-4/3"
+    },
+    {
+      "name": "D",
+      "antiname": "D~",
+      "antitexname": "D~",
+      "charge": 0.0,
+      "color": 3,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "D",
+        "components": {}
+      },
+      "pdg_code": 9000014,
+      "propagating": true,
+      "representations": {
+        "B": "-1/3",
+        "G": "F"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "D",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "-2/3"
+    },
+    {
+      "name": "D~",
+      "antiname": "D",
+      "antitexname": "D",
+      "charge": 0.0,
+      "color": -3,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "Dbar",
+        "components": {}
+      },
+      "pdg_code": -9000014,
+      "propagating": true,
+      "representations": {
+        "B": "1/3",
+        "G": "Fbar"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "D~",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "2/3"
+    },
+    {
+      "name": "L1",
+      "antiname": "L1~",
+      "antitexname": "L1~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "L",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": 9000015,
+      "propagating": true,
+      "representations": {
+        "B": "-1/2",
+        "W": "F"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "L1",
+      "width": "ZERO",
+      "y_charge": "-1",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "L1~",
+      "antiname": "L1",
+      "antitexname": "L1",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "Lbar",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": -9000015,
+      "propagating": true,
+      "representations": {
+        "B": "1/2",
+        "W": "Fbar"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "L1~",
+      "width": "ZERO",
+      "y_charge": "1",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "L2",
+      "antiname": "L2~",
+      "antitexname": "L2~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "L",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": 9000016,
+      "propagating": true,
+      "representations": {
+        "B": "-1/2",
+        "W": "F"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "L2",
+      "width": "ZERO",
+      "y_charge": "-1",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "L2~",
+      "antiname": "L2",
+      "antitexname": "L2",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "Lbar",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": -9000016,
+      "propagating": true,
+      "representations": {
+        "B": "1/2",
+        "W": "Fbar"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "L2~",
+      "width": "ZERO",
+      "y_charge": "1",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "E",
+      "antiname": "E~",
+      "antitexname": "E~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "E",
+        "components": {}
+      },
+      "pdg_code": 9000017,
+      "propagating": true,
+      "representations": {
+        "B": "-1"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "E",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "-2"
+    },
+    {
+      "name": "E~",
+      "antiname": "E",
+      "antitexname": "E",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "Ebar",
+        "components": {}
+      },
+      "pdg_code": -9000017,
+      "propagating": true,
+      "representations": {
+        "B": "1"
+      },
+      "spin": 2,
+      "statistics": "fermionic",
+      "texname": "E~",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "2"
+    },
+    {
+      "name": "H1",
+      "antiname": "H1~",
+      "antitexname": "H1~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "mass_squared": "m2",
+      "multiplet": {
+        "name": "H",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": 9000018,
+      "propagating": true,
+      "representations": {
+        "B": "1/2",
+        "W": "F"
+      },
+      "spin": 1,
+      "statistics": "bosonic",
+      "texname": "H1",
+      "width": "ZERO",
+      "y_charge": "1"
+    },
+    {
+      "name": "H1~",
+      "antiname": "H1",
+      "antitexname": "H1",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "mass_squared": "m2",
+      "multiplet": {
+        "name": "Hdag",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": -9000018,
+      "propagating": true,
+      "representations": {
+        "B": "-1/2",
+        "W": "Fbar"
+      },
+      "spin": 1,
+      "statistics": "bosonic",
+      "texname": "H1~",
+      "width": "ZERO",
+      "y_charge": "-1"
+    },
+    {
+      "name": "H2",
+      "antiname": "H2~",
+      "antitexname": "H2~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "mass_squared": "m2",
+      "multiplet": {
+        "name": "H",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": 9000019,
+      "propagating": true,
+      "representations": {
+        "B": "1/2",
+        "W": "F"
+      },
+      "spin": 1,
+      "statistics": "bosonic",
+      "texname": "H2",
+      "width": "ZERO",
+      "y_charge": "1"
+    },
+    {
+      "name": "H2~",
+      "antiname": "H2",
+      "antitexname": "H2",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "field",
+      "ghost_number": 0,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "mass_squared": "m2",
+      "multiplet": {
+        "name": "Hdag",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": -9000019,
+      "propagating": true,
+      "representations": {
+        "B": "-1/2",
+        "W": "Fbar"
+      },
+      "spin": 1,
+      "statistics": "bosonic",
+      "texname": "H2~",
+      "width": "ZERO",
+      "y_charge": "-1"
+    },
+    {
+      "name": "src_G",
+      "antiname": "src_G",
+      "antitexname": "src_G",
+      "charge": 0.0,
+      "color": 8,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_G",
+        "components": {}
+      },
+      "pdg_code": 9000020,
+      "propagating": false,
+      "representations": {
+        "G": "A"
+      },
+      "source_of": "G",
+      "spin": 3,
+      "statistics": "fermionic",
+      "texname": "src_G",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "src_gh_G",
+      "antiname": "src_gh_G",
+      "antitexname": "src_gh_G",
+      "charge": 0.0,
+      "color": 8,
+      "field_kind": "brst_source",
+      "ghost_number": -2,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_gh_G",
+        "components": {}
+      },
+      "pdg_code": 9000021,
+      "propagating": false,
+      "representations": {
+        "G": "A"
+      },
+      "source_of": "gh_G",
+      "spin": 1,
+      "statistics": "bosonic",
+      "texname": "src_gh_G",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "src_W1",
+      "antiname": "src_W1",
+      "antitexname": "src_W1",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_W",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": 9000022,
+      "propagating": false,
+      "representations": {
+        "W": "A"
+      },
+      "source_of": "W1",
+      "spin": 3,
+      "statistics": "fermionic",
+      "texname": "src_W1",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "src_W2",
+      "antiname": "src_W2",
+      "antitexname": "src_W2",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_W",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": 9000023,
+      "propagating": false,
+      "representations": {
+        "W": "A"
+      },
+      "source_of": "W2",
+      "spin": 3,
+      "statistics": "fermionic",
+      "texname": "src_W2",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "src_W3",
+      "antiname": "src_W3",
+      "antitexname": "src_W3",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_W",
+        "components": {
+          "W": 3
+        }
+      },
+      "pdg_code": 9000024,
+      "propagating": false,
+      "representations": {
+        "W": "A"
+      },
+      "source_of": "W3",
+      "spin": 3,
+      "statistics": "fermionic",
+      "texname": "src_W3",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "src_gh_W1",
+      "antiname": "src_gh_W1",
+      "antitexname": "src_gh_W1",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -2,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_gh_W",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": 9000025,
+      "propagating": false,
+      "representations": {
+        "W": "A"
+      },
+      "source_of": "gh_W1",
+      "spin": 1,
+      "statistics": "bosonic",
+      "texname": "src_gh_W1",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "src_gh_W2",
+      "antiname": "src_gh_W2",
+      "antitexname": "src_gh_W2",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -2,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_gh_W",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": 9000026,
+      "propagating": false,
+      "representations": {
+        "W": "A"
+      },
+      "source_of": "gh_W2",
+      "spin": 1,
+      "statistics": "bosonic",
+      "texname": "src_gh_W2",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "src_gh_W3",
+      "antiname": "src_gh_W3",
+      "antitexname": "src_gh_W3",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -2,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_gh_W",
+        "components": {
+          "W": 3
+        }
+      },
+      "pdg_code": 9000027,
+      "propagating": false,
+      "representations": {
+        "W": "A"
+      },
+      "source_of": "gh_W3",
+      "spin": 1,
+      "statistics": "bosonic",
+      "texname": "src_gh_W3",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "src_B",
+      "antiname": "src_B",
+      "antitexname": "src_B",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_B",
+        "components": {}
+      },
+      "pdg_code": 9000028,
+      "propagating": false,
+      "representations": {},
+      "source_of": "B",
+      "spin": 3,
+      "statistics": "fermionic",
+      "texname": "src_B",
+      "width": "ZERO",
+      "y_charge": "0"
+    },
+    {
+      "name": "src_Qbar1",
+      "antiname": "src_Qbar1~",
+      "antitexname": "src_Qbar1~",
+      "charge": 0.0,
+      "color": 3,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Qbar",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": 9000029,
+      "propagating": false,
+      "representations": {
+        "B": "1/6",
+        "G": "F",
+        "W": "F"
+      },
+      "source_of": "Q1~",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Qbar1",
+      "width": "ZERO",
+      "y_charge": "1/3",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "src_Qbar1~",
+      "antiname": "src_Qbar1",
+      "antitexname": "src_Qbar1",
+      "charge": 0.0,
+      "color": -3,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Q",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": -9000029,
+      "propagating": false,
+      "representations": {
+        "B": "-1/6",
+        "G": "Fbar",
+        "W": "Fbar"
+      },
+      "source_of": "Q1",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Qbar1~",
+      "width": "ZERO",
+      "y_charge": "-1/3",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "src_Qbar2",
+      "antiname": "src_Qbar2~",
+      "antitexname": "src_Qbar2~",
+      "charge": 0.0,
+      "color": 3,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Qbar",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": 9000030,
+      "propagating": false,
+      "representations": {
+        "B": "1/6",
+        "G": "F",
+        "W": "F"
+      },
+      "source_of": "Q2~",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Qbar2",
+      "width": "ZERO",
+      "y_charge": "1/3",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "src_Qbar2~",
+      "antiname": "src_Qbar2",
+      "antitexname": "src_Qbar2",
+      "charge": 0.0,
+      "color": -3,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Q",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": -9000030,
+      "propagating": false,
+      "representations": {
+        "B": "-1/6",
+        "G": "Fbar",
+        "W": "Fbar"
+      },
+      "source_of": "Q2",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Qbar2~",
+      "width": "ZERO",
+      "y_charge": "-1/3",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "src_Ubar",
+      "antiname": "src_Ubar~",
+      "antitexname": "src_Ubar~",
+      "charge": 0.0,
+      "color": 3,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Ubar",
+        "components": {}
+      },
+      "pdg_code": 9000031,
+      "propagating": false,
+      "representations": {
+        "B": "2/3",
+        "G": "F"
+      },
+      "source_of": "U~",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Ubar",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "4/3"
+    },
+    {
+      "name": "src_Ubar~",
+      "antiname": "src_Ubar",
+      "antitexname": "src_Ubar",
+      "charge": 0.0,
+      "color": -3,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_U",
+        "components": {}
+      },
+      "pdg_code": -9000031,
+      "propagating": false,
+      "representations": {
+        "B": "-2/3",
+        "G": "Fbar"
+      },
+      "source_of": "U",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Ubar~",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "-4/3"
+    },
+    {
+      "name": "src_Dbar",
+      "antiname": "src_Dbar~",
+      "antitexname": "src_Dbar~",
+      "charge": 0.0,
+      "color": 3,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Dbar",
+        "components": {}
+      },
+      "pdg_code": 9000032,
+      "propagating": false,
+      "representations": {
+        "B": "-1/3",
+        "G": "F"
+      },
+      "source_of": "D~",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Dbar",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "-2/3"
+    },
+    {
+      "name": "src_Dbar~",
+      "antiname": "src_Dbar",
+      "antitexname": "src_Dbar",
+      "charge": 0.0,
+      "color": -3,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_D",
+        "components": {}
+      },
+      "pdg_code": -9000032,
+      "propagating": false,
+      "representations": {
+        "B": "1/3",
+        "G": "Fbar"
+      },
+      "source_of": "D",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Dbar~",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "2/3"
+    },
+    {
+      "name": "src_Lbar1",
+      "antiname": "src_Lbar1~",
+      "antitexname": "src_Lbar1~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Lbar",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": 9000033,
+      "propagating": false,
+      "representations": {
+        "B": "-1/2",
+        "W": "F"
+      },
+      "source_of": "L1~",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Lbar1",
+      "width": "ZERO",
+      "y_charge": "-1",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "src_Lbar1~",
+      "antiname": "src_Lbar1",
+      "antitexname": "src_Lbar1",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_L",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": -9000033,
+      "propagating": false,
+      "representations": {
+        "B": "1/2",
+        "W": "Fbar"
+      },
+      "source_of": "L1",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Lbar1~",
+      "width": "ZERO",
+      "y_charge": "1",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "src_Lbar2",
+      "antiname": "src_Lbar2~",
+      "antitexname": "src_Lbar2~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Lbar",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": 9000034,
+      "propagating": false,
+      "representations": {
+        "B": "-1/2",
+        "W": "F"
+      },
+      "source_of": "L2~",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Lbar2",
+      "width": "ZERO",
+      "y_charge": "-1",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "src_Lbar2~",
+      "antiname": "src_Lbar2",
+      "antitexname": "src_Lbar2",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_L",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": -9000034,
+      "propagating": false,
+      "representations": {
+        "B": "1/2",
+        "W": "Fbar"
+      },
+      "source_of": "L2",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Lbar2~",
+      "width": "ZERO",
+      "y_charge": "1",
+      "y_charge_right": "0"
+    },
+    {
+      "name": "src_Ebar",
+      "antiname": "src_Ebar~",
+      "antitexname": "src_Ebar~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Ebar",
+        "components": {}
+      },
+      "pdg_code": 9000035,
+      "propagating": false,
+      "representations": {
+        "B": "-1"
+      },
+      "source_of": "E~",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Ebar",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "-2"
+    },
+    {
+      "name": "src_Ebar~",
+      "antiname": "src_Ebar",
+      "antitexname": "src_Ebar",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_E",
+        "components": {}
+      },
+      "pdg_code": -9000035,
+      "propagating": false,
+      "representations": {
+        "B": "1"
+      },
+      "source_of": "E",
+      "spin": 2,
+      "statistics": "bosonic",
+      "texname": "src_Ebar~",
+      "width": "ZERO",
+      "y_charge": "0",
+      "y_charge_right": "2"
+    },
+    {
+      "name": "src_Hdag1",
+      "antiname": "src_Hdag1~",
+      "antitexname": "src_Hdag1~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Hdag",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": 9000036,
+      "propagating": false,
+      "representations": {
+        "B": "1/2",
+        "W": "F"
+      },
+      "source_of": "H1~",
+      "spin": 1,
+      "statistics": "fermionic",
+      "texname": "src_Hdag1",
+      "width": "ZERO",
+      "y_charge": "1"
+    },
+    {
+      "name": "src_Hdag1~",
+      "antiname": "src_Hdag1",
+      "antitexname": "src_Hdag1",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_H",
+        "components": {
+          "W": 1
+        }
+      },
+      "pdg_code": -9000036,
+      "propagating": false,
+      "representations": {
+        "B": "-1/2",
+        "W": "Fbar"
+      },
+      "source_of": "H1",
+      "spin": 1,
+      "statistics": "fermionic",
+      "texname": "src_Hdag1~",
+      "width": "ZERO",
+      "y_charge": "-1"
+    },
+    {
+      "name": "src_Hdag2",
+      "antiname": "src_Hdag2~",
+      "antitexname": "src_Hdag2~",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_Hdag",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": 9000037,
+      "propagating": false,
+      "representations": {
+        "B": "1/2",
+        "W": "F"
+      },
+      "source_of": "H2~",
+      "spin": 1,
+      "statistics": "fermionic",
+      "texname": "src_Hdag2",
+      "width": "ZERO",
+      "y_charge": "1"
+    },
+    {
+      "name": "src_Hdag2~",
+      "antiname": "src_Hdag2",
+      "antitexname": "src_Hdag2",
+      "charge": 0.0,
+      "color": 1,
+      "field_kind": "brst_source",
+      "ghost_number": -1,
+      "lepton_number": 0,
+      "mass": "ZERO",
+      "multiplet": {
+        "name": "src_H",
+        "components": {
+          "W": 2
+        }
+      },
+      "pdg_code": -9000037,
+      "propagating": false,
+      "representations": {
+        "B": "-1/2",
+        "W": "Fbar"
+      },
+      "source_of": "H2",
+      "spin": 1,
+      "statistics": "fermionic",
+      "texname": "src_Hdag2~",
+      "width": "ZERO",
+      "y_charge": "-1"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "ZERO",
+      "expression": null,
+      "value": [
+        0.0,
+        0.0
+      ],
+      "lhablock": null,
+      "lhacode": null,
+      "nature": "internal",
+      "parameter_type": "real"
+    },
+    {
+      "name": "g_s",
+      "expression": null,
+      "value": [
+        1.0,
+        0.0
+      ],
+      "lhablock": "HEPKITRENORM",
+      "lhacode": [
+        1
+      ],
+      "nature": "external",
+      "parameter_type": "real"
+    },
+    {
+      "name": "g",
+      "expression": null,
+      "value": [
+        1.0,
+        0.0
+      ],
+      "lhablock": "HEPKITRENORM",
+      "lhacode": [
+        2
+      ],
+      "nature": "external",
+      "parameter_type": "real"
+    },
+    {
+      "name": "gp",
+      "expression": null,
+      "value": [
+        1.0,
+        0.0
+      ],
+      "lhablock": "HEPKITRENORM",
+      "lhacode": [
+        3
+      ],
+      "nature": "external",
+      "parameter_type": "real"
+    },
+    {
+      "name": "m2",
+      "expression": null,
+      "value": [
+        1.0,
+        0.0
+      ],
+      "lhablock": "HEPKITRENORM",
+      "lhacode": [
+        4
+      ],
+      "nature": "external",
+      "parameter_type": "real"
+    },
+    {
+      "name": "lambda",
+      "expression": null,
+      "value": [
+        1.0,
+        0.0
+      ],
+      "lhablock": "HEPKITRENORM",
+      "lhacode": [
+        5
+      ],
+      "nature": "external",
+      "parameter_type": "real"
+    },
+    {
+      "name": "y_u",
+      "expression": null,
+      "value": [
+        1.0,
+        0.0
+      ],
+      "lhablock": "HEPKITRENORM",
+      "lhacode": [
+        6
+      ],
+      "nature": "external",
+      "parameter_type": "real"
+    },
+    {
+      "name": "y_d",
+      "expression": null,
+      "value": [
+        1.0,
+        0.0
+      ],
+      "lhablock": "HEPKITRENORM",
+      "lhacode": [
+        7
+      ],
+      "nature": "external",
+      "parameter_type": "real"
+    },
+    {
+      "name": "y_e",
+      "expression": null,
+      "value": [
+        1.0,
+        0.0
+      ],
+      "lhablock": "HEPKITRENORM",
+      "lhacode": [
+        8
+      ],
+      "nature": "external",
+      "parameter_type": "real"
+    }
+  ],
+  "lorentz_structures": [
+    {
+      "name": "L1",
+      "spins": [
+        3,
+        3,
+        3
+      ],
+      "structure": "Metric(idx(1,1),idx(1,2))*P(idx(1,3),1)+(-1)*Metric(idx(1,1),idx(1,2))*P(idx(1,3),2)+(-1)*Metric(idx(1,1),idx(1,3))*P(idx(1,2),1)+Metric(idx(1,1),idx(1,3))*P(idx(1,2),3)+Metric(idx(1,2),idx(1,3))*P(idx(1,1),2)+(-1)*Metric(idx(1,2),idx(1,3))*P(idx(1,1),3)"
+    },
+    {
+      "name": "L2",
+      "spins": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "structure": "Metric(idx(1,1),idx(1,2))*Metric(idx(1,3),idx(1,4))+(-1)*Metric(idx(1,1),idx(1,3))*Metric(idx(1,2),idx(1,4))"
+    },
+    {
+      "name": "L3",
+      "spins": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "structure": "Metric(idx(1,1),idx(1,2))*Metric(idx(1,3),idx(1,4))+(-1)*Metric(idx(1,1),idx(1,4))*Metric(idx(1,2),idx(1,3))"
+    },
+    {
+      "name": "L4",
+      "spins": [
+        3,
+        -1,
+        -1
+      ],
+      "structure": "P(idx(1,1),1)+P(idx(1,1),2)"
+    },
+    {
+      "name": "L6",
+      "spins": [
+        3,
+        2,
+        2
+      ],
+      "structure": "Gamma(Bar(idx(1,1)),idx(1,3),dummy(1))*ProjM(dummy(1),idx(1,2))"
+    },
+    {
+      "name": "L7",
+      "spins": [
+        3,
+        2,
+        2
+      ],
+      "structure": "Gamma(Bar(idx(1,1)),idx(1,3),dummy(1))*ProjP(dummy(1),idx(1,2))"
+    },
+    {
+      "name": "L10",
+      "spins": [
+        -1,
+        2,
+        2
+      ],
+      "structure": "ProjP(idx(1,2),idx(1,3))"
+    },
+    {
+      "name": "L14",
+      "spins": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "structure": "(2)*Metric(idx(1,1),idx(1,2))*Metric(idx(1,3),idx(1,4))+(-1)*Metric(idx(1,1),idx(1,3))*Metric(idx(1,2),idx(1,4))+(-1)*Metric(idx(1,1),idx(1,4))*Metric(idx(1,2),idx(1,3))"
+    },
+    {
+      "name": "L18",
+      "spins": [
+        2,
+        2,
+        1
+      ],
+      "structure": "ProjM(idx(1,2),idx(1,1))"
+    },
+    {
+      "name": "L65",
+      "spins": [
+        -1,
+        1,
+        1
+      ],
+      "structure": "P(dummy(1),1)*P(dummy(1),2)+(-1)*P(dummy(1),1)*P(dummy(1),3)+P(dummy(1),2)*P(dummy(1),2)+(-1)*P(dummy(1),3)*P(dummy(1),3)"
+    }
+  ],
+  "couplings": [
+    {
+      "name": "GC_1",
+      "expression": "(1)*g_s",
+      "orders": [
+        [
+          "GG",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_2",
+      "expression": "(1)*1𝑖*(g_s)^(2)",
+      "orders": [
+        [
+          "GG",
+          2
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_3",
+      "expression": "(-1)*1𝑖*(g_s)^(2)",
+      "orders": [
+        [
+          "GG",
+          2
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_5",
+      "expression": "(-1)*1𝑖*g_s",
+      "orders": [
+        [
+          "GG",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_6",
+      "expression": "(-1)*g_s",
+      "orders": [
+        [
+          "GG",
+          1
+        ],
+        [
+          "SRC",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_8",
+      "expression": "(1)*g",
+      "orders": [
+        [
+          "GW",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_9",
+      "expression": "(-1)*1𝑖*(g)^(2)",
+      "orders": [
+        [
+          "GW",
+          2
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_18",
+      "expression": "(-1/2)*1𝑖*g",
+      "orders": [
+        [
+          "GW",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_19",
+      "expression": "(1/2)*g",
+      "orders": [
+        [
+          "GW",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_20",
+      "expression": "(-1/2)*g",
+      "orders": [
+        [
+          "GW",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_21",
+      "expression": "(1/2)*1𝑖*g",
+      "orders": [
+        [
+          "GW",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_37",
+      "expression": "(1)*1𝑖*y_u",
+      "orders": [
+        [
+          "YUK",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_38",
+      "expression": "(-1)*1𝑖*y_u",
+      "orders": [
+        [
+          "YUK",
+          1
+        ]
+      ],
+      "value": null
+    },
+    {
+      "name": "GC_298",
+      "expression": "(-1/16)*(eps)^(-1)*(g)^(3)*(pi)^(-2)",
+      "orders": [
+        [
+          "CT",
+          1
+        ],
+        [
+          "DELTA",
+          1
+        ],
+        [
+          "GW",
+          3
+        ]
+      ],
+      "value": null,
+      "laurent": {
+        "variable": "eps",
+        "terms": {
+          "-1": "(-1/16)*(g)^(3)*(pi)^(-2)"
+        }
+      }
+    },
+    {
+      "name": "GC_300",
+      "expression": "(-1/16)*1𝑖*(eps)^(-1)*(g)^(3)*(pi)^(-2)",
+      "orders": [
+        [
+          "CT",
+          1
+        ],
+        [
+          "DELTA",
+          1
+        ],
+        [
+          "GW",
+          3
+        ]
+      ],
+      "value": null,
+      "laurent": {
+        "variable": "eps",
+        "terms": {
+          "-1": "(-1/16)*1𝑖*(g)^(3)*(pi)^(-2)"
+        }
+      }
+    },
+    {
+      "name": "GC_302",
+      "expression": "(1/16)*1𝑖*(eps)^(-1)*(g)^(3)*(pi)^(-2)",
+      "orders": [
+        [
+          "CT",
+          1
+        ],
+        [
+          "DELTA",
+          1
+        ],
+        [
+          "GW",
+          3
+        ]
+      ],
+      "value": null,
+      "laurent": {
+        "variable": "eps",
+        "terms": {
+          "-1": "(1/16)*1𝑖*(g)^(3)*(pi)^(-2)"
+        }
+      }
+    },
+    {
+      "name": "GC_304",
+      "expression": "(1/16)*(eps)^(-1)*(g)^(3)*(pi)^(-2)",
+      "orders": [
+        [
+          "CT",
+          1
+        ],
+        [
+          "DELTA",
+          1
+        ],
+        [
+          "GW",
+          3
+        ]
+      ],
+      "value": null,
+      "laurent": {
+        "variable": "eps",
+        "terms": {
+          "-1": "(1/16)*(g)^(3)*(pi)^(-2)"
+        }
+      }
+    }
+  ],
+  "vertex_rules": [
+    {
+      "name": "S0_G_G_G",
+      "particles": [
+        "G",
+        "G",
+        "G"
+      ],
+      "lorentz_structures": [
+        "L1"
+      ],
+      "couplings": [
+        [
+          "GC_1"
+        ]
+      ],
+      "color_structures": [
+        "f(1,3,2)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": []
+    },
+    {
+      "name": "S0_G_G_G_G",
+      "particles": [
+        "G",
+        "G",
+        "G",
+        "G"
+      ],
+      "lorentz_structures": [
+        "L2",
+        "L3"
+      ],
+      "couplings": [
+        [
+          "GC_2",
+          "GC_3"
+        ],
+        [
+          null,
+          "GC_3"
+        ],
+        [
+          "GC_3",
+          null
+        ]
+      ],
+      "color_structures": [
+        "f(-1,2,1)*f(-1,4,3)",
+        "f(-1,3,1)*f(-1,4,2)",
+        "f(-1,4,1)*f(-1,3,2)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": []
+    },
+    {
+      "name": "S0_G_gh_G_gh_Gbar",
+      "particles": [
+        "G",
+        "gh_G",
+        "gh_G~"
+      ],
+      "lorentz_structures": [
+        "L4"
+      ],
+      "couplings": [
+        [
+          "GC_1"
+        ]
+      ],
+      "color_structures": [
+        "f(1,3,2)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_G_Q1_Q1bar",
+      "particles": [
+        "G",
+        "Q1",
+        "Q1~"
+      ],
+      "lorentz_structures": [
+        "L6"
+      ],
+      "couplings": [
+        [
+          "GC_5"
+        ]
+      ],
+      "color_structures": [
+        "T(1,2,3)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_G_Q2_Q2bar",
+      "particles": [
+        "G",
+        "Q2",
+        "Q2~"
+      ],
+      "lorentz_structures": [
+        "L6"
+      ],
+      "couplings": [
+        [
+          "GC_5"
+        ]
+      ],
+      "color_structures": [
+        "T(1,2,3)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_G_U_Ubar",
+      "particles": [
+        "G",
+        "U",
+        "U~"
+      ],
+      "lorentz_structures": [
+        "L7"
+      ],
+      "couplings": [
+        [
+          "GC_5"
+        ]
+      ],
+      "color_structures": [
+        "T(1,2,3)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_G_D_Dbar",
+      "particles": [
+        "G",
+        "D",
+        "D~"
+      ],
+      "lorentz_structures": [
+        "L7"
+      ],
+      "couplings": [
+        [
+          "GC_5"
+        ]
+      ],
+      "color_structures": [
+        "T(1,2,3)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_gh_G_Q2bar_src_Qbar2",
+      "particles": [
+        "gh_G",
+        "Q2~",
+        "src_Qbar2"
+      ],
+      "lorentz_structures": [
+        "L10"
+      ],
+      "couplings": [
+        [
+          "GC_6"
+        ]
+      ],
+      "color_structures": [
+        "T(1,3,2)"
+      ],
+      "loop_order": 0,
+      "role": "source",
+      "operator": "S0",
+      "grassmann_order": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "S0_W1_W2_W3",
+      "particles": [
+        "W1",
+        "W2",
+        "W3"
+      ],
+      "lorentz_structures": [
+        "L1"
+      ],
+      "couplings": [
+        [
+          "GC_8"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": []
+    },
+    {
+      "name": "S0_W1_W1_W2_W2",
+      "particles": [
+        "W1",
+        "W1",
+        "W2",
+        "W2"
+      ],
+      "lorentz_structures": [
+        "L14"
+      ],
+      "couplings": [
+        [
+          "GC_9"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": []
+    },
+    {
+      "name": "S0_W1_W1_W3_W3",
+      "particles": [
+        "W1",
+        "W1",
+        "W3",
+        "W3"
+      ],
+      "lorentz_structures": [
+        "L14"
+      ],
+      "couplings": [
+        [
+          "GC_9"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": []
+    },
+    {
+      "name": "S0_W2_W2_W3_W3",
+      "particles": [
+        "W2",
+        "W2",
+        "W3",
+        "W3"
+      ],
+      "lorentz_structures": [
+        "L14"
+      ],
+      "couplings": [
+        [
+          "GC_9"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": []
+    },
+    {
+      "name": "S0_W1_Q1_Q2bar",
+      "particles": [
+        "W1",
+        "Q1",
+        "Q2~"
+      ],
+      "lorentz_structures": [
+        "L6"
+      ],
+      "couplings": [
+        [
+          "GC_18"
+        ]
+      ],
+      "color_structures": [
+        "Identity(2,3)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_W1_Q2_Q1bar",
+      "particles": [
+        "W1",
+        "Q2",
+        "Q1~"
+      ],
+      "lorentz_structures": [
+        "L6"
+      ],
+      "couplings": [
+        [
+          "GC_18"
+        ]
+      ],
+      "color_structures": [
+        "Identity(2,3)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_W2_Q1_Q2bar",
+      "particles": [
+        "W2",
+        "Q1",
+        "Q2~"
+      ],
+      "lorentz_structures": [
+        "L6"
+      ],
+      "couplings": [
+        [
+          "GC_19"
+        ]
+      ],
+      "color_structures": [
+        "Identity(2,3)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_W2_Q2_Q1bar",
+      "particles": [
+        "W2",
+        "Q2",
+        "Q1~"
+      ],
+      "lorentz_structures": [
+        "L6"
+      ],
+      "couplings": [
+        [
+          "GC_20"
+        ]
+      ],
+      "color_structures": [
+        "Identity(2,3)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_W3_Q1_Q1bar",
+      "particles": [
+        "W3",
+        "Q1",
+        "Q1~"
+      ],
+      "lorentz_structures": [
+        "L6"
+      ],
+      "couplings": [
+        [
+          "GC_18"
+        ]
+      ],
+      "color_structures": [
+        "Identity(2,3)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_W3_Q2_Q2bar",
+      "particles": [
+        "W3",
+        "Q2",
+        "Q2~"
+      ],
+      "lorentz_structures": [
+        "L6"
+      ],
+      "couplings": [
+        [
+          "GC_21"
+        ]
+      ],
+      "color_structures": [
+        "Identity(2,3)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "S0_Q1_Ubar_H2",
+      "particles": [
+        "Q1",
+        "U~",
+        "H2"
+      ],
+      "lorentz_structures": [
+        "L18"
+      ],
+      "couplings": [
+        [
+          "GC_37"
+        ]
+      ],
+      "color_structures": [
+        "Identity(1,2)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "S0_Q2_Ubar_H1",
+      "particles": [
+        "Q2",
+        "U~",
+        "H1"
+      ],
+      "lorentz_structures": [
+        "L18"
+      ],
+      "couplings": [
+        [
+          "GC_38"
+        ]
+      ],
+      "color_structures": [
+        "Identity(1,2)"
+      ],
+      "loop_order": 0,
+      "role": "tree",
+      "operator": "S0",
+      "grassmann_order": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "bd_deltaS1_gh_W1_H1_H2bar_2",
+      "particles": [
+        "gh_W1",
+        "H1",
+        "H2~"
+      ],
+      "lorentz_structures": [
+        "L65"
+      ],
+      "couplings": [
+        [
+          "GC_298"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "loop_order": 1,
+      "role": "breaking",
+      "operator": "bd_deltaS1",
+      "grassmann_order": [
+        0
+      ]
+    },
+    {
+      "name": "bd_deltaS1_gh_W1_H2_H1bar_2",
+      "particles": [
+        "gh_W1",
+        "H2",
+        "H1~"
+      ],
+      "lorentz_structures": [
+        "L65"
+      ],
+      "couplings": [
+        [
+          "GC_298"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "loop_order": 1,
+      "role": "breaking",
+      "operator": "bd_deltaS1",
+      "grassmann_order": [
+        0
+      ]
+    },
+    {
+      "name": "bd_deltaS1_gh_W2_H1_H2bar_2",
+      "particles": [
+        "gh_W2",
+        "H1",
+        "H2~"
+      ],
+      "lorentz_structures": [
+        "L65"
+      ],
+      "couplings": [
+        [
+          "GC_300"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "loop_order": 1,
+      "role": "breaking",
+      "operator": "bd_deltaS1",
+      "grassmann_order": [
+        0
+      ]
+    },
+    {
+      "name": "bd_deltaS1_gh_W2_H2_H1bar_2",
+      "particles": [
+        "gh_W2",
+        "H2",
+        "H1~"
+      ],
+      "lorentz_structures": [
+        "L65"
+      ],
+      "couplings": [
+        [
+          "GC_302"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "loop_order": 1,
+      "role": "breaking",
+      "operator": "bd_deltaS1",
+      "grassmann_order": [
+        0
+      ]
+    },
+    {
+      "name": "bd_deltaS1_gh_W3_H1_H1bar_2",
+      "particles": [
+        "gh_W3",
+        "H1",
+        "H1~"
+      ],
+      "lorentz_structures": [
+        "L65"
+      ],
+      "couplings": [
+        [
+          "GC_298"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "loop_order": 1,
+      "role": "breaking",
+      "operator": "bd_deltaS1",
+      "grassmann_order": [
+        0
+      ]
+    },
+    {
+      "name": "bd_deltaS1_gh_W3_H2_H2bar_2",
+      "particles": [
+        "gh_W3",
+        "H2",
+        "H2~"
+      ],
+      "lorentz_structures": [
+        "L65"
+      ],
+      "couplings": [
+        [
+          "GC_304"
+        ]
+      ],
+      "color_structures": [
+        "1"
+      ],
+      "loop_order": 1,
+      "role": "breaking",
+      "operator": "bd_deltaS1",
+      "grassmann_order": [
+        0
+      ]
+    }
+  ],
+  "extensions": {
+    "hepkit_renorm": {
+      "reverse_map": {
+        "particles": {
+          "B": {
+            "antiname": "B",
+            "components": [],
+            "field": "B",
+            "pdg_code": 9000009
+          },
+          "D": {
+            "antiname": "D~",
+            "components": [],
+            "field": "D",
+            "pdg_code": 9000014
+          },
+          "D~": {
+            "antiname": "D",
+            "components": [],
+            "field": "Dbar",
+            "pdg_code": -9000014
+          },
+          "E": {
+            "antiname": "E~",
+            "components": [],
+            "field": "E",
+            "pdg_code": 9000017
+          },
+          "E~": {
+            "antiname": "E",
+            "components": [],
+            "field": "Ebar",
+            "pdg_code": -9000017
+          },
+          "G": {
+            "antiname": "G",
+            "components": [],
+            "field": "G",
+            "pdg_code": 9000001
+          },
+          "H1": {
+            "antiname": "H1~",
+            "components": [
+              [
+                0,
+                0
+              ]
+            ],
+            "field": "H",
+            "pdg_code": 9000018
+          },
+          "H1~": {
+            "antiname": "H1",
+            "components": [
+              [
+                0,
+                0
+              ]
+            ],
+            "field": "Hdag",
+            "pdg_code": -9000018
+          },
+          "H2": {
+            "antiname": "H2~",
+            "components": [
+              [
+                0,
+                1
+              ]
+            ],
+            "field": "H",
+            "pdg_code": 9000019
+          },
+          "H2~": {
+            "antiname": "H2",
+            "components": [
+              [
+                0,
+                1
+              ]
+            ],
+            "field": "Hdag",
+            "pdg_code": -9000019
+          },
+          "L1": {
+            "antiname": "L1~",
+            "components": [
+              [
+                1,
+                0
+              ]
+            ],
+            "field": "L",
+            "pdg_code": 9000015
+          },
+          "L1~": {
+            "antiname": "L1",
+            "components": [
+              [
+                1,
+                0
+              ]
+            ],
+            "field": "Lbar",
+            "pdg_code": -9000015
+          },
+          "L2": {
+            "antiname": "L2~",
+            "components": [
+              [
+                1,
+                1
+              ]
+            ],
+            "field": "L",
+            "pdg_code": 9000016
+          },
+          "L2~": {
+            "antiname": "L2",
+            "components": [
+              [
+                1,
+                1
+              ]
+            ],
+            "field": "Lbar",
+            "pdg_code": -9000016
+          },
+          "Q1": {
+            "antiname": "Q1~",
+            "components": [
+              [
+                2,
+                0
+              ]
+            ],
+            "field": "Q",
+            "pdg_code": 9000011
+          },
+          "Q1~": {
+            "antiname": "Q1",
+            "components": [
+              [
+                2,
+                0
+              ]
+            ],
+            "field": "Qbar",
+            "pdg_code": -9000011
+          },
+          "Q2": {
+            "antiname": "Q2~",
+            "components": [
+              [
+                2,
+                1
+              ]
+            ],
+            "field": "Q",
+            "pdg_code": 9000012
+          },
+          "Q2~": {
+            "antiname": "Q2",
+            "components": [
+              [
+                2,
+                1
+              ]
+            ],
+            "field": "Qbar",
+            "pdg_code": -9000012
+          },
+          "U": {
+            "antiname": "U~",
+            "components": [],
+            "field": "U",
+            "pdg_code": 9000013
+          },
+          "U~": {
+            "antiname": "U",
+            "components": [],
+            "field": "Ubar",
+            "pdg_code": -9000013
+          },
+          "W1": {
+            "antiname": "W1",
+            "components": [
+              [
+                1,
+                0
+              ]
+            ],
+            "field": "W",
+            "pdg_code": 9000003
+          },
+          "W2": {
+            "antiname": "W2",
+            "components": [
+              [
+                1,
+                1
+              ]
+            ],
+            "field": "W",
+            "pdg_code": 9000004
+          },
+          "W3": {
+            "antiname": "W3",
+            "components": [
+              [
+                1,
+                2
+              ]
+            ],
+            "field": "W",
+            "pdg_code": 9000005
+          },
+          "gh_B": {
+            "antiname": "gh_B~",
+            "components": [],
+            "field": "gh_B",
+            "pdg_code": 9000010
+          },
+          "gh_B~": {
+            "antiname": "gh_B",
+            "components": [],
+            "field": "agh_B",
+            "pdg_code": -9000010
+          },
+          "gh_G": {
+            "antiname": "gh_G~",
+            "components": [],
+            "field": "gh_G",
+            "pdg_code": 9000002
+          },
+          "gh_G~": {
+            "antiname": "gh_G",
+            "components": [],
+            "field": "agh_G",
+            "pdg_code": -9000002
+          },
+          "gh_W1": {
+            "antiname": "gh_W1~",
+            "components": [
+              [
+                0,
+                0
+              ]
+            ],
+            "field": "gh_W",
+            "pdg_code": 9000006
+          },
+          "gh_W1~": {
+            "antiname": "gh_W1",
+            "components": [
+              [
+                0,
+                0
+              ]
+            ],
+            "field": "agh_W",
+            "pdg_code": -9000006
+          },
+          "gh_W2": {
+            "antiname": "gh_W2~",
+            "components": [
+              [
+                0,
+                1
+              ]
+            ],
+            "field": "gh_W",
+            "pdg_code": 9000007
+          },
+          "gh_W2~": {
+            "antiname": "gh_W2",
+            "components": [
+              [
+                0,
+                1
+              ]
+            ],
+            "field": "agh_W",
+            "pdg_code": -9000007
+          },
+          "gh_W3": {
+            "antiname": "gh_W3~",
+            "components": [
+              [
+                0,
+                2
+              ]
+            ],
+            "field": "gh_W",
+            "pdg_code": 9000008
+          },
+          "gh_W3~": {
+            "antiname": "gh_W3",
+            "components": [
+              [
+                0,
+                2
+              ]
+            ],
+            "field": "agh_W",
+            "pdg_code": -9000008
+          },
+          "src_B": {
+            "antiname": "src_B",
+            "components": [],
+            "field": "src_B",
+            "pdg_code": 9000028
+          },
+          "src_Dbar": {
+            "antiname": "src_Dbar~",
+            "components": [],
+            "field": "src_Dbar",
+            "pdg_code": 9000032
+          },
+          "src_Dbar~": {
+            "antiname": "src_Dbar",
+            "components": [],
+            "field": "src_D",
+            "pdg_code": -9000032
+          },
+          "src_Ebar": {
+            "antiname": "src_Ebar~",
+            "components": [],
+            "field": "src_Ebar",
+            "pdg_code": 9000035
+          },
+          "src_Ebar~": {
+            "antiname": "src_Ebar",
+            "components": [],
+            "field": "src_E",
+            "pdg_code": -9000035
+          },
+          "src_G": {
+            "antiname": "src_G",
+            "components": [],
+            "field": "src_G",
+            "pdg_code": 9000020
+          },
+          "src_Hdag1": {
+            "antiname": "src_Hdag1~",
+            "components": [
+              [
+                0,
+                0
+              ]
+            ],
+            "field": "src_Hdag",
+            "pdg_code": 9000036
+          },
+          "src_Hdag1~": {
+            "antiname": "src_Hdag1",
+            "components": [
+              [
+                0,
+                0
+              ]
+            ],
+            "field": "src_H",
+            "pdg_code": -9000036
+          },
+          "src_Hdag2": {
+            "antiname": "src_Hdag2~",
+            "components": [
+              [
+                0,
+                1
+              ]
+            ],
+            "field": "src_Hdag",
+            "pdg_code": 9000037
+          },
+          "src_Hdag2~": {
+            "antiname": "src_Hdag2",
+            "components": [
+              [
+                0,
+                1
+              ]
+            ],
+            "field": "src_H",
+            "pdg_code": -9000037
+          },
+          "src_Lbar1": {
+            "antiname": "src_Lbar1~",
+            "components": [
+              [
+                1,
+                0
+              ]
+            ],
+            "field": "src_Lbar",
+            "pdg_code": 9000033
+          },
+          "src_Lbar1~": {
+            "antiname": "src_Lbar1",
+            "components": [
+              [
+                1,
+                0
+              ]
+            ],
+            "field": "src_L",
+            "pdg_code": -9000033
+          },
+          "src_Lbar2": {
+            "antiname": "src_Lbar2~",
+            "components": [
+              [
+                1,
+                1
+              ]
+            ],
+            "field": "src_Lbar",
+            "pdg_code": 9000034
+          },
+          "src_Lbar2~": {
+            "antiname": "src_Lbar2",
+            "components": [
+              [
+                1,
+                1
+              ]
+            ],
+            "field": "src_L",
+            "pdg_code": -9000034
+          },
+          "src_Qbar1": {
+            "antiname": "src_Qbar1~",
+            "components": [
+              [
+                2,
+                0
+              ]
+            ],
+            "field": "src_Qbar",
+            "pdg_code": 9000029
+          },
+          "src_Qbar1~": {
+            "antiname": "src_Qbar1",
+            "components": [
+              [
+                2,
+                0
+              ]
+            ],
+            "field": "src_Q",
+            "pdg_code": -9000029
+          },
+          "src_Qbar2": {
+            "antiname": "src_Qbar2~",
+            "components": [
+              [
+                2,
+                1
+              ]
+            ],
+            "field": "src_Qbar",
+            "pdg_code": 9000030
+          },
+          "src_Qbar2~": {
+            "antiname": "src_Qbar2",
+            "components": [
+              [
+                2,
+                1
+              ]
+            ],
+            "field": "src_Q",
+            "pdg_code": -9000030
+          },
+          "src_Ubar": {
+            "antiname": "src_Ubar~",
+            "components": [],
+            "field": "src_Ubar",
+            "pdg_code": 9000031
+          },
+          "src_Ubar~": {
+            "antiname": "src_Ubar",
+            "components": [],
+            "field": "src_U",
+            "pdg_code": -9000031
+          },
+          "src_W1": {
+            "antiname": "src_W1",
+            "components": [
+              [
+                1,
+                0
+              ]
+            ],
+            "field": "src_W",
+            "pdg_code": 9000022
+          },
+          "src_W2": {
+            "antiname": "src_W2",
+            "components": [
+              [
+                1,
+                1
+              ]
+            ],
+            "field": "src_W",
+            "pdg_code": 9000023
+          },
+          "src_W3": {
+            "antiname": "src_W3",
+            "components": [
+              [
+                1,
+                2
+              ]
+            ],
+            "field": "src_W",
+            "pdg_code": 9000024
+          },
+          "src_gh_G": {
+            "antiname": "src_gh_G",
+            "components": [],
+            "field": "src_gh_G",
+            "pdg_code": 9000021
+          },
+          "src_gh_W1": {
+            "antiname": "src_gh_W1",
+            "components": [
+              [
+                0,
+                0
+              ]
+            ],
+            "field": "src_gh_W",
+            "pdg_code": 9000025
+          },
+          "src_gh_W2": {
+            "antiname": "src_gh_W2",
+            "components": [
+              [
+                0,
+                1
+              ]
+            ],
+            "field": "src_gh_W",
+            "pdg_code": 9000026
+          },
+          "src_gh_W3": {
+            "antiname": "src_gh_W3",
+            "components": [
+              [
+                0,
+                2
+              ]
+            ],
+            "field": "src_gh_W",
+            "pdg_code": 9000027
+          }
+        }
+      }
+    }
+  }
+}

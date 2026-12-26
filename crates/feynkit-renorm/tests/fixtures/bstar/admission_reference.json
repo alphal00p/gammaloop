@@ -1,0 +1,212 @@
+{
+ "models": {
+  "golden/sm_one_family_bmhv.json.gz": {
+   "chirality": {
+    "D": {
+     "R": 26
+    },
+    "E": {
+     "R": 12
+    },
+    "L1": {
+     "L": 42
+    },
+    "L2": {
+     "L": 42
+    },
+    "Q1": {
+     "L": 66
+    },
+    "Q2": {
+     "L": 66
+    },
+    "U": {
+     "R": 26
+    }
+   },
+   "legs": 280,
+   "legs_by_role": {
+    "ct_finite:psi": 82,
+    "ct_finite:psibar": 82,
+    "source:psi": 23,
+    "source:psibar": 23,
+    "tree:psi": 35,
+    "tree:psibar": 35
+   },
+   "problems": 0,
+   "rules_with_fermion_legs": {
+    "ct_finite": 98,
+    "source": 46,
+    "tree": 35
+   },
+   "two_chiralities": []
+  },
+  "written/sm_bmhv.json.gz": {
+   "chirality": {
+    "D_1": {
+     "R": 42
+    },
+    "D_2": {
+     "R": 42
+    },
+    "D_3": {
+     "R": 42
+    },
+    "E_1": {
+     "R": 24
+    },
+    "E_2": {
+     "R": 24
+    },
+    "E_3": {
+     "R": 24
+    },
+    "L1_1": {
+     "L": 50
+    },
+    "L1_2": {
+     "L": 50
+    },
+    "L1_3": {
+     "L": 50
+    },
+    "L2_1": {
+     "L": 50
+    },
+    "L2_2": {
+     "L": 50
+    },
+    "L2_3": {
+     "L": 50
+    },
+    "Q1_1": {
+     "L": 82
+    },
+    "Q1_2": {
+     "L": 82
+    },
+    "Q1_3": {
+     "L": 82
+    },
+    "Q2_1": {
+     "L": 82
+    },
+    "Q2_2": {
+     "L": 82
+    },
+    "Q2_3": {
+     "L": 82
+    },
+    "U_1": {
+     "R": 42
+    },
+    "U_2": {
+     "R": 42
+    },
+    "U_3": {
+     "R": 42
+    }
+   },
+   "legs": 1116,
+   "legs_by_role": {
+    "ct_finite:psi": 312,
+    "ct_finite:psibar": 312,
+    "source:psi": 69,
+    "source:psibar": 69,
+    "tree:psi": 177,
+    "tree:psibar": 177
+   },
+   "problems": 0,
+   "rules_with_fermion_legs": {
+    "ct_finite": 360,
+    "source": 138,
+    "tree": 177
+   },
+   "two_chiralities": []
+  },
+  "written/sm_bmhv_mass_basis.json.gz": {
+   "chirality": {
+    "D_1": {
+     "R": 42
+    },
+    "D_2": {
+     "R": 42
+    },
+    "D_3": {
+     "R": 42
+    },
+    "E_1": {
+     "R": 12
+    },
+    "E_2": {
+     "R": 12
+    },
+    "E_3": {
+     "R": 12
+    },
+    "L1_1": {
+     "L": 42
+    },
+    "L1_2": {
+     "L": 42
+    },
+    "L1_3": {
+     "L": 42
+    },
+    "L2_1": {
+     "L": 42
+    },
+    "L2_2": {
+     "L": 42
+    },
+    "L2_3": {
+     "L": 42
+    },
+    "Q1_1": {
+     "L": 78
+    },
+    "Q1_2": {
+     "L": 78
+    },
+    "Q1_3": {
+     "L": 78
+    },
+    "Q2_1": {
+     "L": 78
+    },
+    "Q2_2": {
+     "L": 78
+    },
+    "Q2_3": {
+     "L": 78
+    },
+    "U_1": {
+     "R": 26
+    },
+    "U_2": {
+     "R": 26
+    },
+    "U_3": {
+     "R": 26
+    }
+   },
+   "legs": 960,
+   "legs_by_role": {
+    "ct_finite:psi": 282,
+    "ct_finite:psibar": 282,
+    "source:psi": 69,
+    "source:psibar": 69,
+    "tree:psi": 129,
+    "tree:psibar": 129
+   },
+   "problems": 0,
+   "rules_with_fermion_legs": {
+    "ct_finite": 330,
+    "source": 138,
+    "tree": 129
+   },
+   "two_chiralities": []
+  }
+ },
+ "tool_sha256": "6c74424c1fee5de98b92f52cc7c413f622944a30741fb29ddb95b61b5e269aef"
+}

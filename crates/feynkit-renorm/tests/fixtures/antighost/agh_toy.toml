@@ -1,0 +1,13 @@
+name = "toy"
+generations = 1
+[gauge]
+X = { group = "SU(2)", coupling = "gx" }
+Y = { group = "U(1)", coupling = "gy" }
+[fermions]
+P = { chirality = "L", X = "F", Y = "1/3" }
+N = { chirality = "R", Y = "1/3" }
+[scalars]
+phi = { complex = false, X = "A" }
+[gauge_fixing]
+kind = "linear_covariant"
+xi = "1"

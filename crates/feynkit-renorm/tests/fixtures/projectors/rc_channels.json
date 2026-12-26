@@ -1,0 +1,1875 @@
+{
+ "source": "independent count of the projector channels per class of the top-order class set (102 classes): characters of su(2)+su(2) on (x)_legs R(leg) (x) Sym^k(C^m (x) V), checked by the kernel of the raising and Cartan generators on the explicit tensor space (exact rank modulo 2^61-1); parity-even counts for bosonic classes; split by momentum degree k = D, D-2, ...; Python, 2026-12-01",
+ "classes": [
+  {
+   "class": [
+    "gh_B",
+    "src_B"
+   ],
+   "stratum": "g0_2",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "G",
+    "gh_G",
+    "src_B"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "G",
+    "gh_B",
+    "src_G"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "gh_B",
+    "src_gh_G"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "W",
+    "gh_W",
+    "src_B"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "W",
+    "gh_B",
+    "src_W"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "gh_B",
+    "src_gh_W"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "B",
+    "gh_B",
+    "src_B"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "Q",
+    "src_Q"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "Qbar",
+    "src_Qbar"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "U",
+    "src_U"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "Ubar",
+    "src_Ubar"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "D",
+    "src_D"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "Dbar",
+    "src_Dbar"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "L",
+    "src_L"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "Lbar",
+    "src_Lbar"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "E",
+    "src_E"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "Ebar",
+    "src_Ebar"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "H",
+    "src_H"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "Hdag",
+    "src_Hdag"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "gh_G",
+    "src_B"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2,
+     "even": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "gh_W",
+    "src_B"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2,
+     "even": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "gh_B",
+    "src_B"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2,
+     "even": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "G",
+    "gh_G",
+    "gh_G",
+    "src_B"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 2
+  },
+  {
+   "class": [
+    "G",
+    "gh_G",
+    "gh_B",
+    "src_B"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "gh_G",
+    "gh_G",
+    "src_gh_B"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 2
+  },
+  {
+   "class": [
+    "W",
+    "gh_W",
+    "gh_W",
+    "src_B"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "W",
+    "gh_W",
+    "gh_B",
+    "src_B"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "gh_W",
+    "gh_W",
+    "src_gh_B"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "gh_B",
+    "src_W"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2,
+     "even": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "gh_B",
+    "src_G"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2,
+     "even": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "src_G"
+   ],
+   "stratum": "g0_2",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "src_W"
+   ],
+   "stratum": "g0_2",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "gh_G",
+    "src_gh_G"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 2
+  },
+  {
+   "class": [
+    "gh_G",
+    "gh_G",
+    "src_G"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2,
+     "even": 2
+    }
+   },
+   "channels": 2,
+   "group": 2
+  },
+  {
+   "class": [
+    "W",
+    "gh_W"
+   ],
+   "stratum": "g1_2",
+   "degree": 3,
+   "per_k": {
+    "3": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    },
+    "1": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "gh_W",
+    "src_gh_W"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "G",
+    "gh_G"
+   ],
+   "stratum": "g1_2",
+   "degree": 3,
+   "per_k": {
+    "3": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    },
+    "1": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "B",
+    "gh_B"
+   ],
+   "stratum": "g1_2",
+   "degree": 3,
+   "per_k": {
+    "3": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    },
+    "1": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "gh_W",
+    "src_W"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2,
+     "even": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "U",
+    "src_U"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "Ubar",
+    "src_Ubar"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "D",
+    "src_D"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "Dbar",
+    "src_Dbar"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "E",
+    "Ebar"
+   ],
+   "stratum": "g0_2",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "L",
+    "src_L"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "Lbar",
+    "src_Lbar"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "G",
+    "G",
+    "gh_B"
+   ],
+   "stratum": "g1_3",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 8,
+     "kernel": 8,
+     "even": 7
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 9,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "Q",
+    "src_Q"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "Qbar",
+    "src_Qbar"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "W",
+    "gh_W",
+    "B"
+   ],
+   "stratum": "g1_3",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 8,
+     "kernel": 8,
+     "even": 7
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 9,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "Q",
+    "src_Q"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "Qbar",
+    "src_Qbar"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "E",
+    "Ebar"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "H",
+    "Hdag"
+   ],
+   "stratum": "g1_3",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 3,
+     "kernel": 3,
+     "even": 3
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 4,
+   "group": 1
+  },
+  {
+   "class": [
+    "L",
+    "Lbar"
+   ],
+   "stratum": "g0_2",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "H",
+    "src_H"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "U",
+    "Ubar"
+   ],
+   "stratum": "g0_2",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "D",
+    "Dbar"
+   ],
+   "stratum": "g0_2",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "G",
+    "G"
+   ],
+   "stratum": "g0_2",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 2,
+     "kernel": 2,
+     "even": 2
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 3,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "L",
+    "Lbar"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "H",
+    "Hdag"
+   ],
+   "stratum": "g0_2",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "L",
+    "Lbar"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "G",
+    "G",
+    "gh_G"
+   ],
+   "stratum": "g1_3",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 8,
+     "kernel": 8,
+     "even": 7
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 9,
+   "group": 2
+  },
+  {
+   "class": [
+    "gh_G",
+    "U",
+    "Ubar"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "D",
+    "Dbar"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "H",
+    "Hdag"
+   ],
+   "stratum": "g1_3",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 3,
+     "kernel": 3,
+     "even": 3
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 4,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "U",
+    "Ubar"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "D",
+    "Dbar"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "W",
+    "W"
+   ],
+   "stratum": "g0_2",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 2,
+     "kernel": 2,
+     "even": 2
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 3,
+   "group": 1
+  },
+  {
+   "class": [
+    "B",
+    "B"
+   ],
+   "stratum": "g0_2",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 2,
+     "kernel": 2,
+     "even": 2
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 3,
+   "group": 1
+  },
+  {
+   "class": [
+    "Q",
+    "Qbar"
+   ],
+   "stratum": "g0_2",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "gh_W",
+    "H",
+    "src_H"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 2
+  },
+  {
+   "class": [
+    "gh_W",
+    "Q",
+    "Qbar"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "W",
+    "W",
+    "gh_W"
+   ],
+   "stratum": "g1_3",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 8,
+     "kernel": 8,
+     "even": 7
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 9,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "Q",
+    "Qbar"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "B",
+    "B",
+    "gh_B"
+   ],
+   "stratum": "g1_3",
+   "degree": 2,
+   "per_k": {
+    "2": {
+     "characters": 8,
+     "kernel": 8,
+     "even": 7
+    },
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 9,
+   "group": 1
+  },
+  {
+   "class": [
+    "G",
+    "G",
+    "W",
+    "gh_W"
+   ],
+   "stratum": "g1_4d1",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 12,
+     "kernel": 12,
+     "even": 9
+    }
+   },
+   "channels": 12,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_B",
+    "Q",
+    "Qbar"
+   ],
+   "stratum": "g1_3",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 2,
+     "kernel": 2
+    }
+   },
+   "channels": 2,
+   "group": 1
+  },
+  {
+   "class": [
+    "L",
+    "Ebar",
+    "Hdag"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "Lbar",
+    "E",
+    "H"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "gh_W",
+    "L",
+    "src_L"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 2
+  },
+  {
+   "class": [
+    "W",
+    "gh_W",
+    "B",
+    "B"
+   ],
+   "stratum": "g1_4d1",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 12,
+     "kernel": 12,
+     "even": 9
+    }
+   },
+   "channels": 12,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "gh_G",
+    "U",
+    "src_U"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 3
+  },
+  {
+   "class": [
+    "gh_G",
+    "gh_G",
+    "D",
+    "src_D"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 3
+  },
+  {
+   "class": [
+    "gh_W",
+    "gh_W",
+    "Q",
+    "src_Q"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 2
+  },
+  {
+   "class": [
+    "G",
+    "G",
+    "B",
+    "gh_B"
+   ],
+   "stratum": "g1_4d1",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 12,
+     "kernel": 12,
+     "even": 9
+    }
+   },
+   "channels": 12,
+   "group": 1
+  },
+  {
+   "class": [
+    "G",
+    "G",
+    "G",
+    "gh_G"
+   ],
+   "stratum": "g1_4d1",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 12,
+     "kernel": 12,
+     "even": 9
+    }
+   },
+   "channels": 12,
+   "group": 8
+  },
+  {
+   "class": [
+    "G",
+    "G",
+    "G",
+    "gh_B"
+   ],
+   "stratum": "g1_4d1",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 12,
+     "kernel": 12,
+     "even": 9
+    }
+   },
+   "channels": 12,
+   "group": 2
+  },
+  {
+   "class": [
+    "Q",
+    "Ubar",
+    "H"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "Q",
+    "Dbar",
+    "Hdag"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "Qbar",
+    "U",
+    "Hdag"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "Qbar",
+    "D",
+    "H"
+   ],
+   "stratum": "g0_3",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_G",
+    "gh_G",
+    "Q",
+    "src_Q"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1
+    }
+   },
+   "channels": 1,
+   "group": 3
+  },
+  {
+   "class": [
+    "W",
+    "W",
+    "W",
+    "gh_W"
+   ],
+   "stratum": "g1_4d1",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 12,
+     "kernel": 12,
+     "even": 9
+    }
+   },
+   "channels": 12,
+   "group": 3
+  },
+  {
+   "class": [
+    "W",
+    "gh_W",
+    "H",
+    "Hdag"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 3,
+     "kernel": 3,
+     "even": 3
+    }
+   },
+   "channels": 3,
+   "group": 2
+  },
+  {
+   "class": [
+    "W",
+    "W",
+    "gh_W",
+    "B"
+   ],
+   "stratum": "g1_4d1",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 12,
+     "kernel": 12,
+     "even": 9
+    }
+   },
+   "channels": 12,
+   "group": 1
+  },
+  {
+   "class": [
+    "G",
+    "gh_G",
+    "H",
+    "Hdag"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 3,
+     "kernel": 3,
+     "even": 3
+    }
+   },
+   "channels": 3,
+   "group": 1
+  },
+  {
+   "class": [
+    "gh_W",
+    "B",
+    "H",
+    "Hdag"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 3,
+     "kernel": 3,
+     "even": 3
+    }
+   },
+   "channels": 3,
+   "group": 1
+  },
+  {
+   "class": [
+    "B",
+    "gh_B",
+    "H",
+    "Hdag"
+   ],
+   "stratum": "g1_4d0",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 3,
+     "kernel": 3,
+     "even": 3
+    }
+   },
+   "channels": 3,
+   "group": 1
+  },
+  {
+   "class": [
+    "B",
+    "B",
+    "B",
+    "gh_B"
+   ],
+   "stratum": "g1_4d1",
+   "degree": 1,
+   "per_k": {
+    "1": {
+     "characters": 12,
+     "kernel": 12,
+     "even": 9
+    }
+   },
+   "channels": 12,
+   "group": 1
+  },
+  {
+   "class": [
+    "H",
+    "H",
+    "Hdag",
+    "Hdag"
+   ],
+   "stratum": "g0_4",
+   "degree": 0,
+   "per_k": {
+    "0": {
+     "characters": 1,
+     "kernel": 1,
+     "even": 1
+    }
+   },
+   "channels": 1,
+   "group": 2
+  }
+ ]
+}

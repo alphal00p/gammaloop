@@ -1,0 +1,1096 @@
+{
+"schema_version": 2,
+"name": "sm_one_family_bmhv_bstar_insertions",
+"particles": [
+{
+"pdg_code": 9000001,
+"name": "G",
+"antiname": "G",
+"spin": 3,
+"color": 8,
+"mass": "ZERO",
+"width": "ZERO",
+"texname": "G",
+"antitexname": "G",
+"charge": 0.0,
+"ghost_number": 0,
+"lepton_number": 0,
+"y_charge": "0",
+"propagating": true,
+"statistics": "bosonic",
+"field_kind": "field",
+"representations": {
+"G": "A"
+},
+"multiplet": {
+"name": "G",
+"components": {}
+}
+},
+{
+"pdg_code": 9000002,
+"name": "gh_G",
+"antiname": "gh_G~",
+"spin": -1,
+"color": 8,
+"mass": "ZERO",
+"width": "ZERO",
+"texname": "gh_G",
+"antitexname": "gh_G~",
+"charge": 0.0,
+"ghost_number": 1,
+"lepton_number": 0,
+"y_charge": "0",
+"propagating": true,
+"statistics": "fermionic",
+"field_kind": "ghost",
+"representations": {
+"G": "A"
+},
+"multiplet": {
+"name": "gh_G",
+"components": {}
+}
+},
+{
+"pdg_code": 9000009,
+"name": "B",
+"antiname": "B",
+"spin": 3,
+"color": 1,
+"mass": "ZERO",
+"width": "ZERO",
+"texname": "B",
+"antitexname": "B",
+"charge": 0.0,
+"ghost_number": 0,
+"lepton_number": 0,
+"y_charge": "0",
+"propagating": true,
+"statistics": "bosonic",
+"field_kind": "field",
+"representations": {},
+"multiplet": {
+"name": "B",
+"components": {}
+}
+},
+{
+"pdg_code": 9000010,
+"name": "gh_B",
+"antiname": "gh_B~",
+"spin": -1,
+"color": 1,
+"mass": "ZERO",
+"width": "ZERO",
+"texname": "gh_B",
+"antitexname": "gh_B~",
+"charge": 0.0,
+"ghost_number": 1,
+"lepton_number": 0,
+"y_charge": "0",
+"propagating": true,
+"statistics": "fermionic",
+"field_kind": "ghost",
+"representations": {},
+"multiplet": {
+"name": "gh_B",
+"components": {}
+}
+},
+{
+"pdg_code": 9000014,
+"name": "D",
+"antiname": "D~",
+"spin": 2,
+"color": 3,
+"mass": "ZERO",
+"width": "ZERO",
+"texname": "D",
+"antitexname": "D~",
+"charge": 0.0,
+"ghost_number": 0,
+"lepton_number": 0,
+"y_charge": "0",
+"propagating": true,
+"statistics": "fermionic",
+"field_kind": "field",
+"representations": {
+"G": "F",
+"B": "-1/3"
+},
+"multiplet": {
+"name": "D",
+"components": {}
+},
+"y_charge_right": "-2/3"
+},
+{
+"pdg_code": -9000014,
+"name": "D~",
+"antiname": "D",
+"spin": 2,
+"color": -3,
+"mass": "ZERO",
+"width": "ZERO",
+"texname": "D~",
+"antitexname": "D",
+"charge": 0.0,
+"ghost_number": 0,
+"lepton_number": 0,
+"y_charge": "0",
+"propagating": true,
+"statistics": "fermionic",
+"field_kind": "field",
+"representations": {
+"G": "Fbar",
+"B": "1/3"
+},
+"multiplet": {
+"name": "Dbar",
+"components": {}
+},
+"y_charge_right": "2/3"
+},
+{
+"pdg_code": 9000017,
+"name": "E",
+"antiname": "E~",
+"spin": 2,
+"color": 1,
+"mass": "ZERO",
+"width": "ZERO",
+"texname": "E",
+"antitexname": "E~",
+"charge": 0.0,
+"ghost_number": 0,
+"lepton_number": 0,
+"y_charge": "0",
+"propagating": true,
+"statistics": "fermionic",
+"field_kind": "field",
+"representations": {
+"B": "-1"
+},
+"multiplet": {
+"name": "E",
+"components": {}
+},
+"y_charge_right": "-2"
+},
+{
+"pdg_code": -9000017,
+"name": "E~",
+"antiname": "E",
+"spin": 2,
+"color": 1,
+"mass": "ZERO",
+"width": "ZERO",
+"texname": "E~",
+"antitexname": "E",
+"charge": 0.0,
+"ghost_number": 0,
+"lepton_number": 0,
+"y_charge": "0",
+"propagating": true,
+"statistics": "fermionic",
+"field_kind": "field",
+"representations": {
+"B": "1"
+},
+"multiplet": {
+"name": "Ebar",
+"components": {}
+},
+"y_charge_right": "2"
+}
+],
+"parameters": [
+{
+"name": "ZERO",
+"lhablock": null,
+"lhacode": null,
+"nature": "internal",
+"parameter_type": "real",
+"value": [
+0.0,
+0.0
+],
+"expression": null
+},
+{
+"name": "g_s",
+"lhablock": "HEPKITRENORM",
+"lhacode": [
+1
+],
+"nature": "external",
+"parameter_type": "real",
+"value": [
+1.0,
+0.0
+],
+"expression": null
+},
+{
+"name": "g",
+"lhablock": "HEPKITRENORM",
+"lhacode": [
+2
+],
+"nature": "external",
+"parameter_type": "real",
+"value": [
+1.0,
+0.0
+],
+"expression": null
+},
+{
+"name": "gp",
+"lhablock": "HEPKITRENORM",
+"lhacode": [
+3
+],
+"nature": "external",
+"parameter_type": "real",
+"value": [
+1.0,
+0.0
+],
+"expression": null
+},
+{
+"name": "m2",
+"lhablock": "HEPKITRENORM",
+"lhacode": [
+4
+],
+"nature": "external",
+"parameter_type": "real",
+"value": [
+1.0,
+0.0
+],
+"expression": null
+},
+{
+"name": "lambda",
+"lhablock": "HEPKITRENORM",
+"lhacode": [
+5
+],
+"nature": "external",
+"parameter_type": "real",
+"value": [
+1.0,
+0.0
+],
+"expression": null
+},
+{
+"name": "y_u",
+"lhablock": "HEPKITRENORM",
+"lhacode": [
+6
+],
+"nature": "external",
+"parameter_type": "real",
+"value": [
+1.0,
+0.0
+],
+"expression": null
+},
+{
+"name": "y_d",
+"lhablock": "HEPKITRENORM",
+"lhacode": [
+7
+],
+"nature": "external",
+"parameter_type": "real",
+"value": [
+1.0,
+0.0
+],
+"expression": null
+},
+{
+"name": "y_e",
+"lhablock": "HEPKITRENORM",
+"lhacode": [
+8
+],
+"nature": "external",
+"parameter_type": "real",
+"value": [
+1.0,
+0.0
+],
+"expression": null
+}
+],
+"lorentz_structures": [
+{
+"name": "L1",
+"spins": [
+3,
+3,
+3
+],
+"structure": "P(idx(1,3),1)*Metric(idx(1,1),idx(1,2))"
+},
+{
+"name": "L2",
+"spins": [
+3,
+3,
+3
+],
+"structure": "P(idx(1,1),2)*Metric(idx(1,2),idx(1,3))"
+},
+{
+"name": "L3",
+"spins": [
+3,
+3,
+3
+],
+"structure": "P(idx(1,2),3)*Metric(idx(1,1),idx(1,3))"
+},
+{
+"name": "L4",
+"spins": [
+3,
+3,
+3
+],
+"structure": "P(idx(1,2),1)*Metric(idx(1,1),idx(1,3))"
+},
+{
+"name": "L5",
+"spins": [
+3,
+3,
+3
+],
+"structure": "P(idx(1,3),2)*Metric(idx(1,1),idx(1,2))"
+},
+{
+"name": "L6",
+"spins": [
+3,
+3,
+3
+],
+"structure": "P(idx(1,1),3)*Metric(idx(1,2),idx(1,3))"
+},
+{
+"name": "L29",
+"spins": [
+-1,
+2,
+2
+],
+"structure": "ProjM(dummy(1),idx(1,2))*Gamma(Hat(dummy(2)),idx(1,3),dummy(1))*P(Hat(dummy(2)),2)"
+},
+{
+"name": "L30",
+"spins": [
+-1,
+2,
+2
+],
+"structure": "ProjP(dummy(1),idx(1,2))*Gamma(Hat(dummy(2)),idx(1,3),dummy(1))*P(Hat(dummy(2)),2)"
+},
+{
+"name": "L31",
+"spins": [
+-1,
+2,
+2
+],
+"structure": "ProjP(dummy(1),idx(1,2))*Gamma(Hat(dummy(2)),idx(1,3),dummy(1))*P(Hat(dummy(2)),1)"
+},
+{
+"name": "L32",
+"spins": [
+3,
+3
+],
+"structure": "P(Bar(dummy(1)),1)*P(Bar(dummy(2)),1)*Metric(Bar(dummy(1)),Bar(idx(1,2)))*Metric(Bar(dummy(2)),Bar(idx(1,1)))"
+},
+{
+"name": "L33",
+"spins": [
+3,
+3
+],
+"structure": "P(Bar(dummy(1)),2)*P(Bar(dummy(2)),2)*Metric(Bar(dummy(1)),Bar(idx(1,2)))*Metric(Bar(dummy(2)),Bar(idx(1,1)))"
+},
+{
+"name": "L46",
+"spins": [
+3,
+-1
+],
+"structure": "P(Bar(dummy(1)),1)*Metric(Bar(dummy(1)),Bar(idx(1,1)))*Metric(Bar(dummy(2)),Bar(dummy(3)))*P(Bar(dummy(2)),1)*P(Bar(dummy(3)),1)"
+},
+{
+"name": "L47",
+"spins": [
+3,
+-1
+],
+"structure": "P(Bar(dummy(1)),1)*Metric(Bar(dummy(1)),Bar(idx(1,1)))*Metric(Hat(dummy(2)),Hat(dummy(3)))*P(Hat(dummy(2)),1)*P(Hat(dummy(3)),1)"
+},
+{
+"name": "L48",
+"spins": [
+3,
+-1
+],
+"structure": "P(Bar(dummy(1)),1)*Metric(Bar(dummy(1)),Bar(idx(1,1)))*P(Bar(dummy(2)),1)*P(Bar(dummy(2)),2)"
+},
+{
+"name": "L49",
+"spins": [
+3,
+-1
+],
+"structure": "P(Bar(dummy(1)),2)*Metric(Bar(dummy(1)),Bar(idx(1,1)))*Metric(Bar(dummy(2)),Bar(dummy(3)))*P(Bar(dummy(2)),2)*P(Bar(dummy(3)),2)"
+},
+{
+"name": "L54",
+"spins": [
+-1,
+2,
+2
+],
+"structure": "ProjP(dummy(1),idx(1,2))*Gamma(Hat(dummy(2)),idx(1,3),dummy(1))*P(Hat(dummy(2)),3)"
+},
+{
+"name": "L55",
+"spins": [
+-1,
+2,
+2
+],
+"structure": "ProjP(dummy(1),idx(1,2))*Gamma(Bar(dummy(2)),idx(1,3),dummy(1))*P(Bar(dummy(2)),1)"
+},
+{
+"name": "L56",
+"spins": [
+-1,
+2,
+2
+],
+"structure": "ProjP(dummy(1),idx(1,2))*Gamma(Bar(dummy(2)),idx(1,3),dummy(1))*P(Bar(dummy(2)),2)"
+},
+{
+"name": "L57",
+"spins": [
+-1,
+2,
+2
+],
+"structure": "ProjP(dummy(1),idx(1,2))*Gamma(Bar(dummy(2)),idx(1,3),dummy(1))*P(Bar(dummy(2)),3)"
+}
+],
+"couplings": [
+{
+"name": "GC_1",
+"expression": "g_s",
+"orders": [
+[
+"GG",
+1
+]
+],
+"value": null
+},
+{
+"name": "GC_2",
+"expression": "(-1)*g_s",
+"orders": [
+[
+"GG",
+1
+]
+],
+"value": null
+},
+{
+"name": "GC_58",
+"expression": "(1/3)*gp",
+"orders": [
+[
+"DELTA",
+1
+],
+[
+"GB",
+1
+]
+],
+"value": null
+},
+{
+"name": "GC_59",
+"expression": "(-1/3)*gp",
+"orders": [
+[
+"DELTA",
+1
+],
+[
+"GB",
+1
+]
+],
+"value": null
+},
+{
+"name": "GC_62",
+"expression": "gp",
+"orders": [
+[
+"DELTA",
+1
+],
+[
+"GB",
+1
+]
+],
+"value": null
+},
+{
+"name": "GC_63",
+"expression": "(-1)*gp",
+"orders": [
+[
+"DELTA",
+1
+],
+[
+"GB",
+1
+]
+],
+"value": null
+},
+{
+"name": "GC_117",
+"expression": "(5/144)*1𝑖*(gp)^(2)*(pi)^(-2)",
+"orders": [
+[
+"CT",
+1
+],
+[
+"CTFIN",
+1
+],
+[
+"GB",
+2
+]
+],
+"value": null,
+"laurent": {
+"variable": "eps",
+"terms": {
+"0": "(5/144)*1𝑖*(gp)^(2)*(pi)^(-2)"
+}
+}
+},
+{
+"name": "GC_136",
+"expression": "(1/12)*(g_s)^(2)*(pi)^(-2)",
+"orders": [
+[
+"CT",
+1
+],
+[
+"DELTA",
+1
+],
+[
+"GG",
+2
+]
+],
+"value": null,
+"laurent": {
+"variable": "eps",
+"terms": {
+"0": "(1/12)*(g_s)^(2)*(pi)^(-2)"
+}
+}
+},
+{
+"name": "GC_137",
+"expression": "(1/24)*(g_s)^(2)*(pi)^(-2)",
+"orders": [
+[
+"CT",
+1
+],
+[
+"DELTA",
+1
+],
+[
+"GG",
+2
+]
+],
+"value": null,
+"laurent": {
+"variable": "eps",
+"terms": {
+"0": "(1/24)*(g_s)^(2)*(pi)^(-2)"
+}
+}
+},
+{
+"name": "GC_141",
+"expression": "(3/64)*(g_s)^(3)*(pi)^(-2)",
+"orders": [
+[
+"CT",
+1
+],
+[
+"DELTA",
+1
+],
+[
+"GG",
+3
+]
+],
+"value": null,
+"laurent": {
+"variable": "eps",
+"terms": {
+"0": "(3/64)*(g_s)^(3)*(pi)^(-2)"
+}
+}
+},
+{
+"name": "GC_142",
+"expression": "(1/12)*(g_s)^(3)*(pi)^(-2)",
+"orders": [
+[
+"CT",
+1
+],
+[
+"DELTA",
+1
+],
+[
+"GG",
+3
+]
+],
+"value": null,
+"laurent": {
+"variable": "eps",
+"terms": {
+"0": "(1/12)*(g_s)^(3)*(pi)^(-2)"
+}
+}
+},
+{
+"name": "GC_145",
+"expression": "(1/144)*(gp)^(2)*(pi)^(-2)*g_s",
+"orders": [
+[
+"CT",
+1
+],
+[
+"DELTA",
+1
+],
+[
+"GB",
+2
+],
+[
+"GG",
+1
+]
+],
+"value": null,
+"laurent": {
+"variable": "eps",
+"terms": {
+"0": "(1/144)*(gp)^(2)*(pi)^(-2)*g_s"
+}
+}
+},
+{
+"name": "GC_146",
+"expression": "(1/16)*(pi)^(-2)*(y_d)^(2)*g_s",
+"orders": [
+[
+"CT",
+1
+],
+[
+"DELTA",
+1
+],
+[
+"GG",
+1
+],
+[
+"YUK",
+2
+]
+],
+"value": null,
+"laurent": {
+"variable": "eps",
+"terms": {
+"0": "(1/16)*(pi)^(-2)*(y_d)^(2)*g_s"
+}
+}
+},
+{
+"name": "GC_169",
+"expression": "(5/144)*(gp)^(2)*(pi)^(-2)",
+"orders": [
+[
+"CT",
+1
+],
+[
+"DELTA",
+1
+],
+[
+"GB",
+2
+]
+],
+"value": null,
+"laurent": {
+"variable": "eps",
+"terms": {
+"0": "(5/144)*(gp)^(2)*(pi)^(-2)"
+}
+}
+},
+{
+"name": "GC_170",
+"expression": "(5/72)*(gp)^(2)*(pi)^(-2)",
+"orders": [
+[
+"CT",
+1
+],
+[
+"DELTA",
+1
+],
+[
+"GB",
+2
+]
+],
+"value": null,
+"laurent": {
+"variable": "eps",
+"terms": {
+"0": "(5/72)*(gp)^(2)*(pi)^(-2)"
+}
+}
+}
+],
+"vertex_rules": [
+{
+"name": "S0_G_G_G",
+"particles": [
+"G",
+"G",
+"G"
+],
+"color_structures": [
+"f(1,3,2)"
+],
+"lorentz_structures": [
+"L1",
+"L2",
+"L3",
+"L4",
+"L5",
+"L6"
+],
+"couplings": [
+[
+"GC_1",
+"GC_1",
+"GC_1",
+"GC_2",
+"GC_2",
+"GC_2"
+]
+],
+"loop_order": 0,
+"role": "tree",
+"operator": "S0",
+"grassmann_order": []
+},
+{
+"name": "Delta1_gh_B_D_Dbar",
+"particles": [
+"gh_B",
+"D",
+"D~"
+],
+"color_structures": [
+"Identity(2,3)"
+],
+"lorentz_structures": [
+"L29",
+"L31",
+"L30"
+],
+"couplings": [
+[
+"GC_58",
+"GC_59",
+"GC_59"
+]
+],
+"loop_order": 0,
+"role": "breaking",
+"operator": "Delta1",
+"grassmann_order": [
+0,
+1,
+2
+]
+},
+{
+"name": "Delta1_gh_B_E_Ebar",
+"particles": [
+"gh_B",
+"E",
+"E~"
+],
+"color_structures": [
+"1"
+],
+"lorentz_structures": [
+"L29",
+"L31",
+"L30"
+],
+"couplings": [
+[
+"GC_62",
+"GC_63",
+"GC_63"
+]
+],
+"loop_order": 0,
+"role": "breaking",
+"operator": "Delta1",
+"grassmann_order": [
+0,
+1,
+2
+]
+},
+{
+"name": "DeltaS1_B_B",
+"particles": [
+"B",
+"B"
+],
+"color_structures": [
+"1"
+],
+"lorentz_structures": [
+"L32",
+"L33"
+],
+"couplings": [
+[
+"GC_117",
+"GC_117"
+]
+],
+"loop_order": 1,
+"role": "ct_finite",
+"operator": "DeltaS1",
+"grassmann_order": []
+},
+{
+"name": "hatDelta1_G_gh_G",
+"particles": [
+"G",
+"gh_G"
+],
+"color_structures": [
+"T(1,-2,-1)*T(2,-1,-2)"
+],
+"lorentz_structures": [
+"L46",
+"L47",
+"L48",
+"L49"
+],
+"couplings": [
+[
+"GC_136",
+"GC_136",
+"GC_137",
+"GC_137"
+]
+],
+"loop_order": 1,
+"role": "breaking",
+"operator": "hatDelta1",
+"grassmann_order": [
+1
+]
+},
+{
+"name": "hatDelta1_gh_G_D_Dbar_1",
+"particles": [
+"gh_G",
+"D",
+"D~"
+],
+"color_structures": [
+"T(1,2,3)"
+],
+"lorentz_structures": [
+"L55",
+"L56",
+"L57"
+],
+"couplings": [
+[
+"GC_145",
+"GC_145",
+"GC_145"
+]
+],
+"loop_order": 1,
+"role": "breaking",
+"operator": "hatDelta1",
+"grassmann_order": [
+0,
+1,
+2
+]
+},
+{
+"name": "hatDelta1_gh_G_D_Dbar_2",
+"particles": [
+"gh_G",
+"D",
+"D~"
+],
+"color_structures": [
+"T(1,2,3)"
+],
+"lorentz_structures": [
+"L55",
+"L56",
+"L57"
+],
+"couplings": [
+[
+"GC_146",
+"GC_146",
+"GC_146"
+]
+],
+"loop_order": 1,
+"role": "breaking",
+"operator": "hatDelta1",
+"grassmann_order": [
+0,
+1,
+2
+]
+},
+{
+"name": "hatDelta1_gh_G_D_Dbar_3",
+"particles": [
+"gh_G",
+"D",
+"D~"
+],
+"color_structures": [
+"T(1,2,3)"
+],
+"lorentz_structures": [
+"L29",
+"L54",
+"L55",
+"L56",
+"L57"
+],
+"couplings": [
+[
+"GC_141",
+"GC_141",
+"GC_142",
+"GC_142",
+"GC_142"
+]
+],
+"loop_order": 1,
+"role": "breaking",
+"operator": "hatDelta1",
+"grassmann_order": [
+0,
+1,
+2
+]
+},
+{
+"name": "hatDelta1_B_gh_B",
+"particles": [
+"B",
+"gh_B"
+],
+"color_structures": [
+"1"
+],
+"lorentz_structures": [
+"L48",
+"L49",
+"L46",
+"L47"
+],
+"couplings": [
+[
+"GC_169",
+"GC_169",
+"GC_170",
+"GC_170"
+]
+],
+"loop_order": 1,
+"role": "breaking",
+"operator": "hatDelta1",
+"grassmann_order": [
+1
+]
+}
+]
+}

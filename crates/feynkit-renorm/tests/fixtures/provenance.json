@@ -1,0 +1,1466 @@
+{
+ "oracle": "85a68ac6a",
+ "oracle_commit": "85a68ac6a23a2f1fc876abdd58de06b9f195a136",
+ "package_trees": {
+  "python/hepkit_renorm/hepkit_renorm": "3b63eca4177f81b9fc0fd9a6832cced202f42d46",
+  "python/hepkit_renorm/tests": "ac0677afd0bf4b98418fd939f811a371dc6b393a",
+  "python/hepkit_renorm/models": "4cbe5dcf625c84303d8ce946f6e1c021959732c8"
+ },
+ "command": "python python/hepkit_renorm/tools/export_fixtures.py --oracle 85a68ac6a --run sm_one_family=<run directory of the oracle> --run toy_flavour=<run directory of the oracle>",
+ "tool_sha256": "f2f18c4a4e998427dfae12875a3edfcf12d465e6017c242526ca9fcadcf00570",
+ "environment": {
+  "python": "3.14.8",
+  "numpy": "2.5.5",
+  "symbolica": "3.0.1",
+  "symbolica_modules_sha256": {
+   "symbolica/core.abi3.so": "f42adbf8da7cd45ae2619d220d2d4cc5be45673555d1ca035d58d98f7d496a7a"
+  }
+ },
+ "tasks": [
+  "bases_g1",
+  "bases_sm_q",
+  "orders_more",
+  "orders",
+  "bases_g0",
+  "btable",
+  "btable_1",
+  "btable_2",
+  "evaluator",
+  "bases_n",
+  "bases_q",
+  "bases_toy",
+  "functionals_sm",
+  "functionals_one",
+  "classes",
+  "fields",
+  "specs",
+  "anomaly",
+  "golden"
+ ],
+ "files": {
+  "anomaly/sm.json": {
+   "sha256": "19b4b9e7bf6d31f016a7c373bbedc107de56d85b828d4a3467c2511b1a59d2b7",
+   "content_sha256": "19b4b9e7bf6d31f016a7c373bbedc107de56d85b828d4a3467c2511b1a59d2b7",
+   "bytes": 7151,
+   "what": "anomaly tensor of sm per multiplet, and the sum",
+   "section": "anomaly",
+   "origin": "computed"
+  },
+  "anomaly/sm_one_family.json": {
+   "sha256": "8e4bec3758222a7bc040673a5f16b1cae6f9aa9892afa98ee0c3439954239e26",
+   "content_sha256": "8e4bec3758222a7bc040673a5f16b1cae6f9aa9892afa98ee0c3439954239e26",
+   "bytes": 7588,
+   "what": "anomaly tensor of sm_one_family per multiplet, and the sum",
+   "section": "anomaly",
+   "origin": "computed"
+  },
+  "anomaly/sm_one_family_without_D.json": {
+   "sha256": "f385430b7264ec5906d54390c6a2077d5efafe361281bd4a41292f64bdd99c9d",
+   "content_sha256": "f385430b7264ec5906d54390c6a2077d5efafe361281bd4a41292f64bdd99c9d",
+   "bytes": 7363,
+   "what": "anomaly tensor of sm_one_family_without_D per multiplet, and the sum",
+   "section": "anomaly",
+   "origin": "computed"
+  },
+  "anomaly/sm_one_family_without_E.json": {
+   "sha256": "74a5a208e68c08f29479bb187284b18a3bb5b8c0de1be7aff98f98de25fdae3e",
+   "content_sha256": "74a5a208e68c08f29479bb187284b18a3bb5b8c0de1be7aff98f98de25fdae3e",
+   "bytes": 7403,
+   "what": "anomaly tensor of sm_one_family_without_E per multiplet, and the sum",
+   "section": "anomaly",
+   "origin": "computed"
+  },
+  "anomaly/sm_one_family_without_L.json": {
+   "sha256": "6028188a16dd88efac69bc8d774fc6de0f3bed395438e3d524a0d76b11edfb96",
+   "content_sha256": "6028188a16dd88efac69bc8d774fc6de0f3bed395438e3d524a0d76b11edfb96",
+   "bytes": 7389,
+   "what": "anomaly tensor of sm_one_family_without_L per multiplet, and the sum",
+   "section": "anomaly",
+   "origin": "computed"
+  },
+  "anomaly/sm_one_family_without_Q.json": {
+   "sha256": "7815cf39f5aa4e48e1f62018b89cd8dc530a31fb6efffa665c06f8fb018dce04",
+   "content_sha256": "7815cf39f5aa4e48e1f62018b89cd8dc530a31fb6efffa665c06f8fb018dce04",
+   "bytes": 7355,
+   "what": "anomaly tensor of sm_one_family_without_Q per multiplet, and the sum",
+   "section": "anomaly",
+   "origin": "computed"
+  },
+  "anomaly/sm_one_family_without_U.json": {
+   "sha256": "eb4ddb36633ce1045c558a15cad8b98c793140a107a55b70f048a04c72950330",
+   "content_sha256": "eb4ddb36633ce1045c558a15cad8b98c793140a107a55b70f048a04c72950330",
+   "bytes": 7360,
+   "what": "anomaly tensor of sm_one_family_without_U per multiplet, and the sum",
+   "section": "anomaly",
+   "origin": "computed"
+  },
+  "anomaly/toy_flavour.json": {
+   "sha256": "e19b3424294ef2f3e3b1aa164f9efb251b612e1f3216c8f33e8f271b64b42182",
+   "content_sha256": "e19b3424294ef2f3e3b1aa164f9efb251b612e1f3216c8f33e8f271b64b42182",
+   "bytes": 1395,
+   "what": "anomaly tensor of toy_flavour per multiplet, and the sum",
+   "section": "anomaly",
+   "origin": "computed"
+  },
+  "antighost/agh_toy.toml": {
+   "sha256": "9f7c955e24ef8236cd0ef69eac8110e811bc4e55cc92225f02f02ad5eee4f4b4",
+   "content_sha256": "9f7c955e24ef8236cd0ef69eac8110e811bc4e55cc92225f02f02ad5eee4f4b4",
+   "bytes": 303,
+   "what": "the oracle's agh toy (test_remainders.py::agh_toy: TOY of test_bases, SU(2) x U(1), without the scalar mass) as a specification file",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; written by hand from TOY; the export loads it (same element names)"
+  },
+  "antighost/agh_toy_insertion_full.json.gz": {
+   "sha256": "bf30d33cfefd5fd1bb3aaa114d982c06fc661743832448c6f20053663b05acba",
+   "content_sha256": "b704eaa3bab50bc0fcf033872818cffa73e8915556ea925a9488134bf0d5ef81",
+   "bytes": 7766,
+   "what": "the oracle's insertion model of the full store",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "antighost/agh_toy_insertion_kept.json.gz": {
+   "sha256": "bf30d33cfefd5fd1bb3aaa114d982c06fc661743832448c6f20053663b05acba",
+   "content_sha256": "b704eaa3bab50bc0fcf033872818cffa73e8915556ea925a9488134bf0d5ef81",
+   "bytes": 7766,
+   "what": "the oracle's insertion model of the kept store (coupling form, schema v2)",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "antighost/agh_toy_insertion_kept_noshift.json.gz": {
+   "sha256": "6731b2f4c19d85187797f8eaa409b1b783dec4b5dfbb7e2fdd03f3133e82d127",
+   "content_sha256": "e9cda40a9e0cd19864936035a8a0c61f79d12472ad024cd20d3b3cc674cb6631",
+   "bytes": 7348,
+   "what": "the oracle's insertion model of the kept store with with_antighost_images switched off (control)",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "antighost/agh_toy_store_bad.json.gz": {
+   "sha256": "30d5c0c0f7e28307c87d9e91c77ca3104a7965cacd9d279daf8aab4912f0da99",
+   "content_sha256": "e31a1fc96e7beb96096bab1d7cefc8f61fa7565fe9bbb2a74eea8fbe56a975d3",
+   "bytes": 2184,
+   "what": "the same with twice the antighost image (the oracle refuses it)",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "antighost/agh_toy_store_full.json.gz": {
+   "sha256": "4c09adc924b3d73cc1d320a9a40a40753404377fb163e1f5d71b554aed02c414",
+   "content_sha256": "a8e8e953152e50b2e01a3cb8e8a65fee4b887800f7a49a1b6e2f89ebc76dd36f",
+   "bytes": 2182,
+   "what": "the same with hatDelta1 stored with its antighost classes",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "antighost/agh_toy_store_kept.json.gz": {
+   "sha256": "636226405f70f6d12064a1a8362c895625d9107936c4e3d5426cafc3d5706a81",
+   "content_sha256": "c8e735d6e48bd5b0a87bdf40aef709f2c038f655774fb684deffaf736063b574",
+   "bytes": 2123,
+   "what": "tree store, target 2, hatDelta1 = the four src_X elements of test_writer_carries_the_agh_vertices_of_stored_source_classes stored without antighost classes (orders._stored), E1 = 0",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "antighost/order3_toy_insertion.json.gz": {
+   "sha256": "2052ad40d094390d110f644df188e015a79549aa1325748ba61555e48579de33",
+   "content_sha256": "6611ced30961f6fdcf5d5b3785445c5589e032cf0c701ceee8a56891bf2da797",
+   "bytes": 8872,
+   "what": "the oracle's insertion model of order 3 of order3_toy_store (coupling form)",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "antighost/order3_toy_physical.json.gz": {
+   "sha256": "8e33603a694516b60f26b5002cb5394e68e580301c3a23853db704eb0be81f01",
+   "content_sha256": "92dd8e68095a922f32fea99ff185e7a765c3be1970f0f30473490803f2483aae",
+   "bytes": 7287,
+   "what": "the oracle's physical model of order3_toy_store (coupling form)",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "antighost/order3_toy_store.json.gz": {
+   "sha256": "70ed14486e047935035d4352d3f7cd2b7bf72e61ffba996ed3d0c46ff92c1017",
+   "content_sha256": "4c12759577ba6ed55e31d6c17cf1f8f484548e80dd21958f718111ecdfdc94f7",
+   "bytes": 2362,
+   "what": "a synthetic target-3 store of the agh toy with entries of orders 1 and 2 (hatDelta1 at (0,0), (1,0) and hatDelta2 at (0,0), (1,0) on src_X classes; DeltaS2 = a ghost-number-0 src_X basis element with its antighost image; the rest zero)",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "antighost/sm_t2_insertion.json.gz": {
+   "sha256": "99a07aea6bda11af95edf7afdf346f3180ffbfe5b7275efe79f89f08fe995c9f",
+   "content_sha256": "190b494f8634effbef87f2fd2c1f5b56d33c34696a82cf2bd9d714df8909e71d",
+   "bytes": 54245,
+   "what": "the oracle's insertion model of sm_t2_store (coupling form, Feynman gauge); no antighost_images block (every source coordinate zero)",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "antighost/sm_t2_store.json.gz": {
+   "sha256": "98fcb2e9980650d9ebf99e6e64950b230411697373e6c5df32dc89c016ea2c44",
+   "content_sha256": "8b273c64044666a4d2a8cd36e9349cf333d9e98acd28dda733cf5f2634707d71",
+   "bytes": 34959,
+   "what": "the one-family SM order-1 store at target 2 (the Python driver's store: fitted in D = 6, not verified)",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; copy of the package's output, gzip -9n"
+  },
+  "antighost/su2_insertion.json.gz": {
+   "sha256": "a072180faf528ce722a129d45067ffee2f859db28013159a0bfc142f84695bce",
+   "content_sha256": "243c803e61f5a9bd3a557ced75138e2f9e82d38cf868da83207aff74981097d3",
+   "bytes": 5626,
+   "what": "the oracle's insertion model of written/su2/chiral_su2_target2_store.json.gz (coupling form, Feynman gauge)",
+   "section": "antighost",
+   "origin": "the frozen oracle plus with_antighost_images; an export script that is not part of the repository"
+  },
+  "bases/sm_counterterm_Q.json.gz": {
+   "sha256": "8e580182a505e09efb3fffbd94b7f6fab32038a633d8d10f9e58d7f909a603ae",
+   "content_sha256": "e64cad3f82e2fc62c07f01e7e15de9c09917be53aaf9f4dc402082c7b84c7f35",
+   "bytes": 48387,
+   "what": "counterterm_Q basis of sm: names, canonical strings, values",
+   "section": "bases",
+   "origin": "computed"
+  },
+  "bases/sm_one_family_all_order_g0.json.gz": {
+   "sha256": "c16c71e0d256f1142505e20a02a9c4608b7b9226037b5f5b4124ddfd04771c5d",
+   "content_sha256": "7cf26289321e919e8823f799669118d39595e70d00f98e5f4485c9498436d277",
+   "bytes": 19942,
+   "what": "all-order basis B_0 of sm_one_family: stable names, digests, canonical strings, values",
+   "section": "bases",
+   "origin": "computed"
+  },
+  "bases/sm_one_family_all_order_g1.json.gz": {
+   "sha256": "57318fd5b3f42c0713ae9a3eecbc6fdb99ce737ef39923dbf45b503f3bab31af",
+   "content_sha256": "db7419b923eb127d485fc38544825a918a381bff0a5e1e7ff9dd25ff8a6cfe56",
+   "bytes": 68342,
+   "what": "all-order basis B_1 of sm_one_family: stable names, digests, canonical strings, values",
+   "section": "bases",
+   "origin": "computed"
+  },
+  "bases/sm_one_family_breaking_N.json.gz": {
+   "sha256": "b7c9f3c3f1410ffb1a900dc60e0fbc5273f43bc824a70490afbf37dd693c68be",
+   "content_sha256": "505e116dbc99bd7e93ade9fb66416824dcb82f6f1007ef78f46d5d412587b49c",
+   "bytes": 32889,
+   "what": "breaking_N basis of sm_one_family: names, canonical strings, values",
+   "section": "bases",
+   "origin": "computed"
+  },
+  "bases/sm_one_family_counterterm_Q.json.gz": {
+   "sha256": "db326a8981cd0da77ed1117a3758d52a4d81b93481873f2aa845c1f3ef1bb5e4",
+   "content_sha256": "58666eaad764f1187a85c028a7416a54aba168dc5385b7d39795d450837ee3d2",
+   "bytes": 13637,
+   "what": "counterterm_Q basis of sm_one_family: names, canonical strings, values",
+   "section": "bases",
+   "origin": "computed"
+  },
+  "bases/toy_flavour_counterterm_Q.json.gz": {
+   "sha256": "dcbfec72abdbbd341aabe10916924781f8a3ba3ebc1b05a9b8cc1e889f9fb6c5",
+   "content_sha256": "9dd2d353f2253256c5717434eafcd23ba47e30a4be591118ffd7e1e88d120322",
+   "bytes": 13574,
+   "what": "counterterm_Q basis of toy_flavour: names, canonical strings, values",
+   "section": "bases",
+   "origin": "computed"
+  },
+  "bases_rows/bd.json.gz": {
+   "sha256": "54d9cd92b5415360266be0605c757b364a22bd3e74c8cc43028dbebf85534747",
+   "content_sha256": "cdc2e7ecff97539f17447913375a3dcdfd627b9542f9b4a3817d01922b2cd933",
+   "bytes": 44624,
+   "what": "bd_singular closedness of the one-family singular basis and bd_split of every one-family Q element",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/brank.json": {
+   "sha256": "63e952fe796e6cf408a53862ac194578a26f833e4e96b3956da5feb51ff0026c",
+   "content_sha256": "63e952fe796e6cf408a53862ac194578a26f833e4e96b3956da5feb51ff0026c",
+   "bytes": 389,
+   "what": "ranks of b on Q for one and three families on the ghost-1 rows of the matching layout, two primes",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/counts_rows.json": {
+   "sha256": "c5c98d787d716093c4f4c67a0976dae7c9e947a86ea0e9390151f2060af6fc4c",
+   "content_sha256": "c5c98d787d716093c4f4c67a0976dae7c9e947a86ea0e9390151f2060af6fc4c",
+   "bytes": 2988,
+   "what": "the oracle's own order-1 singular fit layout (matching._counts, D = 6) of three families: layout and ranks on two primes",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/counts_rows_0.u32.gz": {
+   "sha256": "b9b59d161ba7c98621033db775932be43877c333b3821b31117e22693df05d6d",
+   "content_sha256": "72d4ae1451bf84438df3437e4e40ab04ddcef55bafa976a54c82e00869f46ce6",
+   "bytes": 60383,
+   "what": "those rows (little-endian uint32), standard prime, salt 11",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/counts_rows_1.u32.gz": {
+   "sha256": "2f642c871eddb44a09146a674676f82eff833344d3792ff2a2b4bf7f0e95a675",
+   "content_sha256": "8ca82eab42efaaedcfd63a8fd9c0ff30060f0e4fe29d08580cb04f1dbb4bc660",
+   "bytes": 60099,
+   "what": "those rows on the second prime, salt 12",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/dsized.json": {
+   "sha256": "fa7a5c7398bcf1caa24e9ff9ca0d93db7eed12255bfb2b3e03e8758f4f191bd9",
+   "content_sha256": "fa7a5c7398bcf1caa24e9ff9ca0d93db7eed12255bfb2b3e03e8758f4f191bd9",
+   "bytes": 3323,
+   "what": "rows of the three-family singular basis sized by the d-dimensional count per class, ranks on two sample sets",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/dsized_rows_0.u32.gz": {
+   "sha256": "20a32e517ad400d4a0777db6e5f9c7eff48011b07b2ee9fecc9fee9e59861251",
+   "content_sha256": "c59011a10c5cb7e80206580237fe06a9b12a2a4506a95e8ba10225d298d5e2e2",
+   "bytes": 85778,
+   "what": "those rows (little-endian uint32), standard prime, salt 51, point seed 303",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/dsized_rows_1.u32.gz": {
+   "sha256": "8824f10b61c4ab6acef4dcd4926856ed9ec8f21bb847b67a59f151337a5b2e7a",
+   "content_sha256": "0da6c08fe49bbf44adc44638e363ee3cfc9db7e313dd0428ce24a8b26985d839",
+   "bytes": 85405,
+   "what": "those rows on the second prime, salt 52, point seed 404",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/kernel1.json.gz": {
+   "sha256": "3caf01630b2d19fba5797f226831f8a384166d19dd283d92878923caf15a45d2",
+   "content_sha256": "52478449f79dc1b3a350d06bea494e00104ecea024022d0763404aa01e5dacf2",
+   "bytes": 7854,
+   "what": "the kernel analysis (invariant_directions) of b on the one-family Q",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/n3.json.gz": {
+   "sha256": "f06dfa7d2fcc5e17addc6aa6006ebdee4ecccd1f45fbc81962a40758d9ef5a53",
+   "content_sha256": "6228c4bb3acdef8d5350342f8ff9dcc52971f21ea12fa1ab85e7bce11daabe85",
+   "bytes": 108373,
+   "what": "the three-family breaking basis N (2,892 elements): names and densities",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/null_rows.json": {
+   "sha256": "1869d5ed46db1f93a1e8fdf9b72af2936c168a9e9c58dbc58dfc0a9f0c7d37c2",
+   "content_sha256": "1869d5ed46db1f93a1e8fdf9b72af2936c168a9e9c58dbc58dfc0a9f0c7d37c2",
+   "bytes": 79476,
+   "what": "names, kinds, null spaces and blocks of the ghost-0 rows of the three-family singular basis on two sample sets",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/oracle_layout.json": {
+   "sha256": "7204fa30739c3b90ded1a71523e6eafaaaf0cc146220154814b926d8614c123a",
+   "content_sha256": "7204fa30739c3b90ded1a71523e6eafaaaf0cc146220154814b926d8614c123a",
+   "bytes": 2895,
+   "what": "the rank of the three-family singular basis on the rows of the oracle's own order-1 fit (matching._counts, D = 6), two primes",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/rows_0.u32.gz": {
+   "sha256": "e693cb4504ff3626e9b36f3b7d6ebce8ac3d99af58a66289cfb910a880f0de08",
+   "content_sha256": "961da5fa188afae7435e086b9a96fbc6569b5119db38dc18b5b36b9b31499449",
+   "bytes": 47253,
+   "what": "the ghost-0 rows (911 x 603, little-endian uint32) of the three-family singular basis, standard prime, salt 51, point seed 303",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/rows_1.u32.gz": {
+   "sha256": "084260bd6c660e50b100cbcc71fa659c76026900aa2237b2f4e70b54f0f4645f",
+   "content_sha256": "af956c5ae9172b6129b7907f531dac2214c576143a4995cf93497efdb389e8bb",
+   "bytes": 47055,
+   "what": "the same rows on the second prime, salt 52, point seed 404",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/singular1.json.gz": {
+   "sha256": "b7b138731e2966dbbac4694ecca8d7df375bec6dfaec263a7de1cf62e21579f5",
+   "content_sha256": "b81b1b4ea398be7793a252b591a36ffa0516bc2a572a08844eae6df4394e201b",
+   "bytes": 6806,
+   "what": "the singular basis of sm_one_family: continued names and elements, evanescent elements (densities)",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/singular3.json.gz": {
+   "sha256": "ca5848b26a530c9ed484d8accfcf59194ad4c060718669741e861c30dcda9cff",
+   "content_sha256": "759310a37479c5a60938ab2276e3915458cfaff85e6356f4ace76bcca569e3da",
+   "bytes": 6178,
+   "what": "the singular basis of sm: continued names, evanescent elements (densities)",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/spurion.json": {
+   "sha256": "3876c469851d05b3ccd89179eac2cc27496f824a8bef8f2b18a1ec28fdb1bae9",
+   "content_sha256": "3876c469851d05b3ccd89179eac2cc27496f824a8bef8f2b18a1ec28fdb1bae9",
+   "bytes": 3754,
+   "what": "spurion_charges of sm_one_family, sm, toy_flavour at orders 0 and 1",
+   "section": "bases_rows",
+   "origin": "export from python/hepkit_renorm at commit 85a68ac6a by an export script that is not part of the repository"
+  },
+  "bases_rows/support_dumps.json": {
+   "sha256": "cba523a8e35796b86ebb4bb3c71060c5724746a58e1965456dcbe92f5fd5e04e",
+   "content_sha256": "cba523a8e35796b86ebb4bb3c71060c5724746a58e1965456dcbe92f5fd5e04e",
+   "bytes": 41282,
+   "what": "per class (one-family SM) the number of graphs at order 1, and at order 2 whether the class has a graph (1 or 0)",
+   "section": "bases_rows",
+   "origin": "independent count of the classes"
+  },
+  "bstar/admission_reference.json": {
+   "sha256": "5cadf99d76cdd3b6e35f18806e63ae8cbbb3defb4bfba60fd6fbc73e46018e39",
+   "content_sha256": "5cadf99d76cdd3b6e35f18806e63ae8cbbb3defb4bfba60fd6fbc73e46018e39",
+   "bytes": 2907,
+   "what": "the admission check's reference on the committed model files: legs checked, legs per role, chirality per Dirac field, fields with two chiralities, problems",
+   "section": "bstar",
+   "origin": "a leg scan in Python (its sha256 in the file), run on the decompressed fixtures golden/sm_one_family_bmhv.json.gz, written/sm_bmhv.json.gz, written/sm_bmhv_mass_basis.json.gz; its printed output parsed"
+  },
+  "bstar/chain.json": {
+   "bytes": 65907,
+   "content_sha256": "69e07af153754cd7fc668ff89657109460365a6594ce5474cd73cb8f846e2246",
+   "origin": "copy of python/hepkit_renorm/tests/data/remainders_p8/chain.json (generated by export_p8.py of that directory; sha256 as in its MANIFEST.json)",
+   "section": "bstar",
+   "sha256": "69e07af153754cd7fc668ff89657109460365a6594ce5474cd73cb8f846e2246",
+   "what": "the oracle's plain B* formation on the exact toy slice (inputs and outputs)"
+  },
+  "bstar/locality.json": {
+   "bytes": 15257,
+   "content_sha256": "16b8b4de4d580ea99381408fe5b776f23f1ae5c295b3b8a6a4f730a53d404506",
+   "origin": "copy of python/hepkit_renorm/tests/data/remainders_p8/locality.json (generated by export_p8.py of that directory; sha256 as in its MANIFEST.json)",
+   "section": "bstar",
+   "sha256": "16b8b4de4d580ea99381408fe5b776f23f1ae5c295b3b8a6a4f730a53d404506",
+   "what": "C5 and identity inputs that the oracle refuses or accepts"
+  },
+  "bstar/stores.json": {
+   "bytes": 328118,
+   "content_sha256": "e3e2cbb1efed57f913d4c0f7d3fcebb5bf6506233a91e623cfa535cb06a9b06a",
+   "origin": "copy of python/hepkit_renorm/tests/data/remainders_p8/stores.json (generated by export_p8.py of that directory; sha256 as in its MANIFEST.json)",
+   "section": "bstar",
+   "sha256": "e3e2cbb1efed57f913d4c0f7d3fcebb5bf6506233a91e623cfa535cb06a9b06a",
+   "what": "plain stores, the store checks called on them and the oracle's outcome"
+  },
+  "bstar/toy_bstar_reference.json": {
+   "bytes": 79350,
+   "content_sha256": "df2bc5e790d5f2999dc12c809c9f0a0ffc1f1c1438ef77639331c5bfc7283554",
+   "origin": "the reference toy_bstar_reference.json (exact rational toy engine, sha256 24e0929250241c2ab27b3e4ac17e87c560624d8ed9254f8b5a24a2f249e02bd9), fields kept: Estar, Estar_depth, aux_keys_stored, aux_keys_stored_window_r_minus_k_le, class_keys_Kf, class_keys_transcendental, deltaS_Bstar_pole_j, gate2_P_eta0_terms, ghost, hatDelta_depth, hatDelta_loop_and_tree_parts, hatDelta_star, order",
+   "section": "bstar",
+   "sha256": "df2bc5e790d5f2999dc12c809c9f0a0ffc1f1c1438ef77639331c5bfc7283554",
+   "what": "the exact B* toy reference, per family and class: class keys, E*, hatDelta*, their loop and tree parts, the stored auxiliary keys, the poles (trimmed copy)"
+  },
+  "bstar/witness.json": {
+   "bytes": 6036,
+   "content_sha256": "de9d27372dd18f240156651853487bc6ae130e3626eb698625f88911fdac1482",
+   "origin": "copy of python/hepkit_renorm/tests/data/remainders_p8/witness.json (generated by export_p8.py of that directory; sha256 as in its MANIFEST.json)",
+   "section": "bstar",
+   "sha256": "de9d27372dd18f240156651853487bc6ae130e3626eb698625f88911fdac1482",
+   "what": "C12 records, the oracle's witnesses and refusals, C10 (a') record validity"
+  },
+  "btable/sm_one_family_images.json.gz": {
+   "sha256": "cf8d4e5dbe6407f54bf1a4203cbec3ba715492f40603b765bd320ae8e3af1ab0",
+   "content_sha256": "8d03254798cf868883496208cce30d94175d16724acb53663b3a6c337ab2e996",
+   "bytes": 46756,
+   "what": "the images b Q_alpha of the one-family counterterm basis (couplings as symbols): canonical strings, values at the parameter values of the samples",
+   "section": "btable",
+   "origin": "computed"
+  },
+  "btable/sm_one_family_random_1.json.gz": {
+   "sha256": "68b17a8947910bf83e52d093f62e6736dd8d0c2b0134cd55f3ef2740af75535f",
+   "content_sha256": "cc99d3e17c817456c10660445aa57853b7698b9cf9fcb1e8f8d5d5fa88ef0e5e",
+   "bytes": 5709,
+   "what": "b Q_alpha = sum B N_beta of the one-family bases at a random rational point (exact rationals, [re, im])",
+   "section": "btable",
+   "origin": "computed"
+  },
+  "btable/sm_one_family_random_2.json.gz": {
+   "sha256": "257f48c76c435552fa35a8258cc1607232812cb5b925a62ca11d5857836e33cc",
+   "content_sha256": "377d615547ef02458271e7fc6e8dfad3bdf912161b316a7dc4d321a7cd97243b",
+   "bytes": 5709,
+   "what": "b Q_alpha = sum B N_beta of the one-family bases at a random rational point (exact rationals, [re, im])",
+   "section": "btable",
+   "origin": "computed"
+  },
+  "btable/sm_one_family_unit.json.gz": {
+   "sha256": "38e5cf6c0983e530b19c48b18d02b03c2ea0f63b9dbcc1cf7a5fa6b15591cedc",
+   "content_sha256": "7bd6165b327047c83e7877a75f04819e003f246549320112684e540d8b299cce",
+   "bytes": 5402,
+   "what": "b Q_alpha = sum B N_beta of the one-family bases at unit couplings (exact rationals, [re, im])",
+   "section": "btable",
+   "origin": "computed"
+  },
+  "classes/sm.json.gz": {
+   "sha256": "8dda8cb10d02a359b25791931cb236fa7879cd276eea0cd418d16f9f0dff113d",
+   "content_sha256": "e28ec1e6daffc76ce97c919b0bdd9c365393e5d723801b0520adf9581ddf7e56",
+   "bytes": 3582,
+   "what": "leg classes of sm with structure counts",
+   "section": "classes",
+   "origin": "computed"
+  },
+  "classes/sm_one_family.json.gz": {
+   "sha256": "12b9b48887ab47e4a71042e3f5fc2cc8b9ddda0c490addbd008b30f3cab035e2",
+   "content_sha256": "2453bea66f580357ac6e526c7df258b9ab0bd47edf28d06f386e1261dda5829a",
+   "bytes": 3678,
+   "what": "leg classes of sm_one_family with structure counts",
+   "section": "classes",
+   "origin": "computed"
+  },
+  "classes/toy_flavour.json.gz": {
+   "sha256": "b5fd2f4973575c25ec90e2c38d4155e174cfd5f1260c8b23c4f3450b2975de45",
+   "content_sha256": "7cb5f510a6e3011de88f1dec3511d4d635592292a87cadb6a48f14016919a7ea",
+   "bytes": 934,
+   "what": "leg classes of toy_flavour with structure counts",
+   "section": "classes",
+   "origin": "computed"
+  },
+  "d18_result_format1.json": {
+   "sha256": "4d1a54304a606576a7c18ff3845b8a776e9a1d4774ff3b9a8d4a7ef5d54c22c4",
+   "content_sha256": "4d1a54304a606576a7c18ff3845b8a776e9a1d4774ff3b9a8d4a7ef5d54c22c4",
+   "bytes": 2285,
+   "what": "an order-1 result file of the form /1; the reader refuses it BY FORMAT",
+   "section": "d18_result",
+   "origin": "written by the result writer of that form; afterwards the digests of the plan and of the verdict were changed by hand, to go with ng_reader/order1_plan.json.gz and order1_verdict.json.gz"
+  },
+  "d18_result_format2.json": {
+   "sha256": "586dbf07c07e4164b6ac35784e1401bf22d75d81c045ebbf6270e1c9ee268ecc",
+   "content_sha256": "586dbf07c07e4164b6ac35784e1401bf22d75d81c045ebbf6270e1c9ee268ecc",
+   "bytes": 2448,
+   "what": "an order-1 result file of the form /2; the reader refuses it BY FORMAT",
+   "section": "d18_result",
+   "origin": "written by the result writer of that form; afterwards the digests of the plan and of the verdict were changed by hand, to go with ng_reader/order1_plan.json.gz and order1_verdict.json.gz"
+  },
+  "d18_result_format3.json": {
+   "sha256": "4eaa2eca916fc7100a0242d0dbe5bbd3d7c85eee4adf6c723c6b216e7be40301",
+   "content_sha256": "4eaa2eca916fc7100a0242d0dbe5bbd3d7c85eee4adf6c723c6b216e7be40301",
+   "bytes": 2365,
+   "what": "an order-1 result file of the form /3",
+   "section": "d18_result",
+   "origin": "written by the result writer of that form; afterwards the digests of the plan and of the verdict were changed by hand, to go with ng_reader/order1_plan.json.gz and order1_verdict.json.gz"
+  },
+  "evaluator/matching_chiral_qed.json.gz": {
+   "sha256": "f85702d6fe86772fb09e747ccbfe80564e90710fec1c46804690c73aba23fabf",
+   "content_sha256": "9b1f8980e1fc72a946b028ee8293276e84f493128b1601005e1654c7bac772c3",
+   "bytes": 4988,
+   "what": "values of every functional of orders/matching_chiral_qed.json.gz on every class it lives in",
+   "section": "evaluator",
+   "origin": "computed"
+  },
+  "evaluator/matching_more.json.gz": {
+   "sha256": "6dc6847c02f47b2c8e6916f707d1df71ae40d2d246f7740e35a1f243f8fb7418",
+   "content_sha256": "d2304017ad92724f56bdea9721fb294c7479851d80b40bf65b4b367183321d9b",
+   "bytes": 2544,
+   "what": "values of every functional of orders/matching_more.json.gz on every class it lives in",
+   "section": "evaluator",
+   "origin": "computed"
+  },
+  "evaluator/paths.json.gz": {
+   "sha256": "354f24e251133842ef3a2c486ca8bb4223f43d0c2a044cad3e1b02eef8b8807d",
+   "content_sha256": "bb88190b67d0b32825dff922c68e614b7513a8b2afadbc9ebc4be89b961c32ab",
+   "bytes": 4770,
+   "what": "functionals that exercise the paths of an evaluator (traces, dsym, gamma5, conjugates, powers, delta)",
+   "section": "evaluator",
+   "origin": "computed"
+  },
+  "evaluator/writer_order2.json.gz": {
+   "sha256": "f48ce99aa9902377613d8491e5cef081f88b88c0c62d6d6c66dd8ae817542e39",
+   "content_sha256": "acc0ae4e53d634b88cb8b364a6334b96afa2599d5d2d2c50fe2184d7929da21f",
+   "bytes": 5363,
+   "what": "values of every functional of orders/writer_order2.json.gz on every class it lives in",
+   "section": "evaluator",
+   "origin": "computed"
+  },
+  "fields/sm.json": {
+   "sha256": "9a5434b8acab4267ee23266474b7fbf29023268dc4a216116d6797a4dbfe8cf1",
+   "content_sha256": "9a5434b8acab4267ee23266474b7fbf29023268dc4a216116d6797a4dbfe8cf1",
+   "bytes": 20463,
+   "what": "field table of sm",
+   "section": "fields",
+   "origin": "computed"
+  },
+  "fields/sm_one_family.json": {
+   "sha256": "d011e1f58f6afd05ea1d913566e44177a81a55d8df3534f9d7d1fc0ce1f8975a",
+   "content_sha256": "d011e1f58f6afd05ea1d913566e44177a81a55d8df3534f9d7d1fc0ce1f8975a",
+   "bytes": 18799,
+   "what": "field table of sm_one_family",
+   "section": "fields",
+   "origin": "computed"
+  },
+  "fields/sm_one_family_without_E.json": {
+   "sha256": "f836c3fab09736d634ed2309ebe2dc5e5d9c1448d018f019f0dfd6f47b0ac265",
+   "content_sha256": "f836c3fab09736d634ed2309ebe2dc5e5d9c1448d018f019f0dfd6f47b0ac265",
+   "bytes": 17506,
+   "what": "field table of sm_one_family_without_E",
+   "section": "fields",
+   "origin": "computed"
+  },
+  "fields/toy_flavour.json": {
+   "sha256": "9d22423c1f4250723a09b1fd51d088fcd1adcc4de88c543cdc5f0ed4fdb77dd9",
+   "content_sha256": "9d22423c1f4250723a09b1fd51d088fcd1adcc4de88c543cdc5f0ed4fdb77dd9",
+   "bytes": 7779,
+   "what": "field table of toy_flavour",
+   "section": "fields",
+   "origin": "computed"
+  },
+  "forest_records/records_sample.json.gz": {
+   "sha256": "a93f5710da15e3ba440260be30be64401fe51706d0e8b3a894246832909b50fb",
+   "content_sha256": "42c68bd7e02ed12e8720804191146c456a603e841ad85f996bb22e6995363d0b",
+   "bytes": 55523,
+   "what": "per-graph records of the one-loop forest run of four classes (B B, W H Hdag, G Q Qbar, gh_W Q src_Q: 125 component diagrams), the records trimmed to the fields the reader checks and the translator reads (engine_checks, engine_c12, key_form, loop_ratio, position among them), with the model file they were generated from",
+   "section": "forest_records",
+   "origin": "GammaLoop forest under BMHV through crates/gammalooprs/tests/uv_bmhv_order1.rs (order1_graphs), model crates/gammalooprs/tests/resources/uv_bmhv/sm_slice/sm_one_family_bmhv_bstar_insertions.json; bundled by a JSON dump with sorted keys, gzip -9, mtime 0"
+  },
+  "functionals/sm_one_family_store.json.gz": {
+   "sha256": "f5a34929ab3f5289c23d4dbce0dbbfa02abbcdbdb76cf037cc7fd2c424190408",
+   "content_sha256": "e981404100894d41a63b2304833d4deb5d846d3bc1b3df9c4f387f0e5e86479c",
+   "bytes": 11454,
+   "what": "values of every Laurent coefficient of sm_one_family_store.json.gz on every class",
+   "section": "functionals",
+   "origin": "computed"
+  },
+  "functionals/sm_store.json.gz": {
+   "sha256": "eb05e7aa1e1d13d2de70e346a513d707cce8931f77da6483b2be4f5379946caa",
+   "content_sha256": "c0a51d0171475785901d5735f2bf7c657b4aa25d5ad8ae34d9d453ac71cfaca2",
+   "bytes": 7987,
+   "what": "values of every Laurent coefficient of sm_store.json.gz on every class",
+   "section": "functionals",
+   "origin": "computed"
+  },
+  "golden/all_order_manifest_sm_one_family.json": {
+   "sha256": "0f0e4743d4e4d6f249cdfc7f4eca5f24f404224a81890ce90f252851d2dd287e",
+   "content_sha256": "0f0e4743d4e4d6f249cdfc7f4eca5f24f404224a81890ce90f252851d2dd287e",
+   "bytes": 60863,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "copy of python/hepkit_renorm/tests/data/all_order_manifest_sm_one_family.json, its origin text shortened"
+  },
+  "golden/class_results_golden.json": {
+   "sha256": "73b456fc39cabf92465374c45721aa1a59daf39bca9a1ef4d1163897bcd18dff",
+   "content_sha256": "73b456fc39cabf92465374c45721aa1a59daf39bca9a1ef4d1163897bcd18dff",
+   "bytes": 659240,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "copy of python/hepkit_renorm/tests/data/class_results_golden.json, its origin text shortened"
+  },
+  "golden/final_counterterms.json": {
+   "sha256": "37267f6f4522168034fdbbd5eddf6210e92360cf6eb1b13ce006002929efe1eb",
+   "content_sha256": "37267f6f4522168034fdbbd5eddf6210e92360cf6eb1b13ce006002929efe1eb",
+   "bytes": 48061,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "copy of python/hepkit_renorm/tests/data/final_counterterms.json, its origin text shortened"
+  },
+  "golden/sm_one_family_bmhv.json.gz": {
+   "sha256": "144c1d6a013bfeff82930e52fd3e9caf638c2db3103bfe2b3223216578a3302a",
+   "content_sha256": "d4fff890f4477bcf3110afefaa13ef6b22de05bb6d2ae327c9fe999d47271b47",
+   "bytes": 45629,
+   "what": "the committed generated model (format version 2)",
+   "section": "golden",
+   "origin": "gzip of python/hepkit_renorm/models/generated/sm_one_family_bmhv.json"
+  },
+  "golden/sm_one_family_order_data.json.gz": {
+   "sha256": "b3254d7b69bc1659bbc280218672baed90e021e98ff936ae464373bbad3fa4fe",
+   "content_sha256": "c222f2997eb7ae491d2b71fc32c624e76c292c61b210397eeec457102c61abf2",
+   "bytes": 8549,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "verbatim copy of python/hepkit_renorm/tests/data/sm_one_family_order_data.json.gz"
+  },
+  "golden/sm_one_family_store.json.gz": {
+   "sha256": "7ba6433463a2b4f47291dc7448eb4cf3cbf4ec7fbc90f09a30a8bead6eb72d75",
+   "content_sha256": "27bb91f685e6a87bc8f8aceb998a17476d14098b539fa99e7a88a8922a347f4f",
+   "bytes": 23610,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "verbatim copy of python/hepkit_renorm/tests/data/sm_one_family_store.json.gz"
+  },
+  "golden/sm_order_data.json.gz": {
+   "sha256": "6ab3fe3122401f8c8671d4ecf42d00a63c634b520fa21c713c172af4b16627f4",
+   "content_sha256": "a394de37ae030149f79421b9d2456c0bbf8274e3ad21fa89a4a1cf598881d4f9",
+   "bytes": 9552,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "verbatim copy of python/hepkit_renorm/tests/data/sm_order_data.json.gz"
+  },
+  "golden/sm_solve_golden.json": {
+   "sha256": "aa54900f0b0ed95be66157af2f90d9f4da892502f692e09088475d4182aafb61",
+   "content_sha256": "aa54900f0b0ed95be66157af2f90d9f4da892502f692e09088475d4182aafb61",
+   "bytes": 4502,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "copy of python/hepkit_renorm/tests/data/sm_solve_golden.json, its origin text shortened"
+  },
+  "golden/sm_store.json.gz": {
+   "sha256": "1e78654c6ce5a5b3f99f68e8cc6763ce8ceec741fe23e0182835a55a51befbdb",
+   "content_sha256": "c8db8e5e06704f7caf8b9c0d6ccd9bfbbdfba120327b05a9fadd670e20c687a7",
+   "bytes": 25762,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "verbatim copy of python/hepkit_renorm/tests/data/sm_store.json.gz"
+  },
+  "golden/sm_unbroken_bmhv.json": {
+   "sha256": "4de0d7074bebd8b9e066bdc828ec9da161b429bbd50c7b4d40d0ac24decf9368",
+   "content_sha256": "4de0d7074bebd8b9e066bdc828ec9da161b429bbd50c7b4d40d0ac24decf9368",
+   "bytes": 83681,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "verbatim copy of python/hepkit_renorm/tests/data/sm_unbroken_bmhv.json"
+  },
+  "golden/st_btable_unit.json": {
+   "sha256": "eac8308ad6b1bf7de03ffa21b072b8f668354033846181c2a52b61c742dc1ca9",
+   "content_sha256": "eac8308ad6b1bf7de03ffa21b072b8f668354033846181c2a52b61c742dc1ca9",
+   "bytes": 21422,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "verbatim copy of python/hepkit_renorm/tests/data/st_btable_unit.json"
+  },
+  "golden/st_engine_golden.json": {
+   "sha256": "0545c32701fbe025e024e996d669bdab624bc70410e1f03c1171044d9f478416",
+   "content_sha256": "0545c32701fbe025e024e996d669bdab624bc70410e1f03c1171044d9f478416",
+   "bytes": 27652,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "copy of python/hepkit_renorm/tests/data/st_engine_golden.json, its origin text shortened"
+  },
+  "golden/stage_a_one_family_bases.json": {
+   "sha256": "fb51c1aa2444880d9e1a212a5072b207860218b3c682b6d655cadc4b579e465b",
+   "content_sha256": "fb51c1aa2444880d9e1a212a5072b207860218b3c682b6d655cadc4b579e465b",
+   "bytes": 13838,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "copy of python/hepkit_renorm/tests/data/stage_a_one_family_bases.json, its origin text shortened"
+  },
+  "golden/stage_a_one_family_outputs.json": {
+   "sha256": "42b5edbc1c70986e2b4ca2072a25fba3ab206262d623dde166d268b0ed368218",
+   "content_sha256": "42b5edbc1c70986e2b4ca2072a25fba3ab206262d623dde166d268b0ed368218",
+   "bytes": 1165,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "copy of python/hepkit_renorm/tests/data/stage_a_one_family_outputs.json, its origin text shortened"
+  },
+  "golden/toy_flavour_order_data.json.gz": {
+   "sha256": "78bf8fe7cfe172d413e3f9e9c28c62b52e5d01e5e012e2818a8db96770954e45",
+   "content_sha256": "6e1bde44cd50014e28f7d9bc11d58b8293be99c17fcaa5c71296875579c0e900",
+   "bytes": 1667,
+   "what": "frozen golden data of the package (see tests/data/README.md)",
+   "section": "golden",
+   "origin": "verbatim copy of python/hepkit_renorm/tests/data/toy_flavour_order_data.json.gz"
+  },
+  "index_model/fragment_multiplets.json": {
+   "sha256": "d4ad49acd47cfc2cd8a80acb1b585ee9847b9bc7b3d3981686f31c891e55b84a",
+   "content_sha256": "d4ad49acd47cfc2cd8a80acb1b585ee9847b9bc7b3d3981686f31c891e55b84a",
+   "bytes": 4703,
+   "what": "the index_model block of a part of the Standard Model in multiplets, wrapped in {\"extensions\": ...}",
+   "section": "index_model",
+   "origin": "written by hand for the format of the index model"
+  },
+  "index_model/sm_colour_sector.json": {
+   "sha256": "cb71be4ac9d7f0eb484d2a2140cac6866953320c53ebfe31822d7a4a61c23ce7",
+   "content_sha256": "cb71be4ac9d7f0eb484d2a2140cac6866953320c53ebfe31822d7a4a61c23ce7",
+   "bytes": 24896,
+   "what": "the rules of S0 and Delta1 between the gluon, its ghost, the right-handed up quark and their sources, cut out of the one-family Standard Model in multiplets",
+   "section": "index_model",
+   "origin": "a selection of the entries of multiplet/sm1f_multiplet_exact_rank.json.gz, none changed (tests/index_model.rs compares them)"
+  },
+  "matching/sm_run.json.gz": {
+   "sha256": "b491e98edf94aeea93e46ea537047c478cfde95d5d5d0d5719707a437f94812d",
+   "content_sha256": "98440802e91c30520490867ea5a0c43d10533a7708c1620f01b25240d3277544",
+   "bytes": 9337,
+   "what": "checks and results of the oracle's three-family run of sm (order 1)",
+   "section": "matching",
+   "origin": "driver run renormalise(\"sm\") (the run that wrote golden/sm_order_data.json.gz, sm_store.json.gz, sm_solve_golden.json; its sm_order_data.json equals the frozen one), run_report.json sha256 d857abcd2fbf4c19a97333a56602587fb19014181a1cb2bfef4ee06a2da3bfaf; exported by an export script that is not part of the repository"
+  },
+  "model_equivalence/loop_order2.json.gz": {
+   "sha256": "4b208fd6f05420f2858ca9ab78d450a9c2cc721c2956ddb0e651cbda48b7bd46",
+   "content_sha256": "0b72189c248cf48e38ae28c387b815a63ce9a4633adef406e701a70889da99b2",
+   "bytes": 20936,
+   "what": "the order-2 insertion model of the one-family Standard Model written by the order loop, whole",
+   "section": "model_equivalence",
+   "origin": "written by the order loop from its order-1 store of 256 classes, gzip -9n"
+  },
+  "model_equivalence/loop_order2_cut.json": {
+   "sha256": "c635d80180695ae7c78a30132366e7e7b96a6ad39f1d99e7394ee6875eaf93c8",
+   "content_sha256": "c635d80180695ae7c78a30132366e7e7b96a6ad39f1d99e7394ee6875eaf93c8",
+   "bytes": 12555,
+   "what": "the order-2 insertion model of the one-family Standard Model written by the order loop, cut to the groups hatDelta1 [B gh_B] [G gh_G] [gh_G D D~], Delta1 [gh_B E E~] [gh_B D D~], DeltaS1 [B B], S0 [G G G]",
+   "section": "model_equivalence",
+   "origin": "cut with a script from model_equivalence/loop_order2.json.gz: the rules of the named groups and the Lorentz structures and couplings they use; particle and parameter tables whole"
+  },
+  "model_equivalence/python_order2.json.gz": {
+   "sha256": "d4f4eed8ea7fe15d982b173f3f90ded2ffa59e92931321616ab92e37bed1f865",
+   "content_sha256": "a774043481419fbe5d024862dc8b6b2656ffd6f7bccb0230e9316fe3ce6a7984",
+   "bytes": 51260,
+   "what": "the Python route's order-2 insertion model, whole",
+   "section": "model_equivalence",
+   "origin": "written by the Python route, gzip -9n"
+  },
+  "model_equivalence/python_order2_cut.json": {
+   "sha256": "6ac654253b6391673fc9f3b9fbf2aea9104fb6c6349354c67160eff478a6d1c9",
+   "content_sha256": "6ac654253b6391673fc9f3b9fbf2aea9104fb6c6349354c67160eff478a6d1c9",
+   "bytes": 13540,
+   "what": "the Python route's order-2 insertion model, cut to the same groups plus deltaS1 [B B]",
+   "section": "model_equivalence",
+   "origin": "cut with a script from model_equivalence/python_order2.json.gz in the same way"
+  },
+  "multiplet/class_record_keyless_gh_G_gh_B_D_src_D_o1.json": {
+   "sha256": "cdf68e55e8944642e899e226588fc50466d175d25d71b83456ca69f5335c2c82",
+   "content_sha256": "cdf68e55e8944642e899e226588fc50466d175d25d71b83456ca69f5335c2c82",
+   "bytes": 5274,
+   "what": "a class record WITHOUT a key (every key of the class zero in the sum): gh_G gh_B D src_D at order 1; the keyless class-record test reads it as an all-zero class",
+   "section": "multiplet",
+   "origin": "the class sum of the order-1 step of the one-family Standard Model"
+  },
+  "multiplet/sm1f_multiplet_exact_rank.json.gz": {
+   "sha256": "a9e7b86a162ab36b725f19f67b5e0f1013ccad22ff98de74bfe7704210d32957",
+   "content_sha256": "829a8ed517ee4cb1d89a1c85c6922de31c3320da7d3756829a8d8c819066f5ae",
+   "bytes": 34224,
+   "what": "the one-family Standard Model in multiplets in the exact-rank row form, with its index-model block; read by the port's class-record reader in the keyless class-record test",
+   "section": "multiplet",
+   "origin": "written by feynkit-multiplet-writer, gzip -9n"
+  },
+  "multiplet/sm_one_family_store_T2_verified.json.gz": {
+   "sha256": "e73bc298fbb0739937a7174de7afb7df83d445ad7dcf0bd537ba0ee54861dee8",
+   "content_sha256": "6c173efa3366ea5b0b7690778cee9c9d2d0df4d1ad2b093147d21a2217d2d3ad",
+   "bytes": 36496,
+   "what": "the verified order-1 store of the one-family Standard Model at target 2, from which rigid_su2/model_order2_minimal.json.gz was written; the port's writer reproduces that model from it table for table",
+   "section": "multiplet",
+   "origin": "written by the order loop; the texts on the origin of its entries shortened; gzip -9n"
+  },
+  "names/sm_one_family_g0.json": {
+   "sha256": "bd4ba573851bb2588b07c20fb5b270034b7b0c10bc6d1ff43d4874654ba4469e",
+   "content_sha256": "bd4ba573851bb2588b07c20fb5b270034b7b0c10bc6d1ff43d4874654ba4469e",
+   "bytes": 51245,
+   "what": "name map of B_0 of sm_one_family: stable name -> signature (exact fingerprint on the exported samples), with the class, form, degree and digest that the name is built from",
+   "section": "names",
+   "origin": "computed"
+  },
+  "names/sm_one_family_g1.json": {
+   "sha256": "aede7bebf8c27e6793ff1ce0a4cc5ef78a28913eaa379226155b2d72dcd84396",
+   "content_sha256": "aede7bebf8c27e6793ff1ce0a4cc5ef78a28913eaa379226155b2d72dcd84396",
+   "bytes": 242655,
+   "what": "name map of B_1 of sm_one_family: stable name -> signature (exact fingerprint on the exported samples), with the class, form, degree and digest that the name is built from",
+   "section": "names",
+   "origin": "computed"
+  },
+  "ng_reader/B_B.class_record.json.gz": {
+   "sha256": "158bd2525d518654857a1912d5a1937e9e9e45a427e90dfbcae4ddd1317b9909",
+   "content_sha256": "13071412360597ff0baa528bc965c07f6c385565d41ea5dbaec83e332387dbcd",
+   "bytes": 2992,
+   "what": "a class record of the order-1 run of sm_ng (the Standard Model with a symbolic number of generations; schema /2, flavour words): class B_B; the tagged reader's and the decoding check's tests read it and planted copies of it",
+   "section": "ng_reader",
+   "origin": "class sum of the order-1 step of sm_ng, gzip -9n"
+  },
+  "ng_reader/H_Hdag.class_record.json.gz": {
+   "sha256": "25def181856632bf9b8391b46d5d6d19c9fbe6a4ff2ac30055ddabf63f48f63b",
+   "content_sha256": "e193a4d19936b0ce5e176380f94afd24c14cd521af8a3d638aac81968a6ac4ec",
+   "bytes": 3182,
+   "what": "a class record of the order-1 run of sm_ng (the Standard Model with a symbolic number of generations; schema /2, flavour words): class H_Hdag; the tagged reader's and the decoding check's tests read it and planted copies of it",
+   "section": "ng_reader",
+   "origin": "class sum of the order-1 step of sm_ng, gzip -9n"
+  },
+  "ng_reader/Q_Qbar.class_record.json.gz": {
+   "sha256": "2a9ee8f5d7fad4fb3cd66a4b3e6569165c8b15bc7d67fb6c09f74065fcec10d4",
+   "content_sha256": "8924f3474d127b3c26931cb80317edcba0608bb08259c716fb9283cacddeacd7",
+   "bytes": 3124,
+   "what": "a class record of the order-1 run of sm_ng (the Standard Model with a symbolic number of generations; schema /2, flavour words): class Q_Qbar; the tagged reader's and the decoding check's tests read it and planted copies of it",
+   "section": "ng_reader",
+   "origin": "class sum of the order-1 step of sm_ng, gzip -9n"
+  },
+  "ng_reader/Q_Ubar_H.class_record.json.gz": {
+   "sha256": "e5e6265faed49eca47979ba1e5c8e4fc2cbd2a2d4c9f5d4a8dfad5eef63ea41a",
+   "content_sha256": "a8703cce691cc95fdfdc66c20fa956c02bbc9174e69b4a6616602a678d25cb51",
+   "bytes": 3009,
+   "what": "a class record of the order-1 run of sm_ng (the Standard Model with a symbolic number of generations; schema /2, flavour words): class Q_Ubar_H; the tagged reader's and the decoding check's tests read it and planted copies of it",
+   "section": "ng_reader",
+   "origin": "class sum of the order-1 step of sm_ng, gzip -9n"
+  },
+  "ng_reader/order1_plan.json.gz": {
+   "sha256": "0b90c5b829e9fc04a37b12edd98e7b384a0ceeb63f364453df3a68dc6a1f3fab",
+   "content_sha256": "cc9db0869bee10d8875344944fd38c23212dbfb71833ee7ccaf4c41361aaec81",
+   "bytes": 28766,
+   "what": "the order-1 plan /3 of sm_ng (256 classes, 202 generated); the decoding check of the tagged reader binds records through it",
+   "section": "ng_reader",
+   "origin": "feynkit-group-graphs plan, gzip -9n; afterwards the labels of the stages were changed by hand, no stage is given for a class (`unlisted`, the digest of the list of stages all zeros), and the digest of the plan is that of the changed text"
+  },
+  "ng_reader/order1_verdict.json.gz": {
+   "sha256": "63ee44f79002ebf898119a35edb4726ede133c3e7ce8061227c71e1dde22284f",
+   "content_sha256": "62e5022d32c433b4e11e9f00e4ff89c70822d45f6732a4362d492f861c090d98",
+   "bytes": 11593,
+   "what": "the end-gate verdict (pass) of the order-1 run of sm_ng, its rows naming each class record by sha256; the decoding check of the tagged reader binds records through it",
+   "section": "ng_reader",
+   "origin": "gammaloop-renorm-forest groups-gate, gzip -9n; afterwards one text and the digest of the plan were changed by hand, to go with order1_plan.json.gz"
+  },
+  "ng_store_o1/sm_ng_store_o1.json.gz": {
+   "sha256": "966e7e146d9ffac5b7a783254a5004d8f3b8c5b59c53dcb9699d463cb0e310d0",
+   "content_sha256": "f31d869cad8194c4bb415e4bdd7f21ffa92dc6a8fba598bc25171dd4efb1e03f",
+   "bytes": 38183,
+   "what": "the order-1 store of sm_ng at target 2 (six entries deltaS1, DeltaS1, E1, deltaS1_eta, hatDelta1, Lambda1; format feynkit-renorm-store/2); tests/ng_order1_store_check.rs compares it with the class records of ng_reader/ at N = 3 and N = 4",
+   "section": "ng_store_o1",
+   "origin": "the order-1 step of sm_ng, gzip -9n"
+  },
+  "order_l/c7_M1_T3.json.gz": {
+   "bytes": 9211,
+   "content_sha256": "40d9f87dbc143a75df04e558f7a2d56af6d0732fcd552d3153d59a38cc9d3464",
+   "origin": "exact toy computation of the derivation of C7 (sympy), file sha256 5c1b5091926b3ba43bd7a974346bdeeacce439216f6b756046aa76b654809268",
+   "section": "order_l",
+   "sha256": "35fc19a847ac12fbfb6f1d17e055af71f24d127161d80e28366968106e6eed32",
+   "what": "C7 on exact toy data: toy family M1, target T = 3; class sums per stratum, residue sets, the verdicts of the correct relation, of every wrong implementation and of the data probes"
+  },
+  "order_l/c7_M2_T3.json.gz": {
+   "bytes": 36423,
+   "content_sha256": "84c299d55b0145c0757237affb7b5c783196ec3fa3a6e1b0f0e73c725bd692f2",
+   "origin": "exact toy computation of the derivation of C7 (sympy), file sha256 a86ab13d227b105724db82bec960a46a210f8513f924ce9ccc14b83b57ab370b",
+   "section": "order_l",
+   "sha256": "ef1b01b73d6af577215caa04f28bb20400562c5bed07025d2cf03fb75f787dcc",
+   "what": "C7 on exact toy data: toy family M2, target T = 3; class sums per stratum, residue sets, the verdicts of the correct relation, of every wrong implementation and of the data probes"
+  },
+  "order_l/c7_t1_L4_Bstar-Eeps.json.gz": {
+   "bytes": 16514,
+   "content_sha256": "e77cb12ecff81fd7a57c4b25d5ba8cb7628074c03657a77297ae73b9bab9c4c2",
+   "origin": "exact toy computation of the derivation of C7 (sympy), file sha256 5d9d8d8ca6ec8cc3fdb43076d74505eb746db07b115bb0766fac2e5a6a78fd18",
+   "section": "order_l",
+   "sha256": "c5292b2d7ed1da741663ca61a3cbd1aed34d18c99d64ba6770f2fda60f1a7163",
+   "what": "C7 on exact toy data: chain toy t1, form B* with E* in eps-form, orders 1-4, target T = 4; class sums per stratum, residue sets, the verdicts of the correct relation, of every wrong implementation and of the data probes"
+  },
+  "order_l/c7_t1_L4_Bstar.json.gz": {
+   "bytes": 16511,
+   "content_sha256": "b74d95270d907bf43055cfb8d81f1e1acade3dec0188eb840aa41c18771ec870",
+   "origin": "exact toy computation of the derivation of C7 (sympy), file sha256 ab7a2b0a063e48dfb6be10372c96943d12ed1e8539a0b297d9e5c652ed3fd112",
+   "section": "order_l",
+   "sha256": "12203e4580ce971cbf550c117732b178e6f8d5559d628f428bffbf97697aafad",
+   "what": "C7 on exact toy data: chain toy t1, form B*, orders 1-4, target T = 4; class sums per stratum, residue sets, the verdicts of the correct relation, of every wrong implementation and of the data probes"
+  },
+  "order_l/toy3_T1.json.gz": {
+   "bytes": 2269,
+   "content_sha256": "63eb7d3f3ca91ebb007c27e1990ff2a6b2ccdb927f9a59312c7f82cae2006201",
+   "origin": "subset of the exact toy reference (sympy; file sha256 224d77b05cb48736bb25422d4f5ae32fcea786e68ce910f51c944ae88861ffe4): T1 classes, graphs in forms B and A with each key split into its rational part and the parts of L, gE, zeta2, zeta3; the mutation values are the recorded negative control of the toy (a mass-free child: graph -89/432, sum -77/432)",
+   "section": "order_l",
+   "sha256": "88b712f6f7ca85ba4017de7cfbd527991cf778212d9985df6a2de7564a6442cb",
+   "what": "per-graph keys and readouts of topology T1 of the exact two-loop/three-loop toy, and its negative control"
+  },
+  "order_loop/sm_loop_store_T2.json.gz": {
+   "sha256": "9023d716d626c48a2215ad93b1df526804a1ad8815b65de131d8d358bcfc2bdc",
+   "content_sha256": "0d793cb524b5d32bbd999db1ce2677d4ff2ff6caeb16c01846055ae507217cd1",
+   "bytes": 32237,
+   "what": "the order loop's one-family Standard Model order-1 store at target 2 with its per-class fit records (forest_order1_through_the_order_loop on 256 classes)",
+   "section": "order_loop",
+   "origin": "written by that slow test, gzip -9n"
+  },
+  "order_step/e_ebar_one_loop.json.gz": {
+   "sha256": "5eae7fb934511e29f6a2397a480620829ffefe1c64a416f328a05b08af5b2f7b",
+   "content_sha256": "c1beef05c520484f8be8c1ddbb5b9627b3274c8edc42e6cc36d6446962f3525c",
+   "bytes": 3665,
+   "what": "the class E Ebar at one loop: the records of its three graphs, their DOT texts and the group record",
+   "section": "order_step",
+   "origin": "an earlier, unpublished build of the engine (20b81be5e8d63b9e88f111cf0db509b6e3cdc13e), `gammaloop renormalize` with the direct method of subtraction (option A), model rigid_su2/model_order2_minimal.json.gz; gzip -9n"
+  },
+  "order_step/l1_l1_one_loop.json.gz": {
+   "sha256": "4cf64525bc4124588312c96b17b205c2269da8eecaab0f7211158cb4106bdda5",
+   "content_sha256": "eee21519536971b92d9d1ebf96e0bb10546aeb678b739cc9a4f9be1ee11cfb2a",
+   "bytes": 4299,
+   "what": "the component tuple L1 L1~ at one loop: the records of its five graphs, their DOT texts and the group record",
+   "section": "order_step",
+   "origin": "an earlier, unpublished build of the engine (20b81be5e8d63b9e88f111cf0db509b6e3cdc13e), `gammaloop renormalize` with the direct method of subtraction (option A), model rigid_su2/model_order2_minimal.json.gz; gzip -9n"
+  },
+  "order_step/own_model_order2.json.gz": {
+   "sha256": "096bc506409c63ad085525628f04297900209f5444de1554851da9bc5a05ce19",
+   "content_sha256": "0b72189c248cf48e38ae28c387b815a63ce9a4633adef406e701a70889da99b2",
+   "bytes": 20958,
+   "what": "the order-2 insertion model written by the port's writer on the order-1 store at target 2",
+   "section": "order_step",
+   "origin": "the same content as model_equivalence/loop_order2.json.gz"
+  },
+  "orders/matching_chiral_qed.json.gz": {
+   "sha256": "65b885befc5c873a8f30ed350b697504470b27839c4011aa4b1e6f9f6552c4bb",
+   "content_sha256": "00bed89ef6d7cc983bf02d425a1e1400aa745d75ab3bd308c346673c00c7973f",
+   "bytes": 7502,
+   "what": "order-2 matching on chiral QED: inputs and exact results",
+   "section": "orders",
+   "origin": "computed"
+  },
+  "orders/matching_more.json.gz": {
+   "sha256": "d326b3f1f7975365b5fce99db619efa2dd3947acf8a4fe0cdc7104494e658162",
+   "content_sha256": "f57aef54cbad63cf59541694ccd70bf33457389e1ddea0671deef6879c546796",
+   "bytes": 2426,
+   "what": "zeta3 channel, non-invariant pole, restoring solve: inputs and exact results",
+   "section": "orders",
+   "origin": "computed"
+  },
+  "orders/writer_order2.json.gz": {
+   "sha256": "2e5b04484c6870f184233779baf3f7123e3ae6d7a5ed88e7d126d3f868c837ea",
+   "content_sha256": "82239684ac1b0a37e2f162aaa8f585db9c5c7a7894fbcfe170aa6f04d81c1acc",
+   "bytes": 71593,
+   "what": "synthetic order-2 store and the four files written from it",
+   "section": "orders",
+   "origin": "computed"
+  },
+  "orders/writer_parameters_one_family.json.gz": {
+   "sha256": "319c1618baee0ba9820676512c8d61cb4f51a4281472af1cbee865d6918f40f1",
+   "content_sha256": "999003168855aa300f401adf4524d80a2e8ef8d8e40bee7e1df47b03b5282c87",
+   "bytes": 62601,
+   "what": "the one-family renormalised model in the internal-parameter form",
+   "section": "orders",
+   "origin": "computed"
+  },
+  "projectors/rc_channels.json": {
+   "sha256": "b7af00b9f03cbfd01daa737a3a5e725aa13fe4e8f722cd76d1bce30814be1bb1",
+   "content_sha256": "b7af00b9f03cbfd01daa737a3a5e725aa13fe4e8f722cd76d1bce30814be1bb1",
+   "bytes": 23728,
+   "what": "channels per class of the top-order class set, by momentum degree (characters, kernel, parity-even counts)",
+   "section": "projectors",
+   "origin": "independent Python count (characters of su(2)+su(2) and the explicit kernel of the generators); copied unchanged apart from the field names"
+  },
+  "record_admission_erased/verdicts.jsonl": {
+   "sha256": "127a3b831ef4cf9104d2f4f5d177a9bc609edd32e49d5b4a8fe357b4a6459416",
+   "content_sha256": "127a3b831ef4cf9104d2f4f5d177a9bc609edd32e49d5b4a8fe357b4a6459416",
+   "bytes": 2345,
+   "what": "the lines of the second decider on the six retained groups of the made-up record crates/zside/tests/vectors/record_rows.json",
+   "section": "record_admission_erased",
+   "origin": "the program zside of the build that wrote the record, `zside decide`, without the head line"
+  },
+  "rigid_su2/README.md": {
+   "sha256": "7e245a2faee31df8f28c5ebbe298eeab747319ff3051b3f1aa8466cb53a90462",
+   "content_sha256": "7e245a2faee31df8f28c5ebbe298eeab747319ff3051b3f1aa8466cb53a90462",
+   "bytes": 300,
+   "what": "the description of the rigid-SU(2) fixture",
+   "section": "rigid_su2",
+   "origin": "written for this directory"
+  },
+  "rigid_su2/model_order2_minimal.json.gz": {
+   "sha256": "d175118bec0fda5683ddf1a0dd528b2d8a158bdeb0c8d4206db72f9ae47deb74",
+   "content_sha256": "fdd4a0d8bf93d6703434a1668c15847a603f9e8825a72644a2c9b09d80b50235",
+   "bytes": 53294,
+   "what": "the order-2 insertion model of the one-family Standard Model in minimal form, read by the rigid-SU(2) check",
+   "section": "rigid_su2",
+   "origin": "see rigid_su2/README.md"
+  },
+  "runs/sm_one_family.json.gz": {
+   "sha256": "25d563d9191f8f35c51e2fcaf13521760fc6c8ed8239808f2bc0dbb779d10554",
+   "content_sha256": "b6371723e0bc7f73bacb61da7347a00ba1770c01b00b683c82235fb36e62956a",
+   "bytes": 7214,
+   "what": "results and checks of the oracle's run of sm_one_family",
+   "section": "runs",
+   "origin": "run of the oracle at 85a68ac6a23a2f1fc876abdd58de06b9f195a136, made before export_fixtures.py had --make-run; run_report.json db4a9cec15f7a175dfe05ba94c5ba8ec5502f8633a7530a2eabf0330204ebf60"
+  },
+  "runs/toy_flavour.json.gz": {
+   "sha256": "9828cc73d267a58b3764a7f6f2d4155f5be838bcd9492add8f0fed455022d3bd",
+   "content_sha256": "421c2e2a9de5eb194b51cc521ab1cb32e5ca664c3ce66047602d8fac623f91a7",
+   "bytes": 4226,
+   "what": "results and checks of the oracle's run of toy_flavour",
+   "section": "runs",
+   "origin": "run of the oracle at 85a68ac6a23a2f1fc876abdd58de06b9f195a136, export_fixtures.py --make-run; run_report.json 6794ebb761447517811277874f3474bf6a43daeb07696e0ce906fa1cd3538af8"
+  },
+  "samples/chiral_qed.json.gz": {
+   "sha256": "1abfaa3d5fb26fc7f75838d31bc6e7e637a95473430fd6a1d8bf432fe7723177",
+   "content_sha256": "ed464b20e1e402d700cd74534a53b698900fd5f8930778a971e30bc83a33b8b4",
+   "bytes": 34021,
+   "what": "explicit samples of chiral_qed",
+   "section": "samples",
+   "origin": "computed"
+  },
+  "samples/sm.json.gz": {
+   "sha256": "61233304d4e2d1da5f45d4a34a33aa77bb484972678b445b05adcd0a33d758cc",
+   "content_sha256": "027decd7de323f21c4c7783735c248aae77c82fa94e056db4ebd82138bafb1a8",
+   "bytes": 681304,
+   "what": "explicit samples of sm",
+   "section": "samples",
+   "origin": "computed"
+  },
+  "samples/sm_one_family.json.gz": {
+   "sha256": "a2e5bfd624053598700e3c457b608e0737177f256425c51c3f97bc6fe9a6ed1d",
+   "content_sha256": "4a19335a1e0a14678604f6b587a4635e2d1402c686eb91e85728af173483947a",
+   "bytes": 902806,
+   "what": "explicit samples of sm_one_family",
+   "section": "samples",
+   "origin": "computed"
+  },
+  "samples/sm_one_family_complex.json.gz": {
+   "sha256": "54e2412ad764b6ff493c32218012a87d630a2163f6a28cd84ed5cb0db9306a75",
+   "content_sha256": "a80ae2ad5222f1a6c203214f114f379359623f66263a3f21ef8ca997479954b8",
+   "bytes": 41546,
+   "what": "explicit samples of sm_one_family_complex",
+   "section": "samples",
+   "origin": "computed"
+  },
+  "samples/toy_flavour.json.gz": {
+   "sha256": "1475a5d5190f3e38fbe7beb778460eb080bca5c9edba044a406170aeae32cdcd",
+   "content_sha256": "6489a73fa75f92ad6e3352dcc2779241e5c208c6deb3354533543cab9207bd5f",
+   "bytes": 66559,
+   "what": "explicit samples of toy_flavour",
+   "section": "samples",
+   "origin": "computed"
+  },
+  "samples/two_u1.json.gz": {
+   "sha256": "963c28cc8742fa269ad519631dfcd9a3583cc7536d1565f908052ff53195c32f",
+   "content_sha256": "2963478f908cf6f0e60330c41764f842fdef390f123cb361407b80906f9e164c",
+   "bytes": 24869,
+   "what": "explicit samples of two_u1",
+   "section": "samples",
+   "origin": "computed"
+  },
+  "scheme_vectors/EXPECTED.tsv": {
+   "sha256": "087d309c1d9645cd95187af054ec27b5f410367cd66b20489bc7cde2540035aa",
+   "content_sha256": "087d309c1d9645cd95187af054ec27b5f410367cd66b20489bc7cde2540035aa",
+   "bytes": 1237,
+   "what": "the outcome of each scheme test vector",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/README.md": {
+   "sha256": "f833457c26c78823587dc37f59f738908502d2843fb2edf9a65603bd6f7fa9c8",
+   "content_sha256": "f833457c26c78823587dc37f59f738908502d2843fb2edf9a65603bd6f7fa9c8",
+   "bytes": 5515,
+   "what": "the description of the scheme test vectors",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/begin_line_at_limit.jsonl.journal": {
+   "sha256": "35f89e878a898691fbf13f675673af47abb491118b28c9ed0372713c696360b1",
+   "content_sha256": "35f89e878a898691fbf13f675673af47abb491118b28c9ed0372713c696360b1",
+   "bytes": 1048576,
+   "what": "a tagged `begin` line padded with spaces to 1048576 bytes with its LF",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/begin_line_over_limit.jsonl.journal": {
+   "sha256": "03028ffa17bd0d2ee43922ecbd366d82a5b5891d40ab6612831d02f8586cd030",
+   "content_sha256": "03028ffa17bd0d2ee43922ecbd366d82a5b5891d40ab6612831d02f8586cd030",
+   "bytes": 1048577,
+   "what": "the same padded to 1048577 bytes with its LF",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/begin_without_newline.jsonl.journal": {
+   "sha256": "25947ed908f60bec158cd938bd2f71e672c7ddf752c38a363cbb06a9e0c92571",
+   "content_sha256": "25947ed908f60bec158cd938bd2f71e672c7ddf752c38a363cbb06a9e0c92571",
+   "bytes": 134,
+   "what": "a complete tagged `begin` object without its newline",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/crlf_direct_begin.jsonl.journal": {
+   "sha256": "406e0bfc50568bc32224dffda38a5fa5bc2a9fc023c85481240115ae997351ce",
+   "content_sha256": "406e0bfc50568bc32224dffda38a5fa5bc2a9fc023c85481240115ae997351ce",
+   "bytes": 167,
+   "what": "the direct `begin` line ending CR LF",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/crlf_tagged_begin.jsonl.journal": {
+   "sha256": "697fa478a55ee7e08a87848f7a849ad0bdfe1c20f4316aa6d1fb51c68fc57b00",
+   "content_sha256": "697fa478a55ee7e08a87848f7a849ad0bdfe1c20f4316aa6d1fb51c68fc57b00",
+   "bytes": 136,
+   "what": "the tagged `begin` line ending CR LF",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/direct_begin.jsonl.journal": {
+   "sha256": "8907704e8853cf5cd38a05c51b073b47f158bc3a28eb817e7fc8515307824824",
+   "content_sha256": "8907704e8853cf5cd38a05c51b073b47f158bc3a28eb817e7fc8515307824824",
+   "bytes": 166,
+   "what": "the direct writer's `begin` line",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/direct_finished_run.jsonl.journal": {
+   "sha256": "8c98c33e5665ad91f762060690fa0e6b36e3e6a878982f2cc511e9dbc0bd4a71",
+   "content_sha256": "8c98c33e5665ad91f762060690fa0e6b36e3e6a878982f2cc511e9dbc0bd4a71",
+   "bytes": 522,
+   "what": "a direct run's whole journal (`begin`, `started`, `done`, `finished`)",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/empty_first_line.jsonl.journal": {
+   "sha256": "afc9f0331100d6f155c9fcba9d049efc09d24ebf9415b1422a2391aad02e20e5",
+   "content_sha256": "afc9f0331100d6f155c9fcba9d049efc09d24ebf9415b1422a2391aad02e20e5",
+   "bytes": 136,
+   "what": "an empty first line, a `begin` line after it",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/escaped_event.jsonl.journal": {
+   "sha256": "69285bee7eab43a9b6112ec0926a96d305ded3343fecea08754104d8c308f0b0",
+   "content_sha256": "69285bee7eab43a9b6112ec0926a96d305ded3343fecea08754104d8c308f0b0",
+   "bytes": 140,
+   "what": "a tagged `begin` line with `\"event\":\"\\u0062egin\"`",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/escaped_scheme.jsonl.journal": {
+   "sha256": "3be497f8d28a42836b5cb89bbbc1745f4a4e2e9c35ce39e1f280c4b101ccbfba",
+   "content_sha256": "3be497f8d28a42836b5cb89bbbc1745f4a4e2e9c35ce39e1f280c4b101ccbfba",
+   "bytes": 171,
+   "what": "a direct `begin` line with `\"lorentz_scheme\":\"bmhv\\u005fdirect\"`",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/escaped_scheme_name.jsonl.journal": {
+   "sha256": "72840825152d64b3a6c6d108669d3b2dd12c520fc8b7132540d6a0789fba117c",
+   "content_sha256": "72840825152d64b3a6c6d108669d3b2dd12c520fc8b7132540d6a0789fba117c",
+   "bytes": 171,
+   "what": "a direct `begin` line with the name `\"lorentz\\u005fscheme\"`",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/first_line_not_an_object.jsonl.journal": {
+   "sha256": "4cffff2eb2460ba47ec06b13a0557bf82f957bebdfd8b04905455bf9b2a3517e",
+   "content_sha256": "4cffff2eb2460ba47ec06b13a0557bf82f957bebdfd8b04905455bf9b2a3517e",
+   "bytes": 10,
+   "what": "`[\"begin\"]`",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/first_line_not_begin.jsonl.journal": {
+   "sha256": "93a11ac53c79ee65dbe506ce282a1d6f24affb7e679e10675eb1e8e5f9cb86d4",
+   "content_sha256": "93a11ac53c79ee65dbe506ce282a1d6f24affb7e679e10675eb1e8e5f9cb86d4",
+   "bytes": 220,
+   "what": "a `started` line first, a `begin` line after it",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/old_direct_begin.jsonl.journal": {
+   "sha256": "7e247b9859c8f26547ec8a1fa7e8d1f88c1fff0bb0206494ce1d729a88307c58",
+   "content_sha256": "7e247b9859c8f26547ec8a1fa7e8d1f88c1fff0bb0206494ce1d729a88307c58",
+   "bytes": 135,
+   "what": "the `begin` line of the early direct writer (no `lorentz_scheme`)",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/old_direct_void_run.jsonl.journal": {
+   "sha256": "c91656e6507abbce72abe24b6aac7f5537eb6f9c5834ca8a8ae02a38ec7e73a5",
+   "content_sha256": "c91656e6507abbce72abe24b6aac7f5537eb6f9c5834ca8a8ae02a38ec7e73a5",
+   "bytes": 384,
+   "what": "that `begin`, `started`, and the old direct writer's `stopped` with `void: true`",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/repeated_event_member.jsonl.journal": {
+   "sha256": "fe640a28437dad19388b84771bc66a231d41927079676d8d4a678f66f877632a",
+   "content_sha256": "fe640a28437dad19388b84771bc66a231d41927079676d8d4a678f66f877632a",
+   "bytes": 153,
+   "what": "`{\"event\":\"started\",\"event\":\"begin\",...}`",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/repeated_member_escaped.jsonl.journal": {
+   "sha256": "f8940887e02cb830d9ae33c8809756b7e92659c5d997e2dd7b932cc8d14b932a",
+   "content_sha256": "f8940887e02cb830d9ae33c8809756b7e92659c5d997e2dd7b932cc8d14b932a",
+   "bytes": 202,
+   "what": "`lorentz_scheme` and `lorentz\\u005fscheme` in one `begin` line",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/repeated_nested_member.jsonl.journal": {
+   "sha256": "8348f72e4608a63e6452e6318455f3b8ea3b4235b7fb9016012842c3bc05a60d",
+   "content_sha256": "8348f72e4608a63e6452e6318455f3b8ea3b4235b7fb9016012842c3bc05a60d",
+   "bytes": 166,
+   "what": "a tagged `begin` line with a nested object `{\"name\":\"a\",\"name\":\"b\"}`",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/repeated_scheme_member.jsonl.journal": {
+   "sha256": "2f0cf00e87d003e934a5767206cf3bcc2093ba6da13e8256b1af00d05383b60e",
+   "content_sha256": "2f0cf00e87d003e934a5767206cf3bcc2093ba6da13e8256b1af00d05383b60e",
+   "bytes": 197,
+   "what": "a direct `begin` line with `lorentz_scheme` twice, both `bmhv_direct`",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/tagged_begin.jsonl.journal": {
+   "sha256": "5828e4500c908eb2912144a3b021a54837466e935ea309f4251b8045fd78c983",
+   "content_sha256": "5828e4500c908eb2912144a3b021a54837466e935ea309f4251b8045fd78c983",
+   "bytes": 135,
+   "what": "the tagged writer's `begin` line",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/tagged_resumed_run.jsonl.journal": {
+   "sha256": "8f665efeab911ac5455c7618ad700b6217687ccf905c3d42a8c6f7fbac4af295",
+   "content_sha256": "8f665efeab911ac5455c7618ad700b6217687ccf905c3d42a8c6f7fbac4af295",
+   "bytes": 599,
+   "what": "a tagged run with `index_model`, resumed (a second `begin` line further down)",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/torn_first_line.jsonl.journal": {
+   "sha256": "2d690607ba2a180dcc469d94a0e5b36152dee45a70bf8d55fb17f62b09bde083",
+   "content_sha256": "2d690607ba2a180dcc469d94a0e5b36152dee45a70bf8d55fb17f62b09bde083",
+   "bytes": 41,
+   "what": "a `begin` line cut mid-way, no newline",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/unknown_scheme_bmhv.jsonl.journal": {
+   "sha256": "074c035f07a037c4e41fe6bea6a711faf914920a53afe5834207e0ebaf4ea486",
+   "content_sha256": "074c035f07a037c4e41fe6bea6a711faf914920a53afe5834207e0ebaf4ea486",
+   "bytes": 159,
+   "what": "a `begin` line with `\"lorentz_scheme\": \"bmhv\"`",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/unknown_scheme_null.jsonl.journal": {
+   "sha256": "3e77b43c2096d695ba4334a50577333aa6246818c2f30ef601bb85a08692edb1",
+   "content_sha256": "3e77b43c2096d695ba4334a50577333aa6246818c2f30ef601bb85a08692edb1",
+   "bytes": 157,
+   "what": "a `begin` line with `\"lorentz_scheme\": null`",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/unparseable_first_line.jsonl.journal": {
+   "sha256": "153ce3d63174b81bf7526100cdc1cf2a9e2cf87426a2d3bcdb5e26e6c9c45603",
+   "content_sha256": "153ce3d63174b81bf7526100cdc1cf2a9e2cf87426a2d3bcdb5e26e6c9c45603",
+   "bytes": 152,
+   "what": "a first line that is not JSON, a `begin` line after it",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "scheme_vectors/zero_bytes.jsonl.journal": {
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "bytes": 0,
+   "what": "0 bytes",
+   "section": "scheme_vectors",
+   "origin": "written by hand for tests/scheme_vectors.rs"
+  },
+  "specs/sm.toml": {
+   "sha256": "55b1a6f3036830cc734917b543302c02cb43b4ec56c1693301d701d04f9b31ed",
+   "content_sha256": "55b1a6f3036830cc734917b543302c02cb43b4ec56c1693301d701d04f9b31ed",
+   "bytes": 2176,
+   "what": "specification of sm",
+   "section": "specs",
+   "origin": "verbatim copy of python/hepkit_renorm/hepkit_renorm/models/sm.toml"
+  },
+  "specs/sm_one_family.toml": {
+   "sha256": "ba1c1d4eabccd711a89942a76686f8aa39a21bde8339de843eea7ab0e2908c42",
+   "content_sha256": "ba1c1d4eabccd711a89942a76686f8aa39a21bde8339de843eea7ab0e2908c42",
+   "bytes": 1556,
+   "what": "specification of sm_one_family",
+   "section": "specs",
+   "origin": "verbatim copy of python/hepkit_renorm/hepkit_renorm/models/sm_one_family.toml"
+  },
+  "specs/sm_one_family_complex.toml": {
+   "sha256": "6403cd0e4cd61431e8caa7d2d03c097c090bbf86d1c14b418c56ca0a0d6cbdef",
+   "content_sha256": "6403cd0e4cd61431e8caa7d2d03c097c090bbf86d1c14b418c56ca0a0d6cbdef",
+   "bytes": 1606,
+   "what": "specification of the one-family model with complex Yukawa couplings (the model of evaluator/paths)",
+   "section": "specs",
+   "origin": "computed"
+  },
+  "specs/sm_one_family_without_D.toml": {
+   "sha256": "382aaadb9f752170390350f817f8db316f22cf6afaee96bfc8e0d5c494169306",
+   "content_sha256": "382aaadb9f752170390350f817f8db316f22cf6afaee96bfc8e0d5c494169306",
+   "bytes": 1067,
+   "what": "specification of sm_one_family_without_D (anomalous)",
+   "section": "specs",
+   "origin": "computed"
+  },
+  "specs/sm_one_family_without_E.toml": {
+   "sha256": "8133349ba60098a77e209a50d2b711aef702b0e5703354ce950aef6ec8ebdb0a",
+   "content_sha256": "8133349ba60098a77e209a50d2b711aef702b0e5703354ce950aef6ec8ebdb0a",
+   "bytes": 1078,
+   "what": "specification of sm_one_family_without_E (anomalous)",
+   "section": "specs",
+   "origin": "computed"
+  },
+  "specs/sm_one_family_without_L.toml": {
+   "sha256": "f9efc92307e9d45cd9da4266a55ac8b98a4906570333cdde1d1a30eb52771e57",
+   "content_sha256": "f9efc92307e9d45cd9da4266a55ac8b98a4906570333cdde1d1a30eb52771e57",
+   "bytes": 1067,
+   "what": "specification of sm_one_family_without_L (anomalous)",
+   "section": "specs",
+   "origin": "computed"
+  },
+  "specs/sm_one_family_without_Q.toml": {
+   "sha256": "b568fd126cc92b8631f779a7d62dbfbfb2b5cd7537438c4f3769336c572cd3b7",
+   "content_sha256": "b568fd126cc92b8631f779a7d62dbfbfb2b5cd7537438c4f3769336c572cd3b7",
+   "bytes": 957,
+   "what": "specification of sm_one_family_without_Q (anomalous)",
+   "section": "specs",
+   "origin": "computed"
+  },
+  "specs/sm_one_family_without_U.toml": {
+   "sha256": "f9fdfd9c71ce2dff5632eb97e6bf6ee1dfb4fc4a9d8edd005368321d747caeea",
+   "content_sha256": "f9fdfd9c71ce2dff5632eb97e6bf6ee1dfb4fc4a9d8edd005368321d747caeea",
+   "bytes": 1065,
+   "what": "specification of sm_one_family_without_U (anomalous)",
+   "section": "specs",
+   "origin": "computed"
+  },
+  "specs/toy_flavour.toml": {
+   "sha256": "112b61b5f382b40e115e226e5b1b10b312a99d90df10c15cc47b63d149d103d6",
+   "content_sha256": "112b61b5f382b40e115e226e5b1b10b312a99d90df10c15cc47b63d149d103d6",
+   "bytes": 1218,
+   "what": "specification of toy_flavour",
+   "section": "specs",
+   "origin": "verbatim copy of python/hepkit_renorm/hepkit_renorm/models/toy_flavour.toml"
+  },
+  "written/sm_bmhv.json.gz": {
+   "sha256": "21918794330a3b7b35536f0790c116b64d4247e67e515ff0c887dfa41194773f",
+   "content_sha256": "2a395a1b7d18ab826a3b6808fbd6e0240ac37c74ce973ac98ffbcf80d2d49481",
+   "bytes": 129575,
+   "what": "the committed three-family renormalised model (general complex Yukawa matrices, format version 2)",
+   "section": "written",
+   "origin": "gzip -9n of python/hepkit_renorm/models/generated/sm_bmhv.json at commit 85a68ac6a"
+  },
+  "written/sm_bmhv_mass_basis.json.gz": {
+   "sha256": "33c4b0063d01c63292c8425c09814ced8995d8724e79d9296331cf17492262ce",
+   "content_sha256": "8548c2b01330a002414335da3294783f698b15e44f37e601b512be03072d8557",
+   "bytes": 104247,
+   "what": "the committed three-family renormalised model in the mass basis (CKM, format version 2)",
+   "section": "written",
+   "origin": "gzip -9n of python/hepkit_renorm/models/generated/sm_bmhv_mass_basis.json at commit 85a68ac6a"
+  },
+  "written/su2/chiral_su2.toml": {
+   "sha256": "4cff22b8fd31e8dea5e9135737c1c193931046c388723d87cde9e00827f2aa22",
+   "content_sha256": "4cff22b8fd31e8dea5e9135737c1c193931046c388723d87cde9e00827f2aa22",
+   "bytes": 911,
+   "what": "chiral SU(2) with one right-handed Weyl doublet (the model of the Python writer test)",
+   "section": "written",
+   "origin": "hepkit_renorm commit 9fc381133 python/hepkit_renorm/tests/data/chiral_su2.toml (sha256 7c6c1afdbaaf7e86...), its header comments shortened; the specification unchanged"
+  },
+  "written/su2/chiral_su2_target2_store.json.gz": {
+   "sha256": "53a59a192a9b1bd52065ce63392ccbf201b6ecd93253656f2eb4fd04baec366a",
+   "content_sha256": "639f0b63ab1968a6f8c14ecd12d16b477f8c2df9adb973c769a6bed065973b18",
+   "bytes": 1481,
+   "what": "synthetic order-1 store of chiral SU(2) at target 2: deltaS1_eta at (1, -1) = (16 pi^2)^-1 g_s^2 Q, Q = gh_G_src_G_b1 restricted to its classes without an antighost leg, E1 = -the same at (0, 0) (the store of the Python test)",
+   "section": "written",
+   "origin": "written by the frozen oracle of this tree (python/hepkit_renorm, tree_store, OrderContext.all_order(0), OrderStore.to_json) with the construction of hepkit_renorm 9fc381133 tests/test_writer_sources.py::test_a_non_abelian_remainder_store_is_written_in_the_parameter_form_and_read_back (its _stored replaced by the restriction to the classes without an antighost or auxiliary leg, the dropped part checked to be the src_A -> src_A + d agh image); gzip -9, mtime 0"
+  },
+  "written/toy/toy_py_insertion_fmb.json.gz": {
+   "sha256": "3bf641f6e2c1f46c9ebb0988935245a168e770a79d605da23fc799cdfd045cd1",
+   "content_sha256": "137be03e8cfce36a925ec385e0428215e80a50d33580e890267830d58c4c9f05",
+   "bytes": 2922,
+   "what": "the insertion model the Python writer writes from the full-minus-barred toy store (the -17/432 model)",
+   "section": "written",
+   "origin": "export from the Python route by an export script that is not part of the repository, gzip -9n; the specification is written as a Rust test"
+  },
+  "written/toy/toy_py_insertion_hatted.json.gz": {
+   "sha256": "a79362e8bdc22bf3d072b4e28aa852e51dcbfc988623ec1ff72d5300b018d444",
+   "content_sha256": "b85228d2157566bb92c7a9b8a07c181e7b659eef172c65efe5b640f1c09720fb",
+   "bytes": 2880,
+   "what": "the insertion model the Python writer writes from the hatted toy store (the model of 1/72, -5/432)",
+   "section": "written",
+   "origin": "export from the Python route by an export script that is not part of the repository, gzip -9n; the specification is written as a Rust test"
+  },
+  "written/toy/toy_store_fmb.json.gz": {
+   "sha256": "ae151f814bc27bb232fbd27e1e3f99380710c5164d566e3adfda3d5e0ffea41a",
+   "content_sha256": "c4fdad9d8736607fa379db393a4e6ef2d858e723bdc60ba6c45f9819227c32b8",
+   "bytes": 721,
+   "what": "the same store with hatDelta1 written full minus barred (ghat -> g - gbar)",
+   "section": "written",
+   "origin": "export from the Python route by an export script that is not part of the repository, gzip -9n; the specification is written as a Rust test"
+  },
+  "written/toy/toy_store_hatted.json.gz": {
+   "sha256": "e3737abd940502cfe8355070e819268eb70a13a3c356dc2704d79218a3627e41",
+   "content_sha256": "c1de0d34f8ecd19b480ada685a2d70a3fe45feefd90ea18998f446c8dc593cf9",
+   "bytes": 710,
+   "what": "order-1 store of the toy at target 2 (S0 without its source term; hatDelta1 hatted)",
+   "section": "written",
+   "origin": "export from the Python route by an export script that is not part of the repository, gzip -9n; the specification is written as a Rust test"
+  },
+  "written/toy/toy_store_source.json.gz": {
+   "sha256": "c9479b75f7bcb6d3c2d2bcfc9645dadb8e0b28ded64978da5cefb80c94b7cab7",
+   "content_sha256": "fa48572401eebbf4e1cb1b8d830ce6697f4d7fc5a45ade14e74a732ce647f7e2",
+   "bytes": 722,
+   "what": "the toy store WITH the source term of S0 (W1)",
+   "section": "written",
+   "origin": "export from the Python route by an export script that is not part of the repository, gzip -9n; the specification is written as a Rust test"
+  },
+  "written/toy/toy_two_loop.toml": {
+   "sha256": "d346229266c3577c8bbccd7502ef977cceb13ebf917255f165db752cdac36f19",
+   "content_sha256": "d346229266c3577c8bbccd7502ef977cceb13ebf917255f165db752cdac36f19",
+   "bytes": 287,
+   "what": "specification of the toy of the Python route (toy_two_loop), as written for the tests",
+   "section": "written",
+   "origin": "export from the Python route by an export script that is not part of the repository, gzip -9n; the specification is written as a Rust test"
+  }
+ }
+}

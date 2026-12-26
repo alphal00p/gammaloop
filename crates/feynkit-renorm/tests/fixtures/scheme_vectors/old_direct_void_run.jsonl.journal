@@ -1,0 +1,3 @@
+{"event":"begin","gammaloop_id":"d81d245ddde50e09a70194126e85c634eb850847","graphs":2,"resume":false,"utc":"2026-12-10T00:00:00.000Z"}
+{"attempt":1,"event":"started","id":"g0","index":0,"utc":"2026-12-10T00:00:01.000Z"}
+{"direct_constants":{"flagged_all_resolved":0,"no_flagged_group":0,"unresolved":0},"event":"stopped","reason":"panic","utc":"2026-12-10T00:00:02.000Z","void":true}

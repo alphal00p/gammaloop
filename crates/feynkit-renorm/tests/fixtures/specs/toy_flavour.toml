@@ -1,0 +1,49 @@
+# A small chiral model with two generations and two Yukawa matrices: the fast test bed of the flavour layer.
+# U(1)_X: a left-handed neutral multiplet L, right-handed A (charge 1) and B (charge -1), a complex scalar phi
+# (charge -1). Anomaly free (sum over right-handed q^3 = 1 - 1 = 0, sum q = 0). y_a: L -> A, y_b: L -> B, so that
+# words such as y_a y_a^dagger y_b exist.  L contains - y_a(i,j) Lbar_i phi PR A_j - y_b(i,j) Lbar_i phi^dagger PR B_j
+# + h.c. and - m2 phi^dagger phi - lambda (phi^dagger phi)^2.
+
+name = "toy_flavour"
+generations = 2
+
+[gauge]
+X = { group = "U(1)", coupling = "e" }
+
+[fermions]
+L = { chirality = "L", X = "0" }
+A = { chirality = "R", X = "1" }
+B = { chirality = "R", X = "-1" }
+
+[scalars]
+phi = { complex = true, X = "-1" }
+
+[parameters]
+m2 = {}
+lambda = {}
+y_a = { flavour = true, real = false }
+y_b = { flavour = true, real = false }
+
+[[potential]]
+coupling = "m2"
+bilinears = [["phi", "phi"]]
+
+[[potential]]
+coupling = "lambda"
+bilinears = [["phi", "phi"], ["phi", "phi"]]
+
+[[yukawa]]
+coupling = "y_a"
+fermion_bar = "L"
+scalar = "phi"
+fermion = "A"
+
+[[yukawa]]
+coupling = "y_b"
+fermion_bar = "L"
+scalar = "phidag"
+fermion = "B"
+
+[gauge_fixing]
+kind = "linear_covariant"
+xi = "xi"

@@ -1,0 +1,72 @@
+# The Standard Model with a SYMBOLIC number N_g of families in the unbroken phase: general complex Yukawa matrices.
+# Same content as sm.toml with generations = "N_g": no component copy per generation; N_g stays a variable of every
+# result (it arises only from closed generation cycles without a matrix) and is never given a value. Flavour is
+# evaluated on random matrices of a sampling size M (spec::SamplingSize), which only tells words apart.
+# Conventions (hepkit_renorm.spec): L_Yuk = - y_u(i,j) Qbar_i Htilde PR U_j - y_d(i,j) Qbar_i H PR D_j
+#                                           - y_e(i,j) Lbar_i H PR E_j + h.c.,  Htilde_a = eps_{ab} H^*_b (eps_{12} = +1):
+# the first index of a Yukawa matrix is the doublet (Q or L), the second the singlet (U, D or E).
+# A matrix and its conjugate are independent; no diagonal or Hermitian form is assumed.
+# Everything else (sterile partners, ghosts, BRST sources and transformations, h.c. terms) is derived.
+
+name = "sm_ng"
+generations = "N_g"
+
+[gauge]
+G = { group = "SU(3)", coupling = "g_s" }
+W = { group = "SU(2)", coupling = "g" }
+B = { group = "U(1)", coupling = "gp" }
+
+[fermions]
+Q = { chirality = "L", G = "F", W = "F", B = "1/6" }
+U = { chirality = "R", G = "F", B = "2/3" }
+D = { chirality = "R", G = "F", B = "-1/3" }
+L = { chirality = "L", W = "F", B = "-1/2" }
+E = { chirality = "R", B = "-1" }
+
+[scalars]
+H = { complex = true, W = "F", B = "1/2" }
+
+[parameters]
+m2 = {}
+lambda = {}
+y_u = { flavour = true, real = false }
+y_d = { flavour = true, real = false }
+y_e = { flavour = true, real = false }
+
+# V = m2 (H^dag H) + lambda (H^dag H)^2
+[[potential]]
+coupling = "m2"
+bilinears = [["H", "H"]]
+
+[[potential]]
+coupling = "lambda"
+bilinears = [["H", "H"], ["H", "H"]]
+
+[[yukawa]]
+coupling = "y_u"
+fermion_bar = "Q"
+scalar = "Hdag"
+fermion = "U"
+
+[[yukawa]]
+coupling = "y_d"
+fermion_bar = "Q"
+scalar = "H"
+fermion = "D"
+
+[[yukawa]]
+coupling = "y_e"
+fermion_bar = "L"
+scalar = "H"
+fermion = "E"
+
+[gauge_fixing]
+kind = "linear_covariant"
+xi = "xi"
+
+[regularisation]
+scheme = "BMHV"
+sterile_partners = true
+fermion_kinetic = "d_dimensional"
+gauge_vertex = "barred_physical"
+bosonic = "d_dimensional"

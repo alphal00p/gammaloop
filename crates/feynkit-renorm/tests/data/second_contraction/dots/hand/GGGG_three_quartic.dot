@@ -1,0 +1,18 @@
+digraph feynkit {
+  graph [feynkit_name="G_G_G_G-fixture-three-quartic"];
+  v0 [id=0, feynkit_name="v0", interaction="S0_G_G_G_G", numerator="UFO::lab(301,0)*UFO::lab(302,0)"];
+  v1 [id=1, feynkit_name="v1", interaction="S0_G_G_G_G", numerator="UFO::lab(301,1)*UFO::lab(302,1)"];
+  v2 [id=2, feynkit_name="v2", interaction="S0_G_G_G_G", numerator="UFO::lab(301,2)*UFO::lab(302,2)"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext2 [style=invis];
+  ext3 [style=invis];
+  ext0 -> v0 [id=0, particle="G", directed=false, source_slot=0, target_slot=0, external="{\"name\":\"ext0\",\"index\":0,\"state\":\"incoming\",\"connection\":0}"];
+  ext1 -> v0 [id=1, particle="G", directed=false, source_slot=1, target_slot=1, external="{\"name\":\"ext1\",\"index\":1,\"state\":\"incoming\",\"connection\":1}"];
+  ext2 -> v1 [id=2, particle="G", directed=false, source_slot=0, target_slot=0, external="{\"name\":\"ext2\",\"index\":2,\"state\":\"incoming\",\"connection\":2}"];
+  ext3 -> v2 [id=3, particle="G", directed=false, source_slot=0, target_slot=0, external="{\"name\":\"ext3\",\"index\":3,\"state\":\"incoming\",\"connection\":3}"];
+  v0 -> v1 [id=4, particle="G", directed=false, source_slot=2, target_slot=1, external="null"];
+  v0 -> v2 [id=5, particle="G", directed=false, source_slot=3, target_slot=1, external="null"];
+  v1 -> v2 [id=6, particle="G", directed=false, source_slot=2, target_slot=2, external="null"];
+  v1 -> v2 [id=7, particle="G", directed=false, source_slot=3, target_slot=3, external="null"];
+}

@@ -1,0 +1,54 @@
+{
+"extensions": {"hepkit_renorm": {"index_model": {
+  "format": "gamma5-index-model/1",
+  "conventions": {"matrix_slots": "(adjoint, row = barred leg, column = unbarred leg)", "T_F": "sigma/2; lambda/2",
+                  "T_Fbar": "-T_F^T", "f_W": "eps^{abc}, eps^{123} = +1", "eps_F": "eps_12 = +1, j on Q, k on H",
+                  "adjoint_basis": "cartesian", "chain": "column to row"},
+  "index_spaces": [
+    {"name": "G.A", "dim": 8, "dual": "self"},
+    {"name": "G.F", "dim": 3, "dual": "G.Fbar"}, {"name": "G.Fbar", "dim": 3, "dual": "G.F"},
+    {"name": "W.A", "dim": 3, "dual": "self"},
+    {"name": "W.F", "dim": 2, "dual": "W.Fbar"}, {"name": "W.Fbar", "dim": 2, "dual": "W.F"} ],
+  "groups": [
+    {"name": "G", "kind": "SU", "n": 3, "spaces": {"A": "G.A", "F": "G.F", "Fbar": "G.Fbar"},
+     "heads": {"structure": "fG", "dsym": "dG", "generator": "TG"}},
+    {"name": "W", "kind": "SU", "n": 2, "spaces": {"A": "W.A", "F": "W.F", "Fbar": "W.Fbar"},
+     "heads": {"structure": "epsA", "generator": "TW", "epsilon": ["epsF", "epsFb"]}},
+    {"name": "B", "kind": "U1", "spaces": {}} ],
+  "gradings": [ {"name": "Y", "modulus": null,
+                 "charges": {"Q": "1/6", "U": "2/3", "D": "-1/3", "L": "-1/2", "E": "-1", "H": "1/2"}} ],
+  "tensors": [
+    {"name": "fG",    "slots": ["G.A","G.A","G.A"],  "antisymmetric": [[0,1,2]], "group": "G"},
+    {"name": "dG",    "slots": ["G.A","G.A","G.A"],  "symmetric": [[0,1,2]],     "group": "G"},
+    {"name": "TG",    "slots": ["G.A","G.Fbar","G.F"], "conjugate": {"tensor":"TG","perm":[0,2,1],"factor":"1"}, "group": "G"},
+    {"name": "epsA",  "slots": ["W.A","W.A","W.A"],  "antisymmetric": [[0,1,2]], "group": "W"},
+    {"name": "TW",    "slots": ["W.A","W.Fbar","W.F"], "conjugate": {"tensor":"TW","perm":[0,2,1],"factor":"1"}, "group": "W"},
+    {"name": "epsF",  "slots": ["W.F","W.F"],        "antisymmetric": [[0,1]],   "group": "W"},
+    {"name": "epsFb", "slots": ["W.Fbar","W.Fbar"],  "antisymmetric": [[0,1]],   "group": "W"} ],
+  "values": {"sm_one_family": {"fG": {"builtin": "structure"}, "dG": {"builtin": "dsym"}, "TG": {"builtin": "generator_F"},
+             "epsA": {"builtin": "structure"}, "TW": {"builtin": "generator_F"},
+             "epsF": {"builtin": "levi_civita_F"}, "epsFb": {"builtin": "levi_civita_F"}}},
+  "particles": {"G": {"slots": ["G.A"]}, "gh_G": {"slots": ["G.A"]}, "src_G": {"slots": ["G.A"]},
+                "W": {"slots": ["W.A"]}, "gh_W": {"slots": ["W.A"]}, "src_W": {"slots": ["W.A"]},
+                "B": {"slots": []}, "gh_B": {"slots": []},
+                "Q": {"slots": ["G.F","W.F"], "chirality": "L"}, "U": {"slots": ["G.F"], "chirality": "R"},
+                "D": {"slots": ["G.F"], "chirality": "R"},   "L": {"slots": ["W.F"], "chirality": "L"},
+                "E": {"slots": [], "chirality": "R"},        "H": {"slots": ["W.F"]},
+                "src_H": {"slots": ["W.Fbar"], "source_of": "H"} },
+  "rules": {
+    "S0_W_W_W":        {"rank": 1, "rows": [{"label": null, "network": "epsA(leg(1),leg(2),leg(3))"}]},
+    "S0_W_Q~_Q":       {"rank": 1, "rows": [{"label": null, "network": "TW(leg(1),leg(2),leg(3))*delta[G.F](leg(3),leg(2))"}]},
+    "S0_Q_U~_H":       {"rank": 1, "rows": [{"label": null, "network": "epsF(leg(1),leg(3))*delta[G.F](leg(1),leg(2))"}]},
+    "Delta1_gh_W_Q_Q~":{"rank": 1, "rows": [{"label": null, "network": "TW(leg(1),leg(3),leg(2))*delta[G.F](leg(2),leg(3))"}]},
+    "S0_H_H_H~_H~":    {"rank": 1, "rows": [{"label": null, "network": "delta[W.F](leg(1),leg(3))*delta[W.F](leg(2),leg(4)) + delta[W.F](leg(1),leg(4))*delta[W.F](leg(2),leg(3))"}]},
+    "S0_W_W_W_W":      {"rank": 2, "rows": [
+       {"label": 101, "network": "2*delta[W.A](leg(1),leg(2))*delta[W.A](leg(3),leg(4)) - delta[W.A](leg(1),leg(3))*delta[W.A](leg(2),leg(4)) - delta[W.A](leg(1),leg(4))*delta[W.A](leg(2),leg(3))"},
+       {"label": 102, "network": "2*delta[W.A](leg(1),leg(3))*delta[W.A](leg(2),leg(4)) - delta[W.A](leg(1),leg(2))*delta[W.A](leg(3),leg(4)) - delta[W.A](leg(1),leg(4))*delta[W.A](leg(2),leg(3))"} ]},
+    "DeltaS1_W_W_W_W": {"rank": 3, "rows": [
+       {"label": 201, "network": "delta[W.A](leg(1),leg(2))*delta[W.A](leg(3),leg(4))"},
+       {"label": 202, "network": "delta[W.A](leg(1),leg(3))*delta[W.A](leg(2),leg(4))"},
+       {"label": 203, "network": "delta[W.A](leg(1),leg(4))*delta[W.A](leg(2),leg(3))"} ]},
+    "S0_G_G_G_G":      {"rank": 2, "rows": [
+       {"label": 301, "network": "fG(sum(1),leg(1),leg(3))*fG(sum(1),leg(2),leg(4)) + fG(sum(1),leg(1),leg(4))*fG(sum(1),leg(2),leg(3))"},
+       {"label": 302, "network": "fG(sum(1),leg(1),leg(2))*fG(sum(1),leg(3),leg(4)) - fG(sum(1),leg(1),leg(4))*fG(sum(1),leg(2),leg(3))"} ]} } } } }
+}

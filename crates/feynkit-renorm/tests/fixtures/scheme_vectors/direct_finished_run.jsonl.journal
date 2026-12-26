@@ -1,0 +1,4 @@
+{"event":"begin","gammaloop_id":"0000000000000000000000000000000000000000","graphs":2,"lorentz_scheme":"bmhv_direct","resume":false,"utc":"2026-12-10T00:00:00.000Z"}
+{"attempt":1,"event":"started","id":"g0","index":0,"utc":"2026-12-10T00:00:01.000Z"}
+{"event":"done","id":"g0","index":0,"status":"ok","utc":"2026-12-10T00:00:02.000Z"}
+{"event":"finished","failed":0,"ok":1,"records_bytes":10,"records_sha256":"2222222222222222222222222222222222222222222222222222222222222222","skipped":0,"utc":"2026-12-10T00:00:03.000Z"}

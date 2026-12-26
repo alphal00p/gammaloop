@@ -1,0 +1,17 @@
+name = "toy_two_loop"
+generations = 1
+[gauge]
+X = { group = "U(1)", coupling = "e" }
+[scalars]
+E = { complex = false }
+F = { complex = false }
+H = { complex = false }
+S = { complex = false }
+[parameters]
+gF = {}
+gA = {}
+gB = {}
+gD = {}
+[gauge_fixing]
+kind = "linear_covariant"
+xi = "xi"

@@ -2,3 +2,5 @@
 crates/linnet-py/vendor/typst-packages/** -whitespace
 # Vendored Forcer sources stay byte-identical to upstream (see its NOTICE).
 crates/vakint/form_src/forcer/** -whitespace -text
+# The scheme test vectors are bytes (a CR before a LF is one of them): never converted.
+crates/feynkit-renorm/tests/fixtures/scheme_vectors/** -text -whitespace

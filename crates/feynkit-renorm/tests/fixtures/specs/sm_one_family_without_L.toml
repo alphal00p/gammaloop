@@ -1,0 +1,54 @@
+# The one-family Standard Model without L: an anomalous model, for tests only.
+name = "sm_one_family_without_L"
+generations = 1
+
+[gauge]
+G = { group = "SU(3)", coupling = "g_s" }
+W = { group = "SU(2)", coupling = "g" }
+B = { group = "U(1)", coupling = "gp" }
+
+[fermions]
+Q = { chirality = "L", G = "F", W = "F", B = "1/6" }
+U = { chirality = "R", G = "F", B = "2/3" }
+D = { chirality = "R", G = "F", B = "-1/3" }
+E = { chirality = "R", B = "-1" }
+
+[scalars]
+H = { complex = true, W = "F", B = "1/2" }
+
+[parameters]
+m2 = {}
+lambda = {}
+y_u = { flavour = true }
+y_d = { flavour = true }
+
+[[potential]]
+coupling = "m2"
+bilinears = [["H", "H"]]
+
+[[potential]]
+coupling = "lambda"
+bilinears = [["H", "H"], ["H", "H"]]
+
+[[yukawa]]
+coupling = "y_u"
+fermion_bar = "Q"
+scalar = "Hdag"
+fermion = "U"
+
+[[yukawa]]
+coupling = "y_d"
+fermion_bar = "Q"
+scalar = "H"
+fermion = "D"
+
+[gauge_fixing]
+kind = "linear_covariant"
+xi = "xi"
+
+[regularisation]
+scheme = "BMHV"
+sterile_partners = true
+fermion_kinetic = "d_dimensional"
+gauge_vertex = "barred_physical"
+bosonic = "d_dimensional"

@@ -1,0 +1,1452 @@
+{
+ "cases": {
+  "cases": [
+   {
+    "input": {
+     "ghost": 0,
+     "keys": {
+      "1": {
+       "0,1": {
+        "x": "1"
+       }
+      },
+      "logM": {
+       "1,1": {
+        "x": "1"
+       }
+      }
+     },
+     "order": 2,
+     "target": 3
+    },
+    "name": "logM at order 2",
+    "outcome": {
+     "error": "NonLocalRemainder",
+     "message": "E: the monomial 'logM' at key (1, 1) is not admitted at order 2 (allowed: []): a non-local remainder"
+    }
+   },
+   {
+    "input": {
+     "ghost": 0,
+     "keys": {
+      "1": {
+       "0,1": {
+        "x": "1"
+       }
+      },
+      "zeta3": {
+       "1,1": {
+        "x": "1"
+       }
+      }
+     },
+     "order": 2,
+     "target": 3
+    },
+    "name": "zeta3 at order 2",
+    "outcome": {
+     "error": "NonLocalRemainder",
+     "message": "E: the monomial 'zeta3' at key (1, 1) is not admitted at order 2 (allowed: []): a non-local remainder"
+    }
+   },
+   {
+    "input": {
+     "ghost": 0,
+     "keys": {
+      "1": {
+       "0,1": {
+        "x": "1"
+       }
+      },
+      "zeta3": {
+       "1,1": {
+        "x": "1"
+       }
+      }
+     },
+     "order": 3,
+     "target": 4
+    },
+    "name": "zeta3 at order 3",
+    "outcome": "accept"
+   },
+   {
+    "input": {
+     "ghost": 1,
+     "keys": {
+      "1": {
+       "1,1": {
+        "x": "1"
+       }
+      },
+      "L": {
+       "1,1": {
+        "x": "1"
+       }
+      }
+     },
+     "order": 2,
+     "target": 3,
+     "tree": {}
+    },
+    "name": "ghost 1: L at order 2",
+    "outcome": {
+     "error": "NonLocalRemainder",
+     "message": "hatDelta: the monomial 'L' at key (1, 1) is not admitted at order 2 (allowed: []): a non-local remainder"
+    }
+   },
+   {
+    "input": {
+     "ghost": 1,
+     "keys": {
+      "1": {
+       "0,1": {
+        "x": "1"
+       },
+       "1,1": {
+        "x": "1"
+       }
+      }
+     },
+     "order": 2,
+     "target": 3,
+     "tree": {}
+    },
+    "name": "surviving eps^-1 of D^(2)",
+    "outcome": {
+     "error": "RemainderIdentityError",
+     "message": "hatDelta: the pole identity fails at eps^-1 (channel '1'): sum_(k-r=1) c1[r, k] + [V_T]_(eps^-1) = {x: 1}, not zero (GB 2.4 item 1; never dropped)"
+    }
+   },
+   {
+    "input": {
+     "ghost": 1,
+     "keys": {
+      "1": {
+       "0,2": {
+        "x": "1"
+       }
+      }
+     },
+     "order": 2,
+     "target": 3,
+     "tree": {}
+    },
+    "name": "surviving eps^-2 of D^(2)",
+    "outcome": {
+     "error": "RemainderIdentityError",
+     "message": "hatDelta: the pole identity fails at eps^-2 (channel '1'): sum_(k-r=2) c1[r, k] + [V_T]_(eps^-2) = {x: 1}, not zero (GB 2.4 item 1; never dropped)"
+    }
+   },
+   {
+    "input": {
+     "ghost": 1,
+     "keys": {
+      "1": {
+       "0,1": {
+        "x": "1"
+       }
+      }
+     },
+     "order": 2,
+     "target": 3,
+     "tree": {
+      "-1": {
+       "x": "-1"
+      }
+     }
+    },
+    "name": "pole identity with the tree",
+    "outcome": "accept"
+   },
+   {
+    "input": {
+     "ghost": 1,
+     "keys": {},
+     "order": 2,
+     "target": 3,
+     "tree": {
+      "-3": {
+       "x": "1"
+      }
+     }
+    },
+    "name": "tree exponent below -order",
+    "outcome": {
+     "error": "ValueError",
+     "message": "hatDelta: tree exponents e >= -2 at order 2, got [-3]"
+    }
+   },
+   {
+    "input": {
+     "ghost": 1,
+     "keys": {},
+     "order": 1,
+     "target": 3,
+     "tree": {},
+     "tree_upto": 1
+    },
+    "name": "tree shallower than T - L",
+    "outcome": {
+     "error": "ValueError",
+     "message": "hatDelta: the tree side was expanded to eps^1 only; hatDelta*[n] needs its tree part at eps^n for n <= 2 (missing n = [2]; tree_series(..., upto=2), GB 2.4)"
+    }
+   },
+   {
+    "input": {
+     "ghost": 0,
+     "keys": {
+      "1": {
+       "0,3": {
+        "x": "1"
+       }
+      }
+     },
+     "order": 2,
+     "target": 3
+    },
+    "name": "k outside 1..order",
+    "outcome": {
+     "error": "ValueError",
+     "message": "E: ultraviolet class keys (r, k) have r >= 0 and 1 <= k <= 2 at order 2, got [(0, 3)]"
+    }
+   },
+   {
+    "input": {
+     "ghost": 1,
+     "keys": {
+      "1": {
+       "1,1": {
+        "x_b": "1"
+       }
+      }
+     },
+     "order": 1,
+     "target": 2,
+     "tree": {}
+    },
+    "name": "P D_0 != 0 (plain_bstar_entries, hatted(name) = name ends with _e)",
+    "outcome": {
+     "error": "RemainderIdentityError",
+     "message": "hatDelta1: key (0, 0): P D_0 = {x_b: 1} is not zero (X_1 + b DeltaS^(1) != 0; never dropped)"
+    }
+   }
+  ],
+  "windows": {
+   "1,1": {
+    "auxiliary_window": [],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ]
+    ],
+    "remainder_keys": []
+   },
+   "1,2": {
+    "auxiliary_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ]
+    ],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ]
+    ],
+    "remainder_keys": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "1,3": {
+    "auxiliary_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ]
+    ],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      4,
+      1
+     ]
+    ],
+    "remainder_keys": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ]
+    ]
+   },
+   "1,4": {
+    "auxiliary_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      4,
+      1
+     ]
+    ],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      4,
+      1
+     ],
+     [
+      5,
+      1
+     ]
+    ],
+    "remainder_keys": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      3,
+      0
+     ]
+    ]
+   },
+   "1,5": {
+    "auxiliary_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      4,
+      1
+     ],
+     [
+      5,
+      1
+     ]
+    ],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      4,
+      1
+     ],
+     [
+      5,
+      1
+     ],
+     [
+      6,
+      1
+     ]
+    ],
+    "remainder_keys": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      3,
+      0
+     ],
+     [
+      4,
+      0
+     ]
+    ]
+   },
+   "2,1": {
+    "auxiliary_window": [],
+    "insertion_window": [],
+    "remainder_keys": []
+   },
+   "2,2": {
+    "auxiliary_window": [],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ]
+    ],
+    "remainder_keys": []
+   },
+   "2,3": {
+    "auxiliary_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ]
+    ],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      4,
+      2
+     ]
+    ],
+    "remainder_keys": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "2,4": {
+    "auxiliary_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      4,
+      2
+     ]
+    ],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      4,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      4,
+      2
+     ],
+     [
+      5,
+      2
+     ]
+    ],
+    "remainder_keys": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ]
+    ]
+   },
+   "2,5": {
+    "auxiliary_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      4,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      4,
+      2
+     ],
+     [
+      5,
+      2
+     ]
+    ],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      4,
+      1
+     ],
+     [
+      5,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      4,
+      2
+     ],
+     [
+      5,
+      2
+     ],
+     [
+      6,
+      2
+     ]
+    ],
+    "remainder_keys": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      3,
+      0
+     ]
+    ]
+   },
+   "3,1": {
+    "auxiliary_window": [],
+    "insertion_window": [],
+    "remainder_keys": []
+   },
+   "3,2": {
+    "auxiliary_window": [],
+    "insertion_window": [],
+    "remainder_keys": []
+   },
+   "3,3": {
+    "auxiliary_window": [],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      3,
+      3
+     ],
+     [
+      4,
+      3
+     ]
+    ],
+    "remainder_keys": []
+   },
+   "3,4": {
+    "auxiliary_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      3,
+      3
+     ],
+     [
+      4,
+      3
+     ]
+    ],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      4,
+      2
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      3,
+      3
+     ],
+     [
+      4,
+      3
+     ],
+     [
+      5,
+      3
+     ]
+    ],
+    "remainder_keys": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "3,5": {
+    "auxiliary_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      4,
+      2
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      3,
+      3
+     ],
+     [
+      4,
+      3
+     ],
+     [
+      5,
+      3
+     ]
+    ],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      4,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      4,
+      2
+     ],
+     [
+      5,
+      2
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      3,
+      3
+     ],
+     [
+      4,
+      3
+     ],
+     [
+      5,
+      3
+     ],
+     [
+      6,
+      3
+     ]
+    ],
+    "remainder_keys": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ]
+    ]
+   },
+   "4,1": {
+    "auxiliary_window": [],
+    "insertion_window": [],
+    "remainder_keys": []
+   },
+   "4,2": {
+    "auxiliary_window": [],
+    "insertion_window": [],
+    "remainder_keys": []
+   },
+   "4,3": {
+    "auxiliary_window": [],
+    "insertion_window": [],
+    "remainder_keys": []
+   },
+   "4,4": {
+    "auxiliary_window": [],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      3,
+      3
+     ],
+     [
+      4,
+      3
+     ],
+     [
+      0,
+      4
+     ],
+     [
+      1,
+      4
+     ],
+     [
+      2,
+      4
+     ],
+     [
+      3,
+      4
+     ],
+     [
+      4,
+      4
+     ],
+     [
+      5,
+      4
+     ]
+    ],
+    "remainder_keys": []
+   },
+   "4,5": {
+    "auxiliary_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      3,
+      3
+     ],
+     [
+      4,
+      3
+     ],
+     [
+      0,
+      4
+     ],
+     [
+      1,
+      4
+     ],
+     [
+      2,
+      4
+     ],
+     [
+      3,
+      4
+     ],
+     [
+      4,
+      4
+     ],
+     [
+      5,
+      4
+     ]
+    ],
+    "insertion_window": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      4,
+      2
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      3,
+      3
+     ],
+     [
+      4,
+      3
+     ],
+     [
+      5,
+      3
+     ],
+     [
+      0,
+      4
+     ],
+     [
+      1,
+      4
+     ],
+     [
+      2,
+      4
+     ],
+     [
+      3,
+      4
+     ],
+     [
+      4,
+      4
+     ],
+     [
+      5,
+      4
+     ],
+     [
+      6,
+      4
+     ]
+    ],
+    "remainder_keys": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   }
+  }
+ }
+}

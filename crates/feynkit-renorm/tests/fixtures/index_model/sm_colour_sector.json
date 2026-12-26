@@ -1,0 +1,1543 @@
+{
+ "schema_version": 2,
+ "name": "sm_colour_sector",
+ "restriction": null,
+ "orders": [
+  {
+   "name": "DELTA",
+   "expansion_order": 99,
+   "hierarchy": 4,
+   "kind": "insertion"
+  },
+  {
+   "name": "GG",
+   "expansion_order": 99,
+   "hierarchy": 6,
+   "kind": "coupling"
+  },
+  {
+   "name": "SRC",
+   "expansion_order": 99,
+   "hierarchy": 9,
+   "kind": "source"
+  }
+ ],
+ "parameters": [
+  {
+   "name": "ZERO",
+   "lhablock": null,
+   "lhacode": null,
+   "nature": "internal",
+   "parameter_type": "real",
+   "value": [
+    0.0,
+    0.0
+   ],
+   "expression": null
+  },
+  {
+   "name": "g_s",
+   "lhablock": "HEPKITRENORM",
+   "lhacode": [
+    1
+   ],
+   "nature": "external",
+   "parameter_type": "real",
+   "value": [
+    1.0,
+    0.0
+   ],
+   "expression": null
+  }
+ ],
+ "particles": [
+  {
+   "pdg_code": 9000001,
+   "name": "G",
+   "antiname": "G",
+   "spin": 3,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "G",
+   "antitexname": "G",
+   "charge": 0.0,
+   "ghost_number": 0,
+   "lepton_number": 0,
+   "y_charge": "0",
+   "propagating": true,
+   "statistics": "bosonic",
+   "field_kind": "field",
+   "representations": {
+    "G": "A"
+   },
+   "multiplet": {
+    "name": "G",
+    "components": {}
+   }
+  },
+  {
+   "pdg_code": 9000002,
+   "name": "gh_G",
+   "antiname": "gh_G~",
+   "spin": -1,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "gh_G",
+   "antitexname": "gh_G~",
+   "charge": 0.0,
+   "ghost_number": 1,
+   "lepton_number": 0,
+   "y_charge": "0",
+   "propagating": true,
+   "statistics": "fermionic",
+   "field_kind": "ghost",
+   "representations": {
+    "G": "A"
+   },
+   "multiplet": {
+    "name": "gh_G",
+    "components": {}
+   }
+  },
+  {
+   "pdg_code": -9000002,
+   "name": "gh_G~",
+   "antiname": "gh_G",
+   "spin": -1,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "gh_G~",
+   "antitexname": "gh_G",
+   "charge": 0.0,
+   "ghost_number": -1,
+   "lepton_number": 0,
+   "y_charge": "0",
+   "propagating": true,
+   "statistics": "fermionic",
+   "field_kind": "antighost",
+   "representations": {
+    "G": "A"
+   },
+   "multiplet": {
+    "name": "agh_G",
+    "components": {}
+   }
+  },
+  {
+   "pdg_code": 9000008,
+   "name": "U",
+   "antiname": "U~",
+   "spin": 2,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "U",
+   "antitexname": "U~",
+   "charge": 0.0,
+   "ghost_number": 0,
+   "lepton_number": 0,
+   "y_charge": "0",
+   "propagating": true,
+   "statistics": "fermionic",
+   "field_kind": "field",
+   "representations": {
+    "G": "F"
+   },
+   "multiplet": {
+    "name": "U",
+    "components": {}
+   },
+   "y_charge_right": "4/3"
+  },
+  {
+   "pdg_code": -9000008,
+   "name": "U~",
+   "antiname": "U",
+   "spin": 2,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "U~",
+   "antitexname": "U",
+   "charge": 0.0,
+   "ghost_number": 0,
+   "lepton_number": 0,
+   "y_charge": "0",
+   "propagating": true,
+   "statistics": "fermionic",
+   "field_kind": "field",
+   "representations": {
+    "G": "Fbar"
+   },
+   "multiplet": {
+    "name": "Ubar",
+    "components": {}
+   },
+   "y_charge_right": "-4/3"
+  },
+  {
+   "pdg_code": 9000013,
+   "name": "src_G",
+   "antiname": "src_G",
+   "spin": 3,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "src_G",
+   "antitexname": "src_G",
+   "charge": 0.0,
+   "ghost_number": -1,
+   "lepton_number": 0,
+   "y_charge": "0",
+   "propagating": false,
+   "statistics": "fermionic",
+   "field_kind": "brst_source",
+   "representations": {
+    "G": "A"
+   },
+   "multiplet": {
+    "name": "src_G",
+    "components": {}
+   },
+   "source_of": "G"
+  },
+  {
+   "pdg_code": 9000014,
+   "name": "src_gh_G",
+   "antiname": "src_gh_G",
+   "spin": 1,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "src_gh_G",
+   "antitexname": "src_gh_G",
+   "charge": 0.0,
+   "ghost_number": -2,
+   "lepton_number": 0,
+   "y_charge": "0",
+   "propagating": false,
+   "statistics": "bosonic",
+   "field_kind": "brst_source",
+   "representations": {
+    "G": "A"
+   },
+   "multiplet": {
+    "name": "src_gh_G",
+    "components": {}
+   },
+   "source_of": "gh_G"
+  },
+  {
+   "pdg_code": 9000019,
+   "name": "src_Ubar",
+   "antiname": "src_Ubar~",
+   "spin": 2,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "src_Ubar",
+   "antitexname": "src_Ubar~",
+   "charge": 0.0,
+   "ghost_number": -1,
+   "lepton_number": 0,
+   "y_charge": "0",
+   "propagating": false,
+   "statistics": "bosonic",
+   "field_kind": "brst_source",
+   "representations": {
+    "G": "F"
+   },
+   "multiplet": {
+    "name": "src_Ubar",
+    "components": {}
+   },
+   "source_of": "U~",
+   "y_charge_right": "4/3"
+  },
+  {
+   "pdg_code": -9000019,
+   "name": "src_Ubar~",
+   "antiname": "src_Ubar",
+   "spin": 2,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "src_Ubar~",
+   "antitexname": "src_Ubar",
+   "charge": 0.0,
+   "ghost_number": -1,
+   "lepton_number": 0,
+   "y_charge": "0",
+   "propagating": false,
+   "statistics": "bosonic",
+   "field_kind": "brst_source",
+   "representations": {
+    "G": "Fbar"
+   },
+   "multiplet": {
+    "name": "src_U",
+    "components": {}
+   },
+   "source_of": "U",
+   "y_charge_right": "-4/3"
+  }
+ ],
+ "propagators": [
+  {
+   "name": "G_prop",
+   "particle": "G",
+   "numerator": "(-1)*1𝑖*Metric(idx(1,2),idx(1,1))",
+   "denominator": "((P(idx(1,1)))^2)"
+  },
+  {
+   "name": "gh_G_prop",
+   "particle": "gh_G",
+   "numerator": "(1)*1𝑖",
+   "denominator": "((P(idx(1,1)))^2)"
+  },
+  {
+   "name": "gh_G~_prop",
+   "particle": "gh_G~",
+   "numerator": "(1)*1𝑖",
+   "denominator": "((P(idx(1,1)))^2)"
+  },
+  {
+   "name": "U_prop",
+   "particle": "U",
+   "numerator": "(1)*1𝑖*PSlash(idx(1,2),idx(1,1))",
+   "denominator": "((P(idx(1,1)))^2)"
+  },
+  {
+   "name": "U~_prop",
+   "particle": "U~",
+   "numerator": "(-1)*1𝑖*PSlash(idx(1,1),idx(1,2))",
+   "denominator": "((P(idx(1,1)))^2)"
+  }
+ ],
+ "lorentz_structures": [
+  {
+   "name": "L1",
+   "spins": [
+    3,
+    3,
+    3
+   ],
+   "structure": "Metric(idx(1,1),idx(1,2))*P(idx(1,3),1)+(-1)*Metric(idx(1,1),idx(1,2))*P(idx(1,3),2)+(-1)*Metric(idx(1,1),idx(1,3))*P(idx(1,2),1)+Metric(idx(1,1),idx(1,3))*P(idx(1,2),3)+Metric(idx(1,2),idx(1,3))*P(idx(1,1),2)+(-1)*Metric(idx(1,2),idx(1,3))*P(idx(1,1),3)"
+  },
+  {
+   "name": "L2",
+   "spins": [
+    3,
+    3,
+    3,
+    3
+   ],
+   "structure": "Metric(idx(1,1),idx(1,2))*Metric(idx(1,3),idx(1,4))+(-2)*Metric(idx(1,1),idx(1,3))*Metric(idx(1,2),idx(1,4))+Metric(idx(1,1),idx(1,4))*Metric(idx(1,2),idx(1,3))"
+  },
+  {
+   "name": "L3",
+   "spins": [
+    3,
+    3,
+    3,
+    3
+   ],
+   "structure": "(-2)*Metric(idx(1,1),idx(1,2))*Metric(idx(1,3),idx(1,4))+Metric(idx(1,1),idx(1,3))*Metric(idx(1,2),idx(1,4))+Metric(idx(1,1),idx(1,4))*Metric(idx(1,2),idx(1,3))"
+  },
+  {
+   "name": "L4",
+   "spins": [
+    3,
+    -1,
+    -1
+   ],
+   "structure": "P(idx(1,1),1)+P(idx(1,1),2)"
+  },
+  {
+   "name": "L5",
+   "spins": [
+    3,
+    -1,
+    3
+   ],
+   "structure": "Metric(idx(1,1),idx(1,3))"
+  },
+  {
+   "name": "L7",
+   "spins": [
+    3,
+    2,
+    2
+   ],
+   "structure": "Gamma(Bar(idx(1,1)),idx(1,3),dummy(1))*ProjP(dummy(1),idx(1,2))"
+  },
+  {
+   "name": "L8",
+   "spins": [
+    -1,
+    -1,
+    1
+   ],
+   "structure": "1"
+  },
+  {
+   "name": "L11",
+   "spins": [
+    -1,
+    2,
+    2
+   ],
+   "structure": "ProjP(idx(1,3),idx(1,2))"
+  },
+  {
+   "name": "L12",
+   "spins": [
+    -1,
+    2,
+    2
+   ],
+   "structure": "ProjM(idx(1,2),idx(1,3))"
+  },
+  {
+   "name": "L13",
+   "spins": [
+    -1,
+    3
+   ],
+   "structure": "P(idx(1,2),1)"
+  },
+  {
+   "name": "L21",
+   "spins": [
+    -1,
+    2,
+    2
+   ],
+   "structure": "Gamma(Hat(dummy(2)),idx(1,3),dummy(1))*P(Hat(dummy(2)),1)*ProjP(dummy(1),idx(1,2))+Gamma(Hat(dummy(2)),idx(1,3),dummy(1))*P(Hat(dummy(2)),2)*Gamma5(dummy(1),idx(1,2))"
+  }
+ ],
+ "couplings": [
+  {
+   "name": "GC_1",
+   "expression": "(1)*g_s",
+   "orders": [
+    [
+     "GG",
+     1
+    ]
+   ],
+   "value": null
+  },
+  {
+   "name": "GC_2",
+   "expression": "(1)*1𝑖*(g_s)^(2)",
+   "orders": [
+    [
+     "GG",
+     2
+    ]
+   ],
+   "value": null
+  },
+  {
+   "name": "GC_3",
+   "expression": "(-1)*1𝑖*g_s",
+   "orders": [
+    [
+     "GG",
+     1
+    ],
+    [
+     "SRC",
+     1
+    ]
+   ],
+   "value": null
+  },
+  {
+   "name": "GC_4",
+   "expression": "(-1)*1𝑖*g_s",
+   "orders": [
+    [
+     "GG",
+     1
+    ]
+   ],
+   "value": null
+  },
+  {
+   "name": "GC_5",
+   "expression": "(-1)*g_s",
+   "orders": [
+    [
+     "GG",
+     1
+    ],
+    [
+     "SRC",
+     1
+    ]
+   ],
+   "value": null
+  },
+  {
+   "name": "GC_6",
+   "expression": "(-1)",
+   "orders": [
+    [
+     "SRC",
+     1
+    ]
+   ],
+   "value": null
+  },
+  {
+   "name": "GC_33",
+   "expression": "(1)*g_s",
+   "orders": [
+    [
+     "DELTA",
+     1
+    ],
+    [
+     "GG",
+     1
+    ]
+   ],
+   "value": null
+  }
+ ],
+ "vertex_rules": [
+  {
+   "name": "S0_G_G_G",
+   "particles": [
+    "G",
+    "G",
+    "G"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "L1"
+   ],
+   "couplings": [
+    [
+     "GC_1"
+    ]
+   ],
+   "loop_order": 0,
+   "role": "tree",
+   "operator": "S0",
+   "grassmann_order": []
+  },
+  {
+   "name": "S0_G_G_G_G",
+   "particles": [
+    "G",
+    "G",
+    "G",
+    "G"
+   ],
+   "color_structures": [
+    "lab(7)",
+    "lab(8)"
+   ],
+   "lorentz_structures": [
+    "L2",
+    "L3"
+   ],
+   "couplings": [
+    [
+     "GC_2",
+     null
+    ],
+    [
+     null,
+     "GC_2"
+    ]
+   ],
+   "loop_order": 0,
+   "role": "tree",
+   "operator": "S0",
+   "grassmann_order": []
+  },
+  {
+   "name": "S0_G_gh_G_gh_Gbar",
+   "particles": [
+    "G",
+    "gh_G",
+    "gh_G~"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "L4"
+   ],
+   "couplings": [
+    [
+     "GC_1"
+    ]
+   ],
+   "loop_order": 0,
+   "role": "tree",
+   "operator": "S0",
+   "grassmann_order": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "S0_G_gh_G_src_G",
+   "particles": [
+    "G",
+    "gh_G",
+    "src_G"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "L5"
+   ],
+   "couplings": [
+    [
+     "GC_3"
+    ]
+   ],
+   "loop_order": 0,
+   "role": "source",
+   "operator": "S0",
+   "grassmann_order": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "S0_G_U_Ubar",
+   "particles": [
+    "G",
+    "U",
+    "U~"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "L7"
+   ],
+   "couplings": [
+    [
+     "GC_4"
+    ]
+   ],
+   "loop_order": 0,
+   "role": "tree",
+   "operator": "S0",
+   "grassmann_order": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "S0_gh_G_gh_G_src_gh_G",
+   "particles": [
+    "gh_G",
+    "gh_G",
+    "src_gh_G"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "L8"
+   ],
+   "couplings": [
+    [
+     "GC_3"
+    ]
+   ],
+   "loop_order": 0,
+   "role": "source",
+   "operator": "S0",
+   "grassmann_order": [
+    0,
+    1
+   ]
+  },
+  {
+   "name": "S0_gh_G_U_src_Ubarbar",
+   "particles": [
+    "gh_G",
+    "U",
+    "src_Ubar~"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "L11"
+   ],
+   "couplings": [
+    [
+     "GC_5"
+    ]
+   ],
+   "loop_order": 0,
+   "role": "source",
+   "operator": "S0",
+   "grassmann_order": [
+    0,
+    1
+   ]
+  },
+  {
+   "name": "S0_gh_G_Ubar_src_Ubar",
+   "particles": [
+    "gh_G",
+    "U~",
+    "src_Ubar"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "L12"
+   ],
+   "couplings": [
+    [
+     "GC_5"
+    ]
+   ],
+   "loop_order": 0,
+   "role": "source",
+   "operator": "S0",
+   "grassmann_order": [
+    0,
+    1
+   ]
+  },
+  {
+   "name": "S0_gh_G_src_G",
+   "particles": [
+    "gh_G",
+    "src_G"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "L13"
+   ],
+   "couplings": [
+    [
+     "GC_6"
+    ]
+   ],
+   "loop_order": 0,
+   "role": "source",
+   "operator": "S0",
+   "grassmann_order": [
+    0,
+    1
+   ]
+  },
+  {
+   "name": "Delta1_gh_G_U_Ubar",
+   "particles": [
+    "gh_G",
+    "U",
+    "U~"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "L21"
+   ],
+   "couplings": [
+    [
+     "GC_33"
+    ]
+   ],
+   "loop_order": 0,
+   "role": "breaking",
+   "operator": "Delta1",
+   "grassmann_order": [
+    0,
+    1,
+    2
+   ]
+  }
+ ],
+ "regularization": {
+  "scheme": "BMHV",
+  "epsilon": "eps",
+  "evanescent_tag": "eta",
+  "dimension": "d",
+  "hat_dimension": "dh",
+  "renormalization_scale": "mu",
+  "renormalization_scheme": "MSbar"
+ },
+ "gauge_groups": [
+  {
+   "name": "G",
+   "kind": "SU",
+   "n": 3,
+   "coupling": "g_s",
+   "native": null
+  }
+ ],
+ "operators": [
+  {
+   "name": "S0",
+   "loop_order": 0,
+   "role": "tree",
+   "description": "tree-level action S_0 = classical + gauge fixing + ghosts + BRST sources",
+   "vertex_rules": [
+    "S0_G_G_G",
+    "S0_G_G_G_G",
+    "S0_G_gh_G_gh_Gbar",
+    "S0_G_gh_G_src_G",
+    "S0_G_U_Ubar",
+    "S0_gh_G_gh_G_src_gh_G",
+    "S0_gh_G_U_src_Ubarbar",
+    "S0_gh_G_Ubar_src_Ubar",
+    "S0_gh_G_src_G"
+   ]
+  },
+  {
+   "name": "Delta1",
+   "loop_order": 0,
+   "role": "breaking",
+   "description": "tree-level breaking Delta_1 = s S_0",
+   "vertex_rules": [
+    "Delta1_gh_G_U_Ubar"
+   ]
+  }
+ ],
+ "extensions": {
+  "hepkit_renorm": {
+   "writer": "hepkit_renorm.output",
+   "schema": "v2",
+   "conventions": "vertex = i V (package leg order); grassmann_order = the odd legs in that order; P(mu,k) incoming momentum of leg k",
+   "reverse_map": {
+    "particles": {
+     "G": {
+      "field": "G",
+      "components": [],
+      "antiname": "G",
+      "pdg_code": 9000001
+     },
+     "gh_G": {
+      "field": "gh_G",
+      "components": [],
+      "antiname": "gh_G~",
+      "pdg_code": 9000002
+     },
+     "gh_G~": {
+      "field": "agh_G",
+      "components": [],
+      "antiname": "gh_G",
+      "pdg_code": -9000002
+     },
+     "U": {
+      "field": "U",
+      "components": [],
+      "antiname": "U~",
+      "pdg_code": 9000008
+     },
+     "U~": {
+      "field": "Ubar",
+      "components": [],
+      "antiname": "U",
+      "pdg_code": -9000008
+     },
+     "src_G": {
+      "field": "src_G",
+      "components": [],
+      "antiname": "src_G",
+      "pdg_code": 9000013
+     },
+     "src_gh_G": {
+      "field": "src_gh_G",
+      "components": [],
+      "antiname": "src_gh_G",
+      "pdg_code": 9000014
+     },
+     "src_Ubar": {
+      "field": "src_Ubar",
+      "components": [],
+      "antiname": "src_Ubar~",
+      "pdg_code": 9000019
+     },
+     "src_Ubar~": {
+      "field": "src_U",
+      "components": [],
+      "antiname": "src_Ubar",
+      "pdg_code": -9000019
+     }
+    },
+    "vertices": {
+     "S0_G_G_G": {
+      "entry": "S0",
+      "loop_order": 0,
+      "role": "tree",
+      "fields": [
+       "G",
+       "G",
+       "G"
+      ],
+      "components": [
+       [],
+       [],
+       []
+      ],
+      "particles": [
+       "G",
+       "G",
+       "G"
+      ],
+      "orders": [
+       [
+        "GG",
+        1
+       ]
+      ],
+      "powers": [
+       0
+      ],
+      "evanescent": false
+     },
+     "S0_G_G_G_G": {
+      "entry": "S0",
+      "loop_order": 0,
+      "role": "tree",
+      "fields": [
+       "G",
+       "G",
+       "G",
+       "G"
+      ],
+      "components": [
+       [],
+       [],
+       [],
+       []
+      ],
+      "particles": [
+       "G",
+       "G",
+       "G",
+       "G"
+      ],
+      "orders": [
+       [
+        "GG",
+        2
+       ]
+      ],
+      "powers": [
+       0
+      ],
+      "evanescent": false
+     },
+     "S0_G_gh_G_gh_Gbar": {
+      "entry": "S0",
+      "loop_order": 0,
+      "role": "tree",
+      "fields": [
+       "G",
+       "gh_G",
+       "agh_G"
+      ],
+      "components": [
+       [],
+       [],
+       []
+      ],
+      "particles": [
+       "G",
+       "gh_G",
+       "gh_G~"
+      ],
+      "orders": [
+       [
+        "GG",
+        1
+       ]
+      ],
+      "powers": [
+       0
+      ],
+      "evanescent": false
+     },
+     "S0_G_gh_G_src_G": {
+      "entry": "S0",
+      "loop_order": 0,
+      "role": "source",
+      "fields": [
+       "G",
+       "gh_G",
+       "src_G"
+      ],
+      "components": [
+       [],
+       [],
+       []
+      ],
+      "particles": [
+       "G",
+       "gh_G",
+       "src_G"
+      ],
+      "orders": [
+       [
+        "GG",
+        1
+       ],
+       [
+        "SRC",
+        1
+       ]
+      ],
+      "powers": [
+       0
+      ],
+      "evanescent": false
+     },
+     "S0_G_U_Ubar": {
+      "entry": "S0",
+      "loop_order": 0,
+      "role": "tree",
+      "fields": [
+       "G",
+       "U",
+       "Ubar"
+      ],
+      "components": [
+       [],
+       [],
+       []
+      ],
+      "particles": [
+       "G",
+       "U",
+       "U~"
+      ],
+      "orders": [
+       [
+        "GG",
+        1
+       ]
+      ],
+      "powers": [
+       0
+      ],
+      "evanescent": false
+     },
+     "S0_gh_G_gh_G_src_gh_G": {
+      "entry": "S0",
+      "loop_order": 0,
+      "role": "source",
+      "fields": [
+       "gh_G",
+       "gh_G",
+       "src_gh_G"
+      ],
+      "components": [
+       [],
+       [],
+       []
+      ],
+      "particles": [
+       "gh_G",
+       "gh_G",
+       "src_gh_G"
+      ],
+      "orders": [
+       [
+        "GG",
+        1
+       ],
+       [
+        "SRC",
+        1
+       ]
+      ],
+      "powers": [
+       0
+      ],
+      "evanescent": false
+     },
+     "S0_gh_G_U_src_Ubarbar": {
+      "entry": "S0",
+      "loop_order": 0,
+      "role": "source",
+      "fields": [
+       "gh_G",
+       "U",
+       "src_U"
+      ],
+      "components": [
+       [],
+       [],
+       []
+      ],
+      "particles": [
+       "gh_G",
+       "U",
+       "src_Ubar~"
+      ],
+      "orders": [
+       [
+        "GG",
+        1
+       ],
+       [
+        "SRC",
+        1
+       ]
+      ],
+      "powers": [
+       0
+      ],
+      "evanescent": false
+     },
+     "S0_gh_G_Ubar_src_Ubar": {
+      "entry": "S0",
+      "loop_order": 0,
+      "role": "source",
+      "fields": [
+       "gh_G",
+       "Ubar",
+       "src_Ubar"
+      ],
+      "components": [
+       [],
+       [],
+       []
+      ],
+      "particles": [
+       "gh_G",
+       "U~",
+       "src_Ubar"
+      ],
+      "orders": [
+       [
+        "GG",
+        1
+       ],
+       [
+        "SRC",
+        1
+       ]
+      ],
+      "powers": [
+       0
+      ],
+      "evanescent": false
+     },
+     "S0_gh_G_src_G": {
+      "entry": "S0",
+      "loop_order": 0,
+      "role": "source",
+      "fields": [
+       "gh_G",
+       "src_G"
+      ],
+      "components": [
+       [],
+       []
+      ],
+      "particles": [
+       "gh_G",
+       "src_G"
+      ],
+      "orders": [
+       [
+        "SRC",
+        1
+       ]
+      ],
+      "powers": [
+       0
+      ],
+      "evanescent": false
+     },
+     "Delta1_gh_G_U_Ubar": {
+      "entry": "Delta1",
+      "loop_order": 0,
+      "role": "breaking",
+      "fields": [
+       "gh_G",
+       "U",
+       "Ubar"
+      ],
+      "components": [
+       [],
+       [],
+       []
+      ],
+      "particles": [
+       "gh_G",
+       "U",
+       "U~"
+      ],
+      "orders": [
+       [
+        "DELTA",
+        1
+       ],
+       [
+        "GG",
+        1
+       ]
+      ],
+      "powers": [
+       0
+      ],
+      "evanescent": true
+     }
+    },
+    "propagators": {
+     "G_prop": {
+      "particle": "G",
+      "fields": [
+       "G",
+       "G"
+      ],
+      "reversed": false
+     },
+     "gh_G_prop": {
+      "particle": "gh_G",
+      "fields": [
+       "gh_G",
+       "agh_G"
+      ],
+      "reversed": false
+     },
+     "gh_G~_prop": {
+      "particle": "gh_G~",
+      "fields": [
+       "gh_G",
+       "agh_G"
+      ],
+      "reversed": true
+     },
+     "U_prop": {
+      "particle": "U",
+      "fields": [
+       "U",
+       "Ubar"
+      ],
+      "reversed": false
+     },
+     "U~_prop": {
+      "particle": "U~",
+      "fields": [
+       "U",
+       "Ubar"
+      ],
+      "reversed": true
+     }
+    },
+    "parameters": {
+     "g_s": [
+      "coupling",
+      "G"
+     ]
+    },
+    "orders": {
+     "DELTA": {
+      "kind": "insertion"
+     },
+     "GG": {
+      "kind": "coupling"
+     },
+     "SRC": {
+      "kind": "source"
+     }
+    }
+   },
+   "regularization": {
+    "sterile_partners": true
+   },
+   "operators": {
+    "S0": {
+     "laurent_powers": [
+      0
+     ]
+    },
+    "Delta1": {
+     "laurent_powers": [
+      0
+     ]
+    }
+   },
+   "index_model": {
+    "conventions": {
+     "T_F": "sigma/2 (SU(2)); generalised Gell-Mann/2 (SU(3)); T_Fbar = -T_F^T",
+     "adjoint_basis": "cartesian",
+     "chain": "column to row",
+     "dsym": "d^{abc} = 2 Tr(T^a {T^b, T^c})",
+     "eps_F": "eps_12 = +1",
+     "like_spinors": "the first leg of grassmann_order is the row, the second the column (none in this model)",
+     "matrix_slots": "(adjoint, row = barred leg, column = unbarred leg)",
+     "origin": "the port's writer (feynkit-renorm writer, index layout) from the order loop's order-1 store",
+     "structure": "[T^a, T^b] = i f^{abc} T^c with T(a, row, column); f of SU(2) = eps^{abc}, eps^{123} = +1"
+    },
+    "format": "gamma5-index-model/1",
+    "gradings": [
+     {
+      "charges": {
+       "U": "2/3",
+       "src_Ubar": "2/3"
+      },
+      "modulus": null,
+      "name": "Y"
+     }
+    ],
+    "groups": [
+     {
+      "heads": {
+       "dsym": "dG",
+       "generator": "TG",
+       "structure": "fG"
+      },
+      "kind": "SU",
+      "n": 3,
+      "name": "G",
+      "spaces": {
+       "A": "G.A",
+       "F": "G.F",
+       "Fbar": "G.Fbar"
+      }
+     }
+    ],
+    "index_spaces": [
+     {
+      "dim": 8,
+      "dual": "self",
+      "name": "G.A"
+     },
+     {
+      "dim": 3,
+      "dual": "G.Fbar",
+      "name": "G.F"
+     },
+     {
+      "dim": 3,
+      "dual": "G.F",
+      "name": "G.Fbar"
+     }
+    ],
+    "particles": {
+     "G": {
+      "slots": [
+       "G.A"
+      ]
+     },
+     "U": {
+      "chirality": "R",
+      "slots": [
+       "G.F"
+      ]
+     },
+     "gh_G": {
+      "slots": [
+       "G.A"
+      ]
+     },
+     "src_G": {
+      "slots": [
+       "G.A"
+      ],
+      "source_of": "G"
+     },
+     "src_Ubar": {
+      "slots": [
+       "G.F"
+      ],
+      "source_of": "U~"
+     },
+     "src_gh_G": {
+      "slots": [
+       "G.A"
+      ],
+      "source_of": "gh_G"
+     }
+    },
+    "rules": {
+     "Delta1_gh_G_U_Ubar": {
+      "rank": 1,
+      "rows": [
+       {
+        "label": null,
+        "network": "TG(leg(1),leg(3),leg(2))"
+       }
+      ]
+     },
+     "S0_G_G_G": {
+      "rank": 1,
+      "rows": [
+       {
+        "label": null,
+        "network": "fG(leg(1),leg(2),leg(3))"
+       }
+      ]
+     },
+     "S0_G_G_G_G": {
+      "rank": 2,
+      "rows": [
+       {
+        "label": 7,
+        "network": "fG(leg(1),leg(2),sum(1))*fG(leg(3),leg(4),sum(1))"
+       },
+       {
+        "label": 8,
+        "network": "fG(leg(1),leg(3),sum(1))*fG(leg(2),leg(4),sum(1))"
+       }
+      ]
+     },
+     "S0_G_U_Ubar": {
+      "rank": 1,
+      "rows": [
+       {
+        "label": null,
+        "network": "TG(leg(1),leg(3),leg(2))"
+       }
+      ]
+     },
+     "S0_G_gh_G_gh_Gbar": {
+      "rank": 1,
+      "rows": [
+       {
+        "label": null,
+        "network": "fG(leg(1),leg(2),leg(3))"
+       }
+      ]
+     },
+     "S0_G_gh_G_src_G": {
+      "rank": 1,
+      "rows": [
+       {
+        "label": null,
+        "network": "fG(leg(1),leg(2),leg(3))"
+       }
+      ]
+     },
+     "S0_gh_G_U_src_Ubarbar": {
+      "rank": 1,
+      "rows": [
+       {
+        "label": null,
+        "network": "TG(leg(1),leg(3),leg(2))"
+       }
+      ]
+     },
+     "S0_gh_G_Ubar_src_Ubar": {
+      "rank": 1,
+      "rows": [
+       {
+        "label": null,
+        "network": "TG(leg(1),leg(2),leg(3))"
+       }
+      ]
+     },
+     "S0_gh_G_gh_G_src_gh_G": {
+      "rank": 1,
+      "rows": [
+       {
+        "label": null,
+        "network": "fG(leg(1),leg(2),leg(3))"
+       }
+      ]
+     },
+     "S0_gh_G_src_G": {
+      "rank": 1,
+      "rows": [
+       {
+        "label": null,
+        "network": "delta[G.A](leg(1),leg(2))"
+       }
+      ]
+     }
+    },
+    "tensors": [
+     {
+      "antisymmetric": [],
+      "conjugate": {
+       "factor": "1",
+       "perm": [
+        0,
+        2,
+        1
+       ],
+       "tensor": "TG"
+      },
+      "group": "G",
+      "name": "TG",
+      "slots": [
+       "G.A",
+       "G.Fbar",
+       "G.F"
+      ],
+      "symmetric": []
+     },
+     {
+      "antisymmetric": [
+       [
+        0,
+        1,
+        2
+       ]
+      ],
+      "group": "G",
+      "name": "fG",
+      "slots": [
+       "G.A",
+       "G.A",
+       "G.A"
+      ],
+      "symmetric": []
+     },
+     {
+      "antisymmetric": [],
+      "group": "G",
+      "name": "dG",
+      "slots": [
+       "G.A",
+       "G.A",
+       "G.A"
+      ],
+      "symmetric": [
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     }
+    ],
+    "values": {
+     "sm_one_family": {
+      "TG": {
+       "builtin": "generator_F"
+      },
+      "dG": {
+       "builtin": "dsym"
+      },
+      "fG": {
+       "builtin": "structure"
+      }
+     }
+    }
+   }
+  }
+ }
+}

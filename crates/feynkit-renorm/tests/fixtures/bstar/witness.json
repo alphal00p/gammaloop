@@ -1,0 +1,382 @@
+{
+ "cases": {
+  "clean": {
+   "records": [
+    {
+     "children": [],
+     "ghost_number": 1,
+     "graph": "h1",
+     "keys": [
+      [
+       1,
+       1
+      ]
+     ],
+     "order": 1
+    },
+    {
+     "children": [
+      {
+       "child": "photon (k^2 - kbar^2) gbar: legitimate, hatted false",
+       "hatted": false,
+       "keys": [
+        [
+         0,
+         1
+        ]
+       ],
+       "ordinary": true
+      }
+     ],
+     "ghost_number": 0,
+     "graph": "h2",
+     "keys": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "order": 2
+    }
+   ],
+   "witness": {
+    "graphs": 2,
+    "orders": [
+     1,
+     2
+    ],
+    "violations": []
+   }
+  },
+  "refused": [
+   {
+    "outcome": {
+     "error": "ValueError",
+     "message": "graph x: C12 keys (r, k) have r >= 0 and k >= 1, got [(-1, 1)]"
+    },
+    "records": [
+     {
+      "ghost_number": 0,
+      "graph": "x",
+      "keys": [
+       [
+        -1,
+        1
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "outcome": {
+     "error": "ValueError",
+     "message": "graph x: C12 keys (r, k) have r >= 0 and k >= 1, got [(0, 0)]"
+    },
+    "records": [
+     {
+      "ghost_number": 0,
+      "graph": "x",
+      "keys": [
+       [
+        0,
+        0
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "outcome": {
+     "error": "ValueError",
+     "message": "child c: C12 keys (r, k) have r >= 0 and k >= 1, got [(-1, 2)]"
+    },
+    "records": [
+     {
+      "children": [
+       {
+        "child": "c",
+        "keys": [
+         [
+          -1,
+          2
+         ]
+        ],
+        "ordinary": true
+       }
+      ],
+      "ghost_number": 0,
+      "graph": "x",
+      "keys": []
+     }
+    ]
+   }
+  ],
+  "structural_zeros": [
+   {
+    "name": "valid",
+    "problem": null,
+    "record": {
+     "admission": true,
+     "classes": [
+      [
+       "phi",
+       "phi"
+      ]
+     ],
+     "detail": "",
+     "order": 2,
+     "witness": {
+      "graphs": 2,
+      "orders": [
+       1,
+       2
+      ],
+      "violations": []
+     }
+    },
+    "valid": true
+   },
+   {
+    "name": "bare boolean witness",
+    "problem": "no C12 witness (a TagWitness of check_tag_witness is needed, got True)",
+    "record": {
+     "admission": true,
+     "classes": [
+      [
+       "phi",
+       "phi"
+      ]
+     ],
+     "detail": "",
+     "order": 2,
+     "witness": true
+    },
+    "valid": false
+   },
+   {
+    "name": "violated witness",
+    "problem": "the C12 witness has violations: graph g1, ordinary child b: tagged key (1, 1); graph g2 (ghost number 0): tagged key (1, 2); graph g3, ordinary child w: a hatted object in its pole",
+    "record": {
+     "admission": true,
+     "classes": [
+      [
+       "phi",
+       "phi"
+      ]
+     ],
+     "detail": "",
+     "order": 2,
+     "witness": {
+      "graphs": 4,
+      "orders": [
+       1,
+       2
+      ],
+      "violations": [
+       "graph g1, ordinary child b: tagged key (1, 1)",
+       "graph g2 (ghost number 0): tagged key (1, 2)",
+       "graph g3, ordinary child w: a hatted object in its pole"
+      ]
+     }
+    },
+    "valid": false
+   },
+   {
+    "name": "empty witness",
+    "problem": "the C12 witness checked no graph",
+    "record": {
+     "admission": true,
+     "classes": [
+      [
+       "phi",
+       "phi"
+      ]
+     ],
+     "detail": "",
+     "order": 2,
+     "witness": {
+      "graphs": 0,
+      "orders": [],
+      "violations": []
+     }
+    },
+    "valid": false
+   },
+   {
+    "name": "witness without order 2",
+    "problem": "the C12 witness has no graph of the orders [2] (every order 1..2 is needed)",
+    "record": {
+     "admission": true,
+     "classes": [
+      [
+       "phi",
+       "phi"
+      ]
+     ],
+     "detail": "",
+     "order": 2,
+     "witness": {
+      "graphs": 1,
+      "orders": [
+       1
+      ],
+      "violations": []
+     }
+    },
+    "valid": false
+   },
+   {
+    "name": "no class",
+    "problem": "the record names no class",
+    "record": {
+     "admission": true,
+     "classes": [],
+     "detail": "",
+     "order": 2,
+     "witness": {
+      "graphs": 2,
+      "orders": [
+       1,
+       2
+      ],
+      "violations": []
+     }
+    },
+    "valid": false
+   },
+   {
+    "name": "a class twice",
+    "problem": "the record lists a class twice",
+    "record": {
+     "admission": true,
+     "classes": [
+      [
+       "phi",
+       "phi"
+      ],
+      [
+       "phi",
+       "phi"
+      ]
+     ],
+     "detail": "",
+     "order": 2,
+     "witness": {
+      "graphs": 2,
+      "orders": [
+       1,
+       2
+      ],
+      "violations": []
+     }
+    },
+    "valid": false
+   }
+  ],
+  "violated": {
+   "records": [
+    {
+     "children": [
+      {
+       "child": "c",
+       "ordinary": true
+      }
+     ],
+     "ghost_number": 0,
+     "graph": "g0",
+     "keys": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "order": 2
+    },
+    {
+     "children": [
+      {
+       "child": "a",
+       "hatted": true,
+       "keys": [
+        [
+         1,
+         1
+        ]
+       ],
+       "ordinary": false
+      },
+      {
+       "child": "b",
+       "keys": [
+        [
+         1,
+         1
+        ]
+       ],
+       "ordinary": true
+      }
+     ],
+     "ghost_number": 1,
+     "graph": "g1",
+     "keys": [
+      [
+       1,
+       1
+      ]
+     ],
+     "order": 2
+    },
+    {
+     "children": [],
+     "ghost_number": 0,
+     "graph": "g2",
+     "keys": [
+      [
+       1,
+       2
+      ]
+     ],
+     "order": 1
+    },
+    {
+     "children": [
+      {
+       "child": "w",
+       "hatted": true,
+       "keys": [
+        [
+         0,
+         1
+        ]
+       ],
+       "ordinary": true
+      }
+     ],
+     "ghost_number": 1,
+     "graph": "g3",
+     "keys": []
+    }
+   ],
+   "witness": {
+    "graphs": 4,
+    "orders": [
+     1,
+     2
+    ],
+    "violations": [
+     "graph g1, ordinary child b: tagged key (1, 1)",
+     "graph g2 (ghost number 0): tagged key (1, 2)",
+     "graph g3, ordinary child w: a hatted object in its pole"
+    ]
+   }
+  }
+ }
+}

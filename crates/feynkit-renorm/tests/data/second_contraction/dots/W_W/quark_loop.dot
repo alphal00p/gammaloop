@@ -1,0 +1,11 @@
+digraph feynkit {
+  graph [feynkit_name="W_W-fixture-quark-loop"];
+  v0 [id=0, feynkit_name="v0", interaction="S0_W_Q_Q~", numerator="1"];
+  v1 [id=1, feynkit_name="v1", interaction="S0_W_Q_Q~", numerator="1"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext0 -> v0 [id=0, particle="W", directed=false, source_slot=0, target_slot=0, external="{\"name\":\"ext0\",\"index\":0,\"state\":\"incoming\",\"connection\":0}"];
+  ext1 -> v1 [id=1, particle="W", directed=false, source_slot=0, target_slot=0, external="{\"name\":\"ext1\",\"index\":1,\"state\":\"incoming\",\"connection\":1}"];
+  v1 -> v0 [id=2, particle="Q", directed=true, source_slot=2, target_slot=1, external="null"];
+  v0 -> v1 [id=3, particle="Q", directed=true, source_slot=2, target_slot=1, external="null"];
+}
