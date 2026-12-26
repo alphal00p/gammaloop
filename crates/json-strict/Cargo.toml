@@ -1,0 +1,20 @@
+[package]
+name = "json-strict"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+license = "MIT OR Apache-2.0"
+description = "The one strict JSON parse: serde_json's own parser and Value, refusing a repeated member name at any depth and a non-finite number."
+
+[lib]
+name = "json_strict"
+path = "src/lib.rs"
+
+# serde_json is the parser. serde is needed only to name the Visitor traits that serde_json's
+# deserializer drives (serde_json does not re-export them); it is the same serde package the
+# workspace already locks. No gammaloop-workspace-hack dependency (it carries symbolica); the
+# serde_json features are the ones the workspace unifies (the hack's own line: alloc, float_roundtrip),
+# so that this crate built alone parses with the same serde_json as feynkit-renorm.
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["alloc", "float_roundtrip"] }
