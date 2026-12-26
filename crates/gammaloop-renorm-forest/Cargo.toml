@@ -1,0 +1,31 @@
+[package]
+name = "gammaloop-renorm-forest"
+version = "0.1.0"
+edition = "2024"
+description = "The forest back-end of the renormalisation driver: order 1 of a frozen format-2 model graph by graph through GammaLoop's BMHV forest."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "gammaloop-renorm-forest"
+path = "src/bin/gammaloop-renorm-forest.rs"
+bench = false
+
+[dependencies]
+eyre = { workspace = true }
+gammaloop-renorm = { path = "../gammaloop-renorm" }
+gammalooprs = { workspace = true }
+feynkit-renorm = { path = "../feynkit-renorm" }
+feynkit-model = { workspace = true }
+libc = "0.2"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+rayon = { workspace = true }
+symbolica = { workspace = true }
+toml = { workspace = true }
+vakint = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+feynkit-generator = { workspace = true }
+feynkit-graph = { workspace = true }
