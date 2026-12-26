@@ -299,7 +299,7 @@ SURFACE = {
         "GroupMember", "GenerationError", "FeynmanDiagram", "Subgraph", "DiagramVertex",
         "DiagramEdge", "DiagramHalfEdge", "DiagramCut", "DiagramCutSide",
         "DiagramThresholdCandidate", "LoopMomentumBasis", "MomentumSignature", "TraversalTree",
-        "DiagramStyle", "DiagramError",
+        "DiagramStyle", "DiagramGallery", "ImpredStream", "DiagramError",
     },
     "amplitude": {
         "Amplitude", "SquaredAmplitude", "AmplitudeLeg", "AmplitudeOptions", "AmplitudeError",

@@ -1,4 +1,38 @@
 (() => {
+  const ns = "http://www.w3.org/2000/svg";
+  // Pole chevrons in the native visual alphabet, in points: half-height,
+  // reach along the edge and stroke width, as Linnet's PoleCutOverlay.
+  const POLE = { height: 4, reach: 2.4, width: 1.2, badge: 7 };
+  // Points per drawing unit, in which Rust records nominal gaps.
+  const UNIT = 13.5;
+  // Presentation inlined into exported SVGs, which leave the notebook stylesheet.
+  const EXPORTED = [
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "stroke",
+    "stroke-width",
+    "stroke-opacity",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-dasharray",
+    "opacity",
+    "color",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+  ];
+  // Linnet writes absolute path coordinates: "M x y C x y x y x y ...".
+  const coordinates = (d) => {
+    const values = (d.match(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || []).map(
+      Number,
+    );
+    const points = [];
+    for (let i = 0; i + 1 < values.length; i += 2)
+      points.push([values[i], values[i + 1]]);
+    return points;
+  };
   function start(root) {
     if (root.dataset.ready) return;
     root.dataset.ready = "true";
@@ -9,20 +43,65 @@
     const native = root
       .querySelector("[data-drawing]")
       .content.querySelector("svg:not([data-ltd-labels])");
-    data.graph = {
-      paths: [...native.querySelectorAll("[data-linnet-carrier]")].map((a) => ({
-        ...JSON.parse(a.dataset.linnetDetail),
-        d: a.querySelector("path").getAttribute("d"),
-      })),
-      nodes: [...native.querySelectorAll("[data-linnet-node]")].map((a) => ({
-        id: +a.dataset.linnetNode,
-        x: +a.getAttribute("cx"),
-        y: +a.getAttribute("cy"),
-      })),
-    };
+    // Linnet's hidden LTD geometry bank shares the drawing's coordinates. It
+    // holds every half-edge whole and split by the cut and pole gaps, edge
+    // midpoint and cycle frames, and each partition outline Rust requested,
+    // so the explorer clones paths instead of measuring or masking them.
+    const bank = native.querySelector("[data-linnet-energy-geometry]");
+    bank?.remove();
+    const halves = new Map();
+    for (const path of bank?.querySelectorAll("[data-ltd-halfedge]") || []) {
+      const edge = +path.dataset.edge;
+      if (!halves.has(edge)) halves.set(edge, { full: [], cut: [], pole: [] });
+      halves.get(edge)[path.dataset.variant]?.push({
+        hedge: path.dataset.ltdHalfedge,
+        owner: path.dataset.owner,
+        flow: path.dataset.flow,
+        d: path.getAttribute("d"),
+      });
+    }
+    const frame = (x, y, angle) => ({ x: +x, y: +y, angle: +angle });
+    // Midpoint frames carry named frames: the sink half's middle (`cycle`) and
+    // the split faces of the cut and pole variants, where chevrons sit.
+    const frames = new Map(
+      [...(bank?.querySelectorAll("[data-midpoint-edge]") || [])].map((f) => {
+        const named = (name) =>
+          f.dataset[`${name}X`] === undefined
+            ? null
+            : frame(f.dataset[`${name}X`], f.dataset[`${name}Y`], f.dataset[`${name}Angle`]);
+        return [
+          +f.dataset.midpointEdge,
+          {
+            ...frame(f.dataset.x, f.dataset.y, f.dataset.angle),
+            cycle: named("cycle"),
+            faces: {
+              cut: [named("cutSrc"), named("cutSnk")],
+              pole: [named("poleSrc"), named("poleSnk")],
+            },
+          },
+        ];
+      }),
+    );
+    const contours = new Map(
+      [...(bank?.querySelectorAll("[data-partition-key]") || [])].map((c) => [
+        c.dataset.partitionKey,
+        c,
+      ]),
+    );
+    const vertices = [...native.querySelectorAll("[data-linnet-node]")].map((node) => {
+      const box = node.localName === "rect",
+        number = (name) => +node.getAttribute(name);
+      return {
+        id: +node.dataset.linnetNode,
+        x: box ? number("x") + number("width") / 2 : number("cx"),
+        y: box ? number("y") + number("height") / 2 : number("cy"),
+      };
+    });
+    // Inline details, or compact widget references into the SVG's table.
+    const detail = root.expressionDisplay.detail;
     const momentumArrows = new Map(
       [...native.querySelectorAll("[data-linnet-momentum]")].map((arrow) => [
-        JSON.parse(arrow.dataset.linnetDetail).edge,
+        detail(arrow).edge,
         arrow,
       ]),
     );
@@ -30,22 +109,23 @@
       [...native.querySelectorAll('a[data-linnet-kind="edge"][transform]')]
         // Sampled edge hit regions also have transforms, but carry a half-edge
         // identity. Only the label anchor records the searched label position.
-        .filter((label) => !("half-edge" in JSON.parse(label.dataset.linnetDetail)))
-        .map((label) => {
+        .map((label) => [label, detail(label)])
+        .filter(([label, details]) => !("half-edge" in details) && label.querySelector("rect"))
+        .map(([label, details]) => {
           const rect = label.querySelector("rect");
           return [
-            JSON.parse(label.dataset.linnetDetail).edge,
+            details.edge,
             `${label.getAttribute("transform")} translate(${+rect.getAttribute("width") / 2} ${+rect.getAttribute("height") / 2})`,
           ];
         }),
     );
-    const navigationScript = native.querySelector("script");
+    // Compact widget output carries no runtime script, only a detail table.
+    const navigationScript = native.querySelector("script:not([data-linnet-details])");
     const navigation = navigationScript?.textContent || "";
     const navigationType = navigationScript?.getAttribute("type");
     const physicalScale =
       native.width.baseVal.value / native.viewBox.baseVal.width;
     const instance = "ltd-" + Math.random().toString(36).slice(2);
-    const ns = "http://www.w3.org/2000/svg";
     const make = (tag, attrs, parent) => {
       const el = document.createElementNS(ns, tag);
       for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
@@ -103,65 +183,25 @@
     function treeEdges(g, r) {
       return g.routing.map((_, i) => i).filter((i) => !r.cuts.includes(i));
     }
-    function partition(g, r, edge) {
-      // The inspected q enters this component: its boundary equation is A_e - q_e.
-      if (!g.routing[edge]) return new Set();
-      const a = new Set([g.routing[edge].head]);
-      const tree = treeEdges(g, r).filter((i) => i !== edge);
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const i of tree) {
-          const { tail, head } = g.routing[i];
-          if (a.has(tail) !== a.has(head)) {
-            a.add(tail);
-            a.add(head);
-            changed = true;
-          }
-        }
-      }
-      return a;
+    // Rust owns the residue graph theory. The inspected q enters its
+    // spanning-tree partition, whose boundary equation is A_e - q_e.
+    function partitionKey(st) {
+      return current(st).r.edge_partitions[st.edge] ?? null;
+    }
+    function partition(st) {
+      return new Set(data.partitions[partitionKey(st)] || []);
     }
     function poleSign(st, index) {
       const { r } = current(st);
       if (r.cuts.includes(index)) return r.signs[index] === "Reversed" ? -1 : 1;
       return index === st.edge ? -st.branch : 0;
     }
+    // The fundamental cycle of the traced cut, oriented by the latest
+    // reference chord of the ordered basis so that it reproduces the pole sign.
     function cutCycle(st) {
-      const { g, r } = current(st),
-        cut = st.traceCut;
-      if (!r.cuts.includes(cut)) return null;
-      const e = g.routing[cut],
-        queue = [{ node: e.head, path: [] }],
-        seen = new Set([e.head]);
-      let path;
-      while (queue.length) {
-        const p = queue.shift();
-        if (p.node === e.tail) {
-          path = p.path;
-          break;
-        }
-        for (const i of treeEdges(g, r)) {
-          const t = g.routing[i],
-            next =
-              t.tail === p.node ? t.head : t.head === p.node ? t.tail : null;
-          if (next === null || seen.has(next)) continue;
-          seen.add(next);
-          queue.push({
-            node: next,
-            path: [...p.path, [i, t.tail === p.node ? 1 : -1]],
-          });
-        }
-      }
-      if (!path) return null;
-      const directions = new Map([[cut, 1], ...path]);
-      // Use the diagram's ordered reference basis, not a guessed momentum signature.
-      const anchors = g.reference_chords;
-      const latest = anchors.findLast((i) => directions.has(i)),
-        orientation = directions.get(latest);
-      if (!orientation || orientation !== poleSign(st, cut)) return null;
-      for (const [i, d] of directions) directions.set(i, d * orientation);
-      return { directions, latest, loop: anchors.indexOf(latest) };
+      return st.traceCut === null
+        ? null
+        : current(st).r.cut_cycles[st.traceCut] || null;
     }
     function factor(s, st, edge, power = 1) {
       return `<button type="button" class="lp-surface hs-factored-factor" style="--hs-color:var(--lp-${s.kind.toLowerCase()})" data-surface="${s.id}" data-factor-id="surface-${s.id}" data-factor-power="${power}" data-factor-edge="${edge}" data-hover-edge="${edge}" data-kind="${s.kind}" aria-label="Inspect ${s.kind} surface ${s.id} of edge ${selected(st).g.edges[edge] ?? "—"}" aria-pressed="${s.id === selected(st).s?.id && edge === st.edge}">${surfaceName(s)}${power > 1 ? `<sup data-power-label>${power}</sup>` : ""}<span class="hs-swatch"></span></button>`;
@@ -278,14 +318,14 @@
         .join("")}</tbody></table>`;
     }
     function graph() {
-      return '<div class="lp-graph-wrap"><div class="lp-region-choice"><span class="lp-caption"></span></div><div data-graph-host></div></div>';
+      return '<div class="lp-graph-wrap"><div class="lp-region-choice"><span class="lp-caption"></span></div><div data-graph-host></div><div class="lp-graph-actions" role="group" aria-label="Export the displayed graph"><button type="button" class="hs-action" data-export="copy">Copy SVG</button><button type="button" class="hs-action" data-export="download">Download SVG</button></div></div>';
     }
     function legend() {
       return '<div class="lp-graph-legend"><span>Pole +: outward · −: inward</span><span><svg class="lp-arrow-key" aria-hidden="true" viewBox="0 0 30 12"><path class="lp-cut-mark" d="M1 1L7 6L1 11 M23 1L29 6L23 11"/></svg>Cut</span><span><svg class="lp-arrow-key" aria-hidden="true" viewBox="0 0 30 12"><path class="lp-cut-mark" d="M8 1L14 6L8 11 M16 1L22 6L16 11"/></svg>Selected edge</span></div>';
     }
     function boundarySigns(st) {
       const { g, r } = current(st),
-        part = partition(g, r, st.edge);
+        part = partition(st);
       if (st.edge === null) return "";
       return `<div class="lp-boundary-signs lp-caption" aria-label="Momentum boundary sign times pole sign"><span>Momentum boundary × pole → surface term</span>${[
         ...r.cuts,
@@ -316,33 +356,23 @@
           label,
         ]),
       );
-      // Retain native geometry for Linnet's half-edge shader. Only the energy
-      // annotations are painted; particle labels and inspector targets stay hidden.
-      const reference = make(
-        "g",
-        {
-          visibility: "hidden",
-          "pointer-events": "none",
-          "aria-hidden": "true",
-        },
-        svg,
-      );
+      // The explorer paints only energy annotations, cloned from the geometry
+      // bank. Particle drawings, labels and inspector targets are not mounted.
       for (const child of [...svg.children])
-        if (child !== reference && !["style", "defs"].includes(child.localName))
-          reference.append(child);
-      reference
-        .querySelectorAll("[data-linnet-node]")
-        .forEach((node) => node.setAttribute("r", 3.5 / physicalScale));
+        if (!["style", "defs"].includes(child.localName)) child.remove();
       svg.classList.add("lp-graph");
       svg.dataset.linnetViewportHeight = "180";
       svg.setAttribute("role", "group");
       st.el.querySelector("[data-graph-host]").append(svg);
       st.svg = svg;
-      const script = document.createElement("script");
-      if (navigationType) script.type = navigationType;
-      script.textContent = navigation;
-      st.el.querySelector("[data-graph-host]").append(script);
-      if (typeof svg.linnetShade !== "function")
+      if (navigation) {
+        const script = document.createElement("script");
+        if (navigationType) script.type = navigationType;
+        script.textContent = navigation;
+        st.el.querySelector("[data-graph-host]").append(script);
+      }
+      // As in diagram collections, cloned template scripts need activation.
+      if (svg.linnetSelection === undefined)
         document.dispatchEvent(new Event("linnet:activate"));
     }
     function scopeIds(svg, prefix) {
@@ -397,12 +427,68 @@
       labelObserver.observe(content);
       label.dataset.labelKey = key;
     }
+    // Bank half-edges show each edge's role: cuts split by the cut gap, the
+    // inspected tree edge by the narrower pole gap, and the rest whole.
+    function variant(st, index) {
+      const { r } = current(st);
+      if (r.cuts.includes(index)) return "cut";
+      return index === st.edge ? "pole" : "full";
+    }
+    function bankHalves(edge, name) {
+      const all = halves.get(edge);
+      return all?.[name]?.length ? all[name] : all?.full || [];
+    }
+    // The split faces' distance: the source half ends and the sink half
+    // starts at them. Dashed edges widen the nominal gap past their pitch.
+    // A degenerate half falls back to the nominal gap.
+    function gapWidth(edge, name) {
+      const split = bankHalves(edge, name),
+        source = split.find((half) => half.flow === "source"),
+        sink = split.find((half) => half.flow === "sink"),
+        a = coordinates(source?.d || "").at(-1),
+        b = coordinates(sink?.d || "")[0];
+      if (!a || !b) return data.gaps[name === "cut" ? "cut" : "pole"] * UNIT;
+      return Math.hypot(b[0] - a[0], b[1] - a[1]);
+    }
+    // Where an edge's label goes: Rust's searched position, else beside the
+    // edge's middle, or just past a leg's free tip.
+    function labelTransform(e) {
+      const placed = labelPositions.get(e);
+      if (placed) return placed;
+      const middle = frames.get(e),
+        lift = 12;
+      if (middle) {
+        const angle = (middle.angle * Math.PI) / 180;
+        return `translate(${middle.x + lift * Math.sin(angle)} ${middle.y - lift * Math.cos(angle)})`;
+      }
+      const [half] = bankHalves(e, "full"),
+        points = coordinates(half?.d || "");
+      if (points.length < 2) return "translate(0 0)";
+      const [tip, inner] =
+        half.flow === "source" ? [points.at(-1), points.at(-2)] : [points[0], points[1]];
+      const length = Math.hypot(tip[0] - inner[0], tip[1] - inner[1]) || 1;
+      return `translate(${tip[0] + (lift * (tip[0] - inner[0])) / length} ${tip[1] + (lift * (tip[1] - inner[1])) / length})`;
+    }
+    // A chevron (or flat tick) at one split face, pointing along the edge
+    // where `direction` is positive, against it where negative.
+    function poleFace(face, direction, incidence) {
+      const angle = (face.angle * Math.PI) / 180,
+        u = [Math.cos(angle), Math.sin(angle)],
+        n = [-u[1], u[0]],
+        { height, reach } = POLE,
+        along = direction < 0 ? -reach : reach,
+        at = (a, c) => `${face.x + a * u[0] + c * n[0]} ${face.y + a * u[1] + c * n[1]}`;
+      return incidence
+        ? `M${at(-along, -height)}L${at(along, 0)}L${at(-along, height)}`
+        : `M${at(0, -height)}L${at(0, height)}`;
+    }
     function drawGraph(st) {
       if (!st.graphOpen) return;
       mountGraph(st);
       const svg = st.svg;
       const { g, r } = selected(st),
-        part = partition(g, r, st.edge),
+        key = partitionKey(st),
+        part = partition(st),
         scale = physicalScale;
       // Linnet owns the camera. Changing a residue replaces only this layer.
       const previous = svg.querySelector("[data-ltd-drawing]");
@@ -412,74 +498,56 @@
       previous?.remove();
       const viewport = svg.querySelector(".linnet-viewport");
       const layer = make("g", { "data-ltd-drawing": "" }, viewport);
-      const bounds = native.viewBox.baseVal,
-        extent = {
-          x: bounds.x - 16,
-          y: bounds.y - 16,
-          width: bounds.width + 32,
-          height: bounds.height + 32,
-        },
-        maskId = `${instance}-cut-gaps`,
-        defs = make("defs", {}, layer),
-        mask = make(
-          "mask",
-          {
-            id: maskId,
-            maskUnits: "userSpaceOnUse",
-            ...extent,
-            style: "mask-type:luminance",
-          },
-          defs,
-        );
-      make("rect", { ...extent, fill: "white" }, mask);
-      const clipped = make("g", { mask: `url(#${maskId})` }, layer);
-      // Native shading already joins the half-edge curves and node geometry.
-      // Composite it once, so a vertex does not darken once per incident edge.
-      const regions = svg.linnetShade({
-        nodes: [...part],
-        half_edges: g.graph.paths
-          .filter((p) => part.has(p.node))
-          .map((p) => p["half-edge"]),
-      });
-      regions.classList.add("lp-region");
-      regions.dataset.regionLayer = "";
-      clipped.append(regions);
-      make("g", { "data-cycle-layer": "", "pointer-events": "none" }, clipped);
-      const paths = make("g", {}, clipped),
-        nodes = make("g", {}, layer),
-        marks = make("g", {}, layer),
-        edges = new Map();
-      make("g", { "data-cycle-arrows": "", "pointer-events": "none" }, layer);
-      for (const p of g.graph.paths) {
-        const node = g.graph.nodes.find((n) => n.id === p.node);
-        if (!node) continue;
-        const d =
-          p.flow === "source"
-            ? `M${node.x} ${node.y} L${p.d.slice(1)}`
-            : `${p.d} L${node.x} ${node.y}`;
-        const index = g.edges.indexOf(p.edge),
-          cut = r.cuts.includes(index);
-        const path = make(
+      // The partition is the bank's vector outline: no masks, no shading.
+      const contour = contours.get(key);
+      if (contour)
+        make(
           "path",
           {
-            d,
-            class: `lp-path${cut ? " is-cut" : ""}${index === st.edge ? " is-selected-edge" : ""}`,
-            "data-edge": p.edge,
-            "data-flow": p.flow,
+            d: contour.getAttribute("d"),
+            "fill-rule": "evenodd",
+            class: "lp-region",
+            "data-region-layer": "",
+            "data-partition-key": key,
+            "data-partition-nodes": contour.dataset.partitionNodes,
+            "data-partition-edges": contour.dataset.partitionEdges,
           },
-          paths,
+          layer,
         );
-        if (!edges.has(p.edge) || p.flow === "source")
-          edges.set(p.edge, { path, index });
-        if (index >= 0) {
+      make("g", { "data-cycle-layer": "", "pointer-events": "none" }, layer);
+      const paths = make("g", { "data-ltd-edges": "" }, layer),
+        nodes = make("g", {}, layer),
+        marks = make("g", {}, layer);
+      make("g", { "data-cycle-arrows": "", "pointer-events": "none" }, layer);
+      for (const [e] of halves) {
+        const index = g.edges.indexOf(e),
+          name = index < 0 ? "full" : variant(st, index);
+        for (const half of bankHalves(e, name))
+          make(
+            "path",
+            {
+              d: half.d,
+              class: `lp-path${name === "cut" ? " is-cut" : ""}${name === "pole" ? " is-selected-edge" : ""}`,
+              "data-edge": e,
+              "data-flow": half.flow,
+              "data-owner": half.owner,
+              "data-ltd-halfedge": half.hedge,
+              "data-variant": name,
+            },
+            paths,
+          );
+        if (index < 0) continue;
+        // Whole half-edges keep each edge one continuous click target.
+        for (const half of bankHalves(e, "full")) {
           const hit = make(
             "path",
             {
-              d,
+              d: half.d,
               fill: "none",
               stroke: "transparent",
               "stroke-width": 18,
               class: "cursor-interaction",
+              "data-ltd-hit": "",
               "data-graph-edge": index,
               "data-hover-edge": index,
             },
@@ -488,38 +556,41 @@
           hit.addEventListener("click", () => selectGraphEdge(st, index));
         }
       }
-      for (const n of g.graph.nodes)
+      for (const n of vertices)
         make(
           "circle",
-          { cx: n.x, cy: n.y, r: 3.5 / scale, class: "lp-node" },
+          { cx: n.x, cy: n.y, r: 3.5 / scale, class: "lp-node", "data-node": n.id },
           nodes,
         );
-      for (const [e, { path, index }] of edges) {
-        const len = path.getTotalLength();
+      for (const [e] of halves) {
+        const index = g.edges.indexOf(e);
         // Reuse the very same curve and chevron painted for Feynman diagrams.
         // The momentum direction is fixed; residue pole signs never flip it.
         const source =
-          index < 0 ? g.external_routing[e].source : g.routing[index].tail;
+          index < 0 ? g.external_routing[e]?.source : g.routing[index].tail;
         const target =
-          index < 0 ? g.external_routing[e].destination : g.routing[index].head;
-        const arrow = make(
-          "g",
-          {
-            class: "lp-routing-arrow",
-            "data-momentum-edge": e,
-            "data-inspected": index === st.edge,
-            "data-momentum-source": source ?? "external",
-            "data-momentum-target": target ?? "external",
-          },
-          marks,
-        );
-        for (const child of momentumArrows.get(e).querySelectorAll("path"))
-          arrow.append(child.cloneNode(true));
+          index < 0 ? g.external_routing[e]?.destination : g.routing[index].head;
+        const drawn = momentumArrows.get(e);
+        if (drawn) {
+          const arrow = make(
+            "g",
+            {
+              class: "lp-routing-arrow",
+              "data-momentum-edge": e,
+              "data-inspected": index === st.edge,
+              "data-momentum-source": source ?? "external",
+              "data-momentum-target": target ?? "external",
+            },
+            marks,
+          );
+          for (const child of drawn.querySelectorAll("path"))
+            arrow.append(child.cloneNode(true));
+        }
         if (index < 0) {
           const label = make(
             "g",
             {
-              transform: labelPositions.get(e),
+              transform: labelTransform(e),
               class: "lp-math-label",
               "aria-label": g.external_routing[e].label,
             },
@@ -528,14 +599,11 @@
           setLabel(st, label, `p-${e}`);
           continue;
         }
-        const at = path.getPointAtLength(len),
-          before = path.getPointAtLength(Math.max(0, len - 1));
-        const angle = Math.atan2(at.y - before.y, at.x - before.x),
-          sigma = poleSign(st, index);
+        const sigma = poleSign(st, index);
         const label = make(
           "g",
           {
-            transform: labelPositions.get(e),
+            transform: labelTransform(e),
             "data-edge-label": index,
             "data-hover-edge": index,
             class: "lp-math-label cursor-interaction",
@@ -551,98 +619,117 @@
         );
         setLabel(st, label, `q-${e}`);
         label.addEventListener("click", () => selectGraphEdge(st, index));
-        if (sigma) {
-          label.setAttribute(
-            "aria-label",
-            `q${e}⁰ = ${sigma < 0 ? "−" : "+"}Eᵒˢ${e}`,
-          );
-          // Region-relative sign glyph: outward means positive pole, not positive energy flux.
-          // A cut away from the boundary has no inward/outward side, so use flat faces there.
-          const cut = r.cuts.includes(index),
-            gap = cut ? 22 : 8,
-            height = 4,
-            incidence = +part.has(source) - +part.has(target);
-          const direction = incidence * sigma,
-            side = incidence ? (sigma > 0 ? "out" : "in") : "none",
-            reach = incidence ? 2.4 : 0;
-          const mark = make(
-            "g",
+        const middle = frames.get(e);
+        if (!sigma || !middle) continue;
+        label.setAttribute(
+          "aria-label",
+          `q${e}⁰ = ${sigma < 0 ? "−" : "+"}Eᵒˢ${e}`,
+        );
+        // Region-relative sign glyph: outward means positive pole, not positive energy flux.
+        // A cut away from the boundary has no inward/outward side, so use flat faces there.
+        const cut = r.cuts.includes(index),
+          role = cut ? "cut" : "pole",
+          incidence = +part.has(source) - +part.has(target),
+          direction = incidence * sigma,
+          side = incidence ? (sigma > 0 ? "out" : "in") : "none";
+        // Each chevron sits on its own split face, as Rust computed it, so
+        // curved edges keep both on their halves. Without faces, the nominal
+        // gap opens symmetrically about the middle.
+        let faces = middle.faces[role];
+        if (!faces.every(Boolean)) {
+          const half = gapWidth(e, role) / 2,
+            angle = (middle.angle * Math.PI) / 180,
+            shift = (s) => ({
+              x: middle.x + s * half * Math.cos(angle),
+              y: middle.y + s * half * Math.sin(angle),
+              angle: middle.angle,
+            });
+          faces = [shift(-1), shift(1)];
+        }
+        const mark = make(
+          "g",
+          {
+            "data-pole-edge": e,
+            "data-pole-sign": sigma,
+            "data-pole-role": cut ? "cut" : "surface",
+            "data-boundary-incidence": incidence,
+            "data-boundary-coefficient": direction,
+            "data-region-direction": side,
+            "data-gap-width": data.gaps[role],
+            "data-hover-edge": index,
+            "aria-label": `${cut ? "Cut" : "Surface pole"} e${e}: q${e}⁰ = ${sigma < 0 ? "−" : "+"}Eᵒˢ${e}. ${incidence ? `Pole marker points ${sigma > 0 ? "out of" : "into"} the shaded region.` : "Off the region boundary; pole sign is shown in the label."}`,
+            class: "lp-pole-marker cursor-interaction",
+            role: "button",
+            tabindex: "0",
+          },
+          marks,
+        );
+        if (cut) {
+          mark.setAttribute("data-cut-edge", e);
+          mark.setAttribute("data-cut-sign", sigma);
+        } else mark.setAttribute("data-surface-edge", e);
+        // One chevron (or flat tick) on each face of the native split gap,
+        // pointing out of or into the region along the edge.
+        make(
+          "path",
+          {
+            d: faces.map((face) => poleFace(face, direction, incidence)).join(" "),
+            class: "lp-cut-mark",
+            "data-pole-faces": faces
+              .map((face) => `${face.x.toFixed(3)},${face.y.toFixed(3)}`)
+              .join(" "),
+          },
+          mark,
+        );
+        make(
+          "rect",
+          {
+            x: -12.75,
+            y: -10.5,
+            width: 25.5,
+            height: 21,
+            fill: "transparent",
+            transform: `translate(${middle.x} ${middle.y}) rotate(${middle.angle})`,
+            "data-ltd-hit": "",
+          },
+          mark,
+        );
+        const order = r.pole_orders?.[index] || 1;
+        if (cut && order > 1) {
+          // Lift the badge off the edge on its left, as the native marker does.
+          const angle = (middle.angle * Math.PI) / 180,
+            lift = POLE.height + POLE.badge;
+          const badge = make(
+            "text",
             {
-              transform: `translate(${at.x} ${at.y}) rotate(${(angle * 180) / Math.PI + (direction < 0 ? 180 : 0)}) scale(${1 / scale})`,
-              "data-pole-edge": e,
-              "data-pole-sign": sigma,
-              "data-pole-role": cut ? "cut" : "surface",
-              "data-boundary-incidence": incidence,
-              "data-boundary-coefficient": incidence * sigma,
-              "data-region-direction": side,
-              "data-gap-width": gap,
-              "data-hover-edge": index,
-              "aria-label": `${cut ? "Cut" : "Surface pole"} e${e}: q${e}⁰ = ${sigma < 0 ? "−" : "+"}Eᵒˢ${e}. ${incidence ? `Pole marker points ${sigma > 0 ? "out of" : "into"} the shaded region.` : "Off the region boundary; pole sign is shown in the label."}`,
-              class: "lp-pole-marker cursor-interaction",
-              role: "button",
-              tabindex: "0",
+              x: middle.x + lift * Math.sin(angle),
+              y: middle.y - lift * Math.cos(angle),
+              "text-anchor": "middle",
+              "dominant-baseline": "central",
+              "font-size": POLE.badge,
+              class: "lp-pole-order",
+              "data-pole-order": order,
+              "pointer-events": "none",
             },
             marks,
           );
-          if (cut) {
-            mark.setAttribute("data-cut-edge", e);
-            mark.setAttribute("data-cut-sign", sigma);
-          } else mark.setAttribute("data-surface-edge", e);
-          make(
-            "path",
-            {
-              d: incidence
-                ? `M${-gap / 2 - reach} -12V${-height}L${-gap / 2 + reach} 0L${-gap / 2 - reach} ${height}V12H${gap / 2 - reach}V${height}L${gap / 2 + reach} 0L${gap / 2 - reach} ${-height}V-12Z`
-                : `M${-gap / 2} -12H${gap / 2}V12H${-gap / 2}Z`,
-              fill: "black",
-              transform: mark.getAttribute("transform"),
-              "data-cutout-edge": e,
-            },
-            mask,
-          );
-          // Cut faces and the shading share one transparent aperture. The
-          // smaller aperture inspects a tree-edge pole without making it a cut.
-          make(
-            "path",
-            {
-              d: [-gap / 2, gap / 2]
-                .map((x) =>
-                  incidence
-                    ? `M${x - reach} ${-height}L${x + reach} 0L${x - reach} ${height}`
-                    : `M${x} ${-height}V${height}`,
-                )
-                .join(" "),
-              class: "lp-cut-mark",
-            },
-            mark,
-          );
-          make(
-            "rect",
-            { x: -17, y: -14, width: 34, height: 28, fill: "transparent" },
-            mark,
-          );
-          const order = r.pole_orders?.[index] || 1;
-          if (cut && order > 1) {
-            const badge = make("text", { x: at.x, y: at.y - 12 / scale, "text-anchor": "middle", "font-size": 10 / scale, class: "lp-pole-order", "data-pole-order": order, "pointer-events": "none" }, marks);
-            badge.textContent = `order ${order}`;
-          }
-          mark.addEventListener("click", () => selectGraphEdge(st, index));
-          mark.addEventListener("keydown", (event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              selectGraphEdge(st, index);
-            }
-          });
+          badge.textContent = `order ${order}`;
         }
+        mark.addEventListener("click", () => selectGraphEdge(st, index));
+        mark.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            selectGraphEdge(st, index);
+          }
+        });
       }
       updatePreview(st);
     }
     function updatePreview(st) {
-      if (!st.graphOpen) return;
-      const svg = st.el.querySelector(".lp-graph"),
+      if (!st.graphOpen || !st.svg) return;
+      const svg = st.svg,
         { g } = current(st),
         cycle = cutCycle(st);
-      if (!svg) return;
       const back = svg.querySelector("[data-cycle-layer]"),
         arrows = svg.querySelector("[data-cycle-arrows]"),
         scale = physicalScale;
@@ -651,11 +738,11 @@
       for (const label of svg.querySelectorAll("[data-edge-label]")) {
         const index = +label.dataset.edgeLabel,
           e = g.edges[index],
-          sigma = poleSign(st, index);
-        if (!sigma) continue;
+          sigma = poleSign(st, index),
+          marker = svg.querySelector(`[data-pole-edge="${e}"]`);
+        if (!sigma || !marker) continue;
         const expanded = st.previewEdge === index;
-        const incidence = +svg.querySelector(`[data-pole-edge="${e}"]`).dataset
-          .boundaryIncidence;
+        const incidence = +marker.dataset.boundaryIncidence;
         const sign = sigma < 0 ? "minus" : "plus";
         setLabel(
           st,
@@ -667,9 +754,9 @@
         label.classList.toggle("lp-pole-sign", expanded || !incidence);
       }
       // Keep the marker's reference region visible while tracing its sign cycle.
-      svg.querySelector("[data-region-layer]").style.opacity = cycle
-        ? ".08"
-        : "";
+      svg
+        .querySelector("[data-region-layer]")
+        ?.toggleAttribute("data-dimmed", !!cycle);
       st.el.querySelector(".lp-region-choice .lp-caption").innerHTML = cycle
         ? `Cycle along ${sub("e", g.edges[cycle.latest])} (${sub("k", cycle.loop)}, last) · ${sub("σ", g.edges[st.traceCut])} = ${poleSign(st, st.traceCut) > 0 ? "+" : "−"}1`
         : "";
@@ -681,34 +768,24 @@
       );
       if (!cycle) return;
       // Keep hit targets intact during hover so the cycle cannot interrupt clicks.
-      for (const path of svg.querySelectorAll(".lp-path")) {
-        const physical = +path.dataset.edge,
-          index = g.edges.indexOf(physical),
-          direction = cycle.directions.get(index);
-        if (!direction) continue;
-        make(
-          "path",
-          {
-            d: path.getAttribute("d"),
-            class: "lp-cycle",
-            "data-cycle-edge": physical,
-          },
-          back,
-        );
-        if (path.dataset.flow !== "sink") continue;
-        const len = path.getTotalLength(),
-          p = path.getPointAtLength(len * 0.5),
-          a = path.getPointAtLength(Math.max(0, len * 0.5 - 0.2)),
-          b = path.getPointAtLength(Math.min(len, len * 0.5 + 0.2));
-        const angle =
-            Math.atan2(b.y - a.y, b.x - a.x) + (direction < 0 ? Math.PI : 0),
-          size = 5 / scale;
+      // The bank's cycle frame is the sink half's own midpoint and direction.
+      for (const [key, direction] of Object.entries(cycle.directions)) {
+        const physical = g.edges[+key];
+        for (const half of bankHalves(physical, "full"))
+          make(
+            "path",
+            { d: half.d, class: "lp-cycle", "data-cycle-edge": physical },
+            back,
+          );
+        const at = frames.get(physical)?.cycle;
+        if (!at) continue;
+        const size = 5 / scale;
         make(
           "path",
           {
             d: `M${-size} ${-size * 0.7}L${size} 0L${-size} ${size * 0.7}`,
             class: "lp-cycle-arrow",
-            transform: `translate(${p.x} ${p.y}) rotate(${(angle * 180) / Math.PI})`,
+            transform: `translate(${at.x} ${at.y}) rotate(${at.angle + (direction < 0 ? 180 : 0)})`,
             "stroke-width": 2 / scale,
             "data-cycle-arrow": physical,
             "data-cycle-direction": direction,
@@ -716,6 +793,81 @@
           arrows,
         );
       }
+    }
+    // Exports copy the displayed drawing with its computed presentation
+    // inlined, over the current paper color, framed like the native SVG.
+    function exportedSvg(st) {
+      const content = st.svg?.querySelector("[data-ltd-drawing]");
+      if (!content) return null;
+      const copy = content.cloneNode(true),
+        originals = [content, ...content.querySelectorAll("*")],
+        copies = [copy, ...copy.querySelectorAll("*")],
+        dropped = [];
+      originals.forEach((original, index) => {
+        const target = copies[index];
+        if (original.closest("defs")) return;
+        const computed = getComputedStyle(original);
+        if (computed.display === "none" || original.hasAttribute("data-ltd-hit")) {
+          dropped.push(target);
+          return;
+        }
+        // MathML labels keep their authored layout; only their ink is inlined.
+        if (original.closest("foreignObject")) {
+          if (original.localName === "div") {
+            target.style.setProperty("color", computed.color);
+            target.style.setProperty("font-family", computed.fontFamily);
+          }
+          return;
+        }
+        target.setAttribute(
+          "style",
+          EXPORTED.map((name) => `${name}:${computed.getPropertyValue(name)}`).join(";"),
+        );
+        for (const name of ["class", "role", "tabindex", "aria-label"])
+          target.removeAttribute(name);
+      });
+      dropped.forEach((el) => el.remove());
+      const probe = make("rect", { style: "fill:var(--lp-bg)" }, st.svg);
+      const paper = getComputedStyle(probe).fill;
+      probe.remove();
+      const [x, y, width, height] = (native.getAttribute("viewBox") || "0 0 0 0")
+        .split(/[\s,]+/)
+        .map(Number);
+      const svg = document.createElementNS(ns, "svg");
+      for (const [name, value] of Object.entries({
+        viewBox: `${x} ${y} ${width} ${height}`,
+        width,
+        height,
+      }))
+        svg.setAttribute(name, value);
+      make("rect", { x, y, width, height, fill: paper }, svg);
+      svg.append(copy);
+      return new XMLSerializer().serializeToString(svg);
+    }
+    function status(text, error = false) {
+      const node = st.el.querySelector(".hs-status");
+      if (!node) return;
+      node.textContent = text;
+      node.dataset.error = String(error);
+    }
+    async function exportGraph(kind) {
+      const text = exportedSvg(st);
+      if (!text) return;
+      if (kind === "copy") {
+        try {
+          await navigator.clipboard.writeText(text);
+          status("Copied the displayed graph as SVG.");
+        } catch {
+          status("Copying is unavailable here; use Download SVG.", true);
+        }
+        return;
+      }
+      const saved = root.expressionDisplay.download(
+        `${(data.name || "ltd").replace(/[^\w.-]+/g, "-")}-residue-${current(st).r.id}.svg`,
+        text,
+      );
+      if (saved) status("Downloaded the displayed graph as SVG.");
+      else status("Downloading is blocked in this sandboxed frame; use Copy SVG.", true);
     }
     function previewEdge(st, index, source) {
       if (st.rendering) return;
@@ -906,6 +1058,11 @@
     el.addEventListener("focusout", (event) =>
       previewEdge(st, hovered(event.relatedTarget), "focusEdge"),
     );
+    // The export actions live in the retained graph wrapper; delegate.
+    el.addEventListener("click", (event) => {
+      const exporter = event.target.closest?.("[data-export]");
+      if (exporter) exportGraph(exporter.dataset.export);
+    });
     render(st);
     let width = el.clientWidth;
     const observer = new ResizeObserver(() => {

@@ -19,7 +19,7 @@ use rand::SeedableRng;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    graph_apply_structural_patches_bytes, graph_archived_compass_subgraph_bytes,
+    default_figment, graph_apply_structural_patches_bytes, graph_archived_compass_subgraph_bytes,
     graph_compass_subgraph_bytes, graph_cycle_basis_bytes, graph_dot_bytes,
     graph_edge_data_by_name_bytes, graph_edges_bytes, graph_edges_of_archived_subgraph_bytes,
     graph_edges_of_bytes, graph_from_spec_bytes, graph_info_bytes, graph_node_data_by_name_bytes,
@@ -28,8 +28,8 @@ use crate::{
     graph_spanning_forests_bytes, graph_subgraph_bytes, graph_with_data_bytes, layout_graph_bytes,
     layout_parsed_graph_bytes, layout_parsed_graphs_bytes, parse_dot_graphs_bytes,
     subgraph_contains_hedge_bytes, subgraph_hedges_bytes, subgraph_label_bytes, CBORTypstGraph,
-    DotPlacementExpr, PinConstraint, TreeInitCfg, TypstDotEdge, TypstDotGraphInfo, TypstDotNode,
-    TypstGraph, TypstPoint,
+    DotPlacementExpr, LayoutConfig, PinConstraint, TreeInitCfg, TypstDotEdge, TypstDotGraphInfo,
+    TypstDotNode, TypstGraph, TypstPoint,
 };
 
 fn test_figment() -> Figment {
@@ -96,7 +96,8 @@ fn parsed_dot_layout_keys_do_not_configure_layout() {
         })
         .unwrap(),
         &test_figment(),
-    );
+    )
+    .unwrap();
 
     assert!(matches!(
         graph.layout_config.layout_algo,
@@ -153,7 +154,7 @@ fn explicit_layout_figment_configures_layout() {
         ]),
         Profile::Default,
     ));
-    let graph = TypstGraph::from_dot(dot!(digraph { a -> b }).unwrap(), &figment);
+    let graph = TypstGraph::from_dot(dot!(digraph { a -> b }).unwrap(), &figment).unwrap();
 
     assert!(matches!(
         graph.layout_config.layout_algo,
@@ -226,7 +227,8 @@ fn dot_pos_refs_resolve_by_explicit_node_and_edge_ids() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
 
     let mut node_positions = BTreeMap::new();
     for (_, _, node) in typst_graph.iter_nodes() {
@@ -260,7 +262,8 @@ fn dot_pos_constraint_value_replaces_external_pin_attribute() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
 
     let (_, _, edge) = typst_graph.iter_edges().next().unwrap();
     assert!(matches!(
@@ -304,7 +307,8 @@ fn dot_pos_axis_constraints_support_numeric_partial_pins() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
 
     let mut nodes = BTreeMap::new();
     for (_, _, node) in typst_graph.iter_nodes() {
@@ -366,7 +370,8 @@ fn dot_pos_axis_bangs_apply_per_axis() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
 
     let mut nodes = BTreeMap::new();
     for (_, _, node) in typst_graph.iter_nodes() {
@@ -1577,7 +1582,8 @@ fn test_group_start_seeds_first_class_placement() {
     graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
         settings,
         Profile::Default,
-    )));
+    )))
+    .unwrap();
     graph.layout();
     assert_eq!(graph[NodeIndex(0)].pos.x, graph[EdgeIndex(0)].pos.x);
     assert!((graph[NodeIndex(0)].pos.x - 4.0).abs() > 1e-3);
@@ -2912,6 +2918,35 @@ fn test_dot_layout_reduces_crossings_for_nearly_tree_graph() {
     assert_eq!(by_name["c"].y, by_name["d"].y);
 }
 
+/// Legs of one vertex that leave from the same side share it, whatever their
+/// flow: a layered layout spreads them along that side instead of stacking
+/// them on one point.
+#[test]
+fn layered_legs_on_one_side_are_spread_whatever_their_flow() {
+    for dot in [
+        "digraph { ext [style=invis]; ext -> a; a -> ext [dir=back]; }",
+        "digraph { ext [style=invis]; a:n -> ext; ext -> a:n; }",
+    ] {
+        let mut graph = TypstGraph::parse(dot).unwrap();
+        graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
+            one_statement("layout-algo", "dot"),
+            Profile::Default,
+        )))
+        .unwrap();
+        graph.layout();
+        let a = graph[NodeIndex(0)].pos;
+        let [first, second] = [0, 1].map(|edge| graph[EdgeIndex(edge)].pos);
+        assert!(
+            (first.x - second.x).hypot(first.y - second.y) > 0.1,
+            "{dot}: {first:?} and {second:?}"
+        );
+        assert!(
+            first.y > a.y && second.y > a.y,
+            "{dot}: both leave northward"
+        );
+    }
+}
+
 #[test]
 fn test_dot_layout_uses_node_size_hints() {
     let parsed = parse_dot_graphs_bytes(
@@ -3493,7 +3528,7 @@ fn test_partial_iterative_layout_preserves_complement_positions() {
         &graph_subgraph_bytes(&graph, &encode_cbor(&vec![true, true, false, false])).unwrap(),
     );
 
-    for algo in ["force", "anneal"] {
+    for algo in ["force", "anneal", "stochastic-fire"] {
         let laid_out = layout_parsed_graph_bytes(
             &graph,
             &encode_cbor(&BTreeMap::from([
@@ -3522,7 +3557,7 @@ fn test_partial_iterative_layout_preserves_complement_positions() {
 
 #[test]
 fn isolated_partial_iterative_layout_ignores_complement() {
-    for algo in ["force", "anneal"] {
+    for algo in ["force", "anneal", "stochastic-fire"] {
         let mut outputs = Vec::new();
         for (node_pos, edge_pos, extra) in [
             ("4,4", "4,5", ""),
@@ -3630,7 +3665,7 @@ fn isolated_layout_preserves_complement_fixed_gap_labels() {
     let selected_label: String = decode_cbor(
         &graph_subgraph_bytes(&graph, &encode_cbor(&vec![true, true, false, false])).unwrap(),
     );
-    for algo in ["force", "anneal"] {
+    for algo in ["force", "anneal", "stochastic-fire"] {
         for label_steps in ["0", "30"] {
             let output = layout_parsed_graph_bytes(
                 &graph,
@@ -3672,7 +3707,7 @@ fn empty_partial_iterative_layout_is_a_no_op() {
     let expected_nodes: Vec<TypstDotNode> = decode_cbor(&graph_nodes_bytes(&graph).unwrap());
     let expected_edges: Vec<TypstDotEdge> = decode_cbor(&graph_edges_bytes(&graph).unwrap());
 
-    for algo in ["force", "anneal"] {
+    for algo in ["force", "anneal", "stochastic-fire"] {
         let laid_out = layout_parsed_graph_bytes(
             &graph,
             &encode_cbor(&BTreeMap::from([
@@ -3711,7 +3746,8 @@ fn isolated_partial_layout_rejects_cross_boundary_groups() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
     let mut selected = graph.empty_subgraph::<SuBitGraph>();
     selected.add(graph.iter_edges().next().unwrap().0);
 
@@ -4225,7 +4261,7 @@ fn test_force_center_gravity_keeps_disconnected_nodes_close() {
 #[test]
 fn dot_cbor() {
     let figment = test_figment();
-    let g = TypstGraph::from_dot(dot!(digraph{ a; a->b}).unwrap(), &figment);
+    let g = TypstGraph::from_dot(dot!(digraph{ a; a->b}).unwrap(), &figment).unwrap();
 
     let _cbor = g.to_cbor();
 }
@@ -4233,7 +4269,7 @@ fn dot_cbor() {
 #[test]
 fn test_cbor_serialization() {
     let figment = test_figment();
-    let g = TypstGraph::from_dot(dot!(digraph{ a; a->b; b->c}).unwrap(), &figment);
+    let g = TypstGraph::from_dot(dot!(digraph{ a; a->b; b->c}).unwrap(), &figment).unwrap();
     let cbor = g.to_cbor();
 
     let test_path = "test_graph.cbor";
@@ -4253,7 +4289,7 @@ fn test_cbor_serialization() {
 #[test]
 fn test_typst_graph_convenience_serialization() {
     let figment = test_figment();
-    let g = TypstGraph::from_dot(dot!(digraph{ a->b; b->c}).unwrap(), &figment);
+    let g = TypstGraph::from_dot(dot!(digraph{ a->b; b->c}).unwrap(), &figment).unwrap();
     let test_path = "test_convenience_graph.cbor";
 
     g.serialize_to_file(test_path)
@@ -4279,7 +4315,8 @@ fn typst_graph_rkyv_roundtrip() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
     graph.layout();
 
     let bytes = rkyv::to_bytes::<_, 4096>(&graph).expect("failed to archive TypstGraph");
@@ -4336,7 +4373,8 @@ fn test_pin_parsing() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
 
     g.layout();
     println!("{}", g.to_dot_graph().debug_dot())
@@ -4367,7 +4405,8 @@ fn test_parsing() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
 
     println!("{}", g.to_dot_graph().debug_dot())
 }
@@ -4390,7 +4429,8 @@ fn test_directional_constraints() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
     let cfg = TreeInitCfg { dy: 2.0, dx: 3.0 };
     let (node_positions, edge_positions) = typst_graph.new_positions(cfg);
 
@@ -4492,7 +4532,8 @@ fn grouped_coordinate_identity_includes_axis_and_side() {
         })
         .unwrap(),
         &test_figment(),
-    );
+    )
+    .unwrap();
 
     let Constraint::Grouped(both_x, _) = graph[NodeIndex(0)].constraints.x else {
         panic!("combined group lost its x coordinate");
@@ -4538,7 +4579,8 @@ fn grouped_directional_constraints_enforce_pin_side_after_layout() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
     let (mut node_positions, mut edge_positions) =
         typst_graph.new_positions(TreeInitCfg { dx: 1.0, dy: 1.0 });
 
@@ -4562,7 +4604,8 @@ fn node_and_edge_groups_share_their_axis() {
         })
         .unwrap(),
         &test_figment(),
-    );
+    )
+    .unwrap();
     let (mut node_positions, mut edge_positions) =
         typst_graph.new_positions(TreeInitCfg { dx: 1.0, dy: 1.0 });
 
@@ -4600,7 +4643,8 @@ fn cross_kind_group_is_one_force_and_annealing_coordinate() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
 
     let Constraint::Grouped(node_reference, _) = graph[NodeIndex(0)].constraints.y else {
         panic!("helper node lost its y group");
@@ -4699,7 +4743,8 @@ fn gammaloop_external_edge_pins_align_by_group_and_side() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
 
     typst_graph.layout();
 
@@ -4744,7 +4789,8 @@ fn gammaloop_external_edge_pos_aligns_by_group_and_side() {
         })
         .unwrap(),
         &figment,
-    );
+    )
+    .unwrap();
 
     typst_graph.layout();
 
@@ -4796,7 +4842,7 @@ fn test_full() {
 
     let mut graphs = Vec::new();
     for g in dots {
-        let mut typst_graph = TypstGraph::from_dot(g, &figment);
+        let mut typst_graph = TypstGraph::from_dot(g, &figment).unwrap();
 
         typst_graph.layout();
         graphs.push((
@@ -4844,7 +4890,7 @@ fn dangling_centroid_repulsion_keeps_grouped_external_edges_outside() {
     ]);
     let figment = Figment::from(Serialized::from(settings, Profile::Default));
     let mut graph = TypstGraph::parse(input).unwrap();
-    graph.layout_config = crate::LayoutConfig::from_figment(&figment);
+    graph.layout_config = crate::LayoutConfig::from_figment(&figment).unwrap();
     let spring = linnet::half_edge::layout::spring::ParamTuning::from(&graph.layout_config.spring);
     let (tree, energy) = graph.tree_init_cfg(&spring, graph.n_live());
     assert!((energy.dangling_centroid_charge / energy.c_vv - 1.25).abs() < 1e-12);
@@ -4900,7 +4946,7 @@ fn grouped_open_xbox_keeps_cut_gluons_aligned_and_outside() {
     ]);
     let figment = Figment::from(Serialized::from(settings, Profile::Default));
     let mut graph = TypstGraph::parse(input).unwrap();
-    graph.layout_config = crate::LayoutConfig::from_figment(&figment);
+    graph.layout_config = crate::LayoutConfig::from_figment(&figment).unwrap();
 
     let Constraint::Grouped(right_cut_y, ShiftDirection::Any) = graph[EdgeIndex(7)].constraints.y
     else {
@@ -4940,7 +4986,7 @@ fn grouped_open_xbox_keeps_cut_gluons_aligned_and_outside() {
     );
 
     let mut repeated = TypstGraph::parse(input).unwrap();
-    repeated.layout_config = crate::LayoutConfig::from_figment(&figment);
+    repeated.layout_config = crate::LayoutConfig::from_figment(&figment).unwrap();
     repeated.layout();
     for edge in [1, 3, 4, 5, 7, 8] {
         assert_eq!(graph[EdgeIndex(edge)].pos, repeated[EdgeIndex(edge)].pos);
@@ -4990,7 +5036,7 @@ fn grouped_open_xbox_free_rows_separate_after_depth_flattening() {
     ]);
     let figment = Figment::from(Serialized::from(settings, Profile::Default));
     let mut graph = TypstGraph::parse(input).unwrap();
-    graph.layout_config = crate::LayoutConfig::from_figment(&figment);
+    graph.layout_config = crate::LayoutConfig::from_figment(&figment).unwrap();
     for index in 0..4 {
         assert!(matches!(
             graph[NodeIndex(index)].constraints.y,
@@ -5037,7 +5083,7 @@ fn grouped_open_xbox_free_rows_separate_after_depth_flattening() {
     assert!(graph[EdgeIndex(4)].pos.x >= 0.0);
 
     let mut repeated = TypstGraph::parse(input).unwrap();
-    repeated.layout_config = crate::LayoutConfig::from_figment(&figment);
+    repeated.layout_config = crate::LayoutConfig::from_figment(&figment).unwrap();
     repeated.layout();
     for index in 0..4 {
         let position = graph[NodeIndex(index)].pos;
@@ -5093,7 +5139,7 @@ fn grouped_xbox_hidden_nodes_stay_clear_of_dangling_endpoints() {
     ]);
     let figment = Figment::from(Serialized::from(settings, Profile::Default));
     let mut graph = TypstGraph::parse(input).unwrap();
-    graph.layout_config = crate::LayoutConfig::from_figment(&figment);
+    graph.layout_config = crate::LayoutConfig::from_figment(&figment).unwrap();
     graph.layout();
 
     let h1 = graph[NodeIndex(4)].pos;
@@ -5172,14 +5218,14 @@ fn edge_spring_length_scales_preserve_defaults_and_round_trip() {
 }
 
 #[test]
-fn edge_spring_length_scales_affect_force_and_anneal_layout() {
+fn edge_spring_length_scales_affect_every_iterative_layout() {
     let input = r#"digraph {
         a [pin="x:0,y:0"]
         ext [style=invis]
         a -> ext [id=0 pos="2,0" pin="y:0" "spring-length"=0.5]
         a -> ext [id=1 pos="2,0" pin="y:0" "spring-length"=2]
     }"#;
-    for algorithm in ["force", "anneal"] {
+    for algorithm in ["force", "anneal", "stochastic-fire"] {
         let settings = BTreeMap::from([
             ("layout-algo".to_string(), algorithm.to_string()),
             ("viewport-w".to_string(), "2".to_string()),
@@ -5198,7 +5244,8 @@ fn edge_spring_length_scales_affect_force_and_anneal_layout() {
         graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
             settings,
             Profile::Default,
-        )));
+        )))
+        .unwrap();
         graph.layout();
         assert_eq!(graph[NodeIndex(0)].pos, cgmath::Point2::new(0.0, 0.0));
         for (index, expected) in [1.0, 4.0].into_iter().enumerate() {
@@ -5225,7 +5272,7 @@ fn edge_spring_length_scales_reject_invalid_statements() {
 #[test]
 fn external_pull_balance_defaults_and_propagates_through_settings() {
     let mut graph = TypstGraph::parse("digraph { a -> b }").unwrap();
-    graph.layout_config = crate::LayoutConfig::from_figment(&test_figment());
+    graph.layout_config = crate::LayoutConfig::from_figment(&test_figment()).unwrap();
     assert_eq!(graph.layout_config.spring.external_pull_balance, 1.0);
     assert_eq!(graph.layout_energy_state().1.external_pull_balance, 1.0);
     assert!(crate::LayoutConfig::is_layout_statement_key(
@@ -5240,7 +5287,8 @@ fn external_pull_balance_defaults_and_propagates_through_settings() {
         graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
             config,
             Profile::Default,
-        )));
+        )))
+        .unwrap();
         assert_eq!(graph.layout_config.spring.external_pull_balance, balance);
         graph.validate_layout().unwrap();
         assert_eq!(graph.layout_energy_state().1.external_pull_balance, balance);
@@ -5261,7 +5309,8 @@ fn external_pull_balance_rejects_invalid_settings_before_layout_or_streaming() {
         graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
             &config,
             Profile::Default,
-        )));
+        )))
+        .unwrap();
         assert!(graph
             .validate_layout()
             .unwrap_err()
@@ -5279,7 +5328,7 @@ fn external_pull_balance_rejects_invalid_settings_before_layout_or_streaming() {
 #[test]
 fn external_pull_attachment_defaults_and_propagates_through_settings() {
     let mut graph = TypstGraph::parse("digraph { a -> b }").unwrap();
-    graph.layout_config = crate::LayoutConfig::from_figment(&test_figment());
+    graph.layout_config = crate::LayoutConfig::from_figment(&test_figment()).unwrap();
     assert_eq!(graph.layout_config.spring.external_pull_attachment, 1.0);
     assert_eq!(graph.layout_energy_state().1.external_pull_attachment, 1.0);
     assert!(crate::LayoutConfig::is_layout_statement_key(
@@ -5294,7 +5343,8 @@ fn external_pull_attachment_defaults_and_propagates_through_settings() {
         graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
             config,
             Profile::Default,
-        )));
+        )))
+        .unwrap();
         assert_eq!(graph.layout_config.spring.external_pull_attachment, balance);
         graph.validate_layout().unwrap();
         assert_eq!(
@@ -5318,7 +5368,8 @@ fn external_pull_attachment_rejects_invalid_settings_before_layout_or_streaming(
         graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
             &config,
             Profile::Default,
-        )));
+        )))
+        .unwrap();
         assert!(graph
             .validate_layout()
             .unwrap_err()
@@ -5349,7 +5400,7 @@ fn dangling_centroid_incremental_delta_matches_total_delta() {
     ]);
     let figment = Figment::from(Serialized::from(settings, Profile::Default));
     let mut graph = TypstGraph::parse(input).unwrap();
-    graph.layout_config = crate::LayoutConfig::from_figment(&figment);
+    graph.layout_config = crate::LayoutConfig::from_figment(&figment).unwrap();
     let (mut state, energy) = graph.layout_energy_state();
     let mut baseline_energy = energy;
     baseline_energy.dangling_centroid_charge = 0.0;
@@ -5478,7 +5529,8 @@ fn relaxation_parameters_reject_invalid_values() {
             let mut graph = TypstGraph::parse("digraph { a -> b }").unwrap();
             graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(
                 Serialized::from(one_statement(key, value), Profile::Default),
-            ));
+            ))
+            .unwrap();
             assert!(graph.validate_layout().unwrap_err().contains(key));
         }
     }
@@ -5492,12 +5544,76 @@ fn relaxation_parameters_reject_invalid_values() {
     }
 }
 
+/// Lengths in spring lengths that overflow once scaled are refused, while an
+/// overflowing `length-scale` alone stops at Linnet's longest spring length.
+#[test]
+fn overflowing_scaled_lengths_are_refused() {
+    for key in [
+        "delta",
+        "tree-dx",
+        "label-charge",
+        "external-label-length-scale",
+    ] {
+        let mut graph = TypstGraph::parse("digraph { a -> b }").unwrap();
+        graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
+            BTreeMap::from([("length-scale", "1e95"), (key, "1e300")]),
+            Profile::Default,
+        )))
+        .unwrap();
+        assert!(graph.validate_layout().unwrap_err().contains(key), "{key}");
+    }
+    let mut graph = TypstGraph::parse("digraph { a -> b }").unwrap();
+    graph.layout_config.spring.length_scale = 1e308;
+    graph.validate_layout().unwrap();
+}
+
+#[test]
+fn every_real_setting_rejects_non_finite_values_before_layout_or_streaming() {
+    let defaults = serde_json::to_value(crate::LayoutConfig::default()).unwrap();
+    let reals: Vec<_> = defaults
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, value)| value.is_f64())
+        .map(|(key, _)| key.as_str())
+        .collect();
+    let mut names: Vec<_> = crate::LayoutConfig::default()
+        .real_settings()
+        .map(|(name, _)| name)
+        .to_vec();
+    names.sort_unstable();
+    assert_eq!(names, reals, "every real setting is checked");
+    for name in names {
+        for value in ["NaN", "inf", "-inf", "1e309"] {
+            let config = one_statement(name, value);
+            let mut graph = TypstGraph::parse("digraph { a -> b }").unwrap();
+            graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(
+                Serialized::from(&config, Profile::Default),
+            ))
+            .unwrap();
+            let error = graph.validate_layout().unwrap_err();
+            assert!(error.contains(name), "{name}={value}: {error}");
+            let bytes = encode_cbor(&config);
+            for result in [
+                crate::ForceLayoutStream::from_dot("digraph { a -> b }", &bytes).err(),
+                crate::BasinHoppingStream::from_dot(
+                    "digraph { a -> b }",
+                    &encode_cbor(&BTreeMap::from([(name, value), ("layout-algo", "anneal")])),
+                )
+                .err(),
+            ] {
+                assert!(result.unwrap().contains(name), "{name}={value}");
+            }
+        }
+    }
+}
+
 #[test]
 fn iterative_layout_preserves_and_relaxes_variable_half_routes() {
     use cgmath::Point2;
     use linnet::half_edge::involution::Hedge;
 
-    for algorithm in ["force", "anneal"] {
+    for algorithm in ["force", "anneal", "stochastic-fire"] {
         let mut graph = TypstGraph::parse(
             r#"digraph {
             a [id=0 pos="0,0!"]
@@ -5522,7 +5638,8 @@ fn iterative_layout_preserves_and_relaxes_variable_half_routes() {
         graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
             settings.clone(),
             Profile::Default,
-        )));
+        )))
+        .unwrap();
         let original = graph.layout_route_points();
         graph.layout_with_subgraph(None).unwrap();
         for (hedge, points) in &original {
@@ -5536,7 +5653,8 @@ fn iterative_layout_preserves_and_relaxes_variable_half_routes() {
         graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
             settings,
             Profile::Default,
-        )));
+        )))
+        .unwrap();
         graph.layout_with_subgraph(None).unwrap();
         assert_ne!(
             graph.graph[Hedge(0)].route_points,
@@ -5575,7 +5693,7 @@ fn isolated_half_route_writeback_preserves_complement_with_edge_shift() {
     use cgmath::Point2;
     use linnet::half_edge::involution::Hedge;
 
-    for algorithm in ["force", "anneal"] {
+    for algorithm in ["force", "anneal", "stochastic-fire"] {
         let mut graph = TypstGraph::parse(
             r#"digraph {
             a [id=0 pos="0,0!"]
@@ -5599,7 +5717,8 @@ fn isolated_half_route_writeback_preserves_complement_with_edge_shift() {
         graph.layout_config = crate::LayoutConfig::from_figment(&Figment::from(Serialized::from(
             settings,
             Profile::Default,
-        )));
+        )))
+        .unwrap();
         let mut selected = graph.empty_subgraph::<SuBitGraph>();
         selected.add(Hedge(0));
         graph.layout_with_subgraph(Some(&selected)).unwrap();
@@ -5617,4 +5736,15 @@ fn isolated_half_route_writeback_preserves_complement_with_edge_shift() {
             "{algorithm}: active half must receive its edge shift"
         );
     }
+}
+
+/// Graphs built without settings, such as parsed DOT, carry the same
+/// configuration as empty settings extract to.
+#[test]
+fn empty_settings_extract_the_default_layout_config() {
+    let extracted = LayoutConfig::from_figment(&default_figment()).unwrap();
+    assert_eq!(
+        serde_json::to_value(extracted).unwrap(),
+        serde_json::to_value(LayoutConfig::default()).unwrap()
+    );
 }

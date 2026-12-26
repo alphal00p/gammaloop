@@ -623,6 +623,8 @@ pub enum DiagramError {
     UnknownVertex { vertex: usize, vertices: usize },
     #[error("edge {edge} is outside a diagram with {edges} edges")]
     UnknownEdge { edge: usize, edges: usize },
+    #[error("cut {cut} is outside a diagram with {cuts} cuts")]
+    UnknownCut { cut: usize, cuts: usize },
     #[error("diagram contains duplicate external index {0}")]
     DuplicateExternalIndex(usize),
     #[error("diagram contains no external leg with index {0}")]

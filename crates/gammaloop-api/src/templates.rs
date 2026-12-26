@@ -75,6 +75,7 @@ mod tests {
         assert!(templates.join("layout-core.typ").is_file());
         assert!(templates.join("physics-edge-style.typ").is_file());
         assert!(templates.join("impl/physics-edge-style.typ").is_file());
+        assert!(templates.join("visual-alphabet.typ").is_file());
 
         // The drawing justfile passes both Linnest plugins to the renderer.
         for file in ["linnest.wasm", "ec-layout.wasm", "LICENSE.ec-layout"] {
@@ -82,6 +83,18 @@ mod tests {
         }
         assert!(templates
             .join("crates/linnest/typst/src/curve.typ")
+            .is_file());
+        assert!(templates
+            .join("crates/linnest/typst/src/overlays.typ")
+            .is_file());
+        assert!(templates
+            .join("crates/linnest/typst/src/impl/overlays.typ")
+            .is_file());
+        assert!(templates
+            .join("crates/linnest/typst/src/legend.typ")
+            .is_file());
+        assert!(templates
+            .join("crates/linnest/typst/src/impl/legend.typ")
             .is_file());
         assert!(templates
             .join("crates/linnest/typst/src/impl/graph.typ")

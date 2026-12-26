@@ -2124,6 +2124,131 @@
   }
 }
 
+#let cut-edges(graph_, edge-specs, x, reverse, boundary) = {
+  let input-edges = edges(graph_, none)
+  let total-hedges = 0
+  for e in input-edges {
+    for h in (e.source, e.sink) {
+      if h != none {
+        total-hedges = calc.max(total-hedges, h.hedge + 1)
+      }
+    }
+  }
+  let normalized = ()
+  if type(edge-specs) == array {
+    for ref in edge-specs {
+      normalized.push((ref: ref, crossings: ((:),), reverse: reverse))
+    }
+  } else if type(edge-specs) == dictionary {
+    for (key, spec) in edge-specs {
+      let edge-rev = reverse
+      let crossings = if spec == none {
+        ((:),)
+      } else if type(spec) == array {
+        assert(
+          spec.len() > 0,
+          message: "graph.cut-edges: crossing array for `" + key + "` must be non-empty",
+        )
+        spec.map(item => if item == none { (:) } else { item })
+      } else if type(spec) == dictionary {
+        if "reverse" in spec {
+          edge-rev = spec.reverse
+        }
+        let w = spec.at("winding", default: 1)
+        assert(
+          type(w) == int and w > 0,
+          message: "graph.cut-edges: winding for `" + key + "` must be a positive integer",
+        )
+        range(w).map(_ => spec)
+      } else {
+        panic("graph.cut-edges: invalid spec for `" + key + "`")
+      }
+      normalized.push((ref: key, crossings: crossings, reverse: edge-rev))
+    }
+  } else {
+    panic("graph.cut-edges: edges must be an array of edge references or a dictionary")
+  }
+
+  let left-bits = (false,) * total-hedges
+  let right-bits = (false,) * total-hedges
+  let left-hdata = (:)
+  let right-hdata = (:)
+  for entry in normalized {
+    let ref = entry.ref
+    let matched = input-edges.find(e => if type(ref) == int {
+      e.edge == ref
+    } else if type(ref) == label or type(ref) == str {
+      e.name != none and _name-key(e.name, "graph.cut-edges") == _name-key(ref, "graph.cut-edges")
+    } else {
+      false
+    })
+    assert(
+      matched != none,
+      message: "graph.cut-edges: unknown edge `" + repr(ref) + "`",
+    )
+    assert(
+      matched.source != none and matched.sink != none,
+      message: "graph.cut-edges: edge `" + repr(ref) + "` must be a paired internal edge",
+    )
+    let left-h = if entry.reverse { matched.source.hedge } else { matched.sink.hedge }
+    let right-h = if entry.reverse { matched.sink.hedge } else { matched.source.hedge }
+    left-bits.at(left-h) = true
+    right-bits.at(right-h) = true
+    let hdata = (winding: entry.crossings.len(), crossings: entry.crossings)
+    if entry.crossings.len() == 1 and "group" in entry.crossings.first() {
+      hdata.insert("group", entry.crossings.first().group)
+    }
+    left-hdata.insert(str(left-h), hdata)
+    right-hdata.insert(str(right-h), hdata)
+  }
+
+  let topo = subgraph-impl.topology(graph_)
+  let left-x = if type(x) == dictionary { x.at("left", default: none) } else { none }
+  let right-x = if type(x) == dictionary { x.at("right", default: none) } else { none }
+  let left-sub = subgraph-impl.wrap(
+    _plugin.graph_archived_subgraph(graph-bytes(graph_), cbor.encode(left-bits)),
+    data: if left-x != none { (x: left-x) } else { none },
+    hedge-data: left-hdata,
+    topology: topo,
+  )
+  let right-sub = subgraph-impl.wrap(
+    _plugin.graph_archived_subgraph(graph-bytes(graph_), cbor.encode(right-bits)),
+    data: if right-x != none { (x: right-x) } else { none },
+    hedge-data: right-hdata,
+    topology: topo,
+  )
+
+  let auto-boundary = item => {
+    let b = item.boundary
+    let bx = if type(b.cut-data) == dictionary { b.cut-data.at("x", default: none) } else { none }
+    let crossing = if type(b.data) == dictionary and "crossings" in b.data {
+      b.data.crossings.at(b.crossing, default: (:))
+    } else {
+      (:)
+    }
+    let by = if type(crossing) == dictionary { crossing.at("y", default: none) } else { none }
+    let base = if bx != none or by != none {
+      (pos: pos((x: bx, y: by, z: none, ref: none, dx: none, dy: none, mode: "pin")))
+    } else {
+      (:)
+    }
+    if boundary == none {
+      if base.len() == 0 { none } else { base }
+    } else {
+      let extra = _call(boundary, item)
+      if extra == none {
+        if base.len() == 0 { none } else { base }
+      } else if type(extra) == dictionary {
+        base + extra
+      } else {
+        extra
+      }
+    }
+  }
+
+  cut(graph_, left-sub, right-sub, auto-boundary)
+}
+
 #let boundaries(graph_) = {
   let ns = nodes(graph_, none)
   let es = edges(graph_, none)

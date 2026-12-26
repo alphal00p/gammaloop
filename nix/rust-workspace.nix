@@ -122,6 +122,7 @@
     (workspaceRoot + "/crates/feynkit-py/src/cff/display.js")
     (workspaceRoot + "/crates/feynkit-py/src/ltd/display.css")
     (workspaceRoot + "/crates/feynkit-py/src/ltd/display.js")
+    (workspaceRoot + "/crates/linnest/src/svg/impred_browser.wasm.gz")
     (workspaceRoot + "/crates/linnest/src/svg/interactive.css")
     (workspaceRoot + "/crates/linnest/src/svg/interactive.js")
     (workspaceRoot + "/crates/kurvst/typst/kurvst.wasm")
@@ -468,6 +469,7 @@
 
   workspacePackageExtraSourceRoots.production = {
     linnest = [
+      "crates/linnest/src/svg/impred_browser.wasm.gz"
       "crates/linnest/src/svg/interactive.css"
       "crates/linnest/src/svg/interactive.js"
     ];
@@ -531,6 +533,7 @@
     "linnet-render-py" = [
       "crates/linnet-render-py/fonts"
       "crates/linnet-render-py/data.json"
+      "crates/linnest/src/svg/interactive.css"
       "crates/linnest/src/svg/interactive.js"
       "crates/linnet-render-py/src/view.py"
       "crates/linnet-render-py/src/view.js"
@@ -572,6 +575,15 @@
     linnest = [
       "crates/linnest/layout/native/fixtures"
       "crates/linnest/src/ec_seed/fixtures"
+      "crates/linnest/typst/typst.toml"
+      # Layered lengths are checked against the Typst `layout` defaults.
+      "crates/linnest/typst/src/layout.typ"
+      # The homepage hero drawings, checked against the playground kernel.
+      "docs/assets/hero-graphs.json"
+      # The About page's workbench diagram, drawn from GammaLoop's double
+      # triangle and checked against the playground kernel.
+      "docs/assets/lu-workbench-graph.json"
+      "tests/resources/graphs/double_triangle.dot"
     ];
     "feynkit-amplitude" = ["crates/feynkit-model/tests/fixtures"];
     "feynkit-tensor" = ["crates/feynkit-model/tests/fixtures"];
@@ -590,6 +602,7 @@
       "crates/feynkit-py/python/symbolica/community/hepkit/__init__.py"
       "crates/feynkit-py/tests/fixtures"
       "crates/feynkit-py/tests/cff_display.py"
+      "crates/feynkit-py/tests/ltd_display.py"
       "crates/feynkit-py/tests/browser_display_fixtures.py"
       "crates/feynkit-py/tests/installed_energy_notation.py"
       "crates/feynkit-py/tests/installed_squared_amplitude_display.py"
@@ -611,6 +624,7 @@
       "assets/embedded/drawing/templates/impl/physics-edge-style.typ"
       "assets/embedded/drawing/templates/layout-core.typ"
       "assets/embedded/drawing/templates/physics-edge-style.typ"
+      "assets/embedded/drawing/templates/visual-alphabet.typ"
       "crates/clinnet/tests/resources"
       "crates/kurvst/typst/tests/pattern-split.typ"
       "crates/kurvst/typst/tests/layer-offset.typ"
@@ -675,6 +689,7 @@
       "crates/idenso/CHANGELOG.typ"
       "crates/kurvst/typst/docs"
       "crates/linnest/typst/docs"
+      "crates/linnest/typst/examples/map-style.typ"
       "crates/linnet-py/examples/graph_showcase.py"
       "crates/linnet-py/examples/layout_stream.py"
       "crates/linnet-py/examples/physics_render_settings.py"

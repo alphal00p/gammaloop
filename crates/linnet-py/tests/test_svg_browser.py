@@ -22,6 +22,21 @@ def pinned_drawing(x, y):
     return external_metrics_snapshot(graph.render())
 
 
+def launched_browsers(playwright):
+    """Each engine of LINNET_TEST_BROWSER_ENGINES with its running browser."""
+
+    selected = os.environ.get("LINNET_TEST_BROWSER_ENGINES", "chromium,webkit")
+    for name in map(str.strip, selected.split(",")):
+        chromium = name == "chromium"
+        browser = getattr(playwright, name).launch(
+            executable_path=os.environ.get("LINNET_TEST_CHROMIUM")
+            if chromium
+            else None,
+            args=["--no-sandbox", "--disable-dev-shm-usage"] if chromium else [],
+        )
+        yield name, browser
+
+
 @unittest.skipUnless(
     importlib.util.find_spec("playwright"), "Playwright is not installed"
 )
@@ -105,21 +120,8 @@ class SvgBrowserTests(unittest.TestCase):
             return geometry["a"]
 
         with sync_playwright() as playwright:
-            selected = os.environ.get("LINNET_TEST_BROWSER_ENGINES", "chromium,webkit")
-            for name in selected.split(","):
-                engine = getattr(playwright, name.strip())
-                with self.subTest(browser=engine.name):
-                    executable = (
-                        os.environ.get("LINNET_TEST_CHROMIUM")
-                        if name == "chromium"
-                        else None
-                    )
-                    browser = engine.launch(
-                        executable_path=executable,
-                        args=["--no-sandbox", "--disable-dev-shm-usage"]
-                        if name == "chromium"
-                        else [],
-                    )
+            for name, browser in launched_browsers(playwright):
+                with self.subTest(browser=name):
                     try:
                         page = browser.new_page(
                             viewport={"width": 1100, "height": 1000}
@@ -205,9 +207,8 @@ class SvgBrowserTests(unittest.TestCase):
         left, right = lp.node("left"), lp.node("right")
         graph = lp.build(left, right, lp.edge(lp.source(left), "p", lp.sink(right)))
         with sync_playwright() as playwright:
-            for engine in (playwright.chromium, playwright.webkit):
-                with self.subTest(browser=engine.name):
-                    browser = engine.launch()
+            for name, browser in launched_browsers(playwright):
+                with self.subTest(browser=name):
                     try:
                         page = browser.new_page()
                         page.set_content(
@@ -261,9 +262,8 @@ class SvgBrowserTests(unittest.TestCase):
             )
         )
         with sync_playwright() as playwright:
-            for engine in (playwright.chromium, playwright.webkit):
-                with self.subTest(browser=engine.name):
-                    browser = engine.launch()
+            for name, browser in launched_browsers(playwright):
+                with self.subTest(browser=name):
                     try:
                         page = browser.new_page(viewport={"width": 420, "height": 800})
                         page.set_content('<meta charset="utf-8">' + drawing)
@@ -283,6 +283,10 @@ class SvgBrowserTests(unittest.TestCase):
                         self.assertGreaterEqual(bounds["y"], 8)
                         self.assertLessEqual(bounds["x"] + bounds["width"], 412)
                         self.assertLessEqual(bounds["y"] + bounds["height"], 792)
+                        self.assertLessEqual(bounds["width"], 260)
+                        self.assertTrue(
+                            panel.evaluate("e => e.scrollWidth <= e.clientWidth")
+                        )
                         help = svg.locator(".linnet-navigation-help")
                         help.hover()
                         self.assertTrue(
@@ -300,9 +304,8 @@ class SvgBrowserTests(unittest.TestCase):
         left, right = lp.node("left"), lp.node("right")
         graph = lp.build(left, right, lp.edge(lp.source(left), "p", lp.sink(right)))
         with sync_playwright() as playwright:
-            for engine in (playwright.chromium, playwright.webkit):
-                with self.subTest(browser=engine.name):
-                    browser = engine.launch()
+            for name, browser in launched_browsers(playwright):
+                with self.subTest(browser=name):
                     try:
                         page = browser.new_page(viewport={"width": 1000, "height": 800})
                         page.set_content(
@@ -322,11 +325,24 @@ class SvgBrowserTests(unittest.TestCase):
                         self.assertTrue(panel.is_visible())
                         page.locator(".linnet-viewport").focus()
                         self.assertFalse(panel.is_visible())
+                        selected = page.locator("svg[data-linnet-interactive]")
+                        bar = page.locator(".linnet-selection-bar")
+                        self.assertEqual(bar.count(), 0)
                         node.click()
                         page.mouse.move(990, 790)
                         self.assertTrue(panel.is_visible())
+                        self.assertIn("Pinned", panel.inner_text())
                         page.get_by_role("button", name="Close graph details").click()
                         self.assertFalse(panel.is_visible())
+                        # The selection outlives its details, until it is cleared.
+                        self.assertEqual(
+                            selected.evaluate("svg => svg.linnetSelection.nodes"), [0]
+                        )
+                        bar.get_by_role("button", name="Clear").click()
+                        self.assertEqual(bar.count(), 0)
+                        self.assertEqual(
+                            selected.evaluate("svg => svg.linnetSelection.nodes"), []
+                        )
                         node.hover()
                         self.assertTrue(panel.is_visible())
                         page.mouse.move(990, 790)
@@ -354,9 +370,8 @@ class SvgBrowserTests(unittest.TestCase):
             f'<div id="first">{drawing}</div><div id="second">{drawing}</div>'
         )
         with sync_playwright() as playwright:
-            for engine in (playwright.chromium, playwright.webkit):
-                with self.subTest(browser=engine.name):
-                    browser = engine.launch()
+            for name, browser in launched_browsers(playwright):
+                with self.subTest(browser=name):
                     try:
                         page = browser.new_page(
                             viewport={"width": 1000, "height": 1000}
@@ -377,15 +392,28 @@ class SvgBrowserTests(unittest.TestCase):
                             '[data-linnet-kind="node"][data-linnet-id="1"]'
                         )
                         panel = page.locator(".linnet-inspector")
+                        chip = panel.locator(".linnet-inspector-id")
+                        bar = page.locator(".linnet-selection-bar")
+
+                        def selected_nodes(owner=first):
+                            return owner.locator(
+                                "svg[data-linnet-interactive]"
+                            ).evaluate("svg => svg.linnetSelection.nodes")
+
                         node.hover()
-                        self.assertIn("Node 0", panel.inner_text())
+                        self.assertEqual(chip.text_content(), "v0")
+                        self.assertNotIn("Pinned", panel.inner_text())
+                        self.assertEqual(selected_nodes(), [])
                         self.assertGreater(
                             panel.bounding_box()["y"],
                             node.bounding_box()["y"],
                         )
+                        # One click selects the node and pins its details.
                         node.click()
+                        self.assertEqual(selected_nodes(), [0])
+                        self.assertIn("Pinned", panel.inner_text())
                         other.hover()
-                        self.assertIn("Node 0", panel.inner_text())
+                        self.assertEqual(chip.text_content(), "v0")
                         self.assertEqual(
                             first.locator(".linnet-toolbar button").count(), 0
                         )
@@ -395,7 +423,7 @@ class SvgBrowserTests(unittest.TestCase):
                         self.assertNotEqual(camera.get_attribute("viewBox"), initial)
                         self.assertEqual(first.locator("output").inner_text(), "105%")
                         self.assertEqual(second.locator("output").inner_text(), "100%")
-                        self.assertIn("Node 0", panel.inner_text())
+                        self.assertEqual(chip.text_content(), "v0")
                         page.keyboard.press("0")
                         self.assertEqual(camera.get_attribute("viewBox"), initial)
 
@@ -410,12 +438,7 @@ class SvgBrowserTests(unittest.TestCase):
                         page.mouse.up()
                         page.keyboard.up("Shift")
                         self.assertNotEqual(camera.get_attribute("viewBox"), initial)
-                        self.assertEqual(
-                            first.locator("svg[data-linnet-interactive]").evaluate(
-                                "svg => svg.linnetSelection.nodes"
-                            ),
-                            [],
-                        )
+                        self.assertEqual(selected_nodes(), [0])
                         camera.focus()
                         page.keyboard.press("0")
                         self.assertEqual(camera.get_attribute("viewBox"), initial)
@@ -424,17 +447,25 @@ class SvgBrowserTests(unittest.TestCase):
                         page.keyboard.press("0")
                         page.get_by_role("button", name="Close graph details").click()
                         other.hover()
-                        self.assertIn("Node 1", panel.inner_text())
+                        self.assertEqual(chip.text_content(), "v1")
                         other.click(modifiers=["Shift"])
-                        self.assertTrue(
-                            page.locator(".linnet-inspector-construction").is_visible()
-                        )
-                        self.assertEqual(page.locator(".linnet-inspector").count(), 1)
+                        self.assertEqual(selected_nodes(), [0, 1])
+                        self.assertEqual(panel.count(), 1)
+                        self.assertEqual(selected_nodes(second), [])
+                        # The selection bar, not the inspector, exports Python.
                         self.assertEqual(
-                            second.locator("svg[data-linnet-interactive]").evaluate(
-                                "svg => svg.linnetSelection.nodes"
-                            ),
-                            [],
+                            panel.locator(".linnet-inspector-construction").count(), 0
+                        )
+                        # A page without an origin has no clipboard to read back.
+                        page.evaluate(
+                            """() => Object.defineProperty(navigator, 'clipboard', { value: {
+                                writeText: async text => { window.copied = text; } } })"""
+                        )
+                        bar.get_by_role("button", name="Copy Py").click()
+                        page.wait_for_function("window.copied")
+                        self.assertEqual(
+                            page.evaluate("window.copied"),
+                            "graph.subgraph(nodes=[0, 1])",
                         )
 
                         # Wheel zoom is opt-in so ordinary notebook scrolling still works.
@@ -449,7 +480,7 @@ class SvgBrowserTests(unittest.TestCase):
                             "initial => document.querySelector('.linnet-viewport').getAttribute('viewBox') !== initial",
                             arg=initial,
                         )
-                        self.assertIn("Node 1", panel.inner_text())
+                        self.assertEqual(chip.text_content(), "v1")
                         for theme in ("light", "dark"):
                             page.emulate_media(color_scheme=theme)
                             page.set_viewport_size({"width": 320, "height": 1000})
@@ -474,6 +505,25 @@ class SvgBrowserTests(unittest.TestCase):
                                 if theme == "dark"
                                 else "rgb(255, 253, 249)",
                             )
+                            self.assertLessEqual(panel.bounding_box()["width"], 260)
+                            self.assertTrue(
+                                panel.evaluate("e => e.scrollWidth <= e.clientWidth")
+                            )
+                        page.set_viewport_size({"width": 1000, "height": 1000})
+                        # Shift-click takes a selected node out again.
+                        other.dispatch_event("click", {"shiftKey": True})
+                        self.assertEqual(selected_nodes(), [0])
+                        bar.get_by_role("button", name="Clear").click()
+                        self.assertEqual(selected_nodes(), [])
+                        self.assertEqual(bar.count(), 0)
+                        # So does a click on the empty canvas, with the details.
+                        node.click()
+                        self.assertEqual(selected_nodes(), [0])
+                        first.locator(".linnet-pan-surface").click(
+                            position={"x": 2, "y": 2}
+                        )
+                        self.assertEqual(selected_nodes(), [])
+                        self.assertEqual(panel.count() + bar.count(), 0)
                         self.assertEqual(errors, [])
                     finally:
                         browser.close()

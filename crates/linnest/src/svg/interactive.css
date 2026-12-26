@@ -1,11 +1,23 @@
 svg[data-linnet-interactive] {
   display: block;
+  user-select: none;
+  -webkit-user-select: none;
   --linnet-paper: #ffffff;
   --linnet-ink: #000000;
   --linnet-neutral: #333333;
   --linnet-selection: #c18a18;
   --linnet-panel-bg: #fffdf9;
   --linnet-panel-ink: #302c35;
+  /* Viewer chrome: the zoom pill and its hint, the inspector, the selection bar.
+     A host restyles it by setting the inherited --linnet-ui-* properties on any
+     ancestor; whatever it leaves unset keeps these standalone defaults. The amber
+     selection paint is too light for text, so controls have their own accent.
+     Only floating containers are framed; what they hold is flat. */
+  --linnet-accent: #855600;
+  --linnet-on-accent: #ffffff;
+  --linnet-note: #1d4ed8;
+  --linnet-line: color-mix(in srgb, var(--linnet-panel-ink) 18%, transparent);
+  --linnet-muted: color-mix(in srgb, var(--linnet-panel-ink) 72%, var(--linnet-panel-bg));
   max-width: 100%;
   height: auto;
 }
@@ -17,6 +29,9 @@ svg[data-linnet-interactive] {
     --linnet-selection: #ffd166;
     --linnet-panel-bg: #25212b;
     --linnet-panel-ink: #f5eff8;
+    --linnet-accent: #ffd166;
+    --linnet-on-accent: #1a1920;
+    --linnet-note: #a9c4ff;
   }
 }
 svg[data-linnet-interactive][data-theme="dark"] {
@@ -26,6 +41,9 @@ svg[data-linnet-interactive][data-theme="dark"] {
   --linnet-selection: #ffd166;
   --linnet-panel-bg: #25212b;
   --linnet-panel-ink: #f5eff8;
+  --linnet-accent: #ffd166;
+  --linnet-on-accent: #1a1920;
+  --linnet-note: #a9c4ff;
 }
 svg[data-linnet-interactive][data-theme="light"] {
   --linnet-paper: #ffffff;
@@ -34,6 +52,9 @@ svg[data-linnet-interactive][data-theme="light"] {
   --linnet-selection: #c18a18;
   --linnet-panel-bg: #fffdf9;
   --linnet-panel-ink: #302c35;
+  --linnet-accent: #855600;
+  --linnet-on-accent: #ffffff;
+  --linnet-note: #1d4ed8;
 }
 svg[data-linnet-interactive] .linnet-viewport,
 svg[data-linnet-interactive] .linnet-pan-surface {
@@ -49,7 +70,7 @@ svg[data-linnet-interactive] .linnet-pan-surface {
    Mark the fixed viewport instead, without obscuring the drawing. */
 svg[data-linnet-interactive] .linnet-viewport:focus { outline: none; }
 svg[data-linnet-interactive]:has(.linnet-viewport:focus-visible) .linnet-pan-surface {
-  stroke: var(--linnet-selection);
+  stroke: var(--linnet-ui-accent, var(--linnet-selection));
   stroke-opacity: .5;
   stroke-width: 1;
 }
@@ -75,19 +96,22 @@ svg[data-linnet-interactive] .linnet-toolbar {
   margin-left: auto;
   padding: 0 3px 0 7px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--linnet-ui-control-radius, 999px);
   background: transparent;
   color: transparent;
-  font: 11px/1 system-ui, sans-serif;
+  font: 11px/1 var(--linnet-ui-font-ui, system-ui, sans-serif);
   white-space: nowrap;
   pointer-events: none;
   transition: color .15s, background-color .15s, border-color .15s;
 }
 svg[data-linnet-interactive]:is(:hover, :focus-within) .linnet-toolbar,
 svg[data-linnet-interactive] .linnet-toolbar[data-zoomed] {
-  border-color: color-mix(in srgb, var(--linnet-panel-ink) 24%, transparent);
-  background: color-mix(in srgb, var(--linnet-panel-bg) 94%, transparent);
-  color: var(--linnet-panel-ink);
+  border-color: var(--linnet-ui-zoom-border, color-mix(in srgb, var(--linnet-panel-ink) 24%, transparent));
+  background: var(--linnet-ui-zoom-surface, color-mix(in srgb, var(--linnet-panel-bg) 94%, transparent));
+  color: var(--linnet-ui-ink-muted, var(--linnet-panel-ink));
+}
+svg[data-linnet-interactive] .linnet-toolbar:has(.linnet-navigation-help:is(:hover, :focus-visible)) {
+  color: var(--linnet-ui-accent, var(--linnet-panel-ink));
 }
 /* Host notebook stylesheets may color output elements or spans directly. The zoom label
    and help glyph inherit the toolbar's color explicitly, so they stay transparent
@@ -95,6 +119,7 @@ svg[data-linnet-interactive] .linnet-toolbar[data-zoomed] {
 svg[data-linnet-interactive] .linnet-toolbar output {
   color: inherit;
   min-width: 4ch;
+  font-family: var(--linnet-ui-font-mono, inherit);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -121,23 +146,23 @@ svg[data-linnet-interactive] .linnet-navigation-help::before {
   border: 1px solid currentColor;
   border-radius: 50%;
   text-align: center;
-  font: bold 9px/11px serif;
+  font: bold 9px/11px var(--linnet-ui-font-mono, serif);
 }
 svg[data-linnet-interactive] .linnet-navigation-help:focus-visible {
-  outline: 2px solid var(--linnet-selection);
+  outline: 2px solid var(--linnet-ui-accent, var(--linnet-selection));
 }
 svg[data-linnet-interactive] .linnet-navigation-hint {
   box-sizing: border-box;
   width: max-content;
   max-width: var(--linnet-hint-width, calc(100vw - 16px));
   padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--linnet-panel-ink) 20%, transparent);
-  border-radius: 4px;
-  background: var(--linnet-panel-bg);
-  color: var(--linnet-panel-ink);
-  font: 12px/1.4 system-ui, sans-serif;
+  border: 1px solid var(--linnet-ui-border, var(--linnet-line));
+  border-radius: var(--linnet-ui-radius, 4px);
+  background: var(--linnet-ui-popup-surface, var(--linnet-panel-bg));
+  color: var(--linnet-ui-ink, var(--linnet-panel-ink));
+  font: 12px/1.4 var(--linnet-ui-font-ui, system-ui, sans-serif);
   white-space: normal;
-  box-shadow: 0 2px 8px #00000014;
+  box-shadow: var(--linnet-ui-shadow, 0 2px 8px #00000014);
 }
 svg[data-linnet-interactive] [data-linnet-kind] {
   cursor: pointer;
@@ -146,6 +171,11 @@ svg[data-linnet-interactive] [data-linnet-kind] {
 svg[data-linnet-interactive] [data-linnet-kind] rect {
   pointer-events: all;
   fill: transparent;
+}
+svg[data-linnet-interactive] [data-linnet-hit] path {
+  pointer-events: stroke;
+  fill: none;
+  stroke: transparent;
 }
 svg[data-linnet-interactive] [data-linnet-kind="node"][data-linnet-active] rect,
 svg[data-linnet-interactive] [data-linnet-kind="node"]:focus-visible rect {
@@ -165,53 +195,96 @@ svg[data-linnet-interactive] .linnet-edge-highlight {
 svg[data-linnet-interactive] .linnet-edge-highlight[data-selected] { opacity: .3; }
 svg[data-linnet-interactive] .linnet-inspector {
   box-sizing: border-box;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--linnet-selection) 65%, transparent);
-  border-radius: 8px;
-  background: var(--linnet-panel-bg);
-  color: var(--linnet-panel-ink);
-  font: 12px/1.4 system-ui, sans-serif;
-  box-shadow: 0 2px 8px #00000014;
+  padding: 5px 8px;
+  border: 1px solid var(--linnet-ui-border, color-mix(in srgb, var(--linnet-selection) 60%, transparent));
+  border-radius: var(--linnet-ui-radius, 7px);
+  background: var(--linnet-ui-popup-surface, var(--linnet-panel-bg));
+  color: var(--linnet-ui-ink, var(--linnet-panel-ink));
+  font: 11.5px/1.3 var(--linnet-ui-font-ui, system-ui, sans-serif);
+  box-shadow: var(--linnet-ui-shadow, 0 2px 10px #00000018);
   overflow: visible;
 }
 svg[data-linnet-interactive] .linnet-inspector-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 4px;
-  font-size: 13px;
+  gap: 5px;
+  color: var(--linnet-ui-ink-strong, inherit);
+  font-size: 11.5px;
+  white-space: nowrap;
 }
-svg[data-linnet-interactive] .linnet-inspector-header strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
+svg[data-linnet-interactive] .linnet-inspector-id {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--linnet-ui-control-radius, 4px);
+  background: var(--linnet-ui-accent-soft, color-mix(in srgb, var(--linnet-selection) 16%, transparent));
+  color: var(--linnet-ui-accent, var(--linnet-accent));
+  font: 700 10.5px/1.2 var(--linnet-ui-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+svg[data-linnet-interactive] .linnet-inspector-chip {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 600;
+  font-size: 11px;
+}
+svg[data-linnet-interactive] .linnet-inspector-badge {
+  display: inline-flex;
+  align-items: center;
+  font: 700 9px/1 var(--linnet-ui-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  color: var(--linnet-ui-ink-muted, var(--linnet-note));
+}
+svg[data-linnet-interactive] .linnet-inspector-pinned {
+  color: var(--linnet-ui-ink-muted, var(--linnet-muted));
+  font-size: 10.5px;
+}
+svg[data-linnet-interactive] .linnet-inspector-header math {
+  font-size: 12px;
+  line-height: 1;
+}
+svg[data-linnet-interactive] .linnet-inspector-close {
+  margin-left: auto;
+  border: 0;
+  padding: 0 2px 0 6px;
+  background: transparent;
+  color: var(--linnet-ui-ink-muted, var(--linnet-muted));
+  cursor: pointer;
+  font: 13px/1 var(--linnet-ui-font-ui, system-ui, sans-serif);
+}
+svg[data-linnet-interactive] .linnet-inspector-close:hover {
+  color: var(--linnet-ui-accent, var(--linnet-panel-ink));
+}
+svg[data-linnet-interactive] .linnet-inspector button:focus-visible {
+  outline: 2px solid var(--linnet-ui-accent, var(--linnet-accent));
+  outline-offset: 1px;
 }
 svg[data-linnet-interactive] .linnet-inspector-details {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 14px;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--linnet-ui-ink-muted, var(--linnet-muted));
+}
+svg[data-linnet-interactive] .linnet-inspector-details math {
+  font-size: 11px;
+  line-height: 1;
 }
 svg[data-linnet-interactive] .linnet-inspector-details > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-svg[data-linnet-interactive] .linnet-inspector button {
-  border: 0;
-  padding: 0 4px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-}
 svg[data-linnet-interactive] .linnet-inspector-properties {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 4px 14px;
-  margin: 10px 0 0;
+  gap: 2px 10px;
+  margin: 4px 0 0;
+  font-size: 10.5px;
 }
 svg[data-linnet-interactive] .linnet-inspector-properties dt {
   /* WebKit misplaces opacity layers inside SVG foreignObject. Use text color
      for muted labels so they stay in the same painting context as the values. */
-  color: color-mix(in srgb, var(--linnet-panel-ink) 70%, var(--linnet-panel-bg));
+  color: var(--linnet-ui-ink-muted, var(--linnet-muted));
 }
 svg[data-linnet-interactive] .linnet-inspector-properties dd {
   margin: 0;
@@ -224,7 +297,7 @@ svg[data-linnet-interactive] .linnet-inspector-construction {
 svg[data-linnet-interactive] .linnet-inspector-construction > span {
   font-size: 10px;
   font-weight: 600;
-  color: color-mix(in srgb, var(--linnet-panel-ink) 70%, var(--linnet-panel-bg));
+  color: var(--linnet-ui-ink-muted, var(--linnet-muted));
 }
 svg[data-linnet-interactive] .linnet-inspector code {
   display: block;
@@ -232,20 +305,164 @@ svg[data-linnet-interactive] .linnet-inspector code {
   overflow-wrap: anywhere;
   margin-top: 3px;
   padding: 5px 7px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--linnet-panel-ink) 6%, transparent);
+  border-radius: var(--linnet-ui-control-radius, 4px);
+  background: color-mix(in srgb, var(--linnet-ui-ink, var(--linnet-panel-ink)) 6%, transparent);
+  font-family: var(--linnet-ui-font-mono, monospace);
   font-size: 11px;
+}
+svg[data-linnet-interactive] .linnet-inspector-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+svg[data-linnet-interactive] .linnet-inspector-action {
+  appearance: none;
+  padding: 2px 8px;
+  height: 22px;
+  border-radius: var(--linnet-ui-control-radius, 5px);
+  border: 1px solid var(--linnet-ui-border, var(--linnet-line));
+  background: var(--linnet-ui-surface, var(--linnet-paper));
+  color: var(--linnet-ui-ink, var(--linnet-panel-ink));
+  font: 500 10.5px/1 var(--linnet-ui-font-ui, system-ui, sans-serif);
+  cursor: pointer;
+}
+svg[data-linnet-interactive] .linnet-inspector-action:hover {
+  border-color: var(--linnet-ui-accent, var(--linnet-accent));
+  background: var(--linnet-ui-accent-soft, var(--linnet-paper));
+  color: var(--linnet-ui-accent, var(--linnet-accent));
+}
+svg[data-linnet-interactive] .linnet-inspector-action.is-active {
+  background: var(--linnet-ui-accent, var(--linnet-accent));
+  color: var(--linnet-ui-on-accent, var(--linnet-on-accent));
+  border-color: var(--linnet-ui-accent, var(--linnet-accent));
 }
 svg[data-linnet-interactive] .linnet-inspector-shortcuts {
   margin-top: 6px;
   font-size: 10px;
-  color: color-mix(in srgb, var(--linnet-panel-ink) 65%, var(--linnet-panel-bg));
+  color: var(--linnet-ui-ink-muted, var(--linnet-muted));
 }
 
 /* Neutral default paints follow the existing notebook theme bridge. Domain
-   palettes have higher specificity; SVG attributes retain light export colors. */
-:where(svg[data-linnet-interactive]) [fill="#ffffff"] { fill: var(--linnet-paper); }
-:where(svg[data-linnet-interactive]) [fill="#000000"] { fill: var(--linnet-ink); }
+   palettes have higher specificity; SVG attributes retain light export colors.
+   A literal node fill keeps the color its label ink was chosen for. */
+:where(svg[data-linnet-interactive]) [fill="#ffffff"]:where(:not([data-linnet-literal-fill])) { fill: var(--linnet-paper); }
+:where(svg[data-linnet-interactive]) [fill="#000000"]:where(:not([data-linnet-literal-fill])) { fill: var(--linnet-ink); }
 :where(svg[data-linnet-interactive]) [stroke="#000000"] { stroke: var(--linnet-ink); }
-:where(svg[data-linnet-interactive]) [fill="#333333"] { fill: var(--linnet-neutral); }
+:where(svg[data-linnet-interactive]) [fill="#333333"]:where(:not([data-linnet-literal-fill])) { fill: var(--linnet-neutral); }
 :where(svg[data-linnet-interactive]) [stroke="#333333"] { stroke: var(--linnet-neutral); }
+svg[data-linnet-interactive].linnet-focus-dim .linnet-viewport > *:not(.linnet-edge-highlight):not(.linnet-cut-overlay):not(defs) {
+  opacity: .24;
+  transition: opacity .12s ease;
+}
+/* Bottom-docked selection and cut control bar (zero layout shift). It is as wide as
+   the drawing at most, and wraps there: every action stays on screen. */
+svg[data-linnet-interactive] .linnet-selection-bar,
+svg[data-linnet-interactive] .linnet-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+svg[data-linnet-interactive] .linnet-selection-bar {
+  box-sizing: border-box;
+  max-width: 100%;
+  gap: 2px 14px;
+  overflow: hidden;
+  padding: 4px 8px;
+  border-radius: var(--linnet-ui-radius, 8px);
+  background: var(--linnet-ui-popup-surface, color-mix(in srgb, var(--linnet-panel-bg) 96%, transparent));
+  backdrop-filter: var(--linnet-ui-backdrop-filter, blur(8px));
+  border: 1px solid var(--linnet-ui-border, color-mix(in srgb, var(--linnet-selection) 55%, transparent));
+  box-shadow: var(--linnet-ui-shadow, 0 4px 14px #0000001c);
+  color: var(--linnet-ui-ink, var(--linnet-panel-ink));
+  font: 10.5px/1 var(--linnet-ui-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  white-space: nowrap;
+}
+svg[data-linnet-interactive] .linnet-selection-bar button:focus-visible {
+  outline: 2px solid var(--linnet-ui-accent, var(--linnet-accent));
+  outline-offset: 1px;
+}
+svg[data-linnet-interactive] .linnet-selection-count {
+  color: var(--linnet-ui-accent, var(--linnet-accent));
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+svg[data-linnet-interactive] .linnet-selection-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  flex: 0 1 auto;
+}
+svg[data-linnet-interactive] .linnet-selection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 22px;
+  color: var(--linnet-ui-ink-strong, inherit);
+  flex: 0 0 auto;
+}
+svg[data-linnet-interactive] .linnet-selection-chip button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--linnet-ui-ink-muted, var(--linnet-muted));
+  cursor: pointer;
+  height: 22px;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1;
+}
+svg[data-linnet-interactive] .linnet-selection-chip button:hover {
+  color: var(--linnet-ui-accent, var(--linnet-accent));
+}
+/* A hairline sets the actions off from the status before them. Where they wrap to a
+   row of their own, it falls on the bar's edge, which hides it. */
+svg[data-linnet-interactive] .linnet-selection-actions {
+  margin-left: -9px;
+  padding-left: 1px;
+  border-left: 1px solid var(--linnet-ui-hairline, var(--linnet-line));
+}
+svg[data-linnet-interactive] .linnet-selection-btn {
+  appearance: none;
+  background: transparent;
+  color: var(--linnet-ui-ink, var(--linnet-panel-ink));
+  border: 0;
+  border-radius: var(--linnet-ui-control-radius, 5px);
+  padding: 0 7px;
+  height: 22px;
+  font: 500 10.5px/1 var(--linnet-ui-font-ui, system-ui, sans-serif);
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+svg[data-linnet-interactive] .linnet-selection-btn:hover,
+svg[data-linnet-interactive] .linnet-selection-seg button:hover {
+  background: var(--linnet-ui-accent-soft, var(--linnet-paper));
+  color: var(--linnet-ui-accent, var(--linnet-accent));
+}
+svg[data-linnet-interactive] .linnet-selection-btn.is-active {
+  background: var(--linnet-ui-accent, var(--linnet-accent));
+  color: var(--linnet-ui-on-accent, var(--linnet-on-accent));
+}
+svg[data-linnet-interactive] .linnet-selection-seg[hidden] { display: none; }
+svg[data-linnet-interactive] .linnet-selection-seg {
+  display: inline-flex;
+  gap: 1px;
+  flex: 0 0 auto;
+}
+svg[data-linnet-interactive] .linnet-selection-seg button {
+  appearance: none;
+  border: 0;
+  border-radius: var(--linnet-ui-control-radius, 5px);
+  background: transparent;
+  color: var(--linnet-ui-ink, var(--linnet-panel-ink));
+  padding: 0 6px;
+  height: 22px;
+  font: 600 10px/1 var(--linnet-ui-font-ui, system-ui, sans-serif);
+  cursor: pointer;
+}
+/* The colors of the cut's own shading; R's is darker here to carry white text. */
+svg[data-linnet-interactive] .linnet-selection-seg button.is-l.is-active { background: #2563eb; color: #ffffff; }
+svg[data-linnet-interactive] .linnet-selection-seg button.is-c.is-active { background: #dc2626; color: #ffffff; }
+svg[data-linnet-interactive] .linnet-selection-seg button.is-r.is-active { background: #b45309; color: #ffffff; }

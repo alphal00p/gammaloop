@@ -156,6 +156,7 @@ impl Sketch {
                     label: None,
                     rectangular: false,
                     fill: if self.filled_vertices { INK } else { "none" }.to_owned(),
+                    literal_fill: false,
                     stroke: Stroke {
                         paint: INK.to_owned(),
                         width: self.vertex_width,
@@ -298,6 +299,7 @@ impl Sketch {
             layout_passes: Vec::new(),
             layout_edges: None,
             label_feedback: options.label_feedback,
+            overlays: Default::default(),
         }
     }
 }
@@ -511,6 +513,7 @@ pub(crate) fn skeleton_scene(
         flow: None,
         momentum: false,
         momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
+        split_gap: 0.0,
         label,
         details,
     };

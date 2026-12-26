@@ -1,4 +1,7 @@
-use std::{ffi::CString, sync::Arc};
+use std::{
+    ffi::{CStr, CString},
+    sync::Arc,
+};
 
 use feynkit_graph::{DiagramEdge, DiagramVertex, ExternalLeg, ExternalState, FeynmanDiagram};
 use feynkit_model::Model;
@@ -9,8 +12,9 @@ use pyo3::{
 };
 use symbolica::api::python::{SymbolicaCommunityModule, create_symbolica_module};
 
-#[test]
-fn cff_explorer_keeps_native_families_and_graph_identity() {
+/// Run `check` from `script` on scalar ladders with zero to three loops, bound
+/// as `diagrams` beside the `fk` module. The tree ladder has an unsafe name.
+fn check_ladders(script: &str, check: &CStr) {
     Python::initialize();
     Python::attach(|py| -> PyResult<()> {
         let core = PyModule::new(py, "symbolica")?;
@@ -84,16 +88,24 @@ fn cff_explorer_keeps_native_families_and_graph_identity() {
         locals.set_item("fk", fk)?;
         locals.set_item("core", core)?;
         locals.set_item("diagrams", diagrams)?;
-        py.run(
-            &CString::new(include_str!("cff_display.py")).unwrap(),
-            Some(&locals),
-            Some(&locals),
-        )?;
-        py.run(
-            c"check_cff_displays(fk, diagrams)",
-            Some(&locals),
-            Some(&locals),
-        )
+        py.run(&CString::new(script).unwrap(), Some(&locals), Some(&locals))?;
+        py.run(check, Some(&locals), Some(&locals))
     })
     .unwrap();
+}
+
+#[test]
+fn cff_explorer_keeps_native_families_and_graph_identity() {
+    check_ladders(
+        include_str!("cff_display.py"),
+        c"check_cff_displays(fk, diagrams)",
+    );
+}
+
+#[test]
+fn ltd_explorer_and_static_residues_keep_native_geometry() {
+    check_ladders(
+        include_str!("ltd_display.py"),
+        c"check_ltd_displays(fk, diagrams)",
+    );
 }

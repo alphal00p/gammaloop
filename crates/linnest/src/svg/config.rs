@@ -56,11 +56,13 @@ impl Config {
                         "impred-pull",
                         "impred-pull-balance",
                         "impred-pull-attachment",
+                        "impred-external-length",
                         "impred-external-max-points",
                         "impred-split-length-ratio",
                         "impred-contract-chord-ratio",
                         "impred-edge-clearance",
                         "impred-node-edge-strength",
+                        "impred-edge-repulsion",
                         "impred-labels",
                         "impred-level",
                     ]
@@ -79,6 +81,8 @@ impl Config {
                                     | "impred"
                                     | "force"
                                     | "anneal"
+                                    | "basin-hopping"
+                                    | "stochastic-fire"
                                     | "tree"
                                     | "stable-layered"
                                     | "railroad"
@@ -113,6 +117,45 @@ impl Config {
                     for node in &mut scene.nodes {
                         node.radius = radius;
                     }
+                }
+                "cut-edges" => {
+                    let arr = value
+                        .as_array()
+                        .ok_or("cut-edges must be a list of edge indices (or list of lists)")?;
+                    let parse_list = |items: &[Value]| -> Result<Vec<usize>, String> {
+                        items
+                            .iter()
+                            .map(|v| {
+                                v.as_u64().map(|id| id as usize).ok_or_else(|| {
+                                    "cut-edges entries must be nonnegative integers".to_owned()
+                                })
+                            })
+                            .collect()
+                    };
+                    if arr.first().is_some_and(Value::is_array) {
+                        for group in arr {
+                            let items = group
+                                .as_array()
+                                .ok_or("each cut-edges group must be a list of edge indices")?;
+                            let ids = parse_list(items)?;
+                            if !ids.is_empty() {
+                                scene.overlays.cuts.push(super::CutOverlay::new(ids));
+                            }
+                        }
+                    } else if !arr.is_empty() {
+                        scene
+                            .overlays
+                            .cuts
+                            .push(super::CutOverlay::new(parse_list(arr)?));
+                    }
+                }
+                "seam-cuts" => {
+                    let enabled = value.as_bool().ok_or("seam-cuts must be boolean")?;
+                    scene.overlays.seam_cuts = enabled.then(super::SeamOverlay::default);
+                }
+                "annulus" => {
+                    let enabled = value.as_bool().ok_or("annulus must be boolean")?;
+                    scene.overlays.annulus = enabled.then(super::AnnulusOverlay::default);
                 }
                 _ => {
                     return Err(format!(

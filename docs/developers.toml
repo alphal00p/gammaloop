@@ -847,7 +847,15 @@ anchor = "pub struct FeynmanDiagram {"
 # routed_edge_momenta_match_route_expression unit test, checking that
 # LoopMomentumBasis::routed_edge_momenta agrees with route_expression on every edge;
 # FeynmanDiagram ownership, serialization, routing, and numerator provenance are unchanged.
-digest = "ea5c6c7196d1abf4b5e53ce2d9d13cf926748308"
+# Reviewed 2026-12-21 (pending owner confirmation): DiagramError gains UnknownCut, which
+# scene.rs returns when a drawing asks for a cut index outside FeynmanDiagram::cuts().
+# Diagram ownership, serialization, routing and cut metadata are unchanged.
+# Reviewed 2026-12-21 (pending owner confirmation): rebased onto main (#457 typed tensors);
+# the scope combines #457's arithmetic and history changes with UnknownCut unchanged.
+# Reviewed 2026-12-25 (pending owner confirmation): rebased onto main (#466 adds the
+# routed_edge_momenta_match_route_expression unit test); the scope combines that test with
+# UnknownCut, and diagram ownership, serialization, routing and cut metadata are unchanged.
+digest = "5fb8047fd5362e673881d28c9f00bfbced8feac2"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -1390,7 +1398,10 @@ anchor = "pub fn extract_templates<P: AsRef<Path>>"
 # the ec-layout plugin and its licence, which the shared Typst package embedding ships.
 # extract_templates and its destination contract are unchanged; the drawing architecture
 # note lists the extracted plugins.
-digest = "4b3928aafb700cd5938ddaafc7429eb5ea18eac4"
+# Reviewed 2026-12-21 (pending owner confirmation): only the extraction test changed; it now
+# also checks GammaLoop's visual-alphabet.typ and Linnest's overlay and legend modules.
+# extract_templates and its destination contract are unchanged.
+digest = "9abf276d3299aba32cae44191c3629757fc17a72"
 
 [[section.note]]
 id = "gammaloop-drawing-architecture"
@@ -1413,7 +1424,10 @@ review_triggers = ["crates/gammaloop-api/src/commands/save.rs", "crates/gammaloo
 path = "crates/linnest/typst/src/lib.typ"
 symbol = "linnest::typst::layout-sequence"
 anchor = "#let layout-sequence = layouts.sequence"
-digest = "df4d9c7e162b3d67227e4d3fcd660b19a1bca0e0"
+# Reviewed 2026-12-21 (pending owner confirmation): the package also exports its overlays and
+# legend modules. Both draw generic cuts, seams, annuli and swatches; the particle vocabulary
+# stays in GammaLoop's visual-alphabet.typ. layout-sequence is unchanged.
+digest = "a455ddd0d98f40bec28b47405ed4bf9a9a6d30df"
 
 [[section.note]]
 id = "spenso-symbolica-syntax-and-rewrites"
@@ -2143,7 +2157,11 @@ anchor = "pub struct Involution<E = EdgeIndex> {"
 # Reviewed 2026-09-29: documented exact-size and fused iterator guarantees;
 # delegated vector traversal, half-edge order, and graph invariants are unchanged.
 # Post-stack source reconciliation. The current note follows NodeForest, remaps, and the recursive DOT parser.
-digest = "2a5162885ac2e05dc8a1ec79d5fec555a9f6ed36"
+# Reviewed 2026-12-22 (pending owner confirmation): the endpoint writer reads each half-edge's
+# compass point through `dot_fmt_with_compass`/`dot_io_with_compass` and writes it after
+# the port (`a:3:w`), so a parse restores it; linnet-architecture records it in the round trip.
+# Involution storage, half-edge order and graph invariants are unchanged.
+digest = "188ec3f1698b7313d03701a8303001529fac6ac9"
 
 [[section.note.scope]]
 path = "crates/linnet/src/half_edge/subgraph.rs"
@@ -2185,7 +2203,10 @@ anchor = "pub struct DotGraph<N: Topology = NodeForest> {"
 # writing `id=` on every named node so a parse restores node indices instead of ordering
 # named nodes by name; live nodes with pending identifications are written at their rank.
 # linnet-architecture records the index-preserving round trip.
-digest = "3c93bf60a70a3b738b8189f6856dbaa47bcdcd7f"
+# Reviewed 2026-12-22 (pending owner confirmation): `write_fmt`/`write_io` pass each
+# half-edge's compass point to the endpoint writer, completing the round trip that
+# linnet-architecture records; parsing, ordering and the other wire formats are unchanged.
+digest = "a1793298a0d837878f792e6eb5c4c736b1515f3f"
 
 [[section.note]]
 id = "vakint-architecture"
@@ -3041,7 +3062,38 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # No-impact attestation 2026-12-24 (pending owner confirmation): the linnet-py
 # compileTimeTest roots add tests/test_notebook_display.py, read by an include_str! unit
 # test; production and runtime source-tier ownership are unchanged.
-digest = "1f75ada98a9d48469257105c8d360378f8404ff8"
+# Reviewed 2026-12-21 (pending owner confirmation): Linnest embeds impred_browser.wasm.gz and
+# linnet-render-py embeds interactive.css as production assets; Linnest's typst.toml and
+# visual-alphabet.typ join the Linnest and Clinnet compile-time test inputs. Source-tier
+# ownership and producer/runtime boundaries are unchanged.
+# Reviewed 2026-12-21 (pending owner confirmation): rebased onto main (#412, #426 and #458
+# add feynkit-observables, installed_energy_notation.py and graph_showcase.py inputs); the
+# scope is the union of both changes and source-tier ownership is unchanged.
+# Reviewed 2026-12-22 (pending owner confirmation): docs/assets/hero-graphs.json joins the
+# Linnest compile-time test inputs for the homepage hero drift test; source-tier ownership
+# and producer/runtime boundaries are unchanged.
+# Reviewed 2026-12-23 (pending owner confirmation): docs/assets/lu-workbench-graph.json and
+# tests/resources/graphs/double_triangle.dot join the Linnest compile-time test inputs for
+# the About workbench drift test; source-tier ownership and producer/runtime boundaries are
+# unchanged.
+# No-impact attestation 2026-12-23 (pending owner confirmation): feynkit-py's
+# cff_display.rs test embeds crates/feynkit-py/tests/ltd_display.py with include_str!
+# alongside cff_display.py, so it joins the compile-time test inputs; production and
+# runtime source-tier ownership are unchanged.
+# Reviewed 2026-12-24 (pending owner confirmation): crates/linnest/typst/src/layout.typ
+# joins the Linnest compile-time test inputs for the layered-lengths drift test;
+# source-tier ownership and producer/runtime boundaries are unchanged.
+# Reviewed 2026-12-25 (pending owner confirmation): rebased onto main (#442 adds six UV run
+# cards to the gammalooprs compile-time test roots); the scope is the union of both changes
+# and source-tier ownership and producer/runtime boundaries are unchanged.
+# Reviewed 2026-12-25 (pending owner confirmation): rebased onto main (#466 lists every
+# generated HEPKit stub and adds linnet-py's test_notebook_display.py compile-time input);
+# the scope is the union of both changes and source-tier ownership and producer/runtime
+# boundaries are unchanged.
+# Reviewed 2026-12-26 (pending owner confirmation): alphal00p-docs-builder runtimeTest roots
+# add crates/linnest/typst/examples/map-style.typ, imported by the upgraded Linnest manual;
+# production and runtime source-tier ownership and producer boundaries are unchanged.
+digest = "398adff1cefacefac0c5d86a2002388f0e73f454"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

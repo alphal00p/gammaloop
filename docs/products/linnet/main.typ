@@ -19,6 +19,8 @@
 #import "content/typst-drawing.typ": typst-drawing
 #import "content/typst-templates.typ": typst-templates
 #import "content/typst-subgraph.typ": typst-subgraph
+#import "content/typst-overlays.typ": typst-overlays
+#import "content/typst-legend.typ": typst-legend
 #import "content/changelog.typ": changelog
 #import "content/linnet-releases.typ": linnet-releases
 #import "content/clinnet-releases.typ": clinnet-releases
@@ -49,6 +51,8 @@
     #typst-drawing
     #typst-templates
     #typst-subgraph
+    #typst-overlays
+    #typst-legend
     #changelog
     #linnet-releases
     #clinnet-releases

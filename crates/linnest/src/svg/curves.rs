@@ -1,4 +1,5 @@
 //! Kurvst geometry with the arguments `draw.typ` passes.
+use kurbo::simplify::{simplify_bezpath, SimplifyOptions};
 use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveArclen, Point, Vec2};
 use kurvst::{
     CubicBezierSpec, CurvePoint, FittedCoilInput, HobbySplineSpec, ParallelPathSpec,
@@ -284,4 +285,145 @@ pub(super) fn cubic_tangent(segment: &CubicBez, t: f64) -> [f64; 2] {
     let cd = lerp(segment.p2, segment.p3);
     let (abc, bcd) = (lerp(ab, bc), lerp(bc, cd));
     [bcd.x - abc.x, bcd.y - abc.y]
+}
+
+/// Points along `path` no farther than `spacing` apart, endpoints included.
+pub(super) fn sample(path: &BezPath, spacing: f64) -> Vec<[f64; 2]> {
+    let mut points: Vec<[f64; 2]> = Vec::new();
+    for segment in path.segments() {
+        let count = ((segment.arclen(ACCURACY) / spacing.max(ACCURACY)).ceil() as usize).max(1);
+        let first = usize::from(
+            points
+                .last()
+                .is_some_and(|last| *last == [segment.start().x, segment.start().y]),
+        );
+        for k in first..=count {
+            let point = segment.eval(k as f64 / count as f64);
+            points.push([point.x, point.y]);
+        }
+    }
+    points
+}
+
+/// `path` joined by a straight cubic to `point` at its start or its end, as
+/// viewers extend a trimmed half-edge back to its vertex center.
+pub(super) fn extended(path: &BezPath, point: Point, at_start: bool) -> BezPath {
+    let mut segments = cubics(path);
+    let (Some(first), Some(last)) = (segments.first().copied(), segments.last().copied()) else {
+        return BezPath::new();
+    };
+    let line = |a: Point, b: Point| CubicBez::new(a, a.lerp(b, 1.0 / 3.0), a.lerp(b, 2.0 / 3.0), b);
+    if at_start && point != first.p0 {
+        segments.insert(0, line(point, first.p0));
+    } else if !at_start && point != last.p3 {
+        segments.push(line(last.p3, point));
+    }
+    from_cubics(&segments)
+}
+
+/// Tolerance of the cubic fit through region contour loops, in drawing units.
+const LOOP_FIT_ACCURACY: f64 = 0.003;
+
+/// Largest relative change of a loop's length its refit may make. Between its
+/// error samples a refit through a sharp turn can overshoot into a long spike,
+/// which lengthens the loop; such a loop keeps its exact spline.
+const LOOP_FIT_LENGTH_SLACK: f64 = 0.01;
+
+/// The closed C1 Catmull-Rom spline through a loop.
+fn catmull_rom(contour: &[[f64; 2]]) -> BezPath {
+    let n = contour.len();
+    let point = |i: usize| Point::new(contour[i % n][0], contour[i % n][1]);
+    let mut spline = BezPath::new();
+    spline.move_to(point(0));
+    for i in 0..n {
+        let (previous, a, b, next) = (point(i + n - 1), point(i), point(i + 1), point(i + 2));
+        spline.curve_to(a + (b - previous) / 6.0, b - (next - a) / 6.0, b);
+    }
+    spline.close_path();
+    spline
+}
+
+/// Closed C1 cubic subpaths through uniformly spaced loops: a Catmull-Rom
+/// spline, refitted to few cubics within [`LOOP_FIT_ACCURACY`].
+pub(super) fn smooth_loops(loops: &[Vec<[f64; 2]>]) -> BezPath {
+    let length = |path: &BezPath| {
+        path.segments()
+            .map(|segment| segment.arclen(ACCURACY))
+            .sum::<f64>()
+    };
+    let mut smooth = BezPath::new();
+    for contour in loops.iter().filter(|contour| contour.len() >= 3) {
+        let spline = catmull_rom(contour);
+        let fitted = simplify_bezpath(
+            spline.iter(),
+            LOOP_FIT_ACCURACY,
+            &SimplifyOptions::default(),
+        );
+        let exact = length(&spline);
+        let faithful = (length(&fitted) - exact).abs() <= LOOP_FIT_LENGTH_SLACK * exact;
+        smooth.extend(if faithful { fitted } else { spline }.iter());
+    }
+    smooth
+}
+
+/// Point and unnormalized tangent at the start or end of a path.
+pub(super) fn end_frame(path: &BezPath, at_start: bool) -> Option<Frame> {
+    let segments = cubics(path);
+    let (segment, t) = if at_start {
+        (segments.first()?, 0.0)
+    } else {
+        (segments.last()?, 1.0)
+    };
+    let mut tangent = cubic_tangent(segment, t);
+    if tangent[0].hypot(tangent[1]) <= 1e-12 {
+        tangent = [segment.p3.x - segment.p0.x, segment.p3.y - segment.p0.y];
+    }
+    let point = segment.eval(t);
+    Some(Frame {
+        point: [point.x, point.y],
+        tangent,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::slice;
+
+    use kurbo::Shape;
+
+    use super::{catmull_rom, smooth_loops};
+
+    #[test]
+    fn smooth_loops_follow_their_spline_past_sharp_turns() {
+        // Samples of a region contour turning a corner, where the cubic refit
+        // once overshot into a spike several units long.
+        let corner = vec![
+            [-3.0153901970823846, 0.5546347810624729],
+            [-2.8049260427976646, 0.5603026174232544],
+            [-2.5943791061930352, 0.5613895828963511],
+            [-2.3838480794486023, 0.560176059056633],
+            [-2.1738919835509134, 0.5462231518886015],
+            [-1.9699852927614177, 0.4952623750935641],
+            [-1.824776381931069, 0.3572377302720259],
+            [-1.8071991607604607, 0.1481501028703403],
+            [-1.8059512809723806, -0.06239602877338771],
+            [-1.8047034051265498, -0.2729421604404845],
+            [-1.8034555316189946, -0.48348829212143574],
+            [-1.8022076638444313, -0.6940344238363605],
+            [-1.8009597983689831, -0.9045805555649153],
+            [-1.7997119384097728, -1.1151266873261652],
+            [-1.7984640830792542, -1.3256728191148455],
+            [-1.7972162297639043, -1.5362189509154716],
+            [-1.7949575321240638, -1.7467536823138783],
+            [-1.786597018464679, -1.957100025381343],
+            [-1.7568256745939317, -2.1654101418709346],
+            [-1.7015553966772765, -2.368423700912665],
+            [-1.6247208553854864, -2.5642421543055316],
+        ];
+        let (smooth, exact) = (
+            smooth_loops(slice::from_ref(&corner)).bounding_box(),
+            catmull_rom(&corner).bounding_box().inflate(0.01, 0.01),
+        );
+        assert!(exact.union(smooth) == exact, "{smooth:?} leaves {exact:?}");
+    }
 }

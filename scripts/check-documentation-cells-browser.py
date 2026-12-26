@@ -95,6 +95,37 @@ try:
             return [...(cell.depends||[]).flatMap(id=>sourceFor(cells.find(c=>c.id===id),seen)),
               ...(cell.setup?[[cell.id+':setup',cell.setup]]:[]),[cell.id,cell.source]];
           };
+          // Typst cells must paint visible pixels: empty programs, zero-length
+          // lines, and fully transparent shapes produce no nontransparent pixels.
+          const drawable = 'path, use, image, rect, circle, ellipse, line, polyline, polygon, text, foreignObject';
+          const hasDrawable = svg => [...new DOMParser().parseFromString(svg, 'image/svg+xml')
+            .querySelectorAll(`.typst-page :is(${drawable})`)]
+            .some(element => !element.closest('defs, clipPath, mask, pattern, symbol, marker'));
+          const visible = async svg => {
+            if (!hasDrawable(svg)) return false;
+            const image = new Image();
+            image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+            await image.decode();
+            const rawW = image.naturalWidth;
+            const rawH = image.naturalHeight;
+            if (!(rawW > 0 && rawH > 0)) return false;
+            const scale = Math.min(1, 2048 / Math.max(rawW, rawH));
+            const width = Math.max(1, Math.ceil(rawW * scale));
+            const height = Math.max(1, Math.ceil(rawH * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d', {willReadFrequently: true});
+            if (!ctx) return false;
+            ctx.drawImage(image, 0, 0, width, height);
+            const data = ctx.getImageData(0, 0, width, height).data;
+            for (let i = 3; i < data.length; i += 4) {
+              if (data[i] !== 0) return true;
+            }
+            return false;
+          };
+          const summary = outputs => Promise.all(outputs.map(async o => ({mimes: Object.keys(o),
+            ...('image/svg+xml' in o ? {visible: await visible(o['image/svg+xml'])} : {})})));
           const results=[];
           for (const language of ['python','typst']) {
             const worker = new Worker(new URL(`workers/documentation-${language}-worker.js`,root),{type:'module'});
@@ -113,14 +144,20 @@ try:
             });
             for (const cell of cells.filter(c=>c.language===language&&!c.reason)) {
               const request = language==='python'?{sources:sourceFor(cell),session:cell.file,packages:cell.packages||[]}:
-                {source:(cell.prefix||'')+(cell.execution||cell.source),path:cell.path};
+                {source:(cell.prefix||'')+(cell.execution||cell.source),path:cell.path,contentPreview:cell.contentPreview};
               const result = await new Promise(resolve=>{pending.set(cell.id,resolve);worker.postMessage({type:'run',id:cell.id,...request});});
-              results.push({...result,outputs:result.success?result.outputs.map(o=>({mimes:Object.keys(o)})):result.outputs});console.log(cell.id,result.success,result.success?'':JSON.stringify(result.outputs).slice(-2000));
+              results.push({...result,language,outputs:result.success?await summary(result.outputs):result.outputs});console.log(cell.id,result.success,result.success?'':JSON.stringify(result.outputs).slice(-2000));
             }
             if(language==='typst') {
-              for(const [id,source] of [['invalid','#let ='],['recovery','Hello recovery']]) {
-                const result=await new Promise(resolve=>{pending.set(id,resolve);worker.postMessage({type:'run',id,source});});
-                results.push(result);console.log(id,result.success);
+              for(const [id,source,contentPreview] of [
+                ['invalid','#let =',false],
+                ['recovery','Hello recovery',false],
+                ['blank','#let blank = 1',true],
+                ['zero-line','#line(length: 0pt)',true],
+                ['transparent-rect','#rect(width: 1cm, height: 1cm, fill: rgb("#00000000"), stroke: none)',true],
+              ]) {
+                const result=await new Promise(resolve=>{pending.set(id,resolve);worker.postMessage({type:'run',id,source,contentPreview});});
+                results.push({...result,outputs:result.success?await summary(result.outputs):result.outputs});console.log(id,result.success);
               }
             }
             worker.terminate();
@@ -130,9 +167,21 @@ try:
         (output / "runtime-results.json").write_text(json.dumps(result, indent=2))
         if denied:
             raise AssertionError(f"External runtime requests: {denied}")
-        failures = [
-            r for r in result if r.get("success", False) != (r["id"] != "invalid")
-        ]
+
+        # Typst cells compile with the live site's framing and paint one
+        # visible SVG; the invisible probes prove the guard catches blank output.
+        def expected(r):
+            if r["id"] == "invalid":
+                return not r.get("success", False)
+            if not r.get("success", False):
+                return False
+            if r["id"] in {"blank", "zero-line", "transparent-rect"}:
+                return r["outputs"] == [{"mimes": ["image/svg+xml"], "visible": False}]
+            if r.get("language") == "typst" or r["id"] == "recovery":
+                return r["outputs"] == [{"mimes": ["image/svg+xml"], "visible": True}]
+            return True
+
+        failures = [r for r in result if not expected(r)]
         print(
             "RESULT",
             len(result) - len(failures),

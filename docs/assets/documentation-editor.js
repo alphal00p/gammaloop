@@ -211,7 +211,7 @@ export function typstLanguage(cm) {
       if (stream.match(/#?(?:let|set|show|import|include|as|if|else|for|in|while|return|break|continue|true|false|none|auto)\b/)) return 'keyword';
       if (stream.match(/(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:pt|mm|cm|in|em|deg|rad|%|fr)?/i)) return 'number';
       if (stream.match(/<[^<>\n]+>|@[\w-]+/)) return 'labelName';
-      if (stream.match(/#?[\p{L}_][\p{L}\d_-]*/u)) return /^\s*\(/.test(stream.string.slice(stream.pos)) ? 'function' : 'variableName';
+      if (stream.match(/#?[\p{L}_][\p{L}\d_-]*/u)) return /^\s*\(/.test(stream.string.slice(stream.pos)) ? 'variableName.function' : 'variableName';
       return /[+*\-\/=<>!&|:]/.test(stream.next()) ? 'operator' : null;
     },
   });

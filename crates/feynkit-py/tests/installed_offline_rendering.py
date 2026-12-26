@@ -560,6 +560,11 @@ try:
         .generate_diagrams(name_prefix="D")[0]
     )
     original = cross.to_json()
+    # Diagram and cut cards fall back to the strip view for an empty selection.
+    for item in (cross, cross.cuts[0]):
+        html = hep.diagram.DiagramGallery([item], views=[]).to_html()
+        assert html.count('data-view-idx="') == 1, type(item).__name__
+        assert 'data-view-label="Strip"' in html
     tree = (
         scalar.process(["phi"], ["phi", "phi"])
         .amplitude_request(

@@ -7,7 +7,6 @@ use std::num::ParseFloatError;
 
 use kurbo::{BezPath, CubicBez, Point, Shape};
 use roxmltree::{Document, Error as XmlError};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -132,42 +131,81 @@ impl LabelSource {
     pub fn estimated_metrics(&self) -> Result<LabelMetrics, LabelError> {
         let math = format!("<math>{}</math>", self.mathml);
         let document = Document::parse(&math).map_err(LabelError::InvalidMathml)?;
-        let mut characters = 0usize;
-        let mut depth = 0usize;
-        for node in document.descendants().filter(|node| node.is_text()) {
-            characters = characters.saturating_add(node.text().unwrap_or("").chars().count());
-            depth = depth.max(
-                node.ancestors()
-                    .filter(|ancestor| {
-                        ancestor.is_element()
-                            && matches!(
-                                ancestor.tag_name().name(),
-                                "mfrac"
-                                    | "msqrt"
-                                    | "mroot"
-                                    | "msub"
-                                    | "msup"
-                                    | "msubsup"
-                                    | "munder"
-                                    | "mover"
-                                    | "munderover"
-                                    | "mtable"
-                                    | "mtr"
-                            )
-                    })
-                    .count(),
-            );
+        let mut base_chars = 0usize;
+        let mut script_chars = 0usize;
+        let mut space_pt = 0.0_f64;
+        let mut tall_depth = 0usize;
+        let mut script_depth = 0usize;
+        for node in document.descendants() {
+            if node.is_element() && node.tag_name().name() == "mspace" {
+                let w = node.attribute("width").unwrap_or("0.5em").trim();
+                let pt = if let Some(v) = w.strip_suffix("em") {
+                    v.parse::<f64>().unwrap_or(0.5) * 9.0
+                } else if let Some(v) = w.strip_suffix("ex") {
+                    v.parse::<f64>().unwrap_or(0.5) * 4.5
+                } else if let Some(v) = w.strip_suffix("px").or_else(|| w.strip_suffix("pt")) {
+                    v.parse::<f64>().unwrap_or(4.5)
+                } else {
+                    4.5
+                };
+                if pt.is_finite() && pt > 0.0 {
+                    space_pt += pt;
+                }
+                continue;
+            }
+            if !node.is_text() {
+                continue;
+            }
+            let count = node.text().unwrap_or("").chars().count();
+            if count == 0 {
+                continue;
+            }
+            let mut tall = 0usize;
+            let mut script = 0usize;
+            let mut in_script_child = false;
+            let mut prev_elem = None;
+            for ancestor in node.ancestors().filter(|ancestor| ancestor.is_element()) {
+                match ancestor.tag_name().name() {
+                    "mfrac" | "msqrt" | "mroot" | "mtable" | "mtr" => tall += 1,
+                    "msub" | "msup" | "msubsup" | "munder" | "mover" | "munderover" => {
+                        script += 1;
+                        if let Some(child) = prev_elem {
+                            let first_elem = ancestor.children().find(|c| c.is_element());
+                            if first_elem != Some(child) {
+                                in_script_child = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                prev_elem = Some(ancestor);
+            }
+            if in_script_child {
+                script_chars = script_chars.saturating_add(count);
+            } else {
+                base_chars = base_chars.saturating_add(count);
+            }
+            tall_depth = tall_depth.max(tall);
+            script_depth = script_depth.max(script);
         }
-        let metrics = if characters == 0 {
+        let total_chars = base_chars.saturating_add(script_chars);
+        let metrics = if total_chars == 0 && space_pt == 0.0 {
             LabelMetrics {
                 width: 0.0,
                 height: 0.0,
                 baseline: 0.0,
             }
         } else {
-            let height = (12.0 + 12.0 * depth.min(340) as f64).min(4096.0);
+            let height =
+                (10.0 + 9.0 * tall_depth.min(340) as f64 + 2.0 * script_depth.min(8) as f64)
+                    .min(4096.0);
+            let width = (5.0 * base_chars.min(2340) as f64
+                + 3.6 * script_chars.min(2340) as f64
+                + space_pt
+                + 1.5)
+                .min(16384.0);
             LabelMetrics {
-                width: (7.0 * characters.min(2340) as f64 + 6.0).min(16384.0),
+                width,
                 height,
                 baseline: height * 0.75,
             }
@@ -193,7 +231,7 @@ impl LabelSource {
         // The outer SVG maps one user unit to one point. CSS px inside the
         // foreignObject are user units, so 9px here renders as 9 physical points.
         let body = format!(
-            r#"<foreignObject x="0" y="0" width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" class="linnet-math-label" style="font-size:9px;line-height:1;width:max-content">{math}</div></foreignObject>"#,
+            r#"<foreignObject x="0" y="0" width="{}" height="{}" overflow="visible"><div xmlns="http://www.w3.org/1999/xhtml" class="linnet-math-label" style="font-size:9px;line-height:1;width:max-content">{math}</div></foreignObject>"#,
             metrics.width, metrics.height,
         );
         Ok(LabelPage { metrics, body })
@@ -327,7 +365,7 @@ impl Bounds {
 /// One typeset label's actual rectangle/baseline and SVG body, in points.
 ///
 /// See [`super::Scene::typeset_mathml`] for constructing measured pages.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct LabelPage {
     pub metrics: LabelMetrics,
     pub body: String,
@@ -337,7 +375,7 @@ pub struct LabelPage {
 ///
 /// See [`super::Scene::typeset_mathml`] for browser measurements or [`Self::read`]
 /// for the optional vector compiler's pages.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Typeset {
     pub title: Option<LabelPage>,
     pub pages: Vec<LabelPage>,
@@ -467,123 +505,41 @@ impl Typeset {
     }
 }
 
-fn cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
-    crate::graph_api::encode_cbor(value)
+type NativeCubic = ([f64; 2], [f64; 2], [f64; 2], [f64; 2]);
+
+fn wire_native(path: &BezPath) -> Vec<NativeCubic> {
+    let xy = |p: Point| [p.x, p.y];
+    curves::cubics(path)
+        .iter()
+        .map(|cubic: &CubicBez| (xy(cubic.p0), xy(cubic.p1), xy(cubic.p2), xy(cubic.p3)))
+        .collect()
 }
 
-fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
-    ciborium::from_reader(bytes).map_err(|error| error.to_string())
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "kebab-case")]
-struct Cubic {
-    start: [f64; 2],
-    control_start: [f64; 2],
-    control_end: [f64; 2],
-    end: [f64; 2],
-}
-
-impl From<&CubicBez> for Cubic {
-    fn from(cubic: &CubicBez) -> Self {
-        let xy = |p: Point| [p.x, p.y];
-        Self {
-            start: xy(cubic.p0),
-            control_start: xy(cubic.p1),
-            control_end: xy(cubic.p2),
-            end: xy(cubic.p3),
-        }
+fn from_native_candidate(c: crate::label_placement::native::NativeCandidate) -> Candidate {
+    Candidate {
+        bounds: Bounds {
+            left: c.bounds[0],
+            right: c.bounds[1],
+            bottom: c.bounds[2],
+            top: c.bounds[3],
+        },
+        cost: c.cost,
+        corners: c.corners,
+        path_index: c.path_index,
+        path_shift: c.path_shift,
+        arrow_lines: c.arrow_lines,
+        arrow_bounds: Vec::new(),
     }
 }
 
-fn wire(path: &BezPath) -> Vec<Cubic> {
-    curves::cubics(path).iter().map(Cubic::from).collect()
-}
-
-#[derive(Serialize)]
-struct Attachment {
-    carrier: Vec<Cubic>,
-    paths: Vec<Vec<Cubic>>,
-}
-
-#[derive(Serialize)]
-struct Frame {
-    point: [f64; 2],
-    tangent: [f64; 2],
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "kebab-case")]
-struct CandidateSpec {
-    frames: Vec<Frame>,
-    positions: Vec<f64>,
-    transform: [[f64; 4]; 4],
-    origin: [f64; 3],
-    corners: [[f64; 3]; 4],
-    total: f64,
-    preferred: f64,
-    accuracy: f64,
-    side: f64,
-    preferred_side: f64,
-    path_index: usize,
-    path_shift: f64,
-    gap: f64,
-    clear_box: bool,
-    fixed: bool,
-    endpoint_direction: Option<[f64; 2]>,
-    attachment: Option<Attachment>,
-}
-
-const IDENTITY: [[f64; 4]; 4] = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 0.0],
-    [0.0, 0.0, 0.0, 1.0],
-];
-
-impl CandidateSpec {
-    fn new(frames: Vec<curves::Frame>, positions: Vec<f64>, corners: [[f64; 3]; 4]) -> Self {
-        Self {
-            frames: frames
-                .into_iter()
-                .map(|frame| Frame {
-                    point: frame.point,
-                    tangent: frame.tangent,
-                })
-                .collect(),
-            positions,
-            transform: IDENTITY,
-            origin: [0.0; 3],
-            corners,
-            total: 0.0,
-            preferred: 0.0,
-            accuracy: curves::ACCURACY,
-            side: 1.0,
-            preferred_side: 1.0,
-            path_index: 0,
-            path_shift: 0.0,
-            gap: 0.0,
-            clear_box: true,
-            fixed: false,
-            endpoint_direction: None,
-            attachment: None,
-        }
-    }
-
-    fn candidates(&self) -> Result<Vec<Candidate>, String> {
-        decode(&crate::label_placement::candidates_bytes(&cbor(self)?)?)
-    }
-}
-
-#[derive(Deserialize, Clone)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone)]
 pub(super) struct Candidate {
     pub bounds: Bounds,
     pub cost: f64,
-    pub corners: Vec<[f64; 3]>,
+    pub corners: [[f64; 3]; 4],
     pub path_index: usize,
     pub path_shift: f64,
-    #[serde(skip)]
+    pub arrow_lines: Vec<[[f64; 2]; 2]>,
     pub arrow_bounds: Vec<Bounds>,
 }
 
@@ -654,6 +610,32 @@ fn positions(total: f64, preferred: f64, low: f64, high: f64) -> Vec<f64> {
     positions
 }
 
+/// Indices inside `positions` matching `draw.typ`'s sparse extra-tier arc samples
+/// (`preferred` + `5, 11, 16, 21, 27 / 32`), reusing the primary frames/arrows.
+fn sparse_tier_indices(
+    positions: &[f64],
+    total: f64,
+    preferred: f64,
+    low: f64,
+    high: f64,
+) -> Vec<usize> {
+    let mut indices = vec![0usize];
+    let mut seen = Vec::new();
+    for i in [5_i32, 11, 16, 21, 27] {
+        let at = (total * f64::from(i) / 32.0).clamp(low, high);
+        if seen.contains(&at) {
+            continue;
+        }
+        seen.push(at);
+        if (at - preferred).abs() > curves::ACCURACY {
+            if let Some(pos_idx) = positions.iter().position(|&p| (p - at).abs() <= 1e-12) {
+                indices.push(pos_idx);
+            }
+        }
+    }
+    indices
+}
+
 /// A particle label sliding along its carrier at `gap`, both sides,
 /// interleaved by position.
 pub(super) fn carrier_candidates(
@@ -661,80 +643,201 @@ pub(super) fn carrier_candidates(
     metrics: LabelMetrics,
     gap: f64,
 ) -> Result<Vec<Candidate>, String> {
+    use crate::label_placement::native::{candidates_for_tiers, NativeCandidateInput};
     let total = curves::length(path);
     let preferred = (total / 2.0).clamp(0.0, total);
     let positions = positions(total, preferred, 0.0, total);
-    let frames = curves::frames(path, positions.clone())?;
-    let [left, right] = [1.0, -1.0].map(|side: f64| {
-        CandidateSpec {
-            total,
-            preferred,
-            side,
-            path_index: usize::from(side < 0.0),
-            gap,
-            attachment: Some(Attachment {
-                carrier: wire(path),
-                paths: positions.iter().map(|_| Vec::new()).collect(),
-            }),
-            ..CandidateSpec::new(
-                frames.clone(),
-                positions.clone(),
-                content_corners(metrics, Anchor::Center),
-            )
-        }
-        .candidates()
-    });
-    let (left, right) = (left?, right?);
-    Ok(left
+    let frames: Vec<([f64; 2], [f64; 2])> = curves::frames(path, positions.clone())?
         .into_iter()
-        .zip(right)
-        .flat_map(|(a, b)| [a, b])
-        .collect())
+        .map(|f| (f.point, f.tangent))
+        .collect();
+    let carrier = wire_native(path);
+    let empty_paths: Vec<Vec<NativeCubic>> = vec![Vec::new(); positions.len()];
+    let corners = content_corners(metrics, Anchor::Center);
+
+    let [left_base, right_base] = [1.0, -1.0].map(|side: f64| {
+        candidates_for_tiers(
+            NativeCandidateInput {
+                frames: &frames,
+                positions: &positions,
+                corners,
+                total,
+                preferred,
+                accuracy: curves::ACCURACY,
+                side,
+                preferred_side: 1.0,
+                path_index: usize::from(side < 0.0),
+                path_shift: 0.0,
+                gap,
+                avoid_arrow_edges: false,
+                clear_box: true,
+                fixed: false,
+                endpoint_direction: None,
+                carrier: Some(&carrier),
+                arrow_paths: Some(&empty_paths),
+            },
+            &[(0.0, 0.0)],
+        )
+    });
+    let left_base = left_base?.pop().unwrap_or_default();
+    let right_base = right_base?.pop().unwrap_or_default();
+    let mut candidates: Vec<Candidate> = left_base
+        .into_iter()
+        .zip(right_base)
+        .flat_map(|(a, b)| [from_native_candidate(a), from_native_candidate(b)])
+        .collect();
+
+    if !crate::overlays::DEFAULT_GAP_TIERS.is_empty() {
+        let sparse = sparse_tier_indices(&positions, total, preferred, 0.0, total);
+        let tier_positions: Vec<f64> = sparse.iter().map(|&i| positions[i]).collect();
+        let tier_frames: Vec<([f64; 2], [f64; 2])> = sparse.iter().map(|&i| frames[i]).collect();
+        let tier_empty_paths: Vec<Vec<NativeCubic>> = vec![Vec::new(); tier_positions.len()];
+        let [left_tiers, right_tiers] = [1.0, -1.0].map(|side: f64| {
+            candidates_for_tiers(
+                NativeCandidateInput {
+                    frames: &tier_frames,
+                    positions: &tier_positions,
+                    corners,
+                    total,
+                    preferred,
+                    accuracy: curves::ACCURACY,
+                    side,
+                    preferred_side: 1.0,
+                    path_index: usize::from(side < 0.0),
+                    path_shift: 0.0,
+                    gap,
+                    avoid_arrow_edges: false,
+                    clear_box: true,
+                    fixed: false,
+                    endpoint_direction: None,
+                    carrier: Some(&carrier),
+                    arrow_paths: Some(&tier_empty_paths),
+                },
+                crate::overlays::DEFAULT_GAP_TIERS,
+            )
+        });
+        for (l_tier, r_tier) in left_tiers?.into_iter().zip(right_tiers?) {
+            candidates.extend(
+                l_tier
+                    .into_iter()
+                    .zip(r_tier)
+                    .flat_map(|(a, b)| [from_native_candidate(a), from_native_candidate(b)]),
+            );
+        }
+    }
+    Ok(candidates)
 }
 
+/// Extra gap tiers `(extra_gap, bias)` of a momentum label past its arrow.
+pub(super) const MOMENTUM_TIERS: &[(f64, f64)] = &[(0.14, 0.08), (0.30, 0.24)];
+
+/// [`MOMENTUM_TIERS`] where region or energy outlines run along the arrows:
+/// a label may step out past an outline, at a cost.
+pub(super) const CROWDED_MOMENTUM_TIERS: &[(f64, f64)] =
+    &[(0.14, 0.08), (0.30, 0.24), (0.5, 0.4), (0.75, 0.6)];
+
 /// A momentum label riding its arrow: per side, an offset carrier, arrow
-/// windows at each position, and their footprints. Sides are not
-/// interleaved. Returns the candidates and the offset carriers.
+/// windows at each position, and their footprints, then each of `tiers` at
+/// sparse positions. Sides are not interleaved. Returns the candidates and
+/// the offset carriers.
 pub(super) fn momentum_candidates(
     path: &BezPath,
     metrics: LabelMetrics,
     side: f64,
     offset: f64,
+    tiers: &[(f64, f64)],
 ) -> Result<(Vec<Candidate>, Vec<BezPath>), String> {
+    use crate::label_placement::native::{candidates_for_tiers, NativeCandidateInput};
     let carriers = [side, -side]
         .iter()
         .map(|&s| curves::layer(path, offset * s, None, 0.0))
         .collect::<Result<Vec<_>, _>>()?;
+    let carrier_wire = wire_native(path);
+    let corners = content_corners(metrics, Anchor::Center);
     let mut candidates = Vec::new();
     for (index, carrier) in carriers.iter().enumerate() {
         let total = curves::length(carrier);
         let centered = curves::layer(carrier, 0.0, Some(ARROW_WINDOW), 0.0)?;
         let half = curves::length(&centered) / 2.0;
-        let low = half.clamp(0.0, total);
-        let high = (total - half).clamp(low, total);
+        let margin = (half * 0.55).min(total * 0.35);
+        let low = margin.clamp(0.0, total);
+        let high = (total - margin).clamp(low, total);
         let preferred = (total / 2.0).clamp(low, high);
         let positions = positions(total, preferred, low, high);
-        let frames = curves::frames(carrier, positions.clone())?;
+        let frames: Vec<([f64; 2], [f64; 2])> = curves::frames(carrier, positions.clone())?
+            .into_iter()
+            .map(|f| (f.point, f.tangent))
+            .collect();
         let shifts: Vec<f64> = positions.iter().map(|at| at - total / 2.0).collect();
         let windows = curves::layers(carrier, &shifts, 0.0, Some(ARROW_WINDOW))?;
-        let mut resolved = CandidateSpec {
-            total,
-            preferred,
-            side: if index == 0 { side } else { -side },
-            preferred_side: side,
-            path_index: index,
-            gap: MOMENTUM_GAP,
-            attachment: Some(Attachment {
-                carrier: wire(path),
-                paths: windows.iter().map(wire).collect(),
-            }),
-            ..CandidateSpec::new(frames, positions, content_corners(metrics, Anchor::Center))
+        let arrow_bounds: Vec<Vec<Bounds>> = windows.iter().map(arrow_footprint).collect();
+        let window_wires: Vec<Vec<NativeCubic>> = windows.iter().map(wire_native).collect();
+        let cand_side = if index == 0 { side } else { -side };
+
+        let mut base = candidates_for_tiers(
+            NativeCandidateInput {
+                frames: &frames,
+                positions: &positions,
+                corners,
+                total,
+                preferred,
+                accuracy: curves::ACCURACY,
+                side: cand_side,
+                preferred_side: side,
+                path_index: index,
+                path_shift: 0.0,
+                gap: MOMENTUM_GAP,
+                avoid_arrow_edges: true,
+                clear_box: true,
+                fixed: false,
+                endpoint_direction: None,
+                carrier: Some(&carrier_wire),
+                arrow_paths: Some(&window_wires),
+            },
+            &[(0.0, 0.0)],
+        )?
+        .pop()
+        .unwrap_or_default();
+        for (raw, bounds) in base.drain(..).zip(&arrow_bounds) {
+            let mut c = from_native_candidate(raw);
+            c.arrow_bounds = bounds.clone();
+            candidates.push(c);
         }
-        .candidates()?;
-        for (candidate, window) in resolved.iter_mut().zip(&windows) {
-            candidate.arrow_bounds = arrow_footprint(window);
+
+        let sparse = sparse_tier_indices(&positions, total, preferred, low, high);
+        let tier_positions: Vec<f64> = sparse.iter().map(|&i| positions[i]).collect();
+        let tier_frames: Vec<([f64; 2], [f64; 2])> = sparse.iter().map(|&i| frames[i]).collect();
+        let tier_wires: Vec<Vec<NativeCubic>> =
+            sparse.iter().map(|&i| window_wires[i].clone()).collect();
+        let tier_batches = candidates_for_tiers(
+            NativeCandidateInput {
+                frames: &tier_frames,
+                positions: &tier_positions,
+                corners,
+                total,
+                preferred,
+                accuracy: curves::ACCURACY,
+                side: cand_side,
+                preferred_side: side,
+                path_index: index,
+                path_shift: 0.0,
+                gap: MOMENTUM_GAP,
+                avoid_arrow_edges: true,
+                clear_box: true,
+                fixed: false,
+                endpoint_direction: None,
+                carrier: Some(&carrier_wire),
+                arrow_paths: Some(&tier_wires),
+            },
+            tiers,
+        )?;
+        for tier_batch in tier_batches {
+            for (raw, &orig_idx) in tier_batch.into_iter().zip(&sparse) {
+                let mut c = from_native_candidate(raw);
+                c.arrow_bounds = arrow_bounds[orig_idx].clone();
+                candidates.push(c);
+            }
         }
-        candidates.extend(resolved);
     }
     Ok((candidates, carriers))
 }
@@ -760,28 +863,50 @@ pub(super) fn arrow_footprint(arrow: &BezPath) -> Vec<Bounds> {
     bounds
 }
 
-/// A fixed external label, cleared outward from its free endpoint.
+/// Outward gap tiers `(extra_gap, bias)` of a leg label when region or energy
+/// outlines may cross its tip: it may step out past them, at a cost.
+pub(super) const CROWDED_ENDPOINT_TIERS: &[(f64, f64)] =
+    &[(0.0, 0.0), (0.3, 0.1), (0.62, 0.35), (1.0, 0.6)];
+
+/// A fixed external label, cleared outward from its free endpoint, once per
+/// gap tier `(extra_gap, bias)`.
 pub(super) fn endpoint_candidates(
     at: [f64; 2],
     direction: [f64; 2],
     anchor: Anchor,
     metrics: LabelMetrics,
+    tiers: &[(f64, f64)],
 ) -> Result<Vec<Candidate>, String> {
-    CandidateSpec {
-        gap: EXTERNAL_GAP,
-        clear_box: false,
-        fixed: true,
-        endpoint_direction: Some(direction),
-        ..CandidateSpec::new(
-            vec![curves::Frame {
-                point: at,
-                tangent: [1.0, 0.0],
-            }],
-            vec![0.0],
-            content_corners(metrics, anchor),
-        )
-    }
-    .candidates()
+    use crate::label_placement::native::{candidates_for_tiers, NativeCandidateInput};
+    let frames = [(at, [1.0, 0.0])];
+    let positions = [0.0];
+    let batch = candidates_for_tiers(
+        NativeCandidateInput {
+            frames: &frames,
+            positions: &positions,
+            corners: content_corners(metrics, anchor),
+            total: 0.0,
+            preferred: 0.0,
+            accuracy: curves::ACCURACY,
+            side: 1.0,
+            preferred_side: 1.0,
+            path_index: 0,
+            path_shift: 0.0,
+            gap: EXTERNAL_GAP,
+            avoid_arrow_edges: false,
+            clear_box: false,
+            fixed: true,
+            endpoint_direction: Some(direction),
+            carrier: None,
+            arrow_paths: None,
+        },
+        tiers,
+    )?;
+    Ok(batch
+        .into_iter()
+        .flatten()
+        .map(from_native_candidate)
+        .collect())
 }
 
 /// A painted stroke for collisions: its radius and path.
@@ -790,114 +915,11 @@ pub(super) struct Stroke {
     pub path: BezPath,
 }
 
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(super) struct Line {
     pub start: [f64; 2],
     pub end: [f64; 2],
     pub radius: f64,
-}
-
-#[derive(Serialize)]
-struct PaintedStroke {
-    radius: f64,
-    segments: Vec<(Point2, bool, Vec<serde_json::Value>)>,
-}
-
-type Point2 = [f64; 2];
-
-impl From<&Stroke> for PaintedStroke {
-    /// CeTZ subpaths `(origin, closed, commands)` of the painted path; quadratics
-    /// are raised to cubics.
-    fn from(stroke: &Stroke) -> Self {
-        use kurbo::{PathEl, QuadBez};
-        use serde_json::json;
-        let xy = |p: Point| [p.x, p.y];
-        let mut segments: Vec<(Point2, bool, Vec<serde_json::Value>)> = Vec::new();
-        let mut current = Point::ZERO;
-        for &element in stroke.path.elements() {
-            let command = match element {
-                PathEl::MoveTo(p) => {
-                    segments.push((xy(p), false, Vec::new()));
-                    current = p;
-                    continue;
-                }
-                PathEl::ClosePath => {
-                    if let Some(last) = segments.last_mut() {
-                        last.1 = true;
-                    }
-                    continue;
-                }
-                PathEl::LineTo(p) => json!(["l", xy(p)]),
-                PathEl::QuadTo(c, p) => {
-                    let raised = QuadBez::new(current, c, p).raise();
-                    json!(["c", xy(raised.p1), xy(raised.p2), xy(p)])
-                }
-                PathEl::CurveTo(c1, c2, p) => json!(["c", xy(c1), xy(c2), xy(p)]),
-            };
-            current = element.end_point().unwrap_or(current);
-            if let Some(last) = segments.last_mut() {
-                last.2.push(command);
-            }
-        }
-        Self {
-            radius: stroke.radius,
-            segments,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct StrokeLinesSpec {
-    strokes: Vec<PaintedStroke>,
-    accuracy: f64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "kebab-case")]
-struct SearchCandidate<'a> {
-    bounds: Bounds,
-    cost: f64,
-    corners: Vec<[f64; 2]>,
-    arrow_bounds: &'a [Bounds],
-}
-
-#[derive(Serialize)]
-struct SearchPlacement<'a> {
-    edge: usize,
-    candidates: Vec<SearchCandidate<'a>>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "kebab-case")]
-struct SearchGeometry<'a> {
-    placements: Vec<SearchPlacement<'a>>,
-    obstacles: &'a [Bounds],
-    label_padding: f64,
-    fixed_arrows: &'a [Bounds],
-    coordinated: bool,
-    edge_lines: &'a serde_json::Value,
-    obstacle_padding: f64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "kebab-case")]
-struct SearchMath {
-    temperatures: Vec<f64>,
-    exponentials: Vec<(f64, f64)>,
-    pair_padding: f64,
-}
-
-#[derive(Deserialize)]
-struct ExponentialCheck {
-    argument: f64,
-    lower: Option<f64>,
-    upper: Option<f64>,
-}
-
-#[derive(Deserialize)]
-struct SearchResult {
-    choices: Vec<usize>,
-    missing: Vec<ExponentialCheck>,
 }
 
 /// The chosen candidate per placement and the painted collision lines.
@@ -906,22 +928,28 @@ pub(super) struct Searched {
     pub lines: Vec<Line>,
 }
 
-/// `_relax-label-placements`: one annealing search over all labels, with its
-/// exponential comparisons certified by host values as Typst does.
+/// `_relax-label-placements`: one annealing search over all labels via typed
+/// in-process placement structures (zero CBOR overhead, bit-identical math).
 pub(super) fn search(
     placements: &[Placement],
     obstacles: &[Bounds],
     strokes: &[Stroke],
     fixed_arrows: &[Bounds],
 ) -> Result<Searched, String> {
-    let spec = StrokeLinesSpec {
-        strokes: strokes.iter().map(PaintedStroke::from).collect(),
-        accuracy: 0.005,
+    use crate::label_placement::native::{
+        flatten_bezpath_strokes, search as native_search, NativeSearchCandidate,
+        NativeSearchParams, NativeSearchPlacement,
     };
-    let edge_lines: serde_json::Value =
-        decode(&crate::label_placement::stroke_lines_bytes(&cbor(&spec)?)?)?;
-    let lines: Vec<Line> =
-        serde_json::from_value(edge_lines.clone()).map_err(|error| error.to_string())?;
+    let stroke_refs: Vec<(f64, &BezPath)> = strokes.iter().map(|s| (s.radius, &s.path)).collect();
+    let native_lines = flatten_bezpath_strokes(&stroke_refs, 0.005);
+    let lines: Vec<Line> = native_lines
+        .iter()
+        .map(|l| Line {
+            start: l.start,
+            end: l.end,
+            radius: l.radius,
+        })
+        .collect();
     if placements
         .iter()
         .all(|placement| placement.candidates.len() == 1)
@@ -931,54 +959,60 @@ pub(super) fn search(
             lines,
         });
     }
-    let geometry = cbor(&SearchGeometry {
-        placements: placements
-            .iter()
-            .map(|placement| SearchPlacement {
-                edge: placement.edge,
-                candidates: placement
-                    .candidates
-                    .iter()
-                    .map(|candidate| SearchCandidate {
-                        bounds: candidate.bounds,
-                        cost: candidate.cost,
-                        corners: candidate.corners.iter().map(|c| [c[0], c[1]]).collect(),
-                        arrow_bounds: &candidate.arrow_bounds,
-                    })
-                    .collect(),
-            })
-            .collect(),
-        obstacles,
-        label_padding: 0.6,
-        fixed_arrows,
-        coordinated: true,
-        edge_lines: &edge_lines,
-        obstacle_padding: 0.08,
-    })?;
-    let mut math = SearchMath {
-        temperatures: (0..84).map(|sweep| 0.15 * 0.9f64.powi(sweep)).collect(),
-        exponentials: Vec::new(),
-        pair_padding: 0.35,
-    };
-    loop {
-        let result: SearchResult = decode(&crate::label_placement::search_bytes(
-            &geometry,
-            &cbor(&math)?,
-        )?)?;
-        let mut verified = true;
-        for check in &result.missing {
-            let probability = check.argument.exp();
-            math.exponentials.push((check.argument, probability));
-            verified &= check.lower.is_none_or(|lower| lower < probability)
-                && check.upper.is_none_or(|upper| upper >= probability);
-        }
-        if result.missing.is_empty() || verified {
-            return Ok(Searched {
-                choices: result.choices,
-                lines,
-            });
-        }
-    }
+    let arrow_bounds_owned: Vec<Vec<Vec<[f64; 4]>>> = placements
+        .iter()
+        .map(|p| {
+            p.candidates
+                .iter()
+                .map(|c| {
+                    c.arrow_bounds
+                        .iter()
+                        .map(|b| [b.left, b.right, b.bottom, b.top])
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
+    let native_placements: Vec<NativeSearchPlacement<'_>> = placements
+        .iter()
+        .zip(&arrow_bounds_owned)
+        .map(|(placement, ab_list)| NativeSearchPlacement {
+            candidates: placement
+                .candidates
+                .iter()
+                .zip(ab_list)
+                .map(|(c, ab)| NativeSearchCandidate {
+                    bounds: [c.bounds.left, c.bounds.right, c.bounds.bottom, c.bounds.top],
+                    cost: c.cost,
+                    corners: c.corners.map(|[x, y, _]| [x, y]),
+                    arrow_bounds: ab.as_slice(),
+                    arrow_lines: c.arrow_lines.as_slice(),
+                })
+                .collect(),
+        })
+        .collect();
+    let obs_arr: Vec<[f64; 4]> = obstacles
+        .iter()
+        .map(|b| [b.left, b.right, b.bottom, b.top])
+        .collect();
+    let fixed_arr: Vec<[f64; 4]> = fixed_arrows
+        .iter()
+        .map(|b| [b.left, b.right, b.bottom, b.top])
+        .collect();
+    let temperatures: Vec<f64> = (0..84).map(|sweep| 0.15 * 0.9f64.powi(sweep)).collect();
+    let choices = native_search(
+        &native_placements,
+        &obs_arr,
+        &native_lines,
+        &fixed_arr,
+        &NativeSearchParams {
+            label_padding: 0.6,
+            obstacle_padding: 0.08,
+            pair_padding: 0.35,
+            temperatures: &temperatures,
+        },
+    )?;
+    Ok(Searched { choices, lines })
 }
 
 /// Real (unpadded) overlaps of the chosen movable labels with painted lines

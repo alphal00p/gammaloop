@@ -10,12 +10,14 @@
     centering: "number",
     "edge-node": "number",
     "edge-edge": "number",
+    "edge-clearance": "positive-finite",
     dangling: "number",
     "dangling-centroid": "number",
     softening: "number",
   ),
   constraints: (
     "side-strength": "number",
+    "external-length": "positive-finite",
     "external-pull": "number",
     "external-pull-balance": "non-negative-finite",
     "external-pull-attachment": "non-negative-finite",
@@ -38,6 +40,7 @@
     "same-rank": "rank-groups",
   ),
   labels: (
+    room: "boolean",
     "internal-distance": "number",
     "external-distance": "number",
     spring: "number",
@@ -48,12 +51,24 @@
     tolerance: "number",
     "max-movement": "number",
   ),
+  routing: (
+    "parallel-balance": "non-negative-finite",
+    "external-max-points": "integer",
+    "split-length-ratio": "positive-finite",
+    "contract-chord-ratio": "positive-finite",
+    "edge-clearance": "positive-finite",
+    "edge-repulsion": "non-negative-finite",
+    level: "boolean",
+    "step-scale": "integer",
+  ),
   solver: (
     "initial-repulsion": "number",
     "repulsion-growth": "number",
     algorithm: (
       "force",
       "anneal",
+      "basin-hopping",
+      "stochastic-fire",
       "tree",
       "dot",
       "stable-layered",
@@ -64,13 +79,10 @@
     epochs: "integer",
     seed: "integer",
     step: "number",
-    "step-shrink": "number",
     cooling: "number",
-    "acceptance-floor": "number",
     tolerance: "number",
     temperature: "number",
     "max-movement": "number",
-    "incremental-energy": "boolean",
     "subgraph-mode": ("fixed-boundary", "isolated"),
     "crossing-penalty": "number",
     "depth-scale": "non-negative-finite",
@@ -91,15 +103,15 @@
 
 #let _check-option-value(group, field, value, rule) = {
   if (
-    rule in ("number", "non-negative-finite", "unit-interval")
+    rule in ("number", "non-negative-finite", "positive-finite", "unit-interval")
       and type(value) not in (int, float)
   ) {
     _option-error(group, field, "a number", value)
   } else if (
-    rule in ("non-negative-finite", "unit-interval")
+    rule in ("non-negative-finite", "positive-finite", "unit-interval")
       and (
         value != value
-          or value < 0
+          or (if rule == "positive-finite" { value <= 0 } else { value < 0 })
           or value >= calc.inf
           or (rule == "unit-interval" and value > 1)
       )
@@ -107,7 +119,9 @@
     _option-error(
       group,
       field,
-      if rule == "unit-interval" { "a finite fraction between 0 and 1" } else {
+      if rule == "unit-interval" { "a finite fraction between 0 and 1" } else if (
+        rule == "positive-finite"
+      ) { "a positive finite number" } else {
         "a non-negative finite number"
       },
       value,
@@ -180,6 +194,10 @@
   value
 }
 
+// Typst's `str` writes a negative number with the minus sign U+2212; the
+// plugin parses numeric settings as Rust does, with the ASCII hyphen-minus.
+#let _str-num(value) = str(value).replace("\u{2212}", "-")
+
 #let _rank-subgraph(graph, value) = {
   let value = if type(value) == function { value(graph) } else { value }
   if type(value) == dictionary {
@@ -200,7 +218,15 @@
 /// Pass the result to @layout with argument spreading.
 ///
 /// ```example
-/// >>>#let g = graph.build({ graph.node(<a>); graph.node(<b>); graph.edge(graph.source(<a>), graph.sink(<b>)) })
+/// #let g = build({
+///   node(<a>)
+///   node(<b>)
+///   node(<c>)
+///   edge(source(<a>), sink(<b>))
+///   edge(source(<b>), sink(<c>))
+///   edge(source(<c>), sink(<a>))
+///   edge(source(<a>))
+/// })
 /// #let common = options(
 ///   spring: (strength: 8, length: 0.5),
 ///   repulsion: (edge-node: 0.05, dangling: 2),
@@ -212,6 +238,8 @@
 ///   repulsion: (dangling-centroid: 3),
 /// )
 /// #let g = layout(g, ..spacious)
+/// #spacious.spring
+/// #draw(g)
 /// ```
 /// -> dictionary
 #let options(
@@ -242,14 +270,22 @@
 ///
 /// This is intentionally a second step: construct or parse a graph first, then
 /// call `layout`. Set `layout-algo` to `"force"` for deterministic force
-/// integration, `"anneal"` for simulated annealing, `"tree"` for a traversal
-/// tree placement, `"dot"` for a Graphviz-like layered placement, or
+/// integration, `"anneal"` (alias `"basin-hopping"`) for basin hopping between
+/// relaxed force layouts, `"stochastic-fire"` for force integration with
+/// thermal kicks and crossing-escape moves that cool away, `"tree"` for a
+/// traversal tree placement, `"dot"` for a Graphviz-like layered placement, or
 /// `"stable-layered"` for a stable railroad-inspired layered placement.
+/// The force solvers `"force"`, `"anneal"`, and `"stochastic-fire"` share one
+/// spring energy and the same arguments; the latter two also price every edge
+/// crossing at `crossing-penalty`, so they untangle drawings that `"force"`
+/// leaves crossed.
 ///
-/// Force layout uses one `steps` × `epochs` iteration budget and one cooling
-/// schedule. Effective auxiliary depth is `scale * raw-z`: `scale` follows a
-/// smoothstep from `depth-scale` to zero over the initial `flattening-end`
-/// fraction of that budget. Remaining iterations are planar, without restarting
+/// Force and stochastic-FIRE layouts use one `steps` × `epochs` iteration
+/// budget and one cooling schedule, while basin hopping makes `steps` planar
+/// hops over the same `epochs` of cooling. In the first two, effective
+/// auxiliary depth is `scale * raw-z`: `scale` follows a smoothstep from
+/// `depth-scale` to zero over the initial `flattening-end` fraction of that
+/// budget. Remaining iterations are planar, without restarting
 /// `step` or cooling. `early-tol` can stop the run only after scale reaches zero.
 /// Unpinned raw depths remain bounded; hard raw-depth pins are preserved even
 /// when their effective depth is zero. Output positions remain 2D, and auxiliary
@@ -297,74 +333,126 @@
   /// -> none | dictionary
   labels: none,
   /// Semantic solver options. Supported fields are `algorithm`, `steps`,
-  /// `epochs`, `seed`, `step`, `step-shrink`, `cooling`, `acceptance-floor`,
-  /// `tolerance`, `temperature`, `max-movement`, `incremental-energy`,
-  /// `subgraph-mode`, `crossing-penalty`, `depth-scale`, and `flattening-end`.
+  /// `epochs`, `seed`, `step`, `cooling`, `tolerance`, `temperature`,
+  /// `max-movement`, `subgraph-mode`, `crossing-penalty`, `depth-scale`, and
+  /// `flattening-end`.
   /// These override the corresponding flat parameters below.
   /// -> none | dictionary
   solver: none,
+  /// Semantic route-refinement options (used by `"impred"`). Supported fields
+  /// are `parallel-balance`, `external-max-points`, `split-length-ratio`,
+  /// `contract-chord-ratio`, `edge-clearance`,
+  /// `edge-repulsion`, `level`, and `step-scale`.
+  /// -> none | dictionary
+  routing: none,
+  /// Unified layout algorithm selector (`"impred"`, `"force"`, `"anneal"` or
+  /// `"basin-hopping"`, `"stochastic-fire"`, `"tree"`, `"dot"`,
+  /// `"stable-layered"`, `"railroad"`). Equivalent to `layout-algo` /
+  /// `solver.algorithm`. -> auto | string
+  algorithm: auto,
+  /// Unified dimensionless edge-spacing multiplier relative to the active
+  /// solver's default (`1.0` keeps baseline spacing; `1.3` adds 30% room).
+  /// Applies across `"impred"`, `"force"`, `"anneal"`, `"stochastic-fire"`,
+  /// `"tree"`, `"dot"`, and `"stable-layered"`. -> auto | float
+  spacing: auto,
+  /// Unified preferred-length multiplier for external (dangling) half-edges
+  /// (`1.0` keeps baseline length; `2.0` doubles external stub length without
+  /// increasing core tension). Applies across `"impred"`, `"force"`,
+  /// `"anneal"`, and `"stochastic-fire"`. -> auto | float
+  external-length: auto,
+  /// Unified dimensionless edge-attraction / spring-stiffness multiplier
+  /// relative to the active solver's baseline. Applies across `"impred"`,
+  /// `"force"`, `"anneal"`, and `"stochastic-fire"`. -> auto | float
+  attraction: auto,
+  /// Unified dimensionless repulsion / node-spread multiplier relative to the
+  /// active solver's baseline. Applies across `"impred"`, `"force"`,
+  /// `"anneal"`, and `"stochastic-fire"`. -> auto | float
+  spread: auto,
+  /// Unified dimensionless outward pull multiplier on external legs relative
+  /// to the active solver's baseline. Applies across `"impred"`, `"force"`,
+  /// `"anneal"`, and `"stochastic-fire"`. -> auto | float
+  pull: auto,
+  /// Unified dimensionless node-to-edge clearance / avoidance multiplier
+  /// relative to the active solver's baseline. Applies across `"impred"`,
+  /// `"force"`, `"anneal"`, and `"stochastic-fire"`. -> auto | float
+  edge-clearance: auto,
+  /// Unified dimensionless edge-edge repulsion multiplier relative to the
+  /// active solver's baseline (`1.0` keeps it). It sets how strongly edges
+  /// push one another apart: the bulge of parallel edges (bubbles) and the
+  /// angular spread of edges and legs around a vertex, independently of
+  /// `spread` (vertex-vertex) and `edge-clearance` (vertex-edge). `0`
+  /// disables edge-edge repulsion. Scales `impred-edge-repulsion` on
+  /// `"impred"` and `gamma-ee` on `"force"`, `"anneal"`, and
+  /// `"stochastic-fire"`. -> auto | float
+  edge-repulsion: auto,
+  /// Unified toggle to reserve layout room for measured labels (`impred-labels`
+  /// on `"impred"`, post-layout label relaxation on the force solvers).
+  /// -> auto | bool
+  label-room: auto,
+  /// Unified iteration budget (`impred-steps` on `"impred"`, `steps` on the
+  /// force solvers: steps per epoch of `"force"` and `"stochastic-fire"`, and
+  /// the hops of `"anneal"`). -> auto | int
+  iterations: auto,
   /// Optional subgraph object to lay out. With `"tree"`, other edges are drawn
   /// from the resulting node positions. With `"dot"` and `"stable-layered"`,
   /// the subgraph determines rank constraints, while all paired edges between
   /// included nodes get dummy routing vertices and edge positions. With
-  /// `"force"` and `"anneal"`, `solver.subgraph-mode: "fixed-boundary"` keeps
+  /// `"force"`, `"anneal"`, and `"stochastic-fire"`,
+  /// `solver.subgraph-mode: "fixed-boundary"` keeps
   /// outside points fixed but interacting; `"isolated"` excludes them from the
   /// solver and label-layout interactions. The selection must have compatible
   /// topology, and isolated selections cannot cross grouped coordinates.
   /// -> none | dictionary
   subgraph: none,
   /// Width of the layout viewport used to derive the natural spring length.
-  /// Applies to both `"force"` and `"anneal"`. -> float
+  /// Applies to the force solvers. -> float
   viewport-w: 10.0,
   /// Height of the layout viewport used to derive the natural spring length.
-  /// Applies to both `"force"` and `"anneal"`. -> float
+  /// Applies to the force solvers. -> float
   viewport-h: 10.0,
   /// Horizontal spacing multiplier for traversal-tree and layered placement.
-  /// For `"force"` and `"anneal"`, this scales the initial placement. -> float
+  /// For the force solvers, this scales the initial placement. -> float
   tree-dx: 0.9,
   /// Vertical spacing multiplier for traversal-tree and layered placement.
-  /// For `"force"` and `"anneal"`, this scales the initial placement. -> float
+  /// For the force solvers, this scales the initial placement. -> float
   tree-dy: 1.2,
-  /// Iterations per epoch. In `"force"` mode this is the number of force
-  /// integration steps within the single depth-flattening schedule;
-  /// in `"anneal"` mode this is the number of proposals per temperature epoch.
-  /// -> int
+  /// Iterations per epoch. In `"force"` and `"stochastic-fire"` modes this is
+  /// the number of force integration steps per epoch of the single
+  /// depth-flattening schedule; in `"anneal"` mode it is the total number of
+  /// hops, each relaxing a perturbed layout before a Metropolis test. -> int
   steps: 100,
-  /// Seed for deterministic initialization, force-mode jitter, and annealing
-  /// proposals. Applies to both modes. -> int
+  /// Seed for deterministic initialization, force-mode jitter, thermal kicks,
+  /// and Metropolis tests. Applies to the force solvers. -> int
   seed: 2,
-  /// Initial movement scale. `"force"` multiplies computed forces by this
-  /// value, with no restart when depth reaches zero; `"anneal"` uses it as a
-  /// proposal step size in natural spring-length units. -> float
+  /// Initial movement scale. `"force"` and `"stochastic-fire"` multiply
+  /// computed forces by this value, with no restart when depth reaches zero;
+  /// `"anneal"` uses it as the starting size of its thermal kicks in natural
+  /// spring-length units. -> float
   step: 0.81,
-  /// Anneal-only step shrink factor, applied when an epoch's acceptance ratio
-  /// falls below `accept-floor`. -> float
-  step-shrink: 0.21,
-  /// Cooling factor applied once per epoch. `"anneal"` cools `temp`; `"force"`
-  /// shrinks `step`. -> float
+  /// Cooling factor applied once per epoch. `"force"` shrinks `step`;
+  /// `"stochastic-fire"` shrinks `step` and `temp`; `"anneal"` cools `temp`
+  /// by `cool^(epochs / steps)` after every hop. -> float
   cool: 0.85,
-  /// Anneal-only acceptance-ratio threshold below which `step` is shrunk by
-  /// `step-shrink`. -> float
-  accept-floor: 0.15,
-  /// Force-only early stop threshold for maximum movement in one step, as a
-  /// multiple of the natural spring length, eligible only after effective depth
-  /// scale reaches zero and repulsion reaches its final strength. The annealing
-  /// schedule stores this value but does not currently use it for stopping. -> float
+  /// Early stop threshold of `"force"` and `"stochastic-fire"` for the maximum
+  /// movement in one step, as a multiple of the natural spring length, eligible
+  /// only after effective depth scale reaches zero and repulsion reaches its
+  /// final strength. `"anneal"` stops early by its own energy test. -> float
   early-tol: 1e-6,
-  /// Anneal-only initial temperature used in the Metropolis acceptance test,
-  /// scaled by natural spring length squared. -> float
+  /// Initial temperature of `"anneal"` and `"stochastic-fire"`, in units of
+  /// the natural spring length squared, the scale of `crossing-penalty`. It
+  /// sets the Metropolis tests and the thermal kicks. -> float
   temp: 0.3,
-  /// Force-mode maximum movement clamp per point and per step, as a multiple
-  /// of the natural spring length. -> float
+  /// Maximum movement clamp per point and per force step of the force solvers,
+  /// as a multiple of the natural spring length. -> float
   delta: 0.4,
   /// Base repulsion strength for vertex-vertex interactions. Also scales
   /// `gamma-ev`, `gamma-ee`, `gamma-dangling`,
-  /// `gamma-dangling-centroid`, and `g-center`. Applies to both modes through
+  /// `gamma-dangling-centroid`, and `g-center`. Applies to the force solvers through
   /// the shared spring energy.
   /// -> float
   beta: 50.0,
-  /// Spring stiffness for node-to-edge incidence lengths. Applies to both
-  /// modes. -> float
+  /// Spring stiffness for node-to-edge incidence lengths. Applies to the
+  /// force solvers. -> float
   k-spring: 11.0,
   /// Rest-length multiplier, independent of drawing scale and repulsive strengths.
   /// Multiplies each edge's `spring-length` value. -> float
@@ -375,23 +463,26 @@
   /// Fraction of the iteration budget spent growing repulsion to its final value.
   /// Remaining iterations settle at full repulsion. -> float
   repulsion-growth: 0.7,
-  /// Centering strength relative to `beta`. Applies to both modes.
+  /// Centering strength relative to `beta`. Applies to the force solvers.
   /// -> float
   g-center: 0.002,
-  /// Number of epochs. Both modes run up to `steps` iterations inside
-  /// each epoch. Force mode shares this budget and its cooling schedule across
-  /// depth flattening and the remaining planar relaxation. -> int
+  /// Number of epochs. `"force"` and `"stochastic-fire"` run up to `steps`
+  /// iterations inside each epoch and share this budget and its cooling
+  /// schedule across depth flattening and the remaining planar relaxation;
+  /// `"anneal"` spreads the epochs' cooling over its `steps` hops. -> int
   epochs: 30,
-  /// Fixed energy penalty per detected edge crossing. Force layout also uses
-  /// it when choosing swaps along constrained lines during planar relaxation;
-  /// it does not add a continuous crossing force. -> float
+  /// Fixed energy penalty per detected edge crossing, in units of the natural
+  /// spring length squared. `"anneal"` and `"stochastic-fire"` weigh crossings
+  /// by it in their Metropolis tests; every force solver also uses it when
+  /// choosing swaps along constrained lines during planar relaxation. It does
+  /// not add a continuous crossing force. -> float
   crossing-penalty: 30.0,
-  /// Repulsion for dangling half edges, relative to `beta`. Applies to
-  /// both modes through the shared spring energy. -> float
+  /// Repulsion for dangling half edges, relative to `beta`. Applies to the
+  /// force solvers through the shared spring energy. -> float
   gamma-dangling: 5.0,
   /// Repulsion of every dangling endpoint from the current node centroid,
   /// relative to `beta`. The equal-and-opposite reaction is shared over the
-  /// nodes, avoiding translational drift. Applies to both modes. -> float
+  /// nodes, avoiding translational drift. Applies to the force solvers. -> float
   gamma-dangling-centroid: 0.0,
   /// Constant external pull, scaled by `k-spring` and natural spring length.
   /// Mixed momentum directions pull left/right; one direction spreads radially.
@@ -403,7 +494,7 @@
   /// which can exceed the base force. One-direction components keep the base force.
   /// These fixed topology weights apply identically to force and energy.
   /// Reaction is shared over nodes, preserving translation and respecting pins.
-  /// Zero disables the pull. Applies to force and annealing modes. -> float
+  /// Zero disables the pull. Applies to the force solvers. -> float
   external-pull: 0.0,
   /// Non-negative exponent on topology weights: 0 gives uniform per-endpoint
   /// pull, 1 keeps the default balancing, and values above 1 strengthen it.
@@ -414,16 +505,15 @@
   /// 1 keeps the default correction, and larger values increase that demand.
   /// Terminal groups and one-direction radial pull are unaffected. -> float
   external-pull-attachment: 1.0,
-  /// Local edge-edge repulsion, relative to `beta`. Applies to both
-  /// modes. -> float
+  /// Local edge-edge repulsion, relative to `beta`. Applies to the force
+  /// solvers. -> float
   gamma-ee: 0.1,
   /// Bias that pushes points in directions implied by pin/port constraints.
-  /// Force mode treats this as a force and scales it by natural spring length;
-  /// anneal mode treats it as a dimensionless multiplier on proposal steps.
-  /// Applies to both modes. -> float
+  /// The force solvers treat this as a force and scale it by natural spring
+  /// length. -> float
   directional-force: 5.0,
   /// Paired-edge label target offset as a multiple of the graph spring length.
-  /// Label layout runs after both graph layout modes. -> float
+  /// Label layout runs after the force solvers. -> float
   internal-label-length-scale: 0.6,
   /// Dangling-edge label target offset as a multiple of the graph spring length.
   /// Independent of internal label spacing. -> float
@@ -432,10 +522,10 @@
   /// spring-based label layouts. -> float
   label-spring: 23.0,
   /// Repulsion strength between labels and graph points, scaled by spring
-  /// length squared. Label layout runs after both modes. -> float
+  /// length squared. Label layout runs after the force solvers. -> float
   label-charge: 3.0,
   /// Maximum number of post-layout label relaxation steps. Set to `0` to
-  /// skip label placement. Applies after both modes. -> int
+  /// skip label placement. Applies after the force solvers. -> int
   label-steps: 20,
   /// Edge-label relaxation model. `"normal"` uses a perpendicular offset,
   /// `"dangling-tangent"` uses the edge direction for dangling half-edge labels
@@ -448,25 +538,22 @@
   /// labels: in every mode the drawing's annotation search places its
   /// internal labels, clearing coil and wave bands. -> string
   label-layout: "normal",
-  /// Label relaxation step size. Applies after both modes. -> float
+  /// Label relaxation step size. Applies after the force solvers. -> float
   label-step: 0.15,
-  /// Label relaxation early stop threshold. Applies after both modes. -> float
+  /// Label relaxation early stop threshold. Applies after the force solvers. -> float
   label-early-tol: 1e-3,
   /// Label movement clamp as a multiple of spring length. Applies after both
   /// modes. -> float
   label-max-delta-scale: 0.5,
-  /// Edge-vertex repulsion, relative to `beta`. Applies to both modes.
+  /// Edge-vertex repulsion, relative to `beta`. Applies to the force solvers.
   /// -> float
   gamma-ev: 0.01,
-  /// Softening epsilon used in inverse-square force/energy terms. Applies to
-  /// both modes. -> float
+  /// Softening epsilon used in inverse-square force/energy terms. Applies to the
+  /// force solvers. -> float
   eps: 1e-4,
-  /// Whether annealing updates cached energy by local deltas. This is
-  /// anneal-only; force mode computes direct forces instead of energies.
-  /// -> bool
-  incremental-energy: true,
   /// Layout algorithm. Use `"force"` for direct force integration, `"anneal"`
-  /// for simulated annealing against the spring energy, `"tree"` for a
+  /// (or `"basin-hopping"`) for basin hopping between relaxed force layouts,
+  /// `"stochastic-fire"` for annealed force integration, `"tree"` for a
   /// traversal-tree placement, `"dot"` for a Graphviz-like layered placement,
   /// `"stable-layered"` for a stable railroad-inspired layered placement, or
   /// `"impred"` for constrained planarization and topology-preserving relaxation.
@@ -513,65 +600,163 @@
   /// Maximum non-rank dummy label width as a multiple of `tree-dx`. Set to
   /// `0` or a negative value to disable the cap. -> float
   route-label-width-cap: 2.0,
-  /// Force-only initial multiplier of raw auxiliary depth, finite and >= 0.
+  /// Initial multiplier of raw auxiliary depth in `"force"` and
+  /// `"stochastic-fire"`, finite and >= 0.
   /// Effective z is this smoothly decreasing scale times raw z, not a spring
   /// pulling raw coordinates toward the plane. A value of 0 starts in 2D;
   /// flattening preserves hard raw-depth pins while removing their invisible
   /// separation from the visible 2D force calculation. -> float
   depth-scale: 1.0,
-  /// Force-only fraction of the total `steps` × `epochs` iteration budget over
-  /// which the depth scale reaches zero by smoothstep, finite and in 0..=1.
-  /// Zero starts in 2D; 1 still evaluates the final iteration on the exact
-  /// plane. Neither value adds a phase or restarts the cooling schedule. -> float
+  /// Fraction of the total `steps` × `epochs` iteration budget of `"force"`
+  /// and `"stochastic-fire"` over which the depth scale reaches zero by
+  /// smoothstep, finite and in 0..=1. Zero starts in 2D; 1 still evaluates the
+  /// final iteration on the exact plane. Neither value adds a phase or restarts
+  /// the cooling schedule. -> float
   flattening-end: 0.5,
   /// Natural spring-length multiplier. This scales the graph's preferred edge
   /// length and dimensional force/energy terms so changing only this value
-  /// mostly zooms the result instead of retuning the force ratios. Applies to
-  /// both modes. -> float
+  /// mostly zooms the result instead of retuning the force ratios. Applies to the
+  /// force solvers. -> float
   length-scale: 0.35,
-  /// ImPrEd nominal cooling budget; accelerated integration can use fewer solves. -> int
-  impred-steps: 500,
+  /// ImPrEd nominal cooling budget; accelerated integration can use fewer solves. -> auto | int
+  impred-steps: auto,
   /// Maximum virtual-iteration stride after the first 20% of fine steps.
-  /// Must be positive; 1 retains the reference integration schedule. -> int
-  impred-step-scale: 2,
+  /// Must be positive; 1 retains the reference integration schedule. -> auto | int
+  impred-step-scale: auto,
   /// Rotate the drawing to its external-pull optimum at every refinement
   /// checkpoint, levelling mixed incoming/outgoing legs. Pinned or aligned
-  /// coordinates keep their frame. -> bool
-  impred-level: true,
-  /// ImPrEd target route spacing. -> float
-  impred-spacing: 2.4,
-  /// ImPrEd point repulsion multiplier. -> float
-  impred-repulsion: 2.5,
-  /// ImPrEd route attraction multiplier. -> float
-  impred-attraction: 2.5,
-  /// Correction for multiple parallel edges. -> float
-  impred-parallel-balance: 1.0,
-  /// Topology-normalized external pull. -> float
-  impred-pull: 0.45,
-  /// External pull normalization exponent. -> float
-  impred-pull-balance: 1.0,
-  /// Pull transmitted to constrained external attachments. -> float
-  impred-pull-attachment: 4.0,
-  /// Maximum intermediate points on each external route, from zero to three. -> int
-  impred-external-max-points: 2,
-  /// Segment length threshold for subdivision, relative to spacing. -> float
-  impred-split-length-ratio: 1.5,
-  /// Chord length threshold for route contraction, relative to spacing. -> float
-  impred-contract-chord-ratio: 1.25,
-  /// ImPrEd node/edge clearance. -> float
-  impred-edge-clearance: 0.4,
-  /// ImPrEd point-to-segment repulsion multiplier. -> float
-  impred-node-edge-strength: 4.0,
+  /// coordinates keep their frame. -> auto | bool
+  impred-level: auto,
+  /// ImPrEd target route spacing. -> auto | float
+  impred-spacing: auto,
+  /// ImPrEd point repulsion multiplier. -> auto | float
+  impred-repulsion: auto,
+  /// ImPrEd route attraction multiplier. -> auto | float
+  impred-attraction: auto,
+  /// Correction for multiple parallel edges. -> auto | float
+  impred-parallel-balance: auto,
+  /// Topology-normalized external pull. -> auto | float
+  impred-pull: auto,
+  /// External pull normalization exponent. -> auto | float
+  impred-pull-balance: auto,
+  /// Pull transmitted to constrained external attachments. -> auto | float
+  impred-pull-attachment: auto,
+  /// Relative preferred length multiplier for external routes in ImPrEd. -> auto | float
+  impred-external-length: auto,
+  /// Maximum intermediate points on each external route, from zero to three. -> auto | int
+  impred-external-max-points: auto,
+  /// Segment length threshold for subdivision, relative to spacing. -> auto | float
+  impred-split-length-ratio: auto,
+  /// Chord length threshold for route contraction, relative to spacing. -> auto | float
+  impred-contract-chord-ratio: auto,
+  /// ImPrEd node/edge clearance. -> auto | float
+  impred-edge-clearance: auto,
+  /// ImPrEd point-to-segment repulsion multiplier. -> auto | float
+  impred-node-edge-strength: auto,
+  /// ImPrEd repulsion multiplier between edge points (route samples and
+  /// external anchors), relative to vertex repulsion. Larger values widen
+  /// bubbles and spread incident edges apart. -> auto | float
+  impred-edge-repulsion: auto,
   /// Opt-in label-aware layout: lay out each measured internal label as a
   /// point tethered beside its carrier, so the drawing makes room for it; the
-  /// annotation search then prefers that side. Off by default. -> bool
-  impred-labels: false,
+  /// annotation search then prefers that side. Off by default. -> auto | bool
+  impred-labels: auto,
   // Normalize the same options without moving geometry.
   _snapshot: false,
 ) = {
   spring = _checked-group("spring", spring)
   repulsion = _checked-group("repulsion", repulsion)
   constraints = _checked-group("constraints", constraints)
+  labels = _checked-group("labels", labels)
+  routing = _checked-group("routing", routing)
+  solver = _checked-group(
+    "solver",
+    (
+      depth-scale: depth-scale,
+      flattening-end: flattening-end,
+    )
+      + _checked-group("solver", solver),
+  )
+  if algorithm != auto {
+    _check-option-value("solver", "algorithm", algorithm, _option-rules.solver.algorithm)
+  }
+  if spacing != auto {
+    _check-option-value("layout", "spacing", spacing, "positive-finite")
+  }
+  if external-length != auto {
+    _check-option-value("layout", "external-length", external-length, "positive-finite")
+  }
+  if attraction != auto {
+    _check-option-value("layout", "attraction", attraction, "non-negative-finite")
+  }
+  if spread != auto {
+    _check-option-value("layout", "spread", spread, "non-negative-finite")
+  }
+  if pull != auto {
+    _check-option-value("layout", "pull", pull, "non-negative-finite")
+  }
+  if edge-clearance != auto {
+    _check-option-value("layout", "edge-clearance", edge-clearance, "positive-finite")
+  }
+  if edge-repulsion != auto {
+    _check-option-value("layout", "edge-repulsion", edge-repulsion, "non-negative-finite")
+  }
+  if impred-edge-repulsion != auto {
+    _check-option-value(
+      "layout",
+      "impred-edge-repulsion",
+      impred-edge-repulsion,
+      "non-negative-finite",
+    )
+  }
+  if label-room != auto {
+    _check-option-value("layout", "label-room", label-room, "boolean")
+  }
+  if iterations != auto {
+    _check-option-value("layout", "iterations", iterations, "integer")
+  }
+  let spacing-scale = if spacing == auto { 1.0 } else { float(spacing) }
+  let attraction-scale = if attraction == auto { 1.0 } else { float(attraction) }
+  let spread-scale = if spread == auto { 1.0 } else { float(spread) }
+  let clearance-scale = if edge-clearance == auto { 1.0 } else { float(edge-clearance) }
+  let edge-repulsion-scale = if edge-repulsion == auto { 1.0 } else { float(edge-repulsion) }
+  let resolved-external-length = if external-length != auto {
+    float(external-length)
+  } else {
+    float(constraints.at("external-length", default: 1.0))
+  }
+  let resolved-algo = solver.at(
+    "algorithm",
+    default: if algorithm != auto { algorithm } else { layout-algo },
+  )
+  let base-external-pull = constraints.at("external-pull", default: external-pull)
+  let resolved-external-pull = if pull == auto {
+    base-external-pull
+  } else if base-external-pull != 0 {
+    base-external-pull * float(pull)
+  } else {
+    float(pull)
+  }
+  let base-label-steps = labels.at("steps", default: label-steps)
+  let resolved-label-room = if label-room != auto {
+    label-room
+  } else {
+    labels.at("room", default: auto)
+  }
+  let resolved-label-steps = if resolved-label-room == true {
+    if base-label-steps > 0 { base-label-steps } else { 100 }
+  } else if resolved-label-room == false {
+    0
+  } else {
+    base-label-steps
+  }
+  let resolved-steps = if "steps" in solver {
+    solver.at("steps")
+  } else if iterations != auto {
+    iterations
+  } else {
+    steps
+  }
   let pull-balance = constraints.at(
     "external-pull-balance",
     default: external-pull-balance,
@@ -592,90 +777,76 @@
     pull-attachment,
     "non-negative-finite",
   )
-  labels = _checked-group("labels", labels)
-  solver = _checked-group(
-    "solver",
-    (
-      depth-scale: depth-scale,
-      flattening-end: flattening-end,
-    )
-      + _checked-group("solver", solver),
-  )
   let rank-groups = constraints.at("same-rank", default: rank-same)
   if type(rank-groups) != array {
     panic("layout rank-same/constraints.same-rank must be an array")
   }
   let settings = (
-    viewport-w: str(viewport-w),
-    viewport-h: str(viewport-h),
-    tree-dx: str(tree-dx),
-    tree-dy: str(tree-dy),
-    steps: str(solver.at("steps", default: steps)),
-    seed: str(solver.at("seed", default: seed)),
-    step: str(solver.at("step", default: step)),
-    step-shrink: str(solver.at("step-shrink", default: step-shrink)),
-    cool: str(solver.at("cooling", default: cool)),
-    accept-floor: str(solver.at("acceptance-floor", default: accept-floor)),
-    early-tol: str(solver.at("tolerance", default: early-tol)),
-    temp: str(solver.at("temperature", default: temp)),
-    delta: str(solver.at("max-movement", default: delta)),
-    beta: str(repulsion.at("strength", default: beta)),
-    k-spring: str(spring.at("strength", default: k-spring)),
-    spring-length-scale: str(spring.at(
+    viewport-w: _str-num(viewport-w),
+    viewport-h: _str-num(viewport-h),
+    tree-dx: _str-num(tree-dx * spacing-scale),
+    tree-dy: _str-num(tree-dy * spacing-scale),
+    steps: _str-num(resolved-steps),
+    seed: _str-num(solver.at("seed", default: seed)),
+    step: _str-num(solver.at("step", default: step)),
+    cool: _str-num(solver.at("cooling", default: cool)),
+    early-tol: _str-num(solver.at("tolerance", default: early-tol)),
+    temp: _str-num(solver.at("temperature", default: temp)),
+    delta: _str-num(solver.at("max-movement", default: delta)),
+    beta: _str-num(repulsion.at("strength", default: beta) * spread-scale),
+    k-spring: _str-num(spring.at("strength", default: k-spring) * attraction-scale),
+    spring-length-scale: _str-num(spring.at(
       "rest-length-scale",
       default: spring-length-scale,
     )),
-    initial-repulsion: str(solver.at(
+    external-length-scale: _str-num(resolved-external-length),
+    initial-repulsion: _str-num(solver.at(
       "initial-repulsion",
       default: initial-repulsion,
     )),
-    repulsion-growth: str(solver.at(
+    repulsion-growth: _str-num(solver.at(
       "repulsion-growth",
       default: repulsion-growth,
     )),
-    g-center: str(repulsion.at("centering", default: g-center)),
-    epochs: str(solver.at("epochs", default: epochs)),
-    crossing-penalty: str(solver.at(
+    g-center: _str-num(repulsion.at("centering", default: g-center)),
+    epochs: _str-num(solver.at("epochs", default: epochs)),
+    crossing-penalty: _str-num(solver.at(
       "crossing-penalty",
       default: crossing-penalty,
     )),
-    gamma-dangling: str(repulsion.at("dangling", default: gamma-dangling)),
-    gamma-dangling-centroid: str(
+    gamma-dangling: _str-num(repulsion.at("dangling", default: gamma-dangling)),
+    gamma-dangling-centroid: _str-num(
       repulsion.at("dangling-centroid", default: gamma-dangling-centroid),
     ),
-    external-pull: str(constraints.at("external-pull", default: external-pull)),
-    external-pull-balance: str(pull-balance),
-    external-pull-attachment: str(pull-attachment),
-    gamma-ee: str(repulsion.at("edge-edge", default: gamma-ee)),
-    directional-force: str(constraints.at(
+    external-pull: _str-num(resolved-external-pull),
+    external-pull-balance: _str-num(pull-balance),
+    external-pull-attachment: _str-num(pull-attachment),
+    gamma-ee: _str-num(repulsion.at("edge-edge", default: gamma-ee) * edge-repulsion-scale),
+    directional-force: _str-num(constraints.at(
       "side-strength",
       default: directional-force,
     )),
-    internal-label-length-scale: str(labels.at(
+    internal-label-length-scale: _str-num(labels.at(
       "internal-distance",
       default: internal-label-length-scale,
     )),
-    external-label-length-scale: str(labels.at(
+    external-label-length-scale: _str-num(labels.at(
       "external-distance",
       default: external-label-length-scale,
     )),
-    label-spring: str(labels.at("spring", default: label-spring)),
-    label-charge: str(labels.at("repulsion", default: label-charge)),
-    label-steps: str(labels.at("steps", default: label-steps)),
+    label-spring: _str-num(labels.at("spring", default: label-spring)),
+    label-charge: _str-num(labels.at("repulsion", default: label-charge)),
+    label-steps: _str-num(resolved-label-steps),
     label-layout: labels.at("model", default: label-layout),
-    label-step: str(labels.at("step", default: label-step)),
-    label-early-tol: str(labels.at("tolerance", default: label-early-tol)),
-    label-max-delta-scale: str(
+    label-step: _str-num(labels.at("step", default: label-step)),
+    label-early-tol: _str-num(labels.at("tolerance", default: label-early-tol)),
+    label-max-delta-scale: _str-num(
       labels.at("max-movement", default: label-max-delta-scale),
     ),
-    gamma-ev: str(repulsion.at("edge-node", default: gamma-ev)),
-    eps: str(repulsion.at("softening", default: eps)),
-    incremental-energy: solver.at(
-      "incremental-energy",
-      default: incremental-energy,
-    ),
+    gamma-ev: _str-num(repulsion.at("edge-node", default: gamma-ev) * clearance-scale),
+    eps: _str-num(repulsion.at("softening", default: eps)),
     subgraph-mode: solver.at("subgraph-mode", default: "fixed-boundary"),
-    layout-algo: solver.at("algorithm", default: layout-algo),
+    layout-algo: resolved-algo,
     layout-nodes: constraints.at("node-movement", default: layout-nodes),
     layout-direction: constraints.at("direction", default: layout-direction),
     rank-align: constraints.at("rank-alignment", default: rank-align),
@@ -684,13 +855,13 @@
       graph,
       group,
     ))),
-    route-edge-weight: str(route-edge-weight),
-    route-exit-weight: str(route-exit-weight),
-    route-label-width-scale: str(route-label-width-scale),
-    route-label-width-cap: str(route-label-width-cap),
-    depth-scale: str(solver.depth-scale),
-    flattening-end: str(solver.flattening-end),
-    length-scale: str(spring.at("length", default: length-scale)),
+    route-edge-weight: _str-num(route-edge-weight),
+    route-exit-weight: _str-num(route-exit-weight),
+    route-label-width-scale: _str-num(route-label-width-scale),
+    route-label-width-cap: _str-num(route-label-width-cap),
+    depth-scale: _str-num(solver.depth-scale),
+    flattening-end: _str-num(solver.flattening-end),
+    length-scale: _str-num(spring.at("length", default: length-scale) * spacing-scale),
   )
   if subgraph != none {
     settings.insert("subgraph", subgraph-module.to-label(
@@ -707,32 +878,128 @@
     if subgraph != none {
       panic("ImPrEd currently requires a complete layout graph")
     }
+    let eff-impred-steps = if impred-steps != auto {
+      impred-steps
+    } else if "steps" in solver {
+      solver.at("steps")
+    } else if iterations != auto {
+      iterations
+    } else { 500 }
+    let eff-impred-step-scale = if impred-step-scale != auto {
+      impred-step-scale
+    } else { routing.at("step-scale", default: 2) }
+    let eff-impred-level = if impred-level != auto {
+      impred-level
+    } else { routing.at("level", default: true) }
+    let eff-impred-spacing = (
+      if impred-spacing != auto {
+        impred-spacing
+      } else if "length" in spring {
+        spring.at("length")
+      } else { 2.4 }
+    ) * spacing-scale
+    let eff-impred-repulsion = (
+      if impred-repulsion != auto {
+        impred-repulsion
+      } else if "strength" in repulsion {
+        repulsion.at("strength")
+      } else { 2.5 }
+    ) * spread-scale
+    let eff-impred-attraction = (
+      if impred-attraction != auto {
+        impred-attraction
+      } else if "strength" in spring {
+        spring.at("strength")
+      } else { 2.5 }
+    ) * attraction-scale
+    let eff-impred-parallel-balance = if impred-parallel-balance != auto {
+      impred-parallel-balance
+    } else { routing.at("parallel-balance", default: 1.0) }
+    let eff-impred-pull = (
+      if impred-pull != auto {
+        impred-pull
+      } else if "external-pull" in constraints {
+        constraints.at("external-pull")
+      } else { 0.45 }
+    ) * (if pull == auto { 1.0 } else { float(pull) })
+    let eff-impred-pull-balance = if impred-pull-balance != auto {
+      impred-pull-balance
+    } else if "external-pull-balance" in constraints {
+      constraints.at("external-pull-balance")
+    } else { 1.0 }
+    let eff-impred-pull-attachment = if impred-pull-attachment != auto {
+      impred-pull-attachment
+    } else if "external-pull-attachment" in constraints {
+      constraints.at("external-pull-attachment")
+    } else { 4.0 }
+    let eff-impred-external-length = if impred-external-length != auto {
+      impred-external-length
+    } else { resolved-external-length }
+    let eff-impred-external-max-points = if impred-external-max-points != auto {
+      impred-external-max-points
+    } else { routing.at("external-max-points", default: 2) }
+    let eff-impred-split-length-ratio = if impred-split-length-ratio != auto {
+      impred-split-length-ratio
+    } else { routing.at("split-length-ratio", default: 1.5) }
+    let eff-impred-contract-chord-ratio = if impred-contract-chord-ratio != auto {
+      impred-contract-chord-ratio
+    } else { routing.at("contract-chord-ratio", default: 1.25) }
+    let eff-impred-edge-clearance = (
+      if impred-edge-clearance != auto {
+        impred-edge-clearance
+      } else if "edge-clearance" in routing {
+        routing.at("edge-clearance")
+      } else if "edge-clearance" in repulsion {
+        repulsion.at("edge-clearance")
+      } else { 0.4 }
+    ) * clearance-scale
+    let eff-impred-node-edge-strength = (
+      if impred-node-edge-strength != auto {
+        impred-node-edge-strength
+      } else if "edge-node" in repulsion {
+        repulsion.at("edge-node")
+      } else { 4.0 }
+    ) * clearance-scale
+    let eff-impred-edge-repulsion = (
+      if impred-edge-repulsion != auto {
+        impred-edge-repulsion
+      } else if "edge-repulsion" in routing {
+        routing.at("edge-repulsion")
+      } else { 1.0 }
+    ) * edge-repulsion-scale
+    let eff-impred-labels = if impred-labels != auto {
+      impred-labels
+    } else if resolved-label-room != auto {
+      resolved-label-room
+    } else { false }
     let snapshot = _plugin.graph_layout_snapshot(
       graph-module.graph-bytes(graph),
       cbor.encode(settings),
     )
     let seed = _plugin.graph_impred_seed(bytes(json.encode((
       diagram: json(_plugin.graph_impred_diagram(snapshot)),
-      scale: impred-spacing,
+      scale: eff-impred-spacing,
       external_sides: true,
     ))))
     let options = (
-      impred-steps: impred-steps,
-      impred-step-scale: impred-step-scale,
-      impred-level: impred-level,
-      impred-spacing: impred-spacing,
-      impred-repulsion: impred-repulsion,
-      impred-attraction: impred-attraction,
-      impred-parallel-balance: impred-parallel-balance,
-      impred-pull: impred-pull,
-      impred-pull-balance: impred-pull-balance,
-      impred-pull-attachment: impred-pull-attachment,
-      impred-external-max-points: impred-external-max-points,
-      impred-split-length-ratio: impred-split-length-ratio,
-      impred-contract-chord-ratio: impred-contract-chord-ratio,
-      impred-edge-clearance: impred-edge-clearance,
-      impred-node-edge-strength: impred-node-edge-strength,
-      impred-labels: impred-labels,
+      impred-steps: eff-impred-steps,
+      impred-step-scale: eff-impred-step-scale,
+      impred-level: eff-impred-level,
+      impred-spacing: eff-impred-spacing,
+      impred-repulsion: eff-impred-repulsion,
+      impred-attraction: eff-impred-attraction,
+      impred-parallel-balance: eff-impred-parallel-balance,
+      impred-pull: eff-impred-pull,
+      impred-pull-balance: eff-impred-pull-balance,
+      impred-pull-attachment: eff-impred-pull-attachment,
+      impred-external-length: eff-impred-external-length,
+      impred-external-max-points: eff-impred-external-max-points,
+      impred-split-length-ratio: eff-impred-split-length-ratio,
+      impred-contract-chord-ratio: eff-impred-contract-chord-ratio,
+      impred-edge-clearance: eff-impred-edge-clearance,
+      impred-node-edge-strength: eff-impred-node-edge-strength,
+      impred-edge-repulsion: eff-impred-edge-repulsion,
+      impred-labels: eff-impred-labels,
     )
     let result = cbor(_plugin.graph_impred_layout(
       snapshot,

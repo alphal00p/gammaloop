@@ -53,8 +53,9 @@ pub fn parse_dot_graphs_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
     let dots = DotGraphSet::from_string(dot_string).map_err(|err| err.to_string())?;
     let mut graph_bytes = Vec::with_capacity(dots.set.len());
     for dot in dots {
+        let graph = TypstGraph::from_dot(dot, &crate::default_figment())?;
         graph_bytes.push(
-            rkyv::to_bytes::<_, 4096>(&TypstGraph::from_dot(dot, &crate::default_figment()))
+            rkyv::to_bytes::<_, 4096>(&graph)
                 .map(|bytes| bytes.to_vec())
                 .map_err(|err| err.to_string())?,
         );
@@ -80,7 +81,7 @@ pub fn layout_parsed_graph_bytes(arg: &[u8], arg2: &[u8]) -> Result<Vec<u8>, Str
         })
         .transpose()?;
 
-    typst_graph.layout_config = crate::LayoutConfig::from_figment(&figment);
+    typst_graph.layout_config = crate::LayoutConfig::from_figment(&figment)?;
     typst_graph.layout_with_subgraph(subgraph.as_ref())?;
     rkyv::to_bytes::<_, 4096>(&typst_graph)
         .map(|bytes| bytes.to_vec())

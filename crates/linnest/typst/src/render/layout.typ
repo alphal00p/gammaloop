@@ -1,6 +1,7 @@
 #import "../draw.typ": _overlay-style, draw
 #import "../graph.typ" as graph
 #import "../layout.typ": _rank-subgraph, layout as apply-layout
+#import "../overlays.typ" as overlays
 #import "../subgraph.typ" as subgraph
 
 #let _dictionary(value, context_) = if value == none {
@@ -413,6 +414,9 @@
 
 #let _draw-options(config, g) = {
   let options = _dictionary(config.at("draw", default: (:)), "config.draw")
+  if options.keys().contains("annulus") {
+    let _ = options.remove("annulus")
+  }
   if options.keys().contains("subgraph") {
     options.subgraph = _draw-subgraph(g, options.subgraph)
   }
@@ -482,7 +486,15 @@
     g = apply-layout(g, ..pass)
   }
   g = _apply-label-offsets(g)
-  draw(g, .._draw-options(config, g))
+  let draw-opts = _draw-options(config, g)
+  let annulus = config.at("annulus", default: draw-options.at("annulus", default: false))
+  if annulus == true {
+    overlays.draw-annulus(g, canonical: true, conformal: true, ..draw-opts)
+  } else if type(annulus) == dictionary {
+    overlays.draw-annulus(g, ..annulus, ..draw-opts)
+  } else {
+    draw(g, ..draw-opts)
+  }
 }
 
 #let layout-spec(config) = {

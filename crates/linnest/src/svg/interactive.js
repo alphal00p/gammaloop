@@ -6,6 +6,20 @@
     /* Composite channels own fixed viewports; only their parent controls size. */
     const embedded = !!svg.parentElement?.closest('svg');
     const targets = [...svg.querySelectorAll('[data-linnet-kind]')];
+    let _detailTable = null;
+    const readDetail = el => {
+      const raw = el?.dataset?.linnetDetail;
+      if (raw) { try { return JSON.parse(raw) || {}; } catch (_) { return {}; } }
+      const ref = el?.dataset?.linnetDetailRef;
+      if (ref !== undefined) {
+        if (_detailTable === null) {
+          const tbl = svg.querySelector('script[data-linnet-details]');
+          try { _detailTable = tbl ? JSON.parse(tbl.textContent) : []; } catch (_) { _detailTable = []; }
+        }
+        return _detailTable[Number(ref)] || {};
+      }
+      return {};
+    };
     const selected = { node: new Set(), edge: new Set(), halfedge: new Set() };
     const edgeHighlights = new Map();
     const selection = () => ({
@@ -16,15 +30,18 @@
     Object.defineProperty(svg, 'linnetSelection', { get: selection });
     const bounds = svg.viewBox.baseVal;
     const box = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
-    /* SVG lengths resolve pt/mm to CSS pixels. Read the authored width before
-       replacing it with the responsive viewer width. */
-    const authoredScale = embedded ? 1 : svg.width.baseVal.value / box.width;
-    /* Enlarge small standalone diagrams to a readable notebook baseline.
-       This is 100% for zoom/reset; fixed and embedded views keep their own
-       authored scale. Bound enlargement independently of the column width. */
-    const previewScale = embedded || Number(svg.dataset.linnetViewportHeight) > 0 ? 1
-      : Math.max(1, Math.min(2.25, 450 / (box.width * authoredScale), 300 / (box.height * authoredScale)));
-    const naturalScale = authoredScale * previewScale;
+    const measureNaturalScale = () => {
+      /* SVG lengths resolve pt/mm to CSS pixels. The viewer sizes the drawing
+         by its style, so the width attribute stays the authored width. */
+      const authoredScale = embedded ? 1 : svg.width.baseVal.value / box.width;
+      /* Enlarge small standalone diagrams to a readable notebook baseline.
+         This is 100% for zoom/reset; fixed and embedded views keep their own
+         authored scale. Bound enlargement independently of the column width. */
+      const previewScale = embedded || Number(svg.dataset.linnetViewportHeight) > 0 ? 1
+        : Math.max(1, Math.min(2.25, 450 / (box.width * authoredScale), 300 / (box.height * authoredScale)));
+      return authoredScale * previewScale;
+    };
+    let naturalScale = measureNaturalScale();
     let scale = 1;
     let fitted = true;
     let pinned = false;
@@ -62,10 +79,25 @@
       }
       return null;
     };
+    let selBarEl = null;
+    let selCountEl = null;
+    let selChipsEl = null;
+    let cutSegEl = null;
+    let cutSegBtns = [];
+    let selFocusBtn = null;
+    let selCutBtn = null;
+    let focusDim = false;
+    let multiSelect = false;
+    let selMultiBtn = null;
+    let activeCut = null;
+    let cutShadeLayers = [];
+    let barGraphIdx = null;
+    let closeSelectionBar = () => {};
     const syncHost = () => {
       if (!svg.isConnected || frames.some(frame => !frame.isConnected)
           || frames[0] && frames[0].contentDocument !== document) {
         closePopup();
+        closeSelectionBar();
         lifecycle.abort();
         observer.disconnect();
         if (resize) resize.disconnect();
@@ -202,7 +234,7 @@
     panel.className = 'linnet-inspector-popup';
     panel.setAttribute('popover', 'manual');
     panel.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;'
-      + 'background:transparent;width:320px;max-width:calc(100vw - 16px);overflow:visible;';
+      + 'background:transparent;width:max-content;max-width:min(260px,calc(100vw - 16px));overflow:visible;';
     const popupRoot = panel.attachShadow({mode:'open'});
     const popupStyle = html('style');
     const hintPanel = html('div');
@@ -212,11 +244,23 @@
       + 'background:transparent;overflow:visible;';
     const hintRoot = hintPanel.attachShadow({mode:'open'});
     const hintStyle = html('style');
+    /* A host can dock the selection bar in a positioned element around the drawing,
+       which then keeps it inside its own bounds. Elsewhere it floats in the top layer. */
+    const selDock = svg.closest('[data-linnet-selection-dock]');
+    const selPanel = html('div');
+    selPanel.className = 'linnet-selection-popup';
+    if (!selDock) selPanel.setAttribute('popover', 'manual');
+    selPanel.style.cssText = 'padding:0;border:0;background:transparent;overflow:visible;'
+      + (selDock ? 'position:absolute;inset:auto 8px 8px;z-index:3;width:fit-content;margin:0 auto;'
+        : 'position:fixed;inset:auto;width:max-content;margin:0;');
+    const selRoot = selPanel.attachShadow({mode:'open'});
+    const selStyle = html('style');
     /* The SVG stylesheet remains the sole owner of popup styling. Copy
        its rules into each portal's shadow root, without notebook CSS resets. */
     const prefix = 'svg[data-linnet-interactive] ';
     const inspectorRules = new Set();
     const hintRules = new Set();
+    const selRules = new Set();
     for (const sheet of document.styleSheets) {
       let rules;
       try { rules = sheet.cssRules; } catch (_) { continue; }
@@ -225,6 +269,8 @@
           inspectorRules.add(rule.cssText.replaceAll(prefix, ''));
         if (rule.selectorText?.startsWith(prefix + '.linnet-navigation-hint'))
           hintRules.add(rule.cssText.replaceAll(prefix, ''));
+        if (rule.selectorText?.startsWith(prefix + '.linnet-selection'))
+          selRules.add(rule.cssText.replaceAll(prefix, ''));
       }
     }
     popupStyle.textContent = [...inspectorRules].join('\n');
@@ -237,6 +283,10 @@
     hint.className = 'linnet-navigation-hint';
     hint.setAttribute('aria-hidden', 'true');
     hintRoot.append(hintStyle, hint);
+    selStyle.textContent = [...selRules].join('\n');
+    selBarEl = html('div');
+    selBarEl.className = 'linnet-selection-bar';
+    selRoot.append(selStyle, selBarEl);
     svg.append(toolbar);
     let anchor = {x:.5, y:.5};
     let positionFrame;
@@ -269,9 +319,33 @@
       hintPanel.style.left = `${left}px`;
       hintPanel.style.top = `${top}px`;
     };
+    const positionSelectionBar = () => {
+      if (selDock || !selPanel.isConnected || !svg.isConnected) return;
+      const svgRect = svg.getBoundingClientRect();
+      const topLeft = projectPoint(svgRect.left, svgRect.top);
+      const bottomRight = projectPoint(svgRect.right, svgRect.bottom);
+      const view = popupDocument.defaultView;
+      if (bottomRight.y < 0 || topLeft.y > view.innerHeight) {
+        selPanel.style.visibility = 'hidden';
+        return;
+      }
+      selPanel.style.visibility = '';
+      /* The bar wraps at the drawing's own width. */
+      selPanel.style.maxWidth = `${Math.max(1, Math.min(bottomRight.x - topLeft.x, view.innerWidth - 16))}px`;
+      const width = selPanel.offsetWidth, height = selPanel.offsetHeight;
+      const right = view.innerWidth - 8, bottom = view.innerHeight - 8;
+      const centerX = (topLeft.x + bottomRight.x) / 2;
+      const left = Math.max(8, Math.min(right - width, centerX - width / 2));
+      const top = bottomRight.y + 4 + height <= bottom
+        ? Math.max(8, bottomRight.y + 4)
+        : Math.max(8, Math.min(bottom - height, bottomRight.y - height - 6));
+      selPanel.style.left = `${left}px`;
+      selPanel.style.top = `${top}px`;
+    };
     const positionPopup = () => {
       positionFrame = null;
       if (hintPanel.isConnected) positionHint();
+      if (selPanel.isConnected) positionSelectionBar();
       if (!panel.isConnected || !inspected?.isConnected) return;
       const target = inspected.getBoundingClientRect();
       const point = projectPoint(target.left + anchor.x * target.width, target.top + anchor.y * target.height);
@@ -284,15 +358,22 @@
         point.y + 12 + height <= bottom ? point.y + 12 : point.y - height - 12)) + 'px';
     };
     const schedulePopupPosition = () => {
-      if ((!panel.isConnected && !hintPanel.isConnected) || positionFrame) return;
+      if ((!panel.isConnected && !hintPanel.isConnected && !selPanel.isConnected) || positionFrame) return;
       positionFrame = requestAnimationFrame(positionPopup);
     };
+    /* The popups can live outside the drawing's ancestry, so hand them its palette and
+       the host's chrome. An unset host property must stay unset there as well. */
+    const popupProperties = [
+      ...['selection', 'panel-bg', 'panel-ink', 'paper', 'accent', 'on-accent', 'note', 'line', 'muted'],
+      ...['surface', 'popup-surface', 'border', 'hairline', 'ink', 'ink-strong', 'ink-muted', 'accent',
+        'accent-soft', 'on-accent', 'radius', 'control-radius', 'shadow', 'backdrop-filter', 'font-ui',
+        'font-mono'].map(name => `ui-${name}`),
+    ].map(name => `--linnet-${name}`);
     syncPopupTheme = () => {
       const style = getComputedStyle(svg);
-      for (const name of ['--linnet-selection', '--linnet-panel-bg', '--linnet-panel-ink']) {
-        const value = style.getPropertyValue(name);
-        panel.style.setProperty(name, value);
-        hintPanel.style.setProperty(name, value);
+      for (const name of popupProperties) {
+        const value = style.getPropertyValue(name).trim() || 'initial';
+        for (const popup of [panel, hintPanel, selPanel]) popup.style.setProperty(name, value);
       }
     };
     const rememberAnchor = (target, event) => {
@@ -352,7 +433,7 @@
       view.addEventListener('resize', schedulePopupPosition, {passive:true, signal:lifecycle.signal});
     }
     for (const frame of frames) frame.addEventListener('load', syncHost, {signal:lifecycle.signal});
-    window.addEventListener('pagehide', close, {signal:lifecycle.signal});
+    window.addEventListener('pagehide', () => { close(); closeSelectionBar(); }, {signal:lifecycle.signal});
     window.matchMedia('(prefers-color-scheme: dark)')
       .addEventListener('change', syncPopupTheme, {signal:lifecycle.signal});
     let layoutWidth = 0;
@@ -406,6 +487,13 @@
       if (Math.abs(svg.getBoundingClientRect().width - layoutWidth) > .5) requestAnimationFrame(layout);
     });
     layoutObserver.observe(svg);
+    /* A host that resizes its fixed viewport sets the width attribute and
+       data-linnet-viewport-height again and calls this. Selection, cut, zoom and
+       inspector stay; the popups follow the camera. */
+    svg.linnetFitViewport = () => {
+      naturalScale = measureNaturalScale();
+      layout();
+    };
     /* Detaching the drawing ends the lifecycle, which also releases this observer. */
     if (lifecycle.signal.aborted) layoutObserver.disconnect();
     else lifecycle.signal.addEventListener('abort', () => layoutObserver.disconnect(), { once: true });
@@ -420,44 +508,152 @@
       content.replaceChildren();
       const kind = target.dataset.linnetKind;
       const id = Number(target.dataset.linnetId);
-      const detail = JSON.parse(target.dataset.linnetDetail);
+      const detail = readDetail(target);
       const dismiss = html('button', '×');
+      dismiss.className = 'linnet-inspector-close';
       dismiss.setAttribute('aria-label', 'Close graph details');
       dismiss.hidden = !pinned;
       dismiss.addEventListener('click', close);
+      const MATH_NS = 'http://www.w3.org/1998/Math/MathML';
+      const mml = (tag, text, attrs) => {
+        const el = document.createElementNS(MATH_NS, tag);
+        if (text !== undefined) el.textContent = text;
+        if (attrs) for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        return el;
+      };
+      const mathmlIdx = (head, n) => {
+        const w = mml('math');
+        const sub = mml('msub');
+        sub.append(mml('mi', head), mml('mn', String(n)));
+        w.append(sub);
+        return w;
+      };
+      const mathmlParticle = raw => {
+        const s = String(raw || '').trim();
+        const wrap = mml('math');
+        const map = {
+          a: ['mi', 'γ'], gamma: ['mi', 'γ'], photon: ['mi', 'γ'],
+          g: ['mi', 'g'], gluon: ['mi', 'g'],
+          phi: ['mi', 'ϕ'], chi: ['mi', 'χ'], pi: ['mi', 'π'],
+          mu: ['mi', 'μ'], tau: ['mi', 'τ'], nu: ['mi', 'ν'],
+          H: ['mi', 'H'], Z: ['mi', 'Z'], W: ['mi', 'W'],
+        };
+        const supMap = {
+          'e-': ['e', '−'], 'e+': ['e', '+'],
+          'mu-': ['μ', '−'], 'mu+': ['μ', '+'],
+          'tau-': ['τ', '−'], 'tau+': ['τ', '+'],
+          'W+': ['W', '+'], 'W-': ['W', '−'],
+        };
+        if (supMap[s]) {
+          const sup = mml('msup');
+          sup.append(mml('mi', supMap[s][0]), mml('mo', supMap[s][1]));
+          wrap.append(sup);
+          return wrap;
+        }
+        if (map[s]) {
+          wrap.append(mml(map[s][0], map[s][1]));
+          return wrap;
+        }
+        if (s.endsWith('~') && s.length > 1) {
+          const base = s.slice(0, -1);
+          const over = mml('mover');
+          over.append(mml('mi', map[base] ? map[base][1] : base), mml('mo', '¯', { stretchy: 'true' }));
+          wrap.append(over);
+          return wrap;
+        }
+        const mSub = /^([A-Za-z]+)_(\d+)$/.exec(s);
+        if (mSub) {
+          const sub = mml('msub');
+          sub.append(mml('mi', map[mSub[1]] ? map[mSub[1]][1] : mSub[1]), mml('mn', mSub[2]));
+          wrap.append(sub);
+          return wrap;
+        }
+        wrap.append(mml('mi', s));
+        return wrap;
+      };
+      const mathmlMomentum = raw => {
+        const s = String(raw || '').trim();
+        const wrap = mml('math');
+        const row = mml('mrow');
+        const re = /([+-])|(\d+)|([A-Za-z]+)_(\d+)|([A-Za-z]+)/g;
+        let m;
+        let any = false;
+        while ((m = re.exec(s)) !== null) {
+          any = true;
+          if (m[1]) {
+            row.append(mml('mo', m[1] === '-' ? '−' : '+'));
+          } else if (m[2]) {
+            row.append(mml('mn', m[2]));
+          } else if (m[3] && m[4]) {
+            const sub = mml('msub');
+            sub.append(mml('mi', m[3]), mml('mn', m[4]));
+            row.append(sub);
+          } else if (m[5]) {
+            row.append(mml('mi', m[5]));
+          }
+        }
+        if (!any) row.append(mml('mtext', s));
+        wrap.append(row);
+        return wrap;
+      };
       const header = html('div');
       header.className = 'linnet-inspector-header';
-      const identity = `${kind === 'node' ? 'Node' : kind === 'halfedge' ? 'Half-edge' : 'Edge'} ${id}`;
-      const title = detail.title ? `${detail.title} · ${identity}` : `${identity}${detail.name ? ` · ${detail.name}` : ''}`;
-      header.append(html('strong', title), dismiss);
+      const idChip = html('span');
+      idChip.className = 'linnet-inspector-id';
+      const pref = kind === 'node' ? 'v' : kind === 'halfedge' ? 'h' : 'e';
+      idChip.append(mathmlIdx(pref, id));
+      header.append(idChip);
+      if (kind !== 'node' && detail.particle !== undefined) {
+        const pChip = html('span');
+        pChip.className = 'linnet-inspector-chip';
+        pChip.append(mathmlParticle(detail.particle));
+        header.append(pChip);
+      }
+      if (kind !== 'node' && detail.momentum !== undefined && String(detail.momentum).trim() !== '') {
+        header.append(mathmlMomentum(detail.momentum));
+      }
+      if (kind !== 'node' && detail['external-state']) {
+        const st = String(detail['external-state']);
+        const b = html('span', st === 'incoming' ? 'IN' : st === 'outgoing' ? 'OUT' : st.toUpperCase());
+        b.className = 'linnet-inspector-badge';
+        header.append(b);
+      }
+      if (kind === 'node' && Array.isArray(detail.edges)) {
+        header.append(html('span', `deg ${detail.edges.length}`));
+      }
+      if (pinned) {
+        const pinState = html('span', 'Pinned');
+        pinState.className = 'linnet-inspector-pinned';
+        header.append(pinState);
+      }
+      header.append(dismiss);
       content.append(header);
       const details = html('div');
       details.className = 'linnet-inspector-details';
       if (kind !== 'node') {
-        if (kind === 'halfedge') {
-          details.append(html('span', `Edge ${detail.edge} · Node ${detail.node} · ${detail.flow}`));
-          if (detail.pair !== null) details.append(html('span', `Paired half-edge: ${detail.pair}`));
-        }
-        if (detail.particle !== undefined) {
-          const particle = html('span');
-          particle.append(html('span', 'Particle: '), html('strong', String(detail.particle)));
-          if (detail.pdg !== undefined) particle.append(` (${detail.pdg})`);
-          details.append(particle);
+        if (kind === 'halfedge' && detail.edge != null) {
+          const sp = html('span');
+          sp.append(mathmlIdx('e', detail.edge), ' · ', mathmlIdx('v', detail.node), ` ${detail.flow || ''}`.trimEnd());
+          details.append(sp);
         }
         if ('source' in detail || 'sink' in detail) {
-          const source = detail.source == null ? 'External' : `Node ${detail.source}`;
-          const sink = detail.sink == null ? 'External' : detail.source == null ? `Node ${detail.sink}` : String(detail.sink);
-          const connector = detail.orientation === 'undirected' ? '—' : detail.orientation === 'reversed' ? '←' : '→';
-          details.append(html('span', `${source} ${connector} ${sink}`));
+          const sp = html('span');
+          const conn = detail.orientation === 'undirected' ? ' — ' : detail.orientation === 'reversed' ? ' ← ' : ' → ';
+          sp.append(detail.source == null ? 'ext' : mathmlIdx('v', detail.source), conn, detail.sink == null ? 'ext' : mathmlIdx('v', detail.sink));
+          details.append(sp);
         }
-        if (detail['external-state']) {
-          const state = String(detail['external-state']);
-          details.append(html('span', state.charAt(0).toUpperCase() + state.slice(1)));
+        if (detail.pdg !== undefined) {
+          details.append(html('span', `PDG ${detail.pdg}`));
         }
-      } else {
-        if (detail.edges) details.append(html('span', `Edges: ${detail.edges.join(', ') || 'none'}`));
+      } else if (Array.isArray(detail.edges) && detail.edges.length) {
+        const sp = html('span');
+        detail.edges.forEach((eid, idx) => {
+          if (idx > 0) sp.append(', ');
+          sp.append(mathmlIdx('e', eid));
+        });
+        details.append(sp);
       }
-      content.append(details);
+      if (details.childNodes.length) content.append(details);
       if (Array.isArray(detail.properties) && detail.properties.length) {
         const properties = html('dl');
         properties.className = 'linnet-inspector-properties';
@@ -466,20 +662,6 @@
         }
         content.append(properties);
       }
-      if (selected[kind].has(id)) {
-        const current = selection();
-        const argumentsText = Object.entries(current)
-          .filter(([, entries]) => entries.length)
-          .map(([name, entries]) => `${name}=[${entries.join(', ')}]`)
-          .join(', ');
-        const construction = html('div');
-        construction.className = 'linnet-inspector-construction';
-        construction.append(html('span', 'Subgraph construction:'), html('code', `graph.subgraph(${argumentsText})`));
-        content.append(construction);
-      }
-      const shortcuts = html('div', `${pinned ? 'Pinned · Close to resume hover' : 'Preview · Click or Enter/Space to pin'} · Shift/Ctrl/⌘-click: toggle selection`);
-      shortcuts.className = 'linnet-inspector-shortcuts';
-      content.append(shortcuts);
       for (const previous of popupDocument.querySelectorAll('.linnet-inspector-popup')) {
         if (previous !== panel) previous.dispatchEvent(new CustomEvent('linnet-close'));
       }
@@ -488,22 +670,529 @@
       content.setAttribute('role', pinned ? 'dialog' : 'tooltip');
       panel.toggleAttribute('data-pinned', pinned);
       panel.style.pointerEvents = pinned ? 'auto' : 'none';
-      if (!panel.matches(':popover-open')) panel.showPopover();
+      /* The top layer stacks in opening order. Open again, so that a selection
+         bar shown since the hover does not cover the details. */
+      if (panel.matches(':popover-open')) panel.hidePopover();
+      panel.showPopover();
       positionPopup();
       svg.dispatchEvent(new CustomEvent('linnet-inspect', { bubbles: true, detail: { kind, id, data: detail } }));
     };
+    const buildBarGraphIndex = () => {
+      if (barGraphIdx) return barGraphIdx;
+      const edges = new Map();
+      const nodes = new Map();
+      /* Half-edge id -> its parent edge and the vertex it is attached to. */
+      const halfedges = new Map();
+      for (const item of targets) {
+        const k = item.dataset.linnetKind;
+        const id = Number(item.dataset.linnetId);
+        const d = readDetail(item);
+        if (k === 'halfedge' && !halfedges.has(id)) {
+          halfedges.set(id, {
+            id,
+            edge: d.edge != null ? Number(d.edge) : null,
+            node: d.node != null ? Number(d.node) : null,
+            flow: d.flow || null,
+          });
+        }
+        if (k === 'edge' || (k === 'halfedge' && d.edge != null)) {
+          const eid = k === 'edge' ? id : Number(d.edge);
+          if (!edges.has(eid)) {
+            edges.set(eid, {
+              id: eid,
+              source: d.source != null ? Number(d.source) : null,
+              sink: d.sink != null ? Number(d.sink) : null,
+              detail: d,
+            });
+          }
+        } else if (k === 'node') {
+          if (!nodes.has(id)) nodes.set(id, { id, edges: new Set(), detail: d });
+        }
+      }
+      edges.forEach(e => {
+        for (const nid of [e.source, e.sink]) {
+          if (nid == null) continue;
+          if (!nodes.has(nid)) nodes.set(nid, { id: nid, edges: new Set(), detail: {} });
+          nodes.get(nid).edges.add(e.id);
+        }
+      });
+      barGraphIdx = { edges, nodes, halfedges };
+      return barGraphIdx;
+    };
+    /* Static cut overlays (curve, flag, puncture) hidden while an active user cut over the
+       same edges replaces them. */
+    const replacedStaticCut = [];
+    const restoreStaticCut = () => {
+      for (const el of replacedStaticCut.splice(0)) el.style.removeProperty('visibility');
+    };
+    /* The renderer groups the marks of each static cut and names the edges it crosses, so
+       no mark lingers under the user cut and no other dashed drawing is mistaken for one. */
+    const hideReplacedStaticCut = edgeIds => {
+      const key = [...new Set(edgeIds)].sort((a, b) => a - b).join(',');
+      for (const cut of viewport.querySelectorAll('[data-linnet-cut-overlay="true"]')) {
+        if (cut.dataset.linnetCutEdges !== key) continue;
+        cut.style.visibility = 'hidden';
+        replacedStaticCut.push(cut);
+      }
+    };
+    /* What a cut through the selection consists of. Selected half-edges orient it: their
+       attached vertices seed the L side. Every cut edge needs one, so plain edges, alone or
+       mixed in, leave the cut unoriented. Both halves of one edge contradict each other. */
+    const cutSelection = () => {
+      const g = buildBarGraphIndex();
+      const edges = new Set(selected.edge);
+      const halfByEdge = new Map();
+      let contradictory = false;
+      for (const hid of selected.halfedge) {
+        const h = g.halfedges.get(hid);
+        if (!h || h.edge == null) continue;
+        edges.add(h.edge);
+        const prev = halfByEdge.get(h.edge);
+        if (!prev) halfByEdge.set(h.edge, h);
+        else if (prev.id !== h.id) contradictory = true;
+      }
+      const halves = [...halfByEdge.values()];
+      return {
+        edges,
+        halves,
+        contradictory,
+        oriented: !contradictory && halves.length > 0 && halves.length === edges.size && halves.every(h => h.node != null),
+      };
+    };
+    /* The sides a cut splits the graph into: L grows from `seeds` along uncut edges and every
+       other vertex is on R. Null unless each cut edge joining two vertices runs between L
+       and R. */
+    const cutSides = (cutSet, seeds) => {
+      const g = buildBarGraphIndex();
+      const leftNodes = new Set(seeds);
+      const queue = [...leftNodes];
+      while (queue.length) {
+        const u = queue.shift();
+        const nd = g.nodes.get(u);
+        if (!nd) continue;
+        nd.edges.forEach(eid => {
+          if (cutSet.has(eid)) return;
+          const e = g.edges.get(eid);
+          /* Initial-state edges glue a cross-section's two sides across its seam. */
+          if (!e || (e.detail['external-state'] && e.source != null && e.sink != null)) return;
+          const v = e.source === u ? e.sink : e.sink === u ? e.source : null;
+          if (v != null && !leftNodes.has(v)) { leftNodes.add(v); queue.push(v); }
+        });
+      }
+      for (const eid of cutSet) {
+        const e = g.edges.get(eid);
+        if (e && e.source != null && e.sink != null && leftNodes.has(e.source) === leftNodes.has(e.sink)) return null;
+      }
+      const rightNodes = new Set([...g.nodes.keys()].filter(n => !leftNodes.has(n)));
+      const leftEdges = new Set();
+      const rightEdges = new Set();
+      g.edges.forEach(e => {
+        if (cutSet.has(e.id)) return;
+        const inL = (e.source != null && leftNodes.has(e.source)) || (e.sink != null && leftNodes.has(e.sink));
+        if (inL) leftEdges.add(e.id);
+        else rightEdges.add(e.id);
+      });
+      return { leftNodes, rightNodes, leftEdges, rightEdges };
+    };
+    /* The L sides to try for a cut. Without half-edges it holds the first vertex if that
+       separates the graph, else one end of a cut edge, so that whether a cut separates does
+       not depend on the vertex numbering. A cut through legs alone separates nothing. */
+    const cutSeeds = ({ edges, halves, contradictory }) => {
+      const g = buildBarGraphIndex();
+      const crossed = [...edges].map(eid => g.edges.get(eid)).find(e => e && e.source != null && e.sink != null);
+      if (contradictory || !crossed) return [];
+      const seeds = halves.map(h => h.node).filter(n => n != null && g.nodes.has(n));
+      return seeds.length ? [seeds] : [Math.min(...g.nodes.keys()), crossed.source, crossed.sink].map(n => [n]);
+    };
+    /* Red dashed cut curve through the cut edges, bottom to top; through a single edge it
+       crosses that edge at right angles. Only an oriented cut (built from half-edges)
+       carries a flag, its wing pointing from L across the cut into R like the default
+       static cut flag. The user cut replaces a static cut over the same edges. */
+    const drawCutCurve = () => {
+      const g = buildBarGraphIndex();
+      const group = svgElement('g');
+      group.classList.add('linnet-cut-overlay', 'linnet-user-cut');
+      group.dataset.oriented = String(activeCut.oriented);
+      viewport.append(group);
+      const inverse = group.getScreenCTM()?.inverse();
+      if (!inverse) { group.remove(); return; }
+      const local = (el, x, y) => {
+        const p = new DOMPoint(x, y).matrixTransform(inverse.multiply(el.getScreenCTM()));
+        return [p.x, p.y];
+      };
+      const average = pts => pts.length
+        ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length]
+        : null;
+      const rectCenters = items => items.flatMap(item => [...item.querySelectorAll('rect')])
+        .map(r => local(r, r.x.baseVal.value + r.width.baseVal.value / 2, r.y.baseVal.value + r.height.baseVal.value / 2));
+      const carriers = [...svg.querySelectorAll('[data-linnet-carrier]')];
+      const unit = (x, y) => {
+        const l = Math.hypot(x, y);
+        return l > 1e-6 ? [x / l, y / l] : null;
+      };
+      const nodePoint = nid => {
+        const shape = svg.querySelector(`[data-linnet-node="${nid}"]`);
+        if (shape?.cx) return local(shape, shape.cx.baseVal.value, shape.cy.baseVal.value);
+        return average(rectCenters(targets.filter(t => t.dataset.linnetKind === 'node' && Number(t.dataset.linnetId) === nid)));
+      };
+      /* Where the cut crosses an edge, `{ p, t }` with the edge's unit tangent `t` there.
+         Native carriers: the gap between split halves, else the midpoint. Authored
+         drawings: the centre of the edge's hit regions, tangent along its vertices. */
+      const edgeCrossing = eid => {
+        if (svg.dataset.linnetRenderer !== 'native') {
+          const p = average(rectCenters(targets.filter(t => t.dataset.linnetKind !== 'node' && readDetail(t).edge === eid)));
+          const e = g.edges.get(eid);
+          const a = e?.source != null ? nodePoint(e.source) : null;
+          const b = e?.sink != null ? nodePoint(e.sink) : null;
+          return p ? { p, t: a && b ? unit(b[0] - a[0], b[1] - a[1]) : null } : null;
+        }
+        const paths = carriers.filter(c => readDetail(c).edge === eid).map(c => c.querySelector('path')).filter(Boolean);
+        const tangentAt = (path, at) => {
+          const total = path.getTotalLength();
+          const q0 = path.getPointAtLength(Math.max(0, at - 0.5)), q1 = path.getPointAtLength(Math.min(total, at + 0.5));
+          const a = local(path, q0.x, q0.y), b = local(path, q1.x, q1.y);
+          return unit(b[0] - a[0], b[1] - a[1]);
+        };
+        try {
+          if (paths.length >= 2) {
+            const a = paths[0], b = paths[paths.length - 1];
+            const la = a.getTotalLength();
+            const pa = a.getPointAtLength(la), pb = b.getPointAtLength(0);
+            const qa = local(a, pa.x, pa.y), qb = local(b, pb.x, pb.y);
+            return { p: average([qa, qb]), t: unit(qb[0] - qa[0], qb[1] - qa[1]) || tangentAt(a, la) };
+          }
+          if (paths.length === 1) {
+            const mid = paths[0].getTotalLength() / 2;
+            const q = paths[0].getPointAtLength(mid);
+            return { p: local(paths[0], q.x, q.y), t: tangentAt(paths[0], mid) };
+          }
+        } catch (_) { /* Unrendered geometry has no length. */ }
+        return null;
+      };
+      const mids = activeCut.edges.map(eid => ({ eid, ...edgeCrossing(eid) })).filter(m => m.p);
+      if (!mids.length) { group.remove(); return; }
+      hideReplacedStaticCut(activeCut.edges);
+      mids.sort((a, b) => b.p[1] - a.p[1]);
+      const first = mids[0].p, last = mids[mids.length - 1].p;
+      let dx = 0, dy = -1;
+      if (mids.length === 1 && mids[0].t) {
+        /* Perpendicular to the edge, pointing up the page like multi-edge cuts. */
+        [dx, dy] = [-mids[0].t[1], mids[0].t[0]];
+        if (dy > 1e-9 || (Math.abs(dy) <= 1e-9 && dx < 0)) { dx = -dx; dy = -dy; }
+      }
+      const span = Math.hypot(last[0] - first[0], last[1] - first[1]);
+      if (mids.length >= 2 && span > 1e-6) { dx = (last[0] - first[0]) / span; dy = (last[1] - first[1]) / span; }
+      const ext = 15.5;
+      const start = [first[0] - dx * ext, first[1] - dy * ext];
+      const end = [last[0] + dx * ext, last[1] + dy * ext];
+      const pts = [start, ...mids.map(m => m.p), end];
+      const curve = svgElement('path');
+      curve.setAttribute('d', pts.map((p, k) => `${k ? 'L' : 'M'}${p[0]} ${p[1]}`).join(' '));
+      for (const [key, value] of Object.entries({ fill: 'none', stroke: '#dc2626', 'stroke-width': 1.15, 'stroke-dasharray': '4 3', 'stroke-linecap': 'round' }))
+        curve.setAttribute(key, value);
+      const puncture = svgElement('circle');
+      for (const [key, value] of Object.entries({ cx: start[0], cy: start[1], r: 3.4, fill: '#ffffff', stroke: '#dc2626', 'stroke-width': 1.15 }))
+        puncture.setAttribute(key, value);
+      group.append(curve, puncture);
+      if (activeCut.oriented) {
+        /* Which side of the curve holds L, from each cut edge's L and R vertices. */
+        let score = 0;
+        mids.forEach(({ eid, p }, k) => {
+          const e = g.edges.get(eid);
+          const a = pts[k], b = pts[k + 2];
+          const tl = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (!e || tl < 1e-9) return;
+          const nx = -(b[1] - a[1]) / tl, ny = (b[0] - a[0]) / tl;
+          for (const nid of [e.source, e.sink]) {
+            const q = nid == null ? null : nodePoint(nid);
+            if (!q) continue;
+            score += (activeCut.sides.leftNodes.has(nid) ? 1 : -1) * ((q[0] - p[0]) * nx + (q[1] - p[1]) * ny);
+          }
+        });
+        const side = score > 0 ? -1 : 1;
+        const hoist = 5.8 * .88, fly = 5.0 * .88;
+        const base = [end[0] - dx * hoist, end[1] - dy * hoist];
+        const wing = [end[0] - dx * hoist / 2 - dy * side * fly, end[1] - dy * hoist / 2 + dx * side * fly];
+        const flag = svgElement('path');
+        flag.classList.add('linnet-cut-flag');
+        flag.setAttribute('d', `M${end[0]} ${end[1]} L${base[0]} ${base[1]} L${wing[0]} ${wing[1]} Z`);
+        flag.setAttribute('fill', '#dc2626');
+        group.append(flag);
+      }
+      cutShadeLayers.push(group);
+    };
+    const clearCutShade = () => {
+      for (const layer of cutShadeLayers) layer.remove();
+      cutShadeLayers = [];
+      restoreStaticCut();
+    };
+    const hideSelectionBar = () => {
+      if (selPanel.matches(':popover-open')) selPanel.hidePopover();
+      selPanel.remove();
+    };
+    closeSelectionBar = hideSelectionBar;
+    const syncSelectionBar = () => {
+      for (const item of targets) {
+        const k = item.dataset.linnetKind;
+        const id = Number(item.dataset.linnetId);
+        item.setAttribute('aria-pressed', String(selected[k].has(id)));
+      }
+      for (const [key, group] of edgeHighlights.entries()) {
+        const [k, rawId] = key.split(':');
+        const id = Number(rawId);
+        const on = selected[k] && selected[k].has(id);
+        group.toggleAttribute('data-selected', on);
+        if (!on) group.style.display = 'none';
+      }
+      for (const kind of ['edge', 'halfedge']) {
+        for (const id of selected[kind]) {
+          const key = `${kind}:${id}`;
+          let group = edgeHighlights.get(key);
+          if (!group) {
+            group = svg.linnetShade(kind === 'edge' ? { edges: [id] } : { half_edges: [id] });
+            viewport.append(group);
+            edgeHighlights.set(key, group);
+          }
+          group.toggleAttribute('data-selected', true);
+          group.style.display = '';
+        }
+      }
+      clearCutShade();
+      if (activeCut) {
+        const s = activeCut.sides;
+        const addCutShade = (ids, color, opacity) => {
+          if (!ids.length) return;
+          const layer = svg.linnetShade({ edges: ids }, { width: 8 });
+          layer.classList.add('linnet-cut-overlay');
+          layer.style.color = color;
+          layer.style.opacity = String(opacity);
+          viewport.append(layer);
+          cutShadeLayers.push(layer);
+        };
+        if (activeCut.part === 'L' || activeCut.part === 'ALL') addCutShade([...s.leftEdges], '#2563eb', 0.32);
+        if (activeCut.part === 'R' || activeCut.part === 'ALL') addCutShade([...s.rightEdges], '#d97706', 0.32);
+        addCutShade(activeCut.edges, '#dc2626', 0.45);
+        drawCutCurve();
+      }
+      const total = selected.node.size + selected.edge.size + selected.halfedge.size;
+      svg.classList.toggle('linnet-focus-dim', focusDim && (total > 0 || !!activeCut));
+      if (selFocusBtn) selFocusBtn.classList.toggle('is-active', focusDim && (total > 0 || !!activeCut));
+      if (selCutBtn) {
+        selCutBtn.classList.toggle('is-active', !!activeCut);
+        selCutBtn.title = activeCut
+          ? activeCut.separating
+            ? `Clear the ${activeCut.oriented ? 'oriented' : 'unoriented'} cut`
+            : 'Clear the cut (it does not separate the graph, so it has no sides or flag)'
+          : cutSelection().oriented
+            ? "Oriented cut: the selected half-edges' vertices form the L side (flagged)"
+            : 'Unoriented cut across the selected edges (no flag) · select a half-edge of each cut edge to orient it';
+      }
+      if (cutSegEl) {
+        cutSegEl.hidden = !activeCut;
+        if (activeCut) {
+          cutSegBtns.forEach(b => {
+            const p = b.dataset.part;
+            b.classList.toggle('is-active', p === activeCut.part);
+            /* A non-separating cut has no L or R side to show. */
+            b.hidden = !activeCut.separating && p !== 'C';
+            if (p === 'L') b.textContent = `L (${activeCut.sides.leftEdges.size})`;
+            else if (p === 'C') b.textContent = `Cut (${activeCut.edges.length})`;
+            else if (p === 'R') b.textContent = `R (${activeCut.sides.rightEdges.size})`;
+          });
+        }
+      }
+      /* Embedded channels have no selection bar; they still select and inspect. */
+      if (embedded || (total === 0 && !activeCut)) {
+        hideSelectionBar();
+        return;
+      }
+      selChipsEl.replaceChildren();
+      selCountEl.textContent = !activeCut
+        ? `${total} selected`
+        : activeCut.separating
+          ? `${activeCut.oriented ? 'Oriented cut' : 'Cut'} (${activeCut.edges.length})`
+          : 'Cut (not separating)';
+      const allChips = [];
+      for (const id of [...selected.edge].sort((a, b) => a - b)) allChips.push(['edge', 'e', id]);
+      for (const id of [...selected.halfedge].sort((a, b) => a - b)) allChips.push(['halfedge', 'h', id]);
+      for (const id of [...selected.node].sort((a, b) => a - b)) allChips.push(['node', 'v', id]);
+      for (const [k, p, id] of allChips.slice(0, 6)) {
+        const chip = html('span');
+        chip.className = 'linnet-selection-chip';
+        const rm = html('button', '×');
+        rm.type = 'button';
+        rm.addEventListener('click', () => {
+          selected[k].delete(id);
+          activeCut = null;
+          if (selected.node.size + selected.edge.size + selected.halfedge.size === 0) focusDim = false;
+          syncSelectionBar();
+          svg.dispatchEvent(new CustomEvent('linnet-selection-change', { bubbles: true, detail: selection() }));
+        });
+        chip.append(`${p}${id}`, rm);
+        selChipsEl.append(chip);
+      }
+      if (allChips.length > 6) selChipsEl.append(html('span', `+${allChips.length - 6}`));
+      if (!selPanel.isConnected) (selDock || popupMount).append(selPanel);
+      syncPopupTheme();
+      if (!selDock && !selPanel.matches(':popover-open')) selPanel.showPopover();
+      positionSelectionBar();
+    };
+    const clearSelectionBar = () => {
+      selected.node.clear();
+      selected.edge.clear();
+      selected.halfedge.clear();
+      activeCut = null;
+      focusDim = false;
+      multiSelect = false;
+      if (selMultiBtn) selMultiBtn.classList.remove('is-active');
+      if (pinned) close();
+      syncSelectionBar();
+      svg.dispatchEvent(new CustomEvent('linnet-selection-change', { bubbles: true, detail: selection() }));
+    };
+    if (!embedded) {
+      selCountEl = html('span');
+      selCountEl.className = 'linnet-selection-count';
+      selChipsEl = html('div');
+      selChipsEl.className = 'linnet-selection-chips';
+      cutSegEl = html('div');
+      cutSegEl.className = 'linnet-selection-seg';
+      cutSegEl.hidden = true;
+      for (const [part, cls, lbl] of [['L', 'is-l', 'L'], ['C', 'is-c', 'Cut'], ['R', 'is-r', 'R']]) {
+        const b = html('button', lbl);
+        b.type = 'button';
+        b.className = cls;
+        b.dataset.part = part;
+        b.addEventListener('click', () => {
+          if (!activeCut) return;
+          activeCut.part = activeCut.part === part ? 'ALL' : part;
+          syncSelectionBar();
+        });
+        cutSegBtns.push(b);
+        cutSegEl.append(b);
+      }
+      const mkBtn = (label, titleText, onClick) => {
+        const b = html('button', label);
+        b.type = 'button';
+        b.className = 'linnet-selection-btn';
+        if (titleText) b.title = titleText;
+        b.addEventListener('click', onClick);
+        return b;
+      };
+      const growBtn = mkBtn('+1 hop', 'Grow selection by one hop', () => {
+        const g = buildBarGraphIndex();
+        const addN = new Set(selected.node);
+        const addE = new Set(selected.edge);
+        selected.edge.forEach(eid => {
+          const e = g.edges.get(eid);
+          if (e) { if (e.source != null) addN.add(e.source); if (e.sink != null) addN.add(e.sink); }
+        });
+        addN.forEach(nid => {
+          const n = g.nodes.get(nid);
+          if (n) n.edges.forEach(eid => addE.add(eid));
+        });
+        addN.forEach(nid => selected.node.add(nid));
+        addE.forEach(eid => selected.edge.add(eid));
+        activeCut = null;
+        syncSelectionBar();
+        svg.dispatchEvent(new CustomEvent('linnet-selection-change', { bubbles: true, detail: selection() }));
+      });
+      const invertBtn = mkBtn('Invert', 'Invert edge selection', () => {
+        const g = buildBarGraphIndex();
+        const next = new Set();
+        g.edges.forEach(e => { if (!selected.edge.has(e.id)) next.add(e.id); });
+        selected.edge.clear();
+        selected.node.clear();
+        selected.halfedge.clear();
+        next.forEach(eid => selected.edge.add(eid));
+        activeCut = null;
+        syncSelectionBar();
+        svg.dispatchEvent(new CustomEvent('linnet-selection-change', { bubbles: true, detail: selection() }));
+      });
+      selFocusBtn = mkBtn('Focus', 'Dim unselected geometry', () => {
+        focusDim = !focusDim;
+        syncSelectionBar();
+      });
+      selCutBtn = mkBtn('✂ Cut', 'Unoriented cut across the selected edges (no flag) · select a half-edge of each cut edge to orient it', () => {
+        if (activeCut) { activeCut = null; syncSelectionBar(); return; }
+        const cut = cutSelection();
+        const cutIds = [...cut.edges].sort((a, b) => a - b);
+        if (!cutIds.length) return;
+        let sides = null;
+        for (const seeds of cutSeeds(cut)) sides = sides || cutSides(cut.edges, seeds);
+        const separating = !!sides;
+        const oriented = separating && cut.oriented;
+        activeCut = {
+          edges: cutIds,
+          halfEdges: oriented ? cut.halves.map(h => h.id).sort((a, b) => a - b) : [],
+          oriented,
+          separating,
+          part: 'ALL',
+          sides: sides || { leftNodes: new Set(), rightNodes: new Set(), leftEdges: new Set(), rightEdges: new Set() },
+        };
+        syncSelectionBar();
+      });
+      /* Valid Python: a Feynman diagram (physics metadata) renders a cut through
+         `DiagramStyle(cut_edges=...)`, a bare graph selects its edges. An oriented cut also
+         records its L-side half-edges, which `DiagramStyle` does not take. */
+      const copyPyBtn = mkBtn('Copy Py', 'Copy Python subgraph/cut snippet', async () => {
+        const physics = targets.some(t => {
+          const d = readDetail(t);
+          return d.particle !== undefined || d.pdg !== undefined;
+        });
+        const owner = physics ? 'diagram' : 'graph';
+        let snippet;
+        if (activeCut) {
+          const edges = `[${activeCut.edges.join(', ')}]`;
+          snippet = physics
+            ? `diagram.render(style=DiagramStyle(cut_edges=${edges}))`
+            : `graph.subgraph(edges=${edges})`;
+          if (activeCut.oriented) snippet = `cut_half_edges = [${activeCut.halfEdges.join(', ')}]  # oriented cut: L-side half-edges\n${snippet}`;
+        } else {
+          snippet = `${owner}.subgraph(${Object.entries(selection()).filter(([, v]) => v.length).map(([k, v]) => `${k}=[${v.join(', ')}]`).join(', ')})`;
+        }
+        try {
+          await navigator.clipboard.writeText(snippet);
+          copyPyBtn.textContent = 'Copied';
+          setTimeout(() => { copyPyBtn.textContent = 'Copy Py'; }, 1000);
+        } catch (_) {}
+      });
+      const clearBtn = mkBtn('Clear', 'Clear selection (Esc)', clearSelectionBar);
+      selMultiBtn = mkBtn('+ Multi', 'Keep adding tapped elements to selection (touch-friendly)', () => {
+        multiSelect = !multiSelect;
+        selMultiBtn.classList.toggle('is-active', multiSelect);
+      });
+      /* Actions wrap together below the status, so a growing status never moves them. */
+      const actions = html('div');
+      actions.className = 'linnet-selection-actions';
+      actions.append(selMultiBtn, growBtn, invertBtn, selFocusBtn, selCutBtn, copyPyBtn, clearBtn);
+      selBarEl.append(selCountEl, selChipsEl, cutSegEl, actions);
+    }
     const activate = (target, event) => {
       event.preventDefault();
-      if (event.shiftKey || event.ctrlKey || event.metaKey) {
-        const kind = target.dataset.linnetKind;
-        const id = Number(target.dataset.linnetId);
+      const kind = target.dataset.linnetKind;
+      const id = Number(target.dataset.linnetId);
+      activeCut = null;
+      if (event.shiftKey || event.ctrlKey || event.metaKey || multiSelect) {
         if (selected[kind].has(id)) selected[kind].delete(id);
         else selected[kind].add(id);
-        for (const item of targets) item.setAttribute('aria-pressed', String(selected[item.dataset.linnetKind].has(Number(item.dataset.linnetId))));
-        svg.dispatchEvent(new CustomEvent('linnet-selection-change', { bubbles: true, detail: selection() }));
+      } else {
+        const sole = selected[kind].has(id)
+          && (selected.node.size + selected.edge.size + selected.halfedge.size === 1);
+        selected.node.clear();
+        selected.edge.clear();
+        selected.halfedge.clear();
+        if (!sole) selected[kind].add(id);
       }
-      pinned = true;
-      show(target, event);
+      if (selected.node.size + selected.edge.size + selected.halfedge.size === 0) {
+        focusDim = false;
+        multiSelect = false;
+        if (selMultiBtn) selMultiBtn.classList.remove('is-active');
+      }
+      syncSelectionBar();
+      svg.dispatchEvent(new CustomEvent('linnet-selection-change', { bubbles: true, detail: selection() }));
+      pinned = selected[kind].has(id);
+      if (pinned) show(target, event);
+      else close(event);
     };
     const targetOf = event => event.target.closest && event.target.closest('[data-linnet-kind]');
     /* Domain overlays and hover share the native structural half-edge paths.
@@ -561,7 +1250,7 @@
          carriers. Preserve their painted geometry, including custom glyphs. */
       if (svg.dataset.linnetRenderer !== 'native') {
         for (const item of targets) {
-          const detail = JSON.parse(item.dataset.linnetDetail);
+          const detail = readDetail(item);
           const node = item.dataset.linnetKind === 'node';
           if (node ? !included.node.has(Number(item.dataset.linnetId))
             : !included.edge.has(detail.edge) && !included.halfedge.has(detail['half-edge'])) continue;
@@ -575,7 +1264,7 @@
         return group;
       }
       for (const carrier of carriers) {
-        const detail = JSON.parse(carrier.dataset.linnetDetail);
+        const detail = readDetail(carrier);
         if (!included.edge.has(detail.edge) && !included.halfedge.has(detail['half-edge'])) continue;
         const original = carrier.querySelector('path');
         const path = svgElement('path');
@@ -702,9 +1391,25 @@
     svg.addEventListener('click', event => {
       const target = targetOf(event);
       if (target) { activate(target, event); highlightEdge(target, target.hasAttribute('data-linnet-active')); }
+      else if (inGraph(event)) {
+        if (pinned) close(event);
+        if (selected.node.size + selected.edge.size + selected.halfedge.size > 0 || activeCut) clearSelectionBar();
+      }
     });
     svg.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { if (inspected) inspected.focus(); close(event); }
+      if (event.key === 'Escape') {
+        if (pinned) {
+          if (inspected) inspected.focus();
+          close(event);
+          return;
+        }
+        if (selected.node.size + selected.edge.size + selected.halfedge.size > 0 || activeCut) {
+          clearSelectionBar();
+          return;
+        }
+        if (inspected) inspected.focus();
+        close(event);
+      }
       const target = targetOf(event);
       if (target && (event.key === 'Enter' || event.key === ' ')) {
         activate(target, event);

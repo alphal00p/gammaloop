@@ -1,11 +1,18 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use cgmath::Point2;
+use cgmath::{EuclideanSpace, InnerSpace, Point2, Vector2};
 
 use crate::half_edge::involution::{EdgeIndex, EdgeVec, HedgePair};
 use crate::half_edge::nodestore::Topology;
 use crate::half_edge::subgraph::SubSetLike;
 use crate::half_edge::{HedgeGraph, NodeIndex, NodeVec};
+
+/// The neighbors of every item in the real rank on one side, sorted by their
+/// position, with the weight of their segment.
+type RankNeighbors = Vec<Vec<(usize, f64)>>;
+
+/// Relaxation passes that straighten the edges of a stable layered layout.
+const STABLE_PASSES: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayeredProfile {
@@ -959,22 +966,313 @@ impl<'a, E, V, H, N: Topology> LayeredWorkspace<'a, E, V, H, N> {
     }
 
     fn straighten(&mut self) {
-        self.solve_horizontal_constraints();
-        self.expand_leaf_slots();
-
-        if self.config.profile == LayeredProfile::Stable {
-            self.offset_stable_dummy_runs();
+        match self.config.profile {
+            LayeredProfile::Dot => self.place_brandes_kopf(),
+            LayeredProfile::Stable => {
+                self.solve_horizontal_constraints();
+                self.expand_leaf_slots();
+                self.offset_stable_dummy_runs();
+            }
         }
         self.center_all_layers();
     }
 
-    fn solve_horizontal_constraints(&mut self) {
-        let passes = match self.config.profile {
-            LayeredProfile::Dot => self.config.sweeps.max(1),
-            LayeredProfile::Stable => 4,
-        };
+    /// Horizontal coordinates after Brandes and Köpf ("Fast and Simple
+    /// Horizontal Coordinate Assignment", GD 2001). Each of four alignments
+    /// lines up every item with a median neighbor in the rank above or below,
+    /// scanning from the left or the right, into vertical blocks that it packs
+    /// as closely as the gaps allow; the final coordinate of an item is the
+    /// average of its two middle candidates once the four layouts share the
+    /// extent of the narrowest. Long edges thus run straight down, and an item
+    /// sits centered over an odd number of children or between an even one.
+    /// Same-rank routes sit between their two ends.
+    fn place_brandes_kopf(&mut self) {
+        let layers: Vec<&[usize]> = self.layers.iter().step_by(2).map(Vec::as_slice).collect();
+        let positions = self.item_positions();
+        let (above, below) = self.rank_neighbors(&positions);
+        let conflicts = self.type_one_conflicts(&layers, &above, &positions);
+        let gaps: Vec<Vec<f64>> = (0..self.layers.len())
+            .step_by(2)
+            .map(|rank| self.layer_separations(rank))
+            .collect();
+        let candidates = [(true, true), (true, false), (false, true), (false, false)].map(
+            |(from_top, from_left)| {
+                let neighbors = if from_top { &above } else { &below };
+                let root = self.align_blocks(
+                    &layers, neighbors, &positions, &conflicts, from_top, from_left,
+                );
+                let x = Self::compact_blocks(&layers, &gaps, &root, from_left, self.items.len());
+                (from_left, x)
+            },
+        );
 
-        for _ in 0..passes {
+        // Every layout keeps its own side of the narrowest one in place.
+        let extent = |x: &[f64]| {
+            layers.iter().flat_map(|layer| layer.iter()).fold(
+                (f64::INFINITY, f64::NEG_INFINITY),
+                |(min, max), &item| {
+                    let half = 0.5 * self.items[item].width;
+                    (min.min(x[item] - half), max.max(x[item] + half))
+                },
+            )
+        };
+        let extents = candidates.each_ref().map(|(_, x)| extent(x));
+        let Some(narrowest) = (0..4).min_by(|&a, &b| {
+            let width = |(min, max): (f64, f64)| max - min;
+            width(extents[a]).total_cmp(&width(extents[b]))
+        }) else {
+            return;
+        };
+        if !extents[narrowest].0.is_finite() {
+            return;
+        }
+        let shifts = std::array::from_fn::<f64, 4, _>(|index| {
+            if candidates[index].0 {
+                extents[narrowest].0 - extents[index].0
+            } else {
+                extents[narrowest].1 - extents[index].1
+            }
+        });
+        for layer in &layers {
+            for &item in *layer {
+                let mut x = std::array::from_fn::<f64, 4, _>(|index| {
+                    candidates[index].1[item] + shifts[index]
+                });
+                x.sort_by(f64::total_cmp);
+                self.items[item].x = 0.5 * (x[1] + x[2]);
+            }
+        }
+
+        // A cycle among the blocks would leave some unplaced; keep the order.
+        for rank in (0..self.layers.len()).step_by(2) {
+            self.resolve_layer_overlaps(rank);
+        }
+        for rank in (1..self.layers.len()).step_by(2) {
+            for position in 0..self.layers[rank].len() {
+                let item = self.layers[rank][position];
+                let ends = &self.neighbors[item];
+                if !ends.is_empty() {
+                    let x = ends.iter().map(|&(end, _)| self.items[end].x).sum::<f64>();
+                    self.items[item].x = x / ends.len() as f64;
+                }
+            }
+            self.resolve_layer_overlaps(rank);
+        }
+    }
+
+    /// The neighbors of every item in the real rank above and below, sorted by
+    /// their position, with the weight of their segment.
+    fn rank_neighbors(&self, positions: &[usize]) -> (RankNeighbors, RankNeighbors) {
+        let mut above = vec![Vec::new(); self.items.len()];
+        let mut below = vec![Vec::new(); self.items.len()];
+        for (edge, path) in self.edge_paths.iter() {
+            let weight = self.edge_weights[edge].max(0.05);
+            let last_segment = path.len().saturating_sub(2);
+            for (segment_index, segment) in path.windows(2).enumerate() {
+                let (a, b) = (segment[0], segment[1]);
+                let (upper, lower) = match self.items[b].rank.checked_sub(self.items[a].rank) {
+                    Some(2) => (a, b),
+                    _ if self.items[a].rank.checked_sub(self.items[b].rank) == Some(2) => (b, a),
+                    _ => continue,
+                };
+                let weight = if self.is_exit_segment(edge, segment_index, last_segment) {
+                    weight * self.config.route_exit_weight.max(0.0)
+                } else {
+                    weight
+                };
+                above[lower].push((upper, weight));
+                below[upper].push((lower, weight));
+            }
+        }
+        for neighbors in above.iter_mut().chain(below.iter_mut()) {
+            neighbors.sort_by_key(|&(item, _)| positions[item]);
+        }
+        (above, below)
+    }
+
+    /// Segments that cross a segment between two route items, which stays
+    /// straight in their favor: Brandes and Köpf's type 1 conflicts.
+    fn type_one_conflicts(
+        &self,
+        layers: &[&[usize]],
+        above: &[Vec<(usize, f64)>],
+        positions: &[usize],
+    ) -> HashSet<(usize, usize)> {
+        let is_route = |item: usize| matches!(self.items[item].kind, ItemKind::Dummy);
+        let mut conflicts = HashSet::new();
+        for pair in layers.windows(2) {
+            let (upper, lower) = (pair[0], pair[1]);
+            let (mut left_bound, mut scanned) = (0, 0);
+            for (position, &item) in lower.iter().enumerate() {
+                let inner = is_route(item)
+                    .then(|| {
+                        above[item]
+                            .iter()
+                            .find(|&&(neighbor, _)| is_route(neighbor))
+                    })
+                    .flatten();
+                if position + 1 != lower.len() && inner.is_none() {
+                    continue;
+                }
+                let right_bound = inner.map_or(upper.len().saturating_sub(1), |&(neighbor, _)| {
+                    positions[neighbor]
+                });
+                for &item in &lower[scanned..=position] {
+                    for &(neighbor, _) in &above[item] {
+                        if !(left_bound..=right_bound).contains(&positions[neighbor]) {
+                            conflicts.insert((neighbor, item));
+                        }
+                    }
+                }
+                (left_bound, scanned) = (right_bound, position + 1);
+            }
+        }
+        conflicts
+    }
+
+    /// The smallest distances between the centers of neighbors in a layer.
+    fn layer_separations(&self, rank: usize) -> Vec<f64> {
+        let extra_gaps = self.same_rank_label_extra_gaps(rank);
+        self.layers[rank]
+            .windows(2)
+            .enumerate()
+            .map(|(gap, pair)| {
+                0.5 * self.items[pair[0]].width
+                    + self.config.node_gap
+                    + extra_gaps.get(gap).copied().unwrap_or(0.0)
+                    + 0.5 * self.items[pair[1]].width
+            })
+            .collect()
+    }
+
+    /// Line every item up with a median neighbor in the layer scanned before
+    /// it, unless an earlier alignment in its layer crossed over, and return
+    /// the root, the first item, of every item's block.
+    fn align_blocks(
+        &self,
+        layers: &[&[usize]],
+        neighbors: &[Vec<(usize, f64)>],
+        positions: &[usize],
+        conflicts: &HashSet<(usize, usize)>,
+        from_top: bool,
+        from_left: bool,
+    ) -> Vec<usize> {
+        let mut root: Vec<usize> = (0..self.items.len()).collect();
+        let mut aligned = vec![false; self.items.len()];
+        let order: Vec<usize> = if from_top {
+            (1..layers.len()).collect()
+        } else {
+            (0..layers.len().saturating_sub(1)).rev().collect()
+        };
+        for index in order {
+            // The position of the last neighbor aligned with, which later items
+            // must not cross.
+            let mut last: Option<usize> = None;
+            let items: Vec<usize> = if from_left {
+                layers[index].to_vec()
+            } else {
+                layers[index].iter().rev().copied().collect()
+            };
+            for item in items {
+                let mut medians = weighted_medians(&neighbors[item]);
+                if !from_left {
+                    medians.reverse();
+                }
+                for neighbor in medians {
+                    if aligned[item] {
+                        continue;
+                    }
+                    let segment = if from_top {
+                        (neighbor, item)
+                    } else {
+                        (item, neighbor)
+                    };
+                    let beyond = last.is_none_or(|last| {
+                        if from_left {
+                            positions[neighbor] > last
+                        } else {
+                            positions[neighbor] < last
+                        }
+                    });
+                    if !conflicts.contains(&segment) && beyond {
+                        root[item] = root[neighbor];
+                        aligned[item] = true;
+                        last = Some(positions[neighbor]);
+                    }
+                }
+            }
+        }
+        root
+    }
+
+    /// Pack the blocks of `root` against the side they were aligned from, each
+    /// as close to its neighbors as `gaps` allow, then pull those with room on
+    /// the far side toward it.
+    fn compact_blocks(
+        layers: &[&[usize]],
+        gaps: &[Vec<f64>],
+        root: &[usize],
+        from_left: bool,
+        items: usize,
+    ) -> Vec<f64> {
+        // Separations between blocks, from the block on the packing side.
+        let mut successors = vec![Vec::<(usize, f64)>::new(); items];
+        let mut predecessors = vec![Vec::<(usize, f64)>::new(); items];
+        for (layer, gaps) in layers.iter().zip(gaps) {
+            for (gap, pair) in layer.windows(2).enumerate() {
+                let (near, far) = if from_left {
+                    (pair[0], pair[1])
+                } else {
+                    (pair[1], pair[0])
+                };
+                let (near, far) = (root[near], root[far]);
+                successors[near].push((far, gaps[gap]));
+                predecessors[far].push((near, gaps[gap]));
+            }
+        }
+        let blocks: Vec<usize> = layers
+            .iter()
+            .flat_map(|layer| layer.iter().copied())
+            .filter(|&item| root[item] == item)
+            .collect();
+        let mut pending: Vec<usize> = (0..items).map(|block| predecessors[block].len()).collect();
+        let mut queue: Vec<usize> = blocks
+            .iter()
+            .copied()
+            .filter(|&block| pending[block] == 0)
+            .collect();
+        let mut sorted = Vec::with_capacity(blocks.len());
+        while let Some(block) = queue.pop() {
+            sorted.push(block);
+            for &(next, _) in &successors[block] {
+                pending[next] -= 1;
+                if pending[next] == 0 {
+                    queue.push(next);
+                }
+            }
+        }
+        let mut x = vec![0.0_f64; items];
+        for &block in &sorted {
+            x[block] = predecessors[block]
+                .iter()
+                .map(|&(near, gap)| x[near] + gap)
+                .fold(0.0, f64::max);
+        }
+        for &block in sorted.iter().rev() {
+            let room = successors[block]
+                .iter()
+                .map(|&(far, gap)| x[far] - gap)
+                .fold(f64::INFINITY, f64::min);
+            if room.is_finite() {
+                x[block] = x[block].max(room);
+            }
+        }
+        let sign = if from_left { 1.0 } else { -1.0 };
+        (0..items).map(|item| sign * x[root[item]]).collect()
+    }
+
+    fn solve_horizontal_constraints(&mut self) {
+        for _ in 0..STABLE_PASSES {
             let mut targets = self
                 .items
                 .iter()
@@ -1353,6 +1651,7 @@ impl<'a, E, V, H, N: Topology> LayeredWorkspace<'a, E, V, H, N> {
         let mut edge_routes: EdgeVec<LayeredEdgeRoute> = (0..self.graph.n_edges())
             .map(|_| LayeredEdgeRoute::default())
             .collect();
+        let parallel_offsets = self.parallel_edge_offsets(selected_edges);
         for edge in selected_edges {
             let path = &self.edge_paths[edge.edge];
             if path.len() < 2 {
@@ -1370,12 +1669,23 @@ impl<'a, E, V, H, N: Topology> LayeredWorkspace<'a, E, V, H, N> {
                     rank_y[source_rank] + lane_offsets[edge.edge].unwrap_or(self.config.edge_gap);
                 Point2::new(0.5 * (self.items[source].x + self.items[sink].x), y)
             } else {
-                let source_y = self.item_rank_y(source, rank_y, rank_heights);
-                let sink_y = self.item_rank_y(sink, rank_y, rank_heights);
-                Point2::new(
-                    0.5 * (self.items[source].x + self.items[sink].x),
-                    0.5 * (source_y + sink_y),
-                )
+                let source_point = self.item_point(source, rank_y, rank_heights);
+                let sink_point = self.item_point(sink, rank_y, rank_heights);
+                // Across the line from the lower to the higher item, whichever
+                // way each parallel edge points.
+                let (first, second) = if source < sink {
+                    (source_point, sink_point)
+                } else {
+                    (sink_point, source_point)
+                };
+                let along = second - first;
+                let length = along.magnitude();
+                let across = if length > 0.0 {
+                    Vector2::new(-along.y, along.x) / length
+                } else {
+                    Vector2::unit_x()
+                };
+                first.midpoint(second) + across * parallel_offsets[edge.edge]
             };
             edge_positions[edge.edge] = Some(point);
             edge_routes[edge.edge] = self.edge_route(edge.edge, path, rank_y, rank_heights);
@@ -1387,6 +1697,40 @@ impl<'a, E, V, H, N: Topology> LayeredWorkspace<'a, E, V, H, N> {
             edge_routes,
             ranks: rank_output,
         }
+    }
+
+    /// Offsets across their line of parallel edges between neighboring ranks,
+    /// which would otherwise all run along it: symmetric about it, the route
+    /// gap apart beside their labels. Any other edge keeps its line.
+    fn parallel_edge_offsets(&self, selected_edges: &[LayoutEdge]) -> EdgeVec<f64> {
+        let mut offsets: EdgeVec<f64> = (0..self.graph.n_edges()).map(|_| 0.0).collect();
+        let mut groups = BTreeMap::<(usize, usize), Vec<EdgeIndex>>::new();
+        for edge in selected_edges {
+            if let [a, b] = self.edge_paths[edge.edge][..] {
+                if self.items[a].rank != self.items[b].rank {
+                    groups
+                        .entry((a.min(b), a.max(b)))
+                        .or_default()
+                        .push(edge.edge);
+                }
+            }
+        }
+        for edges in groups.values().filter(|edges| edges.len() > 1) {
+            let widths: Vec<f64> = edges
+                .iter()
+                .map(|&edge| self.geometry.edge_label_widths[edge].max(0.0))
+                .collect();
+            let mut offset = 0.0;
+            let mut placed = vec![0.0; edges.len()];
+            for index in 1..edges.len() {
+                offset += self.config.edge_gap + 0.5 * (widths[index - 1] + widths[index]);
+                placed[index] = offset;
+            }
+            for (&edge, placed) in edges.iter().zip(placed) {
+                offsets[edge] = placed - 0.5 * offset;
+            }
+        }
+        offsets
     }
 
     fn edge_route(
@@ -1446,6 +1790,26 @@ impl<'a, E, V, H, N: Topology> LayeredWorkspace<'a, E, V, H, N> {
             LayeredRouteExit::Down => Some(Point2::new(self.items[item].x, y - offset)),
         }
     }
+}
+
+/// The weighted medians of `neighbors`, sorted by position: the one that
+/// splits their total weight, or the two on either side of an exact split.
+fn weighted_medians(neighbors: &[(usize, f64)]) -> Vec<usize> {
+    let total: f64 = neighbors.iter().map(|&(_, weight)| weight).sum();
+    let half = 0.5 * total;
+    let tolerance = 1e-9 * total;
+    let mut before = 0.0;
+    for (index, &(neighbor, weight)) in neighbors.iter().enumerate() {
+        before += weight;
+        if before < half - tolerance {
+            continue;
+        }
+        return match neighbors.get(index + 1) {
+            Some(&(next, _)) if before <= half + tolerance => vec![neighbor, next],
+            _ => vec![neighbor],
+        };
+    }
+    Vec::new()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1526,6 +1890,7 @@ fn intervals_overlap(a_start: f64, a_end: f64, b_start: f64, b_end: f64) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::half_edge::builder::HedgeGraphBuilder;
     use crate::half_edge::layout::test::PendingIdentification;
 
     fn geometry<E, V, H, N: Topology>(graph: &HedgeGraph<E, V, H, N>) -> LayeredGeometry {
@@ -1569,5 +1934,128 @@ mod tests {
                 assert_eq!(pending.1.sink, compacted.1.sink);
             }
         }
+    }
+
+    /// A Dot layout of `nodes` vertices joined by directed `edges`.
+    fn dot_layout(nodes: usize, edges: &[(usize, usize)]) -> (HedgeGraph<(), ()>, LayeredOutput) {
+        let mut builder = HedgeGraphBuilder::new();
+        let ids: Vec<_> = (0..nodes).map(|_| builder.add_node(())).collect();
+        for &(source, sink) in edges {
+            builder.add_edge(ids[source], ids[sink], (), true);
+        }
+        let graph: HedgeGraph<(), ()> = builder.build();
+        let output = graph.layered_layout(
+            &graph.full_filter(),
+            &LayeredConfig::default(),
+            &geometry(&graph),
+        );
+        (graph, output)
+    }
+
+    fn x(output: &LayeredOutput, node: usize) -> f64 {
+        output.node_positions[NodeIndex(node)].unwrap().x
+    }
+
+    /// An edge across several ranks runs straight down through all of them,
+    /// even next to a short path between the same ends.
+    #[test]
+    fn dot_layouts_route_long_edges_straight() {
+        let (_, output) = dot_layout(4, &[(0, 1), (1, 2), (2, 3), (0, 3), (0, 2)]);
+        for edge in [EdgeIndex(3), EdgeIndex(4)] {
+            let route = &output.edge_routes[edge];
+            let mut points: Vec<_> = route.source.iter().chain(&route.sink).collect();
+            points.extend(output.edge_positions[edge].as_ref());
+            assert!(!points.is_empty());
+            for point in &points {
+                assert!((point.x - points[0].x).abs() < 1e-9, "{points:?}");
+            }
+        }
+    }
+
+    /// A parent sits centered over an odd number of children and between an
+    /// even one, and a diamond is symmetric about its axis.
+    #[test]
+    fn dot_layouts_center_parents_over_their_children() {
+        let (_, three) = dot_layout(4, &[(0, 1), (0, 2), (0, 3)]);
+        assert!((x(&three, 0) - x(&three, 2)).abs() < 1e-9);
+        assert!((x(&three, 1) + x(&three, 3) - 2.0 * x(&three, 2)).abs() < 1e-9);
+        let (_, two) = dot_layout(3, &[(0, 1), (0, 2)]);
+        assert!((2.0 * x(&two, 0) - x(&two, 1) - x(&two, 2)).abs() < 1e-9);
+        let (_, diamond) = dot_layout(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]);
+        assert!((x(&diamond, 0) - x(&diamond, 3)).abs() < 1e-9);
+        assert!((2.0 * x(&diamond, 0) - x(&diamond, 1) - x(&diamond, 2)).abs() < 1e-9);
+    }
+
+    /// Vertices of one rank keep their order and at least the node gap between
+    /// their boxes.
+    #[test]
+    fn dot_layouts_never_overlap_vertices_of_a_rank() {
+        let complete = [
+            (0, 3),
+            (0, 4),
+            (0, 5),
+            (1, 3),
+            (1, 4),
+            (1, 5),
+            (2, 3),
+            (2, 4),
+            (2, 5),
+        ];
+        let crossing = [
+            (0, 2),
+            (0, 5),
+            (1, 3),
+            (1, 4),
+            (2, 6),
+            (3, 6),
+            (4, 7),
+            (5, 7),
+            (0, 7),
+        ];
+        for (nodes, edges) in [(6, &complete[..]), (8, &crossing[..])] {
+            let (_, output) = dot_layout(nodes, edges);
+            let config = LayeredConfig::default();
+            let mut by_rank = BTreeMap::<usize, Vec<f64>>::new();
+            for (node, rank) in output.ranks.iter() {
+                by_rank
+                    .entry(rank.unwrap())
+                    .or_default()
+                    .push(x(&output, node.0));
+            }
+            for xs in by_rank.values_mut() {
+                xs.sort_by(f64::total_cmp);
+                for pair in xs.windows(2) {
+                    // Boxes are 0.4 wide in these tests.
+                    assert!(pair[1] - pair[0] >= 0.4 + config.node_gap - 1e-9, "{xs:?}");
+                }
+            }
+            assert!(output
+                .node_positions
+                .iter()
+                .all(|(_, point)| point.is_some()));
+        }
+    }
+
+    /// Parallel edges spread symmetrically across the line between their ends,
+    /// at least the route gap apart, whether they join neighboring ranks or
+    /// run through route items across several.
+    #[test]
+    fn dot_layouts_separate_parallel_edges() {
+        let config = LayeredConfig::default();
+        let (_, output) = dot_layout(2, &[(0, 1), (0, 1), (0, 1)]);
+        let mut xs: Vec<f64> = (0..3)
+            .map(|edge| output.edge_positions[EdgeIndex(edge)].unwrap().x)
+            .collect();
+        let axis = x(&output, 0);
+        assert!((x(&output, 1) - axis).abs() < 1e-9);
+        xs.sort_by(f64::total_cmp);
+        assert!((xs[0] + xs[2] - 2.0 * axis).abs() < 1e-9 && (xs[1] - axis).abs() < 1e-9);
+        for pair in xs.windows(2) {
+            assert!(pair[1] - pair[0] >= config.edge_gap - 1e-9, "{xs:?}");
+        }
+
+        let (_, output) = dot_layout(3, &[(0, 1), (1, 2), (0, 2), (0, 2)]);
+        let [a, b] = [2, 3].map(|edge| output.edge_positions[EdgeIndex(edge)].unwrap().x);
+        assert!((a - b).abs() >= config.edge_gap, "{a} {b}");
     }
 }

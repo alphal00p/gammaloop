@@ -1419,3 +1419,273 @@ fn public_native_curve_splits_layers_and_route_points_behave() {
 "#;
     render(&base, &renderer, "native-geometry.typ", source);
 }
+
+#[test]
+fn public_overlays_legend_and_visual_alphabet_behave() {
+    let (base, renderer) = staged(&[
+        (
+            "physics-edge-style.typ",
+            include_str!("../../../assets/embedded/drawing/templates/physics-edge-style.typ"),
+        ),
+        PHYSICS_STYLE[1],
+        (
+            "visual-alphabet.typ",
+            include_str!("../../../assets/embedded/drawing/templates/visual-alphabet.typ"),
+        ),
+    ]);
+    let source = r##"#set page(width: 17.6cm, height: auto, margin: 6mm, fill: white)
+#import "@preview/cetz:0.5.1" as cetz
+#import "crates/linnest/typst/src/lib.typ" as linnest
+#import "visual-alphabet.typ" as alphabet
+#import linnest: curve, draw, graph, layout, legend, overlays
+
+// 1. Convex hull drops interior, collinear, and duplicate points.
+#let tri-only = overlays.rounded-hull(((0, 0), (4, 0), (2, 3)), 0.5, steps: 4)
+#let tri-with-interior = overlays.rounded-hull(((0, 0), (4, 0), (2, 3), (2, 1), (2, 0), (0, 0)), 0.5, steps: 4)
+#assert.eq(tri-only.len(), tri-with-interior.len())
+#let disc-dup = overlays.rounded-hull(((1, 2), (1, 2)), 0.5, steps: 4)
+#assert(disc-dup.len() >= 12)
+
+// 2. vertex-hull accepts both Typst labels and string names, and cut-through threads edges.
+#let g = graph.build({
+  graph.node(<a>, pos: graph.pos(x: -1, y: 0.7))
+  graph.node(<b>, pos: graph.pos(x: -1, y: -0.7))
+  graph.node(<c>, pos: graph.pos(x: 1, y: 0.7))
+  graph.node(<d>, pos: graph.pos(x: 1, y: -0.7))
+  graph.edge(<top>, graph.source(<a>), graph.sink(<c>), particle: "d")
+  graph.edge(<bot>, graph.source(<b>), graph.sink(<d>), particle: "d")
+  graph.edge(<l>, graph.source(<a>), graph.sink(<b>), particle: "a")
+  graph.edge(<r>, graph.source(<c>), graph.sink(<d>), particle: "g")
+  graph.edge(<p1>, graph.source(<c>), graph.sink(<a>), particle: "plain")
+  graph.edge(<p2>, graph.source(<d>), graph.sink(<b>), particle: "plain")
+})
+#let cut-g = graph.cut-edges(
+  g,
+  (p1: (group: "p1", y: 0.7), p2: (group: "p2", y: -0.7)),
+  x: (left: -2.2, right: 2.2),
+)
+#assert.eq(graph.boundaries(cut-g).len(), 4)
+#let solved = layout(graph.style(cut-g, unit: 7mm), steps: 0, epochs: 0)
+#draw(solved, padding: 0.7, draw-after: (sg, bounds) => {
+  overlays.vertex-hull(sg, (<a>, <b>, <c>), radius: 0.45)
+  overlays.vertex-hull(sg, ("a", "b", "d"), radius: 0.35, color: rgb("#2563eb"))
+  overlays.endpoint-clusters(sg, fills: (p1: blue.transparentize(82%), p2: orange.transparentize(82%)))
+  overlays.seam-cuts(sg, bounds, pad-y: 0.4)
+  overlays.cut-through(sg, (<bot>, <top>))
+  overlays.counterterm((0, 0), scheme: "ms-bar")
+  overlays.counterterm((0.5, 0), scheme: "on-shell")
+  overlays.counterterm((1.0, 0), scheme: "unspecified")
+  overlays.puncture((-0.5, 0), orientation: "out")
+  overlays.rooted-cut-ray((0, -1.2), angle: 30deg, length: 1.0, show-puncture: true)
+  overlays.rooted-cut-ray((0, -1.2), angle: -30deg, length: 1.0, show-puncture: false)
+})
+
+// 3. Multi-over under-path and zero-gap short-circuit.
+#cetz.canvas(length: 7mm, {
+  let u = curve.line((-1.5, 0), (1.5, 0))
+  let o1 = curve.line((-0.6, -0.7), (-0.6, 0.7))
+  let o2 = curve.line((0.6, -0.7), (0.6, 0.7))
+  overlays.under-path(u, (o1, o2), gap: 0.35, stroke: black + 1pt)
+  overlays.under-path(u, o1, gap: 0.0, stroke: black + 0.5pt)
+})
+
+// 4. Strip-to-annulus embedding + half-edge cut styling (`overlays.cut-edge-style` & `overlays.half-edge-style`).
+#let cut-styled = overlays.cut-edge-style(
+  (source-style: (stroke: black + 0.9pt), sink-style: (stroke: black + 0.9pt)),
+  (<top>, <bot>),
+  initial-state: true,
+)
+#let cut-hairline = overlays.cut-edge-style(
+  (source-style: (stroke: black + 0.9pt), sink-style: (stroke: black + 0.9pt)),
+  (<top>, <bot>),
+  initial-state: true,
+  endpoint: "hairline",
+  show-bridge: true,
+)
+#let general-he = overlays.half-edge-style(
+  (source-style: (stroke: black + 0.9pt), sink-style: (stroke: black + 0.9pt)),
+  gap: 0.4,
+  show-bridge: true,
+)
+#let ann-check = overlays.to-annulus(solved)
+#assert(
+  graph.edges(ann-check.graph).any(e => (
+    (e.source == none) != (e.sink == none)
+      and type(e.at("data", default: none)) == dictionary
+      and e.data.at("annulus-seam", default: false) == true
+  )),
+  message: "to-annulus should tag mapped dangling seam edges with annulus-seam: true",
+)
+#let top-edge = graph.edges(solved).find(e => e.at("name", default: none) == <top>)
+#let top-styled = (cut-styled.source-style)((eid: top-edge.edge, edge: top-edge, source-half-edge: top-edge.source, sink-half-edge: top-edge.sink))
+#assert(
+  top-styled.first().at("split-gap", default: 0) == 0.40,
+  message: "cut-edge-style should match graph.build label names like <top> via edge.edge.name",
+)
+#let dashed-cut = overlays.cut-edge-style(
+  (source-style: (stroke: (paint: black, thickness: 1.4pt, dash: (0.1em, 0.45em), cap: "round")), sink-style: (stroke: (paint: black, thickness: 1.4pt, dash: (0.1em, 0.45em), cap: "round"))),
+  (<top>,),
+)
+#let dashed-styled = (dashed-cut.source-style)((eid: top-edge.edge, edge: top-edge, source-half-edge: top-edge.source, sink-half-edge: top-edge.sink))
+#assert(
+  dashed-styled.first().at("split-gap", default: 0) >= 0.75
+    and dashed-styled.first().stroke.cap == "round",
+  message: "dashed cut edges should preserve cap: round and auto-widen split-gap",
+)
+#draw(solved, unit: 7mm, source-style: cut-styled.source-style, sink-style: cut-styled.sink-style)
+#draw(solved, unit: 7mm, source-style: general-he.source-style, sink-style: general-he.sink-style)
+#overlays.draw-annulus(
+  solved,
+  unit: 7mm,
+  source-style: cut-styled.source-style,
+  sink-style: cut-styled.sink-style,
+  cluster-fills: (p1: blue.transparentize(82%), p2: orange.transparentize(82%)),
+  show-grid: true,
+)
+#overlays.draw-annulus(
+  solved,
+  unit: 7mm,
+  source-style: cut-hairline.source-style,
+  sink-style: cut-hairline.sink-style,
+)
+
+// 5. Visual alphabet (all groups + FeynKit preset + single-group bar) and legend.key with width: auto.
+#alphabet.vocabulary(linnest, groups: ("propagators", "vertices", "cuts", "uv"))
+#alphabet.vocabulary(linnest, colors: alphabet.palettes.feynkit, groups: ("propagators", "uv"))
+#alphabet.vocabulary(linnest, groups: ("propagators",), particles: (("d", [quark]), ("a", [photon])))
+#legend.key(
+  title: [Auto width check],
+  (
+    (title: [Left], items: ((legend.under-crossing-swatch(), [crossing]),)),
+    (title: [Right], width: auto, items: ((legend.under-crossing-swatch(color: red), [auto]),)),
+  ),
+)
+"##;
+    render(&base, &renderer, "overlays-legend-behavior.typ", source);
+}
+
+#[test]
+fn public_unified_layout_hyperparameters_behave() {
+    let (base, renderer) = staged(&[]);
+    let source = r##"
+#import "crates/linnest/typst/src/lib.typ": graph, layout, layouts
+
+#let g = graph.build({
+  graph.node(<a>)
+  graph.node(<b>)
+  graph.edge(<in0>, graph.sink(<a>))
+  graph.edge(<in1>, graph.sink(<a>))
+  graph.edge(<mid>, graph.source(<a>), graph.sink(<b>))
+  graph.edge(<out0>, graph.source(<b>))
+  graph.edge(<out1>, graph.source(<b>))
+})
+
+#let ext-len(solved) = {
+  let nodes = graph.nodes(solved)
+  let edges = graph.edges(solved)
+  let lens = ()
+  for e in edges {
+    if e.source == none and e.sink != none {
+      let n = nodes.at(e.sink.node)
+      lens.push(calc.sqrt(calc.pow(e.pos.x - n.pos.x, 2) + calc.pow(e.pos.y - n.pos.y, 2)))
+    } else if e.sink == none and e.source != none {
+      let n = nodes.at(e.source.node)
+      lens.push(calc.sqrt(calc.pow(e.pos.x - n.pos.x, 2) + calc.pow(e.pos.y - n.pos.y, 2)))
+    }
+  }
+  lens.sum() / lens.len()
+}
+
+// 1. Unified `algorithm` + `external-length` lengthens external half-edges across impred and force.
+#let imp-base = layout(g, algorithm: "impred", iterations: 200)
+#let imp-long = layout(g, algorithm: "impred", iterations: 200, external-length: 2.0)
+#assert(ext-len(imp-long) > ext-len(imp-base) * 1.35)
+
+#let force-base = layout(g, algorithm: "force", iterations: 40, pull: 1.0)
+#let force-long = layout(g, algorithm: "force", iterations: 40, pull: 1.0, external-length: 2.0)
+#assert(ext-len(force-long) > ext-len(force-base) * 1.35)
+
+// 2. Semantic `layouts.options` groups (including `routing`) forward cleanly into ImPrEd.
+#let opts = layouts.options(
+  solver: (algorithm: "impred", steps: 120),
+  spring: (length: 2.8, strength: 2.2),
+  repulsion: (strength: 2.4, edge-node: 3.5),
+  constraints: (external-pull: 0.6, external-length: 1.5),
+  routing: (parallel-balance: 1.0, level: true),
+  labels: (room: false),
+)
+#let grouped = layout(g, ..opts)
+#assert(graph.nodes(grouped).len() == 2)
+"##;
+    render(&base, &renderer, "unified-layout-behavior.typ", source);
+}
+
+/// Huge tree spacings lay a branching tree out to finite positions, and a
+/// negative setting, which Typst's `str` writes with the minus sign U+2212,
+/// keeps every other setting instead of resetting them to the default Force
+/// layout.
+#[test]
+fn public_layout_reads_huge_and_negative_settings() {
+    let (base, renderer) = staged(&[]);
+    let source = r##"
+#import "crates/linnest/typst/src/lib.typ": graph, layout
+
+#let finite(solved) = {
+  let points = graph.nodes(solved).map(n => n.pos)
+  points += graph.edges(solved).map(e => e.pos).filter(p => p != none)
+  points.all(p => (p.x, p.y).all(v => not float(v).is-nan() and not float(v).is-infinite()))
+}
+
+#let branching = graph.parse("digraph { a -> b -> c; a -> d; }").first()
+#for algorithm in ("force", "basin-hopping", "stochastic-fire") {
+  for spacing in ((tree-dy: 1e200), (tree-dx: 1e200), (tree-dx: 1e200, tree-dy: 1e200)) {
+    let solved = layout(branching, algorithm: algorithm, length-scale: 0.35, steps: 4, epochs: 2, ..spacing)
+    assert(finite(solved), message: algorithm + " " + repr(spacing) + " lays out non-finite positions")
+  }
+}
+
+#let tree = graph.parse("digraph { a -> b -> c -> d -> e; a -> f; a -> g; a -> h; }").first()
+#let positions(solved) = graph.nodes(solved).map(n => (n.pos.x, n.pos.y))
+#let rank-step(dy) = {
+  let nodes = graph.nodes(layout(tree, algorithm: "stochastic-fire", tree-dy: dy, steps: 0, epochs: 0))
+  nodes.at(1).pos.y - nodes.at(0).pos.y
+}
+#assert(rank-step(-1.5) * rank-step(1.5) < 0, message: "a negative tree-dy must flip the ranks")
+#let short(algorithm) = positions(layout(
+  tree,
+  algorithm: algorithm,
+  length-scale: 0.35,
+  tree-dy: -1.5,
+  steps: 4,
+  epochs: 2,
+))
+#assert(short("stochastic-fire") != short("force"), message: "a negative tree-dy must keep the algorithm")
+"##;
+    render(
+        &base,
+        &renderer,
+        "huge-negative-settings-behavior.typ",
+        source,
+    );
+
+    let fixture = base
+        .path()
+        .join(TEMPLATES)
+        .join("negative-overflow-behavior.typ");
+    fs::write(
+        &fixture,
+        r##"
+#import "crates/linnest/typst/src/lib.typ": graph, layout
+#let g = graph.parse("digraph { a -> b -> c -> d -> e; a -> f; a -> g; a -> h; }").first()
+#let result = layout(g, algorithm: "stochastic-fire", length-scale: 0.35, tree-dy: -6e307, steps: 4, epochs: 2)
+"##,
+    )
+    .unwrap();
+    let error = renderer
+        .compile_template(&fixture, fixture.with_extension("svg"), &[])
+        .expect_err("a negative tree spread beyond f64 must be refused");
+    assert!(
+        error.to_string().contains("spread the start"),
+        "expected the overflowing-spread diagnostic, got {error}"
+    );
+}

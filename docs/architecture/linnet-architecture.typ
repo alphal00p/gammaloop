@@ -166,7 +166,8 @@ DOT text/file
 Invisible endpoint nodes represent dangling edges. `dir` controls superficial orientation, while
 the endpoint side determines underlying flow. Serialization maps caller data into the DOT data
 types and writes through a caller-provided `fmt::Write` or `io::Write`. Written graphs keep their
-indices: every named node carries `id=`, edges carry their ids and half-edges their ports, so
+indices: every named node carries `id=`, edges carry their ids and half-edges their ports and
+compass points (`a:3:w`), so
 parsing the output restores each node, edge and half-edge at its index instead of ordering named
 nodes by name (`v10` before `v2`); with pending identifications, live nodes are written at their
 rank. Applications layer their own attributes onto one `DotGraph` by these indices. DOT parsing separately

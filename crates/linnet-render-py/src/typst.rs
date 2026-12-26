@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::PathBuf;
 
+use linnet::half_edge::layout::impred::ImpredConfig;
 use pyo3::class::gc::{PyTraverseError, PyVisit};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -843,6 +844,7 @@ typst_string_enum! {
         Force => "force",
         Impred => "impred",
         Anneal => "anneal",
+        StochasticFire => "stochastic-fire",
         Tree => "tree",
         Dot => "dot",
         StableLayered => "stable-layered",
@@ -1691,10 +1693,9 @@ impl FieldSpec {
             _ => None,
         };
         if let Some(number) = numeric {
+            // ImPrEd ranges are checked per pass by `validate_impred_pass`.
             let valid = match self.python {
-                "tree_dx" | "tree_dy" | "impred_step_scale" => number > 0.0,
-                "impred_external_max_points" => number == 0.0 || number >= 5.0,
-                "impred_contract_chord_ratio" => (0.0..=1.0).contains(&number),
+                "tree_dx" | "tree_dy" => number > 0.0,
                 "node_radius" | "thickness" => number >= 0.0,
                 _ => true,
             };
@@ -2769,6 +2770,11 @@ const LAYOUT_FIELDS: &[FieldSpec] = &[
         ValueRule::NonNegativeNumber,
     ),
     FieldSpec::new(
+        "impred_external_length",
+        "impred-external-length",
+        ValueRule::NonNegativeFiniteNumber,
+    ),
+    FieldSpec::new(
         "impred_external_max_points",
         "impred-external-max-points",
         ValueRule::NonNegativeInt,
@@ -2793,6 +2799,11 @@ const LAYOUT_FIELDS: &[FieldSpec] = &[
         "impred-node-edge-strength",
         ValueRule::NonNegativeNumber,
     ),
+    FieldSpec::new(
+        "impred_edge_repulsion",
+        "impred-edge-repulsion",
+        ValueRule::NonNegativeFiniteNumber,
+    ),
     FieldSpec::new("impred_steps", "impred-steps", ValueRule::NonNegativeInt),
     FieldSpec::new(
         "impred_step_scale",
@@ -2813,9 +2824,7 @@ const LAYOUT_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("steps", "steps", ValueRule::NonNegativeInt),
     FieldSpec::new("seed", "seed", ValueRule::NonNegativeInt),
     FieldSpec::new("step", "step", ValueRule::Number),
-    FieldSpec::new("step_shrink", "step-shrink", ValueRule::Number),
     FieldSpec::new("cool", "cool", ValueRule::Number),
-    FieldSpec::new("accept_floor", "accept-floor", ValueRule::Number),
     FieldSpec::new("early_tolerance", "early-tol", ValueRule::NonNegativeNumber),
     FieldSpec::new("temperature", "temp", ValueRule::NonNegativeNumber),
     FieldSpec::new("delta", "delta", ValueRule::NonNegativeNumber),
@@ -2889,7 +2898,6 @@ const LAYOUT_FIELDS: &[FieldSpec] = &[
     ),
     FieldSpec::new("edge_vertex_repulsion", "gamma-ev", ValueRule::Number),
     FieldSpec::new("epsilon", "eps", ValueRule::NonNegativeNumber),
-    FieldSpec::new("incremental_energy", "incremental-energy", ValueRule::Bool),
     FieldSpec::new(
         "algorithm",
         "layout-algo",
@@ -2965,12 +2973,12 @@ impl PyLayoutSettings {
     #[new]
     #[pyo3(
         signature = (**kwargs),
-        text_signature = "(*, impred_spacing=..., impred_repulsion=..., impred_attraction=..., impred_parallel_balance=..., impred_pull=..., impred_pull_balance=..., impred_pull_attachment=..., impred_external_max_points=..., impred_split_length_ratio=..., impred_contract_chord_ratio=..., impred_edge_clearance=..., impred_node_edge_strength=..., impred_steps=..., impred_step_scale=..., impred_level=..., impred_labels=..., subgraph=..., viewport_width=..., viewport_height=..., tree_dx=..., tree_dy=..., steps=..., seed=..., step=..., step_shrink=..., cool=..., accept_floor=..., early_tolerance=..., temperature=..., delta=..., beta=..., spring_strength=..., spring_length_scale=..., initial_repulsion=..., repulsion_growth=..., centering_strength=..., epochs=..., crossing_penalty=..., dangling_repulsion=..., dangling_centroid_repulsion=..., external_pull=..., external_pull_balance=..., external_pull_attachment=..., edge_edge_repulsion=..., directional_force=..., internal_label_length_scale=..., external_label_length_scale=..., label_spring=..., label_charge=..., label_steps=..., label_layout=..., label_step=..., label_early_tolerance=..., label_max_delta_scale=..., edge_vertex_repulsion=..., epsilon=..., incremental_energy=..., algorithm=..., nodes=..., direction=..., rank_align=..., roots=..., rank_same=..., route_edge_weight=..., route_exit_weight=..., route_label_width_scale=..., route_label_width_cap=..., z_spring=..., z_spring_growth=..., length_scale=...)"
+        text_signature = "(*, impred_spacing=..., impred_repulsion=..., impred_attraction=..., impred_parallel_balance=..., impred_pull=..., impred_pull_balance=..., impred_pull_attachment=..., impred_external_length=..., impred_external_max_points=..., impred_split_length_ratio=..., impred_contract_chord_ratio=..., impred_edge_clearance=..., impred_node_edge_strength=..., impred_edge_repulsion=..., impred_steps=..., impred_step_scale=..., impred_level=..., impred_labels=..., subgraph=..., viewport_width=..., viewport_height=..., tree_dx=..., tree_dy=..., steps=..., seed=..., step=..., cool=..., early_tolerance=..., temperature=..., delta=..., beta=..., spring_strength=..., spring_length_scale=..., initial_repulsion=..., repulsion_growth=..., centering_strength=..., epochs=..., crossing_penalty=..., dangling_repulsion=..., dangling_centroid_repulsion=..., external_pull=..., external_pull_balance=..., external_pull_attachment=..., edge_edge_repulsion=..., directional_force=..., internal_label_length_scale=..., external_label_length_scale=..., label_spring=..., label_charge=..., label_steps=..., label_layout=..., label_step=..., label_early_tolerance=..., label_max_delta_scale=..., edge_vertex_repulsion=..., epsilon=..., algorithm=..., nodes=..., direction=..., rank_align=..., roots=..., rank_same=..., route_edge_weight=..., route_exit_weight=..., route_label_width_scale=..., route_label_width_cap=..., z_spring=..., z_spring_growth=..., length_scale=...)"
     )]
     #[gen_stub(skip)]
     fn new(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
         Ok(Self {
-            passes: vec![parse_options(kwargs, LAYOUT_FIELDS)?],
+            passes: vec![layout_pass(kwargs)?],
         })
     }
 
@@ -2991,12 +2999,12 @@ impl PyLayoutSettings {
 
     #[pyo3(
         signature = (**kwargs),
-        text_signature = "($self, *, impred_spacing=..., impred_repulsion=..., impred_attraction=..., impred_parallel_balance=..., impred_pull=..., impred_pull_balance=..., impred_pull_attachment=..., impred_external_max_points=..., impred_split_length_ratio=..., impred_contract_chord_ratio=..., impred_edge_clearance=..., impred_node_edge_strength=..., impred_steps=..., impred_step_scale=..., impred_level=..., impred_labels=..., subgraph=..., viewport_width=..., viewport_height=..., tree_dx=..., tree_dy=..., steps=..., seed=..., step=..., step_shrink=..., cool=..., accept_floor=..., early_tolerance=..., temperature=..., delta=..., beta=..., spring_strength=..., spring_length_scale=..., initial_repulsion=..., repulsion_growth=..., centering_strength=..., epochs=..., crossing_penalty=..., dangling_repulsion=..., dangling_centroid_repulsion=..., external_pull=..., external_pull_balance=..., external_pull_attachment=..., edge_edge_repulsion=..., directional_force=..., internal_label_length_scale=..., external_label_length_scale=..., label_spring=..., label_charge=..., label_steps=..., label_layout=..., label_step=..., label_early_tolerance=..., label_max_delta_scale=..., edge_vertex_repulsion=..., epsilon=..., incremental_energy=..., algorithm=..., nodes=..., direction=..., rank_align=..., roots=..., rank_same=..., route_edge_weight=..., route_exit_weight=..., route_label_width_scale=..., route_label_width_cap=..., z_spring=..., z_spring_growth=..., length_scale=...)"
+        text_signature = "($self, *, impred_spacing=..., impred_repulsion=..., impred_attraction=..., impred_parallel_balance=..., impred_pull=..., impred_pull_balance=..., impred_pull_attachment=..., impred_external_length=..., impred_external_max_points=..., impred_split_length_ratio=..., impred_contract_chord_ratio=..., impred_edge_clearance=..., impred_node_edge_strength=..., impred_edge_repulsion=..., impred_steps=..., impred_step_scale=..., impred_level=..., impred_labels=..., subgraph=..., viewport_width=..., viewport_height=..., tree_dx=..., tree_dy=..., steps=..., seed=..., step=..., cool=..., early_tolerance=..., temperature=..., delta=..., beta=..., spring_strength=..., spring_length_scale=..., initial_repulsion=..., repulsion_growth=..., centering_strength=..., epochs=..., crossing_penalty=..., dangling_repulsion=..., dangling_centroid_repulsion=..., external_pull=..., external_pull_balance=..., external_pull_attachment=..., edge_edge_repulsion=..., directional_force=..., internal_label_length_scale=..., external_label_length_scale=..., label_spring=..., label_charge=..., label_steps=..., label_layout=..., label_step=..., label_early_tolerance=..., label_max_delta_scale=..., edge_vertex_repulsion=..., epsilon=..., algorithm=..., nodes=..., direction=..., rank_align=..., roots=..., rank_same=..., route_edge_weight=..., route_exit_weight=..., route_label_width_scale=..., route_label_width_cap=..., z_spring=..., z_spring_growth=..., length_scale=...)"
     )]
     #[gen_stub(skip)]
     fn then(&self, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
         let mut passes = self.passes.clone();
-        passes.push(parse_options(kwargs, LAYOUT_FIELDS)?);
+        passes.push(layout_pass(kwargs)?);
         Ok(Self { passes })
     }
 
@@ -3014,6 +3022,66 @@ impl PyLayoutSettings {
     fn native(&self) -> NativeValue {
         NativeValue::Array(self.passes.iter().cloned().map(NativeValue::Dict).collect())
     }
+}
+
+/// Parse one layout pass and reject ImPrEd values its layout would refuse.
+fn layout_pass(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<BTreeMap<String, NativeValue>> {
+    let pass = parse_options(kwargs, LAYOUT_FIELDS)?;
+    validate_impred_pass(&pass)?;
+    Ok(pass)
+}
+
+/// Check the pass's concrete ImPrEd values with the defaults the layout fills
+/// in for the others, so invalid settings fail at construction rather than
+/// during rendering. Inherited, automatic, and module values resolve later.
+fn validate_impred_pass(pass: &BTreeMap<String, NativeValue>) -> PyResult<()> {
+    let mut config = ImpredConfig::default();
+    for (key, value) in pass {
+        let Some(option) = key.strip_prefix("impred-") else {
+            continue;
+        };
+        let (number, count) = match value {
+            NativeValue::Int(value) => (*value as f64, usize::try_from(*value).ok()),
+            NativeValue::Float(value) => (*value, None),
+            _ => continue,
+        };
+        let count = || {
+            count.ok_or_else(|| {
+                PyValueError::new_err(format!("{} must be a count", key.replace('-', "_")))
+            })
+        };
+        match option {
+            "step-scale" => {
+                let step_scale = count()?;
+                if step_scale == 0 {
+                    return Err(PyValueError::new_err("impred_step_scale must be positive"));
+                }
+                config.step_scale = step_scale;
+            }
+            "external-max-points" => config.external_max_points = count()?,
+            "spacing" => config.target = number,
+            "repulsion" => config.repulsion = number,
+            "attraction" => config.attraction = number,
+            "parallel-balance" => config.parallel_attraction_balance = number,
+            "pull" => config.pull = number,
+            "pull-balance" => config.pull_balance = number,
+            "external-length" => config.external_length = number,
+            "split-length-ratio" => config.split_length_ratio = number,
+            "contract-chord-ratio" => config.contract_chord_ratio = number,
+            "edge-clearance" => config.edge_clearance = number,
+            "node-edge-strength" => config.node_edge_strength = number,
+            "edge-repulsion" => config.edge_repulsion = number,
+            "pull-attachment" if !number.is_finite() || number < 0.0 => {
+                return Err(PyValueError::new_err(
+                    "impred_pull_attachment must be finite and nonnegative",
+                ));
+            }
+            _ => {}
+        }
+    }
+    config
+        .validate()
+        .map_err(|error| PyValueError::new_err(format!("invalid ImPrEd settings: {error}")))
 }
 
 const DRAW_FIELDS: &[FieldSpec] = &[
@@ -3415,8 +3483,8 @@ pyo3_stub_gen::inventory::submit! {
         import typing
 
         class PyLayoutSettings:
-            def __new__(cls, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., step_shrink: _Number = ..., cool: _Number = ..., accept_floor: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., incremental_energy: _Boolean = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings: ...
-            def then(self, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., step_shrink: _Number = ..., cool: _Number = ..., accept_floor: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., incremental_energy: _Boolean = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings: ...
+            def __new__(cls, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings: ...
+            def then(self, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings: ...
     "# }
 }
 

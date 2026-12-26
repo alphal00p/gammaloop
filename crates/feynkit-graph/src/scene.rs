@@ -5,7 +5,8 @@ use std::f64::consts::{PI, TAU};
 
 use feynkit_model::{LineKind, Model, Particle, ParticleId};
 use linnest::svg::{
-    Config, Dash, Details, EdgeDrawing, LabelSource, NodeDrawing, Pattern, Scene, Stroke,
+    AnnulusOverlay, Config, CutOverlay, Dash, Details, EdgeDrawing, LabelSource, NodeDrawing,
+    Pattern, Scene, SceneOverlays, SeamOverlay, Stroke,
 };
 use linnest::{TypstEdgeSpec, TypstEndpointSpec, TypstGraphSpec, TypstNodeSpec};
 use linnet::half_edge::EdgeAccessors;
@@ -13,7 +14,7 @@ use linnet::half_edge::involution::{EdgeIndex, Orientation};
 use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 use serde_json::{Map, Value};
 
-use crate::{DiagramError, FeynmanDiagram, LoopMomentumBasis};
+use crate::{DiagramCut, DiagramEndpoint, DiagramError, FeynmanDiagram, LoopMomentumBasis};
 
 /// The physics palette of `physics-edge-style.typ` and the highlight paints.
 const INK: &str = "#3d2645";
@@ -47,6 +48,16 @@ pub struct SceneOptions {
     pub show_edge_index: bool,
     pub show_node_index: bool,
     pub split_initial_state: bool,
+    /// Draw vertical cobalt-blue initial-state seam rays on opened cross-sections.
+    pub show_seam_cuts: bool,
+    /// Render periodic cross-section diagrams on the canonical conformal annulus.
+    pub annulus: bool,
+    /// Optional uniform external half-edge length scale (`impred-external-length`).
+    pub external_length: Option<f64>,
+    /// Optional index into `FeynmanDiagram::cuts()` to draw with L/R shading and cut ray.
+    pub cut_index: Option<usize>,
+    /// Optional explicit physical edge IDs to cut (for arbitrary cuts on any diagram).
+    pub cut_edges: Option<Vec<usize>>,
     /// Refine the layout around drawn labels in short warm passes.
     pub label_feedback: bool,
     /// Explicit `impred-*` layout options.
@@ -63,6 +74,11 @@ impl Default for SceneOptions {
             show_edge_index: false,
             show_node_index: false,
             split_initial_state: true,
+            show_seam_cuts: true,
+            annulus: false,
+            external_length: None,
+            cut_index: None,
+            cut_edges: None,
             label_feedback: false,
             layout: Map::new(),
         }
@@ -166,6 +182,7 @@ impl FeynmanDiagram {
                         label: None,
                         rectangular: false,
                         fill: "none".into(),
+                        literal_fill: false,
                         stroke,
                         details,
                     },
@@ -390,6 +407,7 @@ impl FeynmanDiagram {
                     flow: drawing.flow,
                     momentum: options.momentum_arrows,
                     momentum_offset: options.momentum_arrow_offset,
+                    split_gap: 0.0,
                     label,
                     details,
                 },
@@ -398,7 +416,32 @@ impl FeynmanDiagram {
 
         // Open sewn initial-state connections into their two original halves.
         // The inspection IDs remain those of the unsplit physics graph.
+        let mut opened_initial_states = false;
         if options.split_initial_state {
+            // Identify which vertices belong to the left (amplitude) side from
+            // the diagram's first physical cut, so antifermion legs (whose
+            // fermion-flow `source` sits on the right side) still place their
+            // left/right opened halves on the matching seam without crossing.
+            let mut left_dense_nodes = BTreeSet::new();
+            if let Some(first_cut) = self.cuts().first() {
+                let mut ends_by_edge = BTreeMap::new();
+                for (id, ends, _) in self.edges() {
+                    ends_by_edge.insert(id, ends);
+                }
+                for half in &first_cut.left.half_edges {
+                    if let Some(ends) = ends_by_edge.get(&half.edge) {
+                        let v = match half.endpoint {
+                            DiagramEndpoint::Source => ends.source,
+                            DiagramEndpoint::Target => ends.target,
+                        };
+                        if let Some(v) = v
+                            && let Some(&dense_idx) = dense.get(&v)
+                        {
+                            left_dense_nodes.insert(dense_idx);
+                        }
+                    }
+                }
+            }
             let initial_count = edges
                 .iter()
                 .filter(|(spec, drawing)| {
@@ -407,6 +450,7 @@ impl FeynmanDiagram {
                         && drawing.details.get("external-state").is_some()
                 })
                 .count();
+            opened_initial_states = initial_count > 0;
             let mut initial_index = 0;
             let mut opened = Vec::new();
             for (spec, drawing) in edges {
@@ -416,18 +460,43 @@ impl FeynmanDiagram {
                     .and_then(Value::as_str)
                     .is_some();
                 if initial && spec.source.is_some() && spec.sink.is_some() {
-                    let mut left = spec.clone();
-                    left.sink = None;
-                    let mut right = spec;
-                    right.source = None;
-                    let y = (initial_index as f64 - (initial_count - 1) as f64 / 2.0) * 4.0;
+                    let source_is_left = spec
+                        .source
+                        .as_ref()
+                        .is_some_and(|s| left_dense_nodes.contains(&s.node));
+                    let sink_is_left = spec
+                        .sink
+                        .as_ref()
+                        .is_some_and(|s| left_dense_nodes.contains(&s.node));
+                    let swap_sides = sink_is_left && !source_is_left;
+                    let mut source_half = spec.clone();
+                    source_half.sink = None;
+                    let mut sink_half = spec;
+                    sink_half.source = None;
+                    let (mut left, mut right) = if swap_sides {
+                        (sink_half, source_half)
+                    } else {
+                        (source_half, sink_half)
+                    };
+                    let y = ((initial_count as f64 - 1.0) / 2.0 - initial_index as f64) * 4.0;
+                    let seam_y = format!("y:@seam{initial_index}");
                     initial_index += 1;
-                    for (edge, side) in [(&mut left, -1.0), (&mut right, 1.0)] {
-                        edge.statements
-                            .insert("pos".into(), format!("{},{y}", side * EXTERNAL_SPACING));
-                        edge.statements.insert("pos-mode".into(), "pin".into());
-                        edge.statements.insert("pos-z".into(), "0".into());
-                        edge.statements.insert("pos-z-mode".into(), "pin".into());
+                    for (edge, side, x_group) in
+                        [(&mut left, -1.0, "-left"), (&mut right, 1.0, "+right")]
+                    {
+                        for (key, value) in [
+                            ("group-start-x", "true".to_owned()),
+                            ("group-start-y", "true".to_owned()),
+                            ("pin", format!("x:@{x_group},{seam_y}")),
+                            ("pos", format!("{},{y}", side * EXTERNAL_SPACING)),
+                            ("pos-mode", "pin".to_owned()),
+                            ("pos-x-set", "true".to_owned()),
+                            ("pos-y-set", "true".to_owned()),
+                            ("pos-z", "0".to_owned()),
+                            ("pos-z-mode", "pin".to_owned()),
+                        ] {
+                            edge.statements.insert(key.to_owned(), value);
+                        }
                     }
                     let mut left_drawing = drawing.clone();
                     let mut right_drawing = drawing;
@@ -437,10 +506,10 @@ impl FeynmanDiagram {
                         .and_then(Value::as_str)
                         .unwrap_or("edge")
                         .to_owned();
-                    left_drawing
+                    left_drawing.details.insert("name", format!("{name}-left"));
+                    right_drawing
                         .details
-                        .insert("name", format!("{name}-source"));
-                    right_drawing.details.insert("name", format!("{name}-sink"));
+                        .insert("name", format!("{name}-right"));
                     opened.push((left, left_drawing));
                     opened.push((right, right_drawing));
                 } else {
@@ -465,7 +534,21 @@ impl FeynmanDiagram {
             }
         }
         let (edge_specs, edge_drawings) = edges.into_iter().unzip();
-        Ok(Scene {
+        let mut layout = options.layout.clone();
+        if !layout.contains_key("impred-external-length") {
+            if let Some(len) = options.external_length {
+                layout.insert("impred-external-length".into(), Value::from(len));
+            } else if opened_initial_states {
+                layout.insert("impred-external-length".into(), Value::from(2.0));
+            }
+        }
+        let mut overlays = SceneOverlays::default();
+        if options.annulus {
+            overlays.annulus = Some(AnnulusOverlay::default());
+        } else if opened_initial_states && options.show_seam_cuts {
+            overlays.seam_cuts = Some(SeamOverlay::default());
+        }
+        let mut scene = Scene {
             graph: TypstGraphSpec {
                 name: self.name().map(str::to_owned),
                 data: None,
@@ -481,11 +564,127 @@ impl FeynmanDiagram {
             // Notebook captions carry the name; callers can request an SVG title.
             title: None,
             pages,
-            layout: options.layout.clone(),
+            layout,
             layout_passes: Vec::new(),
             layout_edges: None,
             label_feedback: options.label_feedback,
-        })
+            overlays,
+        };
+        if let Some(cut_idx) = options.cut_index {
+            let cut = self
+                .cuts()
+                .get(cut_idx)
+                .ok_or_else(|| DiagramError::UnknownCut {
+                    cut: cut_idx,
+                    cuts: self.cuts().len(),
+                })?;
+            self.apply_cut_overlay(&mut scene, cut);
+        }
+        if let Some(cut_edges) = &options.cut_edges {
+            self.apply_explicit_cut_edges(&mut scene, cut_edges)?;
+        }
+        Ok(scene)
+    }
+
+    /// Build a visual-alphabet scene highlighting one physical cross-section [`DiagramCut`]:
+    /// hollow left ($L$) vs solid right ($R$) amplitude vertices, Option A bare-split
+    /// cut propagators (`0.40`, dashed `0.78`), red dashed final-state cut curve with
+    /// oriented puncture & flag, and blue initial-state seam rays (or canonical annulus).
+    pub fn to_cut_scene(
+        &self,
+        cut: &DiagramCut,
+        lmb: Option<&LoopMomentumBasis>,
+        options: &SceneOptions,
+    ) -> Result<Scene, DiagramError> {
+        let base_options = SceneOptions {
+            cut_index: None,
+            cut_edges: None,
+            ..options.clone()
+        };
+        let mut scene = self.to_scene(None, &BTreeSet::new(), lmb, &base_options)?;
+        self.apply_cut_overlay(&mut scene, cut);
+        Ok(scene)
+    }
+
+    fn apply_explicit_cut_edges(
+        &self,
+        scene: &mut Scene,
+        physical_edges: &[usize],
+    ) -> Result<(), DiagramError> {
+        let total_edges = self.edges().count();
+        for &eid in physical_edges {
+            if eid >= total_edges {
+                return Err(DiagramError::UnknownEdge {
+                    edge: eid,
+                    edges: total_edges,
+                });
+            }
+        }
+        let wanted: BTreeSet<usize> = physical_edges.iter().copied().collect();
+        let cut_scene_edges: Vec<usize> = scene
+            .edges
+            .iter()
+            .enumerate()
+            .filter_map(|(scene_idx, drawing)| {
+                let phys = drawing.details.get("edge").and_then(Value::as_u64)? as usize;
+                wanted.contains(&phys).then_some(scene_idx)
+            })
+            .collect();
+        if !cut_scene_edges.is_empty() {
+            // A plain edge list carries no left/right half-edges, so the cut is
+            // unoriented and draws no flag.
+            let mut overlay = CutOverlay::new(cut_scene_edges);
+            overlay.flag = false;
+            scene.overlays.cuts.push(overlay);
+        }
+        Ok(())
+    }
+
+    fn apply_cut_overlay(&self, scene: &mut Scene, cut: &DiagramCut) {
+        let mut endpoints_by_edge = BTreeMap::new();
+        for (id, ends, _) in self.edges() {
+            endpoints_by_edge.insert(id, ends);
+        }
+        let side_vertices = |half_edges: &[crate::DiagramHalfEdge]| -> BTreeSet<usize> {
+            let mut verts = BTreeSet::new();
+            for half in half_edges {
+                if let Some(ends) = endpoints_by_edge.get(&half.edge) {
+                    let v = match half.endpoint {
+                        DiagramEndpoint::Source => ends.source,
+                        DiagramEndpoint::Target => ends.target,
+                    };
+                    if let Some(v) = v {
+                        verts.insert(v.0);
+                    }
+                }
+            }
+            verts
+        };
+        let left_vertices = side_vertices(&cut.left.half_edges);
+        let right_vertices = side_vertices(&cut.right.half_edges);
+        for node in &mut scene.nodes {
+            if let Some(vid) = node.details.get("node").and_then(Value::as_u64) {
+                let vid = vid as usize;
+                if left_vertices.contains(&vid) {
+                    node.fill = "#ffffff".to_owned();
+                } else if right_vertices.contains(&vid) {
+                    node.fill = INK.to_owned();
+                }
+            }
+        }
+        let cut_physical_edges: BTreeSet<usize> = cut.cut.iter().map(|h| h.edge.0).collect();
+        let cut_scene_edges: Vec<usize> = scene
+            .edges
+            .iter()
+            .enumerate()
+            .filter_map(|(scene_idx, drawing)| {
+                let phys = drawing.details.get("edge").and_then(Value::as_u64)? as usize;
+                cut_physical_edges.contains(&phys).then_some(scene_idx)
+            })
+            .collect();
+        if !cut_scene_edges.is_empty() {
+            scene.overlays.cuts.push(CutOverlay::new(cut_scene_edges));
+        }
     }
 
     /// The faded, dotted stroke of everything outside a highlighted region.
@@ -584,6 +783,7 @@ impl SceneOptions {
             },
             momentum: self.momentum_arrows,
             momentum_offset: self.momentum_arrow_offset,
+            split_gap: 0.0,
             label: None,
             details: Details::default(),
         }
@@ -645,6 +845,7 @@ impl SceneOptions {
                 label: None,
                 rectangular: false,
                 fill: "url(#linnest-process-hatch)".into(),
+                literal_fill: false,
                 stroke: Stroke {
                     paint: INK.into(),
                     width: 0.7,
@@ -661,6 +862,7 @@ impl SceneOptions {
             label_feedback: self.label_feedback,
             layout_passes: Vec::new(),
             layout_edges: None,
+            overlays: SceneOverlays::default(),
         };
         for (is_incoming, particles) in [(true, incoming), (false, outgoing)] {
             for (rank, id) in particles.iter().enumerate() {
@@ -1128,5 +1330,220 @@ mod tests {
             .unwrap();
         assert!(vacuum.edges.is_empty());
         assert_eq!(vacuum.nodes[0].radius, PROCESS_BLOB_RADIUS);
+    }
+
+    #[test]
+    fn cross_section_cut_and_arbitrary_cut_scenes_render_cleanly() {
+        let model = Model::qed();
+        // Forward-scattering QED 2-loop cross-section (e+ e- -> gamma* -> e+ e- + photon exchange).
+        let xs = crate::FeynmanDiagram::from_dot(
+            model,
+            r#"digraph qed_xs {
+                final_state="e-,e+|e-,e+,a";
+                v0 -> v1 [id=0, particle="e-", is_cut=0];
+                v0 -> v1 [id=1, particle="e+", is_cut=1];
+                v1 -> v2 [id=2, particle="a"];
+                v2 -> v3 [id=3, particle="e-"];
+                v3 -> v4 [id=4, particle="e-"];
+                v4 -> v5 [id=5, particle="e-"];
+                v5 -> v2 [id=6, particle="e-"];
+                v3 -> v5 [id=7, particle="a"];
+                v4 -> v0 [id=8, particle="a"];
+            }"#,
+        )
+        .unwrap();
+        assert!(
+            !xs.cuts().is_empty(),
+            "QED cross-section should have physical cuts"
+        );
+        let cut = xs
+            .cuts()
+            .iter()
+            .max_by_key(|c| c.cut.len())
+            .unwrap()
+            .clone();
+
+        let render_svg = |scene: &Scene| -> String {
+            let metrics: Vec<_> = scene
+                .title
+                .iter()
+                .chain(&scene.pages)
+                .map(|p| p.estimated_metrics().unwrap())
+                .collect();
+            let typeset = scene.typeset_mathml(&metrics).unwrap();
+            scene.render(&typeset).unwrap()
+        };
+
+        // 1. Default cross-section strip: blue IS seam rays + impred-external-length: 2.0.
+        let xs_strip_scene = xs
+            .to_scene(
+                None,
+                &BTreeSet::new(),
+                None,
+                &SceneOptions {
+                    momentum_arrows: true,
+                    ..SceneOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            xs_strip_scene.layout.get("impred-external-length"),
+            Some(&serde_json::json!(2.0))
+        );
+        assert!(xs_strip_scene.overlays.seam_cuts.is_some());
+        let xs_strip_svg = render_svg(&xs_strip_scene);
+        assert!(xs_strip_svg.contains(linnest::overlays::COLOR_SEAM));
+
+        // 2. Physical cut strip: L hollow / R solid vertices + Option A bare split + red cut ray + blue seam rays.
+        let cut_strip_scene = xs
+            .to_cut_scene(
+                &cut,
+                None,
+                &SceneOptions {
+                    momentum_arrows: true,
+                    ..SceneOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(cut_strip_scene.overlays.cuts.len(), 1);
+        // A physical `DiagramCut` is oriented by its left half-edges: flagged.
+        assert!(cut_strip_scene.overlays.cuts[0].flag);
+        assert!(cut_strip_scene.nodes.iter().any(|n| n.fill == "#ffffff"));
+        assert!(cut_strip_scene.nodes.iter().any(|n| n.fill == INK));
+        let cut_strip_svg = render_svg(&cut_strip_scene);
+        assert!(cut_strip_svg.contains(linnest::overlays::COLOR_CUT));
+        assert!(cut_strip_svg.contains(linnest::overlays::COLOR_SEAM));
+        // Viewers find the drawn cut by its physical edges, not their scene indices.
+        let cut_edges: BTreeSet<_> = cut.cut.iter().map(|half| half.edge.0).collect();
+        assert_ne!(
+            cut_edges.iter().copied().collect::<Vec<_>>(),
+            cut_strip_scene.overlays.cuts[0].edges
+        );
+        let cut_edges: Vec<_> = cut_edges.iter().map(usize::to_string).collect();
+        let cut_group = format!(r#"data-linnet-cut-edges="{}""#, cut_edges.join(","));
+        assert_eq!(cut_strip_svg.matches(&cut_group).count(), 1);
+
+        // 3. Physical cut annulus: canonical conformal annulus + central puncture + blue IS & red FS rays.
+        let cut_annulus_scene = xs
+            .to_cut_scene(
+                &cut,
+                None,
+                &SceneOptions {
+                    momentum_arrows: true,
+                    annulus: true,
+                    ..SceneOptions::default()
+                },
+            )
+            .unwrap();
+        assert!(cut_annulus_scene.overlays.annulus.is_some());
+        let cut_annulus_svg = render_svg(&cut_annulus_scene);
+        assert_eq!(cut_annulus_svg.matches(&cut_group).count(), 1);
+        assert!(cut_annulus_svg.contains(linnest::overlays::COLOR_CUT));
+        assert!(cut_annulus_svg.contains(linnest::overlays::COLOR_SEAM));
+
+        // 4. General arbitrary cut (`cut_edges`) on a non-cross-section 1-loop amplitude (auto-widened dashed phi).
+        let bubble = one_loop();
+        let amp_cut_scene = bubble
+            .to_scene(
+                None,
+                &BTreeSet::new(),
+                None,
+                &SceneOptions {
+                    momentum_arrows: true,
+                    cut_edges: Some(vec![1, 2]),
+                    ..SceneOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(amp_cut_scene.overlays.cuts.len(), 1);
+        // A plain `cut_edges` list is unoriented: no flag.
+        assert!(!amp_cut_scene.overlays.cuts[0].flag);
+        let amp_cut_svg = render_svg(&amp_cut_scene);
+        assert!(amp_cut_svg.contains(linnest::overlays::COLOR_CUT));
+
+        // 5. Record real ImPrEd + Conformal Wrap LayoutTrace & build upgraded interactive HTML gallery.
+        let trace = cut_strip_scene
+            .record_layout_trace(&linnest::svg::TraceOptions {
+                progress_every: 4,
+                max_frames: 72,
+                include_annulus_morph: true,
+                annulus_morph_frames: 24,
+            })
+            .unwrap();
+        assert!(trace.frames.len() >= 25);
+        assert_eq!(trace.frames[0].phase, "EC-planar seed");
+        assert_eq!(trace.frames.last().unwrap().phase, "Conformal wrap");
+        assert!(trace.overlays.cuts[0].flag);
+        // Live half-edges carry the ids of the static `#linnet-halfedge-*` anchors,
+        // and opened initial-state halves link back to their physical edge.
+        for edge in &trace.edges {
+            for (end, half_edge) in [
+                (edge.source, edge.source_half_edge),
+                (edge.sink, edge.sink_half_edge),
+            ] {
+                assert_eq!(end.is_some(), half_edge.is_some(), "{edge:?}");
+                if let Some(half_edge) = half_edge {
+                    let anchor = format!("#linnet-halfedge-{half_edge}?");
+                    assert!(cut_strip_svg.contains(&anchor), "{anchor}");
+                }
+            }
+        }
+        assert!(trace.edges.iter().any(|edge| edge.link_id.is_some()));
+        let amp_trace = amp_cut_scene.live_layout_trace(false).unwrap();
+        assert!(!amp_trace.overlays.cuts[0].flag);
+
+        let mut gallery = linnest::svg::HtmlGallery::new("QED Cross-Section — Live Layout & Cuts");
+        gallery.options.subtitle = Some(
+            "EC-planar → ImPrEd → Conformal wrap · Strip | Annulus | Both linked hover".to_owned(),
+        );
+        gallery.options.autoplay_trace = true;
+        gallery.push(linnest::svg::HtmlCard {
+            id: "cut-0".to_owned(),
+            title: "Physical cut #0 — live ImPrEd + Conformal Wrap".to_owned(),
+            section: Some("Physical cuts".to_owned()),
+            subtitle: Some(format!(
+                "{} frames · click '■ Final SVG' for Strip / Annulus / Both compare",
+                trace.frames.len()
+            )),
+            tags: vec!["e3".to_owned(), "e5".to_owned(), "annulus".to_owned()],
+            views: vec![
+                linnest::svg::HtmlView::new("Strip", cut_strip_svg.clone()),
+                linnest::svg::HtmlView::new("Annulus", cut_annulus_svg.clone()),
+            ],
+            trace: Some(trace),
+        });
+        gallery.push(linnest::svg::HtmlCard {
+            id: "xs-overview".to_owned(),
+            title: "QED 2-loop cross-section".to_owned(),
+            section: Some("Overview".to_owned()),
+            subtitle: Some("xs.render() · blue IS seams + external_length=2.0".to_owned()),
+            tags: vec!["xs".to_owned(), "2-loop".to_owned()],
+            views: vec![linnest::svg::HtmlView::new("Strip", xs_strip_svg.clone())],
+            trace: None,
+        });
+        gallery.push(linnest::svg::HtmlCard {
+            id: "amp-cut".to_owned(),
+            title: "1-loop scalar bubble cut".to_owned(),
+            section: Some("Amplitudes".to_owned()),
+            subtitle: Some("cut_edges=[1, 2] · auto-widened dashed phi".to_owned()),
+            tags: vec!["e1".to_owned(), "e2".to_owned(), "dashed".to_owned()],
+            views: vec![linnest::svg::HtmlView::new("Strip", amp_cut_svg.clone())],
+            trace: Some(amp_trace),
+        });
+        let gallery_html = gallery.render();
+        assert!(gallery_html.contains("data-global-view=\"Annulus\""));
+        assert!(gallery_html.contains("data-global-view=\"__both__\""));
+        assert!(gallery_html.contains("class=\"trace-panel\""));
+        assert!(gallery_html.contains("data-linnet-interactive=\"true\""));
+
+        if let Ok(dir) = std::env::var("LINNEST_DUMP_SVG_DIR") {
+            let dir = std::path::Path::new(&dir);
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("py-xs-strip.svg"), &xs_strip_svg).unwrap();
+            std::fs::write(dir.join("py-cut-strip.svg"), &cut_strip_svg).unwrap();
+            std::fs::write(dir.join("py-cut-annulus.svg"), &cut_annulus_svg).unwrap();
+            std::fs::write(dir.join("py-amp-cut.svg"), &amp_cut_svg).unwrap();
+            std::fs::write(dir.join("linnest-gallery-demo.html"), &gallery_html).unwrap();
+        }
     }
 }

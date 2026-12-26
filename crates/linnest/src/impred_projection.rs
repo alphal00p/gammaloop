@@ -1044,6 +1044,20 @@ impl ProjectionSession {
                 }
             })
             .collect();
+        let raw_edge_lengths: Vec<f64> = (0..graph.n_edges())
+            .map(|edge| {
+                crate::TypstGraph::positive_statement_f64(
+                    &graph[EdgeIndex(edge)].statements,
+                    "spring-length",
+                )
+                .unwrap_or(1.0)
+            })
+            .collect();
+        let edge_lengths = if raw_edge_lengths.iter().all(|&scale| scale == 1.0) {
+            Vec::new()
+        } else {
+            raw_edge_lengths
+        };
         Ok(ImpredLayout {
             positions: keys
                 .iter()
@@ -1064,6 +1078,7 @@ impl ProjectionSession {
             samples: keys.iter().map(|key| key.starts_with("b:")).collect(),
             nodes_fixed: graph.layout_config.layout_nodes.nodes_are_fixed(),
             labels,
+            edge_lengths,
         })
     }
 

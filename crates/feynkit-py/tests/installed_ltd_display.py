@@ -133,6 +133,22 @@ def main(directory):
     )
     ltd, data = check(triangle, "triangle", directory)
     assert len(ltd) == 3
+    # The live Marimo widget's compact transport references anchor details
+    # from one table at the end of the SVG.
+    view = ltd.render()
+    external_metrics_snapshot(view)
+    widget = view._widget_html()
+    assert "data-linnet-detail-ref=" in widget and "data-linnet-details" in widget
+    assert payload(widget) == data
+    (directory / "widget-ltd-triangle.html").write_text(widget, encoding="utf-8")
+    # Style overrides change neither which labels the explorer paints nor
+    # the room Rust reserves for them.
+    for name, style in (
+        ("unindexed", hep.diagram.DiagramStyle(show_edge_index=False)),
+        ("particles", hep.diagram.DiagramStyle(show_particle=True)),
+    ):
+        styled = external_metrics_snapshot(ltd.render(style=style)).to_html()
+        (directory / f"ltd-{name}.html").write_text(styled, encoding="utf-8")
     # Dispatch retains the concrete native types, algebra and constructor
     # conventions, rather than wrapping the results in an opaque common object.
     for method, expected in [

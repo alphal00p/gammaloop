@@ -54,6 +54,7 @@ fn fixture_scene(marker: &str) -> Scene {
                 label: Some(index),
                 rectangular: true,
                 fill: "#edf3e7".into(),
+                literal_fill: false,
                 stroke: stroke.clone(),
                 details: [
                     ("fixture", marker.to_owned()),
@@ -77,6 +78,7 @@ fn fixture_scene(marker: &str) -> Scene {
                 flow: Some(index != 2),
                 momentum: false,
                 momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
+                split_gap: 0.0,
                 label: Some(if index == 0 { 4 } else { 3 }),
                 details: [
                     ("fixture", marker.to_owned()),
@@ -104,6 +106,7 @@ fn fixture_scene(marker: &str) -> Scene {
         layout_passes: Vec::new(),
         layout_edges: None,
         label_feedback: false,
+        overlays: Default::default(),
     }
 }
 

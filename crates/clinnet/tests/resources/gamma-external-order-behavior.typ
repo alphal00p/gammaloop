@@ -100,7 +100,7 @@
   assert(edges.at(eid).pos.y == y)
   // Layout constraints are exposed by canonical DOT, not public statements.
   let edge-dot = graph.dot(cross-section).split("\n").find(
-    line => line.contains("[id=" + str(eid) + " "),
+    line => line.contains("->") and line.contains("[id=" + str(eid) + " "),
   )
   assert(edge-dot.contains("y:@is_cut-"))
 }
@@ -164,7 +164,7 @@
         for (i, y) in (5, -5, 5, -5).enumerate() {
           assert(edges.at(i).pos.y == y)
           let edge-dot = graph.dot(g).split("\n").find(
-            line => line.contains("[id=" + str(i) + " "),
+            line => line.contains("->") and line.contains("[id=" + str(i) + " "),
           )
           assert(edge-dot.contains("x:@"))
           assert(edge-dot.contains("y:") == is-cross-section)

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use linnest::ForceLayoutStream;
+use linnest::{ForceLayoutStream, ImpredStream, LayoutFrame};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::pyclass;
 use pyo3::prelude::pymethods;
@@ -194,8 +194,168 @@ impl PyLayoutStream {
     }
 }
 
+fn to_py_frame(frame: LayoutFrame) -> PyLayoutFrame {
+    PyLayoutFrame {
+        paths: frame
+            .paths
+            .into_iter()
+            .map(|path| path.into_iter().map(|point| (point.x, point.y)).collect())
+            .collect(),
+        nodes: frame
+            .nodes
+            .into_iter()
+            .map(|point| (point.x, point.y))
+            .collect(),
+        edges: frame
+            .edges
+            .into_iter()
+            .map(|point| (point.x, point.y))
+            .collect(),
+        iteration: frame.iteration,
+        done: frame.done,
+        max_movement: frame.max_movement,
+    }
+}
+
+/// Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.
+///
+/// Backed directly by `linnet::ImpredLayoutSession`, supporting incremental
+/// stepping, live crossing-free vertex dragging (`set_drag` / `clear_drag`),
+/// dynamic vertex pinning (`set_pinned` / `clear_pins`), and cooling reheat.
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
+#[pyclass(unsendable, name = "ImpredStream")]
+#[pyo3(module = "symbolica.community.graph")]
+pub(crate) struct PyImpredStream {
+    stream: ImpredStream,
+    every: usize,
+    started: bool,
+    finished: bool,
+}
+
+#[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
+#[pymethods]
+impl PyImpredStream {
+    /// Start an interactive crossing-free ImPrEd stream from a DOT graph.
+    #[staticmethod]
+    #[pyo3(signature = (dot, *, every=4, steps=None, spacing=None, external_length=None))]
+    fn from_dot(
+        dot: &str,
+        every: usize,
+        steps: Option<usize>,
+        spacing: Option<f64>,
+        external_length: Option<f64>,
+    ) -> PyResult<Self> {
+        if every == 0 {
+            return Err(PyValueError::new_err("every must be greater than zero"));
+        }
+        let mut opts = serde_json::Map::new();
+        opts.insert(
+            "layout-algo".to_owned(),
+            serde_json::Value::String("impred".to_owned()),
+        );
+        if let Some(steps) = steps {
+            opts.insert("impred-steps".to_owned(), serde_json::json!(steps));
+        }
+        if let Some(spacing) = spacing {
+            opts.insert("impred-spacing".to_owned(), serde_json::json!(spacing));
+        }
+        if let Some(external_length) = external_length {
+            opts.insert(
+                "impred-external-length".to_owned(),
+                serde_json::json!(external_length),
+            );
+        }
+        let stream = ImpredStream::from_dot(dot, &serde_json::Value::Object(opts))
+            .map_err(PyValueError::new_err)?;
+        Ok(Self {
+            stream,
+            every,
+            started: false,
+            finished: false,
+        })
+    }
+
+    /// Return the current frame without advancing the solver.
+    fn frame(&self) -> PyLayoutFrame {
+        to_py_frame(self.stream.frame())
+    }
+
+    /// Advance the live ImPrEd solver by `iterations` crossing-free steps.
+    #[pyo3(signature = (iterations=1))]
+    fn step(&mut self, iterations: usize) -> PyResult<PyLayoutFrame> {
+        let frame = self
+            .stream
+            .step(iterations)
+            .map_err(PyValueError::new_err)?;
+        self.finished = frame.done;
+        Ok(to_py_frame(frame))
+    }
+
+    /// Pull vertex `node` toward `(x, y)` on subsequent `step()` calls while
+    /// enforcing ImPrEd's crossing-free separating halfplanes.
+    fn set_drag(&mut self, node: usize, x: f64, y: f64) {
+        self.finished = false;
+        self.stream.set_drag(node, x, y);
+    }
+
+    /// Pull an internal edge midpoint or dangling half-edge tip toward `(x, y)`
+    /// under ImPrEd's crossing-free constraints.
+    fn set_drag_edge(&mut self, edge: usize, x: f64, y: f64) {
+        self.finished = false;
+        self.stream.set_drag_edge(edge, x, y);
+    }
+
+    /// Pull a glued pair of left/right seam half-edges together to strip height `y`.
+    fn set_drag_seam_pair(&mut self, left_edge: usize, right_edge: usize, y: f64) {
+        self.finished = false;
+        self.stream.set_drag_seam_pair(left_edge, right_edge, y);
+    }
+
+    /// Stop dragging and leave a warm relaxation tail.
+    fn clear_drag(&mut self) {
+        self.stream.clear_drag();
+    }
+
+    /// Pin or unpin vertex `node` at its current position.
+    fn set_pinned(&mut self, node: usize, pinned: bool) -> PyResult<()> {
+        self.stream
+            .set_pinned(node, pinned)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// Unpin all user-pinned vertices.
+    fn clear_pins(&mut self) -> PyResult<()> {
+        self.stream.clear_pins().map_err(PyValueError::new_err)
+    }
+
+    /// Reheat the cooling schedule to `warm_u` in `[0, 1)`.
+    #[pyo3(signature = (warm_u=0.25))]
+    fn reheat(&mut self, warm_u: f64) {
+        self.finished = false;
+        self.stream.reheat(warm_u);
+    }
+
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    #[gen_stub(override_return_type(type_repr = "LayoutFrame"))]
+    fn __next__(&mut self) -> Option<PyLayoutFrame> {
+        if self.finished {
+            return None;
+        }
+        let count = if self.started { self.every } else { 0 };
+        self.started = true;
+        let frame = self.stream.step(count).ok()?;
+        self.finished = frame.done;
+        Some(to_py_frame(frame))
+    }
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyLayoutFrame>()?;
     module.add_class::<PyLayoutStream>()?;
+    module.add_class::<PyImpredStream>()?;
     Ok(())
 }

@@ -18,7 +18,7 @@ use linnet::parser::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    default_figment, parse_compass, PinConstraint, TypstEdge, TypstGraph, TypstHedge, TypstNode,
+    parse_compass, LayoutConfig, PinConstraint, TypstEdge, TypstGraph, TypstHedge, TypstNode,
 };
 
 type DotBuilder = HedgeGraphBuilder<DotEdgeData, DotVertexData, DotHedgeData>;
@@ -552,19 +552,40 @@ impl ImpredRun {
     /// Seed the graph with its embedding-constrained drawing at the `impred-spacing`
     /// scale, as the Typst layout does, then solve.
     #[cfg(feature = "svg")]
-    pub(crate) fn seeded(
+    pub(crate) fn seeded(graph: TypstGraph, options: &serde_json::Value) -> Result<Self, String> {
+        Self::seeded_impl(graph, options, None, |_, _| Ok(()))
+    }
+
+    /// Seed and solve ImPrEd while observing intermediate frames every `progress_every`
+    /// solver iterations (plus step `0` and the final settled frame).
+    #[cfg(feature = "svg")]
+    pub(crate) fn seeded_with_progress(
+        graph: TypstGraph,
+        options: &serde_json::Value,
+        progress_every: usize,
+        progress: impl FnMut(usize, &ImpredLayout) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::seeded_impl(graph, options, Some(progress_every.max(1)), progress)
+    }
+
+    /// Seed the graph with its embedding-constrained drawing and return the
+    /// prepared [`ImpredRun`] *before* running the solver (used by live
+    /// [`crate::ImpredStream`] sessions).
+    #[cfg(feature = "svg")]
+    pub fn prepare_seeded(
         mut graph: TypstGraph,
         options: &serde_json::Value,
     ) -> Result<Self, String> {
+        use crate::impred_projection::ProjectionSession;
+
         graph.layout_config = serde_json::from_value(options.clone())
             .map_err(|error| format!("invalid layout options: {error}"))?;
+        let (config, attachment) = Self::options(options)?;
+        graph.layout_config.spring.external_pull_attachment = attachment;
         if graph.layout_initialized {
-            let (config, attachment) = Self::options(options)?;
-            graph.layout_config.spring.external_pull_attachment = attachment;
-            let session = crate::impred_projection::ProjectionSession::from_layout(graph)
-                .map_err(|error| error.to_string())?;
-            let mut layout = session.impred_layout().map_err(|error| error.to_string())?;
-            layout.solve(config)?;
+            let session =
+                ProjectionSession::from_layout(graph).map_err(|error| error.to_string())?;
+            let layout = session.impred_layout().map_err(|error| error.to_string())?;
             return Ok(Self {
                 session,
                 layout,
@@ -585,23 +606,56 @@ impl ImpredRun {
         };
         let seed =
             serde_json::to_value(request.initialize()?).map_err(|error| error.to_string())?;
-        Self::new(graph, seed, options)
+        let (session, _) =
+            ProjectionSession::initialize(graph, seed).map_err(|error| error.to_string())?;
+        let layout = session.impred_layout().map_err(|error| error.to_string())?;
+        Ok(Self {
+            session,
+            layout,
+            config,
+        })
+    }
+
+    #[cfg(feature = "svg")]
+    fn seeded_impl(
+        graph: TypstGraph,
+        options: &serde_json::Value,
+        progress_every: Option<usize>,
+        mut progress: impl FnMut(usize, &ImpredLayout) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let mut prepared = Self::prepare_seeded(graph, options)?;
+        prepared.config.progress_every = progress_every;
+        prepared
+            .layout
+            .solve_with_progress(prepared.config, &mut progress)?;
+        Ok(prepared)
     }
 
     /// Project the graph onto an EC seed and solve with `impred-*` options.
     fn new(
-        mut graph: TypstGraph,
+        graph: TypstGraph,
         seed: serde_json::Value,
         options: &serde_json::Value,
     ) -> Result<Self, String> {
+        Self::new_with_progress(graph, seed, options, None, |_, _| Ok(()))
+    }
+
+    fn new_with_progress(
+        mut graph: TypstGraph,
+        seed: serde_json::Value,
+        options: &serde_json::Value,
+        progress_every: Option<usize>,
+        mut progress: impl FnMut(usize, &ImpredLayout) -> Result<(), String>,
+    ) -> Result<Self, String> {
         use crate::impred_projection::ProjectionSession;
 
-        let (config, attachment) = Self::options(options)?;
+        let (mut config, attachment) = Self::options(options)?;
+        config.progress_every = progress_every;
         graph.layout_config.spring.external_pull_attachment = attachment;
         let (session, _) =
             ProjectionSession::initialize(graph, seed).map_err(|error| error.to_string())?;
         let mut layout = session.impred_layout().map_err(|error| error.to_string())?;
-        layout.solve(config)?;
+        layout.solve_with_progress(config, &mut progress)?;
         Ok(Self {
             session,
             layout,
@@ -621,11 +675,13 @@ impl ImpredRun {
             ("parallel-balance", "parallel_attraction_balance"),
             ("pull", "pull"),
             ("pull-balance", "pull_balance"),
+            ("external-length", "external_length"),
             ("external-max-points", "external_max_points"),
             ("split-length-ratio", "split_length_ratio"),
             ("contract-chord-ratio", "contract_chord_ratio"),
             ("edge-clearance", "edge_clearance"),
             ("node-edge-strength", "node_edge_strength"),
+            ("edge-repulsion", "edge_repulsion"),
             ("labels", "labels"),
             ("level", "level"),
         ] {
@@ -693,7 +749,7 @@ impl ImpredRun {
 }
 
 fn typst_graph_from_dot(dot: DotGraph) -> TypstGraph {
-    TypstGraph::from_dot(dot, &default_figment())
+    TypstGraph::from_dot_with_layout_config(dot, LayoutConfig::default())
 }
 
 fn dot_bytes_from_typst_graph(graph: &TypstGraph) -> Result<rkyv::AlignedVec, String> {
@@ -2967,6 +3023,7 @@ fn compass_to_string(compass: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::default_figment;
     use ciborium::Value;
     use serde_json::json;
 
@@ -3119,7 +3176,7 @@ mod tests {
             graph: builder.build(),
         });
         graph.layout_config =
-            crate::LayoutConfig::from_figment(&default_figment().merge(("viewport-w", 23.0)));
+            LayoutConfig::from_figment(&default_figment().merge(("viewport-w", 23.0))).unwrap();
         for index in 0..graph.n_hedges() {
             graph.graph[Hedge(index)].route_points = vec![Point2::new(index as f64, 1.0)];
             graph.graph[Hedge(index)].weight = index as f64 + 1.0;
@@ -3345,7 +3402,7 @@ mod tests {
         )
         .unwrap();
         let before = decode_typst_graph(&cut.graph).unwrap();
-        for algorithm in ["layered", "force"] {
+        for algorithm in ["stable-layered", "force"] {
             let settings = encode_cbor(&BTreeMap::from([("layout-algo", algorithm)])).unwrap();
             let bytes = crate::api::layout_parsed_graph_bytes(&cut.graph, &settings).unwrap();
             let after = decode_typst_graph(&bytes).unwrap();

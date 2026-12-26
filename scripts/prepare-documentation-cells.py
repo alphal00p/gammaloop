@@ -17,6 +17,93 @@ import zipfile
 from pathlib import Path
 
 FENCES = re.compile(r"```(python|py|typst|typ)\n([\s\S]*?)```", re.MULTILINE)
+# The Linnest manual supplies the guide and Typst reference concept sections.
+LINNEST_MANUAL = "crates/linnest/typst/docs/manual.typ"
+# Manual and Tidy examples share the bindings the manual evaluates them with.
+LINNEST_EXAMPLE_PREFIX = '#import "/crates/linnest/typst/docs/example-scope.typ": *\n'
+MANUAL_SECTIONS = re.compile(r"(?ms)^#let ([a-z][a-z0-9-]*) = \[\n(.*?)^\]$")
+MANUAL_IMPORTS = re.compile(
+    r'#import "/' + re.escape(LINNEST_MANUAL) + r'":\s*([a-z0-9, -]+)$', re.MULTILINE
+)
+# Authored execution metadata; everything else is derived from the sources.
+CONTEXT_FIELDS = {
+    "contentPreview": bool,
+    "depends": list,
+    "packages": list,
+    "path": str,
+    "prefix": str,
+    "reason": str,
+    "setup": str,
+}
+
+
+def raw_text(body):
+    """Return fenced block text exactly as Typst's raw lexer exposes it.
+
+    Typst removes the smallest indentation of the non-blank lines and of the
+    closing fence's line, then drops a whitespace-only closing line, so blocks
+    nested in indented content match their rendered ``textContent``.
+    """
+    lines = body.split("\n")
+    indent = min(
+        len(line) - len(line.lstrip())
+        for line in [*filter(str.strip, lines), lines[-1]]
+    )
+    if not lines[-1].strip():
+        lines.pop()
+    return "\n".join(line[indent:] for line in lines).rstrip()
+
+
+def fenced_cells(root, path, text, start=0, end=None):
+    """Yield the fenced Python/Typst cells of ``text`` between two offsets."""
+    relative = path.relative_to(root).as_posix()
+    for index, match in enumerate(FENCES.finditer(text)):
+        if not start <= match.start() < (len(text) if end is None else end):
+            continue
+        source = raw_text(match[2])
+        yield {
+            "id": f"{relative}:{index + 1}",
+            "file": relative,
+            "line": text[: match.start()].count("\n") + 1,
+            "language": "python" if match[1] in ("py", "python") else "typst",
+            "source": source,
+            "sha256": hashlib.sha256(source.encode()).hexdigest(),
+        }
+
+
+def linnest_manual_inventory(root, routes):
+    """Route each manual example to the single product page showing its section."""
+    section_routes = {}
+    for page, route in routes.items():
+        if not page.endswith(".typ"):
+            continue
+        for match in MANUAL_IMPORTS.finditer((root / page).read_text()):
+            for name in match[1].split(","):
+                section_routes.setdefault(name.strip(), []).append(route)
+    path = root / LINNEST_MANUAL
+    text = path.read_text()
+    cells = []
+    for section in MANUAL_SECTIONS.finditer(text):
+        for cell in fenced_cells(root, path, text, section.start(2), section.end(2)):
+            pages = section_routes.get(section[1], [])
+            if len(pages) != 1:
+                raise ValueError(
+                    f"{cell['id']} is in manual section {section[1]!r}, "
+                    f"published on {len(pages)} pages instead of one"
+                )
+            cells.append(
+                {
+                    **cell,
+                    **pages[0],
+                    "prefix": LINNEST_EXAMPLE_PREFIX,
+                    "contentPreview": True,
+                }
+            )
+    if len(cells) != len(FENCES.findall(text)):
+        raise ValueError(f"{LINNEST_MANUAL} has examples outside published sections")
+    return cells
+
+
 # Domain submodules of ``symbolica.community.hepkit``. ``feynkit-community.pyi``
 # documents the package front door and ``hepkit-<name>.pyi`` each submodule.
 HEPKIT_SUBMODULES = (
@@ -50,19 +137,11 @@ def inventory(root):
         for page in product.get("pages", [])
     }
     for path in sorted((root / "docs/products").rglob("*.typ")):
-        text = path.read_text()
-        for index, match in enumerate(FENCES.finditer(text)):
-            cells.append(
-                {
-                    "id": f"{path.relative_to(root).as_posix()}:{index + 1}",
-                    "file": path.relative_to(root).as_posix(),
-                    "line": text[: match.start()].count("\n") + 1,
-                    **routes.get(path.relative_to(root).as_posix(), {}),
-                    "language": "python" if match[1] in ("py", "python") else "typst",
-                    "source": match[2].rstrip(),
-                    "sha256": hashlib.sha256(match[2].rstrip().encode()).hexdigest(),
-                }
-            )
+        page = routes.get(path.relative_to(root).as_posix(), {})
+        cells.extend(
+            {**cell, **page} for cell in fenced_cells(root, path, path.read_text())
+        )
+    cells.extend(linnest_manual_inventory(root, routes))
     return cells
 
 
@@ -185,6 +264,10 @@ def python_reference_inventory(root):
                         entry["reason"] = (
                             "Requires a Jupyter or Marimo AnyWidget frontend; direct cells display the measured native graph HTML."
                         )
+                    if qualified == "DiagramGallery.open":
+                        entry["reason"] = (
+                            "Opens the host's default web browser through webbrowser; browser workers have no window to open."
+                        )
                     if qualified.split(".")[0] in {
                         "LoadedModel",
                         "UfoLoadDiagnostics",
@@ -238,6 +321,19 @@ def validate_contexts(entries, contexts):
     ids = {cell["id"] for cell in entries}
     if ids != set(contexts):
         raise ValueError(f"cell metadata inventory drift: {ids ^ set(contexts)}")
+    languages = {cell["id"]: cell.get("language") for cell in entries}
+    for identity, context in contexts.items():
+        invalid = [
+            field
+            for field, value in context.items()
+            if not isinstance(value, CONTEXT_FIELDS.get(field, ()))
+        ]
+        if invalid:
+            raise ValueError(f"invalid documentation cell fields {identity}: {invalid}")
+        if languages[identity] == "typst" and (
+            context.get("setup") or context.get("depends") or context.get("packages")
+        ):
+            raise ValueError(f"Typst cell has Python execution context: {identity}")
     visiting, complete = set(), set()
 
     def visit(identity):
@@ -252,6 +348,12 @@ def validate_contexts(entries, contexts):
         if context.get("reason") and context.get("depends"):
             raise ValueError(f"excluded cell has runnable prerequisites: {identity}")
         for dependency in context.get("depends", []):
+            if dependency in languages and languages[dependency] != languages[identity]:
+                raise ValueError(
+                    f"cross-language documentation prerequisite: {identity} "
+                    f"({languages[identity]}) depends on {dependency} "
+                    f"({languages[dependency]})"
+                )
             if contexts.get(dependency, {}).get("reason"):
                 raise ValueError(f"excluded prerequisite: {dependency}")
             visit(dependency)
@@ -284,9 +386,11 @@ def typst_reference_inventory(root):
                     for line in lines
                     if not line.startswith("<<<")
                 )
-                prefix = f'#import "/crates/{package}/typst/docs/{"example-scope" if package == "linnest" else "manual"}.typ": *\n'
-                if package == "linnest" and path.stem == "graph":
-                    prefix += "#import graph: *\n"
+                prefix = (
+                    LINNEST_EXAMPLE_PREFIX
+                    if package == "linnest"
+                    else f'#import "/crates/{package}/typst/docs/manual.typ": *\n'
+                )
                 entries.append(
                     {
                         "id": f"{path.relative_to(root)}:{index}",
@@ -301,6 +405,8 @@ def typst_reference_inventory(root):
                             execution.encode()
                         ).hexdigest(),
                         "depends": [],
+                        # Reference examples are illustrations: crop to content.
+                        "contentPreview": True,
                     }
                 )
     return entries

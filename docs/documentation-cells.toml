@@ -1,5 +1,122 @@
 # Prerequisites refer to the exact displayed source; setup declares omitted context.
 
+[cell."crates/linnest/typst/docs/manual.typ:1"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:2"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:3"]
+reason = "Import prelude: the live examples run after these imports, and the block itself draws nothing."
+
+[cell."crates/linnest/typst/docs/manual.typ:4"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:5"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:6"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:7"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:8"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:9"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:10"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:11"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:12"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:13"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:14"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:15"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:16"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:17"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:18"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:19"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:20"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:21"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:22"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:23"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:24"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:25"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:26"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:27"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:28"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:29"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:30"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:31"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:32"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:33"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:34"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:35"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:36"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:37"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:38"]
+depends = []
+
+[cell."crates/linnest/typst/docs/manual.typ:39"]
+depends = []
+
 [cell."docs/products/feynkit/content/api.typ:1"]
 depends = []
 setup = '''
@@ -306,6 +423,10 @@ depends = ["docs/products/linnet/content/python-rendering.typ:1"]
 [cell."docs/products/linnet/content/python-rendering.typ:3"]
 depends = ["docs/products/linnet/content/python-rendering.typ:2"]
 
+[cell."docs/products/linnet/content/python-rendering.typ:4"]
+depends = []
+setup = "from symbolica.community import hepkit as hep\nprocess = hep.Model.phi4().process(['phi', 'phi'], ['phi', 'phi'])\nxs = process.cross_section(loops=1, self_energies='all', tadpoles='all', snails='massless', cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)), name_prefix='X').diagrams[0]\ndiagram = process.generate_diagrams(loops=1, name_prefix='D').diagrams[0]"
+
 [cell."docs/products/linnet/content/quickstart-python.typ:1"]
 depends = []
 
@@ -318,6 +439,7 @@ contentPreview = true
 
 [cell."docs/products/linnet/content/typst-reference.typ:1"]
 depends = []
+contentPreview = true
 
 [cell."docs/products/spenso/content/api.typ:1"]
 depends = []

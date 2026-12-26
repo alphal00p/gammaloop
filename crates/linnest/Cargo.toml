@@ -37,6 +37,10 @@ projection-service = []
 # Native SVG drawing of prepared graphs; Typst only typesets their labels.
 svg = ["dep:kurbo", "dep:kurvst", "dep:roxmltree"]
 typst-plugin = ["dep:wasm-minimal-protocol"]
+# Minimal browser-callable WebAssembly ImPrEd solver kernel (no Typst protocol).
+browser-impred = []
+# Browser-callable documentation playground: every live solver plus native SVG.
+browser-playground = ["svg", "browser-impred"]
 
 [[bin]]
 name = "impred-project"

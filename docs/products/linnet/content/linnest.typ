@@ -1,4 +1,4 @@
-#import "../../shared.typ": boundary
+#import "../../shared.typ": boundary, callout
 #import "/crates/linnest/typst/docs/manual.typ": linnest-guide
 
 #let linnest = [
@@ -13,6 +13,13 @@ from construction through layout and drawing; the separate
   Use Linnet's Rust or Python interfaces for graph construction and algorithms in an
   application. Use Linnest when the graph, layout, or final drawing is owned by a Typst
   document.
+])
+
+#callout("Live examples", [
+  The Typst examples on this page compile in your browser. Click a code block to edit it, press
+  Play or Ctrl/Cmd+Enter to render it, and press Reset to restore the original source and figure.
+  Each example runs after the prelude shown under _Choose an import path_. To edit a DOT graph
+  and watch its layout update, open the #link("playground/")[Linnet playground].
 ])
 
 #linnest-guide

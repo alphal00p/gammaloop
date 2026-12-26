@@ -37,7 +37,11 @@ class DocumentationCellsTest(unittest.TestCase):
             key for key, value in contexts.items() if value.get("contentPreview")
         ]
         self.assertEqual(
-            previews, ["docs/products/linnet/content/quickstart-typst.typ:1"]
+            previews,
+            [
+                "docs/products/linnet/content/quickstart-typst.typ:1",
+                "docs/products/linnet/content/typst-reference.typ:1",
+            ],
         )
         entry = next(
             cell for cell in cells.inventory(root) if cell["id"] == previews[0]
@@ -93,7 +97,47 @@ class Matrix:
             self.assertEqual(method["source"], "assert value ** 2 == 4")
             self.assertEqual(method["depends"], [parent["id"]])
             self.assertEqual(method["setup"], "")
-            cells.validate_contexts(entries, {entry["id"]: entry for entry in entries})
+            cells.validate_contexts(
+                entries,
+                {
+                    entry["id"]: {"depends": entry["depends"], "setup": entry["setup"]}
+                    for entry in entries
+                },
+            )
+
+    def test_prerequisites_stay_within_one_language(self):
+        entries = [
+            {"id": "python", "language": "python"},
+            {"id": "typst", "language": "typst"},
+        ]
+        with self.assertRaisesRegex(ValueError, "cross-language"):
+            cells.validate_contexts(
+                entries, {"python": {"depends": ["typst"]}, "typst": {}}
+            )
+        with self.assertRaisesRegex(ValueError, "Python execution context"):
+            cells.validate_contexts(
+                entries, {"python": {}, "typst": {"depends": ["python"]}}
+            )
+        cells.validate_contexts(entries, {"python": {}, "typst": {}})
+
+    def test_displayed_linnest_prelude_matches_the_example_scope(self):
+        root = Path(__file__).resolve().parents[1]
+        scope = (root / "crates/linnest/typst/docs/example-scope.typ").read_text()
+        bindings = scope[scope.index("#import") : scope.index("#let api-link")]
+        (displayed,) = [
+            cell["source"]
+            for cell in cells.inventory(root)
+            if cell["file"] == cells.LINNEST_MANUAL
+            and cell["source"].startswith('#import "@preview/cetz')
+        ]
+
+        def tokens(text):
+            return re.findall(r"[^\s(),]+", text)
+
+        self.assertEqual(
+            tokens(displayed),
+            tokens(bindings.replace('"../src/', '"/crates/linnest/typst/src/')),
+        )
 
     def test_tidy_keeps_hidden_execution_and_display_only_lines_distinct(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -114,6 +158,115 @@ class Matrix:
             self.assertNotIn("\n#value\n", entry["execution"])
             self.assertIn("#assert.eq(value, expected)", entry["execution"])
             self.assertIn("example-scope.typ", entry["prefix"])
+
+    def test_raw_text_dedents_like_typst(self):
+        for body, expected in (
+            # The closing fence's own line takes part in the common indent.
+            ("\n    #a\n      #b\n  ", "  #a\n    #b"),
+            ("\n  #a\n    #b\n  ", "#a\n  #b"),
+            # Blank interior lines do not; trailing whitespace is trimmed.
+            ("\n    #a\n\n    #b   \n    ", "#a\n\n#b"),
+            ("\n#a\n", "#a"),
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(cells.raw_text(body.removeprefix("\n")), expected)
+
+    def test_linnest_manual_cells_route_to_their_published_page(self):
+        root = Path(__file__).resolve().parents[1]
+        manual = [
+            cell
+            for cell in cells.inventory(root)
+            if cell["file"] == cells.LINNEST_MANUAL
+        ]
+        text = (root / cells.LINNEST_MANUAL).read_text()
+        self.assertEqual(len(manual), len(cells.FENCES.findall(text)))
+        routes = {cell["route"] for cell in manual}
+        self.assertEqual(
+            routes,
+            {"guides/linnest/"}
+            | {
+                f"reference/typst/{name}/"
+                for name in (
+                    "graph",
+                    "layout",
+                    "drawing",
+                    "templates",
+                    "subgraph",
+                    "overlays",
+                    "legend",
+                )
+            },
+        )
+        for cell in manual:
+            with self.subTest(cell=cell["id"]):
+                self.assertEqual(cell["product"], "linnet")
+                self.assertEqual(cell["prefix"], cells.LINNEST_EXAMPLE_PREFIX)
+                self.assertIs(cell["contentPreview"], True)
+                self.assertNotIn("html.frame", cell["source"])
+                self.assertFalse(cell["source"].startswith((" ", "\n")))
+        first = text.index("```typ\n", text.index("#let linnest-guide = ["))
+        self.assertEqual(manual[0]["line"], text[:first].count("\n") + 1)
+
+    def test_linnest_manual_sections_publish_exactly_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manual = root / cells.LINNEST_MANUAL
+            manual.parent.mkdir(parents=True)
+            page = "docs/products/linnet/content/page.typ"
+            (root / page).parent.mkdir(parents=True)
+            (root / page).write_text(
+                f'#import "/{cells.LINNEST_MANUAL}": guide, other\n'
+            )
+            routes = {page: {"product": "linnet", "route": "guides/x/"}}
+            manual.write_text("#let guide = [\n  ```typ\n  #a\n  ```\n]\n")
+            (cell,) = cells.linnest_manual_inventory(root, routes)
+            self.assertEqual(cell["source"], "#a")
+            self.assertEqual(cell["route"], "guides/x/")
+            twice = {**routes, page.replace("page", "copy"): routes[page]}
+            (root / page.replace("page", "copy")).write_text((root / page).read_text())
+            with self.assertRaisesRegex(ValueError, "on 2 pages"):
+                cells.linnest_manual_inventory(root, twice)
+            manual.write_text("#let hidden = [\n```typ\n#a\n```\n]\n")
+            with self.assertRaisesRegex(ValueError, "on 0 pages"):
+                cells.linnest_manual_inventory(root, routes)
+            manual.write_text("```typ\n#a\n```\n#let guide = []\n")
+            with self.assertRaisesRegex(ValueError, "outside published sections"):
+                cells.linnest_manual_inventory(root, routes)
+
+    def test_typst_reference_examples_are_fenced_and_preview_content(self):
+        root = Path(__file__).resolve().parents[1]
+        for path in (root / "crates").glob("*/typst/src/*.typ"):
+            with self.subTest(path=path.name):
+                self.assertNotRegex(path.read_text(), r"(?m)^\s*/// #example\(")
+        entries = cells.typst_reference_inventory(root)
+        draw = [
+            entry
+            for entry in entries
+            if entry["file"] == "crates/linnest/typst/src/draw.typ"
+        ]
+        self.assertEqual(len(draw), 4)
+        self.assertTrue(all(entry["contentPreview"] is True for entry in entries))
+        self.assertIn("oriented-arrow", draw[-1]["source"])
+
+    def test_context_fields_are_known_and_typed(self):
+        entries = [{"id": "a", "language": "typst"}, {"id": "b"}]
+        for context in (
+            {"contentPreview": "yes"},
+            {"prefix": 1},
+            {"route": "guides/"},
+            {"depends": ["b"]},
+            {"setup": "import x"},
+            {"packages": ["numpy"]},
+        ):
+            with self.subTest(context=context), self.assertRaises(ValueError):
+                cells.validate_contexts(entries, {"a": context, "b": {}})
+        cells.validate_contexts(
+            entries,
+            {
+                "a": {"contentPreview": True, "prefix": "#let x = 1\n", "depends": []},
+                "b": {"depends": [], "setup": "", "path": "main.py"},
+            },
+        )
 
     def test_context_rejects_cycles_missing_and_excluded_dependencies(self):
         entries = [{"id": "a"}, {"id": "b"}]

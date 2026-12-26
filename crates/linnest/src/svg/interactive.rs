@@ -3,12 +3,38 @@ use std::collections::{BTreeMap, BTreeSet};
 impl super::Scene {
     /// Decorate only the identity links emitted by Linnest, leaving its drawing intact.
     pub fn interactive_svg(svg: &str) -> Result<String, String> {
+        Self::decorate_interactive_svg(svg, true, false)
+    }
+
+    /// Decorate Linnest identity links (`data-linnet-kind`, `data-linnet-id`,
+    /// `data-linnet-detail`) without embedding the standalone SVG `<script>`
+    /// runtime — used by host pages like [`super::html::HtmlGallery`] that provide
+    /// their own inspector, pan/zoom, and cross-view linked highlighting.
+    pub(crate) fn interactive_svg_markup(svg: &str) -> Result<String, String> {
+        Self::decorate_interactive_svg(svg, false, false)
+    }
+
+    /// Compact widget-transport decoration: omits the embedded `<style>` /
+    /// `<script>` runtime (cached once per parent document by hash) and
+    /// deduplicates repeated `data-linnet-detail` JSON payloads into a single
+    /// `<script type="application/json" data-linnet-details="true">` table.
+    pub fn interactive_svg_widget(svg: &str) -> Result<String, String> {
+        Self::decorate_interactive_svg(svg, false, true)
+    }
+
+    fn decorate_interactive_svg(
+        svg: &str,
+        embed_runtime: bool,
+        dedup_details: bool,
+    ) -> Result<String, String> {
         let document = roxmltree::Document::parse(svg)
             .map_err(|error| format!("invalid Typst SVG: {error}"))?;
         let root = document.root_element();
         let mut edits = Vec::new();
         let mut seen = BTreeSet::new();
         let mut details = BTreeMap::new();
+        let mut detail_table: Vec<String> = Vec::new();
+        let mut detail_indices: BTreeMap<String, usize> = BTreeMap::new();
         for node in root.descendants().filter(|node| node.has_tag_name("a")) {
             let Some(href) = node
                 .attribute("href")
@@ -31,7 +57,7 @@ impl super::Scene {
             }
             // An edge's many hit targets carry the same inspection payload.
             // Cache by the full href: one identity may have distinct details.
-            let (title, detail) = details.entry(href).or_insert_with(|| {
+            let (title, detail_attr, detail_json) = details.entry(href).or_insert_with(|| {
                 let label = match kind {
                     "node" => "Node",
                     "halfedge" => "Half-edge",
@@ -50,14 +76,14 @@ impl super::Scene {
                     .replace('"', "&quot;")
                     .replace('<', "&lt;")
                     .replace('>', "&gt;");
+                let detail_raw = detail.to_string();
                 // Attribute text is encoded, not interpreted as markup or executable source.
-                let detail = detail
-                    .to_string()
+                let detail_attr = detail_raw
                     .replace('&', "&amp;")
                     .replace('"', "&quot;")
                     .replace('<', "&lt;")
                     .replace('>', "&gt;");
-                (title, detail)
+                (title, detail_attr, detail_raw)
             });
             let tabindex = if !node.has_attribute("data-linnet-carrier") && seen.insert(identity) {
                 0
@@ -81,10 +107,32 @@ impl super::Scene {
                     "",
                 );
             }
-            opening.insert_str(opening.len() - 1, &format!(
-                " role=\"button\" tabindex=\"{tabindex}\" aria-label=\"{title}\" aria-pressed=\"false\" data-linnet-kind=\"{kind}\" data-linnet-id=\"{id}\" data-linnet-detail=\"{detail}\""
-            ));
-            opening.push_str(&format!("<title>{title}</title>"));
+            if dedup_details {
+                let ref_idx = *detail_indices
+                    .entry(detail_json.clone())
+                    .or_insert_with(|| {
+                        let idx = detail_table.len();
+                        detail_table.push(detail_json.clone());
+                        idx
+                    });
+                opening.insert_str(
+                    opening.len() - 1,
+                    &format!(
+                        " role=\"button\" tabindex=\"{tabindex}\" aria-label=\"{title}\" aria-pressed=\"false\" data-linnet-kind=\"{kind}\" data-linnet-id=\"{id}\" data-linnet-detail-ref=\"{ref_idx}\""
+                    ),
+                );
+                if tabindex == 0 {
+                    opening.push_str(&format!("<title>{title}</title>"));
+                }
+            } else {
+                opening.insert_str(
+                    opening.len() - 1,
+                    &format!(
+                        " role=\"button\" tabindex=\"{tabindex}\" aria-label=\"{title}\" aria-pressed=\"false\" data-linnet-kind=\"{kind}\" data-linnet-id=\"{id}\" data-linnet-detail=\"{detail_attr}\""
+                    ),
+                );
+                opening.push_str(&format!("<title>{title}</title>"));
+            }
             edits.push((range.start..open_end, opening));
         }
         if edits.is_empty() {
@@ -92,15 +140,36 @@ impl super::Scene {
         }
         let start = root.range().start + "<svg".len();
         edits.push((start..start, " data-linnet-interactive=\"true\"".to_owned()));
-        let end = root.range().end - "</svg>".len();
-        edits.push((
-            end..end,
-            format!(
-                "<style>{}</style><script><![CDATA[{}]]></script>",
-                include_str!("interactive.css"),
-                include_str!("interactive.js")
-            ),
-        ));
+        if dedup_details && !detail_table.is_empty() {
+            let end = root.range().end - "</svg>".len();
+            let mut table_json = String::from("[");
+            for (idx, item) in detail_table.iter().enumerate() {
+                if idx > 0 {
+                    table_json.push(',');
+                }
+                table_json.push_str(item);
+            }
+            table_json.push(']');
+            // Escape `</` and `]]>` defensively so raw JSON can never close the element.
+            let safe_json = table_json.replace("</", "<\\/").replace("]]>", "]]\\>");
+            edits.push((
+                end..end,
+                format!(
+                    "<script type=\"application/json\" data-linnet-details=\"true\">{safe_json}</script>"
+                ),
+            ));
+        }
+        if embed_runtime {
+            let end = root.range().end - "</svg>".len();
+            edits.push((
+                end..end,
+                format!(
+                    "<style>{}</style><script><![CDATA[{}]]></script>",
+                    include_str!("interactive.css"),
+                    include_str!("interactive.js")
+                ),
+            ));
+        }
         edits.sort_by_key(|(range, _)| range.start);
         let capacity = edits.iter().fold(svg.len(), |size, (range, replacement)| {
             size + replacement.len() - range.len()

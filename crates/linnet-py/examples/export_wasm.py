@@ -128,7 +128,6 @@ NOTEBOOKS = (
         "guides/dot-input/",
         "symbolica",
     ),
-    Notebook("layout_stream.py", "stream", "linnet", "playground/"),
     Notebook(
         "../../../examples/notebooks/spenso_idenso_display.py",
         "spenso_idenso_display",
@@ -178,6 +177,11 @@ NOTEBOOKS = (
         )
     ),
 )
+
+
+# Marimo examples to run locally. Their pages embed a native replacement: the
+# Linnet playground drives the same layout streams without a Python runtime.
+LOCAL_NOTEBOOKS = ("layout_stream.py",)
 
 
 def validate_notebook_wheel(wheel: Path, package: str = "symbolica") -> Path:
@@ -2061,10 +2065,21 @@ def browser_smoke(
                             expect(
                                 page.locator(notebook.ready_selector)
                             ).not_to_have_attribute("srcdoc", previous, timeout=timeout)
+                        # Widget transport moves repeated details into one
+                        # `script[data-linnet-details]` table; targets keep a ref.
                         fragments = svg.evaluate("""svg => {
+                            const table = svg.querySelector('script[data-linnet-details]');
+                            const details = table ? JSON.parse(table.textContent) : [];
                             const edges = new Map();
                             for (const target of svg.querySelectorAll('[data-linnet-kind="edge"]')) {
-                                const detail = JSON.parse(target.dataset.linnetDetail);
+                                const { linnetDetail, linnetDetailRef } = target.dataset;
+                                const detail = linnetDetail !== undefined
+                                    ? JSON.parse(linnetDetail)
+                                    : /^[0-9]+$/.test(linnetDetailRef ?? '')
+                                      ? details[Number(linnetDetailRef)]
+                                      : undefined;
+                                if (detail === undefined)
+                                    throw new Error(`edge ${target.dataset.linnetId} has no detail`);
                                 if (!edges.has(detail.edge)) edges.set(detail.edge, new Set());
                                 edges.get(detail.edge).add(detail.name);
                             }
@@ -2224,6 +2239,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 for node in ast.walk(tree)
             ):
                 discovered.add(path.resolve())
+    discovered -= {(EXAMPLES_DIR / filename).resolve() for filename in LOCAL_NOTEBOOKS}
     registered = {notebook.source.resolve() for notebook in NOTEBOOKS}
     if discovered != registered:
         raise ValueError(

@@ -38,6 +38,10 @@ From a GammaLoop checkout, save this as `linnest-quickstart.typ` in the reposito
 }
 ```
 
+On this page the example is live: click it to edit, press Play or Ctrl/Cmd+Enter to render it
+in your browser, and press Reset to restore the original. To edit a DOT graph and watch its layout
+update, open the #link("playground/")[Linnet playground].
+
 Compile it from the same repository root:
 
 // docs-example: syntax

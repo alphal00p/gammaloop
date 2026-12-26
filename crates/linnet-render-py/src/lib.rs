@@ -427,6 +427,64 @@ mod tests {
     }
 
     #[test]
+    fn layout_settings_accept_impred_defaults_and_reject_values_the_layout_refuses() {
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            let module = PyModule::new(py, "symbolica.community.graph")?;
+            register(&module)?;
+            let locals = PyDict::new(py);
+            locals.set_item("graph", module)?;
+            py.run(
+                cr#"
+nan, inf = float("nan"), float("inf")
+valid = [
+    dict(impred_external_max_points=2, impred_contract_chord_ratio=1.25),
+    dict(impred_external_max_points=0),
+    dict(impred_external_max_points=3),
+    dict(impred_contract_chord_ratio=0.1, impred_split_length_ratio=0.2),
+    dict(impred_split_length_ratio=1.5, impred_step_scale=1, impred_spacing=2.4),
+    dict(impred_repulsion=0, impred_pull=0, impred_pull_attachment=0),
+]
+for keywords in valid:
+    graph.LayoutSettings(**keywords)
+    graph.LayoutSettings().then(**keywords)
+invalid = [
+    (ValueError, dict(impred_external_max_points=4)),
+    (ValueError, dict(impred_external_max_points=5)),
+    (TypeError, dict(impred_external_max_points=-1)),
+    (ValueError, dict(impred_contract_chord_ratio=0)),
+    (ValueError, dict(impred_contract_chord_ratio=1.5)),
+    (ValueError, dict(impred_contract_chord_ratio=1.0, impred_split_length_ratio=0.5)),
+    (TypeError, dict(impred_contract_chord_ratio=-0.5)),
+    (ValueError, dict(impred_contract_chord_ratio=nan)),
+    (ValueError, dict(impred_split_length_ratio=inf)),
+    (ValueError, dict(impred_spacing=0)),
+    (ValueError, dict(impred_spacing=inf)),
+    (ValueError, dict(impred_spacing=nan)),
+    (ValueError, dict(impred_edge_clearance=0)),
+    (ValueError, dict(impred_external_length=0)),
+    (ValueError, dict(impred_step_scale=0)),
+    (ValueError, dict(impred_repulsion=inf)),
+    (ValueError, dict(impred_pull_attachment=inf)),
+    (TypeError, dict(impred_pull=-1)),
+]
+for error, keywords in invalid:
+    for construct in (graph.LayoutSettings, graph.LayoutSettings().then):
+        try:
+            construct(**keywords)
+        except error:
+            pass
+        else:
+            raise AssertionError(f"invalid ImPrEd settings accepted: {keywords}")
+"#,
+                Some(&locals),
+                Some(&locals),
+            )
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn native_layout_passes_preserve_labels_paint_and_exports_without_graph_bindings() {
         Python::initialize();
         Python::attach(|py| -> PyResult<()> {
@@ -457,6 +515,7 @@ config = graph.RenderSettings(
                 label: None,
                 rectangular: false,
                 fill: "#357913".into(),
+                literal_fill: false,
                 stroke: stroke.clone(),
                 details: Details::default(),
             };
@@ -475,6 +534,7 @@ config = graph.RenderSettings(
                     flow: None,
                     momentum: false,
                     momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
+                    split_gap: 0.0,
                     label: None,
                     details: [("particle", "phi")].into_iter().collect(),
                 }],
@@ -488,6 +548,7 @@ config = graph.RenderSettings(
                 layout_passes: Vec::new(),
                 layout_edges: None,
                 label_feedback: false,
+                overlays: Default::default(),
             };
             let view = PyDiagramView::from_scene(py, scene, Some(&settings))?;
             let request = view.measurement_request(py)?;

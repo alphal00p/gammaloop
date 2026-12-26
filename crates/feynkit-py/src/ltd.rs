@@ -9,7 +9,7 @@ use feynkit_cff::generalized::{
     generate_3d_expression,
 };
 use feynkit_graph::FeynmanDiagram;
-use linnet_render_py::PyDiagramView;
+use linnet_render_py::{PyDiagramView, PyRenderSettings};
 use pyo3::prelude::{Py, PyAny, PyResult, Python, pyclass, pymethods};
 use spynso3::expression::TensorExpression;
 use symbolica::api::python::PythonExpression;
@@ -20,7 +20,8 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 use crate::energy::{PyEnergySurface, PyOnShellEnergy, PySurfaceFactor};
 use crate::error;
-use crate::graph::PyFeynmanDiagram;
+use crate::graph::{PyDiagramGallery, PyFeynmanDiagram};
+use crate::render_settings::PyDiagramStyle;
 use feynkit_cff::generalized::{LinearEnergyExpr, OrientationID};
 use linnet::half_edge::involution::{EdgeIndex, Orientation};
 
@@ -73,6 +74,30 @@ pub struct PyLtdRepresentation {
 }
 
 impl PyLtdRepresentation {
+    /// Dense internal indices of the on-shell edges of residue `id`.
+    ///
+    /// Raised poles repeat half-energy factors. Preserve these powers in the
+    /// expression, but count each actual cut only once in the graph.
+    fn residue_cuts(&self, id: usize) -> BTreeSet<usize> {
+        self.inner.expression.orientations[OrientationID(id)]
+            .variants
+            .iter()
+            .flat_map(|v| v.half_edges.iter().map(|e| e.0))
+            .collect()
+    }
+
+    /// The pole sign `σ_e` of cut `edge` (dense) in residue `id`.
+    fn pole_sign(&self, id: usize, edge: usize) -> i8 {
+        match self.inner.expression.orientations[OrientationID(id)]
+            .data
+            .orientation[EdgeIndex(edge)]
+        {
+            Orientation::Default => 1,
+            Orientation::Reversed => -1,
+            Orientation::Undirected => unreachable!("retained cut has a pole sign"),
+        }
+    }
+
     fn physical_energy(&self, expression: &LinearEnergyExpr) -> LinearEnergyExpr {
         expression
             .clone()
@@ -281,8 +306,111 @@ impl PyLtdRepresentation {
     /// >>> view = ltd.render()
     /// >>> view
     /// >>> snapshot = view.measured(browser="chromium")
-    fn render(&self, py: Python<'_>) -> PyResult<PyDiagramView> {
-        self.explorer_view(py, None)
+    /// >>> labelled = ltd.render(style=hep.diagram.DiagramStyle(show_particle=True))
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    #[pyo3(signature = (*, config=None, style=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+    ) -> PyResult<PyDiagramView> {
+        self.explorer_view(py, None, style, config)
+    }
+
+    /// Build a static gallery of residues, sectioned by their cut edges.
+    ///
+    /// Each card draws one residue natively: the first inspected tree edge's
+    /// spanning-tree partition as a vector region, split cut and surface-pole
+    /// markers pointing out of (positive) or into (negative) that region, and
+    /// momentum arrows. Cards are tagged with the residue and its cut edges.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``LtdRepresentation`` class example:
+    ///
+    /// >>> gallery = ltd.gallery(max_residues=2)
+    /// >>> first = ltd.gallery(residues=[0], title="Residue 0")
+    /// >>> html = gallery.to_html()
+    ///
+    /// Parameters
+    /// ----------
+    /// residues : list[int] or None, optional
+    ///     Residue IDs to include, in order; defaults to every residue.
+    /// max_residues : int, optional
+    ///     Largest number of residue cards; defaults to 24.
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// title : str or None, optional
+    ///     Gallery title; defaults to the diagram name.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for label measurement; none is started implicitly.
+    #[pyo3(signature = (*, residues=None, max_residues=24, config=None, style=None, title=None, browser=None))]
+    #[allow(clippy::too_many_arguments)] // Python keywords of the shared gallery options.
+    fn gallery(
+        &self,
+        py: Python<'_>,
+        residues: Option<Vec<usize>>,
+        max_residues: usize,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        title: Option<&str>,
+        browser: Option<&str>,
+    ) -> PyResult<PyDiagramGallery> {
+        let selected = self.residues_by_id(residues)?;
+        self.residue_gallery(py, &selected, max_residues, style, config, title, browser)
+            .map(PyDiagramGallery::from)
+    }
+
+    /// Export a self-contained HTML gallery of residues.
+    ///
+    /// Shorthand for ``gallery(...).to_html()``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``LtdRepresentation`` class example:
+    ///
+    /// >>> html = ltd.to_html(max_residues=2)
+    /// >>> assert "<html" in html
+    ///
+    /// Parameters
+    /// ----------
+    /// residues : list[int] or None, optional
+    ///     Residue IDs to include, in order; defaults to every residue.
+    /// max_residues : int, optional
+    ///     Largest number of residue cards; defaults to 24.
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// title : str or None, optional
+    ///     Gallery title; defaults to the diagram name.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for label measurement; none is started implicitly.
+    #[pyo3(signature = (*, residues=None, max_residues=24, config=None, style=None, title=None, browser=None))]
+    #[allow(clippy::too_many_arguments)] // Python keywords of the shared gallery options.
+    fn to_html(
+        &self,
+        py: Python<'_>,
+        residues: Option<Vec<usize>>,
+        max_residues: usize,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        title: Option<&str>,
+        browser: Option<&str>,
+    ) -> PyResult<String> {
+        let selected = self.residues_by_id(residues)?;
+        Ok(self
+            .residue_gallery(py, &selected, max_residues, style, config, title, browser)?
+            .render())
     }
 
     /// Explore native residues, surface pairs, and region-relative pole signs.
@@ -310,7 +438,7 @@ impl PyLtdRepresentation {
         include: Option<Vec<String>>,
         exclude: Option<Vec<String>>,
     ) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._repr_mimebundle_(py, include, exclude)
     }
 
@@ -324,7 +452,7 @@ impl PyLtdRepresentation {
     /// >>> view  # static output is immediate; an optional widget refines label sizes
     /// >>> snapshot = view.measured(browser="chromium")
     fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._mime_(py)
     }
 
@@ -336,7 +464,7 @@ impl PyLtdRepresentation {
     ///
     /// >>> presentation = ltd._display_()
     fn _display_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._display_(py)
     }
 }
@@ -375,11 +503,7 @@ pub struct PyLtdResidue {
 }
 impl PyLtdResidue {
     fn local_cuts(&self) -> BTreeSet<usize> {
-        self.parent.inner.expression.orientations[OrientationID(self.id)]
-            .variants
-            .iter()
-            .flat_map(|v| v.half_edges.iter().map(|e| e.0))
-            .collect()
+        self.parent.residue_cuts(self.id)
     }
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
@@ -451,17 +575,12 @@ impl PyLtdResidue {
     ///     Physical cut-edge IDs mapped to their pole signs.
     #[getter]
     fn pole_signs(&self) -> BTreeMap<usize, i8> {
-        let r = &self.parent.inner.expression.orientations[OrientationID(self.id)];
         self.local_cuts()
             .iter()
             .map(|e| {
                 (
                     self.parent.indices.internal[e],
-                    match r.data.orientation[EdgeIndex(*e)] {
-                        Orientation::Default => 1,
-                        Orientation::Reversed => -1,
-                        Orientation::Undirected => unreachable!("retained cut has a pole sign"),
-                    },
+                    self.parent.pole_sign(self.id, *e),
                 )
             })
             .collect()
@@ -588,8 +707,57 @@ impl PyLtdResidue {
     /// --------
     /// >>> view = residue.render()
     /// >>> snapshot = view.measured(browser="chromium")
-    fn render(&self, py: Python<'_>) -> PyResult<PyDiagramView> {
-        self.parent.explorer_view(py, Some(self.id))
+    /// >>> labelled = residue.render(style=hep.diagram.DiagramStyle(show_particle=True))
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    #[pyo3(signature = (*, config=None, style=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+    ) -> PyResult<PyDiagramView> {
+        self.parent.explorer_view(py, Some(self.id), style, config)
+    }
+
+    /// Export this residue as a static native SVG, for papers and slides.
+    ///
+    /// The drawing shows the first inspected tree edge's spanning-tree
+    /// partition as a vector region, each cut and that tree edge split by a
+    /// Kurvst gap whose chevrons point out of the region for a positive pole
+    /// and into it for a negative one (flat ticks off its boundary), and the
+    /// momentum arrows. No JavaScript is required.
+    ///
+    /// Examples
+    /// --------
+    /// >>> svg = residue.to_svg()
+    /// >>> assert "<svg" in svg
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for label measurement; none is started implicitly.
+    #[pyo3(signature = (*, config=None, style=None, browser=None))]
+    fn to_svg(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        browser: Option<&str>,
+    ) -> PyResult<String> {
+        self.parent
+            .residue_view(py, self.id, style, config)?
+            .snapshot(py, browser)?
+            .to_svg()
     }
 
     /// Inspect this residue's expression, fixed cuts and surface pairs.
@@ -612,7 +780,7 @@ impl PyLtdResidue {
         include: Option<Vec<String>>,
         exclude: Option<Vec<String>>,
     ) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._repr_mimebundle_(py, include, exclude)
     }
 
@@ -624,7 +792,7 @@ impl PyLtdResidue {
     /// >>> view  # static output is immediate; an optional widget refines label sizes
     /// >>> snapshot = view.measured(browser="chromium")
     fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._mime_(py)
     }
     /// Display this residue in Marimo.
@@ -633,7 +801,7 @@ impl PyLtdResidue {
     /// --------
     /// >>> view = residue._display_()
     fn _display_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._display_(py)
     }
 }

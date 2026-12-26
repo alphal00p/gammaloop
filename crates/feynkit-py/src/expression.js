@@ -31,6 +31,25 @@
     return node;
   }
 
+  // Linnet's compact widget transport moves anchor details into one JSON table
+  // at the end of the outermost SVG, leaving a reference; static output inlines
+  // them. Read either.
+  const detailTables = new WeakMap();
+  function detail(el) {
+    const inline = el.getAttribute("data-linnet-detail");
+    if (inline !== null) return JSON.parse(inline);
+    const ref = el.getAttribute("data-linnet-detail-ref");
+    let svg = el.closest("svg");
+    for (let up = svg?.parentElement?.closest("svg"); up; up = up.parentElement?.closest("svg"))
+      svg = up;
+    if (ref === null || !svg) return {};
+    if (!detailTables.has(svg)) {
+      const table = svg.querySelector("script[data-linnet-details]");
+      detailTables.set(svg, table ? JSON.parse(table.textContent || "[]") : []);
+    }
+    return detailTables.get(svg)[Number(ref)] || {};
+  }
+
   for (const root of document.querySelectorAll(".feynkit-expression")) {
     if (root.expressionDisplay) continue;
     let sum;
@@ -68,9 +87,39 @@
       resize(field);
     };
     const focus = () => input()?.focus({ preventScroll: true });
+    // Save an exported SVG. A sandboxed widget frame cannot download: its
+    // trusted host handles `linnet:download` and saves it from the notebook
+    // page instead. Returns whether the browser received the file.
+    function download(filename, text) {
+      const request = new CustomEvent("linnet:download", {
+        cancelable: true,
+        detail: { filename, text },
+      });
+      document.dispatchEvent(request);
+      if (request.defaultPrevented) return true;
+      let sandbox = null;
+      try {
+        sandbox = window.frameElement?.getAttribute("sandbox") ?? null;
+      } catch (_) {
+        /* A cross-origin host owns its frame's policy. */
+      }
+      if (sandbox !== null && !sandbox.split(/\s+/).includes("allow-downloads"))
+        return false;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+      link.download = filename;
+      link.hidden = true;
+      root.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      return true;
+    }
     root.expressionDisplay = {
       factorTerms,
       math,
+      detail,
+      download,
       powers(factors) {
         const counts = new Map();
         for (const factor of factors) counts.set(factor, (counts.get(factor) || 0) + 1);

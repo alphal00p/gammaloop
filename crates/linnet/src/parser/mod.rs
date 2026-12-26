@@ -48,14 +48,15 @@
 //!    whose node names are distinct and none equals the decimal index of an
 //!    unnamed node, `DotGraph::from_string(g.debug_dot())` has the same [`NodeIndex`],
 //!    [`EdgeIndex`], and [`Hedge`] assignment, the same orientations, node
-//!    names, half-edge statements, and statement maps. With pending
-//!    identifications, live nodes are numbered by their rank in
+//!    names, half-edge statements and compass points, and statement maps.
+//!    With pending identifications, live nodes are numbered by their rank in
 //!    [`HedgeGraph::iter_nodes`], so the output has no absorbed nodes and keeps
 //!    the order of the live ones.
 //! 2. *Emission.* [`DotGraph::write_fmt`] and [`DotGraph::write_io`] write
 //!    `id=<index>` as the first attribute of every named node. An unnamed node
 //!    is written as its bare index without `id`. Edges carry `id=<index>` and
-//!    half-edges their index as a numeric port. The advisory fields
+//!    half-edges their index as a numeric port, followed by their compass
+//!    point, if any, as in `a:3:w`. The advisory fields
 //!    [`DotVertexData::index`], [`DotEdgeData::edge_id`], and
 //!    [`DotHedgeData::id`] are not consulted.
 //! 3. *Reading.* An explicit node `id` wins, then a numeric node identifier,
@@ -349,11 +350,12 @@ impl<S: Topology> DotGraph<S> {
             };
 
             // write!(writer, "  ")?;
-            hedge_pair.add_data(self).dot_io(
+            hedge_pair.add_data(self).dot_io_with_compass(
                 writer,
                 self,
                 eid,
                 |h| h.statement.clone(),
+                |h| h.compasspt,
                 |node| {
                     let node = nodes[node].as_ref().expect(Self::LIVE_ENDPOINT);
                     node.identifier.clone()
@@ -400,11 +402,12 @@ impl<S: Topology> DotGraph<S> {
                 other: Some(edata.to_string()),
             };
 
-            hedge_pair.add_data(self).dot_fmt(
+            hedge_pair.add_data(self).dot_fmt_with_compass(
                 &mut writer,
                 self,
                 eid,
                 |h| h.statement.clone(),
+                |h| h.compasspt,
                 |node| {
                     let node = nodes[node].as_ref().expect(Self::LIVE_ENDPOINT);
                     node.identifier.clone()
@@ -1096,6 +1099,28 @@ pub mod test {
     /// Every string survives the writer and the parser, including backslashes
     /// next to quotes, newlines or the closing quote, and multi-line values,
     /// whose continuation lines the writer must not indent.
+    /// Compass points of half-edges, on internal edges and on legs, survive
+    /// the writer, written after the numeric port of their half-edge.
+    #[test]
+    fn compass_points_round_trip_through_the_writer() {
+        let source =
+            "digraph { ext [style=invis]; a:w -> ext; ext -> b:n; a:ne -> b:_; b:s -> a; }";
+        let graph: DotGraph = DotGraph::from_string(source).unwrap();
+        let compasses = |graph: &DotGraph| {
+            (graph.iter_hedges())
+                .map(|(_, data)| data.compasspt)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(compasses(&graph).iter().flatten().count(), 5);
+        let written = graph.debug_dot();
+        for compass in [":w", ":n", ":ne", ":_", ":s"] {
+            assert!(written.contains(compass), "{compass} in {written}");
+        }
+        assert_round_trip(&graph);
+        let parsed: DotGraph = DotGraph::from_string(written).unwrap();
+        assert_eq!(compasses(&parsed), compasses(&graph));
+    }
+
     #[test]
     fn quoted_values_round_trip_through_the_writer() {
         let values = [

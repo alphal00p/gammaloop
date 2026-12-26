@@ -1138,6 +1138,234 @@ impl PyDiagramCut {
             .collect()
     }
 
+    /// Render this physical cut interactively in Marimo, Jupyter, and IPython.
+    ///
+    /// Draws hollow left ($L$) vs solid right ($R$) vertices, split cut
+    /// propagators, red dashed final-state cut ray + puncture + flag, and blue
+    /// initial-state seam rays (or the canonical conformal annulus when
+    /// ``view="annulus"`` or ``style=DiagramStyle(annulus=True)``).
+    ///
+    /// Pass ``live=True`` for direct-drag live ImPrEd WASM layout (in the exact
+    /// requested ``view``, with no extra gallery chrome) and ``animate=True``
+    /// (or ``view="annulus-animate"``) for smooth strip-to-conformal-annulus animation.
+    ///
+    /// Examples
+    /// --------
+    /// >>> view = cut.render(momenta=True)
+    /// >>> ann_view = cut.render(view="annulus", momenta=True)
+    /// >>> live_view = cut.render(momenta=True, live=True)
+    /// >>> anim_view = cut.render(view="annulus", animate=True, momenta=True)
+    ///
+    /// Parameters
+    /// ----------
+    /// view : {"strip", "annulus", "annulus-animate"} or None, optional
+    ///     Projection mode; defaults to the strip view (or ``style.annulus``).
+    /// config : RenderSettings or None, optional
+    ///     Immutable layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// momenta : bool, optional
+    ///     Draw routed momentum arrows and labels in the diagram's stored basis.
+    /// lmb : LoopMomentumBasis or None, optional
+    ///     Explicit momentum basis from this diagram; also enables momentum display.
+    /// live : bool, optional
+    ///     Enable direct-drag live ImPrEd WASM layout on the displayed view.
+    /// animate : bool, optional
+    ///     Animate the conformal strip-to-annulus wrap for cross-section diagrams.
+    #[pyo3(signature = (*, view=None, config=None, style=None, momenta=false, lmb=None, live=false, animate=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn render(
+        &self,
+        py: Python<'_>,
+        view: Option<&str>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        momenta: bool,
+        lmb: Option<&PyLoopMomentumBasis>,
+        live: bool,
+        animate: bool,
+    ) -> PyResult<Py<PyAny>> {
+        let lower_view = view.map(str::to_ascii_lowercase);
+        let view_anim = matches!(
+            lower_view.as_deref(),
+            Some("annulus-animate" | "annulus_animate" | "animate")
+        );
+        let want_animate = animate || view_anim;
+        let want_annulus = want_animate || matches!(lower_view.as_deref(), Some("annulus"));
+        if live || want_animate {
+            let owner = self.diagram.borrow(py);
+            let base = style
+                .cloned()
+                .unwrap_or_default()
+                .clear_cuts()
+                .with_annulus(false);
+            let opts = PyDiagramStyle::resolve(Some(&base), momenta || lmb.is_some());
+            let scene = owner
+                .inner
+                .to_cut_scene(&self.inner, lmb.map(|b| &b.inner), &opts)
+                .map_err(|err| PyValueError::new_err(err.to_string()))?;
+            let svg = scene.metadata_svg();
+            let mut trace = scene.live_layout_trace(true).ok();
+            if !live && let Some(t) = trace.as_mut() {
+                t.impred_state = None;
+            }
+            let mut gallery = linnest::svg::HtmlGallery::new("Physical cut");
+            gallery.options.bare = true;
+            gallery.options.columns = 1;
+            gallery.options.searchable = false;
+            gallery.options.start_annulus = want_annulus && !want_animate;
+            gallery.options.animate_annulus = want_animate;
+            gallery.push(linnest::svg::HtmlCard {
+                id: "cut-0".to_owned(),
+                title: "Physical cut".to_owned(),
+                section: None,
+                subtitle: None,
+                tags: Vec::new(),
+                views: vec![linnest::svg::HtmlView::new(
+                    if want_annulus { "Annulus" } else { "Strip" },
+                    svg,
+                )],
+                trace,
+            });
+            return Ok(Py::new(py, PyDiagramGallery { inner: gallery })?.into_any());
+        }
+        let drawing = self.render_view(py, view, config, style, momenta, lmb)?;
+        Ok(Py::new(py, drawing)?.into_any())
+    }
+
+    /// Export a static SVG of this physical cut with the same options as ``render``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> svg = cut.to_svg(momenta=True, browser="chromium")
+    ///
+    /// Parameters
+    /// ----------
+    /// view : {"strip", "annulus"} or None, optional
+    ///     Projection mode; defaults to the strip view (or ``style.annulus``).
+    /// config : RenderSettings or None, optional
+    ///     Immutable layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// momenta : bool, optional
+    ///     Draw routed momentum arrows and labels in the diagram's stored basis.
+    /// lmb : LoopMomentumBasis or None, optional
+    ///     Explicit momentum basis from this diagram; also enables momentum display.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for script exports; none is started implicitly.
+    #[pyo3(signature = (*, view=None, config=None, style=None, momenta=false, lmb=None, browser=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn to_svg(
+        &self,
+        py: Python<'_>,
+        view: Option<&str>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        momenta: bool,
+        lmb: Option<&PyLoopMomentumBasis>,
+        browser: Option<&str>,
+    ) -> PyResult<String> {
+        let drawing = self.render_view(py, view, config, style, momenta, lmb)?;
+        drawing.snapshot(py, browser)?.to_svg()
+    }
+
+    /// Export a complete static HTML figure of this physical cut with the same options as ``render``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> html = cut.to_html(momenta=True, browser="chromium")
+    ///
+    /// Parameters
+    /// ----------
+    /// view : {"strip", "annulus"} or None, optional
+    ///     Projection mode; defaults to the strip view (or ``style.annulus``).
+    /// config : RenderSettings or None, optional
+    ///     Immutable layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// momenta : bool, optional
+    ///     Draw routed momentum arrows and labels in the diagram's stored basis.
+    /// lmb : LoopMomentumBasis or None, optional
+    ///     Explicit momentum basis from this diagram; also enables momentum display.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for script exports; none is started implicitly.
+    #[pyo3(signature = (*, view=None, config=None, style=None, momenta=false, lmb=None, browser=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn to_html(
+        &self,
+        py: Python<'_>,
+        view: Option<&str>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        momenta: bool,
+        lmb: Option<&PyLoopMomentumBasis>,
+        browser: Option<&str>,
+    ) -> PyResult<String> {
+        let drawing = self.render_view(py, view, config, style, momenta, lmb)?;
+        drawing.snapshot(py, browser)?.to_html()
+    }
+
+    /// Render this physical cut interactively in Marimo, Jupyter, and IPython.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from IPython.display import display
+    /// >>> display(cut)
+    ///
+    /// Parameters
+    /// ----------
+    /// include : list[str] or None, optional
+    ///     MIME types requested by the frontend; None allows all available types.
+    /// exclude : list[str] or None, optional
+    ///     MIME types omitted from the frontend response.
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        let view = self.render_view(py, None, None, None, false, None)?;
+        view._repr_mimebundle_(py, include, exclude)
+    }
+}
+
+impl PyDiagramCut {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_view(
+        &self,
+        py: Python<'_>,
+        view: Option<&str>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        momenta: bool,
+        lmb: Option<&PyLoopMomentumBasis>,
+    ) -> PyResult<PyDiagramView> {
+        let diagram = self.diagram.borrow(py);
+        if let Some(basis) = lmb
+            && !Arc::ptr_eq(&basis.owner, &diagram.owner)
+        {
+            return Err(error::DiagramError::new_err(
+                "momentum basis belongs to a different diagram",
+            ));
+        }
+        let effective_style = PyDiagramStyle::apply_view(style, view)?;
+        let options = PyDiagramStyle::resolve(effective_style.as_ref(), momenta || lmb.is_some());
+        let scene = diagram
+            .inner
+            .to_cut_scene(&self.inner, lmb.map(|b| &b.inner), &options)
+            .map_err(error::diagram)?;
+        let drawing = PyDiagramView::from_scene(py, scene, config)?.map_svg(display::themed_svg)?;
+        let html = display::render_diagram_html(&diagram.inner, "<!--linnet-svg-0-->");
+        Ok(drawing.with_html(html))
+    }
+}
+
+#[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
+#[spenso_macros::track_usage(crate::record_usage)]
+#[pymethods]
+impl PyDiagramCut {
     #[gen_stub(skip)]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.diagram)
@@ -4688,6 +4916,8 @@ impl PyFeynmanDiagram {
     ///
     /// Parameters
     /// ----------
+    /// view : {"strip", "annulus", "annulus-animate"} or None, optional
+    ///     Projection mode; defaults to the strip view (or ``style.annulus``).
     /// style : DiagramStyle or None, optional
     ///     Particle, momentum, and physical index presentation.
     /// config : RenderSettings or None, optional
@@ -4704,10 +4934,16 @@ impl PyFeynmanDiagram {
     /// highlight : Subgraph or None, optional
     ///     Highlight a region while preserving the full diagram as muted context.
     ///     A Subgraph highlights its own region by default.
-    #[pyo3(signature = (*, config=None, style=None, momenta=false, lmb=None, highlight=None))]
+    /// live : bool, optional
+    ///     Enable direct-drag live ImPrEd WASM layout on the displayed view.
+    /// animate : bool, optional
+    ///     Animate the conformal strip-to-annulus wrap for cross-section diagrams.
+    #[pyo3(signature = (*, view=None, config=None, style=None, momenta=false, lmb=None, highlight=None, live=false, animate=false))]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render(
         &self,
         py: Python<'_>,
+        view: Option<&str>,
         config: Option<&PyRenderSettings>,
         style: Option<&PyDiagramStyle>,
         momenta: bool,
@@ -4715,10 +4951,55 @@ impl PyFeynmanDiagram {
         #[gen_stub(override_type(type_repr = "Subgraph | None"))] highlight: Option<
             &Bound<'_, PyAny>,
         >,
-    ) -> PyResult<PyDiagramView> {
-        let drawing = self.render_drawing(py, config, style, momenta, lmb, highlight)?;
-        let html = display::render_diagram_html(&self.inner, "<!--linnet-svg-0-->");
-        Ok(drawing.with_html(html))
+        live: bool,
+        animate: bool,
+    ) -> PyResult<Py<PyAny>> {
+        let lower_view = view.map(str::to_ascii_lowercase);
+        let view_anim = matches!(
+            lower_view.as_deref(),
+            Some("annulus-animate" | "annulus_animate" | "animate")
+        );
+        let want_animate = animate || view_anim;
+        let has_is = self.inner.edges().any(|(_, ends, d)| {
+            ends.source.is_some() && ends.target.is_some() && d.external.is_some()
+        });
+        let want_annulus =
+            has_is && (want_animate || matches!(lower_view.as_deref(), Some("annulus")));
+        if live || want_animate {
+            let base = style.cloned().unwrap_or_default().with_annulus(false);
+            let opts = PyDiagramStyle::resolve(Some(&base), momenta || lmb.is_some());
+            let scene = self
+                .inner
+                .to_scene(None, &BTreeSet::new(), lmb.map(|b| &b.inner), &opts)
+                .map_err(|err| PyValueError::new_err(err.to_string()))?;
+            let svg = scene.metadata_svg();
+            let mut trace = scene.live_layout_trace(has_is).ok();
+            if !live && let Some(t) = trace.as_mut() {
+                t.impred_state = None;
+            }
+            let title = self.inner.name().unwrap_or("Feynman Diagram").to_owned();
+            let mut gallery = linnest::svg::HtmlGallery::new(&title);
+            gallery.options.bare = true;
+            gallery.options.columns = 1;
+            gallery.options.searchable = false;
+            gallery.options.start_annulus = want_annulus && !want_animate;
+            gallery.options.animate_annulus = want_animate && has_is;
+            gallery.push(linnest::svg::HtmlCard {
+                id: "diagram-0".to_owned(),
+                title,
+                section: None,
+                subtitle: None,
+                tags: Vec::new(),
+                views: vec![linnest::svg::HtmlView::new(
+                    if want_annulus { "Annulus" } else { "Strip" },
+                    svg,
+                )],
+                trace,
+            });
+            return Ok(Py::new(py, PyDiagramGallery { inner: gallery })?.into_any());
+        }
+        let drawing = self.render_view(py, view, config, style, momenta, lmb, highlight)?;
+        Ok(Py::new(py, drawing)?.into_any())
     }
 
     /// Export a complete static HTML figure with the same options as ``render``.
@@ -4732,6 +5013,8 @@ impl PyFeynmanDiagram {
     ///
     /// Parameters
     /// ----------
+    /// view : {"strip", "annulus"} or None, optional
+    ///     Projection mode; defaults to the strip view (or ``style.annulus``).
     /// style : DiagramStyle or None, optional
     ///     Particle, momentum, and physical index presentation.
     /// config : RenderSettings or None, optional
@@ -4742,16 +5025,19 @@ impl PyFeynmanDiagram {
     ///     Routing from this diagram; also enables momentum display.
     /// highlight : Subgraph or None, optional
     ///     Region to highlight in the complete diagram.
+    /// live : bool, optional
+    ///     Embed live ImPrEd WASM dragging into the exported standalone HTML.
     /// browser : {"chromium"} or None, optional
     ///     Explicit headless browser for script exports; none is started implicitly.
     ///     Defaults use a completed measurement, optional Typst, or estimated
     ///     MathML label sizes. For exact notebook measurements, use
     ///     ``render().measured().to_html()`` on the displayed view instead.
-    #[pyo3(signature = (*, config=None, style=None, momenta=false, lmb=None, highlight=None, browser=None))]
-    #[allow(clippy::too_many_arguments)] // Mirrors render's Python keywords plus explicit browser selection.
+    #[pyo3(signature = (*, view=None, config=None, style=None, momenta=false, lmb=None, highlight=None, live=false, browser=None))]
+    #[allow(clippy::too_many_arguments)] // Mirrors render's Python keywords plus explicit live/browser selection.
     fn to_html(
         &self,
         py: Python<'_>,
+        view: Option<&str>,
         config: Option<&PyRenderSettings>,
         style: Option<&PyDiagramStyle>,
         momenta: bool,
@@ -4759,10 +5045,427 @@ impl PyFeynmanDiagram {
         #[gen_stub(override_type(type_repr = "Subgraph | None"))] highlight: Option<
             &Bound<'_, PyAny>,
         >,
+        live: bool,
         browser: Option<&str>,
     ) -> PyResult<String> {
-        let view = self.render(py, config, style, momenta, lmb, highlight)?;
-        view.snapshot(py, browser)?.to_html()
+        let drawing = self.render_view(py, view, config, style, momenta, lmb, highlight)?;
+        if !live {
+            return drawing.snapshot(py, browser)?.to_html();
+        }
+        let svg = drawing.snapshot(py, browser)?.to_svg()?;
+        let title = self.inner.name().unwrap_or("Feynman Diagram").to_owned();
+        let has_is_cuts = self.inner.edges().any(|(_, ends, d)| {
+            ends.source.is_some() && ends.target.is_some() && d.external.is_some()
+        });
+        let base = style.cloned().unwrap_or_default().with_annulus(false);
+        let opts = PyDiagramStyle::resolve(Some(&base), momenta || lmb.is_some());
+        let scene = self
+            .inner
+            .to_scene(None, &BTreeSet::new(), lmb.map(|b| &b.inner), &opts)
+            .map_err(error::diagram)?;
+        let trace = scene.live_layout_trace(has_is_cuts).ok();
+        let mut gallery = linnest::svg::HtmlGallery::new(&title);
+        gallery.options.columns = 1;
+        gallery.options.searchable = false;
+        gallery.options.autoplay_trace = false;
+        gallery.push(linnest::svg::HtmlCard {
+            id: "diagram-0".to_owned(),
+            title,
+            section: None,
+            subtitle: None,
+            tags: Vec::new(),
+            views: vec![linnest::svg::HtmlView::new("Diagram", svg)],
+            trace,
+        });
+        Ok(gallery.render())
+    }
+
+    /// Build a displayable :class:`DiagramGallery` covering this diagram and its selected
+    /// physical cuts (with Strip, Annulus, and side-by-side Both comparison + linked hover).
+    ///
+    /// Examples
+    /// --------
+    /// >>> gal = diagram.gallery(momenta=True)
+    /// >>> len(gal) >= 1
+    /// True
+    ///
+    /// Parameters
+    /// ----------
+    /// cuts : list[int] or None, optional
+    ///     Physical cut indices to include; defaults to all cuts on this diagram.
+    /// views : list[str] or None, optional
+    ///     Projection views per card (``"strip"`` and/or ``"annulus"``).
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// momenta : bool, optional
+    ///     Draw routed momentum arrows and labels in the diagram's stored basis.
+    /// lmb : LoopMomentumBasis or None, optional
+    ///     Explicit momentum basis from this diagram; also enables momentum display.
+    /// live : bool, optional
+    ///     Enable live ImPrEd WASM dragging on gallery cards.
+    /// include_trace : bool, optional
+    ///     Record the full ImPrEd solver trajectory for replay controls.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for script exports; none is started implicitly.
+    #[pyo3(signature = (*, cuts=None, views=None, config=None, style=None, momenta=false, lmb=None, live=false, include_trace=false, browser=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn gallery(
+        &self,
+        py: Python<'_>,
+        cuts: Option<Vec<usize>>,
+        views: Option<Vec<String>>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        momenta: bool,
+        lmb: Option<&PyLoopMomentumBasis>,
+        live: bool,
+        include_trace: bool,
+        browser: Option<&str>,
+    ) -> PyResult<PyDiagramGallery> {
+        let title = self.inner.name().unwrap_or("Feynman Diagram").to_owned();
+        let has_is_cuts = self.inner.edges().any(|(_, ends, d)| {
+            ends.source.is_some() && ends.target.is_some() && d.external.is_some()
+        });
+        let all_cuts = self.inner.cuts();
+        let selected_cuts: Vec<usize> = match cuts {
+            Some(indices) => {
+                for &idx in &indices {
+                    if idx >= all_cuts.len() {
+                        return Err(PyIndexError::new_err(format!(
+                            "cut index {idx} out of range (diagram has {} cuts)",
+                            all_cuts.len()
+                        )));
+                    }
+                }
+                indices
+            }
+            None => (0..all_cuts.len()).collect(),
+        };
+        let requested_views: Vec<String> = match views {
+            Some(list) if !list.is_empty() => list,
+            _ if has_is_cuts => vec!["strip".to_owned(), "annulus".to_owned()],
+            _ => vec!["strip".to_owned()],
+        };
+
+        let mut gallery = linnest::svg::HtmlGallery::new(&title);
+        gallery.options.subtitle = Some(format!(
+            "{} edges · {} physical cuts",
+            self.inner.edges().count(),
+            selected_cuts.len()
+        ));
+
+        let clean_base = style.cloned().unwrap_or_default().clear_cuts();
+        let build_views = |card_style: &PyDiagramStyle| -> PyResult<Vec<linnest::svg::HtmlView>> {
+            let mut out = Vec::with_capacity(requested_views.len());
+            for view_name in &requested_views {
+                let lower = view_name.to_ascii_lowercase();
+                let (label, annulus) = match lower.as_str() {
+                    "strip" | "flat" => ("Strip", false),
+                    "annulus" => {
+                        if !has_is_cuts {
+                            continue;
+                        }
+                        ("Annulus", true)
+                    }
+                    other => {
+                        return Err(PyValueError::new_err(format!(
+                            "unsupported view {other:?}; expected 'strip' or 'annulus'"
+                        )));
+                    }
+                };
+                let s = card_style.with_annulus(annulus);
+                let svg = self
+                    .render_view(py, None, config, Some(&s), momenta, lmb, None)?
+                    .snapshot(py, browser)?
+                    .to_svg()?;
+                out.push(linnest::svg::HtmlView::new(label, svg));
+            }
+            if out.is_empty() {
+                let s = card_style.with_annulus(false);
+                let svg = self
+                    .render_view(py, None, config, Some(&s), momenta, lmb, None)?
+                    .snapshot(py, browser)?
+                    .to_svg()?;
+                out.push(linnest::svg::HtmlView::new("Strip", svg));
+            }
+            Ok(out)
+        };
+
+        let want_annulus = has_is_cuts
+            && requested_views
+                .iter()
+                .any(|v| v.eq_ignore_ascii_case("annulus"));
+        let trace = if include_trace {
+            let opts = PyDiagramStyle::resolve(Some(&clean_base), momenta || lmb.is_some());
+            let scene = self
+                .inner
+                .to_scene(None, &BTreeSet::new(), lmb.map(|b| &b.inner), &opts)
+                .map_err(error::diagram)?;
+            let trace_opts = linnest::svg::TraceOptions {
+                include_annulus_morph: want_annulus,
+                ..Default::default()
+            };
+            Some(
+                scene
+                    .record_layout_trace(&trace_opts)
+                    .map_err(PyValueError::new_err)?,
+            )
+        } else if live {
+            let opts = PyDiagramStyle::resolve(Some(&clean_base), momenta || lmb.is_some());
+            let scene = self
+                .inner
+                .to_scene(None, &BTreeSet::new(), lmb.map(|b| &b.inner), &opts)
+                .map_err(error::diagram)?;
+            scene.live_layout_trace(want_annulus).ok()
+        } else {
+            None
+        };
+
+        gallery.push(linnest::svg::HtmlCard {
+            id: "overview".to_owned(),
+            title: format!("{title} — full diagram"),
+            section: Some("Overview".to_owned()),
+            subtitle: Some(if has_is_cuts {
+                "cross-section topology".to_owned()
+            } else {
+                "amplitude topology".to_owned()
+            }),
+            tags: Vec::new(),
+            views: build_views(&clean_base)?,
+            trace,
+        });
+
+        for idx in selected_cuts {
+            let cut = &all_cuts[idx];
+            let cut_edges: Vec<String> = cut.cut.iter().map(|e| format!("e{}", e.edge.0)).collect();
+            let cut_style = clean_base.with_cut(idx);
+            let cut_trace = if live {
+                let opts = PyDiagramStyle::resolve(Some(&cut_style), momenta || lmb.is_some());
+                self.inner
+                    .to_scene(None, &BTreeSet::new(), lmb.map(|b| &b.inner), &opts)
+                    .ok()
+                    .and_then(|scene| scene.live_layout_trace(want_annulus).ok())
+            } else {
+                None
+            };
+            gallery.push(linnest::svg::HtmlCard {
+                id: format!("cut-{idx}"),
+                title: format!("Cut #{idx}"),
+                section: Some("Physical cuts".to_owned()),
+                subtitle: Some(format!("cut edges: {}", cut_edges.join(", "))),
+                tags: cut_edges,
+                views: build_views(&cut_style)?,
+                trace: cut_trace,
+            });
+        }
+
+        Ok(PyDiagramGallery { inner: gallery })
+    }
+
+    /// Export a self-contained interactive HTML gallery string (shorthand for ``gallery(...).to_html()``).
+    ///
+    /// Examples
+    /// --------
+    /// >>> html = diagram.to_gallery_html(momenta=True)
+    /// >>> "<html" in html
+    /// True
+    ///
+    /// Parameters
+    /// ----------
+    /// cuts : list[int] or None, optional
+    ///     Physical cut indices to include; defaults to all cuts on this diagram.
+    /// views : list[str] or None, optional
+    ///     Projection views per card (``"strip"`` and/or ``"annulus"``).
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// momenta : bool, optional
+    ///     Draw routed momentum arrows and labels in the diagram's stored basis.
+    /// lmb : LoopMomentumBasis or None, optional
+    ///     Explicit momentum basis from this diagram; also enables momentum display.
+    /// live : bool, optional
+    ///     Enable live ImPrEd WASM dragging on gallery cards.
+    /// include_trace : bool, optional
+    ///     Record the full ImPrEd solver trajectory for replay controls.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for script exports; none is started implicitly.
+    #[pyo3(signature = (*, cuts=None, views=None, config=None, style=None, momenta=false, lmb=None, live=false, include_trace=false, browser=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn to_gallery_html(
+        &self,
+        py: Python<'_>,
+        cuts: Option<Vec<usize>>,
+        views: Option<Vec<String>>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        momenta: bool,
+        lmb: Option<&PyLoopMomentumBasis>,
+        live: bool,
+        include_trace: bool,
+        browser: Option<&str>,
+    ) -> PyResult<String> {
+        Ok(self
+            .gallery(
+                py,
+                cuts,
+                views,
+                config,
+                style,
+                momenta,
+                lmb,
+                live,
+                include_trace,
+                browser,
+            )?
+            .to_html())
+    }
+
+    /// Record the ImPrEd (+ optional Conformal Wrap) solver trajectory and return an
+    /// auto-playing :class:`DiagramGallery` player widget for notebooks or standalone HTML.
+    ///
+    /// Examples
+    /// --------
+    /// >>> player = diagram.watch_layout(annulus=True, momenta=True)
+    /// >>> len(player)
+    /// 1
+    ///
+    /// Parameters
+    /// ----------
+    /// annulus : bool, optional
+    ///     Include the conformal strip-to-annulus wrap phase for cross sections.
+    /// cut : int or None, optional
+    ///     Optional physical cut index to overlay during replay.
+    /// progress_every : int, optional
+    ///     Number of ImPrEd iterations between recorded trace frames.
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// momenta : bool, optional
+    ///     Draw routed momentum arrows and labels in the diagram's stored basis.
+    /// lmb : LoopMomentumBasis or None, optional
+    ///     Explicit momentum basis from this diagram; also enables momentum display.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for script exports; none is started implicitly.
+    #[pyo3(signature = (*, annulus=true, cut=None, progress_every=4, config=None, style=None, momenta=false, lmb=None, browser=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn watch_layout(
+        &self,
+        py: Python<'_>,
+        annulus: bool,
+        cut: Option<usize>,
+        progress_every: usize,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        momenta: bool,
+        lmb: Option<&PyLoopMomentumBasis>,
+        browser: Option<&str>,
+    ) -> PyResult<PyDiagramGallery> {
+        let title = self.inner.name().unwrap_or("Feynman Diagram").to_owned();
+        let has_is_cuts = self.inner.edges().any(|(_, ends, d)| {
+            ends.source.is_some() && ends.target.is_some() && d.external.is_some()
+        });
+        let mut base = style.cloned().unwrap_or_default().clear_cuts();
+        if let Some(idx) = cut {
+            base = base.with_cut(idx);
+        }
+        let strip_style = base.with_annulus(false);
+        let opts = PyDiagramStyle::resolve(Some(&strip_style), momenta || lmb.is_some());
+        let scene = self
+            .inner
+            .to_scene(None, &BTreeSet::new(), lmb.map(|b| &b.inner), &opts)
+            .map_err(error::diagram)?;
+        let trace_opts = linnest::svg::TraceOptions {
+            progress_every: progress_every.max(1),
+            include_annulus_morph: annulus && has_is_cuts,
+            ..linnest::svg::TraceOptions::default()
+        };
+        let trace = scene
+            .record_layout_trace(&trace_opts)
+            .map_err(PyValueError::new_err)?;
+
+        let mut views = vec![linnest::svg::HtmlView::new(
+            "Strip",
+            self.render_view(py, None, config, Some(&strip_style), momenta, lmb, None)?
+                .snapshot(py, browser)?
+                .to_svg()?,
+        )];
+        if annulus && has_is_cuts {
+            let ann_style = base.with_annulus(true);
+            views.push(linnest::svg::HtmlView::new(
+                "Annulus",
+                self.render_view(py, None, config, Some(&ann_style), momenta, lmb, None)?
+                    .snapshot(py, browser)?
+                    .to_svg()?,
+            ));
+        }
+
+        let mut gallery = linnest::svg::HtmlGallery::new(format!("{title} — live layout"));
+        gallery.options.subtitle = Some(format!(
+            "{} recorded frames · EC-planar seed → ImPrEd{}",
+            trace.frames.len(),
+            if annulus && has_is_cuts {
+                " → Conformal wrap"
+            } else {
+                ""
+            }
+        ));
+        gallery.options.columns = 1;
+        gallery.options.searchable = false;
+        gallery.options.autoplay_trace = true;
+        gallery.push(linnest::svg::HtmlCard {
+            id: "live-layout".to_owned(),
+            title: format!("{title} — live layout"),
+            section: None,
+            subtitle: gallery.options.subtitle.clone(),
+            tags: Vec::new(),
+            views,
+            trace: Some(trace),
+        });
+        Ok(PyDiagramGallery { inner: gallery })
+    }
+
+    /// Start an interactive, crossing-free live `linnet::ImpredLayoutSession`
+    /// stream bound to this diagram's geometry.
+    ///
+    /// Returns an `ImpredStream` with `.frame()`, `.step(iterations=1)`,
+    /// `.set_drag(node, x, y)`, `.clear_drag()`, `.set_pinned(node, pinned)`,
+    /// `.clear_pins()`, and `.reheat(warm_u=0.25)` for driving live ImPrEd
+    /// directly from Python / Marimo / Jupyter widgets.
+    ///
+    /// Examples
+    /// --------
+    /// >>> stream = diagram.impred_stream()
+    /// >>> frame = stream.step(5)
+    /// >>> frame["iteration"] >= 5
+    /// True
+    ///
+    /// Parameters
+    /// ----------
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// momenta : bool, optional
+    ///     Include routed momentum metadata when building the scene.
+    /// lmb : LoopMomentumBasis or None, optional
+    ///     Explicit momentum basis from this diagram.
+    #[pyo3(signature = (*, style=None, momenta=false, lmb=None))]
+    fn impred_stream(
+        &self,
+        style: Option<&PyDiagramStyle>,
+        momenta: bool,
+        lmb: Option<&PyLoopMomentumBasis>,
+    ) -> PyResult<PyDiagramImpredStream> {
+        let base = style.cloned().unwrap_or_default().with_annulus(false);
+        let opts = PyDiagramStyle::resolve(Some(&base), momenta || lmb.is_some());
+        let scene = self
+            .inner
+            .to_scene(None, &BTreeSet::new(), lmb.map(|b| &b.inner), &opts)
+            .map_err(error::diagram)?;
+        let stream = linnest::ImpredStream::from_scene(&scene).map_err(PyValueError::new_err)?;
+        Ok(PyDiagramImpredStream { inner: stream })
     }
 
     /// Render the diagram as HTML in Marimo, Jupyter, and IPython.
@@ -4787,7 +5490,7 @@ impl PyFeynmanDiagram {
         include: Option<Vec<String>>,
         exclude: Option<Vec<String>>,
     ) -> PyResult<Py<PyAny>> {
-        let view = self.render(py, None, None, false, None, None)?;
+        let view = self.render_view(py, None, None, None, false, None, None)?;
         view._repr_mimebundle_(py, include, exclude)
     }
 
@@ -4801,7 +5504,7 @@ impl PyFeynmanDiagram {
     /// >>> view  # notebook display measures labels before mounting the diagram
     /// >>> snapshot = view.measured(browser="chromium")
     fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py, None, None, false, None, None)?;
+        let view = self.render_view(py, None, None, None, false, None, None)?;
         view._mime_(py)
     }
 
@@ -5198,6 +5901,614 @@ impl PySubgraph {
     }
 }
 
+/// A self-contained interactive HTML diagram gallery and live-layout player.
+///
+/// Examples
+/// --------
+/// >>> from symbolica.community import hepkit as hep
+/// >>> model = hep.Model.phi4()
+/// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
+/// >>> diagram = process.generate_diagrams(loops=1, name_prefix="D").diagrams[0]
+/// >>> gal = diagram.gallery(momenta=True)
+/// >>> len(gal) >= 1
+/// True
+#[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
+#[pyclass(
+    name = "DiagramGallery",
+    module = "symbolica.community.hepkit.diagram",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone, Debug)]
+pub(crate) struct PyDiagramGallery {
+    inner: linnest::svg::HtmlGallery,
+}
+
+impl From<linnest::svg::HtmlGallery> for PyDiagramGallery {
+    fn from(inner: linnest::svg::HtmlGallery) -> Self {
+        Self { inner }
+    }
+}
+
+#[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
+#[spenso_macros::track_usage(crate::record_usage)]
+#[pymethods]
+impl PyDiagramGallery {
+    /// Build an interactive :class:`DiagramGallery` from any sequence of :class:`FeynmanDiagram`
+    /// and/or :class:`DiagramCut` objects.
+    ///
+    /// Examples
+    /// --------
+    /// >>> gal = hep.diagram.DiagramGallery([diagram], title="Diagrams", momenta=True)
+    /// >>> len(gal)
+    /// 1
+    ///
+    /// Parameters
+    /// ----------
+    /// items : iterable[FeynmanDiagram | DiagramCut]
+    ///     Diagrams and/or physical cuts to include in the gallery.
+    /// title : str, optional
+    ///     Title shown in the gallery header.
+    /// views : list[str] or None, optional
+    ///     Projection views per card (``"strip"`` and/or ``"annulus"``). Cards
+    ///     without an applicable view, including for an empty list, show the strip view.
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// momenta : bool, optional
+    ///     Draw routed momentum arrows and labels in each diagram's stored basis.
+    /// lmb : LoopMomentumBasis or None, optional
+    ///     Explicit momentum basis applied to matching diagrams.
+    /// live : bool, optional
+    ///     Enable live ImPrEd WASM dragging on gallery cards.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for script exports; none is started implicitly.
+    #[new]
+    #[pyo3(signature = (items, *, title="Feynman Diagrams", views=None, config=None, style=None, momenta=false, lmb=None, live=false, browser=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        py: Python<'_>,
+        items: &Bound<'_, PyAny>,
+        title: &str,
+        views: Option<Vec<String>>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        momenta: bool,
+        lmb: Option<&PyLoopMomentumBasis>,
+        live: bool,
+        browser: Option<&str>,
+    ) -> PyResult<Self> {
+        let mut out = linnest::svg::HtmlGallery::new(title);
+        let requested_views =
+            views.unwrap_or_else(|| vec!["strip".to_owned(), "annulus".to_owned()]);
+        for (idx, item) in items.try_iter()?.enumerate() {
+            let item = item?;
+            if let Ok(diagram) = item.extract::<PyRef<'_, PyFeynmanDiagram>>() {
+                let name = diagram
+                    .inner
+                    .name()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Diagram #{idx}"));
+                let has_is = diagram.inner.edges().any(|(_, ends, d)| {
+                    ends.source.is_some() && ends.target.is_some() && d.external.is_some()
+                });
+                let mut card_views = Vec::new();
+                for v in &requested_views {
+                    let lower = v.to_ascii_lowercase();
+                    let (label, view_arg) = match lower.as_str() {
+                        "strip" | "flat" => ("Strip", "strip"),
+                        "annulus" if has_is => ("Annulus", "annulus"),
+                        "annulus" => continue,
+                        other => {
+                            return Err(PyValueError::new_err(format!(
+                                "unsupported view {other:?}; expected 'strip' or 'annulus'"
+                            )));
+                        }
+                    };
+                    let svg = diagram
+                        .render_view(py, Some(view_arg), config, style, momenta, lmb, None)?
+                        .snapshot(py, browser)?
+                        .to_svg()?;
+                    card_views.push(linnest::svg::HtmlView::new(label, svg));
+                }
+                if card_views.is_empty() {
+                    let svg = diagram
+                        .render_view(py, Some("strip"), config, style, momenta, lmb, None)?
+                        .snapshot(py, browser)?
+                        .to_svg()?;
+                    card_views.push(linnest::svg::HtmlView::new("Strip", svg));
+                }
+                let trace = if live {
+                    let base = style.cloned().unwrap_or_default().with_annulus(false);
+                    let opts = PyDiagramStyle::resolve(Some(&base), momenta || lmb.is_some());
+                    diagram
+                        .inner
+                        .to_scene(None, &BTreeSet::new(), lmb.map(|b| &b.inner), &opts)
+                        .ok()
+                        .and_then(|scene| scene.live_layout_trace(has_is).ok())
+                } else {
+                    None
+                };
+                out.push(linnest::svg::HtmlCard {
+                    id: format!("item-{idx}"),
+                    title: name,
+                    section: Some(if has_is {
+                        "Cross-sections".to_owned()
+                    } else {
+                        "Amplitudes".to_owned()
+                    }),
+                    subtitle: Some(format!("{} edges", diagram.inner.edges().count())),
+                    tags: Vec::new(),
+                    views: card_views,
+                    trace,
+                });
+            } else if let Ok(cut) = item.extract::<PyRef<'_, PyDiagramCut>>() {
+                let cut_edges: Vec<String> = cut
+                    .inner
+                    .cut
+                    .iter()
+                    .map(|e| format!("e{}", e.edge.0))
+                    .collect();
+                let mut card_views = Vec::new();
+                for v in &requested_views {
+                    let lower = v.to_ascii_lowercase();
+                    let (label, view_arg) = match lower.as_str() {
+                        "strip" | "flat" => ("Strip", "strip"),
+                        "annulus" => ("Annulus", "annulus"),
+                        other => {
+                            return Err(PyValueError::new_err(format!(
+                                "unsupported view {other:?}; expected 'strip' or 'annulus'"
+                            )));
+                        }
+                    };
+                    let svg = cut
+                        .render_view(py, Some(view_arg), config, style, momenta, lmb)?
+                        .snapshot(py, browser)?
+                        .to_svg()?;
+                    card_views.push(linnest::svg::HtmlView::new(label, svg));
+                }
+                if card_views.is_empty() {
+                    let svg = cut
+                        .render_view(py, Some("strip"), config, style, momenta, lmb)?
+                        .snapshot(py, browser)?
+                        .to_svg()?;
+                    card_views.push(linnest::svg::HtmlView::new("Strip", svg));
+                }
+                let trace = if live {
+                    let owner = cut.diagram.borrow(py);
+                    let base = style
+                        .cloned()
+                        .unwrap_or_default()
+                        .clear_cuts()
+                        .with_annulus(false);
+                    let opts = PyDiagramStyle::resolve(Some(&base), momenta || lmb.is_some());
+                    owner
+                        .inner
+                        .to_cut_scene(&cut.inner, lmb.map(|b| &b.inner), &opts)
+                        .ok()
+                        .and_then(|scene| scene.live_layout_trace(true).ok())
+                } else {
+                    None
+                };
+                out.push(linnest::svg::HtmlCard {
+                    id: format!("item-{idx}"),
+                    title: format!("Cut #{idx}"),
+                    section: Some("Physical cuts".to_owned()),
+                    subtitle: Some(format!("cut edges: {}", cut_edges.join(", "))),
+                    tags: cut_edges,
+                    views: card_views,
+                    trace,
+                });
+            } else {
+                return Err(PyTypeError::new_err(
+                    "DiagramGallery() items must be FeynmanDiagram or DiagramCut instances",
+                ));
+            }
+        }
+        out.options.subtitle = Some(format!("{} diagram(s)", out.cards.len()));
+        Ok(Self { inner: out })
+    }
+
+    /// Return the self-contained HTML5 document string.
+    ///
+    /// Examples
+    /// --------
+    /// >>> html = gal.to_html()
+    /// >>> "<html" in html
+    /// True
+    fn to_html(&self) -> String {
+        self.inner.render()
+    }
+
+    /// Write the interactive HTML gallery to ``path``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> import pathlib, tempfile
+    /// >>> with tempfile.TemporaryDirectory() as tmp:
+    /// ...     path = pathlib.Path(tmp) / "diagrams.html"
+    /// ...     gal.save(path)
+    /// ...     assert path.read_text() == gal.to_html()
+    ///
+    /// Parameters
+    /// ----------
+    /// path : os.PathLike or str
+    ///     Destination HTML file path to write.
+    fn save(&self, path: std::path::PathBuf) -> PyResult<()> {
+        self.inner
+            .write_to(&path)
+            .map_err(|err| pyo3::exceptions::PyIOError::new_err(err.to_string()))
+    }
+
+    /// Write the gallery to a temporary HTML file and open it in the default web browser.
+    ///
+    /// Examples
+    /// --------
+    /// >>> path = gal.open()
+    fn open(&self, py: Python<'_>) -> PyResult<String> {
+        let path = std::env::temp_dir().join(format!(
+            "linnest-gallery-{}.html",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis())
+        ));
+        self.inner
+            .write_to(&path)
+            .map_err(|err| pyo3::exceptions::PyIOError::new_err(err.to_string()))?;
+        let webbrowser = py.import("webbrowser")?;
+        let path_str = path.to_string_lossy().into_owned();
+        let _ = webbrowser.call_method1("open", (format!("file://{path_str}"),))?;
+        Ok(path_str)
+    }
+
+    /// Return the number of diagram cards in this gallery.
+    ///
+    /// Examples
+    /// --------
+    /// >>> len(gal) >= 1
+    /// True
+    fn __len__(&self) -> usize {
+        self.inner.cards.len()
+    }
+
+    /// Return a concise summary of the gallery title and card count.
+    ///
+    /// Examples
+    /// --------
+    /// >>> "DiagramGallery(" in repr(gal)
+    /// True
+    fn __repr__(&self) -> String {
+        format!(
+            "DiagramGallery(title={:?}, cards={})",
+            self.inner.options.title,
+            self.inner.cards.len()
+        )
+    }
+
+    /// Render the gallery inside an inline ``srcdoc`` iframe in Jupyter and HTML hosts.
+    ///
+    /// Examples
+    /// --------
+    /// >>> "<iframe" in gal._repr_html_()
+    /// True
+    fn _repr_html_(&self) -> String {
+        let escaped = self
+            .inner
+            .render()
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let height = if self.inner.options.bare {
+            360
+        } else if self.inner.cards.len() <= 1 {
+            540
+        } else {
+            760
+        };
+        let border = if self.inner.options.bare {
+            "0"
+        } else {
+            "1px solid #e2e8f0;border-radius:10px"
+        };
+        format!(
+            "<iframe srcdoc=\"{escaped}\" style=\"width:100%;height:{height}px;border:{border};display:block\"></iframe>"
+        )
+    }
+
+    /// Marimo display hook: embed via inline ``srcdoc`` iframe inside ``marimo.Html``
+    /// so the diagram arrives over the active compressed WebSocket with zero ``/@file/``
+    /// HTML round-trip, while serving the ImPrEd WASM kernel lazily out-of-band (and
+    /// caching the compiled WASM module across notebook iframes via ``window.parent``).
+    ///
+    /// Examples
+    /// --------
+    /// >>> html_el = gal._display_()
+    fn _display_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let marimo = py.import("marimo")?;
+        let needs_wasm = self.inner.cards.iter().any(|c| {
+            c.trace
+                .as_ref()
+                .and_then(|t| t.impred_state.as_ref())
+                .is_some()
+        });
+        let html_doc = if needs_wasm {
+            let wasm_url = py
+                .import("marimo._output.data.data")
+                .and_then(|mo_data| {
+                    let bytes = pyo3::types::PyBytes::new(py, linnest::svg::IMPRED_WASM_GZ);
+                    mo_data
+                        .call_method1("any_data", (bytes, "wasm.gz"))
+                        .and_then(|vf| vf.getattr("url"))
+                        .and_then(|u| u.extract::<String>())
+                })
+                .ok()
+                .filter(|u| !u.is_empty());
+            if let Some(url) = wasm_url {
+                let mut cloned = self.inner.clone();
+                cloned.options.wasm_url = Some(url);
+                cloned.render()
+            } else {
+                self.inner.render()
+            }
+        } else {
+            self.inner.render()
+        };
+        let escaped = html_doc
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let height = if self.inner.options.bare {
+            360
+        } else if self.inner.cards.len() <= 1 {
+            420
+        } else {
+            480
+        };
+        let iframe = format!(
+            "<iframe srcdoc=\"{escaped}\" onload=\"__resizeIframe(this)\" frameborder=\"0\" style=\"width:100%;height:{height}px;border:0;display:block\"></iframe>"
+        );
+        marimo.call_method1("Html", (iframe,)).map(Bound::unbind)
+    }
+
+    /// Marimo MIME protocol hook delegating to :meth:`_display_`.
+    ///
+    /// Examples
+    /// --------
+    /// >>> mime, data = gal._mime_()
+    fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self._display_(py)?.call_method0(py, "_mime_")
+    }
+
+    /// Return a Jupyter/IPython MIME bundle for this gallery.
+    ///
+    /// Examples
+    /// --------
+    /// >>> bundle = gal._repr_mimebundle_()
+    /// >>> "text/html" in bundle
+    /// True
+    ///
+    /// Parameters
+    /// ----------
+    /// include : list[str] or None, optional
+    ///     MIME types requested by the frontend; None allows all available types.
+    /// exclude : list[str] or None, optional
+    ///     MIME types omitted from the frontend response.
+    #[pyo3(signature = (include=None, exclude=None))]
+    fn _repr_mimebundle_(
+        &self,
+        py: Python<'_>,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        let bundle = pyo3::types::PyDict::new(py);
+        let allowed = |mime: &str| {
+            let inc = include
+                .as_ref()
+                .is_none_or(|list| list.iter().any(|m| m == mime));
+            let exc = exclude
+                .as_ref()
+                .is_some_and(|list| list.iter().any(|m| m == mime));
+            inc && !exc
+        };
+        if allowed("text/html") {
+            bundle.set_item("text/html", self._repr_html_())?;
+        }
+        if allowed("text/plain") {
+            bundle.set_item("text/plain", self.__repr__())?;
+        }
+        Ok(bundle.into_any().unbind())
+    }
+}
+
+/// Interactive, crossing-free live ImPrEd solver stream bound to a `FeynmanDiagram`.
+///
+/// Examples
+/// --------
+/// >>> from symbolica.community import hepkit as hep
+/// >>> model = hep.Model.phi4()
+/// >>> process = model.process(["phi", "phi"], ["phi", "phi"])
+/// >>> diagram = process.generate_diagrams(loops=1, name_prefix="D").diagrams[0]
+/// >>> stream = diagram.impred_stream()
+/// >>> frame = stream.step(5)
+/// >>> frame["iteration"] >= 5
+/// True
+#[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
+#[pyclass(
+    unsendable,
+    name = "ImpredStream",
+    module = "symbolica.community.hepkit.diagram"
+)]
+pub(crate) struct PyDiagramImpredStream {
+    inner: linnest::ImpredStream,
+}
+
+fn frame_to_py_dict<'py>(
+    py: Python<'py>,
+    frame: linnest::LayoutFrame,
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let dict = pyo3::types::PyDict::new(py);
+    let nodes: Vec<(f64, f64)> = frame.nodes.into_iter().map(|p| (p.x, p.y)).collect();
+    let paths: Vec<Vec<(f64, f64)>> = frame
+        .paths
+        .into_iter()
+        .map(|route| route.into_iter().map(|p| (p.x, p.y)).collect())
+        .collect();
+    dict.set_item("nodes", nodes)?;
+    dict.set_item("paths", paths)?;
+    dict.set_item("iteration", frame.iteration)?;
+    dict.set_item("done", frame.done)?;
+    dict.set_item("max_movement", frame.max_movement)?;
+    Ok(dict)
+}
+
+#[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
+#[pymethods]
+impl PyDiagramImpredStream {
+    /// Snapshot the current geometry without advancing the solver.
+    ///
+    /// Examples
+    /// --------
+    /// >>> snap = stream.frame()
+    /// >>> "nodes" in snap
+    /// True
+    fn frame<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        frame_to_py_dict(py, self.inner.frame())
+    }
+
+    /// Advance the live `linnet::ImpredLayoutSession` by `iterations` crossing-free steps.
+    ///
+    /// Examples
+    /// --------
+    /// >>> frame = stream.step(5)
+    /// >>> frame["iteration"] >= 5
+    /// True
+    ///
+    /// Parameters
+    /// ----------
+    /// iterations : int, optional
+    ///     Number of ImPrEd solver iterations to execute.
+    #[pyo3(signature = (iterations=1))]
+    fn step<'py>(
+        &mut self,
+        py: Python<'py>,
+        iterations: usize,
+    ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let frame = self.inner.step(iterations).map_err(PyValueError::new_err)?;
+        frame_to_py_dict(py, frame)
+    }
+
+    /// Pull vertex `node` toward `(x, y)` under ImPrEd's crossing-free constraints.
+    ///
+    /// Examples
+    /// --------
+    /// >>> stream.set_drag(0, 1.0, 0.5)
+    ///
+    /// Parameters
+    /// ----------
+    /// node : int
+    ///     Zero-based vertex index to drag.
+    /// x : float
+    ///     Target horizontal coordinate in layout units.
+    /// y : float
+    ///     Target vertical coordinate in layout units.
+    fn set_drag(&mut self, node: usize, x: f64, y: f64) {
+        self.inner.set_drag(node, x, y);
+    }
+
+    /// Pull an internal edge midpoint or dangling half-edge tip toward `(x, y)`
+    /// under ImPrEd's crossing-free constraints.
+    ///
+    /// Examples
+    /// --------
+    /// >>> stream.set_drag_edge(0, 0.5, 0.5)
+    ///
+    /// Parameters
+    /// ----------
+    /// edge : int
+    ///     Zero-based edge index to drag.
+    /// x : float
+    ///     Target horizontal coordinate in layout units.
+    /// y : float
+    ///     Target vertical coordinate in layout units.
+    fn set_drag_edge(&mut self, edge: usize, x: f64, y: f64) {
+        self.inner.set_drag_edge(edge, x, y);
+    }
+
+    /// Pull a glued pair of left/right seam half-edges together to strip height `y`.
+    ///
+    /// Examples
+    /// --------
+    /// >>> stream.set_drag_seam_pair(0, 1, 0.25)
+    ///
+    /// Parameters
+    /// ----------
+    /// left_edge : int
+    ///     Zero-based index of the left-seam half-edge.
+    /// right_edge : int
+    ///     Zero-based index of the right-seam half-edge.
+    /// y : float
+    ///     Shared vertical strip coordinate in layout units.
+    fn set_drag_seam_pair(&mut self, left_edge: usize, right_edge: usize, y: f64) {
+        self.inner.set_drag_seam_pair(left_edge, right_edge, y);
+    }
+
+    /// Release any active vertex drag and leave a warm relaxation tail.
+    ///
+    /// Examples
+    /// --------
+    /// >>> stream.clear_drag()
+    fn clear_drag(&mut self) {
+        self.inner.clear_drag();
+    }
+
+    /// Pin or unpin vertex `node` at its current position.
+    ///
+    /// Examples
+    /// --------
+    /// >>> stream.set_pinned(0, True)
+    ///
+    /// Parameters
+    /// ----------
+    /// node : int
+    ///     Zero-based vertex index to pin or unpin.
+    /// pinned : bool
+    ///     Whether the vertex remains fixed during subsequent iterations.
+    fn set_pinned(&mut self, node: usize, pinned: bool) -> PyResult<()> {
+        self.inner
+            .set_pinned(node, pinned)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// Unpin all user-pinned vertices.
+    ///
+    /// Examples
+    /// --------
+    /// >>> stream.clear_pins()
+    fn clear_pins(&mut self) -> PyResult<()> {
+        self.inner.clear_pins().map_err(PyValueError::new_err)
+    }
+
+    /// Reheat the cooling schedule to `warm_u` in `[0, 1)`.
+    ///
+    /// Examples
+    /// --------
+    /// >>> stream.reheat(0.25)
+    ///
+    /// Parameters
+    /// ----------
+    /// warm_u : float, optional
+    ///     Normalized schedule coordinate in ``[0, 1)`` to rewind to.
+    #[pyo3(signature = (warm_u=0.25))]
+    fn reheat(&mut self, warm_u: f64) {
+        self.inner.reheat(warm_u);
+    }
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyDiagramVertex>()?;
     module.add_class::<PyDiagramEdge>()?;
@@ -5211,6 +6522,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyDiagramCut>()?;
     module.add_class::<PyDiagramCutSide>()?;
     module.add_class::<PyDiagramThresholdCandidate>()?;
+    module.add_class::<PyDiagramGallery>()?;
+    module.add_class::<PyDiagramImpredStream>()?;
     Ok(())
 }
 
@@ -5246,6 +6559,30 @@ impl PyFeynmanDiagram {
             )
             .map_err(error::diagram)?;
         PyDiagramView::from_scene(py, scene, config)?.map_svg(display::themed_svg)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_view(
+        &self,
+        py: Python<'_>,
+        view: Option<&str>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        momenta: bool,
+        lmb: Option<&PyLoopMomentumBasis>,
+        highlight: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyDiagramView> {
+        let effective_style = PyDiagramStyle::apply_view(style, view)?;
+        let drawing = self.render_drawing(
+            py,
+            config,
+            effective_style.as_ref(),
+            momenta,
+            lmb,
+            highlight,
+        )?;
+        let html = display::render_diagram_html(&self.inner, "<!--linnet-svg-0-->");
+        Ok(drawing.with_html(html))
     }
 
     /// The highlighted region: the argument, or this subgraph's own region.

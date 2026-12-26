@@ -93,8 +93,8 @@ for vector labels before PDF, PNG or Typst SVG import. Strict `measured()`
 never uses estimates or launches a browser implicitly.
 
 Continue with #link("guides/python-rendering/")[Rendering graphs from Python] to explore a
-complete graph with custom drawing selectors. The #link("playground/")[live Python playground]
-also lets you edit DOT and tune the layout while watching the solver run.
+complete graph with custom drawing selectors. The #link("playground/")[Linnet playground]
+lets you edit DOT, tune the layout while watching the solver run, and drag vertices.
 
 Use the #link("quickstart/rust/")[Rust guide] when you need Linnet's complete crate API, or
 the #link("quickstart/typst/")[Typst guide] when the final result should be a drawing.

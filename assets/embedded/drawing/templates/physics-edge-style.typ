@@ -174,7 +174,7 @@
 /// is capped at half the offset carrier's arc length.
 /// -> dictionary
 #let momentum-arrow-defaults = (
-  offset: 0.35,
+  offset: 0.48,
   length: 1.4,
   ratio: 0.5,
   stroke: _momentum-arrow-stroke,
@@ -298,14 +298,36 @@
 /// `(negative: bool, label: content)` records. Edges without routing metadata
 /// return `none`.
 /// -> none | array
-#let momentum-terms(edge) = {
+#let momentum-terms(edge, external-sum-label: none) = {
   let signature = _field-value(edge, "momentum-signature")
   if signature == none { return none }
   let terms = ()
-  for (kind, coefficients) in (("k", signature.loops), ("p", signature.external)) {
-    for (index, coefficient) in coefficients.enumerate() {
+  for (index, coefficient) in signature.loops.enumerate() {
+    if coefficient != 0 {
+      let label = [$k_(#index)$]
+      if calc.abs(coefficient) != 1 { label = [#calc.abs(coefficient)#label] }
+      terms.push((negative: coefficient < 0, label: label))
+    }
+  }
+  let ext = signature.external
+  let collapse-ext = (
+    external-sum-label != none
+      and ext.len() >= 2
+      and ext.first() != 0
+      and ext.all(c => c == ext.first())
+  )
+  if collapse-ext {
+    let coefficient = ext.first()
+    let label = if calc.abs(coefficient) == 1 {
+      external-sum-label
+    } else {
+      [#calc.abs(coefficient)#external-sum-label]
+    }
+    terms.push((negative: coefficient < 0, label: label))
+  } else {
+    for (index, coefficient) in ext.enumerate() {
       if coefficient != 0 {
-        let label = if kind == "k" { [$k_(#index)$] } else { [$p_(#index)$] }
+        let label = [$p_(#index)$]
         if calc.abs(coefficient) != 1 { label = [#calc.abs(coefficient)#label] }
         terms.push((negative: coefficient < 0, label: label))
       }
@@ -524,8 +546,10 @@
   label-separator: [, ],
   label-stack: true,
   label-stack-terms: 3,
+  label-inline-terms: none,
+  external-sum-label: none,
   label-size: 7.5pt,
-  label-fill: red,
+  label-fill: palette.ink,
 ) = _impl.edge-label(edge, (
   map: map,
   default: default,
@@ -542,6 +566,8 @@
   label-separator: label-separator,
   label-stack: label-stack,
   label-stack-terms: label-stack-terms,
+  label-inline-terms: label-inline-terms,
+  external-sum-label: external-sum-label,
   label-size: label-size,
   label-fill: label-fill,
   api: _api(),
@@ -683,8 +709,10 @@
   label-separator: [, ],
   label-stack: true,
   label-stack-terms: 3,
+  label-inline-terms: none,
+  external-sum-label: none,
   label-size: 7.5pt,
-  label-fill: red,
+  label-fill: palette.ink,
 ) = (
   node-style: node-style,
   edge-label-style: edge-label-style,
@@ -754,6 +782,8 @@
     label-separator: label-separator,
     label-stack: label-stack,
     label-stack-terms: label-stack-terms,
+    label-inline-terms: label-inline-terms,
+    external-sum-label: external-sum-label,
     label-size: label-size,
     label-fill: label-fill,
   ),

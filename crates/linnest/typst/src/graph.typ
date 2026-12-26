@@ -445,9 +445,15 @@
 ///
 /// ````example
 /// #let src = ```dot
-/// digraph { a -> b [id=0, pin="x:@+right"]; }
+/// digraph {
+///   a -> b [id=0, pin="x:@+side"];
+///   a -> c [id=1, pin="x:@-side"];
+///   b -> c [id=2];
+/// }
 /// ```
-/// #edges(layout(parse(src.text).first(), layout-algo: "tree")).first().statements.at("pin", default: none)
+/// #let g = layout(parse(src.text).first(), layout-algo: "tree")
+/// #draw(g)
+/// #edges(g).slice(0, 2).map(e => calc.round(e.pos.x, digits: 3))
 /// ````
 /// -> array
 #let parse(
@@ -1173,6 +1179,41 @@
   /// Placement/data patch for each newly created boundary node or dangling edge. -> none | dictionary | function
   boundary: none,
 ) = _impl.cut(graph_, left, right, boundary)
+
+/// Open paired edges along a periodic cut using a declarative edge list or map.
+///
+/// Shorthand for building mirrored `left`/`right` @subgraph.select selections,
+/// attaching crossing metadata (`winding`, `group`, `y`), and pinning boundary
+/// positions via @cut. By default each cut edge places its `sink` half on
+/// `"left"` and its `source` half on `"right"`; pass `reverse: true` globally
+/// or on an individual edge entry to flip sides.
+///
+/// ```example
+/// #let g = build({
+///   node(<a>, pos: pos(x: -1, y: 0))
+///   node(<b>, pos: pos(x: 1, y: 0))
+///   edge(<p1>, source(<b>), sink(<a>))
+/// })
+/// #let opened = cut-edges(g, (p1: (group: "p1", y: 0)), x: (left: -2, right: 2))
+/// #boundaries(opened).len()
+/// ```
+/// -> dictionary
+#let cut-edges(
+  /// Graph to open, without modifying it. -> dictionary
+  graph_,
+  /// Array of edge names/IDs to cut, or a dictionary mapping edge name strings
+  /// to a crossing spec `(group:, y:, winding:, reverse:)` or an array of
+  /// per-crossing specs for multi-winding edges. -> array | dictionary
+  edges,
+  /// Optional `(left: ..., right: ...)` x-axis placements (numbers, @pin, @start,
+  /// or @group) applied to the generated boundary endpoints. -> none | dictionary
+  x: none,
+  /// Flip left/right sides globally (`source` on `"left"`, `sink` on `"right"`). -> bool
+  reverse: false,
+  /// Optional additional boundary patch dictionary or callback merged on top of
+  /// automatic `x`/`y` placement. -> none | dictionary | function
+  boundary: none,
+) = _impl.cut-edges(graph_, edges, x, reverse, boundary)
 
 /// Inspect all generated cut endpoints with their current solved positions.
 ///
