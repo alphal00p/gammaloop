@@ -2,35 +2,137 @@ use crate::error;
 use crate::graph::PyFeynmanDiagram;
 use feynkit_graph::{FeynmanDiagram, SceneOptions};
 use feynkit_model::{Model, ModelError, Particle, ParticleId};
+use linnest::svg::{Details, LabelSource, Scene};
 use linnet_render_py::PyErrExt;
 use linnet_render_py::PyRenderSettings;
 use pyo3::exceptions::PyValueError;
+use serde_json::Value;
 use spynso3::display as tensor_display;
 use spynso3::display::DisplaySettings;
 use symbolica::api::python::PythonExpression;
 
 use crate::render_settings::PyDiagramStyle;
 use pyo3::{PyResult, Python};
+use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::mem;
 
 use linnet_render_py::PyDiagramView;
 
 mod tex;
 pub(crate) use tex::{tex_to_mathml, text_mathml};
 
+/// Scene indices of a diagram's physical vertices and edges.
+///
+/// Scenes list vertices and edges in diagram iteration order, which need not
+/// match physical IDs: subgraphs and contracted results keep sparse IDs. Each
+/// drawing records its physical ID in its `node` or `edge` detail.
+pub(crate) struct SceneIndex {
+    nodes: BTreeMap<usize, usize>,
+    edges: BTreeMap<usize, usize>,
+}
+
+impl SceneIndex {
+    pub(crate) fn new(scene: &Scene) -> Self {
+        fn physical<'a>(
+            key: &str,
+            details: impl Iterator<Item = &'a Details>,
+        ) -> BTreeMap<usize, usize> {
+            details
+                .enumerate()
+                .filter_map(|(index, details)| {
+                    let id = details.get(key).and_then(Value::as_u64)?;
+                    Some((usize::try_from(id).ok()?, index))
+                })
+                .collect()
+        }
+        Self {
+            nodes: physical("node", scene.nodes.iter().map(|drawing| &drawing.details)),
+            edges: physical("edge", scene.edges.iter().map(|drawing| &drawing.details)),
+        }
+    }
+
+    /// Scene indices of the drawn physical `vertices`, in order.
+    pub(crate) fn nodes<'a>(&self, vertices: impl IntoIterator<Item = &'a usize>) -> Vec<usize> {
+        vertices
+            .into_iter()
+            .filter_map(|vertex| self.nodes.get(vertex).copied())
+            .collect()
+    }
+
+    /// Physical edge IDs with their scene indices.
+    pub(crate) fn edges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.edges.iter().map(|(&edge, &index)| (edge, index))
+    }
+}
+
+/// Label each drawn edge with `labels`, by physical edge ID, whatever the
+/// style chose, and drop the label pages nothing shows any more.
+///
+/// Explorers that paint their own edge labels where Rust placed these reserve
+/// exactly the room they need. Edges missing from `labels` stay unlabeled.
+pub(crate) fn relabel_edges(
+    scene: &mut Scene,
+    index: &SceneIndex,
+    labels: &BTreeMap<usize, LabelSource>,
+) {
+    for (edge, drawing) in index.edges() {
+        scene.edges[drawing].label = labels.get(&edge).map(|label| {
+            scene.pages.push(label.clone());
+            scene.pages.len() - 1
+        });
+    }
+    let used: Vec<usize> = scene
+        .nodes
+        .iter()
+        .map(|node| node.label)
+        .chain(scene.edges.iter().map(|edge| edge.label))
+        .flatten()
+        .collect();
+    let mut kept = vec![None; scene.pages.len()];
+    let mut pages = Vec::new();
+    for (page, source) in mem::take(&mut scene.pages).into_iter().enumerate() {
+        if used.contains(&page) {
+            kept[page] = Some(pages.len());
+            pages.push(source);
+        }
+    }
+    scene.pages = pages;
+    let remap = |label: &mut Option<usize>| *label = label.and_then(|page| kept[page]);
+    scene
+        .nodes
+        .iter_mut()
+        .for_each(|node| remap(&mut node.label));
+    scene
+        .edges
+        .iter_mut()
+        .for_each(|edge| remap(&mut edge.label));
+}
+
 /// Energy representations reuse Linnet's layout with their own orientation marks.
+///
+/// `base` holds the view's own options. Edge and vertex indices are shown and
+/// particles and momenta hidden unless `style` sets them. Initial states stay
+/// sewn, since energies flow through the whole graph. `overlays` adds marks to
+/// the scene, addressing physical IDs through the [`SceneIndex`].
 pub(crate) fn energy_graph_view(
     py: Python<'_>,
     diagram: &FeynmanDiagram,
-    style: &SceneOptions,
+    base: &SceneOptions,
+    style: Option<&PyDiagramStyle>,
+    config: Option<&PyRenderSettings>,
+    overlays: impl FnOnce(&mut Scene, &SceneIndex),
 ) -> PyResult<PyDiagramView> {
-    let options = SceneOptions {
+    let defaults = SceneOptions {
         show_particle: false,
         show_edge_index: true,
         show_node_index: true,
-        split_initial_state: false,
         show_momentum: Some(false),
-        ..style.clone()
+        ..base.clone()
+    };
+    let options = SceneOptions {
+        split_initial_state: false,
+        ..PyDiagramStyle::resolve_over(style, defaults)
     };
     let mut scene = diagram
         .to_scene(None, &Default::default(), None, &options)
@@ -41,7 +143,9 @@ pub(crate) fn energy_graph_view(
         edge.flow = None;
         edge.pattern = None;
     }
-    PyDiagramView::from_scene(py, scene, None)?.map_svg(themed_svg)
+    let index = SceneIndex::new(&scene);
+    overlays(&mut scene, &index);
+    PyDiagramView::from_scene(py, scene, config)?.map_svg(themed_svg)
 }
 
 pub(crate) fn escape_html(value: &str) -> String {
@@ -63,10 +167,7 @@ pub(crate) fn escape_html(value: &str) -> String {
 /// the 45% lightened sink strokes from the shared physics style. Keep SVG
 /// paint attributes as light-mode fallbacks for viewers without CSS support.
 pub(crate) fn themed_svg(svg: String) -> String {
-    let mut styles = String::from("<style>");
-    let mut light = String::new();
-    let mut dark = String::new();
-    for (name, light_color, dark_color) in [
+    let mut styles = paint_theme(&[
         ("ink", "#3d2645", "#f8effa"),
         ("accent", "#6f4d85", "#d8b9e3"),
         ("ink-sink", "#948899", "#fbf6fc"),
@@ -74,30 +175,62 @@ pub(crate) fn themed_svg(svg: String) -> String {
         // Selection strokes stay visible over dark notebook backgrounds.
         ("highlight", "#ffd166", "#f0bb4f"),
         ("outside", "#77777773", "#aaaaaa73"),
-    ] {
-        light.push_str(&format!("--feynkit-{name}:{light_color};"));
-        dark.push_str(&format!("--feynkit-{name}:{dark_color};"));
-        for paint in ["fill", "stroke"] {
-            styles.push_str(&format!(
-                ".feynkit-diagram-svg [{paint}=\"{light_color}\"]{{{paint}:var(--feynkit-{name},{light_color});}}"
-            ));
-        }
-    }
+        ("cut", "#dc2626", "#f87171"),
+        ("seam", "#2563eb", "#60a5fa"),
+        ("surface", "#ffffff", "#18181b"),
+        ("grid", "#e4e4e7", "#3f3f46"),
+    ]);
     if svg.contains("class=\"linnet-math-label\"") {
         styles.push_str(".feynkit-diagram-svg .linnet-math-label{color:var(--feynkit-ink)}");
     }
-    // Explicit notebook themes override the browser preference for saved SVGs.
-    // The interactive renderer mirrors an accessible iframe parent's theme onto
-    // the SVG itself, so the same palette also applies inside notebook frames.
-    styles.push_str(&format!(
+    with_svg_style(
+        svg.replacen("<svg ", "<svg class=\"feynkit-diagram-svg\" ", 1),
+        &styles,
+    )
+}
+
+/// Insert `css` as the first child of a themed SVG's root element.
+pub(crate) fn with_svg_style(svg: String, css: &str) -> String {
+    svg.replacen('>', &format!("><style>{css}</style>"), 1)
+}
+
+/// CSS giving each light `fill` or `stroke` paint `(name, light, dark)` of a
+/// themed SVG its dark counterpart, through `--feynkit-{name}`.
+///
+/// Explicit notebook themes override the browser preference for saved SVGs,
+/// and an SVG's own `data-theme` overrides any ancestor's: its rules come last
+/// at equal specificity. The interactive renderer mirrors an accessible iframe
+/// parent's theme onto the SVG itself, so the same palette also applies inside
+/// notebook frames.
+pub(crate) fn paint_theme(palette: &[(&str, &str, &str)]) -> String {
+    let mut styles = String::new();
+    let mut light = String::new();
+    let mut dark = String::new();
+    for (name, light_color, dark_color) in palette {
+        write!(light, "--feynkit-{name}:{light_color};")
+            .expect("formatting into a String cannot fail");
+        write!(dark, "--feynkit-{name}:{dark_color};")
+            .expect("formatting into a String cannot fail");
+        for paint in ["fill", "stroke"] {
+            write!(
+                styles,
+                ".feynkit-diagram-svg [{paint}=\"{light_color}\"]{{{paint}:var(--feynkit-{name},{light_color});}}"
+            )
+            .expect("formatting into a String cannot fail");
+        }
+    }
+    write!(
+        styles,
         r#".feynkit-diagram-svg{{{light}}}
 @media(prefers-color-scheme:dark){{.feynkit-diagram-svg{{{dark}}}}}
-.feynkit-diagram-svg[data-theme="dark"],:is(.dark,[data-theme="dark"],[data-jp-theme-light="false"]) .feynkit-diagram-svg{{{dark}}}
-.feynkit-diagram-svg[data-theme="light"],:is(.light,[data-theme="light"],[data-jp-theme-light="true"]) .feynkit-diagram-svg{{{light}}}
-</style>"#
-    ));
-    svg.replacen("<svg ", "<svg class=\"feynkit-diagram-svg\" ", 1)
-        .replacen('>', &format!(">{styles}"), 1)
+:is(.dark,[data-theme="dark"],[data-jp-theme-light="false"]) .feynkit-diagram-svg{{{dark}}}
+:is(.light,[data-theme="light"],[data-jp-theme-light="true"]) .feynkit-diagram-svg{{{light}}}
+.feynkit-diagram-svg[data-theme="dark"]{{{dark}}}
+.feynkit-diagram-svg[data-theme="light"]{{{light}}}
+"#
+    )
+    .expect("formatting into a String cannot fail");
+    styles
 }
 
 pub(crate) fn render_diagram_html(diagram: &FeynmanDiagram, svg: &str) -> String {
@@ -145,7 +278,7 @@ pub(crate) fn collection_view(
     }
     let mut drawings = Vec::new();
     for (index, diagram) in diagrams.take(limit).enumerate() {
-        let drawing = diagram.render(py, config, style, false, None, None)?;
+        let drawing = diagram.render_view(py, None, config, style, false, None, None)?;
         write!(
             templates,
             "<template data-feynkit-drawing><!--linnet-svg-{index}--></template>"
@@ -409,8 +542,8 @@ pub(crate) mod tests {
     use std::slice;
 
     use super::{
-        escape_html, particle_mathml, process_html, process_mathml, record_html, tex_to_mathml,
-        text_mathml,
+        escape_html, paint_theme, particle_mathml, process_html, process_mathml, record_html,
+        tex_to_mathml, text_mathml,
     };
     use feynkit_model::{Model, ParticleId};
 
@@ -467,6 +600,20 @@ pub(crate) mod tests {
     fn record_keeps_intrinsic_width_in_flex_rows() {
         let html = record_html("parameter", "aS", &[("value", "0.118".to_owned())]);
         assert!(html.contains("flex:0 0 auto;max-width:100%;overflow-x:auto"));
+    }
+
+    #[test]
+    fn svg_theme_overrides_ancestor_theme() {
+        let css = paint_theme(&[("ink", "#3d2645", "#f5eff8")]);
+        let last_ancestor = css.rfind(":is(").expect("ancestor theme rules");
+        // Equal specificity: the SVG's own data-theme must come after every
+        // ancestor rule, so a pinned SVG keeps its ink inside any themed page.
+        for theme in ["dark", "light"] {
+            let own = css
+                .find(&format!(".feynkit-diagram-svg[data-theme=\"{theme}\"]{{"))
+                .expect("own theme rule");
+            assert!(own > last_ancestor, "{theme}: {css}");
+        }
     }
 
     #[test]

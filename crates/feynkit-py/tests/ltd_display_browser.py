@@ -8,7 +8,11 @@ import json
 import sys
 from pathlib import Path
 
-from generalized_energy_display_browser import mount_widget_csp, offline_fonts
+from generalized_energy_display_browser import (
+    compact_runtime,
+    mount_widget_csp,
+    offline_fonts,
+)
 from playwright.sync_api import sync_playwright
 
 
@@ -73,7 +77,7 @@ def main(directory, executable=None, engine="chromium"):
             root.locator("[data-residue-graph] > summary").click()
             root.locator(".lp-graph").wait_for(state="visible")
             assert root.locator(".lp-path").count() or source.stem == "ltd-contact"
-            root.evaluate("""root => {
+            root.evaluate(r"""root => {
               const svg=root.querySelector('.lp-graph');
               const native=root.querySelector('[data-drawing]').content;
               const arrows=[...native.querySelectorAll('[data-linnet-momentum]')];
@@ -85,6 +89,10 @@ def main(directory, executable=None, engine="chromium"):
                 if(paths(original)!==paths(rendered))throw Error('momentum geometry differs from Linnet');
                 if(rendered.querySelectorAll('path').length!==2)throw Error('missing parallel curve or chevron');
               }
+              // Every label has a native anchor, whatever the diagram style.
+              for(const label of svg.querySelectorAll('.lp-math-label'))
+                if(!/^translate\([-\d.e]+ [-\d.e]+\)/.test(label.getAttribute('transform')||''))
+                  throw Error(`label ${label.dataset.labelKey} has no valid anchor`);
               for(const original of native.querySelectorAll('a[data-linnet-kind="edge"][transform]')) {
                 const detail=JSON.parse(original.dataset.linnetDetail);
                 if('half-edge' in detail)continue;
@@ -124,7 +132,9 @@ def main(directory, executable=None, engine="chromium"):
             assert not errors, (source.name, errors)
 
         results = {}
-        for name in ("triangle", "three-loop", "reordered"):
+        # Tadpoles and raised poles bend their edges: chevrons must follow the
+        # curved split faces, not a straight frame through the middle.
+        for name in ("triangle", "three-loop", "reordered", "tadpole", "raised"):
             page.set_content(
                 (directory / f"ltd-{name}.html").read_text(encoding="utf-8")
             )
@@ -133,31 +143,64 @@ def main(directory, executable=None, engine="chromium"):
             results[name] = page.evaluate("""() => {
               const root=document.querySelector('.feynkit-ltd-result');
               const g=JSON.parse(root.querySelector('[data-ltd]').textContent);
-              const carriers=[...root.querySelector('[data-drawing]').content.querySelectorAll('[data-linnet-carrier]')].map(e=>JSON.parse(e.dataset.linnetDetail));
+              const svg=root.querySelector('.lp-graph');
+              // Linnet's geometry bank owns every path: the explorer measures,
+              // masks and shades nothing itself.
+              let measured=0;
+              for(const name of ['getPointAtLength','getTotalLength']) {
+                const original=SVGGeometryElement.prototype[name];
+                SVGGeometryElement.prototype[name]=function(...args){
+                  if(this.closest('[data-ltd-drawing]'))measured++;
+                  return original.apply(this,args);
+                };
+              }
+              svg.linnetShade=()=>{throw Error('the LTD explorer must not shade with linnetShade');};
               const choose=id=>{const f=root.querySelector('[data-sum-input]');f.value=id;f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));};
-              const region=()=>JSON.stringify([...root.querySelectorAll('[data-linnet-shade-halfedge]')].map(e=>[e.dataset.linnetShadeHalfedge,e.getAttribute('d')]).sort());
+              const region=()=>{const r=root.querySelector('[data-region-layer]');return r?JSON.stringify([r.dataset.partitionKey,r.getAttribute('d')]):'none';};
               const poles=()=>JSON.stringify([...root.querySelectorAll('[data-pole-role=cut]')].map(e=>[e.dataset.poleEdge,e.dataset.poleSign]));
               const arrows=()=>JSON.stringify([...root.querySelectorAll('[data-momentum-edge]')].map(e=>[e.dataset.momentumEdge,...[...e.querySelectorAll('path')].map(p=>p.getAttribute('d'))]));
+              const numbers=d=>(d.match(/-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[-+]?\\d+)?/gi)||[]).map(Number);
+              // The split faces: the source half ends and the sink half starts there.
+              const faces=physical=>{
+                const half=flow=>numbers(svg.querySelector(`.lp-path[data-edge="${physical}"][data-flow=${flow}]`).getAttribute('d'));
+                const s=half('source'),t=half('sink');
+                return [[s[s.length-2],s[s.length-1]],[t[0],t[1]]];
+              };
+              // Linnet's drawing unit, in the points of the SVG coordinates.
+              const UNIT=13.5;
               let pairs=0,cycles=0;
               for(const r of g.residues) {
                 choose(r.id);
+                if(svg.querySelector('mask')||root.querySelector('[data-linnet-shade-halfedge],[data-linnet-shade-node],[data-cutout-edge],[mask]'))
+                  throw Error('the explorer masks or shades instead of drawing native geometry');
                 const fixedPoles=poles(),fixedArrows=arrows();
-                const displayed=[...root.querySelectorAll('.lp-equation [data-surface]')].map(e=>+e.dataset.surface).sort((a,b)=>a-b);
-                if(JSON.stringify(displayed)!==JSON.stringify([...r.terms[0].chains[0]].sort((a,b)=>a-b)))throw Error('lost native denominator factors');
+                // Raised poles repeat surfaces as powers and sum several terms;
+                // the exact products are checked per source above.
+                const unique=values=>JSON.stringify([...new Set(values)].sort((a,b)=>a-b));
+                const displayed=[...root.querySelectorAll('.lp-equation [data-surface]')].map(e=>+e.dataset.surface);
+                if(unique(displayed)!==unique(r.terms.flatMap(t=>t.chains.flat())))throw Error('lost native denominator factors');
                 for(const [key,pair] of Object.entries(r.propagator_factors)) {
                   const edge=+key;let fixedRegion;
                   for(let branch=0;branch<2;branch++) {
                     root.querySelector(`.lp-equation [data-factor-edge="${edge}"][data-surface="${pair[branch]}"]`).click();
                     if(fixedRegion&&fixedRegion!==region())throw Error('factor selection changed region');
                     fixedRegion=region();
+                    // Independent oracle for Rust's spanning-tree partition.
                     const part=new Set([g.routing[edge].head]);let changed=true;
                     while(changed){changed=false;g.routing.forEach((e,i)=>{if(i!==edge&&!r.cuts.includes(i)&&part.has(e.tail)!==part.has(e.head)){part.add(e.tail);part.add(e.head);changed=true;}});}
                     if(part.has(g.routing[edge].tail))throw Error('selected edge did not separate forest');
-                    const expected=carriers.filter(p=>part.has(p.node)).map(p=>p["half-edge"]).sort((a,b)=>a-b);
-                    const shaded=[...root.querySelectorAll('[data-linnet-shade-halfedge]')].map(p=>+p.dataset.linnetShadeHalfedge).sort((a,b)=>a-b);
-                    if(JSON.stringify(expected)!==JSON.stringify(shaded))throw Error('wrong shaded half-edges');
-                    const nodes=[...root.querySelectorAll('[data-linnet-shade-node]')].map(p=>+p.dataset.linnetShadeNode).sort((a,b)=>a-b);
-                    if(JSON.stringify([...part].sort((a,b)=>a-b))!==JSON.stringify(nodes))throw Error('wrong shaded vertices');
+                    const expected=JSON.stringify([...part].sort((a,b)=>a-b));
+                    const key=r.edge_partitions[edge],shade=root.querySelector('[data-region-layer]');
+                    if(JSON.stringify(g.partitions[key])!==expected)throw Error('wrong Rust partition');
+                    if(!shade||shade.localName!=='path'||!shade.classList.contains('lp-region')||shade.dataset.partitionKey!==key)
+                      throw Error('missing native vector partition outline');
+                    if(JSON.stringify(shade.dataset.partitionNodes.split(',').map(Number))!==expected)throw Error('wrong partition vertices');
+                    if(!shade.getAttribute('d').includes('C'))throw Error('partition outline is not a Kurvst path');
+                    for(const p of svg.querySelectorAll('.lp-path')) {
+                      const dense=g.edges.indexOf(+p.dataset.edge);
+                      const variant=dense<0?'full':r.cuts.includes(dense)?'cut':dense===edge?'pole':'full';
+                      if(p.dataset.variant!==variant)throw Error(`e${p.dataset.edge} drawn ${p.dataset.variant}, not ${variant}`);
+                    }
                     const external=Array(g.routing[0].signature.external_signature.length).fill(0);
                     for(const e of Object.values(g.external_routing))e.external_coefficients.forEach((c,i)=>external[i]+=(+part.has(e.source)-+part.has(e.destination))*c);
                     const shifts=new Map(g.surfaces[pair[branch]].expression.external.map(([i,c])=>[i,+c]));
@@ -170,14 +213,27 @@ def main(directory, executable=None, engine="chromium"):
                       if(+marker.dataset.poleSign!==sigma)throw Error('wrong native pole sign');
                       if((coeffs.get(physical)||0)!==incidence*sigma)throw Error('region boundary disagrees with native surface');
                       if(marker.dataset.regionDirection!==(incidence?(sigma>0?'out':'in'):'none'))throw Error('pole marker has wrong region direction');
-                      if(+marker.dataset.gapWidth!==(r.cuts.includes(dense)?22:8))throw Error('wrong cut gap');
-                      const cutout=root.querySelector(`[data-cutout-edge="${physical}"]`);
-                      if(cutout.getAttribute('transform')!==marker.getAttribute('transform'))throw Error('aperture detached from marker');
-                      const shade=root.querySelector('[data-region-layer]');
-                      if(!shade.parentNode.getAttribute('mask'))throw Error('shading bridges a cut gap');
-                      const path=root.querySelector(`.lp-path[data-edge="${physical}"][data-flow=source]`),len=path.getTotalLength();
-                      const a=path.getPointAtLength(len),b=path.getPointAtLength(Math.max(0,len-1)),m=marker.getCTM();
-                      if(incidence&&(m.a*(a.x-b.x)+m.b*(a.y-b.y))*incidence*sigma<0)throw Error('painted gap points the wrong way');
+                      const cut=r.cuts.includes(dense),nominal=cut?g.gaps.cut:g.gaps.pole;
+                      if(+marker.dataset.gapWidth!==nominal)throw Error('wrong nominal split gap');
+                      // The Kurvst split opens a real gap at the edge midpoint;
+                      // dashed edges only widen it past their dash pitch.
+                      const [a,b]=faces(physical),opened=Math.hypot(b[0]-a[0],b[1]-a[1]);
+                      if(opened<0.99*nominal*UNIT)throw Error(`e${physical}: no ${cut?'cut':'pole'} gap (${opened})`);
+                      // One chevron or flat tick sits on each face of the gap,
+                      // in the drawing's own coordinates: the marker is unrotated.
+                      if(marker.hasAttribute('transform'))throw Error('pole marker is drawn in a rotated frame');
+                      const v=numbers(marker.querySelector('.lp-cut-mark').getAttribute('d'));
+                      const point=i=>[v[2*i],v[2*i+1]],mid=(p,q)=>[(p[0]+q[0])/2,(p[1]+q[1])/2];
+                      // A chevron's back midpoint and tip straddle its face; a tick's ends do.
+                      const marks=incidence?[[mid(point(0),point(2)),point(1)],[mid(point(3),point(5)),point(4)]]
+                        :[[point(0),point(1)],[point(2),point(3)]];
+                      marks.forEach(([back,front],i)=>{
+                        const center=mid(back,front),face=[a,b][i];
+                        if(Math.hypot(center[0]-face[0],center[1]-face[1])>0.5)
+                          throw Error(`e${physical}: chevron ${i} is ${Math.hypot(center[0]-face[0],center[1]-face[1])} from its split face`);
+                        if(incidence&&((front[0]-back[0])*(b[0]-a[0])+(front[1]-back[1])*(b[1]-a[1]))*incidence*sigma<=0)
+                          throw Error('painted gap points the wrong way');
+                      });
                     }
                     root.querySelector(`[data-surface-edge="${g.edges[edge]}"]`).dispatchEvent(new MouseEvent('click',{bubbles:true}));
                     if(+root.querySelector('.lp-equation [aria-pressed=true]').dataset.surface!==pair[1-branch])throw Error('tree edge did not switch pair');
@@ -197,6 +253,7 @@ def main(directory, executable=None, engine="chromium"):
                   choose(r.id);cycles++;
                 }
               }
+              if(measured)throw Error(`the explorer measured ${measured} paths`);
               return {pairs,cycles};
             }""")
             assert not errors, errors
@@ -248,10 +305,16 @@ def main(directory, executable=None, engine="chromium"):
         camera = root.locator(".linnet-viewport")
         camera_handle = camera.element_handle()
         original = camera.get_attribute("viewBox")
+        # The fitted canvas holds every partition outline, so it may start
+        # below natural size; one step zooms by 5% from there.
+        zoom_label = root.locator(".linnet-toolbar output")
+        fitted = int(zoom_label.inner_text().rstrip("%"))
+        assert 50 < fitted <= 100, fitted
         camera.press("+")
         zoomed = camera.get_attribute("viewBox")
         assert zoomed != original
-        assert root.locator(".linnet-toolbar output").inner_text() == "105%"
+        stepped = int(zoom_label.inner_text().rstrip("%"))
+        assert abs(stepped - 1.05 * fitted) <= 1, (fitted, stepped)
         root.locator(".lp-equation [data-surface]").first.click()
         assert camera_handle.evaluate("e=>e.isConnected"), (
             "selection replaced Linnet's camera"
@@ -362,8 +425,72 @@ def main(directory, executable=None, engine="chromium"):
             state="visible"
         )
         assert csp_root.locator(".lp-path").count() > 0
-        assert csp_root.locator("[data-linnet-shade-halfedge]").count() > 0
+        assert (
+            csp_root.locator(
+                ".lp-region[data-region-layer][data-partition-key]"
+            ).count()
+            == 1
+        )
+        assert csp_root.locator(".lp-graph mask").count() == 0
         assert not csp_errors, csp_errors
+
+        def check_widget_download(frame_root):
+            # The sandbox blocks downloads in the frame: the host page saves it.
+            with page.expect_download() as download:
+                frame_root.locator('[data-export="download"]').click()
+            assert download.value.suggested_filename.endswith("-residue-0.svg")
+            exported = Path(download.value.path()).read_text(encoding="utf-8")
+            assert exported.startswith("<svg") and "data-partition-key" in exported
+            status = frame_root.locator(".hs-status")
+            assert status.get_attribute("data-error") == "false", status.inner_text()
+            assert "Downloaded" in status.inner_text()
+
+        check_widget_download(csp_root)
+
+        # The live Marimo widget's compact transport: anchors reference one
+        # detail table and the interactive runtime arrives separately.
+        compact_frame = mount_widget_csp(
+            page,
+            (directory / "widget-ltd-triangle.html").read_text(encoding="utf-8"),
+            compact_runtime(),
+        )
+        compact_root = compact_frame.locator(".feynkit-ltd-result").first
+        assert compact_root.get_attribute("data-ready") == "true"
+        assert compact_root.evaluate(
+            "root=>root.querySelector('[data-drawing]').content.querySelectorAll('[data-linnet-detail-ref]').length>0"
+        )
+        compact_root.locator("[data-residue-graph] > summary").click()
+        compact_root.locator(".lp-graph .linnet-viewport [data-ltd-drawing]").wait_for(
+            state="visible"
+        )
+        assert compact_root.locator(".lp-path").count() > 0
+        assert compact_root.locator("[data-momentum-edge]").count() > 0
+        assert compact_root.locator("[data-pole-edge]").count() > 0
+        assert compact_root.evaluate(r"""root => [...root.querySelectorAll('.lp-math-label')]
+            .every(label => /^translate\(/.test(label.getAttribute('transform')))""")
+        assert_math_labels(compact_root)
+        check_widget_download(compact_root)
+        assert not csp_errors, csp_errors
+
+        # The exported SVG is the displayed residue, standalone and inert.
+        page.set_content((directory / "ltd-triangle.html").read_text(encoding="utf-8"))
+        root = page.locator(".feynkit-ltd-result")
+        root.locator("[data-residue-graph] > summary").click()
+        root.locator(".lp-graph").wait_for(state="visible")
+        with page.expect_download() as download:
+            root.locator('[data-export="download"]').click()
+        assert download.value.suggested_filename.endswith("-residue-0.svg")
+        exported = Path(download.value.path()).read_text(encoding="utf-8")
+        assert exported.startswith("<svg"), exported[:80]
+        for needed in (
+            'xmlns="http://www.w3.org/2000/svg"',
+            "data-partition-key",
+            'data-variant="cut"',
+            "<math",
+        ):
+            assert needed in exported, needed
+        for forbidden in ("data-ltd-hit", "<script", "<mask", "var(--"):
+            assert forbidden not in exported, forbidden
         assert not errors, errors
         print(json.dumps(results))
         browser.close()

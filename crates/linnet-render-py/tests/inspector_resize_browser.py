@@ -18,6 +18,24 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[3]
 
+SELECTION = "svg => svg.linnetSelection"
+
+
+def assert_compact(page, panel):
+    """The popover fits its content and stays whole inside the viewport."""
+    size = page.viewport_size
+    box = panel.bounding_box()
+    assert 0 < box["width"] <= min(260, size["width"] - 16), box
+    assert box["x"] >= 8 and box["y"] >= 8, box
+    assert box["x"] + box["width"] <= size["width"] - 8, box
+    assert box["y"] + box["height"] <= size["height"] - 8, box
+    # The panel is the one scroll container, and nothing in it needs scrolling to.
+    assert panel.evaluate(
+        "e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight"
+    )
+    # Construction snippets are the selection bar's Copy Py, not a second panel.
+    assert not panel.locator(".linnet-inspector-construction").count()
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -185,6 +203,9 @@ def main():
                             target = owner.locator('[data-linnet-kind="node"]').first
                             popup_owner = owner if mode == "opaque-iframe" else page
                             panel = popup_owner.locator(".linnet-inspector")
+                            chip = panel.locator(".linnet-inspector-id")
+                            bar = popup_owner.locator(".linnet-selection-bar")
+                            drawing = owner.locator("svg[data-linnet-interactive]")
                             initial_width = host.evaluate("e => e.clientWidth")
                             initial_height = host.evaluate("e => e.scrollHeight")
                             initial_target = target.bounding_box()
@@ -241,6 +262,10 @@ def main():
                                 target.bounding_box(),
                             )
                             assert panel.is_visible()
+                            node_id = int(target.get_attribute("data-linnet-id"))
+                            assert chip.text_content() == f"v{node_id}"
+                            assert "Pinned" not in panel.inner_text()
+                            assert not bar.count(), "Hovering must not select"
                             page.screenshot(
                                 path=str(
                                     args.output / f"{mode}-{theme}-{width}-hover.png"
@@ -252,15 +277,29 @@ def main():
                             assert (
                                 host.evaluate("e => e.scrollHeight") == initial_height
                             )
-                            popup_box = panel.bounding_box()
-                            assert popup_box["width"] > 250, popup_box
-                            assert popup_box["x"] >= 0 and popup_box["y"] >= 0
-                            assert popup_box["x"] + popup_box["width"] <= 1100
-                            assert popup_box["y"] + popup_box["height"] <= 900
+                            # One click selects the entity and pins its details.
+                            assert drawing.evaluate(SELECTION) == {
+                                "nodes": [node_id],
+                                "edges": [],
+                                "half_edges": [],
+                            }
+                            assert bar.is_visible()
+                            if mode != "opaque-iframe":
+                                assert_compact(page, panel)
                             popup_owner.get_by_role(
                                 "button", name="Close graph details"
                             ).dispatch_event("click")
                             panel.wait_for(state="hidden")
+                            assert drawing.evaluate(SELECTION)["nodes"] == [node_id], (
+                                "Closing the details must keep the selection"
+                            )
+                            # A sandboxed frame holds its own bar, which can cover
+                            # the lower edges of a short drawing until cleared.
+                            bar.get_by_role("button", name="Clear").click()
+                            bar.wait_for(state="hidden")
+                            empty = {"nodes": [], "edges": [], "half_edges": []}
+                            assert drawing.evaluate(SELECTION) == empty
+                            page.mouse.move(1090, 890)
                             owner.evaluate(
                                 "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
                             )
@@ -309,7 +348,7 @@ def main():
                             }
                             page.mouse.move(**point)
                             panel.wait_for(state="visible")
-                            assert "Half-edge" in panel.inner_text()
+                            assert chip.text_content() == f"h{edge_point['id']}"
                             shade = owner.locator(
                                 f'.linnet-edge-highlight [data-linnet-shade-halfedge="{edge_point["id"]}"]'
                             )
@@ -337,6 +376,12 @@ def main():
                             )
                             page.mouse.click(**point)
                             assert "Pinned" in panel.inner_text()
+                            half_edge = {
+                                "nodes": [],
+                                "edges": [],
+                                "half_edges": [int(edge_point["id"])],
+                            }
+                            assert drawing.evaluate(SELECTION) == half_edge
                             assert shade.is_visible(), (
                                 "Pinning must preserve the hover highlight"
                             )
@@ -362,16 +407,25 @@ def main():
                                 "button", name="Close graph details"
                             ).click()
                             panel.wait_for(state="hidden")
-                            # Keyboard inspection and dismissal use the same popup.
                             page.mouse.move(1090, 890)
+                            bar.get_by_role("button", name="Clear").click()
+                            bar.wait_for(state="hidden")
+                            assert drawing.evaluate(SELECTION) == empty
+                            # Keyboard inspection and dismissal use the same popup.
                             edge.first.focus()
                             edge.first.press("Enter")
                             assert "Pinned" in panel.inner_text()
+                            assert drawing.evaluate(SELECTION) == half_edge
                             popup_owner.get_by_role(
                                 "button", name="Close graph details"
                             ).focus()
                             page.keyboard.press("Escape")
                             panel.wait_for(state="hidden")
+                            assert drawing.evaluate(SELECTION) == half_edge
+                            # Focus is back on the half-edge: Escape now clears it.
+                            page.keyboard.press("Escape")
+                            bar.wait_for(state="hidden")
+                            assert drawing.evaluate(SELECTION) == empty
                             # Removing/replacing an output must remove its portal,
                             # including when the graph lived in a child document.
                             if mode != "opaque-iframe":
@@ -379,6 +433,7 @@ def main():
                                 assert "Pinned" in panel.inner_text()
                                 host.evaluate("e => e.remove()")
                                 panel.wait_for(state="hidden")
+                                bar.wait_for(state="hidden")
                             assert not errors, errors
                             name = f"{mode}-{theme}-{width}"
                             page.screenshot(path=str(args.output / f"{name}.png"))
@@ -389,7 +444,7 @@ def main():
                                     "sampled_widths": widths,
                                     "hover_frames": frames,
                                     "target": initial_target,
-                                    "hover_pin_close": True,
+                                    "hover_select_pin_close": True,
                                 }
                             )
                             page.close()
@@ -405,29 +460,65 @@ def main():
                     + html
                     + "</div></body>"
                 )
+                # Playwright pages without an origin have no clipboard to read back.
+                page.evaluate(
+                    """() => Object.defineProperty(navigator, 'clipboard',
+                      { value: { writeText: async text => { window.copied = text; } } })"""
+                )
                 first = page.locator('#first [data-linnet-kind="node"]').first
                 second = page.locator('#second [data-linnet-kind="node"]').first
+                half_edge = page.locator('#second [data-linnet-kind="halfedge"]').first
                 panel = page.locator(".linnet-inspector")
-                first.click(modifiers=["Shift"])
-                assert page.locator(".linnet-inspector-construction").is_visible()
+                chip = panel.locator(".linnet-inspector-id")
+                bars = page.locator(".linnet-selection-bar")
+
+                def selections():
+                    return [
+                        page.locator(f"{owner} svg[data-linnet-interactive]").evaluate(
+                            SELECTION
+                        )
+                        for owner in ("#first", "#second")
+                    ]
+
+                node_id = int(first.get_attribute("data-linnet-id"))
+                half_id = int(half_edge.get_attribute("data-linnet-id"))
+                node = {"nodes": [node_id], "edges": [], "half_edges": []}
+                empty = {"nodes": [], "edges": [], "half_edges": []}
+                first.click()
+                assert "Pinned" in panel.inner_text()
+                pinned = panel.bounding_box()
                 second.hover()
-                assert panel.count() == 1
-                assert page.locator(".linnet-inspector-construction").is_visible()
+                assert panel.count() == 1 and panel.bounding_box() == pinned, (
+                    "Another graph's hover must not replace a pinned inspector"
+                )
+                assert selections() == [node, empty]
                 second.click()
-                assert panel.count() == 1
-                assert not page.locator(".linnet-inspector-construction").count()
-                assert (
-                    page.locator("#first svg[data-linnet-interactive]").evaluate(
-                        "s => s.linnetSelection.nodes.length"
-                    )
-                    == 1
-                )
-                assert (
-                    page.locator("#second svg[data-linnet-interactive]").evaluate(
-                        "s => s.linnetSelection.nodes.length"
-                    )
-                    == 0
-                )
+                assert panel.count() == 1 and "Pinned" in panel.inner_text()
+                assert panel.bounding_box() != pinned
+                assert selections() == [node, node]
+                assert bars.count() == 2
+                # Shift-click adds to the selection and moves the inspector there;
+                # a second one takes the entity out again.
+                half_edge.dispatch_event("click", {"shiftKey": True})
+                assert selections() == [node, {**node, "half_edges": [half_id]}]
+                assert chip.text_content() == f"h{half_id}"
+                second_bar = bars.filter(has_text="2 selected")
+                second_bar.get_by_role("button", name="Copy Py").click()
+                page.wait_for_function("window.copied")
+                assert re.fullmatch(
+                    rf"(graph|diagram)\.subgraph\(nodes=\[{node_id}\], half_edges=\[{half_id}\]\)",
+                    page.evaluate("window.copied"),
+                ), page.evaluate("window.copied")
+                half_edge.dispatch_event("click", {"shiftKey": True})
+                assert selections() == [node, node]
+                assert not panel.count()
+                second.dispatch_event("click", {"shiftKey": True})
+                assert selections() == [node, empty] and bars.count() == 1
+                # A plain click selects that entity alone.
+                half_edge.dispatch_event("click")
+                assert selections() == [node, {**empty, "half_edges": [half_id]}]
+                second.click()
+                assert selections() == [node, node]
                 for theme, color in (
                     ("dark", "rgb(37, 33, 43)"),
                     ("light", "rgb(255, 253, 249)"),
@@ -438,8 +529,29 @@ def main():
                       .shadowRoot.querySelector('.linnet-inspector')).backgroundColor === color""",
                         arg=color,
                     )
+                # The compact popover follows its target when the window shrinks.
+                for width, height in ((520, 1000), (320, 1000), (320, 420)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    page.evaluate(
+                        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+                    )
+                    assert_compact(page, panel)
+                page.set_viewport_size({"width": 1100, "height": 1000})
+                # Clicking the empty canvas clears one graph's selection only.
+                # The first graph's bar floats over the top of the second.
+                canvas = page.locator("#second .linnet-pan-surface")
+                canvas.click(
+                    position={"x": 2, "y": canvas.bounding_box()["height"] / 2}
+                )
+                panel.wait_for(state="hidden")
+                assert selections() == [node, empty] and bars.count() == 1
+                second.click()
+                assert "Pinned" in panel.inner_text()
                 page.locator("#second").evaluate("e => e.remove()")
                 panel.wait_for(state="hidden")
+                assert bars.count() == 1
+                bars.get_by_role("button", name="Clear").click()
+                bars.wait_for(state="hidden")
                 report["shared_popup_and_live_theme"] = True
                 page.close()
             finally:

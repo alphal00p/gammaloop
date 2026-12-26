@@ -212,6 +212,34 @@
   )),
 )
 
+// Tree spacings that stay finite once scaled by the spring length, but place a
+// start whose sums overflow, still lay out to finite positions.
+#let far-pair = graph.parse("digraph { a -> b; }").first()
+#for algorithm in ("force", "basin-hopping", "stochastic-fire") {
+  for spread in (
+    (tree-dy: 6e307),
+    (tree-dx: 6e307),
+    (tree-dx: 6e307, tree-dy: 6e307),
+  ) {
+    let far = layout(
+      far-pair,
+      algorithm: algorithm,
+      length-scale: 0.35,
+      ..spread,
+      steps: 4,
+      epochs: 2,
+    )
+    for point in (graph.nodes(far) + graph.edges(far)).map(record => record.pos) {
+      assert(
+        (point.x, point.y).all(value => (
+          type(value) == float and not float.is-nan(value) and not float.is-infinite(value)
+        )),
+        message: algorithm + " " + repr(spread) + ": " + repr(point),
+      )
+    }
+  }
+}
+
 // Pull balancing reaches the solver through both flat and semantic options.
 // Pin the bridge so this probe measures only the external endpoints' response.
 #let balance-probe = graph.build({

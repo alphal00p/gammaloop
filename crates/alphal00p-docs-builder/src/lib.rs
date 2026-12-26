@@ -2,6 +2,7 @@
 
 #[cfg(feature = "watch")]
 mod server;
+mod svg_ids;
 mod typst_render;
 #[cfg(feature = "watch")]
 mod watch;
@@ -1518,6 +1519,11 @@ impl SiteBuilder {
         self.require_file(Path::new("docs/assets/lu-showcase.css"))?;
         self.require_file(Path::new("docs/assets/lu-showcase.js"))?;
         self.require_file(Path::new("docs/assets/showcase-hard-boiled.mp3"))?;
+        self.require_file(Path::new("docs/assets/linnet-playground.css"))?;
+        self.require_file(Path::new("docs/assets/linnet-playground.js"))?;
+        self.require_file(Path::new("docs/assets/linnet-playground.wasm.gz"))?;
+        self.require_file(Path::new("docs/assets/hero-graphs.json"))?;
+        self.require_file(Path::new("docs/assets/lu-workbench-graph.json"))?;
         self.require_file(Path::new("docs/assets/rustdoc.css"))?;
         self.require_file(Path::new(
             "crates/linnet-render-py/fonts/STIXTwoMath-Regular.woff2",
@@ -1546,6 +1552,7 @@ impl SiteBuilder {
             "docs/assets/typst/portal-graphs/edge-style.typ",
             "docs/assets/typst/about/double-triangle.typ",
             "docs/assets/typst/about/double-triangle-cut.typ",
+            "docs/assets/typst/about/double-triangle-geometry.typ",
             "docs/assets/typst/about/local-unitarity-equation.typ",
         ] {
             self.require_file(Path::new(source))?;
@@ -2617,6 +2624,17 @@ impl SiteBuilder {
             (
                 "docs/assets/showcase-hard-boiled.mp3",
                 "showcase-hard-boiled.mp3",
+            ),
+            ("docs/assets/linnet-playground.css", "linnet-playground.css"),
+            ("docs/assets/linnet-playground.js", "linnet-playground.js"),
+            (
+                "docs/assets/linnet-playground.wasm.gz",
+                "linnet-playground.wasm.gz",
+            ),
+            ("docs/assets/hero-graphs.json", "hero-graphs.json"),
+            (
+                "docs/assets/lu-workbench-graph.json",
+                "lu-workbench-graph.json",
             ),
             (
                 "crates/linnet-render-py/fonts/STIXTwoMath-Regular.woff2",
@@ -3806,18 +3824,23 @@ impl SiteBuilder {
         let mut body = extract_html_body(&source)?.to_owned();
         // Typst's inline frames carry Linnest's inspection protocol as SVG
         // links. The drawing owner turns these into accessible controls before
-        // document navigation and link validation see the page.
-        let svg = Regex::new(r"(?s)<svg\b.*?</svg>")?;
-        let frames = svg
-            .find_iter(&body)
-            .map(|frame| {
-                linnest::svg::Scene::interactive_svg(frame.as_str())
-                    .map(|interactive| (frame.range(), interactive))
+        // document navigation and link validation see the page. Each frame's
+        // content-hashed glyph and clip IDs are then scoped to the frame, so
+        // frames sharing glyphs neither duplicate IDs nor resolve `<use>`
+        // references into another, possibly hidden, figure. Markup inside
+        // scripts and comments is not a frame.
+        let ranges = svg_ids::inline_svg_frames(&body);
+        let frames = ranges
+            .iter()
+            .map(|range| {
+                linnest::svg::Scene::interactive_svg(&body[range.clone()])
+                    .map(|frame| (range.clone(), frame))
                     .map_err(|error| eyre::eyre!("{}: {error}", path.display()))
             })
             .collect::<Result<Vec<_>>>()?;
-        for (range, interactive) in frames.into_iter().rev() {
-            body.replace_range(range, &interactive);
+        let frames = svg_ids::scope_inline_svg_ids(&body, frames);
+        for (range, frame) in ranges.into_iter().zip(frames).rev() {
+            body.replace_range(range, &frame);
         }
         body = body.replace("<nav><a href=\"../../\">Documentation home</a></nav>", "");
         promote_heading_hierarchy(&mut body);
@@ -13945,6 +13968,79 @@ mod tests {
         );
     }
 
+    /// The page, the loader in `site.js` and the published files have to agree.
+    #[test]
+    fn linnet_playground_is_published_with_its_kernel() {
+        let builder = SiteBuilder::discover().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        builder.write_site_assets(output.path(), false).unwrap();
+
+        let read = |path: &str| fs::read_to_string(builder.root.join(path)).unwrap();
+        let page = read("docs/products/linnet/content/playground.typ");
+        assert!(page.contains("\"data-linnet-playground\""));
+        assert!(!page.contains("live-notebook"));
+        let loader = read("docs/assets/site.js");
+        assert!(loader.contains("[data-linnet-playground]"));
+        for asset in ["linnet-playground.css", "linnet-playground.js"] {
+            assert!(loader.contains(asset), "site.js loads {asset}");
+            assert!(output.path().join("assets").join(asset).is_file());
+        }
+        let script = read("docs/assets/linnet-playground.js");
+        assert!(script.contains("linnet-playground.wasm.gz"));
+        let kernel = fs::read(output.path().join("assets/linnet-playground.wasm.gz")).unwrap();
+        assert!(kernel.starts_with(&[0x1f, 0x8b]), "the kernel is gzipped");
+    }
+
+    /// The homepage hero reads its inlined layouts and shares the playground kernel.
+    #[test]
+    fn hero_graphs_are_published_beside_the_kernel() {
+        let builder = SiteBuilder::discover().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        builder.write_site_assets(output.path(), false).unwrap();
+
+        let read = |path: &str| fs::read_to_string(builder.root.join(path)).unwrap();
+        let graphs = read("docs/assets/hero-graphs.json");
+        assert_eq!(
+            fs::read_to_string(output.path().join("assets/hero-graphs.json")).unwrap(),
+            graphs
+        );
+        assert!(
+            !graphs.contains("</"),
+            "the layouts can sit in a script element"
+        );
+        let components = read("docs/portal/components.typ");
+        assert!(components.contains("\"../assets/hero-graphs.json\""));
+        let loader = read("docs/assets/site.js");
+        assert!(loader.contains("[data-hero-graphs]"));
+        assert!(loader.contains("linnet-playground.js"));
+        let playground = read("docs/assets/linnet-playground.js");
+        assert!(playground.contains("kernel: loadKernel"));
+    }
+
+    /// The About workbench reads its inlined Linnest diagram, with the asset beside it.
+    #[test]
+    fn lu_workbench_graph_is_published_beside_the_workbench() {
+        let builder = SiteBuilder::discover().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        builder.write_site_assets(output.path(), false).unwrap();
+
+        let read = |path: &str| fs::read_to_string(builder.root.join(path)).unwrap();
+        let graph = read("docs/assets/lu-workbench-graph.json");
+        assert_eq!(
+            fs::read_to_string(output.path().join("assets/lu-workbench-graph.json")).unwrap(),
+            graph
+        );
+        assert!(
+            !graph.contains("</"),
+            "the diagram can sit in a script element"
+        );
+        let components = read("docs/portal/components.typ");
+        assert!(components.contains("\"../assets/lu-workbench-graph.json\""));
+        let workbench = read("docs/assets/lu-showcase.js");
+        assert!(workbench.contains("[data-lu-graph]"));
+        assert!(workbench.contains("lu-workbench-graph.json"));
+    }
+
     #[test]
     fn pdf_manual_chapter_order_must_match_the_page_registry() {
         let mut builder = SiteBuilder::discover().unwrap();
@@ -14093,6 +14189,7 @@ mod tests {
             "about-local-unitarity-equation-dark.svg",
             "lu-showcase.css",
             "lu-showcase.js",
+            "lu-workbench-graph.json",
             "local-unitarity-light.svg",
             "local-unitarity-dark.svg",
             "gammalooplogo-light.svg",
@@ -14214,6 +14311,13 @@ mod tests {
             assert_eq!(html.matches("data-hero-slice-mode").count(), 1);
             assert_eq!(html.matches("data-hero-slice-scatter").count(), 1);
             assert_eq!(html.matches("data-hero-slice-heal").count(), 1);
+            // The hero draws its first frame from the inlined Linnest layouts.
+            let graphs =
+                fs::read_to_string(builder.root.join("docs/assets/hero-graphs.json")).unwrap();
+            let (_, inline) = html
+                .split_once("<script type=\"application/json\" data-hero-graphs>")
+                .unwrap();
+            assert_eq!(inline.split_once("</script>").unwrap().0, graphs);
             assert!(html.contains("src=\"assets/about-local-unitarity-equation-light.svg\""));
             assert!(!html.contains("data-lu-workbench"));
             let about = fs::read_to_string(output.path().join("about/index.html")).unwrap();
@@ -14224,6 +14328,26 @@ mod tests {
                 workbench.matches("data-lu-cut=").count(),
                 DOUBLE_TRIANGLE_CUTS.len()
             );
+            // The workbench draws the inlined Linnest diagram, whose cuts are the ledger's.
+            let diagram =
+                fs::read_to_string(builder.root.join("docs/assets/lu-workbench-graph.json"))
+                    .unwrap();
+            let (_, inline) = workbench
+                .split_once("<script type=\"application/json\" data-lu-graph>")
+                .unwrap();
+            assert_eq!(inline.split_once("</script>").unwrap().0, diagram);
+            let diagram: Value = serde_json::from_str(&diagram).unwrap();
+            let cuts = diagram["cuts"].as_array().unwrap();
+            assert_eq!(cuts.len(), DOUBLE_TRIANGLE_CUTS.len());
+            for (index, cut) in cuts.iter().enumerate() {
+                let edges: String = (cut["edges"].as_array().unwrap().iter())
+                    .map(|edge| edge.as_u64().unwrap().to_string())
+                    .collect();
+                assert!(
+                    workbench.contains(&format!("data-lu-cut=\"{index}\" data-edges=\"{edges}\"")),
+                    "the diagram's cut {index} crosses the ledger's propagators"
+                );
+            }
             for theme in ["light", "dark"] {
                 for asset in ["double-triangle-cut-1", "local-unitarity-equation"] {
                     assert!(
@@ -14941,6 +15065,141 @@ mod tests {
             2
         );
         assert!(!rendered.contains("href=\"#linnet-node-"));
+    }
+
+    #[test]
+    fn inline_frames_sharing_typst_glyphs_receive_page_unique_ids() {
+        let builder = SiteBuilder::discover().unwrap();
+        let product = builder
+            .registry
+            .product
+            .iter()
+            .find(|p| p.id == "linnet")
+            .unwrap();
+        let page = SitePage::new("reference/typst/graph/", "Graph", "Typst API");
+        let site = tempfile::tempdir().unwrap();
+        let destination = site.path().join(&page.route);
+        fs::create_dir_all(&destination).unwrap();
+        let frame = concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 9 9">"##,
+            r##"<defs><symbol id="g0123456789ABCDEF0123456789ABCDEF" overflow="visible"><path d="M 0 0"/></symbol>"##,
+            r##"<clipPath id="c0123456789ABCDEF0123456789ABCDEF"><rect width="9" height="9"/></clipPath></defs>"##,
+            r##"<g clip-path="url(#c0123456789ABCDEF0123456789ABCDEF)">"##,
+            r##"<use xlink:href="#g0123456789ABCDEF0123456789ABCDEF" fill="#000000"/></g>"##,
+            r##"<a href="#linnet-node-2?{}"><path d="M 0 0 L 1 1"/></a></svg>"##,
+        );
+        fs::write(
+            destination.join("index.html"),
+            format!(
+                "<!doctype html><html><body><h1>Graph</h1><h2 id=\"topic\">Topic</h2>{frame}{frame}{frame}</body></html>"
+            ),
+        )
+        .unwrap();
+        let metadata = SnapshotMetadata {
+            schema: SCHEMA_VERSION,
+            product: &product.id,
+            title: &product.title,
+            channel: BuildChannel::Latest,
+            snapshot_tag: None,
+            git_commit: "0123456789abcdef".to_owned(),
+            git_timestamp: 1,
+            route: "products/linnet/latest/".to_owned(),
+            components: Vec::new(),
+        };
+        builder
+            .decorate_html_page(
+                product,
+                &metadata,
+                site.path(),
+                &page,
+                (None, None),
+                (BuildScope::FullSite, &[]),
+            )
+            .unwrap();
+        let rendered = fs::read_to_string(destination.join("index.html")).unwrap();
+        let declared = Regex::new(r#"\sid="([^"]+)""#).unwrap();
+        let mut ids = declared
+            .captures_iter(&rendered)
+            .map(|captures| captures[1].to_owned())
+            .collect::<Vec<_>>();
+        let count = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "duplicate IDs in {rendered}");
+        for serial in 1..=3 {
+            let glyph = format!("svg{serial}-g0123456789ABCDEF0123456789ABCDEF");
+            let clip = format!("svg{serial}-c0123456789ABCDEF0123456789ABCDEF");
+            assert!(rendered.contains(&format!("<symbol id=\"{glyph}\"")));
+            assert!(rendered.contains(&format!("<clipPath id=\"{clip}\">")));
+            assert!(rendered.contains(&format!("clip-path=\"url(#{clip})\"")));
+            assert!(rendered.contains(&format!("<use xlink:href=\"#{glyph}\" fill=\"#000000\"/>")));
+        }
+        assert!(!rendered.contains("\"#g0123456789ABCDEF0123456789ABCDEF\""));
+        assert_eq!(
+            rendered.matches("data-linnet-interactive=\"true\"").count(),
+            3
+        );
+        assert!(!rendered.contains("href=\"#linnet-node-"));
+    }
+
+    #[test]
+    fn inline_frames_skip_script_markup_and_keep_linked_anchors() {
+        let builder = SiteBuilder::discover().unwrap();
+        let product = builder
+            .registry
+            .product
+            .iter()
+            .find(|p| p.id == "linnet")
+            .unwrap();
+        let page = SitePage::new("reference/typst/graph/", "Graph", "Typst API");
+        let site = tempfile::tempdir().unwrap();
+        let destination = site.path().join(&page.route);
+        fs::create_dir_all(&destination).unwrap();
+        let script = r#"<script>const icon='<svg id="a"></svg>';</script>"#;
+        let comment = r#"<!-- <svg id="a"></svg> -->"#;
+        let glyphs =
+            r##"<svg viewBox="0 0 9 9"><defs><symbol id="a"/></defs><use href="#a"/></svg>"##;
+        let diagram = r##"<svg id="diagram" viewBox="0 0 9 9"><defs><symbol id="a"/></defs><use href="#a"/></svg>"##;
+        fs::write(
+            destination.join("index.html"),
+            format!(
+                "<!doctype html><html><body><h1>Graph</h1><p><a href=\"#diagram\">Go</a></p>{script}{comment}{glyphs}{diagram}</body></html>"
+            ),
+        )
+        .unwrap();
+        let metadata = SnapshotMetadata {
+            schema: SCHEMA_VERSION,
+            product: &product.id,
+            title: &product.title,
+            channel: BuildChannel::Latest,
+            snapshot_tag: None,
+            git_commit: "0123456789abcdef".to_owned(),
+            git_timestamp: 1,
+            route: "products/linnet/latest/".to_owned(),
+            components: Vec::new(),
+        };
+        builder
+            .decorate_html_page(
+                product,
+                &metadata,
+                site.path(),
+                &page,
+                (None, None),
+                (BuildScope::FullSite, &[]),
+            )
+            .unwrap();
+        let rendered = fs::read_to_string(destination.join("index.html")).unwrap();
+        assert!(rendered.contains(script), "{rendered}");
+        assert!(rendered.contains("<symbol id=\"svg1-a\"/>"), "{rendered}");
+        assert!(rendered.contains("<use href=\"#svg1-a\"/>"), "{rendered}");
+        assert!(rendered.contains("<symbol id=\"svg2-a\"/>"), "{rendered}");
+        assert!(rendered.contains("<use href=\"#svg2-a\"/>"), "{rendered}");
+        assert!(
+            rendered.contains("<a href=\"#diagram\">Go</a>"),
+            "{rendered}"
+        );
+        assert_eq!(rendered.matches("id=\"diagram\"").count(), 1, "{rendered}");
+        assert!(!rendered.contains("svg1-diagram") && !rendered.contains("svg2-diagram"));
     }
 
     #[test]

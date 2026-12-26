@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use blake3::Hasher;
-use clap::{ArgAction, Parser};
+use clap::{ArgAction, Parser, ValueEnum};
 use clinnet::{
     TypstAngleUnit, TypstConfig, TypstLengthUnit, TypstRenderRequest, TypstRenderer, TypstValue,
 };
@@ -83,6 +83,13 @@ struct DrawArgs {
     /// Extra files whose contents influence incremental rebuilds (e.g., style snippets).
     #[arg(long, value_name = "FILE", action = ArgAction::Append)]
     style: Vec<PathBuf>,
+    /// Extra directories scanned recursively for `.typ`/`.wasm` cache dependencies.
+    #[arg(long, value_name = "DIR", action = ArgAction::Append)]
+    style_dir: Vec<PathBuf>,
+    /// Output bundle format (`pdf` grid document or self-contained interactive `html` gallery).
+    /// Defaults to `html` when `-o` ends in `.html`/`.htm`, otherwise `pdf`.
+    #[arg(long, value_enum)]
+    format: Option<OutputFormat>,
     #[command(flatten)]
     output_args: OutputArgs,
     #[command(flatten)]
@@ -133,6 +140,51 @@ struct FigureRecord {
     relative: PathBuf,
 }
 
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum OutputFormat {
+    #[default]
+    Pdf,
+    Html,
+}
+
+impl OutputFormat {
+    fn resolve(explicit: Option<Self>, output_path: Option<&Path>) -> Self {
+        if let Some(format) = explicit {
+            return format;
+        }
+        if output_path
+            .and_then(|path| path.extension())
+            .and_then(OsStr::to_str)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+        {
+            return Self::Html;
+        }
+        Self::Pdf
+    }
+
+    fn figure_extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Html => "svg",
+        }
+    }
+
+    fn default_output_name(self) -> &'static str {
+        match self {
+            Self::Pdf => "grid.pdf",
+            Self::Html => "drawings.html",
+        }
+    }
+
+    fn default_cache_name(self) -> &'static str {
+        match self {
+            Self::Pdf => "figures.json",
+            Self::Html => "figures-html.json",
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct RunMetadata {
     root: PathBuf,
@@ -144,6 +196,8 @@ struct RunMetadata {
     grid_output: PathBuf,
     fig_index_path: PathBuf,
     cache_file: PathBuf,
+    #[serde(default)]
+    format: OutputFormat,
 
     style_files: Vec<PathBuf>,
     input: Vec<(String, String)>,
@@ -214,6 +268,10 @@ fn run() -> Result<()> {
 
     let root = canonicalize_existing(&draw_args.root)
         .with_context(|| format!("failed to read root directory {}", draw_args.root.display()))?;
+    let format = OutputFormat::resolve(
+        draw_args.format,
+        draw_args.output_args.output_path.as_deref(),
+    );
     let figs_dir = draw_args
         .figs_dir
         .as_ref()
@@ -223,13 +281,13 @@ fn run() -> Result<()> {
         .cache_file
         .as_ref()
         .map(|path| absolutize(&cwd, path))
-        .unwrap_or_else(|| build_dir.join(".cache").join("figures.json"));
+        .unwrap_or_else(|| build_dir.join(".cache").join(format.default_cache_name()));
     let grid_output = draw_args
         .output_args
         .output_path
         .as_ref()
         .map(|path| absolutize(&cwd, path))
-        .unwrap_or_else(|| build_dir.join("grid.pdf"));
+        .unwrap_or_else(|| build_dir.join(format.default_output_name()));
     let requested_figure_template = draw_args
         .figure_template
         .as_ref()
@@ -270,6 +328,9 @@ fn run() -> Result<()> {
             .with_context(|| format!("failed to read style file {}", style.display()))?;
         style_files.push(canonical);
     }
+    for dir in &draw_args.style_dir {
+        style_files.extend(collect_style_dir_files(dir)?);
+    }
     style_files.extend(collect_template_dependency_files(
         &figure_template,
         &[
@@ -296,7 +357,7 @@ fn run() -> Result<()> {
             )
         })?;
         let mut output_path = figs_dir.join(&relative);
-        output_path.set_extension("pdf");
+        output_path.set_extension(format.figure_extension());
         if let Some(parent) = output_path.parent() {
             fs::create_dir_all(parent).with_context(|| {
                 format!(
@@ -325,6 +386,7 @@ fn run() -> Result<()> {
         grid_output: grid_output.clone(),
         fig_index_path: fig_index_path.clone(),
         cache_file: cache_file.clone(),
+        format,
 
         style_files: style_files.clone(),
         input: draw_args.input_args.input.clone(),
@@ -358,6 +420,7 @@ fn run() -> Result<()> {
             &figure_template,
             &style_files,
             &draw_args.input_args.input,
+            format,
         )?;
         let needs_rebuild = !previous_cache
             .get(&key)
@@ -397,7 +460,7 @@ fn run() -> Result<()> {
         .collect();
 
     save_cache(&cache_file, &final_cache)?;
-    let removed = remove_stale_outputs(&previous_cache, &final_cache, &figs_dir)?;
+    let removed = remove_stale_outputs(&previous_cache, &final_cache, &figs_dir, format)?;
     save_run_metadata(&metadata_path, &metadata)?;
 
     let spinner = ProgressBar::new_spinner();
@@ -480,6 +543,7 @@ fn rebuild_single_figure(
         &metadata.figure_template,
         &metadata.style_files,
         &inputs,
+        metadata.format,
     )?;
     cache.insert(path_key(&plan.relative), hash);
     save_cache(&metadata.cache_file, &cache)?;
@@ -544,8 +608,11 @@ fn rebuild_grid_with_overrides(
     Ok(())
 }
 
-/// Write `fig-index.typ` and run Typst for the grid using cached metadata.
+/// Write `fig-index.typ` and run Typst for the grid (or emit an interactive HTML gallery).
 fn run_grid_from_metadata(metadata: &RunMetadata, renderer: &TypstRenderer) -> Result<()> {
+    if metadata.format == OutputFormat::Html {
+        return write_html_gallery(metadata);
+    }
     let grid_dir = metadata
         .grid_template
         .parent()
@@ -649,8 +716,11 @@ fn compute_hash(
     template: &Path,
     styles: &[PathBuf],
     inputs: &[(String, String)],
+    format: OutputFormat,
 ) -> Result<String> {
     let mut hasher = Hasher::new();
+    hasher.update(format.figure_extension().as_bytes());
+    hasher.update(b"\n");
     feed_file(&mut hasher, data)?;
     feed_file(&mut hasher, template)?;
     for style in styles {
@@ -890,6 +960,7 @@ fn figure_render_config(plan: &FigurePlan, inputs: &[(String, String)]) -> Resul
         "impred-repulsion",
         "impred-attraction",
         "impred-parallel-balance",
+        "impred-external-length",
         "impred-pull",
         "impred-pull-balance",
         "impred-pull-attachment",
@@ -897,6 +968,7 @@ fn figure_render_config(plan: &FigurePlan, inputs: &[(String, String)]) -> Resul
         "impred-contract-chord-ratio",
         "impred-edge-clearance",
         "impred-node-edge-strength",
+        "impred-edge-repulsion",
     ] {
         if let Some(value) = inputs.remove(key) {
             let value = typst_native_value(value);
@@ -1031,11 +1103,12 @@ fn save_cache(path: &Path, cache: &BTreeMap<String, String>) -> Result<()> {
     Ok(())
 }
 
-/// Delete figure PDFs that have no matching source entry anymore.
+/// Delete figure outputs that have no matching source entry anymore.
 fn remove_stale_outputs(
     previous: &HashMap<String, String>,
     current: &BTreeMap<String, String>,
     figs_dir: &Path,
+    format: OutputFormat,
 ) -> Result<Vec<PathBuf>> {
     let mut removed = Vec::new();
     for key in previous.keys() {
@@ -1043,10 +1116,10 @@ fn remove_stale_outputs(
             continue;
         }
         let relative = Path::new(key);
-        let mut pdf_path = figs_dir.join(relative);
-        pdf_path.set_extension("pdf");
-        match fs::remove_file(&pdf_path) {
-            Ok(()) => removed.push(pdf_path),
+        let mut out_path = figs_dir.join(relative);
+        out_path.set_extension(format.figure_extension());
+        match fs::remove_file(&out_path) {
+            Ok(()) => removed.push(out_path),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => {
                 return Err(err).with_context(|| {
@@ -1140,6 +1213,472 @@ fn should_hash_template_dependency(path: &Path) -> bool {
         Some("typ" | "wasm")
     )
 }
+
+/// Recursively collect `.typ` and `.wasm` cache dependencies from an explicit `--style-dir`.
+fn collect_style_dir_files(dir: &Path) -> Result<Vec<PathBuf>> {
+    let canonical_dir = canonicalize_existing(dir)
+        .with_context(|| format!("failed to read style directory {}", dir.display()))?;
+    if !canonical_dir.is_dir() {
+        bail!("--style-dir {} is not a directory", dir.display());
+    }
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    for entry in WalkDir::new(&canonical_dir).into_iter() {
+        let entry = entry?;
+        if entry.file_type().is_file() && should_hash_template_dependency(entry.path()) {
+            push_dependency_file(&mut files, &mut seen, entry.path())?;
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn strip_xml_prolog(svg: &str) -> &str {
+    let trimmed = svg.trim();
+    if let Some(rest) = trimmed.strip_prefix("<?xml")
+        && let Some(end) = rest.find("?>")
+    {
+        return rest[end + 2..].trim_start();
+    }
+    trimmed
+}
+
+/// Assemble rendered figure SVGs into a self-contained interactive HTML5 gallery.
+fn write_html_gallery(metadata: &RunMetadata) -> Result<()> {
+    ensure_parent_dir(&metadata.grid_output)?;
+    let inputs = input_map(&metadata.input);
+    let cols = inputs
+        .get("columns")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(2)
+        .clamp(1, 4);
+    let title = metadata
+        .root
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Linnet Diagrams".to_owned());
+
+    let mut sections: Vec<String> = Vec::new();
+    let mut seen_sections = HashSet::new();
+    let mut items = Vec::with_capacity(metadata.records.len());
+    for record in &metadata.records {
+        let svg = fs::read_to_string(&record.output_path).with_context(|| {
+            format!(
+                "failed to read rendered SVG figure {}",
+                record.output_path.display()
+            )
+        })?;
+        let folders = folder_components(&record.relative);
+        let section = folders.join(" / ");
+        if !section.is_empty() && seen_sections.insert(section.clone()) {
+            sections.push(section.clone());
+        }
+        let name = record
+            .relative
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let rel = record.relative.to_string_lossy().replace('\\', "/");
+        items.push((name, section, rel, strip_xml_prolog(&svg).to_owned()));
+    }
+
+    let mut out = String::with_capacity(16_384 + items.len() * 4096);
+    out.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    out.push_str(&format!(
+        "<title>{} — Diagrams</title>\n<style>\n",
+        escape_html(&title)
+    ));
+    out.push_str(CLINNET_GALLERY_CSS);
+    out.push_str("\n</style>\n</head>\n<body>\n");
+    out.push_str("<header class=\"topbar\">\n<div class=\"topbar-main\">\n<div class=\"brand\">\n");
+    out.push_str(&format!("<h1>{}</h1>\n", escape_html(&title)));
+    out.push_str(&format!(
+        "<p class=\"brand-sub\">{} diagram(s) · interactive SVG gallery</p>\n",
+        items.len()
+    ));
+    out.push_str("</div>\n<div class=\"controls\">\n");
+    out.push_str("<input id=\"linnet-search\" class=\"search\" type=\"search\" placeholder=\"Filter diagrams or folders...\" aria-label=\"Filter diagrams\">\n");
+    out.push_str("<div class=\"btn-group\" role=\"group\" aria-label=\"Grid columns\">\n");
+    for c in 1..=3 {
+        let active = if c == cols { " is-active" } else { "" };
+        out.push_str(&format!(
+            "<button type=\"button\" class=\"btn col-btn{active}\" data-cols=\"{c}\">{c} col</button>\n"
+        ));
+    }
+    out.push_str("</div>\n<button type=\"button\" id=\"linnet-theme\" class=\"btn\">Theme</button>\n</div>\n</div>\n");
+    if sections.len() > 1 {
+        out.push_str("<nav class=\"section-bar\" aria-label=\"Folders\">\n");
+        out.push_str(&format!(
+            "<button type=\"button\" class=\"pill is-active\" data-section=\"\">All ({})</button>\n",
+            items.len()
+        ));
+        for sec in &sections {
+            let count = items.iter().filter(|(_, s, _, _)| s == sec).count();
+            out.push_str(&format!(
+                "<button type=\"button\" class=\"pill\" data-section=\"{}\">{} ({count})</button>\n",
+                escape_html(sec),
+                escape_html(sec)
+            ));
+        }
+        out.push_str("</nav>\n");
+    }
+    out.push_str("</header>\n");
+    out.push_str(&format!(
+        "<main class=\"grid\" id=\"linnet-grid\" style=\"--cols:{cols}\">\n"
+    ));
+    for (idx, (name, section, rel, svg)) in items.iter().enumerate() {
+        let search_blob = format!("{name} {section} {rel}").to_lowercase();
+        let card_id = format!("fig-{idx}");
+        out.push_str(&format!(
+            "<article class=\"card\" data-card-id=\"{}\" data-section=\"{}\" data-search=\"{}\">\n",
+            escape_html(&card_id),
+            escape_html(section),
+            escape_html(&search_blob)
+        ));
+        out.push_str("<div class=\"card-head\">\n<div class=\"card-titles\">\n<div class=\"card-title-row\">\n");
+        if !section.is_empty() {
+            out.push_str(&format!(
+                "<span class=\"sec-badge\">{}</span>\n",
+                escape_html(section)
+            ));
+        }
+        out.push_str(&format!(
+            "<h2>{}</h2>\n<span class=\"card-idx\">#{}</span>\n</div>\n<div class=\"card-sub\">{}</div>\n</div>\n",
+            escape_html(name),
+            idx + 1,
+            escape_html(rel)
+        ));
+        out.push_str("<div class=\"card-actions\"><button type=\"button\" class=\"btn copy-svg-btn\">Copy</button><button type=\"button\" class=\"btn dl-svg-btn\">SVG</button><button type=\"button\" class=\"btn expand-btn\">Expand</button></div>\n</div>\n");
+        out.push_str("<div class=\"stage-slot\"><div class=\"stage\">");
+        out.push_str(svg);
+        out.push_str("</div></div>\n");
+        out.push_str("<div class=\"inspector\" aria-live=\"polite\">Hover or click any edge, half-edge, or vertex to inspect metadata.</div>\n");
+        out.push_str("</article>\n");
+    }
+    out.push_str("</main>\n");
+    out.push_str(
+        "<dialog id=\"linnet-modal\" class=\"modal\">\n\
+         <div class=\"modal-bar\">\n\
+           <div class=\"modal-left\">\n\
+             <div class=\"btn-group\"><button type=\"button\" id=\"linnet-modal-prev\" class=\"btn\">←</button><button type=\"button\" id=\"linnet-modal-next\" class=\"btn\">→</button></div>\n\
+             <span id=\"linnet-modal-counter\" class=\"card-idx\"></span>\n\
+             <span id=\"linnet-modal-title\" class=\"modal-title\"></span>\n\
+           </div>\n\
+           <div class=\"modal-right\">\n\
+             <div class=\"btn-group\"><button type=\"button\" id=\"linnet-zoom-out\" class=\"btn\">−</button><button type=\"button\" id=\"linnet-zoom-fit\" class=\"btn\">100%</button><button type=\"button\" id=\"linnet-zoom-in\" class=\"btn\">+</button></div>\n\
+             <button type=\"button\" id=\"linnet-modal-close\" class=\"btn\">Close (Esc)</button>\n\
+           </div>\n\
+         </div>\n\
+         <div id=\"linnet-modal-host\" class=\"modal-host\"></div>\n\
+         <div id=\"linnet-modal-inspector\" class=\"inspector\">Scroll to zoom, drag to pan, ←/→ to browse. Hover or click any element to inspect.</div>\n\
+         </dialog>\n<script>\n",
+    );
+    out.push_str(CLINNET_GALLERY_JS);
+    out.push_str("\n</script>\n</body>\n</html>\n");
+    fs::write(&metadata.grid_output, out).with_context(|| {
+        format!(
+            "failed to write HTML gallery {}",
+            metadata.grid_output.display()
+        )
+    })
+}
+
+const CLINNET_GALLERY_CSS: &str = r#":root {
+  --bg: #f8fafc; --fg: #0f172a; --muted: #64748b; --card: #ffffff;
+  --border: #e2e8f0; --accent: #2563eb; --accent-soft: #eff6ff; --radius: 10px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1120; --fg: #f1f5f9; --muted: #94a3b8; --card: #111827;
+    --border: #273244; --accent: #60a5fa; --accent-soft: #1e293b;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b1120; --fg: #f1f5f9; --muted: #94a3b8; --card: #111827;
+  --border: #273244; --accent: #60a5fa; --accent-soft: #1e293b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-sans); line-height: 1.45; }
+.topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--card) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); padding: 12px 20px; }
+.topbar-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; max-width: 1600px; margin: 0 auto; }
+.brand h1 { margin: 0; font-size: 16px; font-weight: 650; }
+.brand-sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.search { min-width: 220px; padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font-size: 12.5px; }
+.btn-group { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.btn-group .btn { border: none; border-radius: 0; border-right: 1px solid var(--border); }
+.btn-group .btn:last-child { border-right: none; }
+.btn { appearance: none; background: var(--card); color: var(--fg); border: 1px solid var(--border); border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500; cursor: pointer; }
+.btn:hover { background: var(--accent-soft); }
+.btn.is-active { background: var(--accent); color: #ffffff; border-color: var(--accent); }
+.section-bar { display: flex; flex-wrap: wrap; gap: 6px; max-width: 1600px; margin: 10px auto 0; }
+.pill { appearance: none; border: 1px solid var(--border); background: var(--bg); color: var(--muted); border-radius: 999px; padding: 3px 10px; font-size: 11.5px; cursor: pointer; }
+.pill.is-active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.grid { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: 16px; max-width: 1600px; margin: 18px auto 32px; padding: 0 20px; }
+@media (max-width: 820px) { .grid { grid-template-columns: 1fr !important; } }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.card[hidden] { display: none; }
+.card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.card-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.card-titles h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.card-idx { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+.sec-badge { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.card-sub { margin-top: 2px; font-size: 11.5px; color: var(--muted); font-family: var(--font-mono); }
+.card-actions { display: flex; gap: 5px; }
+.stage { background: #ffffff; color: #0f172a; border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); padding: 10px; min-height: 220px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.stage svg { max-width: 100%; max-height: 420px; width: auto; height: auto; display: block; }
+.inspector { font-family: var(--font-mono); font-size: 11px; color: var(--muted); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; min-height: 28px; overflow-x: auto; white-space: nowrap; }
+.modal { width: min(94vw, 1320px); max-height: 860px; padding: 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); color: var(--fg); }
+.modal::backdrop { background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(3px); }
+.modal-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+.modal-left, .modal-right { display: flex; align-items: center; gap: 7px; }
+.modal-title { font-weight: 650; font-size: 14px; }
+.modal-host { margin-bottom: 10px; }
+.modal-host .stage { min-height: 460px; max-height: 640px; cursor: grab; }
+.modal-host .stage.is-panning { cursor: grabbing; }
+.modal-host .stage svg { max-height: 600px; width: 100%; height: 100%; }
+"#;
+
+const CLINNET_GALLERY_JS: &str = r##"(function () {
+  const root = document.documentElement;
+  const grid = document.getElementById("linnet-grid");
+  const search = document.getElementById("linnet-search");
+  const themeBtn = document.getElementById("linnet-theme");
+  const modal = document.getElementById("linnet-modal");
+  const modalTitle = document.getElementById("linnet-modal-title");
+  const modalCounter = document.getElementById("linnet-modal-counter");
+  const modalHost = document.getElementById("linnet-modal-host");
+  const modalInspector = document.getElementById("linnet-modal-inspector");
+  const modalPrev = document.getElementById("linnet-modal-prev");
+  const modalNext = document.getElementById("linnet-modal-next");
+  const modalClose = document.getElementById("linnet-modal-close");
+  const zoomInBtn = document.getElementById("linnet-zoom-in");
+  const zoomOutBtn = document.getElementById("linnet-zoom-out");
+  const zoomFitBtn = document.getElementById("linnet-zoom-fit");
+  let activeSection = "";
+  let modalState = null;
+
+  try {
+    const saved = localStorage.getItem("linnest-theme");
+    if (!root.dataset.theme && (saved === "dark" || saved === "light")) root.dataset.theme = saved;
+  } catch (_) {}
+
+  function visibleCards() {
+    return Array.from(document.querySelectorAll(".card")).filter((c) => !c.hidden);
+  }
+  function applyFilters() {
+    const q = search ? search.value.trim().toLowerCase() : "";
+    document.querySelectorAll(".card").forEach((card) => {
+      const sec = card.dataset.section || "";
+      const hay = card.dataset.search || "";
+      card.hidden = !((!activeSection || sec === activeSection) && (!q || hay.includes(q)));
+    });
+  }
+  if (search) search.addEventListener("input", applyFilters);
+  document.querySelectorAll(".pill[data-section]").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      activeSection = pill.dataset.section || "";
+      document.querySelectorAll(".pill[data-section]").forEach((p) => p.classList.toggle("is-active", p === pill));
+      applyFilters();
+    });
+  });
+  document.querySelectorAll(".col-btn[data-cols]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (grid) grid.style.setProperty("--cols", btn.dataset.cols);
+      document.querySelectorAll(".col-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+    });
+  });
+  function toggleTheme() {
+    const dark = root.dataset.theme === "dark" || (!root.dataset.theme && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const next = dark ? "light" : "dark";
+    root.dataset.theme = next;
+    try { localStorage.setItem("linnest-theme", next); } catch (_) {}
+  }
+  if (themeBtn) themeBtn.addEventListener("click", toggleTheme);
+
+  function parseAnchor(el) {
+    const a = el && el.closest("a[href], a[*|href]");
+    if (!a) return null;
+    const href = a.getAttribute("href") || a.getAttributeNS("http://www.w3.org/1999/xlink", "href") || "";
+    if (!href.startsWith("#linnet-")) return null;
+    const rest = href.slice("#linnet-".length);
+    const q = rest.indexOf("?");
+    const idPart = q >= 0 ? rest.slice(0, q) : rest;
+    const dash = idPart.indexOf("-");
+    if (dash < 0) return null;
+    const kind = idPart.slice(0, dash);
+    const id = idPart.slice(dash + 1);
+    let extra = "";
+    if (q >= 0) {
+      try {
+        const obj = JSON.parse(decodeURIComponent(rest.slice(q + 1)));
+        const parts = Object.entries(obj)
+          .filter(([k, v]) => v !== null && v !== undefined && k !== "source-hedge" && k !== "sink-hedge")
+          .map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : v));
+        if (parts.length) extra = " · " + parts.join(" · ");
+      } catch (_) {}
+    }
+    return kind + " #" + id + extra;
+  }
+  function bindInspector(stage, getOut) {
+    let pinned = false;
+    stage.addEventListener("mouseover", (ev) => {
+      if (pinned) return;
+      const text = parseAnchor(ev.target);
+      if (text) getOut().textContent = text;
+    });
+    stage.addEventListener("click", (ev) => {
+      const text = parseAnchor(ev.target);
+      if (text) {
+        ev.preventDefault();
+        pinned = true;
+        getOut().textContent = "[pinned] " + text;
+      } else if (pinned) {
+        pinned = false;
+        getOut().textContent = "Hover or click any edge, half-edge, or vertex to inspect metadata.";
+      }
+    });
+  }
+
+  function ensureBaseViewBox(svg) {
+    if (!svg.dataset.origVb) {
+      const vb = svg.getAttribute("viewBox");
+      if (vb) svg.dataset.origVb = vb;
+      else { const b = svg.getBBox(); svg.dataset.origVb = `${b.x} ${b.y} ${Math.max(b.width, 1)} ${Math.max(b.height, 1)}`; }
+    }
+    return svg.dataset.origVb.split(/[\s,]+/).map(Number);
+  }
+  function resetZoom() {
+    if (!modalState) return;
+    modalState.zoom = 1.0;
+    const svg = modalState.stage.querySelector("svg");
+    if (svg) {
+      const [x, y, w, h] = ensureBaseViewBox(svg);
+      svg.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+    }
+    if (zoomFitBtn) zoomFitBtn.textContent = "100%";
+  }
+  function zoomModal(factor, cx, cy) {
+    if (!modalState) return;
+    const svg = modalState.stage.querySelector("svg");
+    if (!svg) return;
+    ensureBaseViewBox(svg);
+    const next = Math.min(8, Math.max(0.4, modalState.zoom * factor));
+    const ratio = modalState.zoom / next;
+    modalState.zoom = next;
+    const [vx, vy, vw, vh] = svg.getAttribute("viewBox").split(/[\s,]+/).map(Number);
+    const r = svg.getBoundingClientRect();
+    const fx = cx !== undefined && r.width > 0 ? (cx - r.left) / r.width : 0.5;
+    const fy = cy !== undefined && r.height > 0 ? (cy - r.top) / r.height : 0.5;
+    const nw = vw * ratio, nh = vh * ratio;
+    svg.setAttribute("viewBox", `${(vx + (vw - nw) * fx).toFixed(3)} ${(vy + (vh - nh) * fy).toFixed(3)} ${nw.toFixed(3)} ${nh.toFixed(3)}`);
+    if (zoomFitBtn) zoomFitBtn.textContent = Math.round(next * 100) + "%";
+  }
+  function restoreModal() {
+    if (!modalState) return;
+    resetZoom();
+    if (modalState.cleanup) modalState.cleanup();
+    modalState.slot.appendChild(modalState.stage);
+    modalState = null;
+  }
+  function openModal(card) {
+    restoreModal();
+    const slot = card.querySelector(".stage-slot");
+    const stage = card.querySelector(".stage");
+    if (!slot || !stage) return;
+    modalHost.innerHTML = "";
+    modalHost.appendChild(stage);
+    let dragging = false, lx = 0, ly = 0;
+    const onWheel = (ev) => { ev.preventDefault(); zoomModal(ev.deltaY < 0 ? 1.15 : 1 / 1.15, ev.clientX, ev.clientY); };
+    const onDown = (ev) => { if (ev.button !== 0 || ev.target.closest("a")) return; dragging = true; lx = ev.clientX; ly = ev.clientY; stage.classList.add("is-panning"); };
+    const onMove = (ev) => {
+      if (!dragging) return;
+      const svg = stage.querySelector("svg");
+      if (!svg) return;
+      const dx = ev.clientX - lx, dy = ev.clientY - ly; lx = ev.clientX; ly = ev.clientY;
+      const [vx, vy, vw, vh] = svg.getAttribute("viewBox").split(/[\s,]+/).map(Number);
+      const r = svg.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) svg.setAttribute("viewBox", `${(vx - dx * vw / r.width).toFixed(3)} ${(vy - dy * vh / r.height).toFixed(3)} ${vw} ${vh}`);
+    };
+    const onUp = () => { dragging = false; stage.classList.remove("is-panning"); };
+    const onDbl = () => resetZoom();
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    stage.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    stage.addEventListener("dblclick", onDbl);
+    modalState = { card, slot, stage, zoom: 1.0, cleanup: () => { stage.removeEventListener("wheel", onWheel); stage.removeEventListener("pointerdown", onDown); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); stage.removeEventListener("dblclick", onDbl); } };
+    const vis = visibleCards();
+    modalTitle.textContent = card.querySelector("h2")?.textContent || "Diagram";
+    modalCounter.textContent = `${vis.indexOf(card) + 1} / ${vis.length}`;
+    resetZoom();
+    if (!modal.open) modal.showModal();
+  }
+  function stepModal(delta) {
+    if (!modalState) return;
+    const vis = visibleCards();
+    if (vis.length <= 1) return;
+    openModal(vis[(vis.indexOf(modalState.card) + delta + vis.length) % vis.length]);
+  }
+  document.querySelectorAll(".card").forEach((card) => {
+    const stage = card.querySelector(".stage");
+    const inspector = card.querySelector(".inspector");
+    bindInspector(stage, () => (modalState && modalState.card === card ? modalInspector : inspector));
+    card.querySelector(".expand-btn")?.addEventListener("click", () => openModal(card));
+    card.querySelector(".copy-svg-btn")?.addEventListener("click", async (ev) => {
+      const svg = (modalState && modalState.card === card ? modalState.stage : stage).querySelector("svg");
+      if (!svg) return;
+      try { await navigator.clipboard.writeText(svg.outerHTML); const b = ev.currentTarget; b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1000); } catch (_) {}
+    });
+    card.querySelector(".dl-svg-btn")?.addEventListener("click", () => {
+      const svg = (modalState && modalState.card === card ? modalState.stage : stage).querySelector("svg");
+      if (!svg) return;
+      const url = URL.createObjectURL(new Blob([svg.outerHTML], { type: "image/svg+xml;charset=utf-8" }));
+      const a = document.createElement("a"); a.href = url; a.download = (card.querySelector("h2")?.textContent || "diagram") + ".svg"; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  });
+  modalPrev?.addEventListener("click", () => stepModal(-1));
+  modalNext?.addEventListener("click", () => stepModal(1));
+  zoomInBtn?.addEventListener("click", () => zoomModal(1.2));
+  zoomOutBtn?.addEventListener("click", () => zoomModal(1 / 1.2));
+  zoomFitBtn?.addEventListener("click", resetZoom);
+  modalClose?.addEventListener("click", () => modal.close());
+  modal?.addEventListener("close", restoreModal);
+  modal?.addEventListener("click", (ev) => { if (ev.target === modal) modal.close(); });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.target && /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) return;
+    if (ev.key === "/" && search) { ev.preventDefault(); search.focus(); }
+    else if (ev.key === "t" || ev.key === "T") toggleTheme();
+    else if (modal?.open) {
+      if (ev.key === "ArrowRight") { ev.preventDefault(); stepModal(1); }
+      else if (ev.key === "ArrowLeft") { ev.preventDefault(); stepModal(-1); }
+      else if (ev.key === "0") { ev.preventDefault(); resetZoom(); }
+      else if (ev.key === "+" || ev.key === "=") { ev.preventDefault(); zoomModal(1.2); }
+      else if (ev.key === "-") { ev.preventDefault(); zoomModal(1 / 1.2); }
+    }
+  });
+})();
+"##;
 
 fn push_dependency_file(
     files: &mut Vec<PathBuf>,
@@ -1339,20 +1878,23 @@ mod tests {
             .collect::<Result<Vec<_>>>()?;
         expected.sort();
         assert_eq!(dependencies, expected);
-        let original = compute_hash(&data, &figure, &dependencies, &[])?;
+        let original = compute_hash(&data, &figure, &dependencies, &[], OutputFormat::Pdf)?;
 
         for path in [&grid, &index, &pdf] {
             fs::write(path, "regenerated")?;
         }
-        assert_eq!(original, compute_hash(&data, &figure, &dependencies, &[])?);
+        assert_eq!(
+            original,
+            compute_hash(&data, &figure, &dependencies, &[], OutputFormat::Pdf)?
+        );
 
         fs::write(&nested, "changed rendering implementation")?;
-        let changed_source = compute_hash(&data, &figure, &dependencies, &[])?;
+        let changed_source = compute_hash(&data, &figure, &dependencies, &[], OutputFormat::Pdf)?;
         assert_ne!(original, changed_source);
         fs::write(&wasm, "changed native implementation")?;
         assert_ne!(
             changed_source,
-            compute_hash(&data, &figure, &dependencies, &[])?
+            compute_hash(&data, &figure, &dependencies, &[], OutputFormat::Pdf)?
         );
         Ok(())
     }
@@ -1405,6 +1947,7 @@ mod tests {
             ("impred-contract-chord-ratio", 1.25),
             ("impred-edge-clearance", 0.4),
             ("impred-node-edge-strength", 4.5),
+            ("impred-edge-repulsion", 1.75),
         ] {
             inputs.push((key.to_owned(), value.to_string()));
             expected_layout.push((key, TypstValue::Float(value)));
@@ -1468,5 +2011,69 @@ mod tests {
                 .to_string()
                 .contains("not supported by the V1 renderer")
         );
+    }
+
+    #[test]
+    fn output_format_resolves_from_extension_and_flag() {
+        assert_eq!(OutputFormat::resolve(None, None), OutputFormat::Pdf);
+        assert_eq!(
+            OutputFormat::resolve(None, Some(Path::new("drawings.html"))),
+            OutputFormat::Html
+        );
+        assert_eq!(
+            OutputFormat::resolve(Some(OutputFormat::Pdf), Some(Path::new("drawings.html"))),
+            OutputFormat::Pdf
+        );
+        assert_eq!(
+            OutputFormat::resolve(Some(OutputFormat::Html), Some(Path::new("drawings.pdf"))),
+            OutputFormat::Html
+        );
+    }
+
+    #[test]
+    fn style_dir_and_html_gallery_work_without_typst() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let styles = dir.path().join("styles/nested");
+        fs::create_dir_all(&styles)?;
+        fs::write(styles.join("a.typ"), "// style")?;
+        fs::write(styles.join("b.wasm"), b"wasm")?;
+        fs::write(styles.join("ignored.txt"), "skip")?;
+        let found = collect_style_dir_files(&dir.path().join("styles"))?;
+        assert_eq!(found.len(), 2);
+
+        let svg_path = dir.path().join("figs/xs/g0.svg");
+        fs::create_dir_all(svg_path.parent().unwrap())?;
+        fs::write(
+            &svg_path,
+            r##"<?xml version="1.0"?><svg viewBox="0 0 10 10"><a href="#linnet-edge-0?%7B%22particle%22%3A%22g%22%7D"><rect width="5" height="5"/></a></svg>"##,
+        )?;
+        let out_html = dir.path().join("drawings.html");
+        let meta = RunMetadata {
+            root: dir.path().to_path_buf(),
+            cwd: dir.path().to_path_buf(),
+            build_dir: dir.path().to_path_buf(),
+            figs_dir: dir.path().join("figs"),
+            figure_template: dir.path().join("figure.typ"),
+            grid_template: dir.path().join("grid.typ"),
+            grid_output: out_html.clone(),
+            fig_index_path: dir.path().join("fig-index.typ"),
+            cache_file: dir.path().join("cache.json"),
+            format: OutputFormat::Html,
+            style_files: found,
+            input: vec![("columns".into(), "3".into())],
+            plans: Vec::new(),
+            records: vec![FigureRecord {
+                output_path: svg_path,
+                relative: PathBuf::from("xs/g0.dot"),
+            }],
+        };
+        write_html_gallery(&meta)?;
+        let html = fs::read_to_string(&out_html)?;
+        assert!(html.contains("<!doctype html>"));
+        assert!(html.contains("style=\"--cols:3\""));
+        assert!(html.contains("xs/g0.dot"));
+        assert!(html.contains("#linnet-edge-0"));
+        assert!(!html.contains("<?xml"));
+        Ok(())
     }
 }

@@ -70,6 +70,18 @@
   }
 }
 
+#let _orient-harpoon-end(mark, flip-outward) = {
+  if type(mark) != dictionary { return mark }
+  let end = mark.at("end", default: none)
+  if type(end) == dictionary and end.at("harpoon", default: false) == true and not ("flip" in end) {
+    mark + (end: end + (flip: flip-outward))
+  } else if mark.at("harpoon", default: false) == true and not ("flip" in mark) {
+    mark + (flip: flip-outward)
+  } else {
+    mark
+  }
+}
+
 #let _single-end-mark(mark, arrow-stroke) = {
   if type(mark) == str {
     mark = mark.trim("\"")
@@ -123,9 +135,12 @@
   }
   let anchor = options.momentum-label-anchor
   // Resolved sides are relative to source -> sink and shared with the label carrier.
+  // Patterned carriers (wave/coil/zigzag) add their pattern amplitude so arrows
+  // keep consistent visual clearance from crests as well as straight lines.
   // The gap is in graph units: to the box for auto, or to an explicit anchor.
+  let pattern-pad = options.at("pattern-pad", default: 0.0)
   let geometry = (
-    offset: calc.abs(offset) * if side == "left" { 1 } else { -1 },
+    offset: (calc.abs(offset) + pattern-pad) * if side == "left" { 1 } else { -1 },
     offset-side: none,
     label-side: side,
     label-gap: options.momentum-label-gap,
@@ -138,6 +153,9 @@
   // Auto clears the complete label box; explicit anchors use only the gap.
   // The full base carrier keeps label clamps independent of arrow length.
   // Linnest evaluates the offset arrow and label together for each candidate.
+  let raw-mark = if options.show-mark {
+    _single-end-mark(options.momentum-arrow-mark, stroke)
+  } else { none }
   let arrow = geometry + (
     length: options.momentum-arrow-length,
     ratio: options.momentum-arrow-ratio,
@@ -145,16 +163,17 @@
     shift: shift,
     stroke: stroke,
     pattern: none,
-    mark: if options.show-mark {
-      _single-end-mark(options.momentum-arrow-mark, stroke)
-    } else { none },
+    mark: raw-mark,
     // A numeric end position uses Linnest's continuous paired-edge carrier,
     // keeping one arrowhead when a shift crosses the source/sink split.
     mark-position: 1,
     mark-orientation: "path",
   )
+  let fixed-arrow = if raw-mark == none { arrow } else {
+    arrow + (mark: _orient-harpoon-end(raw-mark, side == "right"))
+  }
   (
-    arrow,
+    fixed-arrow,
     geometry + (
       offset: 0,
       length: none,
@@ -166,6 +185,8 @@
       label-shift: if label-shift == auto { shift } else { label-shift },
       label-slide: options.momentum-label-slide,
       label-side: if label-side == "auto" { auto } else { label-side },
+      label-gap-tiers: ((extra: 0.30, bias: 0.10), (extra: 0.62, bias: 0.35)),
+      label-arrow-avoid-edges: true,
       label-path: arrow,
     ),
   )
@@ -227,7 +248,13 @@
   let arrow-half = if edge.at("sink-half-edge", default: none) != none {
     "sink"
   } else { "source" }
-  let layers = _momentum-arrow-layer(edge, options + (show-mark: half == arrow-half))
+  let pattern-pad = if style.at("pattern", default: none) != none {
+    calc.abs(float(style.at("pattern-amplitude", default: 0)))
+  } else { 0.0 }
+  let layers = _momentum-arrow-layer(
+    edge,
+    options + (show-mark: half == arrow-half, pattern-pad: pattern-pad),
+  )
   let anchor = _edge-data-field(edge, "label-anchor", none)
   if type(anchor) == str { anchor = anchor.trim("\"") }
   let dangling = (
@@ -266,13 +293,20 @@
 
 #let _join-content(pieces, separator) = {
   let out = none
+  let count = 0
   for piece in pieces {
     if piece != none {
-      if out == none {
-        out = piece
+      let inline-piece = if type(piece) == content and piece.func() == math.equation and piece.at("block", default: false) {
+        math.equation(piece.body, block: false)
       } else {
-        out = out + separator + piece
+        piece
       }
+      if out == none {
+        out = inline-piece
+      } else {
+        out = out + separator + inline-piece
+      }
+      count += 1
     }
   }
   out
@@ -301,8 +335,15 @@
   }
   // Momentum lines: one, or a long routed sum split between two lines.
   let momentum = ()
+  let term-count = 0
   if options.show-momentum {
-    let terms = (api.momentum-terms)(edge)
+    let ext-sum-lbl = options.at("external-sum-label", default: none)
+    let terms = (api.momentum-terms)(edge, external-sum-label: ext-sum-lbl)
+    if terms != none {
+      term-count = terms.len()
+    } else {
+      term-count = 1
+    }
     momentum = if terms == none {
       let value = (api.momentum-value)(edge)
       (if value == none { [$q_(#edge.eid)$] } else {
@@ -335,13 +376,18 @@
       api,
     ))
   }
-  let lines = if options.label-stack {
+  let inline-limit = options.at("label-inline-terms", default: none)
+  let keep-inline = (
+    not options.label-stack
+      or (inline-limit != none and momentum.len() <= 1 and term-count <= inline-limit)
+  )
+  let lines = if keep-inline {
+    let line = _join-content((particle, ..momentum, ..indices), options.label-separator)
+    if line == none { () } else { (line,) }
+  } else {
     // The particle and any indices head the stack, above the momentum.
     let head = _join-content((particle, ..indices), options.label-separator)
     (if head == none { () } else { (head,) }) + momentum
-  } else {
-    let line = _join-content((particle, ..momentum, ..indices), options.label-separator)
-    if line == none { () } else { (line,) }
   }
   if lines.len() == 0 { return none }
   let body = if lines.len() == 1 { lines.first() } else {

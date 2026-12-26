@@ -20,6 +20,31 @@ The portraits below are size-optimized WebP derivatives of public professional p
 | --- | --- | --- |
 | `showcase-hard-boiled.mp3` | "Hard Boiled" by Kevin MacLeod, the first 1:57.8 of the 3:01 track with a 2.5 s end fade, re-encoded at 160 kb/s | [Incompetech track page (ISRC USUAN1700076)](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1700076) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the landing page and the video outro carry the required credit |
 
+`linnet-playground.js` and `linnet-playground.css` are the Linnet playground, which `site.js` loads on the first page with a `data-linnet-playground` host. Each page visit, including a soft navigation, mounts a fresh playground with `window.LinnetPlayground.mount(host, { signal })` on the cached kernel, and the page signal closes it again when the reader leaves. `linnet-playground.wasm.gz` is its layout kernel: `crates/linnest/src/wasm_playground.rs` over `crates/linnest/src/svg/playground/`, which holds the examples, the live view, and the exports and is covered by native tests. Rebuild the kernel after changing Linnest or Linnet code that it uses, with a Rust toolchain that has the `wasm32-unknown-unknown` target and without host-specific `RUSTFLAGS`:
+
+```sh
+CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+CARGO_PROFILE_RELEASE_PANIC=abort CARGO_PROFILE_RELEASE_STRIP=symbols \
+  cargo build -p linnest --lib --release --target wasm32-unknown-unknown \
+  --no-default-features --features browser-playground
+gzip -9 -n -c "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/linnest.wasm" \
+  > docs/assets/linnet-playground.wasm.gz
+```
+
+`hero-graphs.json` holds the fifteen diagrams of the homepage hero as Linnest's playground kernel draws them: their DOT sources, layouts (ImPrEd, or force for the non-planar crossed box), and propagators with particles, flow and leg labels, each with its centre line, its Kurvst stroke (photon waves, gluon coils) where that differs, the flow arrow, and its two halves around Linnest's bare cut gap with the arrow of the first. Each canonical cut carries its dashed curve and, between the incoming and outgoing legs, the flag toward the final state; the double triangle's opening cut also carries its relaxed layout and drawing. Path data is relative after each move, in hundredths of a layout unit. `docs/portal/components.typ` inlines it into the landing page so that `site.js` draws the first frame without a fetch, mapping the curves onto the page exactly; the hero then loads `linnet-playground.js` while the page is idle and relaxes sliced diagrams on the shared kernel through `window.LinnetPlayground.kernel()`, painting its frames, and cleaves them rigidly until it is ready. The generator and its tests live in `crates/linnest/src/svg/playground/hero.rs`; regenerate the file after changing the diagrams or the kernel. The Cargo backend passes the update variable through to the test:
+
+```sh
+UPDATE_HERO_GRAPHS=1 just backend=cargo test linnest --features svg -E 'test(hero_graphs)'
+```
+
+`lu-workbench-graph.json` holds the double triangle of the About page's Local Unitarity workbench, drawn by Linnest's playground kernel from `tests/resources/graphs/double_triangle.dot` in page pixels: the Kurvst photon waves, gluon coil and quark arrows, every propagator whole and split open by Linnest's bare cut gap, and each of the four Cutkosky cuts with its dashed curve, the oriented flag it flies toward the final state and the anchor of its tag. `docs/portal/components.typ` inlines it into the workbench so that `lu-showcase.js` draws the first frame without a fetch, and a selected cut opens the propagators it puts on shell. The generator and its tests live in `crates/linnest/src/svg/playground/lu_workbench.rs`; regenerate the file after changing the graph, its styles or the kernel. The Cargo backend passes the update variable through to the test:
+
+```sh
+UPDATE_LU_WORKBENCH_GRAPH=1 just backend=cargo test linnest --features svg -E 'test(lu_workbench)'
+```
+
+The static double-triangle illustration and the workbench's eight Cut Explorer frames, which also serve as its no-script fallback, share the workbench's vertex positions through `typst/about/double-triangle-geometry.typ` and draw their cuts with Linnest's `overlays.cut-through` over propagators opened by the same bare cut gap.
+
 The graph sources read the real generated-process and test-resource DOT files directly and pass them to Linnest from Typst; no Graphviz, `just draw`, or generated template bundle is part of the website build. Four sources enable Linnest momentum arrows explicitly, and the shared edge style owns the website-specific line weights and light/dark palette.
 
 The portraits and referenced project design are public professional/project material. No explicit public redistribution license was found for the portrait sources; preserve this provenance and obtain permission where required before reusing them elsewhere.

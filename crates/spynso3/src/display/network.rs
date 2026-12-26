@@ -478,6 +478,7 @@ impl SpensoNet {
             layout_passes: Vec::new(),
             layout_edges: Some(Vec::new()),
             label_feedback: false,
+            overlays: Default::default(),
         };
         let mut indices = BTreeMap::new();
         for (index, record) in nodes.iter().enumerate() {
@@ -517,6 +518,7 @@ impl SpensoNet {
                 label: Some(page),
                 rectangular: !operator,
                 fill: if operator { "#f5f5f5" } else { "#ffffff" }.into(),
+                literal_fill: false,
                 stroke: Stroke {
                     paint: if operator { "#666666" } else { "#aeb4bd" }.into(),
                     width: 0.3,
@@ -618,6 +620,7 @@ impl SpensoNet {
                 flow: tree.then_some(orientation != "reversed"),
                 momentum: false,
                 momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
+                split_gap: 0.0,
                 label,
                 details,
             });

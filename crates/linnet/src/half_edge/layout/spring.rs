@@ -8,6 +8,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::half_edge::involution::{EdgeIndex, EdgeVec, Flow, Hedge, HedgePair, HedgeVec};
+use crate::half_edge::layout::rng::random_index;
 use crate::half_edge::layout::simulatedanneale::{Energy, Neighbor};
 use crate::half_edge::nodestore::Topology;
 use crate::half_edge::subgraph::subset::SubSet;
@@ -712,7 +713,7 @@ impl<'a, E, V, H, N: Topology + Clone> Neighbor<LayoutState<'a, E, V, H, N>> for
                 return st;
             }
             if !active_routes.is_empty() && rng.gen_bool(0.25) {
-                let (hedge, index) = active_routes[rng.gen_range(0..active_routes.len())];
+                let (hedge, index) = active_routes[random_index(rng, active_routes.len())];
                 let shift = LayoutNeighbor::axis_shift(&step_range, rng);
                 didnothing = !st.shift_route_point(hedge, index, shift);
                 continue;
@@ -724,7 +725,7 @@ impl<'a, E, V, H, N: Topology + Clone> Neighbor<LayoutState<'a, E, V, H, N>> for
                         if active_nodes.is_empty() {
                             continue;
                         }
-                        let v = active_nodes[rng.gen_range(0..active_nodes.len())];
+                        let v = active_nodes[random_index(rng, active_nodes.len())];
 
                         let shift = LayoutNeighbor::axis_shift(&step_range, rng);
                         let changed = apply_vertex_shift(&mut st, v, shift);
@@ -733,7 +734,7 @@ impl<'a, E, V, H, N: Topology + Clone> Neighbor<LayoutState<'a, E, V, H, N>> for
                         if active_edges.is_empty() {
                             continue;
                         }
-                        let e = active_edges[rng.gen_range(0..active_edges.len())];
+                        let e = active_edges[random_index(rng, active_edges.len())];
                         let shift = LayoutNeighbor::axis_shift(&step_range, rng);
                         let changed = apply_edge_shift(&mut st, e, shift);
                         didnothing = !changed;
@@ -744,7 +745,7 @@ impl<'a, E, V, H, N: Topology + Clone> Neighbor<LayoutState<'a, E, V, H, N>> for
                     if active_nodes.is_empty() {
                         continue;
                     }
-                    let v = active_nodes[rng.gen_range(0..active_nodes.len())];
+                    let v = active_nodes[random_index(rng, active_nodes.len())];
 
                     let shift = LayoutNeighbor::diagonal_shift(&step_range, rng, 0.6);
 
@@ -827,7 +828,7 @@ where
                 return st;
             }
             if !active_routes.is_empty() && rng.gen_bool(0.25) {
-                let (hedge, index) = active_routes[rng.gen_range(0..active_routes.len())];
+                let (hedge, index) = active_routes[random_index(rng, active_routes.len())];
                 let shift = LayoutNeighbor::axis_shift(&step_range, rng);
                 didnothing = !apply_route_point_shift(&mut st, hedge, index, shift);
                 continue;
@@ -843,7 +844,7 @@ where
                         if active_nodes.is_empty() {
                             continue;
                         }
-                        let v = active_nodes[rng.gen_range(0..active_nodes.len())];
+                        let v = active_nodes[random_index(rng, active_nodes.len())];
 
                         let mut shift = LayoutNeighbor::axis_shift(&step_range, rng);
                         let bias = directional_force_shift(
@@ -859,7 +860,7 @@ where
                         if active_edges.is_empty() {
                             continue;
                         }
-                        let e = active_edges[rng.gen_range(0..active_edges.len())];
+                        let e = active_edges[random_index(rng, active_edges.len())];
                         let mut shift = LayoutNeighbor::axis_shift(&step_range, rng);
                         let bias = directional_force_shift(
                             st.graph[e].point_constraint(),
@@ -877,7 +878,7 @@ where
                     if active_nodes.is_empty() {
                         continue;
                     }
-                    let v = active_nodes[rng.gen_range(0..active_nodes.len())];
+                    let v = active_nodes[random_index(rng, active_nodes.len())];
 
                     let shift = LayoutNeighbor::diagonal_shift(&step_range, rng, 0.6);
                     let vertex_bias = directional_force_shift(
@@ -1105,7 +1106,11 @@ where
 
     /// Movable coordinates on a common constrained line. Nodes and edge control
     /// points share the same coordinate space and can participate in the same move.
-    fn constrained_lines(&self) -> Vec<(LayoutAxis, Vec<LayoutPointIndex>)> {
+    /// Vertices marked in `held` stay where they are.
+    fn constrained_lines(
+        &self,
+        held: Option<&NodeVec<bool>>,
+    ) -> Vec<(LayoutAxis, Vec<LayoutPointIndex>)> {
         let mut lines = Vec::new();
         for (axis, fixed_axis) in [
             (LayoutAxis::X, LayoutAxis::Y),
@@ -1116,6 +1121,10 @@ where
                 .map(LayoutPointIndex::Node)
                 .chain(self.active_edges().map(LayoutPointIndex::Edge))
                 .filter(|&point| {
+                    if matches!((point, held), (LayoutPointIndex::Node(node), Some(held)) if held[node])
+                    {
+                        return false;
+                    }
                     let constraint = self.constraints(point);
                     let (free, fixed) = match axis {
                         LayoutAxis::X => (constraint.x, constraint.y),
@@ -1174,13 +1183,13 @@ where
     // Swaps along a pinned/grouped axis allow reordering on constrained lines
     // without forcing points through the short-range repulsion between them.
     fn swap_on_constrained_line(&mut self, rng: &mut impl Rng) -> bool {
-        let lines = self.constrained_lines();
+        let lines = self.constrained_lines(None);
         if lines.is_empty() {
             return false;
         }
-        let (axis, points) = &lines[rng.gen_range(0..lines.len())];
-        let a = rng.gen_range(0..points.len());
-        let mut b = rng.gen_range(0..points.len() - 1);
+        let (axis, points) = &lines[random_index(rng, lines.len())];
+        let a = random_index(rng, points.len());
+        let mut b = random_index(rng, points.len() - 1);
         if b >= a {
             b += 1;
         }
@@ -1190,8 +1199,13 @@ where
     /// Try one deterministic forward/backward sweep of adjacent line exchanges.
     /// Only a strict decrease of the current planar energy is accepted. Bounding
     /// the sweep limits full energy evaluations; later epochs can improve further.
-    pub(super) fn improve_constrained_lines(&mut self, energy: &SpringChargeEnergy) -> f64 {
-        let mut lines = self.constrained_lines();
+    /// Vertices marked in `held` never take part in an exchange.
+    pub(super) fn improve_constrained_lines(
+        &mut self,
+        energy: &SpringChargeEnergy,
+        held: Option<&NodeVec<bool>>,
+    ) -> f64 {
+        let mut lines = self.constrained_lines(held);
         if lines.is_empty() {
             return 0.0;
         }
@@ -1265,6 +1279,39 @@ where
         let changed_y = self.shift_axis(index, LayoutAxis::Y, constraints.y, shift.y);
         changed_x || changed_y
     }
+
+    /// Move `index` by `shift` through whatever carries each of its axes: a free
+    /// axis moves the point, a grouped one moves the whole group through its
+    /// reference, and a fixed one stays. Unlike a force step, this also moves
+    /// group members that are not their group's reference.
+    pub(super) fn drag_constrained(
+        &mut self,
+        index: LayoutPointIndex,
+        shift: Vector2<f64>,
+    ) -> bool {
+        if !self.point_is_active(index) {
+            return false;
+        }
+        let constraints = self.constraints(index);
+        let mut moved = false;
+        for (axis, constraint, shift) in [
+            (LayoutAxis::X, constraints.x, shift.x),
+            (LayoutAxis::Y, constraints.y, shift.y),
+        ] {
+            moved |= match constraint {
+                Constraint::Grouped(reference, _) => {
+                    let carrier = self.constraints(reference);
+                    let carrier = match axis {
+                        LayoutAxis::X => carrier.x,
+                        LayoutAxis::Y => carrier.y,
+                    };
+                    self.shift_axis(reference, axis, carrier, shift)
+                }
+                constraint => self.shift_axis(index, axis, constraint, shift),
+            };
+        }
+        moved
+    }
 }
 
 pub(crate) fn apply_vertex_shift_with_groups<'a, E, V, H, N>(
@@ -1292,6 +1339,37 @@ where
 {
     state.shift_constrained(LayoutPointIndex::Edge(idx), shift)
 }
+
+/// The largest power of two at most `magnitude`, or one for a magnitude that
+/// is zero, subnormal or not finite. Dividing by it rescales every rounding
+/// exactly, short of underflow.
+pub(crate) fn binary_unit(magnitude: f64) -> f64 {
+    if magnitude.is_normal() {
+        f64::from_bits(magnitude.abs().to_bits() & f64::INFINITY.to_bits())
+    } else {
+        1.0
+    }
+}
+
+/// The mean of `vectors`, which must not be empty. It sums in units of
+/// [`binary_unit`] of the largest coordinate, so it stays finite for any
+/// finite vectors, and equals the plain sum over the count bit for bit
+/// wherever that sum is finite, short of coordinates about `1e-308` times
+/// smaller than the largest.
+pub(crate) fn mean_vector(vectors: impl Iterator<Item = Vector2<f64>> + Clone) -> Vector2<f64> {
+    let (count, largest) = vectors
+        .clone()
+        .fold((0_usize, 0.0_f64), |(count, largest), v| {
+            (count + 1, largest.max(v.x.abs()).max(v.y.abs()))
+        });
+    let unit = binary_unit(largest);
+    vectors.fold(Vector2::zero(), |sum, v| sum + v / unit) / count as f64 * unit
+}
+
+/// Longest spring length that [`SpringChargeEnergy::from_graph`] derives. The
+/// charges scale with its cube, and the charge forces divide by cubed
+/// distances: a layout thousands of spring lengths across keeps both finite.
+pub const MAX_SPRING_LENGTH: f64 = 1e96;
 
 #[derive(Clone, Copy)]
 pub struct SpringChargeEnergy {
@@ -1623,6 +1701,109 @@ pub use energy_trace::{
     reset as energy_timing_reset, snapshot as energy_timing_snapshot, EnergyTiming,
 };
 
+/// A drawn segment of an edge, tagged with the vertex it leaves when it is the
+/// first segment of a half-edge: segments leaving a common vertex never cross.
+pub(super) type EdgeSegment = (Point2<f64>, Point2<f64>, Option<NodeIndex>);
+
+/// The drawn segments of `edge`, as the crossing penalty of
+/// [`SpringChargeEnergy`] sees them: an unrouted self-loop has none.
+pub(super) fn edge_segments<E, V, H, N>(
+    s: &LayoutState<'_, E, V, H, N>,
+    edge: EdgeIndex,
+) -> Vec<EdgeSegment>
+where
+    N: Topology + Clone,
+{
+    let hedges = s.edge_route_hedges(edge);
+    // An unrouted self-loop's out-and-back span does not describe its drawn loop.
+    if hedges.len() == 2
+        && s.graph.node_id(hedges[0]) == s.graph.node_id(hedges[1])
+        && hedges.iter().all(|&hedge| s.route_points[hedge].is_empty())
+    {
+        return Vec::new();
+    }
+    hedges
+        .into_iter()
+        .flat_map(|hedge| {
+            let node = s.graph.node_id(hedge);
+            s.half_route_points(hedge)
+                .windows(2)
+                .enumerate()
+                .map(|(index, points)| (points[0], points[1], (index == 0).then_some(node)))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Whether the open segments `ab` and `cd` cross properly; touching and
+/// collinear segments do not.
+pub(super) fn segments_cross(
+    a: Point2<f64>,
+    b: Point2<f64>,
+    c: Point2<f64>,
+    d: Point2<f64>,
+) -> bool {
+    const EPS: f64 = 1e-12;
+    let orient = |p: Point2<f64>, q: Point2<f64>, r: Point2<f64>| {
+        let (pq, pr) = (q - p, r - p);
+        pq.x * pr.y - pq.y * pr.x
+    };
+    let orientations = [
+        orient(a, b, c),
+        orient(a, b, d),
+        orient(c, d, a),
+        orient(c, d, b),
+    ];
+    if orientations.iter().any(|o| o.abs() <= EPS) {
+        return false;
+    }
+    let [o1, o2, o3, o4] = orientations;
+    (o1 > 0.0) != (o2 > 0.0) && (o3 > 0.0) != (o4 > 0.0)
+}
+
+/// Whether any segment of `first` crosses a segment of `second` that does not
+/// leave the same vertex.
+fn segment_lists_cross(first: &[EdgeSegment], second: &[EdgeSegment]) -> bool {
+    first.iter().any(|&(a, b, from)| {
+        second
+            .iter()
+            .any(|&(c, d, other)| !(from.is_some() && from == other) && segments_cross(a, b, c, d))
+    })
+}
+
+/// Whether the drawings of `ei` and `ej` cross, as the crossing penalty counts it.
+fn edge_crosses<E, V, H, N>(s: &LayoutState<'_, E, V, H, N>, ei: EdgeIndex, ej: EdgeIndex) -> bool
+where
+    N: Topology + Clone,
+{
+    let first = edge_segments(s, ei);
+    !first.is_empty() && segment_lists_cross(&first, &edge_segments(s, ej))
+}
+
+/// Every pair of active edges whose drawings cross, in index order: the pairs
+/// that the crossing penalty of [`SpringChargeEnergy`] charges.
+pub(super) fn crossing_pairs<E, V, H, N>(
+    state: &LayoutState<'_, E, V, H, N>,
+) -> Vec<(EdgeIndex, EdgeIndex)>
+where
+    N: Topology + Clone,
+{
+    let segments: Vec<_> = state
+        .active_edges()
+        .map(|edge| (edge, edge_segments(state, edge)))
+        .filter(|(_, segments)| !segments.is_empty())
+        .collect();
+    let mut pairs = Vec::new();
+    for (i, (first, first_segments)) in segments.iter().enumerate() {
+        for (second, second_segments) in &segments[i + 1..] {
+            if segment_lists_cross(first_segments, second_segments) {
+                pairs.push((*first, *second));
+            }
+        }
+    }
+    pairs
+}
+
 impl SpringChargeEnergy {
     /// Topology multiplier before the balancing exponent, shared with external
     /// layout solvers that apply their own force strength and exponent.
@@ -1699,11 +1880,11 @@ impl SpringChargeEnergy {
             return 0.0;
         }
 
-        let centroid = Point2::from_vec(
-            active_nodes.iter().fold(Vector2::zero(), |sum, &node| {
-                sum + state.vertex_points[node].to_vec()
-            }) / active_nodes.len() as f64,
-        );
+        let centroid = Point2::from_vec(mean_vector(
+            active_nodes
+                .iter()
+                .map(|&node| state.vertex_points[node].to_vec()),
+        ));
         let horizontal = state.external_flows_are_mixed();
         state
             .ext
@@ -1741,34 +1922,6 @@ impl SpringChargeEnergy {
         self.crossing_penalty
     }
 
-    fn edge_segments<'a, E, V, H, N>(
-        s: &LayoutState<'a, E, V, H, N>,
-        edge: EdgeIndex,
-    ) -> Vec<(Point2<f64>, Point2<f64>, Option<NodeIndex>)>
-    where
-        N: Topology + Clone,
-    {
-        let hedges = s.edge_route_hedges(edge);
-        // An unrouted self-loop's out-and-back span does not describe its drawn loop.
-        if hedges.len() == 2
-            && s.graph.node_id(hedges[0]) == s.graph.node_id(hedges[1])
-            && hedges.iter().all(|&hedge| s.route_points[hedge].is_empty())
-        {
-            return Vec::new();
-        }
-        hedges
-            .into_iter()
-            .flat_map(|hedge| {
-                let node = s.graph.node_id(hedge);
-                s.half_route_points(hedge)
-                    .windows(2)
-                    .enumerate()
-                    .map(|(index, points)| (points[0], points[1], (index == 0).then_some(node)))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    }
-
     pub(super) fn edge_spring_length<'a, E, V, H, N>(
         s: &LayoutState<'a, E, V, H, N>,
         edge: EdgeIndex,
@@ -1789,55 +1942,6 @@ impl SpringChargeEnergy {
         } else {
             base
         }
-    }
-
-    fn segments_cross(a: Point2<f64>, b: Point2<f64>, c: Point2<f64>, d: Point2<f64>) -> bool {
-        fn orient(a: Point2<f64>, b: Point2<f64>, c: Point2<f64>) -> f64 {
-            let ab = b - a;
-            let ac = c - a;
-            ab.x * ac.y - ab.y * ac.x
-        }
-
-        let o1 = orient(a, b, c);
-        let o2 = orient(a, b, d);
-        let o3 = orient(c, d, a);
-        let o4 = orient(c, d, b);
-        const EPS: f64 = 1e-12;
-
-        if o1.abs() <= EPS || o2.abs() <= EPS || o3.abs() <= EPS || o4.abs() <= EPS {
-            return false;
-        }
-
-        (o1 > 0.0) != (o2 > 0.0) && (o3 > 0.0) != (o4 > 0.0)
-    }
-
-    fn edge_crosses<'a, E, V, H, N>(
-        s: &LayoutState<'a, E, V, H, N>,
-        ei: EdgeIndex,
-        ej: EdgeIndex,
-    ) -> bool
-    where
-        N: Topology + Clone,
-    {
-        let seg_i = Self::edge_segments(s, ei);
-        if seg_i.is_empty() {
-            return false;
-        }
-        let seg_j = Self::edge_segments(s, ej);
-        if seg_j.is_empty() {
-            return false;
-        }
-        for (a, b, ai) in &seg_i {
-            for (c, d, aj) in &seg_j {
-                if ai.is_some() && ai == aj {
-                    continue;
-                }
-                if Self::segments_cross(*a, *b, *c, *d) {
-                    return true;
-                }
-            }
-        }
-        false
     }
 
     fn total_energy<'a, E, V, H, N>(&self, s: &LayoutState<'a, E, V, H, N>) -> f64
@@ -1976,7 +2080,7 @@ impl SpringChargeEnergy {
                     if !s.edge_is_active(ej) {
                         continue;
                     }
-                    if Self::edge_crosses(s, ei, ej) {
+                    if edge_crosses(s, ei, ej) {
                         energy += self.crossing_term();
                     }
                 }
@@ -2187,8 +2291,8 @@ impl SpringChargeEnergy {
                     {
                         continue;
                     }
-                    let prev_cross = Self::edge_crosses(prev, ei, ej);
-                    let next_cross = Self::edge_crosses(next, ei, ej);
+                    let prev_cross = edge_crosses(prev, ei, ej);
+                    let next_cross = edge_crosses(next, ei, ej);
                     if prev_cross != next_cross {
                         if next_cross {
                             delta += self.crossing_term();
@@ -2207,28 +2311,40 @@ impl SpringChargeEnergy {
         delta
     }
 
+    /// The energy of a graph with `n_nodes` vertices in the viewport, tuned by
+    /// `tune`. Finite tunings give finite parameters: the spring length stops
+    /// at [`MAX_SPRING_LENGTH`], and products that would overflow saturate at
+    /// the largest finite magnitude.
+    ///
+    /// # Panics
+    /// Panics unless `external_pull_balance` and `external_pull_attachment`
+    /// are finite and non-negative.
     pub fn from_graph(n_nodes: usize, viewport_w: f64, viewport_h: f64, tune: ParamTuning) -> Self {
         assert!(tune.external_pull_balance.is_finite() && tune.external_pull_balance >= 0.0);
         assert!(tune.external_pull_attachment.is_finite() && tune.external_pull_attachment >= 0.0);
-        let area = (viewport_w * viewport_h).max(1e-9);
-        let spring_length = tune.length_scale * (area / (n_nodes.max(1) as f64)).sqrt();
+        let saturated = |value: f64| value.clamp(-f64::MAX, f64::MAX);
+        let product = |a: f64, b: f64| saturated(a * b);
+        let area = saturated(viewport_w * viewport_h).max(1e-9);
+        let spring_length = product(tune.length_scale, (area / (n_nodes.max(1) as f64)).sqrt())
+            .clamp(-MAX_SPRING_LENGTH, MAX_SPRING_LENGTH);
         let spring_length_sq = spring_length.powi(2);
         let repulsion_scale = spring_length.powi(3);
+        let beta_charge = |gamma: f64| product(product(gamma, tune.beta), repulsion_scale);
 
         SpringChargeEnergy {
             spring_length,
             k_spring: tune.k_spring,
-            c_vv: tune.beta * repulsion_scale,
-            c_ev: tune.beta * tune.gamma_ev * repulsion_scale,
-            c_ee_local: tune.beta * tune.gamma_ee * repulsion_scale,
-            c_center: tune.beta * tune.g_center,
-            dangling_charge: tune.gamma_dangling * tune.beta * repulsion_scale,
-            dangling_centroid_charge: tune.gamma_dangling_centroid * tune.beta * repulsion_scale,
-            external_pull: tune.external_pull * tune.k_spring * spring_length,
+            c_vv: product(tune.beta, repulsion_scale),
+            c_ev: product(product(tune.beta, tune.gamma_ev), repulsion_scale),
+            c_ee_local: product(product(tune.beta, tune.gamma_ee), repulsion_scale),
+            c_center: product(tune.beta, tune.g_center),
+            dangling_charge: beta_charge(tune.gamma_dangling),
+            dangling_centroid_charge: beta_charge(tune.gamma_dangling_centroid),
+            external_pull: product(product(tune.external_pull, tune.k_spring), spring_length),
             external_pull_balance: tune.external_pull_balance,
             external_pull_attachment: tune.external_pull_attachment,
-            crossing_penalty: tune.crossing_penalty * spring_length_sq,
-            eps: tune.eps * spring_length,
+            crossing_penalty: product(tune.crossing_penalty, spring_length_sq),
+            eps: product(tune.eps, spring_length),
         }
     }
 }
@@ -2241,6 +2357,83 @@ mod tests {
     use crate::half_edge::layout::test::PendingIdentification;
     use rand::rngs::SmallRng;
     use rand::SeedableRng;
+
+    /// The mean of ordinary vectors is the plain one bit for bit, and the mean
+    /// of vectors whose sum overflows stays finite.
+    #[test]
+    fn means_match_plain_sums_and_never_overflow() {
+        let ordinary = [
+            Vector2::new(0.1, -3.7),
+            Vector2::new(1e-3, 2.9),
+            Vector2::new(-7.25, 1e5),
+        ];
+        let plain = ordinary.iter().sum::<Vector2<f64>>() / 3.0;
+        let mean = mean_vector(ordinary.iter().copied());
+        assert_eq!(
+            (mean.x.to_bits(), mean.y.to_bits()),
+            (plain.x.to_bits(), plain.y.to_bits())
+        );
+        let far = [
+            Vector2::new(f64::MAX, -f64::MAX),
+            Vector2::new(f64::MAX, 0.0),
+        ];
+        assert_eq!(
+            mean_vector(far.iter().copied()),
+            Vector2::new(f64::MAX, -f64::MAX / 2.0)
+        );
+        assert_eq!(binary_unit(6.0), 4.0);
+        assert_eq!(binary_unit(-0.75), 0.5);
+        for unusable in [0.0, f64::MIN_POSITIVE / 2.0, f64::INFINITY, f64::NAN] {
+            assert_eq!(binary_unit(unusable), 1.0);
+        }
+    }
+
+    /// Tunings whose products overflow `f64` still give finite parameters.
+    #[test]
+    fn overflowing_tunings_saturate_to_finite_parameters() {
+        for tune in [
+            ParamTuning {
+                length_scale: 1e308,
+                ..ParamTuning::default()
+            },
+            ParamTuning {
+                beta: 1e308,
+                gamma_ev: 1e308,
+                gamma_ee: 1e308,
+                g_center: 1e308,
+                ..ParamTuning::default()
+            },
+            ParamTuning {
+                k_spring: 1e308,
+                external_pull: 1e308,
+                crossing_penalty: 1e308,
+                eps: 1e308,
+                ..ParamTuning::default()
+            },
+        ] {
+            let energy = SpringChargeEnergy::from_graph(2, 1e308, 1e308, tune);
+            let parameters = [
+                energy.spring_length,
+                energy.c_vv,
+                energy.dangling_charge,
+                energy.dangling_centroid_charge,
+                energy.external_pull,
+                energy.c_ev,
+                energy.c_ee_local,
+                energy.c_center,
+                energy.crossing_penalty,
+                energy.eps,
+            ];
+            assert!(
+                parameters.iter().all(|value| value.is_finite()),
+                "{parameters:?}"
+            );
+            assert!(energy.spring_length <= MAX_SPRING_LENGTH);
+        }
+        let default = SpringChargeEnergy::from_graph(2, 10.0, 10.0, ParamTuning::default());
+        let expected = 0.14 * 50.0_f64.powf(1.5);
+        assert!((default.c_vv - expected).abs() < 1e-12 * expected);
+    }
 
     fn normalized_pull_scales(
         n: usize,
@@ -3028,17 +3221,13 @@ mod tests {
             0.0,
             true,
         );
-        assert!(SpringChargeEnergy::edge_segments(&state, EdgeIndex(0)).is_empty());
+        assert!(edge_segments(&state, EdgeIndex(0)).is_empty());
         let HedgePair::Paired { source, sink } = graph[&EdgeIndex(0)].1 else {
             panic!("expected paired loop");
         };
         state.route_points[source] = vec![Point2::new(-3.0, 3.0), Point2::new(0.0, 3.0)];
         state.route_points[sink] = vec![Point2::new(-3.0, -3.0), Point2::new(0.0, -3.0)];
-        assert!(SpringChargeEnergy::edge_crosses(
-            &state,
-            EdgeIndex(0),
-            EdgeIndex(1)
-        ));
+        assert!(edge_crosses(&state, EdgeIndex(0), EdgeIndex(1)));
     }
 
     #[test]
@@ -3062,11 +3251,7 @@ mod tests {
             0.0,
             true,
         );
-        assert!(!SpringChargeEnergy::edge_crosses(
-            &state,
-            EdgeIndex(0),
-            EdgeIndex(1)
-        ));
+        assert!(!edge_crosses(&state, EdgeIndex(0), EdgeIndex(1)));
         let first = graph
             .iter_crown(a)
             .find(|&hedge| graph[&hedge] == EdgeIndex(0))
@@ -3077,11 +3262,7 @@ mod tests {
             .unwrap();
         state.route_points[first] = vec![Point2::new(0.0, 3.0), Point2::new(3.0, 3.0)];
         state.route_points[second] = vec![Point2::new(0.0, 1.0), Point2::new(3.0, 1.0)];
-        assert!(SpringChargeEnergy::edge_crosses(
-            &state,
-            EdgeIndex(0),
-            EdgeIndex(1)
-        ));
+        assert!(edge_crosses(&state, EdgeIndex(0), EdgeIndex(1)));
         let energy = SpringChargeEnergy {
             k_spring: 0.0,
             crossing_penalty: 7.0,
@@ -3193,7 +3374,7 @@ mod tests {
                     ..test_energy(0.0)
                 };
                 let initial_energy = energy.total_energy(&state);
-                assert_eq!(state.improve_constrained_lines(&energy), 4.0);
+                assert_eq!(state.improve_constrained_lines(&energy, None), 4.0);
                 assert!(energy.total_energy(&state) < initial_energy);
                 assert_eq!(
                     state.edge_points,
@@ -3207,7 +3388,7 @@ mod tests {
                     state.edge_spring_length_scales,
                     before.edge_spring_length_scales
                 );
-                assert_eq!(state.improve_constrained_lines(&energy), 0.0);
+                assert_eq!(state.improve_constrained_lines(&energy, None), 0.0);
                 // Annealing uses the same coordinate-space move and preserves
                 // the same constraints, with its own acceptance policy.
                 let mut proposal = before;
@@ -3276,7 +3457,7 @@ mod tests {
         let before = state.clone();
         let energy = test_energy(0.0);
         let initial_energy = energy.total_energy(&state);
-        assert_eq!(state.improve_constrained_lines(&energy), 4.0);
+        assert_eq!(state.improve_constrained_lines(&energy, None), 4.0);
         assert!(energy.total_energy(&state) < initial_energy);
         assert_eq!(state.vertex_points[a], Point2::new(1.0, -2.0));
         assert_eq!(state.edge_points[EdgeIndex(1)], Point2::new(1.0, 2.0));
@@ -3296,7 +3477,7 @@ mod tests {
             state.changed_edges.included_iter().collect::<Vec<_>>(),
             vec![EdgeIndex(1)]
         );
-        assert_eq!(state.improve_constrained_lines(&energy), 0.0);
+        assert_eq!(state.improve_constrained_lines(&energy, None), 0.0);
     }
 
     #[test]
@@ -3325,7 +3506,7 @@ mod tests {
             );
             let before = state.clone();
             let energy = test_energy(0.0);
-            assert_eq!(state.improve_constrained_lines(&energy), 0.0);
+            assert_eq!(state.improve_constrained_lines(&energy, None), 0.0);
             assert_eq!(state.vertex_points, before.vertex_points);
             assert_eq!(state.edge_points, before.edge_points);
             assert!(state.changed_nodes.is_empty());

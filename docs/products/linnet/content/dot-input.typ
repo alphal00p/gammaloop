@@ -142,7 +142,7 @@ containing graph. Parallel edges remain distinct records.
 == Inspect and draw
 
 Use the #link("quickstart/python/")[Python quickstart] to parse and inspect graph records,
-or the #link("playground/")[live DOT playground] to edit a diagram in the browser.
+or the #link("playground/")[Linnet playground] to edit a diagram in the browser.
 For drawing an existing DOT collection, use the #link("guides/clinnet/")[Clinnet guide].
 
 #product-link("gammaloop", page: "guides/dot-input/", label: "GammaLoop's DOT input guide")

@@ -27,11 +27,20 @@
 .feynkit-cff-result .hs-arrowhead[aria-disabled="true"] {
   opacity: 0.4;
 }
-.feynkit-cff-result
-  .hs-arrowhead:is(:hover, :focus-visible)
-  > path:first-of-type {
-  stroke: var(--hs-active);
-  stroke-width: 1.5;
+/* A paper-colored halo keeps chevrons legible over the boundary bands. */
+.feynkit-cff-result .hs-arrow-mark {
+  fill: var(--hs-fg);
+  stroke: var(--hs-bg);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+.feynkit-cff-result .hs-arrowhead:is(:hover, :focus-visible) > .hs-arrow-mark {
+  fill: var(--hs-active);
+}
+.feynkit-cff-result .hs-arrowhead:focus-visible > .hs-arrow-mark {
+  stroke: var(--hs-tint);
+  stroke-width: 2.2;
 }
 .feynkit-cff-result .hs-arrow-hit {
   fill: none;
@@ -95,11 +104,16 @@
   stroke-width: 0.7;
 }
 .feynkit-cff-result .hs-mini > svg [data-edge] {
+  fill: none;
+  stroke: var(--hs-muted);
   stroke-width: 2.4;
   stroke-linecap: round;
 }
 .feynkit-cff-result .hs-mini > svg [data-bands] path {
   stroke-width: 3.2;
+}
+.feynkit-cff-result .hs-mini .hs-arrow-mark {
+  stroke-width: 2;
 }
 .feynkit-cff-result .hs-muted {
   color: var(--hs-muted);
@@ -107,6 +121,22 @@
 }
 .feynkit-cff-result .hs-graph {
   width: 100%;
+}
+.feynkit-cff-result .hs-graph-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+.feynkit-cff-result .hs-graph-actions .hs-action {
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--hs-muted);
+}
+.feynkit-cff-result .hs-graph-actions .hs-action:is(:hover, :focus-visible) {
+  color: var(--hs-fg);
+  border-color: var(--hs-active);
 }
 .feynkit-cff-result .hs-legend {
   display: flex;

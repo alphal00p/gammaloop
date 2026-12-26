@@ -58,6 +58,7 @@ config = linnet.RenderSettings(
     layouts=linnet.LayoutSettings(
         algorithm=linnet.LayoutAlgorithm.Impred,
         impred_parallel_balance=1.0,
+        impred_external_length=2.0,
         impred_pull=0.45,
         impred_external_max_points=0,
     )
@@ -149,6 +150,29 @@ typst-py (distribution `typst`). PDF, PNG and Typst SVG import require this
 route to retain labels. `outlined.save("workflow.pdf")` converts that SVG, and
 `outlined.to_linnest()` embeds it in portable Typst source. The native extension
 contains no Rust Typst compiler or graph plugin runtime.
+
+== Cross-sections, cuts, and interactive galleries
+
+In FeynKit / GammaLoop Python notebooks, `FeynmanDiagram` and `DiagramCut` share
+the same Rust overlay and conformal annulus kernels as Linnest's Typst package:
+
+```python
+# Cross-section strip with blue initial-state seam rays (default external_length=2.0)
+xs.render(momenta=True)
+
+# Render a specific physical cut on a flat strip or canonical conformal annulus
+cut = xs.cuts[0]
+cut.render(momenta=True)
+cut.render(view="annulus", momenta=True)
+cut.render(momenta=True, live=True)
+cut.render(view="annulus", animate=True, momenta=True)
+
+# Overlay an arbitrary cut on any amplitude or cross-section diagram
+diagram.render(style=hep.diagram.DiagramStyle(cut_edges=[1, 2]), momenta=True)
+
+# Export a self-contained HTML gallery covering the diagram and all physical cuts
+html = xs.gallery(momenta=True, views=["strip", "annulus"]).to_html()
+```
 Feynman diagrams and tensor networks retain their own default styles; passing shared drawing
 overrides is an explicit customization.
 
@@ -158,6 +182,6 @@ method signatures, use the #link("reference/python/")[Python API reference].
 
 To experiment with a DOT-backed physics example, continue to
 #product-link("gammaloop", label: "GammaLoop DOT input", page: "guides/dot-input/").
-For a continuously updating view of the force solver itself, use the
-#link("playground/")[live DOT playground].
+For a continuously updating view of the layout solvers themselves, use the
+#link("playground/")[Linnet playground].
 ]

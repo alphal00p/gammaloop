@@ -4,6 +4,12 @@
 <details class="hs-explore" data-explorer>
   <summary>Explore graph and families</summary>
   <div class="hs-graph" data-graph></div>
+  <div class="hs-graph-actions" role="group" aria-label="Export the displayed graph">
+    <button type="button" class="hs-action" data-export="copy">Copy SVG</button>
+    <button type="button" class="hs-action" data-export="download">
+      Download SVG
+    </button>
+  </div>
   <div class="hs-family-bar">
     <strong>Families</strong>
     <div class="hs-family-pages">
@@ -40,8 +46,8 @@
     <span data-selection-count aria-live="polite"></span>
   </div>
   <div class="hs-legend">
-    <span>Colors: surface boundaries</span>
-    <span>Pale bands: interior · rings: vertex membership</span>
+    <span>Colored bands: surface boundaries</span>
+    <span>Outlines: surface interiors · rings: vertex membership</span>
   </div>
   <div class="hs-help" data-navigation-help>
     Click an arrowhead to reverse an edge. Shift-click surface factors to add or

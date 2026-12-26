@@ -23,6 +23,8 @@ import collections.abc
 import decimal
 import enum
 import fractions
+import os
+import pathlib
 import symbolica
 import symbolica.community.graph
 import symbolica.community.hepkit.sector_decomposition
@@ -2629,6 +2631,105 @@ class DiagramCut:
         normalization : Expression or None, optional
             Explicit replacement normalization; defaults to -2*pi*i.
         """
+    def render(self, *, view: typing.Optional[builtins.str] = None, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, live: builtins.bool = False, animate: builtins.bool = False) -> typing.Any:
+        r"""
+        Render this physical cut interactively in Marimo, Jupyter, and IPython.
+
+        Draws hollow left ($L$) vs solid right ($R$) vertices, split cut
+        propagators, red dashed final-state cut ray + puncture + flag, and blue
+        initial-state seam rays (or the canonical conformal annulus when
+        ``view="annulus"`` or ``style=DiagramStyle(annulus=True)``).
+
+        Pass ``live=True`` for direct-drag live ImPrEd WASM layout (in the exact
+        requested ``view``, with no extra gallery chrome) and ``animate=True``
+        (or ``view="annulus-animate"``) for smooth strip-to-conformal-annulus animation.
+
+        Examples
+        --------
+        >>> view = cut.render(momenta=True)
+        >>> ann_view = cut.render(view="annulus", momenta=True)
+        >>> live_view = cut.render(momenta=True, live=True)
+        >>> anim_view = cut.render(view="annulus", animate=True, momenta=True)
+
+        Parameters
+        ----------
+        view : {"strip", "annulus", "annulus-animate"} or None, optional
+            Projection mode; defaults to the strip view (or ``style.annulus``).
+        config : RenderSettings or None, optional
+            Immutable layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        momenta : bool, optional
+            Draw routed momentum arrows and labels in the diagram's stored basis.
+        lmb : LoopMomentumBasis or None, optional
+            Explicit momentum basis from this diagram; also enables momentum display.
+        live : bool, optional
+            Enable direct-drag live ImPrEd WASM layout on the displayed view.
+        animate : bool, optional
+            Animate the conformal strip-to-annulus wrap for cross-section diagrams.
+        """
+    def to_svg(self, *, view: typing.Optional[builtins.str] = None, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Export a static SVG of this physical cut with the same options as ``render``.
+
+        Examples
+        --------
+        >>> svg = cut.to_svg(momenta=True, browser="chromium")
+
+        Parameters
+        ----------
+        view : {"strip", "annulus"} or None, optional
+            Projection mode; defaults to the strip view (or ``style.annulus``).
+        config : RenderSettings or None, optional
+            Immutable layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        momenta : bool, optional
+            Draw routed momentum arrows and labels in the diagram's stored basis.
+        lmb : LoopMomentumBasis or None, optional
+            Explicit momentum basis from this diagram; also enables momentum display.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for script exports; none is started implicitly.
+        """
+    def to_html(self, *, view: typing.Optional[builtins.str] = None, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Export a complete static HTML figure of this physical cut with the same options as ``render``.
+
+        Examples
+        --------
+        >>> html = cut.to_html(momenta=True, browser="chromium")
+
+        Parameters
+        ----------
+        view : {"strip", "annulus"} or None, optional
+            Projection mode; defaults to the strip view (or ``style.annulus``).
+        config : RenderSettings or None, optional
+            Immutable layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        momenta : bool, optional
+            Draw routed momentum arrows and labels in the diagram's stored basis.
+        lmb : LoopMomentumBasis or None, optional
+            Explicit momentum basis from this diagram; also enables momentum display.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for script exports; none is started implicitly.
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Render this physical cut interactively in Marimo, Jupyter, and IPython.
+
+        Examples
+        --------
+        >>> from IPython.display import display
+        >>> display(cut)
+
+        Parameters
+        ----------
+        include : list[str] or None, optional
+            MIME types requested by the frontend; None allows all available types.
+        exclude : list[str] or None, optional
+            MIME types omitted from the frontend response.
+        """
 
 @typing.final
 class DiagramCutSide:
@@ -3055,6 +3156,153 @@ class DiagramError(FeynkitError):
     ...     message = str(error)
     """
     ...
+
+@typing.final
+class DiagramGallery:
+    r"""
+    A self-contained interactive HTML diagram gallery and live-layout player.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> model = hep.Model.phi4()
+    >>> process = model.process(["phi", "phi"], ["phi", "phi"])
+    >>> diagram = process.generate_diagrams(loops=1, name_prefix="D").diagrams[0]
+    >>> gal = diagram.gallery(momenta=True)
+    >>> len(gal) >= 1
+    True
+    """
+    def __new__(cls, items: typing.Any, *, title: builtins.str = 'Feynman Diagrams', views: typing.Optional[typing.Sequence[builtins.str]] = None, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, live: builtins.bool = False, browser: typing.Optional[builtins.str] = None) -> DiagramGallery:
+        r"""
+        Build an interactive :class:`DiagramGallery` from any sequence of :class:`FeynmanDiagram`
+        and/or :class:`DiagramCut` objects.
+
+        Examples
+        --------
+        >>> gal = hep.diagram.DiagramGallery([diagram], title="Diagrams", momenta=True)
+        >>> len(gal)
+        1
+
+        Parameters
+        ----------
+        items : iterable[FeynmanDiagram | DiagramCut]
+            Diagrams and/or physical cuts to include in the gallery.
+        title : str, optional
+            Title shown in the gallery header.
+        views : list[str] or None, optional
+            Projection views per card (``"strip"`` and/or ``"annulus"``). Cards
+            without an applicable view, including for an empty list, show the strip view.
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        momenta : bool, optional
+            Draw routed momentum arrows and labels in each diagram's stored basis.
+        lmb : LoopMomentumBasis or None, optional
+            Explicit momentum basis applied to matching diagrams.
+        live : bool, optional
+            Enable live ImPrEd WASM dragging on gallery cards.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for script exports; none is started implicitly.
+        """
+    def to_html(self) -> builtins.str:
+        r"""
+        Return the self-contained HTML5 document string.
+
+        Examples
+        --------
+        >>> html = gal.to_html()
+        >>> "<html" in html
+        True
+        """
+    def save(self, path: builtins.str | os.PathLike | pathlib.Path) -> None:
+        r"""
+        Write the interactive HTML gallery to ``path``.
+
+        Examples
+        --------
+        >>> import pathlib, tempfile
+        >>> with tempfile.TemporaryDirectory() as tmp:
+        ...     path = pathlib.Path(tmp) / "diagrams.html"
+        ...     gal.save(path)
+        ...     assert path.read_text() == gal.to_html()
+
+        Parameters
+        ----------
+        path : os.PathLike or str
+            Destination HTML file path to write.
+        """
+    def open(self) -> builtins.str:
+        r"""
+        Write the gallery to a temporary HTML file and open it in the default web browser.
+
+        Examples
+        --------
+        >>> path = gal.open()
+        """
+    def __len__(self) -> builtins.int:
+        r"""
+        Return the number of diagram cards in this gallery.
+
+        Examples
+        --------
+        >>> len(gal) >= 1
+        True
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Return a concise summary of the gallery title and card count.
+
+        Examples
+        --------
+        >>> "DiagramGallery(" in repr(gal)
+        True
+        """
+    def _repr_html_(self) -> builtins.str:
+        r"""
+        Render the gallery inside an inline ``srcdoc`` iframe in Jupyter and HTML hosts.
+
+        Examples
+        --------
+        >>> "<iframe" in gal._repr_html_()
+        True
+        """
+    def _display_(self) -> typing.Any:
+        r"""
+        Marimo display hook: embed via inline ``srcdoc`` iframe inside ``marimo.Html``
+        so the diagram arrives over the active compressed WebSocket with zero ``/@file/``
+        HTML round-trip, while serving the ImPrEd WASM kernel lazily out-of-band (and
+        caching the compiled WASM module across notebook iframes via ``window.parent``).
+
+        Examples
+        --------
+        >>> html_el = gal._display_()
+        """
+    def _mime_(self) -> typing.Any:
+        r"""
+        Marimo MIME protocol hook delegating to :meth:`_display_`.
+
+        Examples
+        --------
+        >>> mime, data = gal._mime_()
+        """
+    def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
+        r"""
+        Return a Jupyter/IPython MIME bundle for this gallery.
+
+        Examples
+        --------
+        >>> bundle = gal._repr_mimebundle_()
+        >>> "text/html" in bundle
+        True
+
+        Parameters
+        ----------
+        include : list[str] or None, optional
+            MIME types requested by the frontend; None allows all available types.
+        exclude : list[str] or None, optional
+            MIME types omitted from the frontend response.
+        """
 
 @typing.final
 class DiagramGroup:
@@ -3504,6 +3752,56 @@ class DiagramStyle:
         True
         """
     @property
+    def show_seam_cuts(self) -> typing.Optional[builtins.bool]:
+        r"""
+        Draw vertical cobalt-blue initial-state seam rays on opened cross-sections.
+
+        Examples
+        --------
+        >>> hep.diagram.DiagramStyle(show_seam_cuts=True).show_seam_cuts
+        True
+        """
+    @property
+    def annulus(self) -> typing.Optional[builtins.bool]:
+        r"""
+        Render periodic cross-section diagrams on the canonical conformal annulus.
+
+        Examples
+        --------
+        >>> hep.diagram.DiagramStyle(annulus=True).annulus
+        True
+        """
+    @property
+    def external_length(self) -> typing.Optional[builtins.float]:
+        r"""
+        Uniform external half-edge length scale (`impred-external-length`).
+
+        Examples
+        --------
+        >>> hep.diagram.DiagramStyle(external_length=2.0).external_length
+        2.0
+        """
+    @property
+    def cut(self) -> typing.Optional[builtins.int]:
+        r"""
+        Index of a physical cut in ``diagram.cuts`` to overlay with L/R vertices and cut ray.
+
+        Examples
+        --------
+        >>> hep.diagram.DiagramStyle(cut=0).cut
+        0
+        """
+    @property
+    def cut_edges(self) -> typing.Optional[builtins.list[builtins.int]]:
+        r"""
+        Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray.
+
+        Examples
+        --------
+        >>> hep.diagram.DiagramStyle(cut_edges=[1, 2]).cut_edges
+        [1, 2]
+        """
+    @property
     def debug(self) -> typing.Optional[builtins.bool]:
         r"""
         Show both vertex and edge indices unless individually overridden.
@@ -3513,7 +3811,7 @@ class DiagramStyle:
         >>> hep.diagram.DiagramStyle(debug=True).debug
         True
         """
-    def __new__(cls, *, show_particle: typing.Optional[builtins.bool] = None, show_momentum: typing.Optional[builtins.bool] = None, show_edge_index: typing.Optional[builtins.bool] = None, show_node_index: typing.Optional[builtins.bool] = None, momentum_arrows: typing.Optional[builtins.bool] = None, split_initial_state: typing.Optional[builtins.bool] = None, debug: typing.Optional[builtins.bool] = None) -> DiagramStyle:
+    def __new__(cls, *, show_particle: typing.Optional[builtins.bool] = None, show_momentum: typing.Optional[builtins.bool] = None, show_edge_index: typing.Optional[builtins.bool] = None, show_node_index: typing.Optional[builtins.bool] = None, momentum_arrows: typing.Optional[builtins.bool] = None, split_initial_state: typing.Optional[builtins.bool] = None, show_seam_cuts: typing.Optional[builtins.bool] = None, annulus: typing.Optional[builtins.bool] = None, external_length: typing.Optional[builtins.float] = None, cut: typing.Optional[builtins.int] = None, cut_edges: typing.Optional[typing.Sequence[builtins.int]] = None, debug: typing.Optional[builtins.bool] = None) -> DiagramStyle:
         r"""
         Select physics presentation without changing graph layout or drawing settings.
 
@@ -3535,8 +3833,77 @@ class DiagramStyle:
             Draw momentum arrows beside particle lines.
         split_initial_state : bool or None, optional
             Separate the incoming states of a cross-section drawing.
+        show_seam_cuts : bool or None, optional
+            Draw vertical cobalt-blue initial-state seam rays on opened cross-sections.
+        annulus : bool or None, optional
+            Render periodic cross-section diagrams on the canonical conformal annulus.
+        external_length : float or None, optional
+            Uniform external half-edge length scale (`impred-external-length`).
+        cut : int or None, optional
+            Index of a physical cut in ``diagram.cuts`` to draw with L/R vertices and cut ray.
+        cut_edges : list[int] or None, optional
+            Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray.
         debug : bool or None, optional
             Show both vertex and edge indices unless individually overridden.
+        """
+    def replace(self, *, show_particle: typing.Optional[builtins.bool] = None, show_momentum: typing.Optional[builtins.bool] = None, show_edge_index: typing.Optional[builtins.bool] = None, show_node_index: typing.Optional[builtins.bool] = None, momentum_arrows: typing.Optional[builtins.bool] = None, split_initial_state: typing.Optional[builtins.bool] = None, show_seam_cuts: typing.Optional[builtins.bool] = None, annulus: typing.Optional[builtins.bool] = None, external_length: typing.Optional[builtins.float] = None, cut: typing.Optional[builtins.int] = None, cut_edges: typing.Optional[typing.Sequence[builtins.int]] = None, debug: typing.Optional[builtins.bool] = None) -> DiagramStyle:
+        r"""
+        Return a copy of this style with the provided fields replaced.
+
+        Examples
+        --------
+        >>> style = hep.diagram.DiagramStyle(show_momentum=False).replace(show_momentum=True)
+        >>> style.show_momentum
+        True
+
+        Parameters
+        ----------
+        show_particle : bool or None, optional
+            Override whether particle symbols are drawn on edges.
+        show_momentum : bool or None, optional
+            Override whether routed momentum labels are drawn on edges.
+        show_edge_index : bool or None, optional
+            Override whether internal/external edge indices are shown.
+        show_node_index : bool or None, optional
+            Override whether vertex indices are shown.
+        momentum_arrows : bool or None, optional
+            Override whether momentum arrows accompany momentum labels.
+        split_initial_state : bool or None, optional
+            Override whether sewn initial-state edges are split at left/right seams.
+        show_seam_cuts : bool or None, optional
+            Override whether blue initial-state seam cut lines are drawn.
+        annulus : bool or None, optional
+            Override whether split cross sections are conformally wrapped onto an annulus.
+        external_length : float or None, optional
+            Override the positive external leg length in layout units.
+        cut : int or None, optional
+            Highlight the physical cut with this index (clears ``cut_edges``).
+        cut_edges : list[int] or None, optional
+            Highlight an explicit list of edge indices as a cut (clears ``cut``).
+        debug : bool or None, optional
+            Override debug overlay display (vertex and edge indices).
+        """
+    @staticmethod
+    def preset_annulus() -> DiagramStyle:
+        r"""
+        Preset for canonical conformal annulus rendering.
+
+        Examples
+        --------
+        >>> style = hep.diagram.DiagramStyle.preset_annulus()
+        >>> style.annulus
+        True
+        """
+    @staticmethod
+    def preset_debug() -> DiagramStyle:
+        r"""
+        Preset showing vertex and edge indices for debugging.
+
+        Examples
+        --------
+        >>> style = hep.diagram.DiagramStyle.preset_debug()
+        >>> style.debug
+        True
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -4833,7 +5200,7 @@ class FeynmanDiagram:
         highlight : Subgraph or None, optional
             Region to highlight in the complete diagram.
         """
-    def render(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None) -> DiagramView:
+    def render(self, *, view: typing.Optional[builtins.str] = None, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None, live: builtins.bool = False, animate: builtins.bool = False) -> typing.Any:
         r"""
         Prepare a browser-measured view using the shared physics renderer.
 
@@ -4856,6 +5223,8 @@ class FeynmanDiagram:
 
         Parameters
         ----------
+        view : {"strip", "annulus", "annulus-animate"} or None, optional
+            Projection mode; defaults to the strip view (or ``style.annulus``).
         style : DiagramStyle or None, optional
             Particle, momentum, and physical index presentation.
         config : RenderSettings or None, optional
@@ -4872,8 +5241,12 @@ class FeynmanDiagram:
         highlight : Subgraph or None, optional
             Highlight a region while preserving the full diagram as muted context.
             A Subgraph highlights its own region by default.
+        live : bool, optional
+            Enable direct-drag live ImPrEd WASM layout on the displayed view.
+        animate : bool, optional
+            Animate the conformal strip-to-annulus wrap for cross-section diagrams.
         """
-    def to_html(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+    def to_html(self, *, view: typing.Optional[builtins.str] = None, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None, live: builtins.bool = False, browser: typing.Optional[builtins.str] = None) -> builtins.str:
         r"""
         Export a complete static HTML figure with the same options as ``render``.
 
@@ -4886,6 +5259,8 @@ class FeynmanDiagram:
 
         Parameters
         ----------
+        view : {"strip", "annulus"} or None, optional
+            Projection mode; defaults to the strip view (or ``style.annulus``).
         style : DiagramStyle or None, optional
             Particle, momentum, and physical index presentation.
         config : RenderSettings or None, optional
@@ -4896,11 +5271,132 @@ class FeynmanDiagram:
             Routing from this diagram; also enables momentum display.
         highlight : Subgraph or None, optional
             Region to highlight in the complete diagram.
+        live : bool, optional
+            Embed live ImPrEd WASM dragging into the exported standalone HTML.
         browser : {"chromium"} or None, optional
             Explicit headless browser for script exports; none is started implicitly.
             Defaults use a completed measurement, optional Typst, or estimated
             MathML label sizes. For exact notebook measurements, use
             ``render().measured().to_html()`` on the displayed view instead.
+        """
+    def gallery(self, *, cuts: typing.Optional[typing.Sequence[builtins.int]] = None, views: typing.Optional[typing.Sequence[builtins.str]] = None, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, live: builtins.bool = False, include_trace: builtins.bool = False, browser: typing.Optional[builtins.str] = None) -> DiagramGallery:
+        r"""
+        Build a displayable :class:`DiagramGallery` covering this diagram and its selected
+        physical cuts (with Strip, Annulus, and side-by-side Both comparison + linked hover).
+
+        Examples
+        --------
+        >>> gal = diagram.gallery(momenta=True)
+        >>> len(gal) >= 1
+        True
+
+        Parameters
+        ----------
+        cuts : list[int] or None, optional
+            Physical cut indices to include; defaults to all cuts on this diagram.
+        views : list[str] or None, optional
+            Projection views per card (``"strip"`` and/or ``"annulus"``).
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        momenta : bool, optional
+            Draw routed momentum arrows and labels in the diagram's stored basis.
+        lmb : LoopMomentumBasis or None, optional
+            Explicit momentum basis from this diagram; also enables momentum display.
+        live : bool, optional
+            Enable live ImPrEd WASM dragging on gallery cards.
+        include_trace : bool, optional
+            Record the full ImPrEd solver trajectory for replay controls.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for script exports; none is started implicitly.
+        """
+    def to_gallery_html(self, *, cuts: typing.Optional[typing.Sequence[builtins.int]] = None, views: typing.Optional[typing.Sequence[builtins.str]] = None, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, live: builtins.bool = False, include_trace: builtins.bool = False, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Export a self-contained interactive HTML gallery string (shorthand for ``gallery(...).to_html()``).
+
+        Examples
+        --------
+        >>> html = diagram.to_gallery_html(momenta=True)
+        >>> "<html" in html
+        True
+
+        Parameters
+        ----------
+        cuts : list[int] or None, optional
+            Physical cut indices to include; defaults to all cuts on this diagram.
+        views : list[str] or None, optional
+            Projection views per card (``"strip"`` and/or ``"annulus"``).
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        momenta : bool, optional
+            Draw routed momentum arrows and labels in the diagram's stored basis.
+        lmb : LoopMomentumBasis or None, optional
+            Explicit momentum basis from this diagram; also enables momentum display.
+        live : bool, optional
+            Enable live ImPrEd WASM dragging on gallery cards.
+        include_trace : bool, optional
+            Record the full ImPrEd solver trajectory for replay controls.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for script exports; none is started implicitly.
+        """
+    def watch_layout(self, *, annulus: builtins.bool = True, cut: typing.Optional[builtins.int] = None, progress_every: builtins.int = 4, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None, browser: typing.Optional[builtins.str] = None) -> DiagramGallery:
+        r"""
+        Record the ImPrEd (+ optional Conformal Wrap) solver trajectory and return an
+        auto-playing :class:`DiagramGallery` player widget for notebooks or standalone HTML.
+
+        Examples
+        --------
+        >>> player = diagram.watch_layout(annulus=True, momenta=True)
+        >>> len(player)
+        1
+
+        Parameters
+        ----------
+        annulus : bool, optional
+            Include the conformal strip-to-annulus wrap phase for cross sections.
+        cut : int or None, optional
+            Optional physical cut index to overlay during replay.
+        progress_every : int, optional
+            Number of ImPrEd iterations between recorded trace frames.
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        momenta : bool, optional
+            Draw routed momentum arrows and labels in the diagram's stored basis.
+        lmb : LoopMomentumBasis or None, optional
+            Explicit momentum basis from this diagram; also enables momentum display.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for script exports; none is started implicitly.
+        """
+    def impred_stream(self, *, style: typing.Optional[DiagramStyle] = None, momenta: builtins.bool = False, lmb: typing.Optional[LoopMomentumBasis] = None) -> ImpredStream:
+        r"""
+        Start an interactive, crossing-free live `linnet::ImpredLayoutSession`
+        stream bound to this diagram's geometry.
+
+        Returns an `ImpredStream` with `.frame()`, `.step(iterations=1)`,
+        `.set_drag(node, x, y)`, `.clear_drag()`, `.set_pinned(node, pinned)`,
+        `.clear_pins()`, and `.reheat(warm_u=0.25)` for driving live ImPrEd
+        directly from Python / Marimo / Jupyter widgets.
+
+        Examples
+        --------
+        >>> stream = diagram.impred_stream()
+        >>> frame = stream.step(5)
+        >>> frame["iteration"] >= 5
+        True
+
+        Parameters
+        ----------
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        momenta : bool, optional
+            Include routed momentum metadata when building the scene.
+        lmb : LoopMomentumBasis or None, optional
+            Explicit momentum basis from this diagram.
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
@@ -5679,6 +6175,144 @@ class Grouping:
         Examples
         --------
         >>> assert "Grouping" in repr(hep.diagram.Grouping())
+        """
+
+@typing.final
+class ImpredStream:
+    r"""
+    Interactive, crossing-free live ImPrEd solver stream bound to a `FeynmanDiagram`.
+
+    Examples
+    --------
+    >>> from symbolica.community import hepkit as hep
+    >>> model = hep.Model.phi4()
+    >>> process = model.process(["phi", "phi"], ["phi", "phi"])
+    >>> diagram = process.generate_diagrams(loops=1, name_prefix="D").diagrams[0]
+    >>> stream = diagram.impred_stream()
+    >>> frame = stream.step(5)
+    >>> frame["iteration"] >= 5
+    True
+    """
+    def frame(self) -> dict:
+        r"""
+        Snapshot the current geometry without advancing the solver.
+
+        Examples
+        --------
+        >>> snap = stream.frame()
+        >>> "nodes" in snap
+        True
+        """
+    def step(self, iterations: builtins.int = 1) -> dict:
+        r"""
+        Advance the live `linnet::ImpredLayoutSession` by `iterations` crossing-free steps.
+
+        Examples
+        --------
+        >>> frame = stream.step(5)
+        >>> frame["iteration"] >= 5
+        True
+
+        Parameters
+        ----------
+        iterations : int, optional
+            Number of ImPrEd solver iterations to execute.
+        """
+    def set_drag(self, node: builtins.int, x: builtins.float, y: builtins.float) -> None:
+        r"""
+        Pull vertex `node` toward `(x, y)` under ImPrEd's crossing-free constraints.
+
+        Examples
+        --------
+        >>> stream.set_drag(0, 1.0, 0.5)
+
+        Parameters
+        ----------
+        node : int
+            Zero-based vertex index to drag.
+        x : float
+            Target horizontal coordinate in layout units.
+        y : float
+            Target vertical coordinate in layout units.
+        """
+    def set_drag_edge(self, edge: builtins.int, x: builtins.float, y: builtins.float) -> None:
+        r"""
+        Pull an internal edge midpoint or dangling half-edge tip toward `(x, y)`
+        under ImPrEd's crossing-free constraints.
+
+        Examples
+        --------
+        >>> stream.set_drag_edge(0, 0.5, 0.5)
+
+        Parameters
+        ----------
+        edge : int
+            Zero-based edge index to drag.
+        x : float
+            Target horizontal coordinate in layout units.
+        y : float
+            Target vertical coordinate in layout units.
+        """
+    def set_drag_seam_pair(self, left_edge: builtins.int, right_edge: builtins.int, y: builtins.float) -> None:
+        r"""
+        Pull a glued pair of left/right seam half-edges together to strip height `y`.
+
+        Examples
+        --------
+        >>> stream.set_drag_seam_pair(0, 1, 0.25)
+
+        Parameters
+        ----------
+        left_edge : int
+            Zero-based index of the left-seam half-edge.
+        right_edge : int
+            Zero-based index of the right-seam half-edge.
+        y : float
+            Shared vertical strip coordinate in layout units.
+        """
+    def clear_drag(self) -> None:
+        r"""
+        Release any active vertex drag and leave a warm relaxation tail.
+
+        Examples
+        --------
+        >>> stream.clear_drag()
+        """
+    def set_pinned(self, node: builtins.int, pinned: builtins.bool) -> None:
+        r"""
+        Pin or unpin vertex `node` at its current position.
+
+        Examples
+        --------
+        >>> stream.set_pinned(0, True)
+
+        Parameters
+        ----------
+        node : int
+            Zero-based vertex index to pin or unpin.
+        pinned : bool
+            Whether the vertex remains fixed during subsequent iterations.
+        """
+    def clear_pins(self) -> None:
+        r"""
+        Unpin all user-pinned vertices.
+
+        Examples
+        --------
+        >>> stream.clear_pins()
+        """
+    def reheat(self, warm_u: builtins.float = 0.25) -> None:
+        r"""
+        Reheat the cooling schedule to `warm_u` in `[0, 1)`.
+
+        Examples
+        --------
+        >>> stream.reheat(0.25)
+
+        Parameters
+        ----------
+        warm_u : float, optional
+            Normalized schedule coordinate in ``[0, 1)`` to rewind to.
         """
 
 @typing.final

@@ -373,6 +373,7 @@ impl RenderSettingsTransport {
             layout_passes: Vec::new(),
             layout_edges: None,
             label_feedback: false,
+            overlays: Default::default(),
         });
         let default_nodes = mem::take(&mut scene.nodes);
         let default_edges = mem::take(&mut scene.edges);
@@ -615,6 +616,7 @@ impl RenderSettingsTransport {
                         "node fill must be a color string",
                     ))?
                     .into(),
+                literal_fill: false,
                 stroke: ink(0.5),
                 details: scene.graph.nodes[index]
                     .name
@@ -739,6 +741,7 @@ impl RenderSettingsTransport {
                 flow: None,
                 momentum: false,
                 momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
+                split_gap: 0.0,
                 label,
                 details: scene.graph.edges[index]
                     .name

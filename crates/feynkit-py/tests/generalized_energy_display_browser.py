@@ -23,14 +23,28 @@ def offline_fonts(page):
     page.route("**/*", resource)
 
 
-def mount_widget_csp(page, html_source):
-    """Mount exported display HTML through view.js inside a CSP script-src 'none' iframe."""
+def compact_runtime():
+    """The interactive runtime a live widget caches and sends once per page."""
+    svg = Path(__file__).parents[2] / "linnest/src/svg"
+    return {
+        "key": "test-runtime",
+        "js": (svg / "interactive.js").read_text(encoding="utf-8"),
+        "css": (svg / "interactive.css").read_text(encoding="utf-8"),
+    }
+
+
+def mount_widget_csp(page, html_source, runtime=None):
+    """Mount display HTML through view.js inside a CSP script-src 'none' iframe.
+
+    Compact `_widget_html()` output omits the interactive runtime: pass
+    `compact_runtime()` to serve it as the live widget model does.
+    """
     view_js = (Path(__file__).parents[2] / "linnet-render-py/src/view.js").read_text(
         encoding="utf-8"
     )
     page.set_content("<!doctype html><html><body></body></html>")
     page.evaluate(
-        """async ({html, javascript}) => {
+        """async ({html, javascript, runtime}) => {
             const template = document.createElement('template');
             template.innerHTML = html;
             const scripts = new Set();
@@ -51,6 +65,10 @@ def mount_widget_csp(page, html_source):
                 scripts: [...scripts],
                 font: {},
             };
+            if (runtime) {
+                state.request.runtime_key = runtime.key;
+                state.runtime = runtime;
+            }
             const model = {
                 get: name => state[name],
                 on() {},
@@ -69,7 +87,7 @@ def mount_widget_csp(page, html_source):
                 URL.revokeObjectURL(url);
             }
         }""",
-        {"html": html_source, "javascript": view_js},
+        {"html": html_source, "javascript": view_js, "runtime": runtime},
     )
     frame = page.frames[-1]
     assert "script-src 'none'" in frame.locator(

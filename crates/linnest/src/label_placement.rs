@@ -297,23 +297,36 @@ impl AttachmentSpec {
     }
 
     fn offset(&self) -> Option<f64> {
-        if self.lines.is_empty() {
+        Self::offset_over(
+            &self.lines,
+            &[],
+            self.corners,
+            self.frame,
+            self.outward,
+            self.gap,
+        )
+    }
+
+    fn offset_over(
+        primary: &[[Point; 2]],
+        secondary: &[[Point; 2]],
+        corners: [Point; 4],
+        frame: Point,
+        outward: Point,
+        gap: f64,
+    ) -> Option<f64> {
+        let total_lines = primary.len() + secondary.len();
+        if total_lines == 0 {
             return None;
         }
-        let scale = self.outward.length();
+        let scale = outward.length();
         if scale <= 1e-9 {
             return None;
         }
-        let normal = self.outward.scaled(1.0 / scale);
+        let normal = outward.scaled(1.0 / scale);
         let tangent = Point(-normal.1, normal.0);
         let project = |point: Point| Point(point.dot(tangent), point.dot(normal));
-        let quad = [
-            self.corners[0],
-            self.corners[1],
-            self.corners[3],
-            self.corners[2],
-        ]
-        .map(project);
+        let quad = [corners[0], corners[1], corners[3], corners[2]].map(project);
         let orientation = quad[1].sub(quad[0]).cross(quad[2].sub(quad[1]));
         let left = quad
             .iter()
@@ -323,11 +336,11 @@ impl AttachmentSpec {
             .iter()
             .map(|point| point.0)
             .fold(f64::NEG_INFINITY, f64::max);
-        let radius = self.gap * scale;
-        let mut intervals = Vec::with_capacity(self.lines.len());
-        for &[start, end] in &self.lines {
-            let start = project(start.sub(self.frame));
-            let end = project(end.sub(self.frame));
+        let radius = gap * scale;
+        let mut intervals = Vec::with_capacity(total_lines);
+        for &[start, end] in primary.iter().chain(secondary.iter()) {
+            let start = project(start.sub(frame));
+            let end = project(end.sub(frame));
             if start.0.min(end.0) > right + radius || start.0.max(end.0) < left - radius {
                 continue;
             }
@@ -497,8 +510,22 @@ struct CandidateSpec {
     path_index: usize,
     path_shift: f64,
     gap: f64,
+    #[serde(default)]
+    bias: f64,
+    #[serde(default)]
+    avoid_arrow_edges: bool,
+    #[serde(default)]
+    tiers: Vec<GapTier>,
     clear_box: bool,
     fixed: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+struct GapTier {
+    #[serde(deserialize_with = "crate::deserialize_f64")]
+    extra: f64,
+    #[serde(default, deserialize_with = "crate::deserialize_f64")]
+    bias: f64,
 }
 
 #[derive(Deserialize)]
@@ -574,6 +601,8 @@ struct CollisionCandidate {
     corners: Option<[Point; 4]>,
     #[serde(default, rename = "arrow-bounds")]
     arrow_bounds: Vec<Bounds>,
+    #[serde(default, rename = "arrow-lines")]
+    arrow_lines: Vec<[Point; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -670,26 +699,64 @@ impl LineGrid {
     }
 
     /// Ascending indices of every line whose extent may meet `bounds`.
-    fn near(&self, bounds: Bounds) -> Vec<usize> {
+    fn near_into(&self, bounds: Bounds, scratch: &mut Vec<usize>) {
+        scratch.clear();
         if !bounds.is_finite() {
-            return (0..self.count).collect();
+            scratch.extend(0..self.count);
+            return;
         }
         let ([left, right], [bottom, top]) = self.span(bounds);
-        let mut indices = self.always.clone();
+        scratch.extend_from_slice(&self.always);
         for row in bottom..=top {
             for column in left..=right {
-                indices.extend_from_slice(&self.cells[row * self.side + column]);
+                scratch.extend_from_slice(&self.cells[row * self.side + column]);
             }
         }
-        indices.sort_unstable();
-        indices.dedup();
-        indices
+        scratch.sort_unstable();
+        scratch.dedup();
     }
 }
 
+fn point_to_segment_distance(point: Point, start: Point, end: Point) -> f64 {
+    let delta = end.sub(start);
+    let len2 = delta.dot(delta);
+    let t = if len2 <= 1e-18 {
+        0.0
+    } else {
+        (point.sub(start).dot(delta) / len2).clamp(0.0, 1.0)
+    };
+    point.distance(start.lerp(end, t))
+}
+
+fn segment_distance(a1: Point, a2: Point, b1: Point, b2: Point) -> f64 {
+    let d1 = a2.sub(a1);
+    let d2 = b2.sub(b1);
+    let o1 = d1.cross(b1.sub(a1));
+    let o2 = d1.cross(b2.sub(a1));
+    let o3 = d2.cross(a1.sub(b1));
+    let o4 = d2.cross(a2.sub(b1));
+    if ((o1 > 0.0 && o2 < 0.0) || (o1 < 0.0 && o2 > 0.0))
+        && ((o3 > 0.0 && o4 < 0.0) || (o3 < 0.0 && o4 > 0.0))
+    {
+        return 0.0;
+    }
+    point_to_segment_distance(a1, b1, b2)
+        .min(point_to_segment_distance(a2, b1, b2))
+        .min(point_to_segment_distance(b1, a1, a2))
+        .min(point_to_segment_distance(b2, a1, a2))
+}
+
 impl CollisionCandidate {
-    fn edge_intersection(&self, lines: &[StrokeLine], grid: &LineGrid) -> Cost {
-        let Some(corners) = self.corners.filter(|_| !lines.is_empty()) else {
+    fn text_edge_intersection(
+        &self,
+        lines: &[StrokeLine],
+        grid: &LineGrid,
+        scratch: &mut Vec<usize>,
+    ) -> Cost {
+        if lines.is_empty() {
+            return Cost::Integer(0);
+        }
+        let Some(corners) = self.corners else {
             return Cost::Integer(0);
         };
         let origin = corners[0];
@@ -705,13 +772,11 @@ impl CollisionCandidate {
             let delta = point.sub(origin);
             [delta.cross(y) / determinant, x.cross(delta) / determinant]
         };
+        grid.near_into(self.bounds, scratch);
         let mut length = 0.0;
-        for line in grid
-            .near(self.bounds)
-            .into_iter()
-            .map(|index| &lines[index])
-        {
-            let bounds = self.bounds;
+        let bounds = self.bounds;
+        for &index in scratch.iter() {
+            let line = &lines[index];
             if line.start.0.max(line.end.0) + line.radius < bounds.left
                 || line.start.0.min(line.end.0) - line.radius > bounds.right
                 || line.start.1.max(line.end.1) + line.radius < bounds.bottom
@@ -743,6 +808,85 @@ impl CollisionCandidate {
             length += (high - low).max(0.0) * line.start.distance(line.end);
         }
         Cost::Float(6.0 * length / width.min(height).max(1e-9))
+    }
+
+    fn arrow_edge_intersection(
+        arrow_lines: &[[Point; 2]],
+        lines: &[StrokeLine],
+        grid: &LineGrid,
+        scratch: &mut Vec<usize>,
+    ) -> f64 {
+        if lines.is_empty() || arrow_lines.is_empty() {
+            return 0.0;
+        }
+        const ARROW_PAD: f64 = 0.04;
+        let mut arrow_bounds = Bounds {
+            left: f64::INFINITY,
+            right: f64::NEG_INFINITY,
+            bottom: f64::INFINITY,
+            top: f64::NEG_INFINITY,
+        };
+        for &[a1, a2] in arrow_lines {
+            arrow_bounds.left = arrow_bounds.left.min(a1.0.min(a2.0));
+            arrow_bounds.right = arrow_bounds.right.max(a1.0.max(a2.0));
+            arrow_bounds.bottom = arrow_bounds.bottom.min(a1.1.min(a2.1));
+            arrow_bounds.top = arrow_bounds.top.max(a1.1.max(a2.1));
+        }
+        grid.near_into(arrow_bounds.expanded(ARROW_PAD), scratch);
+        if scratch.is_empty() {
+            return 0.0;
+        }
+        let mut total_arrow_len = 0.0;
+        let mut overlap_len = 0.0;
+        let mut max_severity: f64 = 0.0;
+        for &[a1, a2] in arrow_lines {
+            let seg_len = a1.distance(a2);
+            total_arrow_len += seg_len;
+            let seg_left = a1.0.min(a2.0) - ARROW_PAD;
+            let seg_right = a1.0.max(a2.0) + ARROW_PAD;
+            let seg_bottom = a1.1.min(a2.1) - ARROW_PAD;
+            let seg_top = a1.1.max(a2.1) + ARROW_PAD;
+            let mut seg_severity: f64 = 0.0;
+            for &index in scratch.iter() {
+                let line = &lines[index];
+                if line.start.0.max(line.end.0) + line.radius < seg_left
+                    || line.start.0.min(line.end.0) - line.radius > seg_right
+                    || line.start.1.max(line.end.1) + line.radius < seg_bottom
+                    || line.start.1.min(line.end.1) - line.radius > seg_top
+                {
+                    continue;
+                }
+                let threshold = (line.radius + ARROW_PAD).max(1e-9);
+                let dist = segment_distance(a1, a2, line.start, line.end);
+                if dist < threshold {
+                    seg_severity = seg_severity.max(1.0 - dist / threshold);
+                }
+            }
+            if seg_severity > 0.0 {
+                max_severity = max_severity.max(seg_severity);
+                overlap_len += seg_severity * seg_len;
+            }
+        }
+        if max_severity > 0.0 {
+            1.5 * max_severity + 2.5 * (overlap_len / total_arrow_len.max(1e-9))
+        } else {
+            0.0
+        }
+    }
+
+    fn edge_intersection(
+        &self,
+        lines: &[StrokeLine],
+        grid: &LineGrid,
+        scratch: &mut Vec<usize>,
+    ) -> Cost {
+        let text_cost = self.text_edge_intersection(lines, grid, scratch);
+        let arrow_cost = Self::arrow_edge_intersection(&self.arrow_lines, lines, grid, scratch);
+        if arrow_cost > 0.0 {
+            Cost::Float(text_cost.float() + arrow_cost)
+        } else {
+            text_cost
+        }
     }
 }
 
@@ -893,6 +1037,12 @@ impl CandidateRecords {
                     cost: ciborium::Value::Float(record.geometry.cost),
                     corners: Some(record.geometry.corners.map(|[x, y, _]| Point(x, y))),
                     arrow_bounds: record.arrow_bounds.clone(),
+                    arrow_lines: record
+                        .geometry
+                        .arrow_lines
+                        .iter()
+                        .map(|&[[x0, y0], [x1, y1]]| [Point(x0, y0), Point(x1, y1)])
+                        .collect(),
                 })
                 .collect()),
         }
@@ -1423,6 +1573,7 @@ impl CollisionSpec {
             coordinated: self.coordinated,
         };
         let grid = LineGrid::new(&self.edge_lines);
+        let mut scratch = Vec::new();
         for label in &self.placements {
             let boxes: Vec<_> = label
                 .candidates
@@ -1453,7 +1604,7 @@ impl CollisionSpec {
                 let area = (raw.right - raw.left) * (raw.top - raw.bottom);
                 areas.push(area);
                 let initial = Cost::from_value(&candidate.cost)?
-                    .add(candidate.edge_intersection(&self.edge_lines, &grid))?;
+                    .add(candidate.edge_intersection(&self.edge_lines, &grid, &mut scratch))?;
                 let mut cost = initial.float();
                 // Keep zero terms too: adding them converts integer costs to
                 // floats. Preserve both obstacle order and numeric types.
@@ -1563,6 +1714,8 @@ struct Candidate {
     path_shift: f64,
     bounds: Bounds,
     cost: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    arrow_lines: Vec<[[f64; 2]; 2]>,
 }
 
 impl Candidate {
@@ -1605,6 +1758,24 @@ impl Candidate {
 
 impl CandidateSpec {
     fn candidates(&self) -> Result<Vec<Candidate>, String> {
+        let default_tiers = [GapTier {
+            extra: 0.0,
+            bias: 0.0,
+        }];
+        let tiers = if self.tiers.is_empty() {
+            &default_tiers[..]
+        } else {
+            &self.tiers[..]
+        };
+        let mut batches = self.candidates_for_tiers(tiers)?;
+        if batches.len() == 1 {
+            Ok(batches.pop().unwrap())
+        } else {
+            Ok(batches.into_iter().flatten().collect())
+        }
+    }
+
+    fn candidates_for_tiers(&self, tiers: &[GapTier]) -> Result<Vec<Vec<Candidate>>, String> {
         if self.frames.len() != self.positions.len() {
             return Err("label frames and positions must have equal lengths".to_owned());
         }
@@ -1622,7 +1793,15 @@ impl CandidateSpec {
         let carrier_lines = attachment.map_or_else(Vec::new, |attachment| {
             PathLinesSpec::flattened(&attachment.carrier, &self.transform, self.accuracy)
         });
-        Ok(self
+        let path_lines: Vec<Vec<[Point; 2]>> = attachment.map_or_else(Vec::new, |attachment| {
+            attachment
+                .paths
+                .iter()
+                .map(|path| PathLinesSpec::flattened(path, &self.transform, self.accuracy))
+                .collect()
+        });
+        let base_corners = self.corners.map(|[x, y, _]| Point(x, y));
+        let precomputed: Vec<_> = self
             .positions
             .iter()
             .zip(&self.frames)
@@ -1656,71 +1835,113 @@ impl CandidateSpec {
                 } else {
                     0.0
                 };
-                let initial = self.gap - nearest;
-                let offset = attachment.map_or(initial, |attachment| {
-                    // The finite arrow precedes its physical carrier, exactly as
-                    // in the scalar attachment boundary. Flatten the carrier once
-                    // per label batch instead of encoding its lines per candidate.
-                    let mut lines = PathLinesSpec::flattened(
-                        &attachment.paths[index],
-                        &self.transform,
-                        self.accuracy,
-                    );
-                    lines.extend_from_slice(&carrier_lines);
-                    let [x, y, _] = self.transform.point(frame.point);
-                    AttachmentSpec {
-                        initial: ciborium::Value::Float(initial),
-                        lines,
-                        corners: self.corners.map(|[x, y, _]| Point(x, y)),
-                        frame: Point(x, y),
-                        outward: Point(outward[0], outward[1]),
-                        gap: self.gap,
-                    }
-                    .offset()
-                    .unwrap_or(initial)
-                });
-                let position = if self.fixed && self.endpoint_direction.is_none() {
-                    frame.point
-                } else {
-                    std::array::from_fn(|i| frame.point[i] + normal[i] * offset)
-                };
-                let center = self.transform.point(position);
-                let bounds = self
-                    .corners
-                    .map(|corner| std::array::from_fn(|i| center[i] + corner[i]));
+                let [fx, fy, _] = self.transform.point(frame.point);
+                let arrow_lines: Vec<[[f64; 2]; 2]> =
+                    if attachment.is_some() && self.avoid_arrow_edges {
+                        path_lines[index]
+                            .iter()
+                            .map(|&[Point(x0, y0), Point(x1, y1)]| [[x0, y0], [x1, y1]])
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                 let relative = (at - self.preferred) / self.total;
-                Candidate {
-                    position,
+                let base_cost = (if self.total <= self.accuracy {
+                    0.0
+                } else {
+                    0.002 * relative.powi(2)
+                }) + if self.side == self.preferred_side {
+                    0.0
+                } else {
+                    0.00002
+                };
+                (
+                    index,
+                    at,
+                    frame.point,
+                    Point(fx, fy),
                     normal,
                     outward,
                     nearest,
-                    corners: bounds,
-                    at,
-                    side: self.side,
-                    path_index: self.path_index,
-                    path_shift: at - self.total / 2.0 + self.path_shift,
-                    bounds: Bounds {
-                        left: bounds.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
-                        right: bounds
-                            .iter()
-                            .map(|p| p[0])
-                            .fold(f64::NEG_INFINITY, f64::max),
-                        bottom: bounds.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
-                        top: bounds
-                            .iter()
-                            .map(|p| p[1])
-                            .fold(f64::NEG_INFINITY, f64::max),
-                    },
-                    cost: (if self.total <= self.accuracy {
-                        0.0
-                    } else {
-                        0.002 * relative.powi(2)
-                    }) + if self.side == self.preferred_side {
-                        0.0
-                    } else {
-                        0.00002
-                    },
-                }
+                    arrow_lines,
+                    base_cost,
+                )
+            })
+            .collect();
+
+        Ok(tiers
+            .iter()
+            .map(|tier| {
+                let gap = self.gap + tier.extra;
+                let bias = self.bias + tier.bias;
+                precomputed
+                    .iter()
+                    .map(
+                        |(
+                            index,
+                            at,
+                            frame_point,
+                            frame_xy,
+                            normal,
+                            outward,
+                            nearest,
+                            arrow_lines,
+                            base_cost,
+                        )| {
+                            let initial = gap - *nearest;
+                            let offset = if attachment.is_some() {
+                                AttachmentSpec::offset_over(
+                                    &path_lines[*index],
+                                    &carrier_lines,
+                                    base_corners,
+                                    *frame_xy,
+                                    Point(outward[0], outward[1]),
+                                    gap,
+                                )
+                                .unwrap_or(initial)
+                            } else {
+                                initial
+                            };
+                            let position = if self.fixed && self.endpoint_direction.is_none() {
+                                *frame_point
+                            } else {
+                                std::array::from_fn(|i| frame_point[i] + normal[i] * offset)
+                            };
+                            let center = self.transform.point(position);
+                            let bounds = self
+                                .corners
+                                .map(|corner| std::array::from_fn(|i| center[i] + corner[i]));
+                            Candidate {
+                                position,
+                                normal: *normal,
+                                outward: *outward,
+                                nearest: *nearest,
+                                corners: bounds,
+                                at: *at,
+                                side: self.side,
+                                path_index: self.path_index,
+                                path_shift: *at - self.total / 2.0 + self.path_shift,
+                                bounds: Bounds {
+                                    left: bounds.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
+                                    right: bounds
+                                        .iter()
+                                        .map(|p| p[0])
+                                        .fold(f64::NEG_INFINITY, f64::max),
+                                    bottom: bounds
+                                        .iter()
+                                        .map(|p| p[1])
+                                        .fold(f64::INFINITY, f64::min),
+                                    top: bounds
+                                        .iter()
+                                        .map(|p| p[1])
+                                        .fold(f64::NEG_INFINITY, f64::max),
+                                },
+                                cost: *base_cost + bias,
+                                arrow_lines: arrow_lines.clone(),
+                            }
+                        },
+                    )
+                    .collect()
             })
             .collect())
     }
@@ -1811,13 +2032,107 @@ struct StrokeLinesSpec {
     accuracy: f64,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct StrokeVertex([f64; 2]);
+
+impl<'de> Deserialize<'de> for StrokeVertex {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        use serde::de::{IgnoredAny, SeqAccess, Visitor};
+        #[derive(Deserialize)]
+        struct Coord(#[serde(deserialize_with = "crate::deserialize_f64")] f64);
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = StrokeVertex;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a painted vertex with at least two numeric coordinates")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let x = seq
+                    .next_element::<Coord>()?
+                    .ok_or_else(|| {
+                        A::Error::custom("painted vertices need at least two coordinates")
+                    })?
+                    .0;
+                let y = seq
+                    .next_element::<Coord>()?
+                    .ok_or_else(|| {
+                        A::Error::custom("painted vertices need at least two coordinates")
+                    })?
+                    .0;
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(StrokeVertex([x, y]))
+            }
+        }
+        de.deserialize_seq(V)
+    }
+}
+
+enum StrokeCommand {
+    Line(Vec<StrokeVertex>),
+    Cubic {
+        c1: StrokeVertex,
+        c2: StrokeVertex,
+        end: StrokeVertex,
+        last: StrokeVertex,
+    },
+    Other,
+}
+
+impl<'de> Deserialize<'de> for StrokeCommand {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        use serde::de::{IgnoredAny, SeqAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = StrokeCommand;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a CeTZ stroke command")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let Some(kind) = seq.next_element::<String>()? else {
+                    return Ok(StrokeCommand::Other);
+                };
+                match kind.as_str() {
+                    "l" => {
+                        let mut ends = Vec::new();
+                        while let Some(v) = seq.next_element::<StrokeVertex>()? {
+                            ends.push(v);
+                        }
+                        Ok(StrokeCommand::Line(ends))
+                    }
+                    "c" => {
+                        let c1 = seq.next_element::<StrokeVertex>()?.ok_or_else(|| {
+                            A::Error::custom("painted cubics need two controls and an end")
+                        })?;
+                        let c2 = seq.next_element::<StrokeVertex>()?.ok_or_else(|| {
+                            A::Error::custom("painted cubics need two controls and an end")
+                        })?;
+                        let end = seq.next_element::<StrokeVertex>()?.ok_or_else(|| {
+                            A::Error::custom("painted cubics need two controls and an end")
+                        })?;
+                        let mut last = end;
+                        while let Some(extra) = seq.next_element::<StrokeVertex>()? {
+                            last = extra;
+                        }
+                        Ok(StrokeCommand::Cubic { c1, c2, end, last })
+                    }
+                    _ => {
+                        while seq.next_element::<IgnoredAny>()?.is_some() {}
+                        Ok(StrokeCommand::Other)
+                    }
+                }
+            }
+        }
+        de.deserialize_seq(V)
+    }
+}
+
 /// One drawable: CeTZ subpaths `(origin, closed, commands)`, whose commands
 /// are `("l", ..ends)` or `("c", control-start, control-end, end)`.
 #[derive(Deserialize)]
 struct PaintedStroke {
     #[serde(deserialize_with = "crate::deserialize_f64")]
     radius: f64,
-    segments: Vec<(ciborium::Value, bool, Vec<Vec<ciborium::Value>>)>,
+    segments: Vec<(StrokeVertex, bool, Vec<StrokeCommand>)>,
 }
 
 #[derive(Serialize)]
@@ -1828,28 +2143,13 @@ struct CollisionLine {
 }
 
 impl StrokeLinesSpec {
-    fn vertex(value: &ciborium::Value) -> Result<Vec<f64>, String> {
-        let coordinates = value
-            .as_array()
-            .filter(|coordinates| coordinates.len() >= 2)
-            .ok_or("painted vertices need at least two coordinates")?;
-        coordinates
-            .iter()
-            .map(|coordinate| match coordinate {
-                ciborium::Value::Float(value) => Ok(*value),
-                ciborium::Value::Integer(value) => Ok(i128::from(*value) as f64),
-                _ => Err("painted coordinates must be numbers".to_owned()),
-            })
-            .collect()
-    }
-
     /// Lines in drawable, subpath and command order, as the former Typst
     /// traversal emitted them; cubics use the same identity-transform flattening.
     fn lines(&self) -> Result<Vec<CollisionLine>, String> {
         let identity = Transform(std::array::from_fn(|row| {
             std::array::from_fn(|column| if row == column { 1.0 } else { 0.0 })
         }));
-        let xy = |vertex: &[f64]| Point(vertex[0], vertex[1]);
+        let xy = |v: StrokeVertex| Point(v.0[0], v.0[1]);
         let mut lines = Vec::new();
         for stroke in &self.strokes {
             let mut push = |start: Point, end: Point| {
@@ -1860,34 +2160,32 @@ impl StrokeLinesSpec {
                 })
             };
             for (origin, closed, commands) in &stroke.segments {
-                let origin = Self::vertex(origin)?;
-                let mut start = origin.clone();
+                let mut start = *origin;
                 for command in commands {
-                    let kind = command.first().and_then(ciborium::Value::as_text);
-                    if kind == Some("l") {
-                        for end in &command[1..] {
-                            let end = Self::vertex(end)?;
-                            push(xy(&start), xy(&end));
-                            start = end;
+                    match command {
+                        StrokeCommand::Line(ends) => {
+                            for &end in ends {
+                                push(xy(start), xy(end));
+                                start = end;
+                            }
                         }
-                    } else if kind == Some("c") {
-                        if command.len() < 4 {
-                            return Err("painted cubics need two controls and an end".to_owned());
+                        StrokeCommand::Cubic { c1, c2, end, last } => {
+                            let segment = CubicSegment {
+                                start: xy(start),
+                                control_start: xy(*c1),
+                                control_end: xy(*c2),
+                                end: xy(*end),
+                            };
+                            for [a, b] in segment.lines(&identity, self.accuracy) {
+                                push(Point(a[0], a[1]), Point(b[0], b[1]));
+                            }
+                            start = *last;
                         }
-                        let segment = CubicSegment {
-                            start: xy(&start),
-                            control_start: xy(&Self::vertex(&command[1])?),
-                            control_end: xy(&Self::vertex(&command[2])?),
-                            end: xy(&Self::vertex(&command[3])?),
-                        };
-                        for [a, b] in segment.lines(&identity, self.accuracy) {
-                            push(Point(a[0], a[1]), Point(b[0], b[1]));
-                        }
-                        start = Self::vertex(command.last().expect("checked length"))?;
+                        StrokeCommand::Other => {}
                     }
                 }
-                if *closed && start != origin {
-                    push(xy(&start), xy(&origin));
+                if *closed && start != *origin {
+                    push(xy(start), xy(*origin));
                 }
             }
         }
@@ -1899,6 +2197,424 @@ pub fn stroke_lines_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
     let spec: StrokeLinesSpec = ciborium::de::from_reader(arg)
         .map_err(|error| format!("Invalid painted stroke geometry: {error}"))?;
     crate::graph_api::encode_cbor(&spec.lines()?)
+}
+
+// ---------------------------------------------------------------------------
+// Direct typed in-process entry points for native SVG rendering (zero CBOR).
+// Kept bit-for-bit identical in arithmetic, candidate order, and tie-breaking
+// to the Typst WASM plugin byte-protocol entry points above.
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "svg")]
+pub(crate) mod native {
+    use super::*;
+
+    const IDENTITY: Transform = Transform([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+
+    #[derive(Clone, Copy)]
+    pub(crate) struct NativeStrokeLine {
+        pub start: [f64; 2],
+        pub end: [f64; 2],
+        pub radius: f64,
+    }
+
+    pub(crate) struct NativeCandidate {
+        pub bounds: [f64; 4],
+        pub cost: f64,
+        pub corners: [[f64; 3]; 4],
+        pub path_index: usize,
+        pub path_shift: f64,
+        pub arrow_lines: Vec<[[f64; 2]; 2]>,
+    }
+
+    pub(crate) type NativeCubic = ([f64; 2], [f64; 2], [f64; 2], [f64; 2]);
+
+    pub(crate) struct NativeCandidateInput<'a> {
+        pub frames: &'a [([f64; 2], [f64; 2])],
+        pub positions: &'a [f64],
+        pub corners: [[f64; 3]; 4],
+        pub total: f64,
+        pub preferred: f64,
+        pub accuracy: f64,
+        pub side: f64,
+        pub preferred_side: f64,
+        pub path_index: usize,
+        pub path_shift: f64,
+        pub gap: f64,
+        pub avoid_arrow_edges: bool,
+        pub clear_box: bool,
+        pub fixed: bool,
+        pub endpoint_direction: Option<[f64; 2]>,
+        pub carrier: Option<&'a [NativeCubic]>,
+        pub arrow_paths: Option<&'a [Vec<NativeCubic>]>,
+    }
+
+    fn to_cubic(c: NativeCubic) -> CubicSegment {
+        CubicSegment {
+            start: Point(c.0[0], c.0[1]),
+            control_start: Point(c.1[0], c.1[1]),
+            control_end: Point(c.2[0], c.2[1]),
+            end: Point(c.3[0], c.3[1]),
+        }
+    }
+
+    pub(crate) fn candidates_for_tiers(
+        input: NativeCandidateInput<'_>,
+        tiers: &[(f64, f64)],
+    ) -> Result<Vec<Vec<NativeCandidate>>, String> {
+        let attachment = match (input.carrier, input.arrow_paths) {
+            (Some(carrier), Some(paths)) => Some(CandidateAttachment {
+                carrier: carrier.iter().copied().map(to_cubic).collect(),
+                paths: paths
+                    .iter()
+                    .map(|p| p.iter().copied().map(to_cubic).collect())
+                    .collect(),
+            }),
+            _ => None,
+        };
+        let spec = CandidateSpec {
+            attachment,
+            endpoint_direction: input.endpoint_direction.map(|[x, y]| Point(x, y)),
+            frames: input
+                .frames
+                .iter()
+                .map(|&(point, tangent)| Frame { point, tangent })
+                .collect(),
+            positions: input.positions.to_vec(),
+            transform: IDENTITY,
+            origin: [0.0; 3],
+            corners: input.corners,
+            total: input.total,
+            preferred: input.preferred,
+            accuracy: input.accuracy,
+            side: input.side,
+            preferred_side: input.preferred_side,
+            path_index: input.path_index,
+            path_shift: input.path_shift,
+            gap: input.gap,
+            bias: 0.0,
+            avoid_arrow_edges: input.avoid_arrow_edges,
+            tiers: Vec::new(),
+            clear_box: input.clear_box,
+            fixed: input.fixed,
+        };
+        let gap_tiers: Vec<GapTier> = tiers
+            .iter()
+            .map(|&(extra, bias)| GapTier { extra, bias })
+            .collect();
+        let batches = spec.candidates_for_tiers(&gap_tiers)?;
+        Ok(batches
+            .into_iter()
+            .map(|batch| {
+                batch
+                    .into_iter()
+                    .map(|c| NativeCandidate {
+                        bounds: [c.bounds.left, c.bounds.right, c.bounds.bottom, c.bounds.top],
+                        cost: c.cost,
+                        corners: c.corners,
+                        path_index: c.path_index,
+                        path_shift: c.path_shift,
+                        arrow_lines: c.arrow_lines,
+                    })
+                    .collect()
+            })
+            .collect())
+    }
+
+    pub(crate) fn flatten_bezpath_strokes(
+        strokes: &[(f64, &kurbo::BezPath)],
+        accuracy: f64,
+    ) -> Vec<NativeStrokeLine> {
+        use kurbo::{PathEl, QuadBez};
+        let mut lines = Vec::new();
+        for &(radius, path) in strokes {
+            let mut push = |start: Point, end: Point| {
+                lines.push(NativeStrokeLine {
+                    start: [start.0, start.1],
+                    end: [end.0, end.1],
+                    radius,
+                });
+            };
+            let mut origin = Point(0.0, 0.0);
+            let mut start = Point(0.0, 0.0);
+            let mut has_origin = false;
+            for &element in path.elements() {
+                match element {
+                    PathEl::MoveTo(p) => {
+                        origin = Point(p.x, p.y);
+                        start = origin;
+                        has_origin = true;
+                    }
+                    PathEl::ClosePath => {
+                        if has_origin && (start.0 != origin.0 || start.1 != origin.1) {
+                            push(start, origin);
+                        }
+                        start = origin;
+                    }
+                    PathEl::LineTo(p) => {
+                        let end = Point(p.x, p.y);
+                        push(start, end);
+                        start = end;
+                    }
+                    PathEl::QuadTo(c, p) => {
+                        let raised =
+                            QuadBez::new(kurbo::Point::new(start.0, start.1), c, p).raise();
+                        let segment = CubicSegment {
+                            start,
+                            control_start: Point(raised.p1.x, raised.p1.y),
+                            control_end: Point(raised.p2.x, raised.p2.y),
+                            end: Point(p.x, p.y),
+                        };
+                        for [a, b] in segment.lines(&IDENTITY, accuracy) {
+                            push(Point(a[0], a[1]), Point(b[0], b[1]));
+                        }
+                        start = Point(p.x, p.y);
+                    }
+                    PathEl::CurveTo(c1, c2, p) => {
+                        let segment = CubicSegment {
+                            start,
+                            control_start: Point(c1.x, c1.y),
+                            control_end: Point(c2.x, c2.y),
+                            end: Point(p.x, p.y),
+                        };
+                        for [a, b] in segment.lines(&IDENTITY, accuracy) {
+                            push(Point(a[0], a[1]), Point(b[0], b[1]));
+                        }
+                        start = Point(p.x, p.y);
+                    }
+                }
+            }
+        }
+        lines
+    }
+
+    pub(crate) struct NativeSearchCandidate<'a> {
+        pub bounds: [f64; 4],
+        pub cost: f64,
+        pub corners: [[f64; 2]; 4],
+        pub arrow_bounds: &'a [[f64; 4]],
+        pub arrow_lines: &'a [[[f64; 2]; 2]],
+    }
+
+    pub(crate) struct NativeSearchPlacement<'a> {
+        pub candidates: Vec<NativeSearchCandidate<'a>>,
+    }
+
+    fn to_bounds(b: [f64; 4]) -> Bounds {
+        Bounds {
+            left: b[0],
+            right: b[1],
+            bottom: b[2],
+            top: b[3],
+        }
+    }
+
+    pub(crate) struct NativeSearchParams<'a> {
+        pub label_padding: f64,
+        pub obstacle_padding: f64,
+        pub pair_padding: f64,
+        pub temperatures: &'a [f64],
+    }
+
+    pub(crate) fn search(
+        placements: &[NativeSearchPlacement<'_>],
+        obstacles: &[[f64; 4]],
+        edge_lines: &[NativeStrokeLine],
+        fixed_arrows: &[[f64; 4]],
+        params: &NativeSearchParams<'_>,
+    ) -> Result<Vec<usize>, String> {
+        let NativeSearchParams {
+            label_padding,
+            obstacle_padding,
+            pair_padding,
+            temperatures,
+        } = *params;
+        if placements.iter().all(|p| p.candidates.len() == 1) {
+            return Ok(vec![0; placements.len()]);
+        }
+        let stroke_lines: Vec<StrokeLine> = edge_lines
+            .iter()
+            .map(|l| StrokeLine {
+                start: Point(l.start[0], l.start[1]),
+                end: Point(l.end[0], l.end[1]),
+                radius: l.radius,
+            })
+            .collect();
+        let grid = LineGrid::new(&stroke_lines);
+        let mut scratch = Vec::new();
+        let obs_bounds: Vec<Bounds> = obstacles.iter().copied().map(to_bounds).collect();
+        let fixed_bounds: Vec<Bounds> = fixed_arrows.iter().copied().map(to_bounds).collect();
+
+        let mut geometry = CollisionGeometry {
+            pair_padding,
+            pair_envelopes: Vec::new(),
+            pair_offsets: Vec::new(),
+            pair_cost_cache: Vec::new(),
+            boxes: Vec::with_capacity(placements.len()),
+            areas: Vec::with_capacity(placements.len()),
+            extents: Vec::with_capacity(placements.len()),
+            costs: Vec::with_capacity(placements.len()),
+            arrows: Vec::with_capacity(placements.len()),
+            coordinated: true,
+        };
+
+        let mut arrow_buf: Vec<[Point; 2]> = Vec::new();
+        for label in placements {
+            let boxes: Vec<Bounds> = label
+                .candidates
+                .iter()
+                .map(|c| to_bounds(c.bounds).expanded(label_padding))
+                .collect();
+            let extent = boxes
+                .iter()
+                .copied()
+                .reduce(Bounds::union)
+                .ok_or("labels must have at least one candidate")?;
+            let mut areas = Vec::with_capacity(boxes.len());
+            let mut costs = Vec::with_capacity(boxes.len());
+            let mut arrows = Vec::with_capacity(boxes.len());
+
+            // Memoize arrow_edge_intersection within a label: extra gap tiers
+            // share the exact same arrow_lines slice bytes as tier 0.
+            let mut arrow_cost_cache: Vec<(&[[[f64; 2]; 2]], f64)> = Vec::new();
+
+            for (candidate, bounds) in label.candidates.iter().zip(&boxes) {
+                let raw = to_bounds(candidate.bounds);
+                let area = (raw.right - raw.left) * (raw.top - raw.bottom);
+                areas.push(area);
+                let cand_arrows: Vec<Bounds> = candidate
+                    .arrow_bounds
+                    .iter()
+                    .copied()
+                    .map(to_bounds)
+                    .collect();
+
+                let cc = CollisionCandidate {
+                    bounds: raw,
+                    cost: ciborium::Value::Float(candidate.cost),
+                    corners: Some(candidate.corners.map(|[x, y]| Point(x, y))),
+                    arrow_bounds: Vec::new(),
+                    arrow_lines: Vec::new(),
+                };
+                let text_cost = cc.text_edge_intersection(&stroke_lines, &grid, &mut scratch);
+                let arrow_cost = if candidate.arrow_lines.is_empty() {
+                    0.0
+                } else if let Some(&(_, cached)) = arrow_cost_cache
+                    .iter()
+                    .find(|&&(prev, _)| prev == candidate.arrow_lines)
+                {
+                    cached
+                } else {
+                    arrow_buf.clear();
+                    arrow_buf.extend(
+                        candidate
+                            .arrow_lines
+                            .iter()
+                            .map(|&[[x0, y0], [x1, y1]]| [Point(x0, y0), Point(x1, y1)]),
+                    );
+                    let computed = CollisionCandidate::arrow_edge_intersection(
+                        &arrow_buf,
+                        &stroke_lines,
+                        &grid,
+                        &mut scratch,
+                    );
+                    arrow_cost_cache.push((candidate.arrow_lines, computed));
+                    computed
+                };
+                let edge_cost = if arrow_cost > 0.0 {
+                    Cost::Float(text_cost.float() + arrow_cost)
+                } else {
+                    text_cost
+                };
+                let initial = Cost::Float(candidate.cost).add(edge_cost)?;
+                let mut cost = initial.float();
+                for &obs in &obs_bounds {
+                    cost += bounds.overlap(obs, obstacle_padding) / area.max(1e-9);
+                    for &arrow in &cand_arrows {
+                        let arrow_area = (arrow.right - arrow.left) * (arrow.top - arrow.bottom);
+                        cost += arrow.overlap(obs, obstacle_padding) / arrow_area.max(1e-9);
+                    }
+                }
+                for &fixed in &fixed_bounds {
+                    let fixed_area = (fixed.right - fixed.left) * (fixed.top - fixed.bottom);
+                    cost +=
+                        2.0 * bounds.overlap(fixed, pair_padding) / area.min(fixed_area).max(1e-9);
+                    for &arrow in &cand_arrows {
+                        let arrow_area = (arrow.right - arrow.left) * (arrow.top - arrow.bottom);
+                        cost += arrow.overlap(fixed, pair_padding)
+                            / arrow_area.min(fixed_area).max(1e-9);
+                    }
+                }
+                costs.push(ciborium::Value::Float(cost));
+                arrows.push(cand_arrows);
+            }
+            geometry.arrows.push(arrows);
+            geometry.boxes.push(boxes);
+            geometry.areas.push(areas);
+            geometry.extents.push(extent);
+            geometry.costs.push(costs);
+        }
+
+        geometry.pair_envelopes = geometry
+            .boxes
+            .iter()
+            .enumerate()
+            .map(|(i, boxes)| {
+                boxes
+                    .iter()
+                    .enumerate()
+                    .map(|(c, bounds)| {
+                        let finite = |b: &Bounds| {
+                            [b.left, b.right, b.bottom, b.top]
+                                .iter()
+                                .all(|v| v.is_finite())
+                                && ((b.right - b.left) * (b.top - b.bottom)).is_finite()
+                        };
+                        (finite(bounds)
+                            && geometry.areas[i][c].is_finite()
+                            && geometry.arrows[i][c].iter().all(finite))
+                        .then(|| {
+                            geometry.arrows[i][c]
+                                .iter()
+                                .fold(*bounds, |all, &arrow| all.union(arrow))
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut total_candidates = 0;
+        geometry.pair_offsets = geometry
+            .boxes
+            .iter()
+            .map(|boxes| {
+                let offset = total_candidates;
+                total_candidates += boxes.len();
+                offset
+            })
+            .collect();
+        let capacity = total_candidates
+            .saturating_mul(geometry.boxes.len())
+            .clamp(1, 65_536)
+            .next_power_of_two();
+        geometry.pair_cost_cache = (0..capacity)
+            .map(|_| Cell::new((usize::MAX, usize::MAX, usize::MAX, 0.0)))
+            .collect();
+
+        let math = SearchMath {
+            temperatures: temperatures.to_vec(),
+            exponentials: Vec::new(),
+            pair_padding,
+        };
+        // Native speculation certifies with f64::exp() directly; one call always
+        // verifies when all missing checks use the exact same f64::exp().
+        let result = geometry.search(&math)?;
+        Ok(result.choices)
+    }
 }
 
 #[cfg(test)]
@@ -2255,6 +2971,7 @@ mod tests {
                                         box_at(x - 0.2, y, 0.8, 0.2),
                                         box_at(x + 0.1, y - 0.1, 0.3, 0.8),
                                     ],
+                                    arrow_lines: Vec::new(),
                                 }
                             })
                             .collect(),
@@ -2326,9 +3043,10 @@ mod tests {
             })
             .collect();
         let grid = LineGrid::new(&lines);
+        let mut near = Vec::new();
         for _ in 0..500 {
             let bounds = sample_box(&mut next, 5.0);
-            let near = grid.near(bounds);
+            grid.near_into(bounds, &mut near);
             assert!(near.windows(2).all(|pair| pair[0] < pair[1]));
             for (index, line) in lines.iter().enumerate() {
                 let extent = line.extent();
@@ -2346,33 +3064,23 @@ mod tests {
 
     #[test]
     fn painted_strokes_flatten_in_drawable_order_with_closures() {
-        use ciborium::Value;
-        let vertex = |x: f64, y: f64| {
-            Value::Array(vec![Value::Float(x), Value::Float(y), Value::Float(0.0)])
-        };
-        let command = |kind: &str, points: Vec<Value>| {
-            std::iter::once(Value::Text(kind.into()))
-                .chain(points)
-                .collect::<Vec<_>>()
-        };
-        let spec = StrokeLinesSpec {
-            strokes: vec![PaintedStroke {
-                radius: 0.25,
-                segments: vec![(
-                    vertex(0.0, 0.0),
+        let payload = serde_json::json!({
+            "strokes": [{
+                "radius": 0.25,
+                "segments": [[
+                    [0.0, 0.0, 0.0],
                     true,
-                    vec![
-                        command("l", vec![vertex(1.0, 0.0), vertex(1.0, 1.0)]),
-                        command("x", vec![vertex(9.0, 9.0)]),
-                        command(
-                            "c",
-                            vec![vertex(1.0, 2.0), vertex(0.0, 2.0), vertex(0.0, 1.0)],
-                        ),
-                    ],
-                )],
+                    [
+                        ["l", [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+                        ["x", [9.0, 9.0, 0.0]],
+                        ["c", [1.0, 2.0, 0.0], [0.0, 2.0, 0.0], [0.0, 1.0, 0.0]]
+                    ]
+                ]]
             }],
-            accuracy: 0.005,
-        };
+            "accuracy": 0.005
+        });
+        let cbor = crate::graph_api::encode_cbor(&payload).unwrap();
+        let spec: StrokeLinesSpec = ciborium::de::from_reader(cbor.as_slice()).unwrap();
         let lines = spec.lines().unwrap();
         let cubic = CubicSegment {
             start: Point(1.0, 1.0),
@@ -2408,9 +3116,11 @@ mod tests {
             ]),
             cost: ciborium::Value::Integer(2.into()),
             arrow_bounds: Vec::new(),
+            arrow_lines: Vec::new(),
         };
+        let mut scratch = Vec::new();
         assert!(matches!(
-            candidate.edge_intersection(&[], &LineGrid::new(&[])),
+            candidate.edge_intersection(&[], &LineGrid::new(&[]), &mut scratch),
             Cost::Integer(0)
         ));
         let lines = vec![StrokeLine {
@@ -2419,10 +3129,15 @@ mod tests {
             radius: 0.0,
         }];
         let grid = LineGrid::new(&lines);
-        assert_eq!(candidate.edge_intersection(&lines, &grid).float(), 12.0);
+        assert_eq!(
+            candidate
+                .edge_intersection(&lines, &grid, &mut scratch)
+                .float(),
+            12.0
+        );
         candidate.corners = Some([Point(0.0, 0.0); 4]);
         assert!(matches!(
-            candidate.edge_intersection(&lines, &grid),
+            candidate.edge_intersection(&lines, &grid, &mut scratch),
             Cost::Integer(0)
         ));
         candidate.corners = None;
@@ -2532,6 +3247,7 @@ mod tests {
             },
             cost: ciborium::Value::Float(cost),
             arrow_bounds: Vec::new(),
+            arrow_lines: Vec::new(),
         };
         // Either single move raises the energy, but taking both lowers it.
         let geometry = CollisionSpec {
@@ -2614,6 +3330,7 @@ mod tests {
                         bounds: bounds(text),
                         cost: ciborium::Value::Integer(0.into()),
                         arrow_bounds: vec![bounds(arrow)],
+                        arrow_lines: Vec::new(),
                     }],
                     edge: None,
                 })
@@ -2651,6 +3368,7 @@ mod tests {
             },
             cost: ciborium::Value::Float(cost),
             arrow_bounds: Vec::new(),
+            arrow_lines: Vec::new(),
         };
         let spec = CollisionSpec {
             fixed: false,
@@ -2751,6 +3469,7 @@ mod tests {
                     bounds,
                     cost: ciborium::Value::Integer(0.into()),
                     arrow_bounds: Vec::new(),
+                    arrow_lines: Vec::new(),
                 }],
                 edge: edge.clone(),
             }],
@@ -2814,6 +3533,7 @@ mod tests {
                     bounds,
                     cost: ciborium::Value::Float(cost),
                     arrow_bounds: Vec::new(),
+                    arrow_lines: Vec::new(),
                 }],
                 edge: None,
             }],
@@ -2974,6 +3694,9 @@ mod tests {
             path_index: 2,
             path_shift: 0.5,
             gap: 0.25,
+            bias: 0.0,
+            avoid_arrow_edges: false,
+            tiers: Vec::new(),
             clear_box: true,
             fixed: false,
         };
@@ -3012,5 +3735,252 @@ mod tests {
         assert_eq!(endpoint.nearest, -1.0);
         spec.positions.clear();
         assert!(matches!(spec.candidates(), Err(error) if error.contains("equal lengths")));
+    }
+
+    #[test]
+    fn candidate_bias_and_arrow_edge_scoring_behave() {
+        let mut spec = CandidateSpec {
+            attachment: None,
+            endpoint_direction: None,
+            frames: vec![Frame {
+                point: [0.0, 0.0],
+                tangent: [1.0, 0.0],
+            }],
+            positions: vec![1.0],
+            transform: Transform([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]),
+            origin: [0.0, 0.0, 0.0],
+            corners: [
+                [-0.5, -0.2, 0.0],
+                [0.5, -0.2, 0.0],
+                [-0.5, 0.2, 0.0],
+                [0.5, 0.2, 0.0],
+            ],
+            total: 2.0,
+            preferred: 1.0,
+            accuracy: 1e-4,
+            side: 1.0,
+            preferred_side: 1.0,
+            path_index: 0,
+            path_shift: 0.0,
+            gap: 0.2,
+            bias: 0.08,
+            avoid_arrow_edges: false,
+            tiers: Vec::new(),
+            clear_box: true,
+            fixed: false,
+        };
+        assert_eq!(spec.candidates().unwrap()[0].cost, 0.08);
+        spec.bias = 0.0;
+        assert_eq!(spec.candidates().unwrap()[0].cost, 0.0);
+
+        let lines = vec![StrokeLine {
+            start: Point(-2.0, 0.0),
+            end: Point(2.0, 0.0),
+            radius: 0.02,
+        }];
+        let grid = LineGrid::new(&lines);
+        // Parallel momentum arrow at 0.35 offset incurs zero penalty.
+        let parallel = CollisionCandidate {
+            bounds: Bounds {
+                left: -0.5,
+                right: 0.5,
+                bottom: 0.5,
+                top: 0.9,
+            },
+            corners: None,
+            cost: ciborium::Value::Integer(0.into()),
+            arrow_bounds: Vec::new(),
+            arrow_lines: vec![[Point(-0.4, 0.35), Point(0.4, 0.35)]],
+        };
+        let mut scratch = Vec::new();
+        assert!(matches!(
+            parallel.edge_intersection(&lines, &grid, &mut scratch),
+            Cost::Integer(0)
+        ));
+        // Arrow crossing the stroke line incurs a substantial positive penalty.
+        let crossing = CollisionCandidate {
+            arrow_lines: vec![[Point(0.0, -0.5), Point(0.0, 0.5)]],
+            ..parallel
+        };
+        assert!(
+            crossing
+                .edge_intersection(&lines, &grid, &mut scratch)
+                .float()
+                >= 1.5
+        );
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn native_search_matches_cbor_plugin_protocol() {
+        let temps: Vec<f64> = (0..84).map(|sweep| 0.15 * 0.9f64.powi(sweep)).collect();
+        let edge_lines = vec![
+            native::NativeStrokeLine {
+                start: [-2.0, 0.0],
+                end: [2.0, 0.0],
+                radius: 0.04,
+            },
+            native::NativeStrokeLine {
+                start: [0.0, -1.5],
+                end: [0.0, 1.5],
+                radius: 0.04,
+            },
+        ];
+        let frames = [
+            ([-1.0, 0.0], [1.0, 0.0]),
+            ([0.0, 0.0], [1.0, 0.0]),
+            ([1.0, 0.0], [1.0, 0.0]),
+        ];
+        let positions = [0.0, 1.0, 2.0];
+        let corners = [
+            [-0.4, 0.2, 0.0],
+            [0.4, 0.2, 0.0],
+            [-0.4, -0.2, 0.0],
+            [0.4, -0.2, 0.0],
+        ];
+        let tiers = [(0.0, 0.0), (0.3, 0.1)];
+        let carrier = [([-2.0, 0.0], [-1.0, 0.0], [1.0, 0.0], [2.0, 0.0])];
+        let empty = vec![Vec::new(); 3];
+        let native_batches = native::candidates_for_tiers(
+            native::NativeCandidateInput {
+                frames: &frames,
+                positions: &positions,
+                corners,
+                total: 2.0,
+                preferred: 1.0,
+                accuracy: 0.001,
+                side: 1.0,
+                preferred_side: 1.0,
+                path_index: 0,
+                path_shift: 0.0,
+                gap: 0.15,
+                avoid_arrow_edges: false,
+                clear_box: true,
+                fixed: false,
+                endpoint_direction: None,
+                carrier: Some(&carrier),
+                arrow_paths: Some(&empty),
+            },
+            &tiers,
+        )
+        .unwrap();
+        let flat_native: Vec<_> = native_batches.into_iter().flatten().collect();
+
+        // Compare against CBOR plugin path with identical inputs
+        let wire_tiers: Vec<serde_json::Value> = tiers
+            .iter()
+            .map(|&(extra, bias)| serde_json::json!({"extra": extra, "bias": bias}))
+            .collect();
+        let cbor_spec = serde_json::json!({
+            "frames": frames.iter().map(|&(p, t)| serde_json::json!({"point": p, "tangent": t})).collect::<Vec<_>>(),
+            "positions": positions,
+            "transform": [[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]],
+            "origin": [0.0, 0.0, 0.0],
+            "corners": corners,
+            "total": 2.0,
+            "preferred": 1.0,
+            "accuracy": 0.001,
+            "side": 1.0,
+            "preferred-side": 1.0,
+            "path-index": 0,
+            "path-shift": 0.0,
+            "gap": 0.15,
+            "tiers": wire_tiers,
+            "clear-box": true,
+            "fixed": false,
+            "attachment": {
+                "carrier": [{"start": [-2.0,0.0], "control-start": [-1.0,0.0], "control-end": [1.0,0.0], "end": [2.0,0.0]}],
+                "paths": [[], [], []]
+            }
+        });
+        let cbor_cands: Vec<Candidate> = ciborium::de::from_reader(
+            candidates_bytes(&crate::graph_api::encode_cbor(&cbor_spec).unwrap())
+                .unwrap()
+                .as_slice(),
+        )
+        .unwrap();
+        assert_eq!(flat_native.len(), cbor_cands.len());
+        for (a, b) in flat_native.iter().zip(&cbor_cands) {
+            assert_eq!(
+                a.bounds,
+                [b.bounds.left, b.bounds.right, b.bounds.bottom, b.bounds.top]
+            );
+            assert_eq!(a.cost.to_bits(), b.cost.to_bits());
+        }
+
+        // Compare search choices on two competing labels
+        let native_placements: Vec<native::NativeSearchPlacement<'_>> = (0..2)
+            .map(|_| native::NativeSearchPlacement {
+                candidates: flat_native
+                    .iter()
+                    .map(|c| native::NativeSearchCandidate {
+                        bounds: c.bounds,
+                        cost: c.cost,
+                        corners: c.corners.map(|[x, y, _]| [x, y]),
+                        arrow_bounds: &[],
+                        arrow_lines: &c.arrow_lines,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let obs = [[-0.2, 0.2, -0.2, 0.2]];
+        let native_choices = native::search(
+            &native_placements,
+            &obs,
+            &edge_lines,
+            &[],
+            &native::NativeSearchParams {
+                label_padding: 0.6,
+                obstacle_padding: 0.08,
+                pair_padding: 0.35,
+                temperatures: &temps,
+            },
+        )
+        .unwrap();
+
+        let search_cands: Vec<serde_json::Value> = flat_native
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "bounds": {"left": c.bounds[0], "right": c.bounds[1], "bottom": c.bounds[2], "top": c.bounds[3]},
+                    "cost": c.cost,
+                    "corners": c.corners.iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>(),
+                    "arrow-bounds": [],
+                    "arrow-lines": c.arrow_lines,
+                })
+            })
+            .collect();
+        let geom_cbor = crate::graph_api::encode_cbor(&serde_json::json!({
+            "placements": [
+                {"edge": 0, "candidates": search_cands},
+                {"edge": 1, "candidates": search_cands},
+            ],
+            "obstacles": [{"left": -0.2, "right": 0.2, "bottom": -0.2, "top": 0.2}],
+            "label-padding": 0.6,
+            "obstacle-padding": 0.08,
+            "fixed-arrows": [],
+            "coordinated": true,
+            "edge-lines": edge_lines.iter().map(|l| serde_json::json!({"start": l.start, "end": l.end, "radius": l.radius})).collect::<Vec<_>>(),
+        }))
+        .unwrap();
+        let math_cbor = crate::graph_api::encode_cbor(&serde_json::json!({
+            "temperatures": temps,
+            "exponentials": [],
+            "pair-padding": 0.35,
+        }))
+        .unwrap();
+        #[derive(Deserialize)]
+        struct Out {
+            choices: Vec<usize>,
+        }
+        let cbor_out: Out =
+            ciborium::de::from_reader(search_bytes(&geom_cbor, &math_cbor).unwrap().as_slice())
+                .unwrap();
+        assert_eq!(native_choices, cbor_out.choices);
     }
 }

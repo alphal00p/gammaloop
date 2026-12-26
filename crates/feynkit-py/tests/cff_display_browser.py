@@ -10,6 +10,7 @@ from pathlib import Path
 
 from generalized_energy_display_browser import (
     assert_baselines,
+    compact_runtime,
     mount_widget_csp,
     offline_fonts,
 )
@@ -55,7 +56,10 @@ def main(directory, executable=None, engine="chromium"):
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         for source in sources:
-            page.set_content(source.read_text(encoding="utf-8"))
+            text = source.read_text(encoding="utf-8")
+            # Bands, outlines and arrowheads come from the native geometry bank.
+            assert "offsetPath" not in text and "data-linnet-energy-geometry" in text
+            page.set_content(text)
             assert page.locator(".feynkit-cff-result[data-ready=true]").count() == 1
             data = payload(page)
             if data["orientations"]:
@@ -205,22 +209,25 @@ def main(directory, executable=None, engine="chromium"):
         )
         assert root.locator("[data-definition]").count() == 2
         bands = root.locator("[data-graph] [data-boundary-half]").evaluate_all(
-            "nodes=>nodes.map(n=>({surface:+n.dataset.surface,owner:+n.dataset.owner,edge:+n.dataset.boundaryHalf}))"
+            "nodes=>nodes.map(n=>({surface:+n.dataset.surface,owner:+n.dataset.owner,edge:+n.dataset.boundaryHalf,tag:n.localName,d:n.getAttribute('d')}))"
         )
         assert {b["surface"] for b in bands} == set(factors[:2])
         for band in bands:
             surface = data["surfaces"][band["surface"]]
             assert band["owner"] in surface["v"]
             assert band["edge"] in surface["e"] + surface["negative"]
+            # Native Kurvst parallel cubics from the geometry bank, not polylines.
+            assert band["tag"] == "path" and "C" in band["d"], band
         root.locator(".hs-options > summary").click()
         root.locator("[data-contours]").check()
         root.locator(".hs-options > summary").click()
-        assert root.locator("[data-graph] filter").count() == 2
+        # Outlines are crisp vector paths: no raster filters anywhere in the graph.
+        assert root.locator("[data-graph]").evaluate(
+            "g=>['filter','feMorphology'].map(n=>g.getElementsByTagNameNS('http://www.w3.org/2000/svg',n).length)"
+        ) == [0, 0]
         # Nested regions need separate boundaries. Their geometry must stay put
         # when another surface is selected, and must follow only internal edges.
-        outline_geometry = (
-            "e=>[...e.querySelectorAll('circle,path')].map(n=>n.outerHTML)"
-        )
+        outline_geometry = "e=>e.getAttribute('d')"
         first_outline = root.locator(f'[data-outline-surface="{factors[0]}"]').evaluate(
             outline_geometry
         )
@@ -229,16 +236,18 @@ def main(directory, executable=None, engine="chromium"):
                 modifiers=["Shift"]
             )
         outlines = root.locator("[data-outline-surface]").evaluate_all("""nodes =>
-          nodes.map(n => ({id:+n.dataset.outlineSurface,
-            vertices:[...n.querySelectorAll('circle')].map(c=>+c.dataset.linnetShadeNode),
-            edges:[...n.querySelectorAll('path')].map(p=>JSON.parse(n.closest('svg[data-linnet-interactive]').querySelector(`[data-linnet-carrier][data-linnet-id="${p.dataset.linnetShadeHalfedge}"]`).dataset.linnetDetail).edge),
-            outline:+n.querySelector('feMorphology').getAttribute('radius'),
-            opacity:+getComputedStyle(n).opacity,
-            radius:+n.querySelector('circle').getAttribute('r')}))
+          nodes.map(n => { const box = n.getBBox(), ids = key => n.dataset[key].split(',').filter(Boolean).map(Number);
+            return {id:+n.dataset.outlineSurface, level:+n.dataset.outlineLevel, tag:n.localName,
+              d:n.getAttribute('d'), vertices:ids('contourNodes'), edges:ids('contourEdges'),
+              width:parseFloat(getComputedStyle(n).strokeWidth), opacity:+getComputedStyle(n).opacity,
+              box:[box.x, box.y, box.x + box.width, box.y + box.height]}; })
         """)
         assert {o["id"] for o in outlines} == set(factors)
+        levels = {int(k): v for k, v in orientation["levels"][1].items()}
         for outline in outlines:
-            assert outline["outline"] >= 1.5 and outline["opacity"] == 1
+            assert outline["tag"] == "path" and "C" in outline["d"], outline
+            assert outline["width"] >= 1.5 and outline["opacity"] == 1
+            assert outline["level"] == levels[outline["id"]]
             members = set(data["surfaces"][outline["id"]]["v"])
             assert set(outline["vertices"]) == members
             assert set(outline["edges"]) == {
@@ -248,7 +257,46 @@ def main(directory, executable=None, engine="chromium"):
             }
             for inner in outlines:
                 if set(inner["vertices"]) < members:
-                    assert outline["radius"] > inner["radius"] + 1
+                    # Nested: each outer outline encloses the inner one, a level
+                    # further out; both may meet where they squeeze past the
+                    # same excluded vertex, but never cross.
+                    outer, box = outline["box"], inner["box"]
+                    assert all(outer[k] <= box[k] + 0.5 for k in (0, 1)), (
+                        outline,
+                        inner,
+                    )
+                    assert all(outer[k] >= box[k] - 0.5 for k in (2, 3)), (
+                        outline,
+                        inner,
+                    )
+                    assert (
+                        max(
+                            box[0] - outer[0],
+                            box[1] - outer[1],
+                            outer[2] - box[2],
+                            outer[3] - box[3],
+                        )
+                        > 1
+                    ), (outline, inner)
+        # Sample every inner outline against each enclosing one.
+        crossings = root.locator("[data-graph]").evaluate("""graph => {
+          const outlines = [...graph.querySelectorAll('[data-outline-surface]')];
+          const nodes = n => new Set(n.dataset.contourNodes.split(',').filter(Boolean));
+          const crossings = [];
+          for (const outer of outlines) for (const inner of outlines) {
+            const [o, i] = [nodes(outer), nodes(inner)];
+            if (i.size >= o.size || ![...i].every(v => o.has(v))) continue;
+            const length = inner.getTotalLength();
+            for (let k = 0; k < 240; k++) {
+              const p = inner.getPointAtLength(length * k / 240);
+              const point = new DOMPoint(p.x, p.y);
+              if (!outer.isPointInFill(point) && !outer.isPointInStroke(point))
+                crossings.push([outer.dataset.outlineSurface, inner.dataset.outlineSurface, p.x, p.y]);
+            }
+          }
+          return crossings;
+        }""")
+        assert not crossings, crossings[:5]
         for surface in factors[1:]:
             root.locator(f'[data-orientation-sum] [data-surface="{surface}"]').click(
                 modifiers=["Shift"]
@@ -277,7 +325,12 @@ def main(directory, executable=None, engine="chromium"):
         }""")
         assert 0 < geometry["scale"] <= 4 / 3 + 1e-6, geometry
         assert abs(geometry["dx"]) < 1e-4 and abs(geometry["dy"]) < 1e-4, geometry
-        # Edge bodies do not change orientation; only their arrowheads do.
+        # Edge bodies do not change orientation; only their arrowheads do. The
+        # fitted canvas holds every outline, so zoom to natural size first: the
+        # arrows' fixed-size hit areas would otherwise cover the short edges.
+        camera.focus()
+        while camera.evaluate("s=>s.getScreenCTM().a") < 4 / 3:
+            camera.press("+")
         body = graph.evaluate("""graph => {
           for (const arrow of graph.querySelectorAll('[data-flip-edge][aria-disabled="false"]')) {
             const edge=arrow.dataset.flipEdge;
@@ -386,7 +439,7 @@ def main(directory, executable=None, engine="chromium"):
         root.screenshot(path=str(Path(directory) / "cff-desktop.png"))
 
         # Exercise the real PyDiagramView CSP iframe (script-src 'none'), where
-        # lazy <script> tags require synchronous activation before linnetShade().
+        # lazy <script> tags require synchronous activation of the mounted graph.
         csp_errors = []
         page.on(
             "console",
@@ -397,15 +450,54 @@ def main(directory, executable=None, engine="chromium"):
                 else None
             ),
         )
+
+        def check_widget(csp_root):
+            assert csp_root.get_attribute("data-ready") == "true"
+            csp_root.locator("[data-explorer] > summary").click()
+            csp_root.locator("[data-graph] .linnet-viewport").wait_for(state="visible")
+            graph = csp_root.locator("[data-graph]")
+            assert graph.locator("path[data-shading-surface]").count() > 0
+            assert graph.locator("path[data-outline-surface]").count() > 0
+            assert graph.locator("path[data-boundary-half]").count() > 0
+            assert graph.locator("[data-flip-edge]").count() > 0
+            # Structural carriers keep their physical edge and owning vertex.
+            assert graph.evaluate("""graph => {
+                const carriers = [...graph.querySelectorAll('path[data-edge][data-owner]')];
+                return carriers.length > 0 && carriers.every(path =>
+                    /^\\d+$/.test(path.dataset.edge) && /^\\d+$/.test(path.dataset.owner));
+            }""")
+            assert (
+                csp_root.locator(
+                    "[data-family-previews] [data-mini-edges] path"
+                ).count()
+                > 0
+            )
+            # The sandbox blocks downloads in the frame: the host page saves it.
+            with page.expect_download() as download:
+                csp_root.locator('[data-export="download"]').click()
+            assert download.value.suggested_filename.endswith(".svg")
+            exported = Path(download.value.path()).read_text(encoding="utf-8")
+            assert exported.startswith("<svg"), exported[:80]
+            status = csp_root.locator("[data-status]")
+            assert status.get_attribute("data-error") == "false", status.inner_text()
+            assert "Downloaded" in status.inner_text()
+
         csp_frame = mount_widget_csp(
             page, (Path(directory) / "cff-3.html").read_text(encoding="utf-8")
         )
-        csp_root = csp_frame.locator(".feynkit-cff-result").first
-        assert csp_root.get_attribute("data-ready") == "true"
-        csp_root.locator("[data-explorer] > summary").click()
-        csp_root.locator("[data-graph] .linnet-viewport").wait_for(state="visible")
-        assert csp_root.locator("[data-graph] [data-shading-surface]").count() > 0
-        assert csp_root.locator("[data-graph] [data-linnet-shade-halfedge]").count() > 0
+        check_widget(csp_frame.locator(".feynkit-cff-result").first)
+        # The live Marimo widget's compact transport: anchors reference one
+        # detail table and the interactive runtime arrives separately.
+        compact_frame = mount_widget_csp(
+            page,
+            (Path(directory) / "widget-cff.html").read_text(encoding="utf-8"),
+            compact_runtime(),
+        )
+        compact_root = compact_frame.locator(".feynkit-cff-result").first
+        assert compact_root.evaluate(
+            "root=>root.querySelector('[data-drawing]').content.querySelectorAll('[data-linnet-detail-ref]').length>0"
+        )
+        check_widget(compact_root)
         assert not csp_errors, csp_errors
         assert not errors, errors
         browser.close()

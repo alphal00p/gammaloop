@@ -149,6 +149,7 @@
   input,
   graph: none,
   subgraph: none,
+  overlays: none,
   renderer: none,
   physics: none,
   edge-style: none,
@@ -168,6 +169,9 @@
   layout-passes: ((:),),
   auto-mode: false,
   split-initial-state: true,
+  show-seam-cuts: true,
+  annulus: false,
+  external-length: auto,
 ) = {
   // Explicit template-option map entries override the generated model map,
   // which itself extends the model-neutral aliases.
@@ -242,10 +246,16 @@
         k-spring: 22.0,
         internal-label-length-scale: internal-label-length-scale,
         external-label-length-scale: external-label-length-scale,
+        impred-external-length: if external-length != auto { external-length } else { 2.0 },
         label-steps: 100,
         label-layout: "fixed-gap",
       )
+    } else if external-length != auto {
+      (impred-external-length: external-length)
     } else { (:) }
+    if mode.amplitude and external-length != auto {
+      defaults.insert("impred-external-length", external-length)
+    }
     if mode.amplitude or mode.cross-section {
       defaults.insert("gamma-dangling-centroid", 1.25)
       defaults.insert("external-pull", 1.0)
@@ -253,10 +263,24 @@
       defaults.insert("initial-repulsion", 0.15)
       defaults.insert("repulsion-growth", 0.7)
     }
+    let draw-opts = (show-half-edge-ids: debug) + diagram-options
+    let use-annulus = annulus != false and annulus != none and mode.cross-section
+    if not use-annulus and mode.cross-section and show-seam-cuts and overlays != none {
+      let compose-cb(existing, extra) = (sg, bounds) => {
+        if existing != none {
+          if type(existing) == function { existing(sg, bounds) } else { existing }
+        }
+        extra(sg, bounds)
+      }
+      let seam-cb = (sg, _) => overlays.seam-cuts(sg)
+      draw-opts.insert("draw-after", compose-cb(draw-opts.at("draw-after", default: none), seam-cb))
+      draw-opts.insert("label-avoid", compose-cb(draw-opts.at("label-avoid", default: none), seam-cb))
+    }
     (renderer.layout-graph)(
       (
         style: styles,
-        draw: (show-half-edge-ids: debug) + diagram-options,
+        draw: draw-opts,
+        annulus: if use-annulus { annulus } else { false },
         layouts: layout-passes,
         layout-defaults: (seed: 42) + defaults + additional-data,
       ),
@@ -272,6 +296,7 @@
   input: none,
   graph: none,
   subgraph: none,
+  overlays: none,
   renderer: none,
   physics: none,
   edge-style: none,
@@ -302,6 +327,9 @@
     "amplitude-mode",
     "cross-section-mode",
     "split-initial-state",
+    "show-seam-cuts",
+    "annulus",
+    "external-length",
     "show-node-index",
     "debug",
     "columns",
@@ -342,6 +370,7 @@
     input,
     graph: graph,
     subgraph: subgraph,
+    overlays: overlays,
     renderer: renderer,
     physics: physics,
     edge-style: edge-style,
@@ -358,6 +387,9 @@
     cross-section-mode: mode == "cross-section",
     auto-mode: mode == "auto",
     split-initial-state: options.at("split-initial-state", default: true),
+    show-seam-cuts: options.at("show-seam-cuts", default: true),
+    annulus: options.at("annulus", default: false),
+    external-length: options.at("external-length", default: auto),
     elements: config.at("elements", default: (:)),
     style-options: styles,
     layout-passes: config.at("layouts", default: ((:),)),
@@ -369,6 +401,7 @@
 #let bind-layout(
   graph: none,
   subgraph: none,
+  overlays: none,
   renderer: none,
   physics: none,
   edge-style: none,
@@ -376,6 +409,7 @@
 ) = layout.with(
   graph: graph,
   subgraph: subgraph,
+  overlays: overlays,
   renderer: renderer,
   physics: physics,
   edge-style: edge-style,
@@ -387,6 +421,7 @@
 #let bind-render(
   graph: none,
   subgraph: none,
+  overlays: none,
   renderer: none,
   physics: none,
   edge-style: none,
@@ -394,6 +429,7 @@
 ) = render-layout.with(
   graph: graph,
   subgraph: subgraph,
+  overlays: overlays,
   renderer: renderer,
   physics: physics,
   edge-style: edge-style,

@@ -160,6 +160,8 @@
   label-slide: true,
   label-path: none,
   label-gap: 0.15,
+  label-gap-tiers: (),
+  label-arrow-avoid-edges: false,
   label-side: auto,
 )
 
@@ -2297,7 +2299,14 @@
   })
   let batches = ()
   let packets = ()
+  let extra-batches = ()
+  let extra-packets = ()
   let candidate-count = 0
+  let configured-tiers = _style-value(style, "label-gap-tiers")
+  let extra-tiers = if movable and clear-box and type(configured-tiers) == array {
+    configured-tiers
+  } else { () }
+  let avoid-arrow-edges = _style-value(style, "label-arrow-avoid-edges") == true
   let arrow-unit = if attached == none { 1 } else {
     _draw-style(_positioned-mark-style(attached)).at("unit", default: 1)
   }
@@ -2338,7 +2347,7 @@
       accuracy: float(accuracy), side: float(candidate-side), preferred-side: float(side),
       path-index: path-index,
       path-shift: float(if attached == none { 0 } else { _style-value(attached, "shift") - shift }),
-      gap: float(gap), clear-box: clear-box, fixed: fixed-position != none,
+      gap: float(gap), avoid-arrow-edges: avoid-arrow-edges, clear-box: clear-box, fixed: fixed-position != none,
       endpoint-direction: if endpoint-direction == none { none } else { _point(endpoint-direction) },
       attachment: if attachment {
         (carrier: carrier-segments, paths: if arrows == none {
@@ -2350,13 +2359,62 @@
       side: candidate-side, path-index: path-index))
     candidate-count += positions.len()
     if arrows != none { packets.push(arrows) }
+    if extra-tiers.len() > 0 {
+      let tier-positions = (options.preferred,) + (5, 11, 16, 21, 27)
+        .map(i => calc.clamp(options.total * i / 32, options.low, options.high))
+        .dedup().filter(at => calc.abs(at - options.preferred) > accuracy)
+      let tier-frames = curve-api.frames(candidate-path,
+        tier-positions.map(at => options.total / 2 + (at - options.total / 2)),
+        accuracy: accuracy, format: "cbor")
+      let tier-arrows = if attached == none { none } else {
+        let geometry = _edge-geometry(attached)
+        let relative-shift = geometry.shift - shift
+        curve-api.layers(candidate-path,
+          tier-positions.map(at => at - options.total / 2 + relative-shift),
+          offset: 0, length: geometry.length, ratio: geometry.ratio,
+          resolve-length: geometry.resolve-length,
+          accuracy: geometry.accuracy, optimize: geometry.optimize,
+          format: "cbor", unit: if type(arrow-unit) in (int, float) { arrow-unit } else { 1 },
+        )
+      }
+      let tier-specs = extra-tiers.map(tier => (
+        extra: float(tier.extra),
+        bias: float(tier.at("bias", default: 0.0)),
+      ))
+      let tier-resolved = _plugin.label_candidates(cbor.encode((
+        frames: tier-frames,
+        positions: tier-positions.map(float), transform: ctx.transform.map(row => row.map(float)),
+        origin: origin.map(float), corners: corners.map(corner => corner.map(float)),
+        total: float(options.total), preferred: float(options.preferred),
+        accuracy: float(accuracy), side: float(candidate-side), preferred-side: float(side),
+        path-index: path-index,
+        path-shift: float(if attached == none { 0 } else { _style-value(attached, "shift") - shift }),
+        gap: float(gap), tiers: tier-specs,
+        avoid-arrow-edges: avoid-arrow-edges, clear-box: clear-box, fixed: false,
+        endpoint-direction: if endpoint-direction == none { none } else { _point(endpoint-direction) },
+        attachment: if attachment {
+          (carrier: carrier-segments, paths: if tier-arrows == none {
+            tier-positions.map(_ => ())
+          } else { tier-arrows.layers })
+        } else { none },
+      )))
+      let repeated-positions = extra-tiers.map(_ => tier-positions).flatten()
+      extra-batches.push((candidates: tier-resolved, positions: repeated-positions,
+        side: candidate-side, path-index: path-index))
+      candidate-count += repeated-positions.len()
+      if tier-arrows != none {
+        for _ in extra-tiers { extra-packets.push(tier-arrows) }
+      }
+    }
   }
+  batches += extra-batches
+  packets += extra-packets
   let candidates = (
     batches: batches, count: candidate-count,
     footprints: if placement and attached != none {
       _annotation-candidate-bounds(ctx, packets, attached)
     } else { none },
-    interleave: attached == none and sides.len() == 2,
+    interleave: attached == none and sides.len() == 2 and batches.len() == 2,
   )
   if placement {
     (
@@ -2638,7 +2696,11 @@
 #let _dangling-path(
   start, end, bend, style, dangling-at-start: false,
   route-points: (), node-point: none, node-outset: 0, omega: 1.0, carrier: none,
+  apply-split: true,
 ) = {
+  let split-outset = if apply-split {
+    calc.max(0, _style-value(style, "split-gap")) / 2
+  } else { 0 }
   if (carrier != none or route-points.len() > 0) and _style-value(style, "route-points") != "ignore" {
     let start = if not dangling-at-start and node-point != none { _point(node-point) } else { _point(start) }
     let end = if dangling-at-start and node-point != none { _point(node-point) } else { _point(end) }
@@ -2657,6 +2719,7 @@
       // endpoint tangent on its adjacent span only.
       let endpoint = curve-api.segments(_dangling-path(
         segment.start, segment.end, none, style, dangling-at-start: dangling-at-start,
+        apply-split: false,
       )).first()
       if dangling-at-start { segment.control-start = endpoint.control-start }
       else { segment.control-end = endpoint.control-end }
@@ -2664,15 +2727,21 @@
       path = curve-api.path(..segments.map(curve-api.from-cubic))
     }
     return _trim-routed-path(path,
-      start-outset: if dangling-at-start { 0 } else { node-outset },
-      end-outset: if dangling-at-start { node-outset } else { 0 },
+      start-outset: if dangling-at-start { split-outset } else { node-outset },
+      end-outset: if dangling-at-start { node-outset } else { split-outset },
     )
   }
 
   let segment = _bent-line-segment(start, end, bend)
   let tangent = _style-value(style, "dangling-tangent")
   if tangent == auto {
-    return curve-api.from-cubic(segment)
+    let path = curve-api.from-cubic(segment)
+    return if split-outset > 0 {
+      _trim-routed-path(path,
+        start-outset: if dangling-at-start { split-outset } else { 0 },
+        end-outset: if dangling-at-start { 0 } else { split-outset },
+      )
+    } else { path }
   }
   if tangent != "horizontal" and tangent != "vertical" {
     panic(
@@ -2717,7 +2786,15 @@
       _point-y(end) - direction * control-distance,
     )
   }
-  curve-api.from-cubic(segment)
+  let path = curve-api.from-cubic(segment)
+  if split-outset > 0 {
+    _trim-routed-path(path,
+      start-outset: if dangling-at-start { split-outset } else { 0 },
+      end-outset: if dangling-at-start { 0 } else { split-outset },
+    )
+  } else {
+    path
+  }
 }
 
 #let _pattern-dangling(path, style, label-pos) = {
@@ -4270,12 +4347,68 @@
           for layer in edge-layers {
             edge-lines += _edge-collision-lines(layer.ctx, layer.elements)
           }
+          let avoid-spec = options.at("label-avoid", default: none)
+          if avoid-spec != none {
+            let xs = nodes.map(n => n.pos.x) + edges.map(e => e.pos.x)
+            let ys = nodes.map(n => n.pos.y) + edges.map(e => e.pos.y)
+            let approx-bounds = if xs.len() > 0 and ys.len() > 0 {
+              let l = calc.min(..xs)
+              let r = calc.max(..xs)
+              let b = calc.min(..ys)
+              let t = calc.max(..ys)
+              (left: l, right: r, bottom: b, top: t, width: r - l, height: t - b)
+            } else {
+              (left: 0, right: 0, bottom: 0, top: 0, width: 0, height: 0)
+            }
+            let avoid = if type(avoid-spec) == function {
+              avoid-spec(graph, approx-bounds)
+            } else {
+              avoid-spec
+            }
+            if type(avoid) == dictionary {
+              for box in avoid.at("boxes", default: ()) {
+                let corners = ()
+                for p in (
+                  (box.left, box.bottom),
+                  (box.left, box.top),
+                  (box.right, box.bottom),
+                  (box.right, box.top),
+                ) {
+                  corners.push(cetz.matrix.mul4x4-vec3(ctx.transform, (p.at(0), p.at(1), 0)))
+                }
+                label-obstacles.push((
+                  left: calc.min(..corners.map(p => p.at(0))),
+                  right: calc.max(..corners.map(p => p.at(0))),
+                  bottom: calc.min(..corners.map(p => p.at(1))),
+                  top: calc.max(..corners.map(p => p.at(1))),
+                ))
+              }
+              let avoid-els = avoid.at("elements", default: ())
+              if avoid-els != none and avoid-els.len() > 0 {
+                edge-lines += _edge-collision-lines(ctx, avoid-els)
+              }
+            } else if type(avoid) == array and avoid.len() > 0 {
+              edge-lines += _edge-collision-lines(ctx, avoid)
+            }
+          }
         }
         let label-padding = options.label-collision-padding
         let relaxed = _relax-label-placements(label-placements, label-obstacles, label-padding: label-padding, fixed-arrows: fixed-arrows, edge-lines: edge-lines)
         for (label, candidate) in label-placements.zip(relaxed) {
           if label.path-style != none {
-            let style = label.path-style + (offset: 0, offset-side: none, shift: candidate.path-shift)
+            let path-mark = label.path-style.at("mark", default: none)
+            let oriented-mark = if type(path-mark) == dictionary {
+              let end = path-mark.at("end", default: none)
+              if type(end) == dictionary and end.at("harpoon", default: false) == true and not ("flip" in end) {
+                path-mark + (end: end + (flip: candidate.side < 0))
+              } else if path-mark.at("harpoon", default: false) == true and not ("flip" in path-mark) {
+                path-mark + (flip: candidate.side < 0)
+              } else { path-mark }
+            } else { path-mark }
+            let style = label.path-style + (
+              offset: 0, offset-side: none, shift: candidate.path-shift,
+              ..if oriented-mark != path-mark { (mark: oriented-mark) } else { (:) },
+            )
             let path = _path-layer(label.paths.at(candidate.path-index), style, 0, 0, none, auto)
             elements += _derived-path-elements(path, style, auto, true, true).elements
             edge-targets += _edge-identity-targets(

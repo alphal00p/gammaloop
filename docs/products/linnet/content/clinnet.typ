@@ -44,20 +44,28 @@ The final command scans `examples/` recursively. With default paths it creates:
 == Configure the V1 templates
 
 Use `--figure-template` for each individual figure and `--grid-template` for the combined PDF.
-Repeat `--style` for extra files whose contents must invalidate the figure cache. Repeat
-`--input key=value` for the CLI's recognized typed configuration overrides:
+Pass `--style-dir` to hash an entire template/style directory recursively (or repeat `--style`
+for individual files) so changes invalidate the figure cache. Pass `--format html` (or choose an
+`-o *.html` output path) to render interactive SVGs and assemble a self-contained searchable HTML
+gallery instead of a PDF grid. Repeat `--input key=value` for typed configuration overrides:
 
 // docs-example: syntax
 ```sh
 linnet --build-dir build draw graphs \
   --figure-template templates/figure.typ \
   --grid-template templates/grid.typ \
-  --style templates/colors.typ \
+  --style-dir templates \
   --input steps=250 \
-  --input theme=dark \
-  --input accent=teal \
+  --input impred-external-length=2.0 \
   --input columns=4 \
   --output-path build/review.pdf
+
+# Interactive HTML gallery with search, folder filters, and hover/click inspection
+linnet --build-dir build draw graphs \
+  --figure-template templates/figure.typ \
+  --style-dir templates \
+  --format html \
+  --output-path build/drawings.html
 ```
 
 Clinnet parses values before constructing the native Typst configuration. Figure `steps` and
