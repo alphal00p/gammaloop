@@ -26,7 +26,7 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 pub struct PySymbols;
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_general)]
 #[pymethods]
 impl PySymbols {
     /// Momentum family indexed by graph edge.

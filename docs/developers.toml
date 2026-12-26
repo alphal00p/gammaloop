@@ -440,7 +440,10 @@ anchor = "pub struct PyObservableSnapshot {"
 # symbolica.community.hepkit.observables, moves doctest and reference-example paths to
 # hep.observables and registers the whole package in the unit test; bindings, errors and
 # reference-example prerequisites are unchanged.
-digest = "5bd48937e071ea07f49467a97f9a9f8ca66d4e2e"
+# No-impact attestation 2026-12-26: every Python method records the Observables
+# subsystem for FeynKit's citation reasons on entry; bindings, errors and
+# reference-example prerequisites are unchanged.
+digest = "6a0d2d7d29b1e1d0f3b2706d262a675b1e0d392f"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/observables.rs"
@@ -3063,7 +3066,11 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # gammalooprs; its compileTimeTest roots add scalars_2p_3p.json, read by
 # include_str! unit tests, and its runtimeTest roots add assets/models, read by
 # the model import tests.
-digest = "2c131e1ef687393b387cc147a24f84e0560cbb03"
+# No-impact attestation 2026-12-26: the feynkit-py compileTimeTest roots add
+# docs/products/registry.toml, read by an include_str! citation test that compares
+# FeynKit's authors with the product registry; production and runtime source-tier
+# ownership are unchanged.
+digest = "f0550fc14871c8499836b0f295bb4601995b5ee3"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

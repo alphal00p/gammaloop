@@ -580,6 +580,8 @@
     ];
     "feynkit-py" = [
       "crates/feynkit-model/tests/fixtures"
+      # The citation tests compare FeynKit's authors with the product registry.
+      "docs/products/registry.toml"
       "crates/feynkit-py/python/symbolica/community/hepkit/__init__.py"
       "crates/feynkit-py/tests/fixtures"
       "crates/feynkit-py/tests/cff_display.py"

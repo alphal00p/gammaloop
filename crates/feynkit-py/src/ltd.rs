@@ -136,7 +136,7 @@ impl PyLtdRepresentation {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyLtdRepresentation {
     /// Signed residues with tree, pole-sign and surface-pair inspection.
@@ -383,7 +383,7 @@ impl PyLtdResidue {
     }
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyLtdResidue {
     /// Summarize this residue's cut edges and pole signs.
@@ -670,7 +670,7 @@ pub struct PySurfacePair {
     plus: PySurfaceFactor,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PySurfacePair {
     /// Identify both denominator factors for this tree edge.
@@ -761,7 +761,7 @@ pub struct PyLtdReport {
     interned_surfaces: usize,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyLtdReport {
     /// Summarize the retained residues, spanning trees, terms and surfaces.

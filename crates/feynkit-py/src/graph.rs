@@ -111,7 +111,7 @@ impl PyDiagramVertex {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyDiagramVertex {
     /// Return the stable vertex label stored in the diagram.
@@ -337,7 +337,7 @@ impl PyDiagramEdge {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyDiagramEdge {
     /// The model particle, including symbolic mass, width parameter, spin and charge.
@@ -884,7 +884,7 @@ pub struct PyDiagramCutSide {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyDiagramCutSide {
     /// Return a physics view of this amplitude side, retaining its original diagram.
@@ -954,7 +954,7 @@ pub struct PyDiagramCut {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyDiagramCut {
     /// Return the left amplitude and its generation metadata.
@@ -1175,7 +1175,7 @@ pub struct PyDiagramThresholdCandidate {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyDiagramThresholdCandidate {
     /// Return the left topology selection.
@@ -1317,7 +1317,7 @@ fn components_close<const N: usize>(left: [f64; N], right: [f64; N]) -> bool {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyMomentumSignature {
     /// Return the integer coefficients of the independent loop momenta.
@@ -1485,7 +1485,7 @@ fn id_list(ids: &[usize]) -> String {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyLoopMomentumBasis {
     /// Return the edge identifiers belonging to the spanning tree.
@@ -2319,7 +2319,7 @@ pub struct PyCutPartition {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyCutPartition {
     /// Region containing the requested source vertices.
@@ -2421,7 +2421,7 @@ impl PyTraversalTree {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyTraversalTree {
     /// Traversal edges as a reusable physics region, retaining isolated roots.
@@ -2902,7 +2902,7 @@ impl PyFeynmanDiagram {
 #[cfg(feature = "linnet-python")]
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyFeynmanDiagram {
     /// Return the canonical installed Linnet graph with physics objects as payloads.
@@ -2950,7 +2950,7 @@ impl PyFeynmanDiagram {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyFeynmanDiagram {
     /// Select graph elements using native diagram IDs or an existing physics region.
@@ -3710,12 +3710,14 @@ impl PyFeynmanDiagram {
                 &default
             }
         };
-        Ok(PyIntegralFamily {
+        let family = PyIntegralFamily {
             inner: self
                 .inner
                 .propagator_family(kinematics)
                 .map_err(error::diagram)?,
-        })
+        };
+        crate::citations::record_integrals();
+        Ok(family)
     }
 
     /// Return the diagram numerator as a Spenso TensorExpression.
@@ -4021,6 +4023,7 @@ impl PyFeynmanDiagram {
             )
             .map_err(error::tensor)?;
         TensorExpression::from_structured(py, reduction.into_expression().map_err(error::tensor)?)
+            .inspect(|_| crate::citations::record_tensor())
     }
 
     /// Reduce the finalized numerator and projector with a tensor reducer.
@@ -4059,6 +4062,7 @@ impl PyFeynmanDiagram {
             .reduce_tensor_numerator(&reducer.inner)
             .map_err(error::tensor)?;
         TensorExpression::from_structured(py, reduction.into_expression().map_err(error::tensor)?)
+            .inspect(|_| crate::citations::record_tensor())
     }
 
     /// Split the tensor numerator into scalar contributions on this topology.
@@ -4095,6 +4099,7 @@ impl PyFeynmanDiagram {
             .reduce_tensor_graphs(&reducer.inner)
             .map(|diagrams| diagrams.into_iter().map(Into::into).collect())
             .map_err(error::tensor)
+            .inspect(|_| crate::citations::record_tensor())
     }
 
     /// Return physical final-state cuts selected during generation.
@@ -4564,7 +4569,7 @@ impl PyFeynmanDiagram {
         initial_state_edges: Option<Vec<usize>>,
         numerator: Option<ConvertibleToExpression>,
     ) -> PyResult<Py<PyAny>> {
-        match method {
+        let representation = match method {
             "cff" => Py::new(
                 py,
                 PyCffRepresentation::from_diagram(
@@ -4592,7 +4597,8 @@ impl PyFeynmanDiagram {
                 Py::new(py, PyLtdRepresentation::from_diagram(py, self)?).map(Py::into_any)
             }
             _ => Err(PyValueError::new_err("method must be 'cff' or 'ltd'")),
-        }
+        };
+        representation.inspect(|_| crate::citations::record_cff())
     }
 
     /// Serialize the complete diagram to JSON text.
@@ -4919,7 +4925,7 @@ pub struct PySubgraph {}
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PySubgraph {
     /// Return a full view of the immutable original diagram, sharing the same underlying diagram.

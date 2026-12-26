@@ -469,7 +469,7 @@ fn ranges(map: Option<StringMapping<RangeInput>>) -> BTreeMap<String, Range> {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyRange {
     /// Allow every nonnegative count.
@@ -654,7 +654,7 @@ pub struct PyLoops {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyLoops {
     /// Specify total amplitude loops, including vacuum amplitudes.
@@ -783,7 +783,7 @@ pub struct PyOrders {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyOrders {
     /// Construct coupling-order bounds for diagram generation and resolved interference.
@@ -1140,7 +1140,7 @@ impl PyRestrict {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyRestrict {
     /// Restrict the particles and vertices allowed inside generated diagrams.
@@ -1299,7 +1299,7 @@ pub struct PyVeto {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyVeto {
     /// Choose the mass categories to reject.
@@ -1599,7 +1599,7 @@ impl PyTopologyRules {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyTopologyRules {
     /// Set independent topology constraints for diagram generation.
@@ -2104,7 +2104,7 @@ pub struct PyCutAmplitude {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyCutAmplitude {
     /// Constrain each amplitude separated by a physical cut.
@@ -2190,7 +2190,7 @@ pub struct PyCuts {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyCuts {
     /// Configure the enumeration of physical cuts.
@@ -2321,7 +2321,7 @@ pub struct PySymmetrize {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PySymmetrize {
     /// Choose independent external-state symmetries.
@@ -2496,7 +2496,7 @@ pub struct PyNaming {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyNaming {
     /// Leave built graph names unrequested.
@@ -2681,7 +2681,7 @@ impl PyNumeratorOptions {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyNumeratorOptions {
     /// Set numerator, diagram-name, color filtering, and loop-momentum-basis demands.
@@ -2857,7 +2857,7 @@ pub struct PySelection {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PySelection {
     /// Specify diagram inclusion, vetoes, and optional forced cuts.
@@ -3075,7 +3075,7 @@ pub struct PyGrouping {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyGrouping {
     /// Select the numerator equivalence relation and comparison settings.
@@ -3201,7 +3201,7 @@ impl PyAmplitudeOptions {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyAmplitudeOptions {
     /// Set amplitude dimension and symbols treated as real.

@@ -100,7 +100,7 @@ impl From<ParticleSelector> for PyParticleSelector {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyParticleSelector {
     /// Select a particle by its model name.

@@ -79,7 +79,8 @@ const _: () = {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_tensor_usage, on_success)]
+// Configuring a reducer is not tensor reduction: only `reduce`, and the diagram
+// methods that take a reducer, credit it and its method papers on success.
 #[pymethods]
 impl PyTensorReducer {
     /// Configure the integrated momenta and independent external basis.
@@ -318,6 +319,7 @@ impl PyTensorReducer {
         };
         let reduction = self.inner.reduce(&expression).map_err(error::tensor)?;
         TensorExpression::from_structured(py, reduction.into_expression().map_err(error::tensor)?)
+            .inspect(|_| crate::citations::record_tensor())
     }
 
     /// Return a concise description of the reducer configuration.

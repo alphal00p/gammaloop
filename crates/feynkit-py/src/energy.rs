@@ -91,7 +91,7 @@ impl PyOnShellEnergy {
     }
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyOnShellEnergy {
     /// Physical diagram edge owning this energy.
@@ -327,7 +327,7 @@ impl PyEnergySurface {
     }
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PyEnergySurface {
     /// Whether this is a physical surface or an algebraic helper ("physical" or "helper").
@@ -556,7 +556,7 @@ impl PySurfaceFactor {
     }
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_cff)]
 #[pymethods]
 impl PySurfaceFactor {
     /// Show the signed denominator and its multiplicity.

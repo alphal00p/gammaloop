@@ -29,14 +29,28 @@ const SPENSO_WRAPPER: &str = "from ..tensor_native import *\n\ninitialize_module
 
 #[test]
 fn external_binding_records_feynkit_citations() {
-    FeynkitModule::record_usage();
-    assert!(
+    let feynkit_citation = || {
         FeynkitModule::get_citations()
-            .iter()
-            .any(|citation| citation.id == "https://github.com/alphal00p/gammaloop#feynkit")
+            .into_iter()
+            .find(|citation| citation.id == "https://github.com/alphal00p/gammaloop#feynkit")
+            .unwrap()
+    };
+
+    FeynkitModule::record_usage();
+    let citation = feynkit_citation();
+    assert_eq!(
+        citation.reference,
+        "Lucien Huber, Ben Ruijl, Valentin Hirschi. FeynKit (2026)."
     );
+    assert!(!citation.reasons.is_empty());
 
     FeynkitModule::record_tensor_usage();
+    assert!(
+        feynkit_citation()
+            .reasons
+            .iter()
+            .any(|reason| reason == "Symmetry-aware covariant tensor reduction.")
+    );
     assert!(
         FeynkitModule::get_citations()
             .iter()

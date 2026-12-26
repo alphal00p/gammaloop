@@ -1732,7 +1732,10 @@ pub(super) fn amplitude_of(
     options: AmplitudeOptions,
 ) -> PyResult<PyAmplitude> {
     py.detach(move || Arc::unwrap_or_clone(set).into_amplitude(options))
-        .map(|inner| PyAmplitude { inner })
+        .map(|inner| {
+            crate::citations::record_amplitude();
+            PyAmplitude { inner }
+        })
         .map_err(|err| match err {
             GenerationError::Amplitude(err) => error::amplitude(*err),
             err => error::generation(err),
