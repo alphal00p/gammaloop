@@ -1,0 +1,68 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Stochastic FIRE: annealed Langevin FIRE with a Metropolis gate on crossings."><title>linnet::half_edge::layout::stochastic_fire - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" crossorigin as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-1ed95124.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="linnet" data-themes="" data-resource-suffix="" data-rustdoc-version="1.98.1 (48a229cea 2026-09-01)" data-channel="1.98.1" data-search-js="search-9944d736.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="stylesheet" href="../../../../theme.css"><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><div class="alphal00p-rustdoc-bar"><header class="portal-header site-header"><a class="portal-brand" href="../../../../../../../../../" aria-label="αLoop home"><img class="site-brand-logo site-brand-logo-light" src="../../../../../../assets/alphalooplogo-light.svg" alt="" aria-hidden="true"><img class="site-brand-logo site-brand-logo-dark" src="../../../../../../assets/alphalooplogo-dark.svg" alt="" aria-hidden="true"></a><nav class="portal-nav" id="portal-navigation" aria-label="Primary"><a href="../../../../../../../../../libraries/" aria-current="location">Documentation</a><a href="https://alphal00p.github.io/gammabench/ci-history/">Benchmarks</a><a href="../../../../../../../../../about/">About</a><a href="../../../../../../../../../people/">People</a><a href="../../../../../../../../../talks/">Talks</a><a href="../../../../../../../../../publications/">Publications</a></nav><div class="portal-header-actions"><button class="portal-search-button" type="button" data-search-open aria-label="Search all documentation" title="Search (⌘/Ctrl+K)"><span class="header-search-icon" aria-hidden="true"></span></button><button class="portal-theme-button" type="button" data-theme-toggle aria-label="Toggle color theme">◐</button><button class="portal-menu-button" type="button" data-portal-menu-toggle aria-controls="portal-navigation" aria-expanded="false" aria-label="Open site navigation"><span aria-hidden="true">☰</span></button></div></header></div>
+<rustdoc-topbar><h2><a href="#">Module stochastic_fire</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../../../linnet/index.html">linnet</a><span class="version">0.17.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module stochastic_<wbr>fire</a></h2><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In linnet::<wbr>half_<wbr>edge::<wbr>layout</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../../index.html">linnet</a>::<wbr><a href="../../index.html">half_edge</a>::<wbr><a href="../index.html">layout</a></div><h1>Module <span>stochastic_<wbr>fire</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../../../src/linnet/half_edge/layout/stochastic_fire.rs.html#1-2012">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Stochastic FIRE: annealed Langevin FIRE with a Metropolis gate on crossings.</p>
+<p>A single inertial loop relaxes <a href="../spring/struct.SpringChargeEnergy.html" title="struct linnet::half_edge::layout::spring::SpringChargeEnergy"><code>SpringChargeEnergy</code></a> like the
+<a href="../force/struct.ForceLayoutSession.html" title="struct linnet::half_edge::layout::force::ForceLayoutSession"><code>ForceLayoutSession</code></a>
+solver, with FIRE 2.0 mixing, an adaptive time step and the same virtual
+depth collapse. Three stochastic ingredients ride on that loop and vanish
+together as it cools, so the very same loop freezes into a deterministic
+FIRE descent without switching solvers:</p>
+<ul>
+<li>thermal Langevin kicks of size <code>sqrt(2 T dt)</code> on every movable axis, at a
+temperature <code>T</code> that decays smoothly to zero before the end of the
+schedule;</li>
+<li>a Metropolis gate that accepts a step creating <code>n</code> edge crossings only
+with probability <code>exp(-n * crossing_penalty / T)</code>, and so rejects them
+outright once cold;</li>
+<li>Metropolis crossing-escape moves that swap the endpoints of a crossing
+pair of edges, reflect one across the other, or place one at the
+barycenter of its neighbors; a move that removes crossings is briefly
+relaxed before it is judged, as in basin hopping. The deterministic
+exchanges on constrained lines of the force solver run alongside.</li>
+</ul>
+<p>The kicks carry no net translation or rotation, and while the energy is
+invariant under rotating the whole drawing the velocities lose that motion
+too, so the drawing settles instead of drifting. The lowest planar energy
+seen while hot is restored when the temperature reaches zero, if it beats
+the state the cooling arrived at; the cold tail then relaxes it to
+equilibrium.</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>cgmath::Point2;
+<span class="kw">use </span>linnet::half_edge::builder::HedgeGraphBuilder;
+<span class="kw">use </span>linnet::half_edge::layout::spring::{ParamTuning, PointConstraint, SpringChargeEnergy};
+<span class="kw">use </span>linnet::half_edge::layout::stochastic_fire::{
+    stochastic_fire_layout, StochasticFireConfig, StochasticFireSession,
+};
+<span class="kw">use </span>linnet::half_edge::HedgeGraph;
+
+<span class="comment">// A four-cycle drawn as a bow tie: its first and third edges cross.
+</span><span class="kw">let </span><span class="kw-2">mut </span>builder = HedgeGraphBuilder::&lt;PointConstraint, PointConstraint&gt;::new();
+<span class="kw">let </span>nodes: Vec&lt;<span class="kw">_</span>&gt; = (<span class="number">0</span>..<span class="number">4</span>).map(|<span class="kw">_</span>| builder.add_node(PointConstraint::default())).collect();
+<span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..<span class="number">4 </span>{
+    builder.add_edge(nodes[i], nodes[(i + <span class="number">1</span>) % <span class="number">4</span>], PointConstraint::default(), <span class="bool-val">false</span>);
+}
+<span class="kw">let </span>graph: HedgeGraph&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt; = builder.build();
+<span class="kw">let </span>corners = [(<span class="number">0.0</span>, <span class="number">0.0</span>), (<span class="number">1.0</span>, <span class="number">0.9</span>), (<span class="number">1.1</span>, <span class="number">0.0</span>), (<span class="number">0.0</span>, <span class="number">1.0</span>)].map(|(x, y)| Point2::new(x, y));
+<span class="kw">let </span>anchors = (<span class="number">0</span>..<span class="number">4</span>).map(|i| corners[i] + (corners[(i + <span class="number">1</span>) % <span class="number">4</span>] - corners[i]) * <span class="number">0.5</span>);
+<span class="kw">let </span>tune = ParamTuning { crossing_penalty: <span class="number">1.0</span>, ..ParamTuning::default() };
+<span class="kw">let </span>energy = SpringChargeEnergy::from_graph(<span class="number">4</span>, <span class="number">2.0</span>, <span class="number">2.0</span>, tune);
+<span class="kw">let </span><span class="kw-2">mut </span>state = graph.new_layout_state(
+    corners.to_vec().into(),
+    anchors.collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;().into(),
+    energy.spring_length,
+    <span class="number">0.0</span>,
+    <span class="bool-val">false</span>,
+);
+<span class="kw">let </span>cfg = StochasticFireConfig::default();
+<span class="kw">let </span><span class="kw-2">mut </span>session = StochasticFireSession::new(state.clone(), energy, cfg);
+<span class="macro">assert_eq!</span>(session.snapshot().crossings, <span class="number">1</span>);
+session.run_to_end();
+<span class="kw">let </span>frame = session.snapshot();
+<span class="macro">assert!</span>(frame.done &amp;&amp; frame.crossings == <span class="number">0 </span>&amp;&amp; frame.temperature == <span class="number">0.0</span>);
+
+<span class="comment">// The same run in one call.
+</span>stochastic_fire_layout(<span class="kw-2">&amp;mut </span>state, <span class="kw-2">&amp;</span>energy, cfg);
+<span class="macro">assert_eq!</span>(state.vertex_points, frame.vertex_points);</code></pre></div></div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.StochasticFireConfig.html" title="struct linnet::half_edge::layout::stochastic_fire::StochasticFireConfig">Stochastic<wbr>Fire<wbr>Config</a></dt><dd>The schedule of a <a href="struct.StochasticFireSession.html" title="struct linnet::half_edge::layout::stochastic_fire::StochasticFireSession"><code>StochasticFireSession</code></a>.</dd><dt><a class="struct" href="struct.StochasticFireSession.html" title="struct linnet::half_edge::layout::stochastic_fire::StochasticFireSession">Stochastic<wbr>Fire<wbr>Session</a></dt><dd>An annealed Langevin FIRE solver that can be advanced frame by frame and
+steered like a
+<a href="../force/struct.ForceLayoutSession.html" title="struct linnet::half_edge::layout::force::ForceLayoutSession"><code>ForceLayoutSession</code></a>.</dd><dt><a class="struct" href="struct.StochasticFireSnapshot.html" title="struct linnet::half_edge::layout::stochastic_fire::StochasticFireSnapshot">Stochastic<wbr>Fire<wbr>Snapshot</a></dt><dd>One frame of a <a href="struct.StochasticFireSession.html" title="struct linnet::half_edge::layout::stochastic_fire::StochasticFireSession"><code>StochasticFireSession</code></a>; see the example on
+<a href="struct.StochasticFireSession.html#method.set_drag_node" title="method linnet::half_edge::layout::stochastic_fire::StochasticFireSession::set_drag_node"><code>StochasticFireSession::set_drag_node</code></a>.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.stochastic_fire_layout.html" title="fn linnet::half_edge::layout::stochastic_fire::stochastic_fire_layout">stochastic_<wbr>fire_<wbr>layout</a></dt><dd>Lay out <code>state</code> with a <a href="struct.StochasticFireSession.html" title="struct linnet::half_edge::layout::stochastic_fire::StochasticFireSession"><code>StochasticFireSession</code></a> run to its end; see the
+module example.</dd></dl></section></div></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

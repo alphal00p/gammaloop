@@ -3671,6 +3671,34 @@
     "text": "Construct the oriented cut-propagator distributions, separately from\nthe remaining numerator, uncut propagators, and global factors.\n\nExamples\n--------\nUsing the setup in the ``DiagramCut`` class example:\n\n>>> factors = diagram.cuts[0].propagators(edge_powers={2: 2})\n>>> distributions = [factor.to_expression() for factor in factors]\n\nParameters\n----------\nedge_powers : mapping[int, int] or None, optional\n    Positive propagator powers by diagram edge ID; omitted edges have power one.\nprescription : int, optional\n    Sign of the imaginary prescription, either +1 or -1.\nnormalization : Expression or None, optional\n    Explicit replacement normalization; defaults to -2*pi*i. def propagators(self, *, edge_powers: Optional[Mapping[int, int]] = None, prescription: int = 1, normalization: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None) -> list[CutPropagator]:"
   },
   {
+    "title": "symbolica.community.hepkit.diagram.DiagramCut.render",
+    "summary": "Render this physical cut interactively in Marimo, Jupyter, and IPython.",
+    "href": "reference/python/hepkit-diagram/DiagramCut/#exports-diagramcut-render-method",
+    "kind": "python-api",
+    "text": "Render this physical cut interactively in Marimo, Jupyter, and IPython.\n\nDraws hollow left ($L$) vs solid right ($R$) vertices, split cut\npropagators, red dashed final-state cut ray + puncture + flag, and blue\ninitial-state seam rays (or the canonical conformal annulus when\n``view=\"annulus\"`` or ``style=DiagramStyle(annulus=True)``).\n\nPass ``live=True`` for direct-drag live ImPrEd WASM layout (in the exact\nrequested ``view``, with no extra gallery chrome) and ``animate=True``\n(or ``view=\"annulus-animate\"``) for smooth strip-to-conformal-annulus animation.\n\nExamples\n--------\n>>> view = cut.render(momenta=True)\n>>> ann_view = cut.render(view=\"annulus\", momenta=True)\n>>> live_view = cut.render(momenta=True, live=True)\n>>> anim_view = cut.render(view=\"annulus\", animate=True, momenta=True)\n\nParameters\n----------\nview : {\"strip\", \"annulus\", \"annulus-animate\"} or None, optional\n    Projection mode; defaults to the strip view (or ``style.annulus``).\nconfig : RenderSettings or None, optional\n    Immutable layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nlive : bool, optional\n    Enable direct-drag live ImPrEd WASM layout on the displayed view.\nanimate : bool, optional\n    Animate the conformal strip-to-annulus wrap for cross-section diagrams. def render(self, *, view: Optional[str] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, live: bool = False, animate: bool = False) -> Any:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramCut.to_svg",
+    "summary": "Export a static SVG of this physical cut with the same options as render.",
+    "href": "reference/python/hepkit-diagram/DiagramCut/#exports-diagramcut-to-svg-method",
+    "kind": "python-api",
+    "text": "Export a static SVG of this physical cut with the same options as ``render``.\n\nExamples\n--------\n>>> svg = cut.to_svg(momenta=True, browser=\"chromium\")\n\nParameters\n----------\nview : {\"strip\", \"annulus\"} or None, optional\n    Projection mode; defaults to the strip view (or ``style.annulus``).\nconfig : RenderSettings or None, optional\n    Immutable layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly. def to_svg(self, *, view: Optional[str] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, browser: Optional[str] = None) -> str:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramCut.to_html",
+    "summary": "Export a complete static HTML figure of this physical cut with the same options as render.",
+    "href": "reference/python/hepkit-diagram/DiagramCut/#exports-diagramcut-to-html-method",
+    "kind": "python-api",
+    "text": "Export a complete static HTML figure of this physical cut with the same options as ``render``.\n\nExamples\n--------\n>>> html = cut.to_html(momenta=True, browser=\"chromium\")\n\nParameters\n----------\nview : {\"strip\", \"annulus\"} or None, optional\n    Projection mode; defaults to the strip view (or ``style.annulus``).\nconfig : RenderSettings or None, optional\n    Immutable layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly. def to_html(self, *, view: Optional[str] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, browser: Optional[str] = None) -> str:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramCut._repr_mimebundle_",
+    "summary": "Render this physical cut interactively in Marimo, Jupyter, and IPython.",
+    "href": "reference/python/hepkit-diagram/DiagramCut/#exports-diagramcut-repr-mimebundle-method",
+    "kind": "python-api",
+    "text": "Render this physical cut interactively in Marimo, Jupyter, and IPython.\n\nExamples\n--------\n>>> from IPython.display import display\n>>> display(cut)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response. def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:"
+  },
+  {
     "title": "symbolica.community.hepkit.diagram.DiagramCutSide",
     "summary": "One amplitude region of a physical cut, with generation metadata.",
     "href": "reference/python/hepkit-diagram/DiagramCutSide/",
@@ -3879,6 +3907,83 @@
     "href": "reference/python/hepkit-diagram/DiagramError/",
     "kind": "python-api",
     "text": "Invalid Feynman-diagram topology, annotation, or model reference. Invalid Feynman-diagram topology, annotation, or model reference.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> result = process.generate_diagrams(loops=1)\n>>> diagram = result.diagrams[0]\n>>> try:\n...     diagram.with_loop_momentum_edges([])\n... except hep.diagram.DiagramError as error:\n...     message = str(error) class DiagramError(FeynkitError):"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery",
+    "summary": "A self-contained interactive HTML diagram gallery and live-layout player.",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/",
+    "kind": "python-api",
+    "text": "A self-contained interactive HTML diagram gallery and live-layout player. A self-contained interactive HTML diagram gallery and live-layout player.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> diagram = process.generate_diagrams(loops=1, name_prefix=\"D\").diagrams[0]\n>>> gal = diagram.gallery(momenta=True)\n>>> len(gal) >= 1\nTrue class DiagramGallery:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery constructor",
+    "summary": "Build an interactive :class:DiagramGallery from any sequence of :class:FeynmanDiagram",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/#exports-diagramgallery-new-associatedfunction",
+    "kind": "python-api",
+    "text": "Build an interactive :class:`DiagramGallery` from any sequence of :class:`FeynmanDiagram`\nand/or :class:`DiagramCut` objects.\n\nExamples\n--------\n>>> gal = hep.diagram.DiagramGallery([diagram], title=\"Diagrams\", momenta=True)\n>>> len(gal)\n1\n\nParameters\n----------\nitems : iterable[FeynmanDiagram | DiagramCut]\n    Diagrams and/or physical cuts to include in the gallery.\ntitle : str, optional\n    Title shown in the gallery header.\nviews : list[str] or None, optional\n    Projection views per card (``\"strip\"`` and/or ``\"annulus\"``). Cards\n    without an applicable view, including for an empty list, show the strip view.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in each diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis applied to matching diagrams.\nlive : bool, optional\n    Enable live ImPrEd WASM dragging on gallery cards.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly. def __new__(cls, items: Any, *, title: str = 'Feynman Diagrams', views: Optional[Sequence[str]] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, live: bool = False, browser: Optional[str] = None) -> DiagramGallery:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery.to_html",
+    "summary": "Return the self-contained HTML5 document string.",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/#exports-diagramgallery-to-html-method",
+    "kind": "python-api",
+    "text": "Return the self-contained HTML5 document string.\n\nExamples\n--------\n>>> html = gal.to_html()\n>>> \"<html\" in html\nTrue def to_html(self) -> str:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery.save",
+    "summary": "Write the interactive HTML gallery to path.",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/#exports-diagramgallery-save-method",
+    "kind": "python-api",
+    "text": "Write the interactive HTML gallery to ``path``.\n\nExamples\n--------\n>>> import pathlib, tempfile\n>>> with tempfile.TemporaryDirectory() as tmp:\n...     path = pathlib.Path(tmp) / \"diagrams.html\"\n...     gal.save(path)\n...     assert path.read_text() == gal.to_html()\n\nParameters\n----------\npath : os.PathLike or str\n    Destination HTML file path to write. def save(self, path: str | os.PathLike | pathlib.Path) -> None:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery.open",
+    "summary": "Write the gallery to a temporary HTML file and open it in the default web browser.",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/#exports-diagramgallery-open-method",
+    "kind": "python-api",
+    "text": "Write the gallery to a temporary HTML file and open it in the default web browser.\n\nExamples\n--------\n>>> path = gal.open() def open(self) -> str:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery.__len__",
+    "summary": "Return the number of diagram cards in this gallery.",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/#exports-diagramgallery-len-method",
+    "kind": "python-api",
+    "text": "Return the number of diagram cards in this gallery.\n\nExamples\n--------\n>>> len(gal) >= 1\nTrue def __len__(self) -> int:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery.__repr__",
+    "summary": "Return a concise summary of the gallery title and card count.",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/#exports-diagramgallery-repr-method",
+    "kind": "python-api",
+    "text": "Return a concise summary of the gallery title and card count.\n\nExamples\n--------\n>>> \"DiagramGallery(\" in repr(gal)\nTrue def __repr__(self) -> str:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery._repr_html_",
+    "summary": "Render the gallery inside an inline srcdoc iframe in Jupyter and HTML hosts.",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/#exports-diagramgallery-repr-html-method",
+    "kind": "python-api",
+    "text": "Render the gallery inside an inline ``srcdoc`` iframe in Jupyter and HTML hosts.\n\nExamples\n--------\n>>> \"<iframe\" in gal._repr_html_()\nTrue def _repr_html_(self) -> str:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery._display_",
+    "summary": "Marimo display hook: embed via inline srcdoc iframe inside marimo.Html",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/#exports-diagramgallery-display-method",
+    "kind": "python-api",
+    "text": "Marimo display hook: embed via inline ``srcdoc`` iframe inside ``marimo.Html``\nso the diagram arrives over the active compressed WebSocket with zero ``/@file/``\nHTML round-trip, while serving the ImPrEd WASM kernel lazily out-of-band (and\ncaching the compiled WASM module across notebook iframes via ``window.parent``).\n\nExamples\n--------\n>>> html_el = gal._display_() def _display_(self) -> Any:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery._mime_",
+    "summary": "Marimo MIME protocol hook delegating to :meth:_display_.",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/#exports-diagramgallery-mime-method",
+    "kind": "python-api",
+    "text": "Marimo MIME protocol hook delegating to :meth:`_display_`.\n\nExamples\n--------\n>>> mime, data = gal._mime_() def _mime_(self) -> Any:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramGallery._repr_mimebundle_",
+    "summary": "Return a Jupyter/IPython MIME bundle for this gallery.",
+    "href": "reference/python/hepkit-diagram/DiagramGallery/#exports-diagramgallery-repr-mimebundle-method",
+    "kind": "python-api",
+    "text": "Return a Jupyter/IPython MIME bundle for this gallery.\n\nExamples\n--------\n>>> bundle = gal._repr_mimebundle_()\n>>> \"text/html\" in bundle\nTrue\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response. def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:"
   },
   {
     "title": "symbolica.community.hepkit.diagram.DiagramGroup",
@@ -4105,6 +4210,41 @@
     "text": "Separate the incoming states of a cross-section drawing.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(split_initial_state=True).split_initial_state\nTrue def split_initial_state(self) -> Optional[bool]:"
   },
   {
+    "title": "symbolica.community.hepkit.diagram.DiagramStyle.show_seam_cuts",
+    "summary": "Draw vertical cobalt-blue initial-state seam rays on opened cross-sections.",
+    "href": "reference/python/hepkit-diagram/DiagramStyle/#exports-diagramstyle-show-seam-cuts-getter",
+    "kind": "python-api",
+    "text": "Draw vertical cobalt-blue initial-state seam rays on opened cross-sections.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(show_seam_cuts=True).show_seam_cuts\nTrue def show_seam_cuts(self) -> Optional[bool]:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramStyle.annulus",
+    "summary": "Render periodic cross-section diagrams on the canonical conformal annulus.",
+    "href": "reference/python/hepkit-diagram/DiagramStyle/#exports-diagramstyle-annulus-getter",
+    "kind": "python-api",
+    "text": "Render periodic cross-section diagrams on the canonical conformal annulus.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(annulus=True).annulus\nTrue def annulus(self) -> Optional[bool]:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramStyle.external_length",
+    "summary": "Uniform external half-edge length scale (impred-external-length).",
+    "href": "reference/python/hepkit-diagram/DiagramStyle/#exports-diagramstyle-external-length-getter",
+    "kind": "python-api",
+    "text": "Uniform external half-edge length scale (`impred-external-length`).\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(external_length=2.0).external_length\n2.0 def external_length(self) -> Optional[float]:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramStyle.cut",
+    "summary": "Index of a physical cut in diagram.cuts to overlay with L/R vertices and cut ray.",
+    "href": "reference/python/hepkit-diagram/DiagramStyle/#exports-diagramstyle-cut-getter",
+    "kind": "python-api",
+    "text": "Index of a physical cut in ``diagram.cuts`` to overlay with L/R vertices and cut ray.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(cut=0).cut\n0 def cut(self) -> Optional[int]:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramStyle.cut_edges",
+    "summary": "Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray.",
+    "href": "reference/python/hepkit-diagram/DiagramStyle/#exports-diagramstyle-cut-edges-getter",
+    "kind": "python-api",
+    "text": "Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(cut_edges=[1, 2]).cut_edges\n[1, 2] def cut_edges(self) -> Optional[list[int]]:"
+  },
+  {
     "title": "symbolica.community.hepkit.diagram.DiagramStyle.debug",
     "summary": "Show both vertex and edge indices unless individually overridden.",
     "href": "reference/python/hepkit-diagram/DiagramStyle/#exports-diagramstyle-debug-getter",
@@ -4116,7 +4256,28 @@
     "summary": "Select physics presentation without changing graph layout or drawing settings.",
     "href": "reference/python/hepkit-diagram/DiagramStyle/#exports-diagramstyle-new-associatedfunction",
     "kind": "python-api",
-    "text": "Select physics presentation without changing graph layout or drawing settings.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle(show_particle=False, show_momentum=True)\n\nParameters\n----------\nshow_particle : bool or None, optional\n    Show particle labels; None preserves the renderer default.\nshow_momentum : bool or None, optional\n    Show momentum labels; None follows the render request.\nshow_edge_index : bool or None, optional\n    Show the physical edge indices.\nshow_node_index : bool or None, optional\n    Show the physical vertex indices.\nmomentum_arrows : bool or None, optional\n    Draw momentum arrows beside particle lines.\nsplit_initial_state : bool or None, optional\n    Separate the incoming states of a cross-section drawing.\ndebug : bool or None, optional\n    Show both vertex and edge indices unless individually overridden. def __new__(cls, *, show_particle: Optional[bool] = None, show_momentum: Optional[bool] = None, show_edge_index: Optional[bool] = None, show_node_index: Optional[bool] = None, momentum_arrows: Optional[bool] = None, split_initial_state: Optional[bool] = None, debug: Optional[bool] = None) -> DiagramStyle:"
+    "text": "Select physics presentation without changing graph layout or drawing settings.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle(show_particle=False, show_momentum=True)\n\nParameters\n----------\nshow_particle : bool or None, optional\n    Show particle labels; None preserves the renderer default.\nshow_momentum : bool or None, optional\n    Show momentum labels; None follows the render request.\nshow_edge_index : bool or None, optional\n    Show the physical edge indices.\nshow_node_index : bool or None, optional\n    Show the physical vertex indices.\nmomentum_arrows : bool or None, optional\n    Draw momentum arrows beside particle lines.\nsplit_initial_state : bool or None, optional\n    Separate the incoming states of a cross-section drawing.\nshow_seam_cuts : bool or None, optional\n    Draw vertical cobalt-blue initial-state seam rays on opened cross-sections.\nannulus : bool or None, optional\n    Render periodic cross-section diagrams on the canonical conformal annulus.\nexternal_length : float or None, optional\n    Uniform external half-edge length scale (`impred-external-length`).\ncut : int or None, optional\n    Index of a physical cut in ``diagram.cuts`` to draw with L/R vertices and cut ray.\ncut_edges : list[int] or None, optional\n    Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray.\ndebug : bool or None, optional\n    Show both vertex and edge indices unless individually overridden. def __new__(cls, *, show_particle: Optional[bool] = None, show_momentum: Optional[bool] = None, show_edge_index: Optional[bool] = None, show_node_index: Optional[bool] = None, momentum_arrows: Optional[bool] = None, split_initial_state: Optional[bool] = None, show_seam_cuts: Optional[bool] = None, annulus: Optional[bool] = None, external_length: Optional[float] = None, cut: Optional[int] = None, cut_edges: Optional[Sequence[int]] = None, debug: Optional[bool] = None) -> DiagramStyle:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramStyle.replace",
+    "summary": "Return a copy of this style with the provided fields replaced.",
+    "href": "reference/python/hepkit-diagram/DiagramStyle/#exports-diagramstyle-replace-method",
+    "kind": "python-api",
+    "text": "Return a copy of this style with the provided fields replaced.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle(show_momentum=False).replace(show_momentum=True)\n>>> style.show_momentum\nTrue\n\nParameters\n----------\nshow_particle : bool or None, optional\n    Override whether particle symbols are drawn on edges.\nshow_momentum : bool or None, optional\n    Override whether routed momentum labels are drawn on edges.\nshow_edge_index : bool or None, optional\n    Override whether internal/external edge indices are shown.\nshow_node_index : bool or None, optional\n    Override whether vertex indices are shown.\nmomentum_arrows : bool or None, optional\n    Override whether momentum arrows accompany momentum labels.\nsplit_initial_state : bool or None, optional\n    Override whether sewn initial-state edges are split at left/right seams.\nshow_seam_cuts : bool or None, optional\n    Override whether blue initial-state seam cut lines are drawn.\nannulus : bool or None, optional\n    Override whether split cross sections are conformally wrapped onto an annulus.\nexternal_length : float or None, optional\n    Override the positive external leg length in layout units.\ncut : int or None, optional\n    Highlight the physical cut with this index (clears ``cut_edges``).\ncut_edges : list[int] or None, optional\n    Highlight an explicit list of edge indices as a cut (clears ``cut``).\ndebug : bool or None, optional\n    Override debug overlay display (vertex and edge indices). def replace(self, *, show_particle: Optional[bool] = None, show_momentum: Optional[bool] = None, show_edge_index: Optional[bool] = None, show_node_index: Optional[bool] = None, momentum_arrows: Optional[bool] = None, split_initial_state: Optional[bool] = None, show_seam_cuts: Optional[bool] = None, annulus: Optional[bool] = None, external_length: Optional[float] = None, cut: Optional[int] = None, cut_edges: Optional[Sequence[int]] = None, debug: Optional[bool] = None) -> DiagramStyle:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramStyle.preset_annulus",
+    "summary": "Preset for canonical conformal annulus rendering.",
+    "href": "reference/python/hepkit-diagram/DiagramStyle/#exports-diagramstyle-preset-annulus-associatedfunction",
+    "kind": "python-api",
+    "text": "Preset for canonical conformal annulus rendering.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle.preset_annulus()\n>>> style.annulus\nTrue def preset_annulus() -> DiagramStyle:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.DiagramStyle.preset_debug",
+    "summary": "Preset showing vertex and edge indices for debugging.",
+    "href": "reference/python/hepkit-diagram/DiagramStyle/#exports-diagramstyle-preset-debug-associatedfunction",
+    "kind": "python-api",
+    "text": "Preset showing vertex and edge indices for debugging.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle.preset_debug()\n>>> style.debug\nTrue def preset_debug() -> DiagramStyle:"
   },
   {
     "title": "symbolica.community.hepkit.diagram.DiagramStyle.__repr__",
@@ -4634,14 +4795,42 @@
     "summary": "Prepare a browser-measured view using the shared physics renderer.",
     "href": "reference/python/hepkit-diagram/FeynmanDiagram/#exports-feynmandiagram-render-method",
     "kind": "python-api",
-    "text": "Prepare a browser-measured view using the shared physics renderer.\n\nThe notebook browser measures MathML labels and titles, then Rust draws\ngraph geometry. ``LayoutSettings(impred_labels=True)`` refines the layout\naround those measurements. Scripts must supply measurements or explicitly\nselect a browser with ``drawing.measured(browser=\"chromium\")`` before export.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> from symbolica.community.graph import LayoutSettings, RenderSettings\n>>> settings = RenderSettings(\n...     layouts=LayoutSettings(impred_steps=100))\n>>> drawing = diagram.render(momenta=True, config=settings, style=hep.diagram.DiagramStyle(show_particle=False))\n>>> drawing\n>>> svg = drawing.measured(browser=\"chromium\").to_svg()\n>>> drawing = diagram.render(lmb=next(iter(diagram.loop_momentum_bases())))\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings or None, optional\n    Immutable layout, styling, and physics overrides. Use ``help(RenderSettings)``\n    and ``help(LayoutSettings)`` to list the supported options.\n    Cross sections open initial-state connections by default; set\n    ``split_initial_state=False`` to draw the sewn graph.\nmomenta : bool, optional\n    Show momentum arrows and labels routed in the diagram's stored basis.\n    Explicit fields in ``style`` override these display defaults.\nlmb : LoopMomentumBasis or None, optional\n    Explicit routing from this diagram; also enables momentum display.\n    Rendering never changes the diagram's stored loop-momentum basis.\nhighlight : Subgraph or None, optional\n    Highlight a region while preserving the full diagram as muted context.\n    A Subgraph highlights its own region by default. def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None) -> DiagramView:"
+    "text": "Prepare a browser-measured view using the shared physics renderer.\n\nThe notebook browser measures MathML labels and titles, then Rust draws\ngraph geometry. ``LayoutSettings(impred_labels=True)`` refines the layout\naround those measurements. Scripts must supply measurements or explicitly\nselect a browser with ``drawing.measured(browser=\"chromium\")`` before export.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> from symbolica.community.graph import LayoutSettings, RenderSettings\n>>> settings = RenderSettings(\n...     layouts=LayoutSettings(impred_steps=100))\n>>> drawing = diagram.render(momenta=True, config=settings, style=hep.diagram.DiagramStyle(show_particle=False))\n>>> drawing\n>>> svg = drawing.measured(browser=\"chromium\").to_svg()\n>>> drawing = diagram.render(lmb=next(iter(diagram.loop_momentum_bases())))\n\nParameters\n----------\nview : {\"strip\", \"annulus\", \"annulus-animate\"} or None, optional\n    Projection mode; defaults to the strip view (or ``style.annulus``).\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings or None, optional\n    Immutable layout, styling, and physics overrides. Use ``help(RenderSettings)``\n    and ``help(LayoutSettings)`` to list the supported options.\n    Cross sections open initial-state connections by default; set\n    ``split_initial_state=False`` to draw the sewn graph.\nmomenta : bool, optional\n    Show momentum arrows and labels routed in the diagram's stored basis.\n    Explicit fields in ``style`` override these display defaults.\nlmb : LoopMomentumBasis or None, optional\n    Explicit routing from this diagram; also enables momentum display.\n    Rendering never changes the diagram's stored loop-momentum basis.\nhighlight : Subgraph or None, optional\n    Highlight a region while preserving the full diagram as muted context.\n    A Subgraph highlights its own region by default.\nlive : bool, optional\n    Enable direct-drag live ImPrEd WASM layout on the displayed view.\nanimate : bool, optional\n    Animate the conformal strip-to-annulus wrap for cross-section diagrams. def render(self, *, view: Optional[str] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None, live: bool = False, animate: bool = False) -> Any:"
   },
   {
     "title": "symbolica.community.hepkit.diagram.FeynmanDiagram.to_html",
     "summary": "Export a complete static HTML figure with the same options as render.",
     "href": "reference/python/hepkit-diagram/FeynmanDiagram/#exports-feynmandiagram-to-html-method",
     "kind": "python-api",
-    "text": "Export a complete static HTML figure with the same options as ``render``.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> import marimo as mo\n>>> mo.iframe(diagram.to_html(momenta=True, browser=\"chromium\"))\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style settings, as in ``render``.\nmomenta : bool, optional\n    Draw momentum arrows and labels in the stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Routing from this diagram; also enables momentum display.\nhighlight : Subgraph or None, optional\n    Region to highlight in the complete diagram.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly.\n    Defaults use a completed measurement, optional Typst, or estimated\n    MathML label sizes. For exact notebook measurements, use\n    ``render().measured().to_html()`` on the displayed view instead. def to_html(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None, browser: Optional[str] = None) -> str:"
+    "text": "Export a complete static HTML figure with the same options as ``render``.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> import marimo as mo\n>>> mo.iframe(diagram.to_html(momenta=True, browser=\"chromium\"))\n\nParameters\n----------\nview : {\"strip\", \"annulus\"} or None, optional\n    Projection mode; defaults to the strip view (or ``style.annulus``).\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style settings, as in ``render``.\nmomenta : bool, optional\n    Draw momentum arrows and labels in the stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Routing from this diagram; also enables momentum display.\nhighlight : Subgraph or None, optional\n    Region to highlight in the complete diagram.\nlive : bool, optional\n    Embed live ImPrEd WASM dragging into the exported standalone HTML.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly.\n    Defaults use a completed measurement, optional Typst, or estimated\n    MathML label sizes. For exact notebook measurements, use\n    ``render().measured().to_html()`` on the displayed view instead. def to_html(self, *, view: Optional[str] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None, live: bool = False, browser: Optional[str] = None) -> str:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.FeynmanDiagram.gallery",
+    "summary": "Build a displayable :class:DiagramGallery covering this diagram and its selected",
+    "href": "reference/python/hepkit-diagram/FeynmanDiagram/#exports-feynmandiagram-gallery-method",
+    "kind": "python-api",
+    "text": "Build a displayable :class:`DiagramGallery` covering this diagram and its selected\nphysical cuts (with Strip, Annulus, and side-by-side Both comparison + linked hover).\n\nExamples\n--------\n>>> gal = diagram.gallery(momenta=True)\n>>> len(gal) >= 1\nTrue\n\nParameters\n----------\ncuts : list[int] or None, optional\n    Physical cut indices to include; defaults to all cuts on this diagram.\nviews : list[str] or None, optional\n    Projection views per card (``\"strip\"`` and/or ``\"annulus\"``).\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nlive : bool, optional\n    Enable live ImPrEd WASM dragging on gallery cards.\ninclude_trace : bool, optional\n    Record the full ImPrEd solver trajectory for replay controls.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly. def gallery(self, *, cuts: Optional[Sequence[int]] = None, views: Optional[Sequence[str]] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, live: bool = False, include_trace: bool = False, browser: Optional[str] = None) -> DiagramGallery:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.FeynmanDiagram.to_gallery_html",
+    "summary": "Export a self-contained interactive HTML gallery string (shorthand for gallery(...).to_html()).",
+    "href": "reference/python/hepkit-diagram/FeynmanDiagram/#exports-feynmandiagram-to-gallery-html-method",
+    "kind": "python-api",
+    "text": "Export a self-contained interactive HTML gallery string (shorthand for ``gallery(...).to_html()``).\n\nExamples\n--------\n>>> html = diagram.to_gallery_html(momenta=True)\n>>> \"<html\" in html\nTrue\n\nParameters\n----------\ncuts : list[int] or None, optional\n    Physical cut indices to include; defaults to all cuts on this diagram.\nviews : list[str] or None, optional\n    Projection views per card (``\"strip\"`` and/or ``\"annulus\"``).\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nlive : bool, optional\n    Enable live ImPrEd WASM dragging on gallery cards.\ninclude_trace : bool, optional\n    Record the full ImPrEd solver trajectory for replay controls.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly. def to_gallery_html(self, *, cuts: Optional[Sequence[int]] = None, views: Optional[Sequence[str]] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, live: bool = False, include_trace: bool = False, browser: Optional[str] = None) -> str:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.FeynmanDiagram.watch_layout",
+    "summary": "Record the ImPrEd (+ optional Conformal Wrap) solver trajectory and return an",
+    "href": "reference/python/hepkit-diagram/FeynmanDiagram/#exports-feynmandiagram-watch-layout-method",
+    "kind": "python-api",
+    "text": "Record the ImPrEd (+ optional Conformal Wrap) solver trajectory and return an\nauto-playing :class:`DiagramGallery` player widget for notebooks or standalone HTML.\n\nExamples\n--------\n>>> player = diagram.watch_layout(annulus=True, momenta=True)\n>>> len(player)\n1\n\nParameters\n----------\nannulus : bool, optional\n    Include the conformal strip-to-annulus wrap phase for cross sections.\ncut : int or None, optional\n    Optional physical cut index to overlay during replay.\nprogress_every : int, optional\n    Number of ImPrEd iterations between recorded trace frames.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly. def watch_layout(self, *, annulus: bool = True, cut: Optional[int] = None, progress_every: int = 4, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, browser: Optional[str] = None) -> DiagramGallery:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.FeynmanDiagram.impred_stream",
+    "summary": "Start an interactive, crossing-free live linnet::ImpredLayoutSession",
+    "href": "reference/python/hepkit-diagram/FeynmanDiagram/#exports-feynmandiagram-impred-stream-method",
+    "kind": "python-api",
+    "text": "Start an interactive, crossing-free live `linnet::ImpredLayoutSession`\nstream bound to this diagram's geometry.\n\nReturns an `ImpredStream` with `.frame()`, `.step(iterations=1)`,\n`.set_drag(node, x, y)`, `.clear_drag()`, `.set_pinned(node, pinned)`,\n`.clear_pins()`, and `.reheat(warm_u=0.25)` for driving live ImPrEd\ndirectly from Python / Marimo / Jupyter widgets.\n\nExamples\n--------\n>>> stream = diagram.impred_stream()\n>>> frame = stream.step(5)\n>>> frame[\"iteration\"] >= 5\nTrue\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Include routed momentum metadata when building the scene.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram. def impred_stream(self, *, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None) -> ImpredStream:"
   },
   {
     "title": "symbolica.community.hepkit.diagram.FeynmanDiagram._repr_mimebundle_",
@@ -4992,6 +5181,76 @@
     "href": "reference/python/hepkit-diagram/Grouping/#exports-grouping-repr-method",
     "kind": "python-api",
     "text": "Return a compact representation of the configured options.\n\nExamples\n--------\n>>> assert \"Grouping\" in repr(hep.diagram.Grouping()) def __repr__(self) -> str:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.ImpredStream",
+    "summary": "Interactive, crossing-free live ImPrEd solver stream bound to a FeynmanDiagram.",
+    "href": "reference/python/hepkit-diagram/ImpredStream/",
+    "kind": "python-api",
+    "text": "Interactive, crossing-free live ImPrEd solver stream bound to a `FeynmanDiagram`. Interactive, crossing-free live ImPrEd solver stream bound to a `FeynmanDiagram`.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> diagram = process.generate_diagrams(loops=1, name_prefix=\"D\").diagrams[0]\n>>> stream = diagram.impred_stream()\n>>> frame = stream.step(5)\n>>> frame[\"iteration\"] >= 5\nTrue class ImpredStream:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.ImpredStream.frame",
+    "summary": "Snapshot the current geometry without advancing the solver.",
+    "href": "reference/python/hepkit-diagram/ImpredStream/#exports-impredstream-frame-method",
+    "kind": "python-api",
+    "text": "Snapshot the current geometry without advancing the solver.\n\nExamples\n--------\n>>> snap = stream.frame()\n>>> \"nodes\" in snap\nTrue def frame(self) -> dict:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.ImpredStream.step",
+    "summary": "Advance the live linnet::ImpredLayoutSession by iterations crossing-free steps.",
+    "href": "reference/python/hepkit-diagram/ImpredStream/#exports-impredstream-step-method",
+    "kind": "python-api",
+    "text": "Advance the live `linnet::ImpredLayoutSession` by `iterations` crossing-free steps.\n\nExamples\n--------\n>>> frame = stream.step(5)\n>>> frame[\"iteration\"] >= 5\nTrue\n\nParameters\n----------\niterations : int, optional\n    Number of ImPrEd solver iterations to execute. def step(self, iterations: int = 1) -> dict:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.ImpredStream.set_drag",
+    "summary": "Pull vertex node toward (x, y) under ImPrEd's crossing-free constraints.",
+    "href": "reference/python/hepkit-diagram/ImpredStream/#exports-impredstream-set-drag-method",
+    "kind": "python-api",
+    "text": "Pull vertex `node` toward `(x, y)` under ImPrEd's crossing-free constraints.\n\nExamples\n--------\n>>> stream.set_drag(0, 1.0, 0.5)\n\nParameters\n----------\nnode : int\n    Zero-based vertex index to drag.\nx : float\n    Target horizontal coordinate in layout units.\ny : float\n    Target vertical coordinate in layout units. def set_drag(self, node: int, x: float, y: float) -> None:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.ImpredStream.set_drag_edge",
+    "summary": "Pull an internal edge midpoint or dangling half-edge tip toward (x, y)",
+    "href": "reference/python/hepkit-diagram/ImpredStream/#exports-impredstream-set-drag-edge-method",
+    "kind": "python-api",
+    "text": "Pull an internal edge midpoint or dangling half-edge tip toward `(x, y)`\nunder ImPrEd's crossing-free constraints.\n\nExamples\n--------\n>>> stream.set_drag_edge(0, 0.5, 0.5)\n\nParameters\n----------\nedge : int\n    Zero-based edge index to drag.\nx : float\n    Target horizontal coordinate in layout units.\ny : float\n    Target vertical coordinate in layout units. def set_drag_edge(self, edge: int, x: float, y: float) -> None:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.ImpredStream.set_drag_seam_pair",
+    "summary": "Pull a glued pair of left/right seam half-edges together to strip height y.",
+    "href": "reference/python/hepkit-diagram/ImpredStream/#exports-impredstream-set-drag-seam-pair-method",
+    "kind": "python-api",
+    "text": "Pull a glued pair of left/right seam half-edges together to strip height `y`.\n\nExamples\n--------\n>>> stream.set_drag_seam_pair(0, 1, 0.25)\n\nParameters\n----------\nleft_edge : int\n    Zero-based index of the left-seam half-edge.\nright_edge : int\n    Zero-based index of the right-seam half-edge.\ny : float\n    Shared vertical strip coordinate in layout units. def set_drag_seam_pair(self, left_edge: int, right_edge: int, y: float) -> None:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.ImpredStream.clear_drag",
+    "summary": "Release any active vertex drag and leave a warm relaxation tail.",
+    "href": "reference/python/hepkit-diagram/ImpredStream/#exports-impredstream-clear-drag-method",
+    "kind": "python-api",
+    "text": "Release any active vertex drag and leave a warm relaxation tail.\n\nExamples\n--------\n>>> stream.clear_drag() def clear_drag(self) -> None:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.ImpredStream.set_pinned",
+    "summary": "Pin or unpin vertex node at its current position.",
+    "href": "reference/python/hepkit-diagram/ImpredStream/#exports-impredstream-set-pinned-method",
+    "kind": "python-api",
+    "text": "Pin or unpin vertex `node` at its current position.\n\nExamples\n--------\n>>> stream.set_pinned(0, True)\n\nParameters\n----------\nnode : int\n    Zero-based vertex index to pin or unpin.\npinned : bool\n    Whether the vertex remains fixed during subsequent iterations. def set_pinned(self, node: int, pinned: bool) -> None:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.ImpredStream.clear_pins",
+    "summary": "Unpin all user-pinned vertices.",
+    "href": "reference/python/hepkit-diagram/ImpredStream/#exports-impredstream-clear-pins-method",
+    "kind": "python-api",
+    "text": "Unpin all user-pinned vertices.\n\nExamples\n--------\n>>> stream.clear_pins() def clear_pins(self) -> None:"
+  },
+  {
+    "title": "symbolica.community.hepkit.diagram.ImpredStream.reheat",
+    "summary": "Reheat the cooling schedule to warm_u in [0, 1).",
+    "href": "reference/python/hepkit-diagram/ImpredStream/#exports-impredstream-reheat-method",
+    "kind": "python-api",
+    "text": "Reheat the cooling schedule to `warm_u` in `[0, 1)`.\n\nExamples\n--------\n>>> stream.reheat(0.25)\n\nParameters\n----------\nwarm_u : float, optional\n    Normalized schedule coordinate in ``[0, 1)`` to rewind to. def reheat(self, warm_u: float = 0.25) -> None:"
   },
   {
     "title": "symbolica.community.hepkit.diagram.LoopCounts",
@@ -8497,7 +8756,14 @@
     "summary": "Prepare this orientation's explorer for display or explicit measurement.",
     "href": "reference/python/hepkit-energy/CffOrientation/#exports-cfforientation-render-method",
     "kind": "python-api",
-    "text": "Prepare this orientation's explorer for display or explicit measurement.\n\nExamples\n--------\n>>> view = orientation.render()\n>>> snapshot = view.measured(browser=\"chromium\") def render(self) -> DiagramView:"
+    "text": "Prepare this orientation's explorer for display or explicit measurement.\n\nExamples\n--------\n>>> view = orientation.render()\n>>> snapshot = view.measured(browser=\"chromium\")\n>>> labelled = orientation.render(style=hep.diagram.DiagramStyle(show_particle=True))\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides. def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:"
+  },
+  {
+    "title": "symbolica.community.hepkit.energy.CffOrientation.gallery",
+    "summary": "Build a static gallery of this orientation's families.",
+    "href": "reference/python/hepkit-energy/CffOrientation/#exports-cfforientation-gallery-method",
+    "kind": "python-api",
+    "text": "Build a static gallery of this orientation's families.\n\nEach card draws one family natively: orientation arrowheads, boundary\nbands on the edges each surface cuts, and nested vector outlines.\n\nExamples\n--------\n>>> gallery = orientation.gallery(max_families=2)\n>>> html = gallery.to_html()\n\nParameters\n----------\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly. def gallery(self, *, max_families: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> DiagramGallery:"
   },
   {
     "title": "symbolica.community.hepkit.energy.CffOrientation._repr_mimebundle_",
@@ -8679,7 +8945,21 @@
     "summary": "Prepare a browser-measured orientation, family and surface explorer.",
     "href": "reference/python/hepkit-energy/CffRepresentation/#exports-cffrepresentation-render-method",
     "kind": "python-api",
-    "text": "Prepare a browser-measured orientation, family and surface explorer.\n\nExamples\n--------\n>>> view = result.render()\n>>> view\n>>> snapshot = view.measured(browser=\"chromium\") def render(self) -> DiagramView:"
+    "text": "Prepare a browser-measured orientation, family and surface explorer.\n\nExamples\n--------\n>>> view = result.render()\n>>> view\n>>> snapshot = view.measured(browser=\"chromium\")\n>>> labelled = result.render(style=hep.diagram.DiagramStyle(show_particle=True))\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides. def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:"
+  },
+  {
+    "title": "symbolica.community.hepkit.energy.CffRepresentation.gallery",
+    "summary": "Build a static gallery of cross-free families, grouped by orientation.",
+    "href": "reference/python/hepkit-energy/CffRepresentation/#exports-cffrepresentation-gallery-method",
+    "kind": "python-api",
+    "text": "Build a static gallery of cross-free families, grouped by orientation.\n\nEach card draws one family natively: orientation arrowheads, boundary\nbands on the edges each surface cuts, and nested vector outlines. Cards\nare tagged with the family index and its surfaces for searching.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> gallery = result.gallery(max_families=2)\n>>> first = result.gallery(orientations=[result.orientations[0].id], max_families=1)\n>>> html = gallery.to_html()\n\nParameters\n----------\norientations : list[int] or None, optional\n    Orientation IDs to include, in order; defaults to every orientation.\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly. def gallery(self, *, orientations: Optional[Sequence[int]] = None, max_families: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> DiagramGallery:"
+  },
+  {
+    "title": "symbolica.community.hepkit.energy.CffRepresentation.to_html",
+    "summary": "Export a self-contained HTML gallery of cross-free families.",
+    "href": "reference/python/hepkit-energy/CffRepresentation/#exports-cffrepresentation-to-html-method",
+    "kind": "python-api",
+    "text": "Export a self-contained HTML gallery of cross-free families.\n\nShorthand for ``gallery(...).to_html()``.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> html = result.to_html(max_families=2)\n>>> assert \"<html\" in html\n\nParameters\n----------\norientations : list[int] or None, optional\n    Orientation IDs to include, in order; defaults to every orientation.\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly. def to_html(self, *, orientations: Optional[Sequence[int]] = None, max_families: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> str:"
   },
   {
     "title": "symbolica.community.hepkit.energy.CffRepresentation._repr_mimebundle_",
@@ -8805,7 +9085,14 @@
     "summary": "Prepare this family's explorer for display or explicit measurement.",
     "href": "reference/python/hepkit-energy/CrossFreeFamily/#exports-crossfreefamily-render-method",
     "kind": "python-api",
-    "text": "Prepare this family's explorer for display or explicit measurement.\n\nExamples\n--------\n>>> view = family.render()\n>>> snapshot = view.measured(browser=\"chromium\") def render(self) -> DiagramView:"
+    "text": "Prepare this family's explorer for display or explicit measurement.\n\nExamples\n--------\n>>> view = family.render()\n>>> snapshot = view.measured(browser=\"chromium\")\n>>> labelled = family.render(style=hep.diagram.DiagramStyle(show_particle=True))\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides. def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:"
+  },
+  {
+    "title": "symbolica.community.hepkit.energy.CrossFreeFamily.to_svg",
+    "summary": "Export this family as a static native SVG, for papers and slides.",
+    "href": "reference/python/hepkit-energy/CrossFreeFamily/#exports-crossfreefamily-to-svg-method",
+    "kind": "python-api",
+    "text": "Export this family as a static native SVG, for papers and slides.\n\nThe drawing shows the orientation's arrowheads, a boundary band on each\nedge a surface cuts (on the half inside it), and nested vector outlines\naround each surface's vertices, colored as in the explorer.\n\nExamples\n--------\n>>> svg = family.to_svg()\n>>> assert \"<svg\" in svg\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly. def to_svg(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, browser: Optional[str] = None) -> str:"
   },
   {
     "title": "symbolica.community.hepkit.energy.CrossFreeFamily._repr_mimebundle_",
@@ -9064,7 +9351,21 @@
     "summary": "Prepare a browser-measured residue and surface-pair explorer.",
     "href": "reference/python/hepkit-energy/LtdRepresentation/#exports-ltdrepresentation-render-method",
     "kind": "python-api",
-    "text": "Prepare a browser-measured residue and surface-pair explorer.\n\nExamples\n--------\n>>> view = ltd.render()\n>>> view\n>>> snapshot = view.measured(browser=\"chromium\") def render(self) -> DiagramView:"
+    "text": "Prepare a browser-measured residue and surface-pair explorer.\n\nExamples\n--------\n>>> view = ltd.render()\n>>> view\n>>> snapshot = view.measured(browser=\"chromium\")\n>>> labelled = ltd.render(style=hep.diagram.DiagramStyle(show_particle=True))\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides. def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:"
+  },
+  {
+    "title": "symbolica.community.hepkit.energy.LtdRepresentation.gallery",
+    "summary": "Build a static gallery of residues, sectioned by their cut edges.",
+    "href": "reference/python/hepkit-energy/LtdRepresentation/#exports-ltdrepresentation-gallery-method",
+    "kind": "python-api",
+    "text": "Build a static gallery of residues, sectioned by their cut edges.\n\nEach card draws one residue natively: the first inspected tree edge's\nspanning-tree partition as a vector region, split cut and surface-pole\nmarkers pointing out of (positive) or into (negative) that region, and\nmomentum arrows. Cards are tagged with the residue and its cut edges.\n\nExamples\n--------\nUsing the setup in the ``LtdRepresentation`` class example:\n\n>>> gallery = ltd.gallery(max_residues=2)\n>>> first = ltd.gallery(residues=[0], title=\"Residue 0\")\n>>> html = gallery.to_html()\n\nParameters\n----------\nresidues : list[int] or None, optional\n    Residue IDs to include, in order; defaults to every residue.\nmax_residues : int, optional\n    Largest number of residue cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly. def gallery(self, *, residues: Optional[Sequence[int]] = None, max_residues: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> DiagramGallery:"
+  },
+  {
+    "title": "symbolica.community.hepkit.energy.LtdRepresentation.to_html",
+    "summary": "Export a self-contained HTML gallery of residues.",
+    "href": "reference/python/hepkit-energy/LtdRepresentation/#exports-ltdrepresentation-to-html-method",
+    "kind": "python-api",
+    "text": "Export a self-contained HTML gallery of residues.\n\nShorthand for ``gallery(...).to_html()``.\n\nExamples\n--------\nUsing the setup in the ``LtdRepresentation`` class example:\n\n>>> html = ltd.to_html(max_residues=2)\n>>> assert \"<html\" in html\n\nParameters\n----------\nresidues : list[int] or None, optional\n    Residue IDs to include, in order; defaults to every residue.\nmax_residues : int, optional\n    Largest number of residue cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly. def to_html(self, *, residues: Optional[Sequence[int]] = None, max_residues: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> str:"
   },
   {
     "title": "symbolica.community.hepkit.energy.LtdRepresentation._repr_mimebundle_",
@@ -9155,7 +9456,14 @@
     "summary": "Prepare this residue's explorer for notebook display or explicit measurement.",
     "href": "reference/python/hepkit-energy/LtdResidue/#exports-ltdresidue-render-method",
     "kind": "python-api",
-    "text": "Prepare this residue's explorer for notebook display or explicit measurement.\n\nExamples\n--------\n>>> view = residue.render()\n>>> snapshot = view.measured(browser=\"chromium\") def render(self) -> DiagramView:"
+    "text": "Prepare this residue's explorer for notebook display or explicit measurement.\n\nExamples\n--------\n>>> view = residue.render()\n>>> snapshot = view.measured(browser=\"chromium\")\n>>> labelled = residue.render(style=hep.diagram.DiagramStyle(show_particle=True))\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides. def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:"
+  },
+  {
+    "title": "symbolica.community.hepkit.energy.LtdResidue.to_svg",
+    "summary": "Export this residue as a static native SVG, for papers and slides.",
+    "href": "reference/python/hepkit-energy/LtdResidue/#exports-ltdresidue-to-svg-method",
+    "kind": "python-api",
+    "text": "Export this residue as a static native SVG, for papers and slides.\n\nThe drawing shows the first inspected tree edge's spanning-tree\npartition as a vector region, each cut and that tree edge split by a\nKurvst gap whose chevrons point out of the region for a positive pole\nand into it for a negative one (flat ticks off its boundary), and the\nmomentum arrows. No JavaScript is required.\n\nExamples\n--------\n>>> svg = residue.to_svg()\n>>> assert \"<svg\" in svg\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly. def to_svg(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, browser: Optional[str] = None) -> str:"
   },
   {
     "title": "symbolica.community.hepkit.energy.LtdResidue._repr_mimebundle_",

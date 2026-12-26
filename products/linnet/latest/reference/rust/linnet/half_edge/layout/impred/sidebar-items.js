@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["ExternalFlow"],"mod":["movement"],"struct":["EdgeLabel","ImpredConfig","ImpredLayout","ImpredReport"]};
+window.SIDEBAR_ITEMS = {"enum":["ExternalFlow"],"mod":["movement"],"struct":["EdgeLabel","ImpredConfig","ImpredLayout","ImpredLayoutSession","ImpredReport"]};

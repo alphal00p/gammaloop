@@ -59,7 +59,7 @@
             "source": {
               "identifier": "linnet-graph::AUTO",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 284,
+              "line": 285,
               "column": 1
             }
           },
@@ -156,7 +156,7 @@
             "source": {
               "identifier": "linnet-graph::Angle",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 287,
+              "line": 288,
               "column": 1
             }
           },
@@ -219,7 +219,7 @@
             "source": {
               "identifier": "linnet-graph::Auto",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 299,
+              "line": 300,
               "column": 1
             }
           },
@@ -343,7 +343,7 @@
             "source": {
               "identifier": "linnet-graph::Automorphism",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 308,
+              "line": 309,
               "column": 1
             }
           },
@@ -437,7 +437,7 @@
             "source": {
               "identifier": "linnet-graph::Bridges",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 367,
+              "line": 368,
               "column": 1
             }
           },
@@ -522,7 +522,7 @@
             "source": {
               "identifier": "linnet-graph::Classes",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 444,
+              "line": 445,
               "column": 1
             }
           },
@@ -618,7 +618,7 @@
             "source": {
               "identifier": "linnet-graph::Color",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 463,
+              "line": 464,
               "column": 1
             }
           },
@@ -716,7 +716,7 @@
             "source": {
               "identifier": "linnet-graph::Countable",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 473,
+              "line": 474,
               "column": 1
             }
           },
@@ -839,7 +839,7 @@
             "source": {
               "identifier": "linnet-graph::Counts",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 487,
+              "line": 488,
               "column": 1
             }
           },
@@ -968,7 +968,7 @@
             "source": {
               "identifier": "linnet-graph::CutPartition",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 552,
+              "line": 553,
               "column": 1
             }
           },
@@ -1081,7 +1081,7 @@
             "source": {
               "identifier": "linnet-graph::Cycle",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 617,
+              "line": 618,
               "column": 1
             }
           },
@@ -1161,7 +1161,7 @@
             "source": {
               "identifier": "linnet-graph::Dash",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 678,
+              "line": 679,
               "column": 1
             }
           },
@@ -1215,7 +1215,7 @@
             "source": {
               "identifier": "linnet-graph::DebugLevel",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2490,
+              "line": 2552,
               "column": 1
             }
           },
@@ -1371,7 +1371,7 @@
             "source": {
               "identifier": "linnet-graph::Diagram",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 688,
+              "line": 689,
               "column": 1
             }
           },
@@ -1527,7 +1527,7 @@
             "source": {
               "identifier": "linnet-graph::DiagramRender",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 753,
+              "line": 754,
               "column": 1
             }
           },
@@ -1657,6 +1657,26 @@
                 "members": []
               },
               {
+                "name": "_widget_html",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Internal compact HTML renderer for live Marimo widgets (omits embedded\nfont CSS and interactive JS/CSS runtime, deduplicates detail payloads,\nand never mutates `self.completed` on optimistic previews)."
+                },
+                "signature": "def _widget_html(self, measurements: Optional[dict] = None) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "measurements",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[dict]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "to_html",
                 "kind": "method",
                 "docs": {
@@ -1760,7 +1780,7 @@
             "source": {
               "identifier": "linnet-graph::DiagramView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 784,
+              "line": 785,
               "column": 1
             }
           },
@@ -1814,7 +1834,7 @@
             "source": {
               "identifier": "linnet-graph::Diagrams",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 939,
+              "line": 946,
               "column": 1
             }
           },
@@ -1866,7 +1886,7 @@
             "source": {
               "identifier": "linnet-graph::DirectionBasis",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2499,
+              "line": 2561,
               "column": 1
             }
           },
@@ -1969,7 +1989,7 @@
             "source": {
               "identifier": "linnet-graph::DotCodec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 949,
+              "line": 956,
               "column": 1
             }
           },
@@ -2072,7 +2092,7 @@
             "source": {
               "identifier": "linnet-graph::DotEdgeData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 960,
+              "line": 967,
               "column": 1
             }
           },
@@ -2191,7 +2211,7 @@
             "source": {
               "identifier": "linnet-graph::DotHalfEdgeData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 975,
+              "line": 982,
               "column": 1
             }
           },
@@ -2294,7 +2314,7 @@
             "source": {
               "identifier": "linnet-graph::DotVertexData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 992,
+              "line": 999,
               "column": 1
             }
           },
@@ -2669,7 +2689,7 @@
             "source": {
               "identifier": "linnet-graph::DrawOptions",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1007,
+              "line": 1014,
               "column": 1
             }
           },
@@ -2748,7 +2768,7 @@
             "source": {
               "identifier": "linnet-graph::DrawingSelectors",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1015,
+              "line": 1022,
               "column": 1
             }
           },
@@ -2811,7 +2831,7 @@
             "source": {
               "identifier": "linnet-graph::Dressed",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1023,
+              "line": 1030,
               "column": 1
             }
           },
@@ -2898,7 +2918,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeSignature",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1045,
+              "line": 1052,
               "column": 1
             }
           },
@@ -2977,7 +2997,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1058,
+              "line": 1065,
               "column": 1
             }
           },
@@ -3023,7 +3043,7 @@
             "source": {
               "identifier": "linnet-graph::Flow",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2513,
+              "line": 2575,
               "column": 1
             }
           },
@@ -3086,7 +3106,7 @@
             "source": {
               "identifier": "linnet-graph::Fraction",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1074,
+              "line": 1081,
               "column": 1
             }
           },
@@ -3149,7 +3169,7 @@
             "source": {
               "identifier": "linnet-graph::GenerationStage",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2521,
+              "line": 2583,
               "column": 1
             }
           },
@@ -3361,7 +3381,7 @@
             "source": {
               "identifier": "linnet-graph::GlobalData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1084,
+              "line": 1091,
               "column": 1
             }
           },
@@ -5088,7 +5108,7 @@
             "source": {
               "identifier": "linnet-graph::Graph",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1112,
+              "line": 1119,
               "column": 1
             }
           },
@@ -5191,7 +5211,7 @@
             "source": {
               "identifier": "linnet-graph::GraphStyleOptions",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1336,
+              "line": 1343,
               "column": 1
             }
           },
@@ -5262,7 +5282,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1344,
+              "line": 1351,
               "column": 1
             }
           },
@@ -5291,7 +5311,314 @@
             "source": {
               "identifier": "linnet-graph::INHERIT",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 285,
+              "line": 286,
+              "column": 1
+            }
+          },
+          "ImpredStream": {
+            "id": "ImpredStream",
+            "name": "ImpredStream",
+            "title": "ImpredStream",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.\n\nBacked directly by `linnet::ImpredLayoutSession`, supporting incremental\nstepping, live crossing-free vertex dragging (`set_drag` / `clear_drag`),\ndynamic vertex pinning (`set_pinned` / `clear_pins`), and cooling reheat."
+            },
+            "summary": "Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.",
+            "signature": "class ImpredStream:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "from_dot",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Start an interactive crossing-free ImPrEd stream from a DOT graph."
+                },
+                "signature": "def from_dot(dot: str, *, every: int = 4, steps: Optional[int] = None, spacing: Optional[float] = None, external_length: Optional[float] = None) -> ImpredStream:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "dot",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "every",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": "4",
+                    "members": []
+                  },
+                  {
+                    "name": "steps",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "spacing",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[float]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "external_length",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[float]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "frame",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the current frame without advancing the solver."
+                },
+                "signature": "def frame(self) -> LayoutFrame:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "step",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Advance the live ImPrEd solver by `iterations` crossing-free steps."
+                },
+                "signature": "def step(self, iterations: int = 1) -> LayoutFrame:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "iterations",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": "1",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "set_drag",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Pull vertex `node` toward `(x, y)` on subsequent `step()` calls while\nenforcing ImPrEd's crossing-free separating halfplanes."
+                },
+                "signature": "def set_drag(self, node: int, x: float, y: float) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "node",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "x",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "y",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "set_drag_edge",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Pull an internal edge midpoint or dangling half-edge tip toward `(x, y)`\nunder ImPrEd's crossing-free constraints."
+                },
+                "signature": "def set_drag_edge(self, edge: int, x: float, y: float) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "edge",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "x",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "y",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "set_drag_seam_pair",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Pull a glued pair of left/right seam half-edges together to strip height `y`."
+                },
+                "signature": "def set_drag_seam_pair(self, left_edge: int, right_edge: int, y: float) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "left_edge",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "right_edge",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "y",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "clear_drag",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Stop dragging and leave a warm relaxation tail."
+                },
+                "signature": "def clear_drag(self) -> None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "set_pinned",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Pin or unpin vertex `node` at its current position."
+                },
+                "signature": "def set_pinned(self, node: int, pinned: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "node",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "pinned",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "clear_pins",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Unpin all user-pinned vertices."
+                },
+                "signature": "def clear_pins(self) -> None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "reheat",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Reheat the cooling schedule to `warm_u` in `[0, 1)`."
+                },
+                "signature": "def reheat(self, warm_u: float = 0.25) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "warm_u",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "float",
+                    "default": "0.25",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "__iter__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __iter__(self) -> ImpredStream:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__next__",
+                "kind": "method",
+                "docs": null,
+                "signature": "def __next__(self) -> LayoutFrame:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "linnet-graph::ImpredStream",
+              "file": "docs/api/python/linnet-graph.pyi",
+              "line": 1365,
               "column": 1
             }
           },
@@ -5354,7 +5681,7 @@
             "source": {
               "identifier": "linnet-graph::Inherit",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1358,
+              "line": 1420,
               "column": 1
             }
           },
@@ -5457,7 +5784,7 @@
             "source": {
               "identifier": "linnet-graph::Insets",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1367,
+              "line": 1429,
               "column": 1
             }
           },
@@ -5592,7 +5919,7 @@
             "source": {
               "identifier": "linnet-graph::Isomorphism",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1375,
+              "line": 1437,
               "column": 1
             }
           },
@@ -5670,7 +5997,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutFrame",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1430,
+              "line": 1492,
               "column": 1
             }
           },
@@ -5733,7 +6060,7 @@
                 "name": "__new__",
                 "kind": "associated-function",
                 "docs": null,
-                "signature": "def __new__(cls, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., step_shrink: _Number = ..., cool: _Number = ..., accept_floor: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., incremental_energy: _Boolean = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings:",
+                "signature": "def __new__(cls, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings:",
                 "default": null,
                 "members": [
                   {
@@ -5793,6 +6120,14 @@
                     "members": []
                   },
                   {
+                    "name": "impred_external_length",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "_Number",
+                    "default": "...",
+                    "members": []
+                  },
+                  {
                     "name": "impred_external_max_points",
                     "kind": "parameter",
                     "docs": null,
@@ -5826,6 +6161,14 @@
                   },
                   {
                     "name": "impred_node_edge_strength",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "_Number",
+                    "default": "...",
+                    "members": []
+                  },
+                  {
+                    "name": "impred_edge_repulsion",
                     "kind": "parameter",
                     "docs": null,
                     "signature": "_Number",
@@ -5929,23 +6272,7 @@
                     "members": []
                   },
                   {
-                    "name": "step_shrink",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "_Number",
-                    "default": "...",
-                    "members": []
-                  },
-                  {
                     "name": "cool",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "_Number",
-                    "default": "...",
-                    "members": []
-                  },
-                  {
-                    "name": "accept_floor",
                     "kind": "parameter",
                     "docs": null,
                     "signature": "_Number",
@@ -6181,14 +6508,6 @@
                     "kind": "parameter",
                     "docs": null,
                     "signature": "_Number",
-                    "default": "...",
-                    "members": []
-                  },
-                  {
-                    "name": "incremental_energy",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "_Boolean",
                     "default": "...",
                     "members": []
                   },
@@ -6302,7 +6621,7 @@
                 "name": "then",
                 "kind": "method",
                 "docs": null,
-                "signature": "def then(self, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., step_shrink: _Number = ..., cool: _Number = ..., accept_floor: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., incremental_energy: _Boolean = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings:",
+                "signature": "def then(self, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings:",
                 "default": null,
                 "members": [
                   {
@@ -6362,6 +6681,14 @@
                     "members": []
                   },
                   {
+                    "name": "impred_external_length",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "_Number",
+                    "default": "...",
+                    "members": []
+                  },
+                  {
                     "name": "impred_external_max_points",
                     "kind": "parameter",
                     "docs": null,
@@ -6395,6 +6722,14 @@
                   },
                   {
                     "name": "impred_node_edge_strength",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "_Number",
+                    "default": "...",
+                    "members": []
+                  },
+                  {
+                    "name": "impred_edge_repulsion",
                     "kind": "parameter",
                     "docs": null,
                     "signature": "_Number",
@@ -6498,23 +6833,7 @@
                     "members": []
                   },
                   {
-                    "name": "step_shrink",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "_Number",
-                    "default": "...",
-                    "members": []
-                  },
-                  {
                     "name": "cool",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "_Number",
-                    "default": "...",
-                    "members": []
-                  },
-                  {
-                    "name": "accept_floor",
                     "kind": "parameter",
                     "docs": null,
                     "signature": "_Number",
@@ -6754,14 +7073,6 @@
                     "members": []
                   },
                   {
-                    "name": "incremental_energy",
-                    "kind": "parameter",
-                    "docs": null,
-                    "signature": "_Boolean",
-                    "default": "...",
-                    "members": []
-                  },
-                  {
                     "name": "algorithm",
                     "kind": "parameter",
                     "docs": null,
@@ -6871,7 +7182,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutSettings",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1448,
+              "line": 1510,
               "column": 1
             }
           },
@@ -7111,7 +7422,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutStream",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1477,
+              "line": 1539,
               "column": 1
             }
           },
@@ -7224,7 +7535,7 @@
             "source": {
               "identifier": "linnet-graph::Legs",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1516,
+              "line": 1578,
               "column": 1
             }
           },
@@ -7388,7 +7699,7 @@
             "source": {
               "identifier": "linnet-graph::Length",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1526,
+              "line": 1588,
               "column": 1
             }
           },
@@ -7492,7 +7803,7 @@
             "source": {
               "identifier": "linnet-graph::LoopCounts",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1548,
+              "line": 1610,
               "column": 1
             }
           },
@@ -7611,7 +7922,7 @@
             "source": {
               "identifier": "linnet-graph::Mark",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1605,
+              "line": 1667,
               "column": 1
             }
           },
@@ -7682,7 +7993,7 @@
             "source": {
               "identifier": "linnet-graph::MathSymbol",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1617,
+              "line": 1679,
               "column": 1
             }
           },
@@ -7761,7 +8072,7 @@
             "source": {
               "identifier": "linnet-graph::NodeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1625,
+              "line": 1687,
               "column": 1
             }
           },
@@ -7815,7 +8126,7 @@
             "source": {
               "identifier": "linnet-graph::Orientation",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2539,
+              "line": 2601,
               "column": 1
             }
           },
@@ -7937,7 +8248,7 @@
             "source": {
               "identifier": "linnet-graph::OrientedCut",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1640,
+              "line": 1702,
               "column": 1
             }
           },
@@ -8099,7 +8410,7 @@
             "source": {
               "identifier": "linnet-graph::Plan",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1665,
+              "line": 1727,
               "column": 1
             }
           },
@@ -8169,7 +8480,7 @@
             "source": {
               "identifier": "linnet-graph::PlanCriterion",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1676,
+              "line": 1738,
               "column": 1
             }
           },
@@ -8231,7 +8542,7 @@
             "source": {
               "identifier": "linnet-graph::PlanReport",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1692,
+              "line": 1754,
               "column": 1
             }
           },
@@ -8285,7 +8596,7 @@
             "source": {
               "identifier": "linnet-graph::Progress",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1705,
+              "line": 1767,
               "column": 1
             }
           },
@@ -8387,7 +8698,7 @@
             "source": {
               "identifier": "linnet-graph::Anchor",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2548,
+              "line": 2610,
               "column": 1
             }
           },
@@ -8497,7 +8808,7 @@
             "source": {
               "identifier": "linnet-graph::Compass",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2563,
+              "line": 2625,
               "column": 1
             }
           },
@@ -8543,7 +8854,7 @@
             "source": {
               "identifier": "linnet-graph::DanglingTangent",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2579,
+              "line": 2641,
               "column": 1
             }
           },
@@ -8653,7 +8964,7 @@
             "source": {
               "identifier": "linnet-graph::DashPattern",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2587,
+              "line": 2649,
               "column": 1
             }
           },
@@ -9010,7 +9321,7 @@
             "source": {
               "identifier": "linnet-graph::GenerationDiagramView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1717,
+              "line": 1779,
               "column": 1
             }
           },
@@ -9367,7 +9678,7 @@
             "source": {
               "identifier": "linnet-graph::DressingView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1799,
+              "line": 1861,
               "column": 1
             }
           },
@@ -9478,7 +9789,7 @@
             "source": {
               "identifier": "linnet-graph::Edge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1881,
+              "line": 1943,
               "column": 1
             }
           },
@@ -9954,7 +10265,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1904,
+              "line": 1966,
               "column": 1
             }
           },
@@ -10064,7 +10375,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeLengthResolution",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2603,
+              "line": 2665,
               "column": 1
             }
           },
@@ -10152,7 +10463,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1964,
+              "line": 2026,
               "column": 1
             }
           },
@@ -10263,7 +10574,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1977,
+              "line": 2039,
               "column": 1
             }
           },
@@ -10607,7 +10918,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2000,
+              "line": 2062,
               "column": 1
             }
           },
@@ -10695,7 +11006,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2044,
+              "line": 2106,
               "column": 1
             }
           },
@@ -10757,7 +11068,7 @@
             "source": {
               "identifier": "linnet-graph::LabelLayout",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2619,
+              "line": 2681,
               "column": 1
             }
           },
@@ -10808,6 +11119,14 @@
                 "members": []
               },
               {
+                "name": "StochasticFire",
+                "kind": "variant",
+                "docs": null,
+                "signature": null,
+                "default": null,
+                "members": []
+              },
+              {
                 "name": "Tree",
                 "kind": "variant",
                 "docs": null,
@@ -10835,7 +11154,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutAlgorithm",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2629,
+              "line": 2691,
               "column": 1
             }
           },
@@ -10881,7 +11200,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutDirection",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2641,
+              "line": 2704,
               "column": 1
             }
           },
@@ -10927,7 +11246,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutNodes",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2649,
+              "line": 2712,
               "column": 1
             }
           },
@@ -10973,7 +11292,7 @@
             "source": {
               "identifier": "linnet-graph::MarkDirection",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2657,
+              "line": 2720,
               "column": 1
             }
           },
@@ -11019,7 +11338,7 @@
             "source": {
               "identifier": "linnet-graph::MarkOrientation",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2665,
+              "line": 2728,
               "column": 1
             }
           },
@@ -11073,7 +11392,7 @@
             "source": {
               "identifier": "linnet-graph::MarkPosition",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2673,
+              "line": 2736,
               "column": 1
             }
           },
@@ -11119,7 +11438,7 @@
             "source": {
               "identifier": "linnet-graph::MarkSymbol",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2682,
+              "line": 2745,
               "column": 1
             }
           },
@@ -11214,7 +11533,7 @@
             "source": {
               "identifier": "linnet-graph::Node",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2057,
+              "line": 2119,
               "column": 1
             }
           },
@@ -11558,7 +11877,7 @@
             "source": {
               "identifier": "linnet-graph::NodeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2076,
+              "line": 2138,
               "column": 1
             }
           },
@@ -11646,7 +11965,7 @@
             "source": {
               "identifier": "linnet-graph::NodeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2120,
+              "line": 2182,
               "column": 1
             }
           },
@@ -11716,7 +12035,7 @@
             "source": {
               "identifier": "linnet-graph::Pattern",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2690,
+              "line": 2753,
               "column": 1
             }
           },
@@ -11762,7 +12081,7 @@
             "source": {
               "identifier": "linnet-graph::Placement",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2701,
+              "line": 2764,
               "column": 1
             }
           },
@@ -11832,7 +12151,7 @@
             "source": {
               "identifier": "linnet-graph::RankAlignment",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2709,
+              "line": 2772,
               "column": 1
             }
           },
@@ -11878,7 +12197,7 @@
             "source": {
               "identifier": "linnet-graph::RoutePoints",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2720,
+              "line": 2783,
               "column": 1
             }
           },
@@ -11940,7 +12259,7 @@
             "source": {
               "identifier": "linnet-graph::Routing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2728,
+              "line": 2791,
               "column": 1
             }
           },
@@ -12297,7 +12616,7 @@
             "source": {
               "identifier": "linnet-graph::SkeletonView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2133,
+              "line": 2195,
               "column": 1
             }
           },
@@ -12351,7 +12670,7 @@
             "source": {
               "identifier": "linnet-graph::StrokeCap",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2738,
+              "line": 2801,
               "column": 1
             }
           },
@@ -12405,7 +12724,7 @@
             "source": {
               "identifier": "linnet-graph::StrokeJoin",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2747,
+              "line": 2810,
               "column": 1
             }
           },
@@ -12459,7 +12778,7 @@
             "source": {
               "identifier": "linnet-graph::TextStyle",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2756,
+              "line": 2819,
               "column": 1
             }
           },
@@ -12570,7 +12889,7 @@
             "source": {
               "identifier": "linnet-graph::Query",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2215,
+              "line": 2277,
               "column": 1
             }
           },
@@ -12650,7 +12969,7 @@
             "source": {
               "identifier": "linnet-graph::Ratio",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2222,
+              "line": 2284,
               "column": 1
             }
           },
@@ -12713,7 +13032,7 @@
             "source": {
               "identifier": "linnet-graph::RelativeLength",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2234,
+              "line": 2296,
               "column": 1
             }
           },
@@ -12942,7 +13261,7 @@
             "source": {
               "identifier": "linnet-graph::RenderSettings",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2242,
+              "line": 2304,
               "column": 1
             }
           },
@@ -13032,7 +13351,7 @@
             "source": {
               "identifier": "linnet-graph::Run",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2271,
+              "line": 2333,
               "column": 1
             }
           },
@@ -13113,7 +13432,7 @@
             "source": {
               "identifier": "linnet-graph::Skeleton",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2287,
+              "line": 2349,
               "column": 1
             }
           },
@@ -13167,7 +13486,7 @@
             "source": {
               "identifier": "linnet-graph::Skeletons",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2303,
+              "line": 2365,
               "column": 1
             }
           },
@@ -13262,7 +13581,7 @@
             "source": {
               "identifier": "linnet-graph::Stroke",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2313,
+              "line": 2375,
               "column": 1
             }
           },
@@ -13373,7 +13692,7 @@
             "source": {
               "identifier": "linnet-graph::Structure",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2321,
+              "line": 2383,
               "column": 1
             }
           },
@@ -13920,7 +14239,7 @@
             "source": {
               "identifier": "linnet-graph::Subgraph",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2338,
+              "line": 2400,
               "column": 1
             }
           },
@@ -14015,7 +14334,7 @@
             "source": {
               "identifier": "linnet-graph::TextLabel",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2401,
+              "line": 2463,
               "column": 1
             }
           },
@@ -14167,7 +14486,7 @@
             "source": {
               "identifier": "linnet-graph::Theory",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2411,
+              "line": 2473,
               "column": 1
             }
           },
@@ -14318,7 +14637,7 @@
             "source": {
               "identifier": "linnet-graph::TraversalTree",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2423,
+              "line": 2485,
               "column": 1
             }
           },
@@ -14381,7 +14700,7 @@
             "source": {
               "identifier": "linnet-graph::TypstBind",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2452,
+              "line": 2514,
               "column": 1
             }
           },
@@ -14419,7 +14738,7 @@
             "source": {
               "identifier": "linnet-graph::TypstCall",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2460,
+              "line": 2522,
               "column": 1
             }
           },
@@ -14542,7 +14861,7 @@
             "source": {
               "identifier": "linnet-graph::TypstModule",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2467,
+              "line": 2529,
               "column": 1
             }
           },
@@ -14630,7 +14949,7 @@
             "source": {
               "identifier": "linnet-graph::TypstRef",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2481,
+              "line": 2543,
               "column": 1
             }
           },
@@ -14659,7 +14978,7 @@
             "source": {
               "identifier": "linnet-graph::build",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2764,
+              "line": 2827,
               "column": 1
             }
           },
@@ -14688,7 +15007,7 @@
             "source": {
               "identifier": "linnet-graph::edge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2769,
+              "line": 2832,
               "column": 1
             }
           },
@@ -14717,7 +15036,7 @@
             "source": {
               "identifier": "linnet-graph::node",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2774,
+              "line": 2837,
               "column": 1
             }
           },
@@ -14746,7 +15065,7 @@
             "source": {
               "identifier": "linnet-graph::sink",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2779,
+              "line": 2842,
               "column": 1
             }
           },
@@ -14775,7 +15094,7 @@
             "source": {
               "identifier": "linnet-graph::source",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2784,
+              "line": 2847,
               "column": 1
             }
           }

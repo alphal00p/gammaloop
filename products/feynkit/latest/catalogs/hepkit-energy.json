@@ -185,11 +185,101 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Prepare this orientation's explorer for display or explicit measurement.\n\nExamples\n--------\n>>> view = orientation.render()\n>>> snapshot = view.measured(browser=\"chromium\")"
+                  "body": "Prepare this orientation's explorer for display or explicit measurement.\n\nExamples\n--------\n>>> view = orientation.render()\n>>> snapshot = view.measured(browser=\"chromium\")\n>>> labelled = orientation.render(style=hep.diagram.DiagramStyle(show_particle=True))\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides."
                 },
-                "signature": "def render(self) -> DiagramView:",
+                "signature": "def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:",
                 "default": null,
-                "members": []
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "gallery",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Build a static gallery of this orientation's families.\n\nEach card draws one family natively: orientation arrowheads, boundary\nbands on the edges each surface cuts, and nested vector outlines.\n\nExamples\n--------\n>>> gallery = orientation.gallery(max_families=2)\n>>> html = gallery.to_html()\n\nParameters\n----------\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                },
+                "signature": "def gallery(self, *, max_families: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> DiagramGallery:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "max_families",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Largest number of family cards; defaults to 24."
+                    },
+                    "signature": "int",
+                    "default": "24",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "title",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Gallery title; defaults to the diagram name."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for label measurement; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
               },
               {
                 "name": "_repr_mimebundle_",
@@ -382,7 +472,7 @@
             "source": {
               "identifier": "hepkit-energy::CffReport",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 203,
+              "line": 236,
               "column": 1
             }
           },
@@ -660,11 +750,190 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Prepare a browser-measured orientation, family and surface explorer.\n\nExamples\n--------\n>>> view = result.render()\n>>> view\n>>> snapshot = view.measured(browser=\"chromium\")"
+                  "body": "Prepare a browser-measured orientation, family and surface explorer.\n\nExamples\n--------\n>>> view = result.render()\n>>> view\n>>> snapshot = view.measured(browser=\"chromium\")\n>>> labelled = result.render(style=hep.diagram.DiagramStyle(show_particle=True))\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides."
                 },
-                "signature": "def render(self) -> DiagramView:",
+                "signature": "def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:",
                 "default": null,
-                "members": []
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "gallery",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Build a static gallery of cross-free families, grouped by orientation.\n\nEach card draws one family natively: orientation arrowheads, boundary\nbands on the edges each surface cuts, and nested vector outlines. Cards\nare tagged with the family index and its surfaces for searching.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> gallery = result.gallery(max_families=2)\n>>> first = result.gallery(orientations=[result.orientations[0].id], max_families=1)\n>>> html = gallery.to_html()\n\nParameters\n----------\norientations : list[int] or None, optional\n    Orientation IDs to include, in order; defaults to every orientation.\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                },
+                "signature": "def gallery(self, *, orientations: Optional[Sequence[int]] = None, max_families: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> DiagramGallery:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "orientations",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Orientation IDs to include, in order; defaults to every orientation."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "max_families",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Largest number of family cards; defaults to 24."
+                    },
+                    "signature": "int",
+                    "default": "24",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "title",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Gallery title; defaults to the diagram name."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for label measurement; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_html",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Export a self-contained HTML gallery of cross-free families.\n\nShorthand for ``gallery(...).to_html()``.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> html = result.to_html(max_families=2)\n>>> assert \"<html\" in html\n\nParameters\n----------\norientations : list[int] or None, optional\n    Orientation IDs to include, in order; defaults to every orientation.\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                },
+                "signature": "def to_html(self, *, orientations: Optional[Sequence[int]] = None, max_families: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "orientations",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Orientation IDs to include, in order; defaults to every orientation."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "max_families",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Largest number of family cards; defaults to 24."
+                    },
+                    "signature": "int",
+                    "default": "24",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "title",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Gallery title; defaults to the diagram name."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for label measurement; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
               },
               {
                 "name": "_repr_mimebundle_",
@@ -760,7 +1029,7 @@
             "source": {
               "identifier": "hepkit-energy::CffRepresentation",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 305,
+              "line": 338,
               "column": 1
             }
           },
@@ -835,7 +1104,7 @@
             "source": {
               "identifier": "hepkit-energy::CffSurfaceGroup",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 608,
+              "line": 708,
               "column": 1
             }
           },
@@ -956,11 +1225,79 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Prepare this family's explorer for display or explicit measurement.\n\nExamples\n--------\n>>> view = family.render()\n>>> snapshot = view.measured(browser=\"chromium\")"
+                  "body": "Prepare this family's explorer for display or explicit measurement.\n\nExamples\n--------\n>>> view = family.render()\n>>> snapshot = view.measured(browser=\"chromium\")\n>>> labelled = family.render(style=hep.diagram.DiagramStyle(show_particle=True))\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides."
                 },
-                "signature": "def render(self) -> DiagramView:",
+                "signature": "def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:",
                 "default": null,
-                "members": []
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_svg",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Export this family as a static native SVG, for papers and slides.\n\nThe drawing shows the orientation's arrowheads, a boundary band on each\nedge a surface cuts (on the half inside it), and nested vector outlines\naround each surface's vertices, colored as in the explorer.\n\nExamples\n--------\n>>> svg = family.to_svg()\n>>> assert \"<svg\" in svg\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                },
+                "signature": "def to_svg(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, browser: Optional[str] = None) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for label measurement; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
               },
               {
                 "name": "_repr_mimebundle_",
@@ -1022,7 +1359,7 @@
             "source": {
               "identifier": "hepkit-energy::CrossFreeFamily",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 665,
+              "line": 765,
               "column": 1
             }
           },
@@ -1188,7 +1525,7 @@
             "source": {
               "identifier": "hepkit-energy::CutPropagator",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 807,
+              "line": 937,
               "column": 1
             }
           },
@@ -1351,7 +1688,7 @@
             "source": {
               "identifier": "hepkit-energy::EnergySurface",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 884,
+              "line": 1014,
               "column": 1
             }
           },
@@ -1448,7 +1785,7 @@
             "source": {
               "identifier": "hepkit-energy::LtdReport",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 1032,
+              "line": 1162,
               "column": 1
             }
           },
@@ -1580,11 +1917,190 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Prepare a browser-measured residue and surface-pair explorer.\n\nExamples\n--------\n>>> view = ltd.render()\n>>> view\n>>> snapshot = view.measured(browser=\"chromium\")"
+                  "body": "Prepare a browser-measured residue and surface-pair explorer.\n\nExamples\n--------\n>>> view = ltd.render()\n>>> view\n>>> snapshot = view.measured(browser=\"chromium\")\n>>> labelled = ltd.render(style=hep.diagram.DiagramStyle(show_particle=True))\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides."
                 },
-                "signature": "def render(self) -> DiagramView:",
+                "signature": "def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:",
                 "default": null,
-                "members": []
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "gallery",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Build a static gallery of residues, sectioned by their cut edges.\n\nEach card draws one residue natively: the first inspected tree edge's\nspanning-tree partition as a vector region, split cut and surface-pole\nmarkers pointing out of (positive) or into (negative) that region, and\nmomentum arrows. Cards are tagged with the residue and its cut edges.\n\nExamples\n--------\nUsing the setup in the ``LtdRepresentation`` class example:\n\n>>> gallery = ltd.gallery(max_residues=2)\n>>> first = ltd.gallery(residues=[0], title=\"Residue 0\")\n>>> html = gallery.to_html()\n\nParameters\n----------\nresidues : list[int] or None, optional\n    Residue IDs to include, in order; defaults to every residue.\nmax_residues : int, optional\n    Largest number of residue cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                },
+                "signature": "def gallery(self, *, residues: Optional[Sequence[int]] = None, max_residues: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> DiagramGallery:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "residues",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Residue IDs to include, in order; defaults to every residue."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "max_residues",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Largest number of residue cards; defaults to 24."
+                    },
+                    "signature": "int",
+                    "default": "24",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "title",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Gallery title; defaults to the diagram name."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for label measurement; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_html",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Export a self-contained HTML gallery of residues.\n\nShorthand for ``gallery(...).to_html()``.\n\nExamples\n--------\nUsing the setup in the ``LtdRepresentation`` class example:\n\n>>> html = ltd.to_html(max_residues=2)\n>>> assert \"<html\" in html\n\nParameters\n----------\nresidues : list[int] or None, optional\n    Residue IDs to include, in order; defaults to every residue.\nmax_residues : int, optional\n    Largest number of residue cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                },
+                "signature": "def to_html(self, *, residues: Optional[Sequence[int]] = None, max_residues: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "residues",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Residue IDs to include, in order; defaults to every residue."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "max_residues",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Largest number of residue cards; defaults to 24."
+                    },
+                    "signature": "int",
+                    "default": "24",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "title",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Gallery title; defaults to the diagram name."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for label measurement; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
               },
               {
                 "name": "_repr_mimebundle_",
@@ -1646,7 +2162,7 @@
             "source": {
               "identifier": "hepkit-energy::LtdRepresentation",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 1103,
+              "line": 1233,
               "column": 1
             }
           },
@@ -1778,11 +2294,79 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Prepare this residue's explorer for notebook display or explicit measurement.\n\nExamples\n--------\n>>> view = residue.render()\n>>> snapshot = view.measured(browser=\"chromium\")"
+                  "body": "Prepare this residue's explorer for notebook display or explicit measurement.\n\nExamples\n--------\n>>> view = residue.render()\n>>> snapshot = view.measured(browser=\"chromium\")\n>>> labelled = residue.render(style=hep.diagram.DiagramStyle(show_particle=True))\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides."
                 },
-                "signature": "def render(self) -> DiagramView:",
+                "signature": "def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:",
                 "default": null,
-                "members": []
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_svg",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Export this residue as a static native SVG, for papers and slides.\n\nThe drawing shows the first inspected tree edge's spanning-tree\npartition as a vector region, each cut and that tree edge split by a\nKurvst gap whose chevrons point out of the region for a positive pole\nand into it for a negative one (flat ticks off its boundary), and the\nmomentum arrows. No JavaScript is required.\n\nExamples\n--------\n>>> svg = residue.to_svg()\n>>> assert \"<svg\" in svg\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                },
+                "signature": "def to_svg(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, browser: Optional[str] = None) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for label measurement; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
               },
               {
                 "name": "_repr_mimebundle_",
@@ -1844,7 +2428,7 @@
             "source": {
               "identifier": "hepkit-energy::LtdResidue",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 1287,
+              "line": 1485,
               "column": 1
             }
           },
@@ -1930,7 +2514,7 @@
             "source": {
               "identifier": "hepkit-energy::OnShellEnergy",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 1463,
+              "line": 1693,
               "column": 1
             }
           },
@@ -2039,7 +2623,7 @@
             "source": {
               "identifier": "hepkit-energy::SurfaceFactor",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 1539,
+              "line": 1769,
               "column": 1
             }
           },
@@ -2114,7 +2698,7 @@
             "source": {
               "identifier": "hepkit-energy::SurfacePair",
               "file": "docs/api/python/hepkit-energy.pyi",
-              "line": 1625,
+              "line": 1855,
               "column": 1
             }
           }

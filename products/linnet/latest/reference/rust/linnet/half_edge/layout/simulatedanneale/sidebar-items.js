@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["anneal"],"struct":["GeoSchedule","SAConfig","SAStats"],"trait":["Energy","Neighbor","Schedule"]};
+window.SIDEBAR_ITEMS = {"fn":["anneal","basin_hopping_layout"],"struct":["BasinHoppingConfig","BasinHoppingSession","BasinHoppingSnapshot","GeoSchedule","SAConfig","SAStats"],"trait":["Energy","Neighbor","Schedule"]};

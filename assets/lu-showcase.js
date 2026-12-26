@@ -2,6 +2,8 @@
   "use strict";
 
   const workbench = document.querySelector("[data-lu-workbench]");
+  // Only known while this script first runs: the base of the diagram asset.
+  const scriptUrl = document.currentScript?.src ?? document.baseURI;
   const find = selector => workbench.querySelector(selector);
   const cuts = [...workbench.querySelectorAll("[data-lu-cut]")];
   const graph = find(".lu-graph");
@@ -79,38 +81,33 @@
   const arrow = (x, y, angle) =>
     `<path class="lu-arrow" transform="translate(${x} ${y}) rotate(${angle})" d="M0 0l-10 -4v8Z"/>`;
 
-  // The orientation follows tests/resources/graphs/double_triangle.dot.
-  function drawGraph() {
-    graph.setAttribute("viewBox", "0 0 356 178");
-    const wave = "q4 -8 8 0t8 0".repeat(5);
-    const coil = "c13 8 2 17 -4 14c-5 -2 0 -4 4 -1.75".repeat(8);
-    const arcs = [
-      ["M98 93A80 49 0 0 1 178 44", 125, 56, -29, 101, 51],
-      ["M178 44A80 49 0 0 1 258 93", 238, 61, 29, 255, 51],
-      ["M258 93A80 49 0 0 1 178 142", 231, 130, 151, 255, 144],
-      ["M178 142A80 49 0 0 1 98 93", 118, 125, 209, 101, 144],
-    ];
-    const contours = [
-      [147, "M147 25C119 56 119 130 147 161"],
-      [112, "M112 25C158 64 198 122 244 161"],
-      [244, "M244 25C198 64 158 122 112 161"],
-      [209, "M209 25C237 56 237 130 209 161"],
-    ];
+  // Linnest draws the double triangle of tests/resources/graphs/double_triangle.dot
+  // into assets/lu-workbench-graph.json, in page pixels: Kurvst photon waves,
+  // gluon coil and quark arrows, every propagator whole and split open by the
+  // bare cut gap, and every cut with its dashed curve and the flag it flies
+  // toward the final state. A selected cut opens its own propagators. The
+  // labels come last, so their halo keeps them legible where a cut passes.
+  function drawGraph({ viewBox, vertices, photons, propagators, cuts: contours }) {
+    graph.setAttribute("viewBox", viewBox.join(" "));
+    graph.style.aspectRatio = `${viewBox[2]} / ${viewBox[3]}`;
+    const path = (cls, d) => d ? `<path class="${cls}" d="${d}"/>` : "";
+    const momentum = i => "𝑞" + "₁₂₃₄₅"[i];
     graph.innerHTML = `
-      <path class="lu-photon" d="M18 93${wave}M258 93${wave}"/>
-      ${arcs.map(([d, x, y, a, tx, ty], i) => `
-        <g data-edge="${i + 1}"><path class="lu-edge" d="${d}"/>${arrow(x, y, a)}</g>
-        ${label(tx, ty, "𝑞" + "₁₂₃₄"[i], "lu-math")}`).join("")}
-      <path class="lu-edge" data-edge="5" d="M178 44${coil}"/>
-      ${label(198, 99, "𝑞₅", "lu-math")}
-      ${[[98, 93], [178, 44], [258, 93], [178, 142]].map(([x, y]) =>
-        `<circle class="lu-vertex" cx="${x}" cy="${y}" r="4"/>`).join("")}
-      ${contours.map(([x, d], i) => `
+      ${photons.map(d => path("lu-photon", d)).join("")}
+      ${propagators.map(({ particle, whole, head, split, splitHead }, i) => `
+        <g class="lu-${particle}" data-edge="${i + 1}">
+          <g class="lu-whole">${path("lu-edge", whole)}${path("lu-arrow", head)}</g>
+          <g class="lu-split">${split.map(d => path("lu-edge", d)).join("")}${path("lu-arrow", splitHead)}</g>
+        </g>`).join("")}
+      ${vertices.map(([x, y]) => `<circle class="lu-vertex" cx="${x}" cy="${y}" r="4"/>`).join("")}
+      ${contours.map(({ curve, dash, flag, tag: [x, y] }, i) => `
         <g class="lu-c${i}" data-contour="${i}">
-          <path class="lu-contour" d="${d}"/>
-          <path class="lu-cut-hit" d="${d}"><title>${cuts[i].querySelector("strong").textContent}</title></path>
-          ${label(x, 17, cuts[i].dataset.tag, "lu-tag")}
-        </g>`).join("")}`;
+          <path class="lu-contour" d="${curve}" stroke-dasharray="${dash.join(" ")}"/>
+          ${path("lu-flag", flag)}
+          <path class="lu-cut-hit" d="${curve}"><title>${cuts[i].querySelector("strong").textContent}</title></path>
+          ${label(x, y, cuts[i].dataset.tag, "lu-tag")}
+        </g>`).join("")}
+      ${propagators.map(({ label: [x, y] }, i) => label(x, y, momentum(i), "lu-math")).join("")}`;
   }
 
   function selectCut() {
@@ -499,12 +496,31 @@
     phi = start + (end - start) * clamp((p.x - left) / width, 0, 1);
   });
 
-  drawGraph();
-  bindCuts();
-  buildPlane();
-  buildStrip();
-  find(".lu-instruments").hidden = false;
-  buildPlot();
-  find(".lu-fallback").hidden = true;
-  new ResizeObserver(buildPlot).observe(plot);
+  function show(diagram) {
+    drawGraph(diagram);
+    bindCuts();
+    buildPlane();
+    buildStrip();
+    find(".lu-instruments").hidden = false;
+    buildPlot();
+    find(".lu-fallback").hidden = true;
+    new ResizeObserver(buildPlot).observe(plot);
+  }
+
+  // The page inlines the diagram; fetch it only if it is missing. Without it
+  // the static Linnest frame stays.
+  let diagram = null;
+  try {
+    diagram = JSON.parse(find("[data-lu-graph]")?.textContent ?? "null");
+  } catch (error) {
+    console.warn("LU workbench: the inlined diagram does not parse.", error);
+  }
+  if (diagram) {
+    show(diagram);
+  } else {
+    fetch(new URL("lu-workbench-graph.json", scriptUrl))
+      .then(response => response.json())
+      .then(show)
+      .catch(() => {});
+  }
 })();

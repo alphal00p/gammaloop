@@ -62,19 +62,37 @@
   stroke-width: 4;
 }
 .lu-instruments .lu-tag { fill: var(--cut); font-weight: 600; font-size: 13px; }
-.lu-graph { max-width: 23rem; aspect-ratio: 356 / 178; }
+/* Linnest draws the diagram at 24 px per unit, so 21rem shows it about 1:1. */
+.lu-graph { max-width: 21rem; }
+.lu-graph text { dominant-baseline: central; }
+.lu-graph text.lu-math { pointer-events: none; }
 .lu-graph [data-edge] { color: var(--cut, var(--ink-strong)); }
 .lu-graph [data-edge].lu-active { --edge-width: 2.6; }
 .lu-graph .lu-edge { stroke: currentColor; stroke-width: var(--edge-width, 1.8); }
+.lu-graph .lu-gluon .lu-edge { stroke-width: calc(var(--edge-width, 1.8) * 0.8); }
 .lu-instruments .lu-arrow { fill: currentColor; }
+/* A selected cut opens the bare cut gap in each propagator it puts on shell. */
+.lu-graph .lu-split { opacity: 0; }
+.lu-graph .lu-split .lu-edge { stroke-linecap: butt; }
+.lu-graph [data-edge].lu-active .lu-whole { opacity: 0; }
+.lu-graph [data-edge].lu-active .lu-split { opacity: 1; }
 .lu-graph .lu-vertex { fill: var(--canvas); stroke: currentColor; stroke-width: 1.8; }
 .lu-graph .lu-photon { stroke: var(--ink-muted); stroke-width: 1.5; }
-.lu-contour { stroke: var(--cut); stroke-width: 2; stroke-dasharray: 6 4; }
+.lu-contour { stroke: var(--cut); stroke-width: 2; }
+.lu-flag { fill: var(--cut); stroke: var(--cut); stroke-width: 1; }
 .lu-cut-hit { cursor: pointer; stroke: transparent; stroke-width: 20; }
 .lu-cut-hit + text { cursor: pointer; }
+/* Unselected cuts stay faint but selectable; a selected cut dims the others. */
+.lu-graph [data-contour] { opacity: 0.45; }
+.lu-graph .lu-near { opacity: 0.75; }
 .lu-near .lu-contour { stroke-width: 2.6; }
+.lu-graph .lu-active { opacity: 1; }
 .lu-active .lu-contour { stroke-width: 3; }
-.lu-graph:has(.lu-active) g:not(.lu-active) .lu-contour { opacity: 0.25; }
+.lu-graph:has(.lu-active) [data-contour]:not(.lu-active) { opacity: 0.2; }
+@media (prefers-reduced-motion: no-preference) {
+  .lu-graph :is(.lu-whole, .lu-split, [data-contour]) { transition: opacity 0.2s ease; }
+  .lu-graph .lu-edge, .lu-graph .lu-contour { transition: stroke-width 0.2s ease; }
+}
 
 .lu-row {
   display: grid;

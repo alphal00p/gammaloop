@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Constraint","LayoutPointIndex","ShiftDirection"],"struct":["ExternalPullTopology","LayoutNeighbor","LayoutState","ParamTuning","PinnedLayoutNeighbor","PointConstraint","SpringChargeEnergy"],"trait":["HasPointConstraint"]};
+window.SIDEBAR_ITEMS = {"constant":["MAX_SPRING_LENGTH"],"enum":["Constraint","LayoutPointIndex","ShiftDirection"],"struct":["ExternalPullTopology","LayoutNeighbor","LayoutState","ParamTuning","PinnedLayoutNeighbor","PointConstraint","SpringChargeEnergy"],"trait":["HasPointConstraint"]};

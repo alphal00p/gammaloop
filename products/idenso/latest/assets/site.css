@@ -1358,6 +1358,14 @@ html:not(.js) .portal-showcase { display: none; }
   touch-action: inherit;
 }
 .hero-slice-stage .g-unit { transition: opacity 160ms ease; }
+/* A diagram focused from the keyboard shows a ring around itself instead of
+   the outline, which SVG groups draw unreliably. */
+.hero-slice-stage .g-unit:focus { outline: none; }
+.hero-slice-stage .g-focus { fill: none; stroke: none; pointer-events: none; }
+.hero-slice-stage .g-unit:focus-visible .g-focus { stroke: var(--link); stroke-width: 2; }
+@media (forced-colors: active) {
+  .hero-slice-stage .g-unit:focus-visible .g-focus { stroke: Highlight; }
+}
 .hero-slice-stage .e-halo {
   fill: none;
   stroke: var(--canvas);
@@ -1380,12 +1388,19 @@ html:not(.js) .portal-showcase { display: none; }
   stroke-width: 0.35;
   stroke-linejoin: miter;
 }
-.hero-slice-stage .e-path.is-preview,
-.hero-slice-stage .e-path.is-cut { stroke: var(--lin-cut); }
-.hero-slice-stage .e-arrow.is-preview,
-.hero-slice-stage .e-arrow.is-cut { fill: var(--lin-cut); stroke: var(--lin-cut); }
+/* Linnest splits a cut propagator around a gap: solid halves end square, dashed
+   ones keep their round dashes. A blade about to cut glows faintly under it. */
+.hero-slice-stage .e-path.is-split { stroke-linecap: butt; }
+.hero-slice-stage .e-path.is-split.dashed { stroke-linecap: round; }
+.hero-slice-stage .e-glow {
+  fill: none;
+  stroke: var(--lin-cut);
+  stroke-opacity: 0.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
 .hero-slice-stage .v-dot { fill: var(--canvas); stroke: var(--lin-ink); }
-.hero-slice-stage .v-dot.is-hot { stroke: var(--lin-cut); }
 .hero-slice-stage .ext-lbl {
   font-family: "STIX Two Math", "STIX Two Text", var(--font-serif);
   font-style: italic;
@@ -1394,17 +1409,18 @@ html:not(.js) .portal-showcase { display: none; }
   opacity: 0.74;
   pointer-events: none;
 }
+/* The cut line and flag of Linnest's cut alphabet. */
 .hero-slice-stage .cut-line {
+  fill: none;
   stroke: var(--lin-cut);
-  stroke-width: 2.2;
-  stroke-dasharray: 6 3.5;
-  stroke-linecap: round;
+  stroke-width: 1.6;
+  stroke-dasharray: 4 3;
+  stroke-linecap: butt;
   pointer-events: none;
 }
-.hero-slice-stage .cut-line.ghost { opacity: 0.36; stroke-width: 1.5; stroke-dasharray: 3.5 4; }
-.hero-slice-stage .cut-line.live { stroke-width: 2.3; opacity: 0.95; }
-.hero-slice-stage .cut-ring { fill: var(--canvas); stroke: var(--lin-cut); stroke-width: 2; pointer-events: none; }
-.hero-slice-stage .cut-ring-core { fill: var(--lin-cut); pointer-events: none; }
+.hero-slice-stage .cut-line.ghost { opacity: 0.4; stroke-width: 1.3; }
+.hero-slice-stage .cut-line.live { stroke-width: 1.8; opacity: 0.9; }
+.hero-slice-stage .cut-flag { fill: var(--lin-cut); pointer-events: none; }
 .hero-slice-stage .cut-pill-bg {
   fill: color-mix(in srgb, var(--canvas) 90%, transparent);
   stroke: var(--lin-cut);
@@ -2115,6 +2131,17 @@ body.sidebar-open .notebook-toolbar { visibility: hidden; }
 .documentation-cell-output img { display: block; max-width: 100%; height: auto; background: white; }
 .documentation-cell-output iframe { display: block; width: 100%; height: 32rem; border: 0; }
 .documentation-cell-reason, .documentation-type-status { color: var(--ink-muted); font: .75rem/1.5 var(--font-ui); }
+.docs-article .documentation-static-output { overflow-x: auto; margin-block: .75rem 1.25rem; padding: 10px 14px; background: white; text-align: center; }
+.docs-article .documentation-static-output[hidden] { display: none; }
+.docs-article .documentation-static-output > svg { display: inline-block; max-width: 100%; height: auto; vertical-align: top; }
+.documentation-cell > .documentation-static-output { margin: 0; border-top: 1px dashed var(--hairline); }
+/* Inline graphics in running text: the inline-block wrapper keeps Typst's block-level frame in the line, on white in either theme. */
+.docs-article .documentation-inline-output { display: inline-block; padding: .1em .2em; border-radius: 3px; background: white; vertical-align: -.1em; line-height: 0; }
+/* Static figures sit on white like live output, so they keep Linnet's light palette in either theme. */
+.docs-article .documentation-static-output svg[data-linnet-interactive] {
+  --linnet-paper: #ffffff; --linnet-ink: #000000; --linnet-neutral: #333333; --linnet-selection: #c18a18;
+  --linnet-panel-bg: #fffdf9; --linnet-panel-ink: #302c35; --linnet-accent: #855600; --linnet-on-accent: #ffffff; --linnet-note: #1d4ed8;
+}
 .documentation-type-status { padding: 4px 8px; }
 .documentation-editor .cm-editor { --notebook-gutter-width: var(--code-gutter); width: calc(100% + var(--notebook-gutter-width)); margin-left: calc(-1 * var(--notebook-gutter-width)); background: transparent; }
 .documentation-editor .cm-scroller { max-height: 360px; padding-block: 8px; font: 400 var(--code-size)/var(--code-leading) var(--font-mono); }

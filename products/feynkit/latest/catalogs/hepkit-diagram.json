@@ -1461,7 +1461,7 @@
             "source": {
               "identifier": "hepkit-diagram::AmplitudeRequest",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 60,
+              "line": 62,
               "column": 1
             }
           },
@@ -1525,7 +1525,7 @@
             "source": {
               "identifier": "hepkit-diagram::CancellationToken",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 1120,
+              "line": 1122,
               "column": 1
             }
           },
@@ -1655,7 +1655,7 @@
             "source": {
               "identifier": "hepkit-diagram::Counts",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 1167,
+              "line": 1169,
               "column": 1
             }
           },
@@ -3003,7 +3003,7 @@
             "source": {
               "identifier": "hepkit-diagram::CrossSectionRequest",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 1281,
+              "line": 1283,
               "column": 1
             }
           },
@@ -3101,7 +3101,7 @@
             "source": {
               "identifier": "hepkit-diagram::CutAmplitude",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 2309,
+              "line": 2311,
               "column": 1
             }
           },
@@ -3176,7 +3176,7 @@
             "source": {
               "identifier": "hepkit-diagram::CutPartition",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 2368,
+              "line": 2370,
               "column": 1
             }
           },
@@ -3340,7 +3340,7 @@
             "source": {
               "identifier": "hepkit-diagram::Cuts",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 2422,
+              "line": 2424,
               "column": 1
             }
           },
@@ -3488,12 +3488,291 @@
                     "members": []
                   }
                 ]
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render this physical cut interactively in Marimo, Jupyter, and IPython.\n\nDraws hollow left ($L$) vs solid right ($R$) vertices, split cut\npropagators, red dashed final-state cut ray + puncture + flag, and blue\ninitial-state seam rays (or the canonical conformal annulus when\n``view=\"annulus\"`` or ``style=DiagramStyle(annulus=True)``).\n\nPass ``live=True`` for direct-drag live ImPrEd WASM layout (in the exact\nrequested ``view``, with no extra gallery chrome) and ``animate=True``\n(or ``view=\"annulus-animate\"``) for smooth strip-to-conformal-annulus animation.\n\nExamples\n--------\n>>> view = cut.render(momenta=True)\n>>> ann_view = cut.render(view=\"annulus\", momenta=True)\n>>> live_view = cut.render(momenta=True, live=True)\n>>> anim_view = cut.render(view=\"annulus\", animate=True, momenta=True)\n\nParameters\n----------\nview : {\"strip\", \"annulus\", \"annulus-animate\"} or None, optional\n    Projection mode; defaults to the strip view (or ``style.annulus``).\nconfig : RenderSettings or None, optional\n    Immutable layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nlive : bool, optional\n    Enable direct-drag live ImPrEd WASM layout on the displayed view.\nanimate : bool, optional\n    Animate the conformal strip-to-annulus wrap for cross-section diagrams."
+                },
+                "signature": "def render(self, *, view: Optional[str] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, live: bool = False, animate: bool = False) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "view",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Projection mode; defaults to the strip view (or ``style.annulus``)."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Immutable layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Draw routed momentum arrows and labels in the diagram's stored basis."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "lmb",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit momentum basis from this diagram; also enables momentum display."
+                    },
+                    "signature": "Optional[LoopMomentumBasis]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "live",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Enable direct-drag live ImPrEd WASM layout on the displayed view."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "animate",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Animate the conformal strip-to-annulus wrap for cross-section diagrams."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_svg",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Export a static SVG of this physical cut with the same options as ``render``.\n\nExamples\n--------\n>>> svg = cut.to_svg(momenta=True, browser=\"chromium\")\n\nParameters\n----------\nview : {\"strip\", \"annulus\"} or None, optional\n    Projection mode; defaults to the strip view (or ``style.annulus``).\nconfig : RenderSettings or None, optional\n    Immutable layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly."
+                },
+                "signature": "def to_svg(self, *, view: Optional[str] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, browser: Optional[str] = None) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "view",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Projection mode; defaults to the strip view (or ``style.annulus``)."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Immutable layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Draw routed momentum arrows and labels in the diagram's stored basis."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "lmb",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit momentum basis from this diagram; also enables momentum display."
+                    },
+                    "signature": "Optional[LoopMomentumBasis]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for script exports; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_html",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Export a complete static HTML figure of this physical cut with the same options as ``render``.\n\nExamples\n--------\n>>> html = cut.to_html(momenta=True, browser=\"chromium\")\n\nParameters\n----------\nview : {\"strip\", \"annulus\"} or None, optional\n    Projection mode; defaults to the strip view (or ``style.annulus``).\nconfig : RenderSettings or None, optional\n    Immutable layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly."
+                },
+                "signature": "def to_html(self, *, view: Optional[str] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, browser: Optional[str] = None) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "view",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Projection mode; defaults to the strip view (or ``style.annulus``)."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Immutable layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Draw routed momentum arrows and labels in the diagram's stored basis."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "lmb",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit momentum basis from this diagram; also enables momentum display."
+                    },
+                    "signature": "Optional[LoopMomentumBasis]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for script exports; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render this physical cut interactively in Marimo, Jupyter, and IPython.\n\nExamples\n--------\n>>> from IPython.display import display\n>>> display(cut)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types requested by the frontend; None allows all available types."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types omitted from the frontend response."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
               }
             ],
             "source": {
               "identifier": "hepkit-diagram::DiagramCut",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 2512,
+              "line": 2514,
               "column": 1
             }
           },
@@ -3557,7 +3836,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramCutSide",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 2634,
+              "line": 2735,
               "column": 1
             }
           },
@@ -3966,7 +4245,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramEdge",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 2685,
+              "line": 2786,
               "column": 1
             }
           },
@@ -3996,7 +4275,283 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramError",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 3040,
+              "line": 3141,
+              "column": 1
+            }
+          },
+          "DiagramGallery": {
+            "id": "DiagramGallery",
+            "name": "DiagramGallery",
+            "title": "DiagramGallery",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "A self-contained interactive HTML diagram gallery and live-layout player.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> diagram = process.generate_diagrams(loops=1, name_prefix=\"D\").diagrams[0]\n>>> gal = diagram.gallery(momenta=True)\n>>> len(gal) >= 1\nTrue"
+            },
+            "summary": "A self-contained interactive HTML diagram gallery and live-layout player.",
+            "signature": "class DiagramGallery:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Build an interactive :class:`DiagramGallery` from any sequence of :class:`FeynmanDiagram`\nand/or :class:`DiagramCut` objects.\n\nExamples\n--------\n>>> gal = hep.diagram.DiagramGallery([diagram], title=\"Diagrams\", momenta=True)\n>>> len(gal)\n1\n\nParameters\n----------\nitems : iterable[FeynmanDiagram | DiagramCut]\n    Diagrams and/or physical cuts to include in the gallery.\ntitle : str, optional\n    Title shown in the gallery header.\nviews : list[str] or None, optional\n    Projection views per card (``\"strip\"`` and/or ``\"annulus\"``). Cards\n    without an applicable view, including for an empty list, show the strip view.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in each diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis applied to matching diagrams.\nlive : bool, optional\n    Enable live ImPrEd WASM dragging on gallery cards.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly."
+                },
+                "signature": "def __new__(cls, items: Any, *, title: str = 'Feynman Diagrams', views: Optional[Sequence[str]] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, live: bool = False, browser: Optional[str] = None) -> DiagramGallery:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "items",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Diagrams and/or physical cuts to include in the gallery."
+                    },
+                    "signature": "Any",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "title",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Title shown in the gallery header."
+                    },
+                    "signature": "str",
+                    "default": "'Feynman Diagrams'",
+                    "members": []
+                  },
+                  {
+                    "name": "views",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Projection views per card (``\"strip\"`` and/or ``\"annulus\"``). Cards without an applicable view, including for an empty list, show the strip view."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Draw routed momentum arrows and labels in each diagram's stored basis."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "lmb",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit momentum basis applied to matching diagrams."
+                    },
+                    "signature": "Optional[LoopMomentumBasis]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "live",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Enable live ImPrEd WASM dragging on gallery cards."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for script exports; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_html",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the self-contained HTML5 document string.\n\nExamples\n--------\n>>> html = gal.to_html()\n>>> \"<html\" in html\nTrue"
+                },
+                "signature": "def to_html(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "save",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the interactive HTML gallery to ``path``.\n\nExamples\n--------\n>>> import pathlib, tempfile\n>>> with tempfile.TemporaryDirectory() as tmp:\n...     path = pathlib.Path(tmp) / \"diagrams.html\"\n...     gal.save(path)\n...     assert path.read_text() == gal.to_html()\n\nParameters\n----------\npath : os.PathLike or str\n    Destination HTML file path to write."
+                },
+                "signature": "def save(self, path: str | os.PathLike | pathlib.Path) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "path",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Destination HTML file path to write."
+                    },
+                    "signature": "str | os.PathLike | pathlib.Path",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "open",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Write the gallery to a temporary HTML file and open it in the default web browser.\n\nExamples\n--------\n>>> path = gal.open()"
+                },
+                "signature": "def open(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__len__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the number of diagram cards in this gallery.\n\nExamples\n--------\n>>> len(gal) >= 1\nTrue"
+                },
+                "signature": "def __len__(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a concise summary of the gallery title and card count.\n\nExamples\n--------\n>>> \"DiagramGallery(\" in repr(gal)\nTrue"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render the gallery inside an inline ``srcdoc`` iframe in Jupyter and HTML hosts.\n\nExamples\n--------\n>>> \"<iframe\" in gal._repr_html_()\nTrue"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_display_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Marimo display hook: embed via inline ``srcdoc`` iframe inside ``marimo.Html``\nso the diagram arrives over the active compressed WebSocket with zero ``/@file/``\nHTML round-trip, while serving the ImPrEd WASM kernel lazily out-of-band (and\ncaching the compiled WASM module across notebook iframes via ``window.parent``).\n\nExamples\n--------\n>>> html_el = gal._display_()"
+                },
+                "signature": "def _display_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Marimo MIME protocol hook delegating to :meth:`_display_`.\n\nExamples\n--------\n>>> mime, data = gal._mime_()"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a Jupyter/IPython MIME bundle for this gallery.\n\nExamples\n--------\n>>> bundle = gal._repr_mimebundle_()\n>>> \"text/html\" in bundle\nTrue\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types requested by the frontend; None allows all available types."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types omitted from the frontend response."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-diagram::DiagramGallery",
+              "file": "docs/api/python/hepkit-diagram.pyi",
+              "line": 3161,
               "column": 1
             }
           },
@@ -4049,7 +4604,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramGroup",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 3060,
+              "line": 3308,
               "column": 1
             }
           },
@@ -4124,7 +4679,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramHalfEdge",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 3103,
+              "line": 3351,
               "column": 1
             }
           },
@@ -4177,7 +4732,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramIterator",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 3154,
+              "line": 3402,
               "column": 1
             }
           },
@@ -4610,7 +5165,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramSet",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 3190,
+              "line": 3438,
               "column": 1
             }
           },
@@ -4704,6 +5259,61 @@
                 "members": []
               },
               {
+                "name": "show_seam_cuts",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Draw vertical cobalt-blue initial-state seam rays on opened cross-sections.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(show_seam_cuts=True).show_seam_cuts\nTrue"
+                },
+                "signature": "def show_seam_cuts(self) -> Optional[bool]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "annulus",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render periodic cross-section diagrams on the canonical conformal annulus.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(annulus=True).annulus\nTrue"
+                },
+                "signature": "def annulus(self) -> Optional[bool]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "external_length",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Uniform external half-edge length scale (`impred-external-length`).\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(external_length=2.0).external_length\n2.0"
+                },
+                "signature": "def external_length(self) -> Optional[float]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "cut",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Index of a physical cut in ``diagram.cuts`` to overlay with L/R vertices and cut ray.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(cut=0).cut\n0"
+                },
+                "signature": "def cut(self) -> Optional[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "cut_edges",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray.\n\nExamples\n--------\n>>> hep.diagram.DiagramStyle(cut_edges=[1, 2]).cut_edges\n[1, 2]"
+                },
+                "signature": "def cut_edges(self) -> Optional[list[int]]:",
+                "default": null,
+                "members": []
+              },
+              {
                 "name": "debug",
                 "kind": "getter",
                 "docs": {
@@ -4719,9 +5329,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Select physics presentation without changing graph layout or drawing settings.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle(show_particle=False, show_momentum=True)\n\nParameters\n----------\nshow_particle : bool or None, optional\n    Show particle labels; None preserves the renderer default.\nshow_momentum : bool or None, optional\n    Show momentum labels; None follows the render request.\nshow_edge_index : bool or None, optional\n    Show the physical edge indices.\nshow_node_index : bool or None, optional\n    Show the physical vertex indices.\nmomentum_arrows : bool or None, optional\n    Draw momentum arrows beside particle lines.\nsplit_initial_state : bool or None, optional\n    Separate the incoming states of a cross-section drawing.\ndebug : bool or None, optional\n    Show both vertex and edge indices unless individually overridden."
+                  "body": "Select physics presentation without changing graph layout or drawing settings.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle(show_particle=False, show_momentum=True)\n\nParameters\n----------\nshow_particle : bool or None, optional\n    Show particle labels; None preserves the renderer default.\nshow_momentum : bool or None, optional\n    Show momentum labels; None follows the render request.\nshow_edge_index : bool or None, optional\n    Show the physical edge indices.\nshow_node_index : bool or None, optional\n    Show the physical vertex indices.\nmomentum_arrows : bool or None, optional\n    Draw momentum arrows beside particle lines.\nsplit_initial_state : bool or None, optional\n    Separate the incoming states of a cross-section drawing.\nshow_seam_cuts : bool or None, optional\n    Draw vertical cobalt-blue initial-state seam rays on opened cross-sections.\nannulus : bool or None, optional\n    Render periodic cross-section diagrams on the canonical conformal annulus.\nexternal_length : float or None, optional\n    Uniform external half-edge length scale (`impred-external-length`).\ncut : int or None, optional\n    Index of a physical cut in ``diagram.cuts`` to draw with L/R vertices and cut ray.\ncut_edges : list[int] or None, optional\n    Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray.\ndebug : bool or None, optional\n    Show both vertex and edge indices unless individually overridden."
                 },
-                "signature": "def __new__(cls, *, show_particle: Optional[bool] = None, show_momentum: Optional[bool] = None, show_edge_index: Optional[bool] = None, show_node_index: Optional[bool] = None, momentum_arrows: Optional[bool] = None, split_initial_state: Optional[bool] = None, debug: Optional[bool] = None) -> DiagramStyle:",
+                "signature": "def __new__(cls, *, show_particle: Optional[bool] = None, show_momentum: Optional[bool] = None, show_edge_index: Optional[bool] = None, show_node_index: Optional[bool] = None, momentum_arrows: Optional[bool] = None, split_initial_state: Optional[bool] = None, show_seam_cuts: Optional[bool] = None, annulus: Optional[bool] = None, external_length: Optional[float] = None, cut: Optional[int] = None, cut_edges: Optional[Sequence[int]] = None, debug: Optional[bool] = None) -> DiagramStyle:",
                 "default": null,
                 "members": [
                   {
@@ -4791,6 +5401,61 @@
                     "members": []
                   },
                   {
+                    "name": "show_seam_cuts",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Draw vertical cobalt-blue initial-state seam rays on opened cross-sections."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "annulus",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Render periodic cross-section diagrams on the canonical conformal annulus."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "external_length",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Uniform external half-edge length scale (`impred-external-length`)."
+                    },
+                    "signature": "Optional[float]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "cut",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Index of a physical cut in ``diagram.cuts`` to draw with L/R vertices and cut ray."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "cut_edges",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit physical edge IDs to cut with Option A bare split and a declarative cut ray."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
                     "name": "debug",
                     "kind": "parameter",
                     "docs": {
@@ -4802,6 +5467,172 @@
                     "members": []
                   }
                 ]
+              },
+              {
+                "name": "replace",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a copy of this style with the provided fields replaced.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle(show_momentum=False).replace(show_momentum=True)\n>>> style.show_momentum\nTrue\n\nParameters\n----------\nshow_particle : bool or None, optional\n    Override whether particle symbols are drawn on edges.\nshow_momentum : bool or None, optional\n    Override whether routed momentum labels are drawn on edges.\nshow_edge_index : bool or None, optional\n    Override whether internal/external edge indices are shown.\nshow_node_index : bool or None, optional\n    Override whether vertex indices are shown.\nmomentum_arrows : bool or None, optional\n    Override whether momentum arrows accompany momentum labels.\nsplit_initial_state : bool or None, optional\n    Override whether sewn initial-state edges are split at left/right seams.\nshow_seam_cuts : bool or None, optional\n    Override whether blue initial-state seam cut lines are drawn.\nannulus : bool or None, optional\n    Override whether split cross sections are conformally wrapped onto an annulus.\nexternal_length : float or None, optional\n    Override the positive external leg length in layout units.\ncut : int or None, optional\n    Highlight the physical cut with this index (clears ``cut_edges``).\ncut_edges : list[int] or None, optional\n    Highlight an explicit list of edge indices as a cut (clears ``cut``).\ndebug : bool or None, optional\n    Override debug overlay display (vertex and edge indices)."
+                },
+                "signature": "def replace(self, *, show_particle: Optional[bool] = None, show_momentum: Optional[bool] = None, show_edge_index: Optional[bool] = None, show_node_index: Optional[bool] = None, momentum_arrows: Optional[bool] = None, split_initial_state: Optional[bool] = None, show_seam_cuts: Optional[bool] = None, annulus: Optional[bool] = None, external_length: Optional[float] = None, cut: Optional[int] = None, cut_edges: Optional[Sequence[int]] = None, debug: Optional[bool] = None) -> DiagramStyle:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "show_particle",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether particle symbols are drawn on edges."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "show_momentum",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether routed momentum labels are drawn on edges."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "show_edge_index",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether internal/external edge indices are shown."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "show_node_index",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether vertex indices are shown."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momentum_arrows",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether momentum arrows accompany momentum labels."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "split_initial_state",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether sewn initial-state edges are split at left/right seams."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "show_seam_cuts",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether blue initial-state seam cut lines are drawn."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "annulus",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override whether split cross sections are conformally wrapped onto an annulus."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "external_length",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override the positive external leg length in layout units."
+                    },
+                    "signature": "Optional[float]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "cut",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Highlight the physical cut with this index (clears ``cut_edges``)."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "cut_edges",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Highlight an explicit list of edge indices as a cut (clears ``cut``)."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "debug",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Override debug overlay display (vertex and edge indices)."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "preset_annulus",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Preset for canonical conformal annulus rendering.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle.preset_annulus()\n>>> style.annulus\nTrue"
+                },
+                "signature": "def preset_annulus() -> DiagramStyle:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "preset_debug",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Preset showing vertex and edge indices for debugging.\n\nExamples\n--------\n>>> style = hep.diagram.DiagramStyle.preset_debug()\n>>> style.debug\nTrue"
+                },
+                "signature": "def preset_debug() -> DiagramStyle:",
+                "default": null,
+                "members": []
               },
               {
                 "name": "__repr__",
@@ -4818,7 +5649,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramStyle",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 3435,
+              "line": 3683,
               "column": 1
             }
           },
@@ -4893,7 +5724,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramThresholdCandidate",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 3552,
+              "line": 3919,
               "column": 1
             }
           },
@@ -5035,7 +5866,7 @@
             "source": {
               "identifier": "hepkit-diagram::DiagramVertex",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 3619,
+              "line": 3986,
               "column": 1
             }
           },
@@ -6401,11 +7232,22 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Prepare a browser-measured view using the shared physics renderer.\n\nThe notebook browser measures MathML labels and titles, then Rust draws\ngraph geometry. ``LayoutSettings(impred_labels=True)`` refines the layout\naround those measurements. Scripts must supply measurements or explicitly\nselect a browser with ``drawing.measured(browser=\"chromium\")`` before export.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> from symbolica.community.graph import LayoutSettings, RenderSettings\n>>> settings = RenderSettings(\n...     layouts=LayoutSettings(impred_steps=100))\n>>> drawing = diagram.render(momenta=True, config=settings, style=hep.diagram.DiagramStyle(show_particle=False))\n>>> drawing\n>>> svg = drawing.measured(browser=\"chromium\").to_svg()\n>>> drawing = diagram.render(lmb=next(iter(diagram.loop_momentum_bases())))\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings or None, optional\n    Immutable layout, styling, and physics overrides. Use ``help(RenderSettings)``\n    and ``help(LayoutSettings)`` to list the supported options.\n    Cross sections open initial-state connections by default; set\n    ``split_initial_state=False`` to draw the sewn graph.\nmomenta : bool, optional\n    Show momentum arrows and labels routed in the diagram's stored basis.\n    Explicit fields in ``style`` override these display defaults.\nlmb : LoopMomentumBasis or None, optional\n    Explicit routing from this diagram; also enables momentum display.\n    Rendering never changes the diagram's stored loop-momentum basis.\nhighlight : Subgraph or None, optional\n    Highlight a region while preserving the full diagram as muted context.\n    A Subgraph highlights its own region by default."
+                  "body": "Prepare a browser-measured view using the shared physics renderer.\n\nThe notebook browser measures MathML labels and titles, then Rust draws\ngraph geometry. ``LayoutSettings(impred_labels=True)`` refines the layout\naround those measurements. Scripts must supply measurements or explicitly\nselect a browser with ``drawing.measured(browser=\"chromium\")`` before export.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> from symbolica.community.graph import LayoutSettings, RenderSettings\n>>> settings = RenderSettings(\n...     layouts=LayoutSettings(impred_steps=100))\n>>> drawing = diagram.render(momenta=True, config=settings, style=hep.diagram.DiagramStyle(show_particle=False))\n>>> drawing\n>>> svg = drawing.measured(browser=\"chromium\").to_svg()\n>>> drawing = diagram.render(lmb=next(iter(diagram.loop_momentum_bases())))\n\nParameters\n----------\nview : {\"strip\", \"annulus\", \"annulus-animate\"} or None, optional\n    Projection mode; defaults to the strip view (or ``style.annulus``).\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings or None, optional\n    Immutable layout, styling, and physics overrides. Use ``help(RenderSettings)``\n    and ``help(LayoutSettings)`` to list the supported options.\n    Cross sections open initial-state connections by default; set\n    ``split_initial_state=False`` to draw the sewn graph.\nmomenta : bool, optional\n    Show momentum arrows and labels routed in the diagram's stored basis.\n    Explicit fields in ``style`` override these display defaults.\nlmb : LoopMomentumBasis or None, optional\n    Explicit routing from this diagram; also enables momentum display.\n    Rendering never changes the diagram's stored loop-momentum basis.\nhighlight : Subgraph or None, optional\n    Highlight a region while preserving the full diagram as muted context.\n    A Subgraph highlights its own region by default.\nlive : bool, optional\n    Enable direct-drag live ImPrEd WASM layout on the displayed view.\nanimate : bool, optional\n    Animate the conformal strip-to-annulus wrap for cross-section diagrams."
                 },
-                "signature": "def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None) -> DiagramView:",
+                "signature": "def render(self, *, view: Optional[str] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None, live: bool = False, animate: bool = False) -> Any:",
                 "default": null,
                 "members": [
+                  {
+                    "name": "view",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Projection mode; defaults to the strip view (or ``style.annulus``)."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
                   {
                     "name": "config",
                     "kind": "parameter",
@@ -6460,6 +7302,28 @@
                     "signature": "Subgraph | None",
                     "default": "None",
                     "members": []
+                  },
+                  {
+                    "name": "live",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Enable direct-drag live ImPrEd WASM layout on the displayed view."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "animate",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Animate the conformal strip-to-annulus wrap for cross-section diagrams."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
                   }
                 ]
               },
@@ -6468,11 +7332,22 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Export a complete static HTML figure with the same options as ``render``.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> import marimo as mo\n>>> mo.iframe(diagram.to_html(momenta=True, browser=\"chromium\"))\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style settings, as in ``render``.\nmomenta : bool, optional\n    Draw momentum arrows and labels in the stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Routing from this diagram; also enables momentum display.\nhighlight : Subgraph or None, optional\n    Region to highlight in the complete diagram.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly.\n    Defaults use a completed measurement, optional Typst, or estimated\n    MathML label sizes. For exact notebook measurements, use\n    ``render().measured().to_html()`` on the displayed view instead."
+                  "body": "Export a complete static HTML figure with the same options as ``render``.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> import marimo as mo\n>>> mo.iframe(diagram.to_html(momenta=True, browser=\"chromium\"))\n\nParameters\n----------\nview : {\"strip\", \"annulus\"} or None, optional\n    Projection mode; defaults to the strip view (or ``style.annulus``).\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style settings, as in ``render``.\nmomenta : bool, optional\n    Draw momentum arrows and labels in the stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Routing from this diagram; also enables momentum display.\nhighlight : Subgraph or None, optional\n    Region to highlight in the complete diagram.\nlive : bool, optional\n    Embed live ImPrEd WASM dragging into the exported standalone HTML.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly.\n    Defaults use a completed measurement, optional Typst, or estimated\n    MathML label sizes. For exact notebook measurements, use\n    ``render().measured().to_html()`` on the displayed view instead."
                 },
-                "signature": "def to_html(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None, browser: Optional[str] = None) -> str:",
+                "signature": "def to_html(self, *, view: Optional[str] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, highlight: Subgraph | None = None, live: bool = False, browser: Optional[str] = None) -> str:",
                 "default": null,
                 "members": [
+                  {
+                    "name": "view",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Projection mode; defaults to the strip view (or ``style.annulus``)."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
                   {
                     "name": "config",
                     "kind": "parameter",
@@ -6529,6 +7404,17 @@
                     "members": []
                   },
                   {
+                    "name": "live",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Embed live ImPrEd WASM dragging into the exported standalone HTML."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
                     "name": "browser",
                     "kind": "parameter",
                     "docs": {
@@ -6536,6 +7422,373 @@
                       "body": "Explicit headless browser for script exports; none is started implicitly. Defaults use a completed measurement, optional Typst, or estimated MathML label sizes. For exact notebook measurements, use ``render().measured().to_html()`` on the displayed view instead."
                     },
                     "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "gallery",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Build a displayable :class:`DiagramGallery` covering this diagram and its selected\nphysical cuts (with Strip, Annulus, and side-by-side Both comparison + linked hover).\n\nExamples\n--------\n>>> gal = diagram.gallery(momenta=True)\n>>> len(gal) >= 1\nTrue\n\nParameters\n----------\ncuts : list[int] or None, optional\n    Physical cut indices to include; defaults to all cuts on this diagram.\nviews : list[str] or None, optional\n    Projection views per card (``\"strip\"`` and/or ``\"annulus\"``).\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nlive : bool, optional\n    Enable live ImPrEd WASM dragging on gallery cards.\ninclude_trace : bool, optional\n    Record the full ImPrEd solver trajectory for replay controls.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly."
+                },
+                "signature": "def gallery(self, *, cuts: Optional[Sequence[int]] = None, views: Optional[Sequence[str]] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, live: bool = False, include_trace: bool = False, browser: Optional[str] = None) -> DiagramGallery:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "cuts",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Physical cut indices to include; defaults to all cuts on this diagram."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "views",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Projection views per card (``\"strip\"`` and/or ``\"annulus\"``)."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Draw routed momentum arrows and labels in the diagram's stored basis."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "lmb",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit momentum basis from this diagram; also enables momentum display."
+                    },
+                    "signature": "Optional[LoopMomentumBasis]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "live",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Enable live ImPrEd WASM dragging on gallery cards."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "include_trace",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Record the full ImPrEd solver trajectory for replay controls."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for script exports; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_gallery_html",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Export a self-contained interactive HTML gallery string (shorthand for ``gallery(...).to_html()``).\n\nExamples\n--------\n>>> html = diagram.to_gallery_html(momenta=True)\n>>> \"<html\" in html\nTrue\n\nParameters\n----------\ncuts : list[int] or None, optional\n    Physical cut indices to include; defaults to all cuts on this diagram.\nviews : list[str] or None, optional\n    Projection views per card (``\"strip\"`` and/or ``\"annulus\"``).\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nlive : bool, optional\n    Enable live ImPrEd WASM dragging on gallery cards.\ninclude_trace : bool, optional\n    Record the full ImPrEd solver trajectory for replay controls.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly."
+                },
+                "signature": "def to_gallery_html(self, *, cuts: Optional[Sequence[int]] = None, views: Optional[Sequence[str]] = None, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, live: bool = False, include_trace: bool = False, browser: Optional[str] = None) -> str:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "cuts",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Physical cut indices to include; defaults to all cuts on this diagram."
+                    },
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "views",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Projection views per card (``\"strip\"`` and/or ``\"annulus\"``)."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Draw routed momentum arrows and labels in the diagram's stored basis."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "lmb",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit momentum basis from this diagram; also enables momentum display."
+                    },
+                    "signature": "Optional[LoopMomentumBasis]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "live",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Enable live ImPrEd WASM dragging on gallery cards."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "include_trace",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Record the full ImPrEd solver trajectory for replay controls."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for script exports; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "watch_layout",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Record the ImPrEd (+ optional Conformal Wrap) solver trajectory and return an\nauto-playing :class:`DiagramGallery` player widget for notebooks or standalone HTML.\n\nExamples\n--------\n>>> player = diagram.watch_layout(annulus=True, momenta=True)\n>>> len(player)\n1\n\nParameters\n----------\nannulus : bool, optional\n    Include the conformal strip-to-annulus wrap phase for cross sections.\ncut : int or None, optional\n    Optional physical cut index to overlay during replay.\nprogress_every : int, optional\n    Number of ImPrEd iterations between recorded trace frames.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Draw routed momentum arrows and labels in the diagram's stored basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram; also enables momentum display.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for script exports; none is started implicitly."
+                },
+                "signature": "def watch_layout(self, *, annulus: bool = True, cut: Optional[int] = None, progress_every: int = 4, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None, browser: Optional[str] = None) -> DiagramGallery:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "annulus",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Include the conformal strip-to-annulus wrap phase for cross sections."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  },
+                  {
+                    "name": "cut",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Optional physical cut index to overlay during replay."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "progress_every",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Number of ImPrEd iterations between recorded trace frames."
+                    },
+                    "signature": "int",
+                    "default": "4",
+                    "members": []
+                  },
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Layout, drawing, and graph style overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Draw routed momentum arrows and labels in the diagram's stored basis."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "lmb",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit momentum basis from this diagram; also enables momentum display."
+                    },
+                    "signature": "Optional[LoopMomentumBasis]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "browser",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit headless browser for script exports; none is started implicitly."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "impred_stream",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Start an interactive, crossing-free live `linnet::ImpredLayoutSession`\nstream bound to this diagram's geometry.\n\nReturns an `ImpredStream` with `.frame()`, `.step(iterations=1)`,\n`.set_drag(node, x, y)`, `.clear_drag()`, `.set_pinned(node, pinned)`,\n`.clear_pins()`, and `.reheat(warm_u=0.25)` for driving live ImPrEd\ndirectly from Python / Marimo / Jupyter widgets.\n\nExamples\n--------\n>>> stream = diagram.impred_stream()\n>>> frame = stream.step(5)\n>>> frame[\"iteration\"] >= 5\nTrue\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nmomenta : bool, optional\n    Include routed momentum metadata when building the scene.\nlmb : LoopMomentumBasis or None, optional\n    Explicit momentum basis from this diagram."
+                },
+                "signature": "def impred_stream(self, *, style: Optional[DiagramStyle] = None, momenta: bool = False, lmb: Optional[LoopMomentumBasis] = None) -> ImpredStream:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation overrides."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momenta",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Include routed momentum metadata when building the scene."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "lmb",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Explicit momentum basis from this diagram."
+                    },
+                    "signature": "Optional[LoopMomentumBasis]",
                     "default": "None",
                     "members": []
                   }
@@ -6802,7 +8055,7 @@
             "source": {
               "identifier": "hepkit-diagram::FeynmanDiagram",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 3742,
+              "line": 4109,
               "column": 1
             }
           },
@@ -6855,7 +8108,7 @@
             "source": {
               "identifier": "hepkit-diagram::FeynmanDiagramIterator",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5036,
+              "line": 5532,
               "column": 1
             }
           },
@@ -7234,7 +8487,7 @@
             "source": {
               "identifier": "hepkit-diagram::FeynmanDiagramSet",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5071,
+              "line": 5567,
               "column": 1
             }
           },
@@ -7264,7 +8517,7 @@
             "source": {
               "identifier": "hepkit-diagram::GenerationError",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5349,
+              "line": 5845,
               "column": 1
             }
           },
@@ -7339,7 +8592,7 @@
             "source": {
               "identifier": "hepkit-diagram::GenerationProgress",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5367,
+              "line": 5863,
               "column": 1
             }
           },
@@ -7447,7 +8700,7 @@
             "source": {
               "identifier": "hepkit-diagram::GenerationReport",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5429,
+              "line": 5925,
               "column": 1
             }
           },
@@ -7555,7 +8808,7 @@
             "source": {
               "identifier": "hepkit-diagram::GroupMember",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5519,
+              "line": 6015,
               "column": 1
             }
           },
@@ -7697,7 +8950,286 @@
             "source": {
               "identifier": "hepkit-diagram::Grouping",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5622,
+              "line": 6118,
+              "column": 1
+            }
+          },
+          "ImpredStream": {
+            "id": "ImpredStream",
+            "name": "ImpredStream",
+            "title": "ImpredStream",
+            "kind": "python-class",
+            "supported": true,
+            "required_features": [
+              "native",
+              "ufo",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Interactive, crossing-free live ImPrEd solver stream bound to a `FeynmanDiagram`.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> process = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"])\n>>> diagram = process.generate_diagrams(loops=1, name_prefix=\"D\").diagrams[0]\n>>> stream = diagram.impred_stream()\n>>> frame = stream.step(5)\n>>> frame[\"iteration\"] >= 5\nTrue"
+            },
+            "summary": "Interactive, crossing-free live ImPrEd solver stream bound to a `FeynmanDiagram`.",
+            "signature": "class ImpredStream:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "frame",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Snapshot the current geometry without advancing the solver.\n\nExamples\n--------\n>>> snap = stream.frame()\n>>> \"nodes\" in snap\nTrue"
+                },
+                "signature": "def frame(self) -> dict:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "step",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Advance the live `linnet::ImpredLayoutSession` by `iterations` crossing-free steps.\n\nExamples\n--------\n>>> frame = stream.step(5)\n>>> frame[\"iteration\"] >= 5\nTrue\n\nParameters\n----------\niterations : int, optional\n    Number of ImPrEd solver iterations to execute."
+                },
+                "signature": "def step(self, iterations: int = 1) -> dict:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "iterations",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Number of ImPrEd solver iterations to execute."
+                    },
+                    "signature": "int",
+                    "default": "1",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "set_drag",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Pull vertex `node` toward `(x, y)` under ImPrEd's crossing-free constraints.\n\nExamples\n--------\n>>> stream.set_drag(0, 1.0, 0.5)\n\nParameters\n----------\nnode : int\n    Zero-based vertex index to drag.\nx : float\n    Target horizontal coordinate in layout units.\ny : float\n    Target vertical coordinate in layout units."
+                },
+                "signature": "def set_drag(self, node: int, x: float, y: float) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "node",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Zero-based vertex index to drag."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "x",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Target horizontal coordinate in layout units."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "y",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Target vertical coordinate in layout units."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "set_drag_edge",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Pull an internal edge midpoint or dangling half-edge tip toward `(x, y)`\nunder ImPrEd's crossing-free constraints.\n\nExamples\n--------\n>>> stream.set_drag_edge(0, 0.5, 0.5)\n\nParameters\n----------\nedge : int\n    Zero-based edge index to drag.\nx : float\n    Target horizontal coordinate in layout units.\ny : float\n    Target vertical coordinate in layout units."
+                },
+                "signature": "def set_drag_edge(self, edge: int, x: float, y: float) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "edge",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Zero-based edge index to drag."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "x",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Target horizontal coordinate in layout units."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "y",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Target vertical coordinate in layout units."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "set_drag_seam_pair",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Pull a glued pair of left/right seam half-edges together to strip height `y`.\n\nExamples\n--------\n>>> stream.set_drag_seam_pair(0, 1, 0.25)\n\nParameters\n----------\nleft_edge : int\n    Zero-based index of the left-seam half-edge.\nright_edge : int\n    Zero-based index of the right-seam half-edge.\ny : float\n    Shared vertical strip coordinate in layout units."
+                },
+                "signature": "def set_drag_seam_pair(self, left_edge: int, right_edge: int, y: float) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "left_edge",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Zero-based index of the left-seam half-edge."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "right_edge",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Zero-based index of the right-seam half-edge."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "y",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Shared vertical strip coordinate in layout units."
+                    },
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "clear_drag",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Release any active vertex drag and leave a warm relaxation tail.\n\nExamples\n--------\n>>> stream.clear_drag()"
+                },
+                "signature": "def clear_drag(self) -> None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "set_pinned",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Pin or unpin vertex `node` at its current position.\n\nExamples\n--------\n>>> stream.set_pinned(0, True)\n\nParameters\n----------\nnode : int\n    Zero-based vertex index to pin or unpin.\npinned : bool\n    Whether the vertex remains fixed during subsequent iterations."
+                },
+                "signature": "def set_pinned(self, node: int, pinned: bool) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "node",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Zero-based vertex index to pin or unpin."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "pinned",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the vertex remains fixed during subsequent iterations."
+                    },
+                    "signature": "bool",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "clear_pins",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Unpin all user-pinned vertices.\n\nExamples\n--------\n>>> stream.clear_pins()"
+                },
+                "signature": "def clear_pins(self) -> None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "reheat",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Reheat the cooling schedule to `warm_u` in `[0, 1)`.\n\nExamples\n--------\n>>> stream.reheat(0.25)\n\nParameters\n----------\nwarm_u : float, optional\n    Normalized schedule coordinate in ``[0, 1)`` to rewind to."
+                },
+                "signature": "def reheat(self, warm_u: float = 0.25) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "warm_u",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Normalized schedule coordinate in ``[0, 1)`` to rewind to."
+                    },
+                    "signature": "float",
+                    "default": "0.25",
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "hepkit-diagram::ImpredStream",
+              "file": "docs/api/python/hepkit-diagram.pyi",
+              "line": 6181,
               "column": 1
             }
           },
@@ -7805,7 +9337,7 @@
             "source": {
               "identifier": "hepkit-diagram::LoopCounts",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5685,
+              "line": 6319,
               "column": 1
             }
           },
@@ -8134,7 +9666,7 @@
             "source": {
               "identifier": "hepkit-diagram::LoopMomentumBasis",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 5776,
+              "line": 6410,
               "column": 1
             }
           },
@@ -8244,7 +9776,7 @@
             "source": {
               "identifier": "hepkit-diagram::Loops",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6008,
+              "line": 6642,
               "column": 1
             }
           },
@@ -8375,7 +9907,7 @@
             "source": {
               "identifier": "hepkit-diagram::MomentumSignature",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6076,
+              "line": 6710,
               "column": 1
             }
           },
@@ -8451,7 +9983,7 @@
             "source": {
               "identifier": "hepkit-diagram::Naming",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6185,
+              "line": 6819,
               "column": 1
             }
           },
@@ -8604,7 +10136,7 @@
             "source": {
               "identifier": "hepkit-diagram::NumeratorOptions",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6229,
+              "line": 6863,
               "column": 1
             }
           },
@@ -8963,7 +10495,7 @@
             "source": {
               "identifier": "hepkit-diagram::Orders",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6319,
+              "line": 6953,
               "column": 1
             }
           },
@@ -9163,7 +10695,7 @@
             "source": {
               "identifier": "hepkit-diagram::ParticleSelector",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6495,
+              "line": 7129,
               "column": 1
             }
           },
@@ -9383,7 +10915,7 @@
             "source": {
               "identifier": "hepkit-diagram::PreparedDiagram",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6657,
+              "line": 7291,
               "column": 1
             }
           },
@@ -9458,7 +10990,7 @@
             "source": {
               "identifier": "hepkit-diagram::PreparedEdge",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6830,
+              "line": 7464,
               "column": 1
             }
           },
@@ -9522,7 +11054,7 @@
             "source": {
               "identifier": "hepkit-diagram::PreparedLeg",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6893,
+              "line": 7527,
               "column": 1
             }
           },
@@ -12177,7 +13709,7 @@
             "source": {
               "identifier": "hepkit-diagram::Process",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 6942,
+              "line": 7576,
               "column": 1
             }
           },
@@ -12412,7 +13944,7 @@
             "source": {
               "identifier": "hepkit-diagram::Range",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7612,
+              "line": 8246,
               "column": 1
             }
           },
@@ -12625,7 +14157,7 @@
             "source": {
               "identifier": "hepkit-diagram::Restrict",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7758,
+              "line": 8392,
               "column": 1
             }
           },
@@ -12915,7 +14447,7 @@
             "source": {
               "identifier": "hepkit-diagram::RoutedSet",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 7884,
+              "line": 8518,
               "column": 1
             }
           },
@@ -13057,7 +14589,7 @@
             "source": {
               "identifier": "hepkit-diagram::Run",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 8072,
+              "line": 8706,
               "column": 1
             }
           },
@@ -13144,7 +14676,7 @@
             "source": {
               "identifier": "hepkit-diagram::Selection",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 8148,
+              "line": 8782,
               "column": 1
             }
           },
@@ -13353,7 +14885,7 @@
             "source": {
               "identifier": "hepkit-diagram::SignedRoutedDiagram",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 8186,
+              "line": 8820,
               "column": 1
             }
           },
@@ -13529,7 +15061,7 @@
             "source": {
               "identifier": "hepkit-diagram::Skeleton",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 8343,
+              "line": 8977,
               "column": 1
             }
           },
@@ -13582,7 +15114,7 @@
             "source": {
               "identifier": "hepkit-diagram::SkeletonIterator",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 8473,
+              "line": 9107,
               "column": 1
             }
           },
@@ -13658,7 +15190,7 @@
             "source": {
               "identifier": "hepkit-diagram::Skeletons",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 8510,
+              "line": 9144,
               "column": 1
             }
           },
@@ -13869,7 +15401,7 @@
             "source": {
               "identifier": "hepkit-diagram::Subgraph",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 8561,
+              "line": 9195,
               "column": 1
             }
           },
@@ -14078,7 +15610,7 @@
             "source": {
               "identifier": "hepkit-diagram::Symmetrize",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 8737,
+              "line": 9371,
               "column": 1
             }
           },
@@ -14718,7 +16250,7 @@
             "source": {
               "identifier": "hepkit-diagram::TopologyRules",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 8861,
+              "line": 9495,
               "column": 1
             }
           },
@@ -14886,7 +16418,7 @@
             "source": {
               "identifier": "hepkit-diagram::TraversalTree",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 9267,
+              "line": 9901,
               "column": 1
             }
           },
@@ -15006,7 +16538,7 @@
             "source": {
               "identifier": "hepkit-diagram::Veto",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 9370,
+              "line": 10004,
               "column": 1
             }
           },
@@ -15133,7 +16665,7 @@
             "source": {
               "identifier": "hepkit-diagram::Stage",
               "file": "docs/api/python/hepkit-diagram.pyi",
-              "line": 9441,
+              "line": 10075,
               "column": 1
             }
           }

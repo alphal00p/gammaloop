@@ -21,9 +21,9 @@ import decimal
 import typing
 from typing import overload
 from symbolica import ComplexFloat, Float
-from symbolica.community.graph import DiagramView
+from symbolica.community.graph import DiagramView, RenderSettings
 from symbolica.community.hepkit import FeynkitError
-from symbolica.community.hepkit.diagram import FeynmanDiagram
+from symbolica.community.hepkit.diagram import DiagramGallery, DiagramStyle, FeynmanDiagram
 from symbolica.community.tensor import TensorExpression
 from symbolica.core import Expression
 
@@ -155,7 +155,7 @@ class CffOrientation:
         TensorExpression
             This orientation's contribution to the CFF energy integral.
         """
-    def render(self) -> DiagramView:
+    def render(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None) -> DiagramView:
         r"""
         Prepare this orientation's explorer for display or explicit measurement.
 
@@ -163,6 +163,39 @@ class CffOrientation:
         --------
         >>> view = orientation.render()
         >>> snapshot = view.measured(browser="chromium")
+        >>> labelled = orientation.render(style=hep.diagram.DiagramStyle(show_particle=True))
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        """
+    def gallery(self, *, max_families: builtins.int = 24, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, title: typing.Optional[builtins.str] = None, browser: typing.Optional[builtins.str] = None) -> DiagramGallery:
+        r"""
+        Build a static gallery of this orientation's families.
+
+        Each card draws one family natively: orientation arrowheads, boundary
+        bands on the edges each surface cuts, and nested vector outlines.
+
+        Examples
+        --------
+        >>> gallery = orientation.gallery(max_families=2)
+        >>> html = gallery.to_html()
+
+        Parameters
+        ----------
+        max_families : int, optional
+            Largest number of family cards; defaults to 24.
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        title : str or None, optional
+            Gallery title; defaults to the diagram name.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for label measurement; none is started implicitly.
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
@@ -529,7 +562,7 @@ class CffRepresentation:
 
         >>> print(result)
         """
-    def render(self) -> DiagramView:
+    def render(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None) -> DiagramView:
         r"""
         Prepare a browser-measured orientation, family and surface explorer.
 
@@ -538,6 +571,73 @@ class CffRepresentation:
         >>> view = result.render()
         >>> view
         >>> snapshot = view.measured(browser="chromium")
+        >>> labelled = result.render(style=hep.diagram.DiagramStyle(show_particle=True))
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        """
+    def gallery(self, *, orientations: typing.Optional[typing.Sequence[builtins.int]] = None, max_families: builtins.int = 24, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, title: typing.Optional[builtins.str] = None, browser: typing.Optional[builtins.str] = None) -> DiagramGallery:
+        r"""
+        Build a static gallery of cross-free families, grouped by orientation.
+
+        Each card draws one family natively: orientation arrowheads, boundary
+        bands on the edges each surface cuts, and nested vector outlines. Cards
+        are tagged with the family index and its surfaces for searching.
+
+        Examples
+        --------
+        Using the setup in the ``CffRepresentation`` class example:
+
+        >>> gallery = result.gallery(max_families=2)
+        >>> first = result.gallery(orientations=[result.orientations[0].id], max_families=1)
+        >>> html = gallery.to_html()
+
+        Parameters
+        ----------
+        orientations : list[int] or None, optional
+            Orientation IDs to include, in order; defaults to every orientation.
+        max_families : int, optional
+            Largest number of family cards; defaults to 24.
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        title : str or None, optional
+            Gallery title; defaults to the diagram name.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for label measurement; none is started implicitly.
+        """
+    def to_html(self, *, orientations: typing.Optional[typing.Sequence[builtins.int]] = None, max_families: builtins.int = 24, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, title: typing.Optional[builtins.str] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Export a self-contained HTML gallery of cross-free families.
+
+        Shorthand for ``gallery(...).to_html()``.
+
+        Examples
+        --------
+        Using the setup in the ``CffRepresentation`` class example:
+
+        >>> html = result.to_html(max_families=2)
+        >>> assert "<html" in html
+
+        Parameters
+        ----------
+        orientations : list[int] or None, optional
+            Orientation IDs to include, in order; defaults to every orientation.
+        max_families : int, optional
+            Largest number of family cards; defaults to 24.
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        title : str or None, optional
+            Gallery title; defaults to the diagram name.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for label measurement; none is started implicitly.
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
@@ -759,7 +859,7 @@ class CrossFreeFamily:
         TensorExpression
             The complete family contribution, including its evaluated numerator and energy factors.
         """
-    def render(self) -> DiagramView:
+    def render(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None) -> DiagramView:
         r"""
         Prepare this family's explorer for display or explicit measurement.
 
@@ -767,6 +867,36 @@ class CrossFreeFamily:
         --------
         >>> view = family.render()
         >>> snapshot = view.measured(browser="chromium")
+        >>> labelled = family.render(style=hep.diagram.DiagramStyle(show_particle=True))
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        """
+    def to_svg(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Export this family as a static native SVG, for papers and slides.
+
+        The drawing shows the orientation's arrowheads, a boundary band on each
+        edge a surface cuts (on the half inside it), and nested vector outlines
+        around each surface's vertices, colored as in the explorer.
+
+        Examples
+        --------
+        >>> svg = family.to_svg()
+        >>> assert "<svg" in svg
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for label measurement; none is started implicitly.
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
@@ -1229,7 +1359,7 @@ class LtdRepresentation:
 
         >>> print(ltd)
         """
-    def render(self) -> DiagramView:
+    def render(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None) -> DiagramView:
         r"""
         Prepare a browser-measured residue and surface-pair explorer.
 
@@ -1238,6 +1368,74 @@ class LtdRepresentation:
         >>> view = ltd.render()
         >>> view
         >>> snapshot = view.measured(browser="chromium")
+        >>> labelled = ltd.render(style=hep.diagram.DiagramStyle(show_particle=True))
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        """
+    def gallery(self, *, residues: typing.Optional[typing.Sequence[builtins.int]] = None, max_residues: builtins.int = 24, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, title: typing.Optional[builtins.str] = None, browser: typing.Optional[builtins.str] = None) -> DiagramGallery:
+        r"""
+        Build a static gallery of residues, sectioned by their cut edges.
+
+        Each card draws one residue natively: the first inspected tree edge's
+        spanning-tree partition as a vector region, split cut and surface-pole
+        markers pointing out of (positive) or into (negative) that region, and
+        momentum arrows. Cards are tagged with the residue and its cut edges.
+
+        Examples
+        --------
+        Using the setup in the ``LtdRepresentation`` class example:
+
+        >>> gallery = ltd.gallery(max_residues=2)
+        >>> first = ltd.gallery(residues=[0], title="Residue 0")
+        >>> html = gallery.to_html()
+
+        Parameters
+        ----------
+        residues : list[int] or None, optional
+            Residue IDs to include, in order; defaults to every residue.
+        max_residues : int, optional
+            Largest number of residue cards; defaults to 24.
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        title : str or None, optional
+            Gallery title; defaults to the diagram name.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for label measurement; none is started implicitly.
+        """
+    def to_html(self, *, residues: typing.Optional[typing.Sequence[builtins.int]] = None, max_residues: builtins.int = 24, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, title: typing.Optional[builtins.str] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Export a self-contained HTML gallery of residues.
+
+        Shorthand for ``gallery(...).to_html()``.
+
+        Examples
+        --------
+        Using the setup in the ``LtdRepresentation`` class example:
+
+        >>> html = ltd.to_html(max_residues=2)
+        >>> assert "<html" in html
+
+        Parameters
+        ----------
+        residues : list[int] or None, optional
+            Residue IDs to include, in order; defaults to every residue.
+        max_residues : int, optional
+            Largest number of residue cards; defaults to 24.
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        title : str or None, optional
+            Gallery title; defaults to the diagram name.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for label measurement; none is started implicitly.
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
@@ -1415,7 +1613,7 @@ class LtdResidue:
         TensorExpression
             The scalar residue, including multiplicities and on-shell energy factors.
         """
-    def render(self) -> DiagramView:
+    def render(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None) -> DiagramView:
         r"""
         Prepare this residue's explorer for notebook display or explicit measurement.
 
@@ -1423,6 +1621,38 @@ class LtdResidue:
         --------
         >>> view = residue.render()
         >>> snapshot = view.measured(browser="chromium")
+        >>> labelled = residue.render(style=hep.diagram.DiagramStyle(show_particle=True))
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        """
+    def to_svg(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Export this residue as a static native SVG, for papers and slides.
+
+        The drawing shows the first inspected tree edge's spanning-tree
+        partition as a vector region, each cut and that tree edge split by a
+        Kurvst gap whose chevrons point out of the region for a positive pole
+        and into it for a negative one (flat ticks off its boundary), and the
+        momentum arrows. No JavaScript is required.
+
+        Examples
+        --------
+        >>> svg = residue.to_svg()
+        >>> assert "<svg" in svg
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Layout, drawing, and graph style overrides.
+        style : DiagramStyle or None, optional
+            Particle, momentum, and physical index presentation overrides.
+        browser : {"chromium"} or None, optional
+            Explicit headless browser for label measurement; none is started implicitly.
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
