@@ -1,0 +1,44 @@
+[package]
+name = "gammaloop-renorm"
+version = "0.1.0"
+edition = "2024"
+description = "Renormalisation of a model at order l on GammaLoop's UV forest: class sums of the per-graph counterterms by Laurent keys (r, k)."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+eyre = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+clap = { workspace = true, features = ["derive"] }
+libc = "0.2"
+sha2 = "0.10"
+toml = { workspace = true }
+blake3 = "1.8"
+tar = { version = "0.4", default-features = false }
+zstd = "0.13"
+
+[dependencies.symbolica]
+workspace = true
+default-features = false
+features = [
+  "bincode",
+  "float-mpfr",
+  "integer-gmp",
+  "native_code_generation",
+  "serde",
+]
+
+[[bin]]
+name = "gammaloop-renorm"
+path = "src/bin/gammaloop-renorm.rs"
+bench = false
+
+# the run control over a stand-in engine (tests and dry runs only)
+[[bin]]
+name = "gammaloop-renorm-standin"
+path = "src/bin/gammaloop-renorm-standin.rs"
+bench = false
+
+[dev-dependencies]
+tempfile = "3"
