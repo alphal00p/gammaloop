@@ -43,7 +43,7 @@ const _: () = {
 };
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyGroupMember {
     /// Return the generated-order index from before zero-numerator removal.
@@ -169,7 +169,7 @@ pub struct PyDiagramGroup {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyDiagramGroup {
     /// Return the retained-diagram index used as the numerator reference.

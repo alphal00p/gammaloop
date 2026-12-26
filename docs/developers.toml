@@ -467,7 +467,12 @@ anchor = "pub struct PyObservableSnapshot {"
 # reference-example prerequisites are unchanged.
 # Reviewed 2026-12-28: docstring wording only (replaced Rust settings schema phrasing with
 # GammaLoop settings schema); bindings, errors and reference-example prerequisites are unchanged.
-digest = "eccb19b290aa1035155814d1f37547c988273fdb"
+# No-impact attestation 2026-12-26: every Python method records the Observables
+# subsystem for FeynKit's citation reasons on entry; bindings, errors and
+# reference-example prerequisites are unchanged.
+# No-impact attestation 2026-12-30 (pending owner confirmation): rebased onto main; the scope is
+# the union of the docstring wording and citation-recording changes.
+digest = "4e50340dd05b4268021f204ee2b646522a755db3"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/observables.rs"
@@ -3312,7 +3317,11 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # interactive.js. Source-tier ownership is otherwise unchanged.
 # No-impact attestation 2026-12-30 (pending owner confirmation): rebased onto main; the scope is
 # the union of both sets of source roots, with ownership unchanged.
-digest = "c37426a5f499900dc172cc429bac392f7e885777"
+# No-impact attestation 2026-12-26: the feynkit-py compileTimeTest roots add
+# docs/products/registry.toml, read by an include_str! citation test that compares
+# FeynKit's authors with the product registry; production and runtime source-tier
+# ownership are unchanged.
+digest = "aebdbc60f723de6dc7de8de7ea617714aa21952d"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

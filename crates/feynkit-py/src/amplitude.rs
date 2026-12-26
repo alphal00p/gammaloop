@@ -59,7 +59,7 @@ pub struct PyAmplitudeLeg {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_amplitude)]
 #[pymethods]
 impl PyAmplitudeLeg {
     /// Stable external-leg label shared by every diagram.
@@ -195,7 +195,7 @@ pub struct PyAmplitude {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_amplitude)]
 #[pymethods]
 impl PyAmplitude {
     /// Sum weighted diagram operators with matching graph external indices.
@@ -629,7 +629,7 @@ pub struct PySquaredAmplitude {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_amplitude)]
 #[pymethods]
 impl PySquaredAmplitude {
     /// Construct the coherent square of a single unsewn diagram.

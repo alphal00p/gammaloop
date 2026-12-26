@@ -469,7 +469,7 @@ fn ranges(map: Option<StringMapping<RangeInput>>) -> BTreeMap<String, Range> {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyRange {
     /// Allow every nonnegative count.
@@ -654,7 +654,7 @@ pub struct PyLoops {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyLoops {
     /// Specify total amplitude loops, including vacuum amplitudes.
@@ -833,7 +833,7 @@ pub struct PyOrders {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyOrders {
     #[doc = orders_new_doc!()]
@@ -1230,7 +1230,7 @@ impl PyRestrict {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyRestrict {
     #[doc = restrict_new_doc!()]
@@ -1374,7 +1374,7 @@ pub struct PyVeto {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyVeto {
     /// Choose the mass categories to reject.
@@ -1775,7 +1775,7 @@ impl PyTopologyRules {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyTopologyRules {
     #[doc = topology_rules_new_doc!()]
@@ -2365,7 +2365,7 @@ pub struct PyCutAmplitude {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyCutAmplitude {
     #[doc = cut_amplitude_new_doc!()]
@@ -2495,7 +2495,7 @@ pub struct PyCuts {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyCuts {
     #[doc = cuts_new_doc!()]
@@ -2654,7 +2654,7 @@ pub struct PySymmetrize {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PySymmetrize {
     #[doc = symmetrize_new_doc!()]
@@ -2812,7 +2812,7 @@ pub struct PyNaming {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyNaming {
     /// Leave built graph names unrequested.
@@ -3040,7 +3040,7 @@ impl PyNumeratorOptions {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyNumeratorOptions {
     #[doc = numerator_options_new_doc!()]
@@ -3236,7 +3236,7 @@ pub struct PySelection {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PySelection {
     #[doc = selection_new_doc!()]
@@ -3513,7 +3513,7 @@ pub struct PyGrouping {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyGrouping {
     #[doc = grouping_new_doc!()]
@@ -3641,7 +3641,7 @@ impl PyAmplitudeOptions {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
-#[track_usage(crate::record_usage)]
+#[track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyAmplitudeOptions {
     #[doc = amplitude_options_new_doc!()]
