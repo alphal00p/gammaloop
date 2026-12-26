@@ -153,3 +153,53 @@ fn streamed_bmhv_diagrams_and_signs_equal_the_collected_ones() {
     // Not vacuous: both signs occur among the compared diagrams.
     assert!(signs.get(&-1).is_some_and(|n| *n > 0) && signs.get(&1).is_some_and(|n| *n > 0));
 }
+
+/// With canonical stream names, every streamed diagram is the collected
+/// diagram of the same index, name included: the streamed DOTs are the
+/// collected DOTs, byte for byte, at any thread count.
+#[test]
+fn canonically_named_bmhv_streams_reproduce_the_collected_dots() {
+    let model = native_model();
+    let delta = |value| orders(&[("DELTA", value)]);
+    #[rustfmt::skip]
+    let cases: Vec<(&[&str], &[&str], GenerationOptions)> = vec![
+        (&["ghG", "Q1"], &["Q1"], options(1).with_graph_filter(delta(1)).grassmann_leg_order([0, 2, 1])),
+        (&["G"], &["G"], options(1)),
+        (&["Q1", "Q1~"], &["Q1", "Q1~"], options(1).max_vertices(4).with_graph_filter(orders(&[("QCD", 4), ("GW", 0), ("GY", 0), ("YUK", 0)])).grassmann_signs(GrassmannSignMode::Wick)),
+    ];
+    for (inc, out, options) in cases {
+        let label = format!("{inc:?} -> {out:?}");
+        let process = Process::new(inc.iter().copied(), out.iter().copied());
+        let collected = process
+            .generate_diagrams(model.clone(), &options.clone().threads(1))
+            .unwrap();
+        assert!(collected.report.completed);
+        assert!(!collected.diagrams.is_empty(), "{label}: no diagrams");
+        let expected = collected
+            .diagrams
+            .iter()
+            .enumerate()
+            .map(|(index, diagram)| (index, diagram.to_dot().unwrap()))
+            .collect::<Vec<_>>();
+        for threads in [1, 3] {
+            let store: Arc<Mutex<Vec<(usize, String)>>> = Arc::default();
+            let sink_store = Arc::clone(&store);
+            let streaming = options
+                .clone()
+                .threads(threads)
+                .stream_canonical_names(true)
+                .diagram_sink(move |index, diagram| {
+                    let dot = diagram.to_dot().map_err(|error| error.to_string())?;
+                    sink_store.lock().unwrap().push((index, dot));
+                    Ok(())
+                });
+            let result = process
+                .generate_diagrams(model.clone(), &streaming)
+                .unwrap();
+            assert!(result.report.completed && result.diagrams.is_empty());
+            let mut got = std::mem::take(&mut *store.lock().unwrap());
+            got.sort();
+            assert_eq!(got, expected, "{label}, {threads} threads");
+        }
+    }
+}

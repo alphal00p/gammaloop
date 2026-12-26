@@ -55,8 +55,10 @@ impl LaurentKey {
 /// indices, external momenta `Q(edge, ...)`), in Idenso's BMHV canonical form:
 /// full, barred (`mink(4)`) and hatted (`mink(dh)`) objects and the embedding
 /// tensors `PiBar`, `PiHat` on full ports. The tag is the report's rule
-/// (sec:m-K): `eta` comes only from closed hatted cycles (`dh = -2 eta`); every
-/// other `d` is `4 - 2 eps`; representation dimensions are never rewritten.
+/// (sec:m-K): `r` is the total power of `eta` in a term: `dh = -2 eta` from
+/// closed hatted cycles plus the power of `eta` of a coupling that holds it (no
+/// coefficient holds `eta`); every other `d` is `4 - 2 eps`; representation dimensions are
+/// never rewritten.
 /// Coefficients with `k >= 0` depend on the auxiliary mass and are not local
 /// counterterm data; they are kept to the depth an order-`l` calculation needs.
 ///

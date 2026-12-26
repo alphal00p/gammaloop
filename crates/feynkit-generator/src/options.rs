@@ -622,6 +622,10 @@ pub struct GenerationOptions {
     pub(crate) progress: Option<ProgressCallback>,
     pub(crate) filter: Option<TopologyFilter>,
     pub(crate) diagram_sink: Option<DiagramSink>,
+    /// Runtime-only; see [`GenerationOptions::stream_canonical_names()`].
+    pub(crate) stream_canonical_names: bool,
+    /// Runtime-only; see [`GenerationOptions::numerator_cache_capacity()`].
+    pub(crate) numerator_cache_capacity: usize,
 }
 
 /// Stable persistent portion of [`GenerationOptions`]. Callbacks and
@@ -808,6 +812,8 @@ impl Default for GenerationOptions {
             progress: None,
             filter: None,
             diagram_sink: None,
+            stream_canonical_names: false,
+            numerator_cache_capacity: Self::DEFAULT_NUMERATOR_CACHE_CAPACITY,
         }
     }
 }
@@ -946,6 +952,8 @@ impl GenerationOptions {
             progress: None,
             filter: None,
             diagram_sink: None,
+            stream_canonical_names: false,
+            numerator_cache_capacity: Self::DEFAULT_NUMERATOR_CACHE_CAPACITY,
         })
     }
 
@@ -1027,6 +1035,8 @@ impl fmt::Debug for GenerationOptions {
             .field("progress", &self.progress.is_some())
             .field("filter", &self.filter.is_some())
             .field("diagram_sink", &self.diagram_sink.is_some())
+            .field("stream_canonical_names", &self.stream_canonical_names)
+            .field("numerator_cache_capacity", &self.numerator_cache_capacity)
             .finish()
     }
 }
@@ -1450,9 +1460,16 @@ impl GenerationOptions {
     /// The diagram is the one the collecting generation returns, except for its
     /// name: `graph_prefix` + the zero-padded construction index (deterministic,
     /// independent of the thread count), not the index in the final canonical
-    /// order. With more than one thread the sink is called concurrently, in no
-    /// particular order. An error of the sink stops the generation with
-    /// [`crate::GenerationError::DiagramSink`].
+    /// order; [`Self::stream_canonical_names()`] makes the index and the name those
+    /// of the collecting generation. With `threads(1)` the sink is called on the
+    /// caller's thread in index order. Otherwise it is called concurrently from
+    /// the pool's workers, in no particular order; the workers share one memo of
+    /// numerators (see [`Self::numerator_cache_capacity()`]).
+    /// An error of the sink, or of the construction of a diagram, stops the
+    /// generation; a sink error is returned as
+    /// [`crate::GenerationError::DiagramSink`]. With `threads(1)` it is the
+    /// error of the first failing index; with a pool, the workers stop taking
+    /// new diagrams and one of the errors is returned.
     ///
     /// Only plain amplitude generation streams: cross sections, numerator
     /// grouping, the zero-colour filter, closed-loop orientation cancellation,
@@ -1471,6 +1488,48 @@ impl GenerationOptions {
         self.diagram_sink.is_some()
     }
 
+    /// Name the streamed diagrams as the collecting generation names them:
+    /// before any numerator is built, every diagram is assembled once without
+    /// numerators for its canonical order key, the inputs are put in the
+    /// collecting path's final order (a stable sort by that key), and the sink
+    /// receives the index in that order with the name `graph_prefix` + that
+    /// zero-padded index. A streamed diagram is then equal to the collected
+    /// diagram of the same index, name included, so its DOT is too; with
+    /// `threads(1)` the sink is called in the collected order.
+    ///
+    /// The order costs one numerator-free assembly per diagram and holds one
+    /// order key per diagram until the sort (no numerator). Disabled by
+    /// default, and without effect unless [`Self::diagram_sink()`] is set.
+    /// This option is runtime-only and is not serialized.
+    pub fn stream_canonical_names(mut self, enabled: bool) -> Self {
+        self.stream_canonical_names = enabled;
+        self
+    }
+
+    pub fn streams_canonical_names(&self) -> bool {
+        self.stream_canonical_names
+    }
+
+    /// Entries each numerator map of a generation's cache holds by default; see
+    /// [`Self::numerator_cache_capacity()`].
+    pub const DEFAULT_NUMERATOR_CACHE_CAPACITY: usize = 65_536;
+
+    /// Bound the memo of localized vertex and propagator numerators that one
+    /// generation keeps: each of its two maps holds at most `entries`
+    /// numerators; zero disables the memo. A map is split into up to 64 parts,
+    /// and a part keeps two generations: when the newer one is full, it takes
+    /// the place of the older one, whose numerators are dropped. Default:
+    /// [`Self::DEFAULT_NUMERATOR_CACHE_CAPACITY`].
+    ///
+    /// A memoized numerator is the one its key determines, so the capacity
+    /// changes memory and time only, never a diagram. The threads of a generation
+    /// share one memo, whether it collects its diagrams or streams them.
+    /// This option is runtime-only and is not serialized.
+    pub fn numerator_cache_capacity(mut self, entries: usize) -> Self {
+        self.numerator_cache_capacity = entries;
+        self
+    }
+
     /// The first option the streaming path cannot honour, if any.
     pub(crate) fn streaming_conflict(
         &self,
@@ -1478,7 +1537,18 @@ impl GenerationOptions {
     ) -> Option<&'static str> {
         if generation_type != crate::GenerationType::Amplitude {
             Some("cross-section generation")
-        } else if !matches!(self.numerator_grouping, NumeratorGrouping::None) {
+        } else {
+            self.diagram_input_conflict()
+        }
+    }
+
+    /// The first option that acts on the diagrams after their construction,
+    /// if any: it merges, removes, selects or re-routes diagrams, or can fail
+    /// only on a built diagram. Without one, every diagram input of the
+    /// interaction stage becomes exactly one diagram of the result; streaming
+    /// and counting without construction rely on that.
+    pub(crate) fn diagram_input_conflict(&self) -> Option<&'static str> {
+        if !matches!(self.numerator_grouping, NumeratorGrouping::None) {
             Some("numerator grouping other than None")
         } else if self.filter_zero_color {
             Some("filter_zero_color")

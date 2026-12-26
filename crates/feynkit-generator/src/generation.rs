@@ -1,14 +1,15 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::RandomState},
     fmt,
-    hash::{Hash, Hasher},
-    sync::{Arc, Mutex, RwLock},
+    hash::{BuildHasher, Hash, Hasher},
+    sync::{Arc, LazyLock, Mutex, OnceLock, RwLock},
 };
 
 use feynkit_graph::{
-    CanonicalDiagramKey, DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError,
-    DiagramHalfEdge, DiagramId, DiagramThresholdCandidate, DiagramVertex, EdgeId, ExternalState,
-    FeynmanDiagram, NumeratorInterface, VertexSlot,
+    CanonicalDiagramEdge, CanonicalDiagramKey, CanonicalDiagramVertex, DiagramCut, DiagramCutSide,
+    DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge, DiagramId,
+    DiagramThresholdCandidate, DiagramVertex, EdgeEndpoints, EdgeId, ExternalLeg, ExternalState,
+    FeynmanDiagram, NumeratorInterface, VertexId, VertexSlot,
 };
 use feynkit_model::{
     IndexSpace, Model, ModelError, Particle, ParticleId, VertexRule, VertexRuleId,
@@ -45,13 +46,17 @@ use crate::{
     TadpoleFilterOptions, VertexSelector, grouping, momentum_symbol,
 };
 
+mod assignment_budget;
 mod grassmann;
 mod lorentz_spaces;
 #[cfg(test)]
 #[path = "main_generation_regressions.rs"]
 mod main_generation_regressions;
+#[cfg(test)]
+mod interaction_filter_tests;
 mod topology_bounds;
 
+use assignment_budget::AssignmentBudget;
 use grassmann::GrassmannContext;
 use lorentz_spaces::LorentzLowering;
 use topology_bounds::ExternalOnlyLegs;
@@ -61,6 +66,47 @@ mod orientation;
 
 pub use orientation::OrientationSumVerdict;
 
+fn factor_symbol_aut_g() -> symbolica::atom::Symbol {
+    static SYM: LazyLock<symbolica::atom::Symbol> =
+        LazyLock::new(|| symbol!("feynkit_generator_factor::AutG"));
+    *SYM
+}
+
+fn factor_symbol_couplings_multiplicity() -> symbolica::atom::Symbol {
+    static SYM: LazyLock<symbolica::atom::Symbol> =
+        LazyLock::new(|| symbol!("feynkit_generator_factor::CouplingsMultiplicity"));
+    *SYM
+}
+
+fn factor_symbol_grassmann_sign() -> symbolica::atom::Symbol {
+    static SYM: LazyLock<symbolica::atom::Symbol> =
+        LazyLock::new(|| symbol!("feynkit_generator_factor::GrassmannSign"));
+    *SYM
+}
+
+fn factor_symbol_internal_fermion_loop_sign() -> symbolica::atom::Symbol {
+    static SYM: LazyLock<symbolica::atom::Symbol> =
+        LazyLock::new(|| symbol!("feynkit_generator_factor::InternalFermionLoopSign"));
+    *SYM
+}
+
+fn factor_symbol_external_fermion_ordering_sign() -> symbolica::atom::Symbol {
+    static SYM: LazyLock<symbolica::atom::Symbol> =
+        LazyLock::new(|| symbol!("feynkit_generator_factor::ExternalFermionOrderingSign"));
+    *SYM
+}
+
+fn factor_symbol_antifermion_spin_sum_sign() -> symbolica::atom::Symbol {
+    static SYM: LazyLock<symbolica::atom::Symbol> =
+        LazyLock::new(|| symbol!("feynkit_generator_factor::AntiFermionSpinSumSign"));
+    *SYM
+}
+
+fn ufo_identity_symbol() -> symbolica::atom::Symbol {
+    static SYM: LazyLock<symbolica::atom::Symbol> = LazyLock::new(|| symbol!("UFO::Identity"));
+    *SYM
+}
+
 #[derive(Debug, Error)]
 pub enum GenerationError {
     #[error(transparent)]
@@ -69,6 +115,8 @@ pub enum GenerationError {
     Amplitude(#[from] Box<feynkit_amplitude::AmplitudeError>),
     #[error("generation was cancelled; cannot construct a complete amplitude")]
     IncompleteAmplitude,
+    #[error("generation was cancelled; the diagram count is incomplete")]
+    IncompleteCount,
     #[error("streaming generation (diagram_sink) cannot honour {0}; collect the diagrams instead")]
     UnsupportedStreaming(&'static str),
     #[error("the diagram sink failed on diagram {index}: {message}")]
@@ -707,7 +755,10 @@ impl NumeratorInstantiation<'_> {
                 // UFO's real Levi-Civita tensor has ε^{0123} = −1 (ALOHA,
                 // matching FeynRules), so Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = 4i ε^{μνρσ}
                 // for the same γ5 = diag(−1,−1,1,1). Idenso's epsilon is
-                // normalized by Tr[…] = 4 ε^{μνρσ}, i.e. ε^{0123} = −i.
+                // normalized by Tr[…] = 4 ε^{μνρσ}, i.e. ε^{0123} = −i. Both
+                // against the convention ε^{0123} = +1 by THE two functions of
+                // `feynkit_model::levi_civita`: Epsilon = file_sign ε and
+                // ε_Idenso = idenso_factor ε, so Epsilon = file_sign / idenso_factor ε_Idenso.
                 "Epsilon" => self.exact_arguments(term, &arguments, 4).and_then(|args| {
                     let mut epsilon = FunctionBuilder::new(*EPSILON_SYMBOL);
                     for argument in args {
@@ -720,7 +771,11 @@ impl NumeratorInstantiation<'_> {
                         epsilon = epsilon
                             .add_arg(self.lorentz_slot(term, argument, &mut next_dummy, &mut embeddings)?);
                     }
-                    Ok(-Atom::i() * epsilon.finish())
+                    let (file, idenso) = (
+                        feynkit_model::levi_civita::file_sign(),
+                        feynkit_model::levi_civita::idenso_factor(),
+                    );
+                    Ok(Atom::num(file) / idenso * epsilon.finish())
                 }),
                 "C" => self.exact_arguments(term, &arguments, 2).map(|args| {
                     FunctionBuilder::new(AGS.charge_conjugation)
@@ -956,7 +1011,7 @@ impl NumeratorInstantiation<'_> {
                 match (left_representation, right_representation) {
                     (Some(left_rep), Some(right_rep)) if left_rep.dual() != right_rep => {
                         return Err(self.invalid_tensor(
-                            FunctionBuilder::new(symbol!("UFO::Identity"))
+                            FunctionBuilder::new(ufo_identity_symbol())
                                 .add_arg(left)
                                 .add_arg(right)
                                 .finish()
@@ -993,7 +1048,7 @@ impl NumeratorInstantiation<'_> {
                 || !representations.contains_key(&Self::index_key(right.as_view()))
             {
                 return Err(self.invalid_tensor(
-                    FunctionBuilder::new(symbol!("UFO::Identity"))
+                    FunctionBuilder::new(ufo_identity_symbol())
                         .add_arg(left)
                         .add_arg(right)
                         .finish()
@@ -1499,15 +1554,163 @@ pub(crate) struct Generator {
     lowering: LorentzLowering,
 }
 
-/// Localized factors depend on the immutable model and their index assignment,
-/// not on the rest of the diagram. Keep them for this generator's lifetime.
-#[derive(Default)]
+struct BoundedShard<K, V> {
+    cap: usize,
+    active: HashMap<K, V>,
+    previous: HashMap<K, V>,
+}
+
+impl<K: Eq + Hash, V> BoundedShard<K, V> {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            active: HashMap::new(),
+            previous: HashMap::new(),
+        }
+    }
+
+    fn get(&self, key: &K) -> Option<&V> {
+        self.active.get(key).or_else(|| self.previous.get(key))
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if self.cap == 0 {
+            return;
+        }
+        if self.active.contains_key(&key) {
+            self.active.insert(key, value);
+            return;
+        }
+        if self.cap == 1 {
+            self.active.clear();
+            self.previous.clear();
+            self.active.insert(key, value);
+            return;
+        }
+        // Two-generation bound: `active_cap = cap / 2` and `prev_cap = cap - active_cap`
+        // satisfy `active_cap <= prev_cap`, so moving `active` into `previous` keeps
+        // `active.len() + previous.len() <= cap` without wiping hot entries.
+        let active_cap = (self.cap / 2).max(1);
+        if self.active.len() >= active_cap {
+            self.previous = std::mem::take(&mut self.active);
+        }
+        self.previous.remove(&key);
+        self.active.insert(key, value);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.active.len() + self.previous.len()
+    }
+}
+
+struct ShardedCache<K, V> {
+    hasher: RandomState,
+    shards: Vec<RwLock<BoundedShard<K, V>>>,
+}
+
+impl<K: Eq + Hash, V: Clone> ShardedCache<K, V> {
+    const MAX_SHARDS: usize = 64;
+
+    fn new(capacity: usize) -> Self {
+        let hasher = RandomState::new();
+        if capacity == 0 {
+            return Self {
+                hasher,
+                shards: Vec::new(),
+            };
+        }
+        let num_shards = Self::MAX_SHARDS.min(capacity);
+        let base = capacity / num_shards;
+        let rem = capacity % num_shards;
+        let shards = (0..num_shards)
+            .map(|i| RwLock::new(BoundedShard::new(base + usize::from(i < rem))))
+            .collect();
+        Self { hasher, shards }
+    }
+
+    fn shard_index(&self, key: &K) -> usize {
+        let mut h = self.hasher.build_hasher();
+        key.hash(&mut h);
+        (h.finish() as usize) % self.shards.len()
+    }
+
+    fn get(&self, key: &K) -> Option<V> {
+        if self.shards.is_empty() {
+            return None;
+        }
+        let shard = &self.shards[self.shard_index(key)];
+        shard.read().unwrap().get(key).cloned()
+    }
+
+    fn insert(&self, key: K, value: V) {
+        if self.shards.is_empty() {
+            return;
+        }
+        let shard = &self.shards[self.shard_index(&key)];
+        shard.write().unwrap().insert(key, value);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.shards
+            .iter()
+            .map(|shard| shard.read().unwrap().len())
+            .sum()
+    }
+}
+
+/// Localized factors depend on the immutable model, the lowering and their
+/// index assignment, not on the rest of the diagram. The cache is a pure memo:
+/// a numerator rebuilt after an eviction equals the evicted one.
+///
+/// Sharded across up to 64 read-mostly shards with two-generation eviction so
+/// concurrent workers share warm numerators without lock contention or full-map
+/// wipes, while strictly keeping total entries `<= capacity`.
 struct NumeratorCache {
-    interactions: RwLock<HashMap<InteractionNumeratorKey, SymbolicTensor<PartialStructure>>>,
-    propagators: RwLock<HashMap<PropagatorNumeratorKey, SymbolicTensor<PartialStructure>>>,
+    capacity: usize,
+    interactions: ShardedCache<InteractionNumeratorKey, SymbolicTensor<PartialStructure>>,
+    propagators: ShardedCache<PropagatorNumeratorKey, SymbolicTensor<PartialStructure>>,
+    /// Pre-interned `UFO::<coupling.name>` variable atoms indexed by `CouplingId::index()`.
+    coupling_atoms: OnceLock<Vec<Atom>>,
     /// Certified exchange symmetry of two identical legs `(rule, a, b)`,
-    /// `a < b`, of an interaction numerator (see `orientation`).
+    /// `a < b`, of an interaction numerator (see `orientation`). One entry per
+    /// rule and leg pair at most, so the model bounds it.
     leg_exchanges: RwLock<HashMap<(VertexRuleId, usize, usize), bool>>,
+}
+
+impl NumeratorCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            interactions: ShardedCache::new(capacity),
+            propagators: ShardedCache::new(capacity),
+            coupling_atoms: OnceLock::new(),
+            leg_exchanges: RwLock::default(),
+        }
+    }
+
+    fn coupling_atom(&self, model: &Model, id: feynkit_model::CouplingId) -> Result<Atom, GenerationError> {
+        let atoms = self.coupling_atoms.get_or_init(|| {
+            model
+                .couplings()
+                .iter()
+                .map(|c| Atom::var(symbol!(&format!("UFO::{}", c.name))))
+                .collect()
+        });
+        if let Some(atom) = atoms.get(id.index()) {
+            Ok(atom.clone())
+        } else {
+            let coupling = model.coupling_by_id(id)?;
+            Ok(Atom::var(symbol!(&format!("UFO::{}", coupling.name))))
+        }
+    }
+}
+
+impl Default for NumeratorCache {
+    fn default() -> Self {
+        Self::new(GenerationOptions::DEFAULT_NUMERATOR_CACHE_CAPACITY)
+    }
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -1635,15 +1838,60 @@ impl Generator {
         options: &GenerationOptions,
         generation_type: GenerationType,
     ) -> Result<GenerationResult, GenerationError> {
+        self.run(process, options, generation_type, Completion::Diagrams)
+    }
+
+    /// The number of diagrams [`Self::generate`] returns for `options`
+    /// (`diagrams.len()` of a collecting generation; a diagram sink in
+    /// `options` is ignored and never called).
+    ///
+    /// When no option acts on the diagrams after their construction
+    /// (`GenerationOptions::diagram_input_conflict` is `None`), every
+    /// diagram input of the interaction stage becomes exactly one diagram, so
+    /// the topology and interaction stages alone give the count: no diagram is
+    /// assembled and no numerator is built. Otherwise the diagrams are
+    /// generated and counted. A cancelled generation is refused with
+    /// [`GenerationError::IncompleteCount`] rather than counted in part.
+    pub fn count_diagrams(
+        &self,
+        process: &Process,
+        options: &GenerationOptions,
+        generation_type: GenerationType,
+    ) -> Result<usize, GenerationError> {
+        let mut options = options.clone();
+        options.diagram_sink = None;
+        let completion = if options.diagram_input_conflict().is_none() {
+            Completion::CountOnly
+        } else {
+            Completion::Diagrams
+        };
+        let report = self
+            .run(process, &options, generation_type, completion)?
+            .report;
+        if !report.completed {
+            return Err(GenerationError::IncompleteCount);
+        }
+        Ok(report.retained_count)
+    }
+
+    fn run(
+        &self,
+        process: &Process,
+        options: &GenerationOptions,
+        generation_type: GenerationType,
+        completion: Completion,
+    ) -> Result<GenerationResult, GenerationError> {
         let lowering = LorentzLowering::new(options.lorentz_space_mode(), &self.model)?;
-        if lowering != self.lowering {
-            // The numerator caches belong to one lowering.
+        if lowering != self.lowering || options.numerator_cache_capacity != self.numerators.capacity
+        {
+            // The numerator caches belong to one lowering and have the
+            // requested capacity.
             return Self {
                 model: Arc::clone(&self.model),
-                numerators: Arc::default(),
+                numerators: Arc::new(NumeratorCache::new(options.numerator_cache_capacity)),
                 lowering,
             }
-            .generate(process, options, generation_type);
+            .run(process, options, generation_type, completion);
         }
         process.validate()?;
         if generation_type == GenerationType::Amplitude
@@ -1696,18 +1944,6 @@ impl Generator {
                 progress_options.report_progress("topologies", *count, None);
                 !progress_options.cancellation_requested()
             }));
-        let user_filter = options.filter.clone();
-        if user_filter.is_some() || !external_only_particles.is_empty() {
-            let filter_options = options.clone();
-            let external_only = external_only_particles.clone();
-            settings = settings.filter_fn(Box::new(move |graph, completed_vertices| {
-                !filter_options.cancellation_requested()
-                    && topology_bounds::internal_external_only_line(graph, &external_only).is_none()
-                    && user_filter
-                        .as_ref()
-                        .is_none_or(|filter| filter(graph, completed_vertices))
-            }));
-        }
         // An explicit bound wins; otherwise one- and two-point vertices get
         // the exact Euler bound, without which their chains never terminate.
         let max_vertices = match options.max_vertices {
@@ -1736,6 +1972,41 @@ impl Generator {
             }
         };
         let max_vertices = max_vertices.or(safety.as_ref().map(|safety| safety.search_limit()));
+        // The additive vertex budgets of the graph filters (see
+        // `assignment_budget`). The CP repair of symmetrized cross sections
+        // keeps coupling orders but may change loop orders and roles unless
+        // the model's CP partners agree on them.
+        let rule_budgets_exact = generation_type == GenerationType::Amplitude
+            || !resolved.symmetrize_left_right
+            || assignment_budget::cp_repair_keeps_rule_budgets(&self.model)?;
+        let budget = AssignmentBudget::new(&self.model, options, rule_budgets_exact);
+        // Reject partial topologies whose completed vertices already exceed a
+        // budget. Not under a safety bound, whose check must see every graph
+        // that reaches it.
+        let partial_budget = match &safety {
+            Some(_) => None,
+            None => topology_bounds::PartialBudget::new(
+                &signatures,
+                &budget,
+                options.maximum_enumerated_loops(),
+            )?,
+        };
+        let user_filter = options.filter.clone();
+        if user_filter.is_some() || !external_only_particles.is_empty() || partial_budget.is_some()
+        {
+            let filter_options = options.clone();
+            let external_only = external_only_particles.clone();
+            settings = settings.filter_fn(Box::new(move |graph, completed_vertices| {
+                !filter_options.cancellation_requested()
+                    && topology_bounds::internal_external_only_line(graph, &external_only).is_none()
+                    && partial_budget
+                        .as_ref()
+                        .is_none_or(|budget| budget.admits(graph, completed_vertices))
+                    && user_filter
+                        .as_ref()
+                        .is_none_or(|filter| filter(graph, completed_vertices))
+            }));
+        }
         if let Some(maximum) = max_vertices {
             // Symbolica counts the degree-one external nodes as vertices. The
             // public FeynKit option counts interaction vertices instead.
@@ -1790,6 +2061,9 @@ impl Generator {
         let raw_graphs = filtered_graphs;
         let topology_count = raw_graphs.len();
 
+        // Enumerate only the interaction assignments whose additive vertex
+        // budgets can pass the graph filters; the filters below reject every
+        // other one (see `assignment_budget`).
         let assignments = Mutex::new(0);
         options.report_progress("interactions", 0, Some(topology_count));
         let color_graph = |(graph, symmetry): &(
@@ -1806,7 +2080,7 @@ impl Generator {
                 }
             };
             let result = self
-                .assign_interactions(graph, &signatures)
+                .assign_interactions(graph, &signatures, &budget)
                 .map(|graphs| (graphs, symmetry));
             let mut count = assignments.lock().unwrap();
             *count += 1;
@@ -1866,18 +2140,34 @@ impl Generator {
         colored.sort_by(|left, right| left.graph.cmp(&right.graph));
         let interaction_assignment_count = colored.len();
 
-        let mut diagram_inputs = Vec::new();
-        options.report_progress("interaction_filters", 0, Some(interaction_assignment_count));
-        for (index, mut topology) in colored.into_iter().enumerate() {
-            options.report_progress(
-                "interaction_filters",
-                index,
-                Some(interaction_assignment_count),
+        // The CP repair can change a graph only where canonicalization
+        // conjugated lines: the left/right exchange and the paired external
+        // momenta of symmetrized cross sections. Everywhere else each vertex
+        // keeps the signature of its rule and the repair returns the graph.
+        let repairs_cp_rules =
+            generation_type == GenerationType::CrossSection && resolved.symmetrize_left_right;
+        // The spinor loop count is read by the fermion-loop filter only (a
+        // branching spinor line is refused by the flow normalization below),
+        // and the chain signs are not used by the global Wick sign of an
+        // amplitude.
+        let counts_fermion_loops = options
+            .graph_filters
+            .iter()
+            .any(|filter| matches!(filter, GenerationFilter::FermionLoopCountRange(_)));
+        let needs_chain_signs = generation_type == GenerationType::CrossSection
+            || !matches!(
+                options.grassmann_sign_mode(),
+                crate::GrassmannSignMode::Wick
             );
-            if options.cancellation_requested() {
-                completed = false;
-                break;
-            }
+        let filter_topology = |mut topology: ColoredTopology| -> Result<
+            Option<(
+                ColoredTopology,
+                ColoredTopology,
+                DiagramSign,
+                BTreeSet<EdgeId>,
+            )>,
+            GenerationError,
+        > {
             topology.graph = resolved.canonicalize_numerator_graph(
                 &topology.graph,
                 &self.model,
@@ -1891,16 +2181,26 @@ impl Generator {
                     || !self.retain_cut_amplitude_partitions(&mut topology, options)?
                     || !resolved.passes_sewn_filter(&topology.graph, options)
                 {
-                    continue;
+                    return Ok(None);
                 }
             }
-            topology.graph =
-                ResolvedProcess::repair_cp_interaction_rules(topology.graph, &self.model)?;
-            let fermion_loop_count = self.closed_fermion_loop_count(&topology.graph, false)?;
-            if !self.passes_interaction_filters(&topology.graph, fermion_loop_count, options)? {
-                continue;
+            if repairs_cp_rules {
+                topology.graph =
+                    ResolvedProcess::repair_cp_interaction_rules(topology.graph, &self.model)?;
             }
-            let grassmann_loop_count = self.closed_fermion_loop_count(&topology.graph, true);
+            let fermion_loop_count = if counts_fermion_loops {
+                self.closed_fermion_loop_count(&topology.graph, false)?
+            } else {
+                0
+            };
+            if !self.passes_interaction_filters(&topology.graph, fermion_loop_count, options)? {
+                return Ok(None);
+            }
+            let grassmann_loop_count = if needs_chain_signs {
+                self.closed_fermion_loop_count(&topology.graph, true)
+            } else {
+                Ok(0)
+            };
             // Canonicalization fixes the stable vertex/edge-ID frame used by
             // cuts and routing.  The physical representative must still have
             // each fermion chain oriented consistently before its numerator
@@ -1944,7 +2244,62 @@ impl Generator {
                 } else {
                     (topology, normalized.reversed_edges)
                 };
-            diagram_inputs.push((topology, representative, sign, reversed_edges));
+            Ok(Some((topology, representative, sign, reversed_edges)))
+        };
+
+        let mut diagram_inputs = Vec::new();
+        options.report_progress("interaction_filters", 0, Some(interaction_assignment_count));
+        // With a pool the graphs are filtered in parallel. The results keep the
+        // order of `colored`, and the first error in that order is returned, as
+        // in the serial loop below.
+        #[cfg(not(target_arch = "wasm32"))]
+        let colored = match &pool {
+            Some(pool) => {
+                let filtered = Mutex::new(0);
+                let results = pool.install(|| {
+                    colored
+                        .into_par_iter()
+                        .map(|topology| {
+                            if options.cancellation_requested() {
+                                return Ok(None);
+                            }
+                            let result = filter_topology(topology);
+                            let mut count = filtered.lock().unwrap();
+                            *count += 1;
+                            options.report_progress(
+                                "interaction_filters",
+                                *count,
+                                Some(interaction_assignment_count),
+                            );
+                            result
+                        })
+                        .collect::<Vec<_>>()
+                });
+                for result in results {
+                    if let Some(input) = result? {
+                        diagram_inputs.push(input);
+                    }
+                }
+                if options.cancellation_requested() {
+                    completed = false;
+                }
+                Vec::new()
+            }
+            None => colored,
+        };
+        for (index, topology) in colored.into_iter().enumerate() {
+            options.report_progress(
+                "interaction_filters",
+                index,
+                Some(interaction_assignment_count),
+            );
+            if options.cancellation_requested() {
+                completed = false;
+                break;
+            }
+            if let Some(input) = filter_topology(topology)? {
+                diagram_inputs.push(input);
+            }
         }
         if !options.cancellation_requested() {
             options.report_progress(
@@ -1953,23 +2308,130 @@ impl Generator {
                 Some(interaction_assignment_count),
             );
         }
+        if completion == Completion::CountOnly {
+            // `count_diagrams` stops here only when every input becomes
+            // exactly one diagram.
+            if options.cancellation_requested() {
+                completed = false;
+            }
+            let retained_count = diagram_inputs.len();
+            options.report_progress(
+                if completed { "complete" } else { "cancelled" },
+                retained_count,
+                Some(retained_count),
+            );
+            return Ok(GenerationResult {
+                report: GenerationReport {
+                    topology_count,
+                    interaction_assignment_count,
+                    retained_count,
+                    zero_numerator_count: 0,
+                    completed,
+                    orientation_zero_count: 0,
+                    orientation_test_skipped: 0,
+                },
+                diagrams: Vec::new(),
+                groups: Vec::new(),
+                lorentz_spaces: options.lorentz_space_mode(),
+            });
+        }
         // Streaming (`GenerationOptions::diagram_sink`): construct every diagram,
         // hand it to the sink and drop it. Grouping is `None` (refused otherwise),
         // so the comparison graph equals the representative and the diagram equals
-        // the collecting path's final diagram up to its name.
+        // the collecting path's final diagram up to its name. No diagram pairs,
+        // keyed diagrams or representatives are held.
         if let Some(sink) = &options.diagram_sink {
+            let prepared = PreparedAssembly::new(options)?;
+            let mut canonical_indices: Option<Vec<usize>> = None;
+            if options.stream_canonical_names && !options.cancellation_requested() {
+                // Compute each diagram's collecting-path final index without
+                // building full FeynmanDiagrams for Amplitude topologies.
+                let total = diagram_inputs.len();
+                options.report_progress("stream_order", 0, Some(total));
+                let keyed = std::sync::atomic::AtomicUsize::new(0);
+                let order_key = |(comparison, representative, sign, _): &DiagramInput| {
+                    if options.cancellation_requested() {
+                        return Ok::<_, GenerationError>(None);
+                    }
+                    let key = if resolved.uses_legacy_physical_graph_order() {
+                        DiagramPairOrderKey::LegacyPhysical(LegacyPhysicalGraphOrdKey::from_graph(
+                            &representative.graph,
+                            &self.model,
+                        )?)
+                    } else if let Some(direct) =
+                        self.direct_canonical_key(generation_type, comparison)?
+                    {
+                        DiagramPairOrderKey::NativeCanonical(direct)
+                    } else {
+                        DiagramPairOrderKey::NativeCanonical(
+                            self.assemble_diagram_prepared(
+                                String::new(),
+                                generation_type,
+                                comparison,
+                                *sign,
+                                options,
+                                &prepared,
+                            )?
+                            .canonical_key()?,
+                        )
+                    };
+                    let count = keyed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    options.report_progress("stream_order", count, Some(total));
+                    Ok(Some(key))
+                };
+                #[cfg(target_arch = "wasm32")]
+                let keys = diagram_inputs
+                    .iter()
+                    .map(order_key)
+                    .collect::<Result<Vec<_>, _>>()?;
+                #[cfg(not(target_arch = "wasm32"))]
+                let keys = if let Some(pool) = &pool {
+                    pool.install(|| {
+                        diagram_inputs
+                            .par_iter()
+                            .map(order_key)
+                            .collect::<Result<Vec<_>, _>>()
+                    })?
+                } else {
+                    diagram_inputs
+                        .iter()
+                        .map(order_key)
+                        .collect::<Result<Vec<_>, _>>()?
+                };
+                match keys.into_iter().collect::<Option<Vec<_>>>() {
+                    Some(keys) => {
+                        if pool.is_some() {
+                            // Keep `diagram_inputs` in Stage C topology-grouped order for
+                            // maximum numerator-cache locality across Rayon chunks, while
+                            // tagging each input with its exact canonical index & name.
+                            let mut order: Vec<(DiagramPairOrderKey, usize)> =
+                                keys.into_iter().enumerate().map(|(pos, k)| (k, pos)).collect();
+                            order.sort_by(|left, right| left.0.cmp(&right.0));
+                            let mut indices = vec![0usize; total];
+                            for (canon_idx, (_, orig_pos)) in order.into_iter().enumerate() {
+                                indices[orig_pos] = canon_idx;
+                            }
+                            canonical_indices = Some(indices);
+                        } else {
+                            // Single-threaded streams deliver diagrams in ascending canonical order.
+                            let mut keyed_inputs =
+                                keys.into_iter().zip(diagram_inputs).collect::<Vec<_>>();
+                            keyed_inputs.sort_by(|left, right| left.0.cmp(&right.0));
+                            diagram_inputs =
+                                keyed_inputs.into_iter().map(|(_, input)| input).collect();
+                        }
+                    }
+                    // Cancelled: nothing is streamed.
+                    None => diagram_inputs.clear(),
+                }
+            }
             let total = diagram_inputs.len();
             options.report_progress("numerators", 0, Some(total));
             let width = total.saturating_sub(1).to_string().len();
             let streamed = std::sync::atomic::AtomicUsize::new(0);
             let stream = |(index, (comparison, _representative, sign, _)): (
                 usize,
-                (
-                    ColoredTopology,
-                    ColoredTopology,
-                    DiagramSign,
-                    BTreeSet<EdgeId>,
-                ),
+                DiagramInput,
             )| {
                 if options.cancellation_requested() {
                     return Ok::<_, GenerationError>(());
@@ -1977,8 +2439,14 @@ impl Generator {
                 let name = format!("{}{index:0width$}", options.graph_prefix);
                 // The sign computed on the normalized representative, as in the
                 // collecting path.
-                let diagram =
-                    self.build_diagram(name, generation_type, comparison, sign, options)?;
+                let diagram = self.build_diagram_prepared(
+                    name,
+                    generation_type,
+                    comparison,
+                    sign,
+                    options,
+                    &prepared,
+                )?;
                 sink(index, diagram)
                     .map_err(|message| GenerationError::DiagramSink { index, message })?;
                 let count = streamed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -1986,17 +2454,29 @@ impl Generator {
                 Ok(())
             };
             #[cfg(target_arch = "wasm32")]
-            let outcome = diagram_inputs.into_iter().enumerate().try_for_each(stream);
+            let outcome = diagram_inputs
+                .into_iter()
+                .enumerate()
+                .try_for_each(stream);
             #[cfg(not(target_arch = "wasm32"))]
             let outcome = if let Some(pool) = &pool {
+                // Workers share the sharded two-generation NumeratorCache directly,
+                // avoiding cold-cache restarts when Rayon splits or steals chunks.
+                let indices = canonical_indices.as_deref();
                 pool.install(|| {
                     diagram_inputs
                         .into_par_iter()
                         .enumerate()
-                        .try_for_each(stream)
+                        .try_for_each(|(orig_pos, input)| {
+                            let index = indices.map_or(orig_pos, |map| map[orig_pos]);
+                            stream((index, input))
+                        })
                 })
             } else {
-                diagram_inputs.into_iter().enumerate().try_for_each(stream)
+                diagram_inputs
+                    .into_iter()
+                    .enumerate()
+                    .try_for_each(stream)
             };
             outcome?;
             if options.cancellation_requested() {
@@ -2205,22 +2685,30 @@ impl Generator {
                 .is_some_and(|selected| selected.contains(&name));
             let has_selection =
                 options.selected_diagram_ids.is_some() || options.selected_diagram_names.is_some();
+            // `FeynmanDiagram::id` is derived on first use: the IDs are read only when an ID set or map is
+            // given (an empty one matches nothing, so the outcome is the same)
             if (has_selection && !selected_by_id && !selected_by_name)
-                || options.vetoed_diagram_ids.contains(&pair.comparison.id())
-                || options
-                    .vetoed_diagram_ids
-                    .contains(&pair.representative.id())
+                || (!options.vetoed_diagram_ids.is_empty()
+                    && (options.vetoed_diagram_ids.contains(&pair.comparison.id())
+                        || options
+                            .vetoed_diagram_ids
+                            .contains(&pair.representative.id())))
                 || options.vetoed_diagram_names.contains(&name)
             {
                 continue;
             }
             pair.comparison = pair.comparison.with_name(&name);
             pair.representative = pair.representative.with_name(&name);
-            let requested_basis = options
-                .loop_momentum_bases
-                .get(&pair.representative.id())
-                .or_else(|| options.loop_momentum_bases.get(&pair.comparison.id()))
-                .or_else(|| options.named_loop_momentum_bases.get(&name));
+            let basis_by_id = if options.loop_momentum_bases.is_empty() {
+                None
+            } else {
+                options
+                    .loop_momentum_bases
+                    .get(&pair.representative.id())
+                    .or_else(|| options.loop_momentum_bases.get(&pair.comparison.id()))
+            };
+            let requested_basis =
+                basis_by_id.or_else(|| options.named_loop_momentum_bases.get(&name));
             if let Some(edges) = requested_basis {
                 pair.comparison = pair.comparison.with_loop_momentum_edges(edges)?;
                 pair.representative = pair.representative.with_loop_momentum_edges(edges)?;
@@ -2671,12 +3159,19 @@ impl Generator {
         Ok(())
     }
 
+    /// The distinct colored graphs of `graph`, with their multiplicities,
+    /// over the assignments of one rule per interaction vertex that fit the
+    /// additive budgets of `budget`. An assignment outside them fails the
+    /// interaction filters; whether it does depends only on its multiset of
+    /// rules, so every isomorphism class is kept or dropped as a whole and the
+    /// kept multiplicities are those of the unrestricted enumeration.
     fn assign_interactions(
         &self,
         graph: &Graph<NodeColor, EdgeColor>,
         signatures: &InteractionSignatures,
+        budget: &AssignmentBudget,
     ) -> Result<Vec<InteractionAssignment>, GenerationError> {
-        let mut assignments: Vec<Vec<ColoredNode>> = vec![Vec::new()];
+        let mut node_choices: Vec<Vec<ColoredNode>> = Vec::with_capacity(graph.nodes().len());
         for (node_index, node) in graph.nodes().iter().enumerate() {
             let choices = if let Some(external) = &node.data.external {
                 vec![ColoredNode::External(external.clone())]
@@ -2715,32 +3210,46 @@ impl Generator {
                     .map(ColoredNode::Interaction)
                     .collect()
             };
-
-            assignments = assignments
-                .into_iter()
-                .flat_map(|assignment| {
-                    choices.iter().cloned().map(move |choice| {
-                        let mut next = assignment.clone();
-                        next.push(choice);
-                        next
-                    })
-                })
-                .collect();
+            node_choices.push(choices);
         }
 
+        let Some(ranges) = budget.ranges_at(graph.num_loops()) else {
+            return Ok(Vec::new());
+        };
+        let costs = node_choices
+            .iter()
+            .map(|options| {
+                options
+                    .iter()
+                    .map(|option| budget.cost(option))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // One colored copy of the topology whose vertex colors follow the
+        // search; its edges never change.
+        let mut colored = Graph::new();
+        for options in &node_choices {
+            let Some(first) = options.first() else {
+                return Ok(Vec::new());
+            };
+            colored.add_node(first.clone());
+        }
+        for edge in graph.edges() {
+            colored
+                .add_edge(edge.vertices.0, edge.vertices.1, edge.directed, edge.data)
+                .map_err(|error| GenerationError::GraphConstruction(error.to_string()))?;
+        }
+        let mut current = vec![0; node_choices.len()];
         let mut grouped = BTreeMap::new();
-        for assignment in assignments {
-            let mut colored = Graph::new();
-            for node in assignment {
-                colored.add_node(node);
-            }
-            for edge in graph.edges() {
-                colored
-                    .add_edge(edge.vertices.0, edge.vertices.1, edge.directed, edge.data)
-                    .map_err(|error| GenerationError::GraphConstruction(error.to_string()))?;
+        assignment_budget::for_each_within(&costs, &ranges, |chosen| {
+            for (node, (option, shown)) in chosen.iter().zip(&mut current).enumerate() {
+                if *option != *shown {
+                    colored.set_node_data(node, node_choices[node][*option].clone());
+                    *shown = *option;
+                }
             }
             *grouped.entry(colored.canonize().graph).or_insert(0) += 1;
-        }
+        });
         Ok(grouped.into_iter().collect())
     }
 
@@ -3406,6 +3915,205 @@ impl Generator {
         )
     }
 
+    /// Direct canonical key of an Amplitude `ColoredTopology` (no cuts or
+    /// threshold candidates), matching `assemble_diagram(...).canonical_key()`
+    /// bit-for-bit without building a `HedgeGraph`, routing, or Symbolica atoms.
+    fn direct_canonical_key(
+        &self,
+        generation_type: GenerationType,
+        topology: &ColoredTopology,
+    ) -> Result<Option<CanonicalDiagramKey>, GenerationError> {
+        #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        struct DirectEdgeColor {
+            particle: ParticleId,
+            external: Option<ExternalLeg>,
+            is_dummy: bool,
+            source_slot: VertexSlot,
+            target_slot: VertexSlot,
+        }
+
+        if generation_type != GenerationType::Amplitude
+            || !topology.cut_partitions.is_empty()
+            || !topology.topology_threshold_candidates.is_empty()
+        {
+            return Ok(None);
+        }
+        let nodes = topology.graph.nodes();
+        let edges = topology.graph.edges();
+        let mut graph: Graph<CanonicalDiagramVertex, DirectEdgeColor> = Graph::new();
+        let mut interaction_node: Vec<Option<usize>> = vec![None; nodes.len()];
+        let mut external_node: Vec<Option<&ExternalNode>> = vec![None; nodes.len()];
+        let mut endpoint_slots: Vec<(VertexSlot, VertexSlot)> =
+            vec![(VertexSlot(0), VertexSlot(0)); edges.len()];
+        for (index, node) in nodes.iter().enumerate() {
+            match &node.data {
+                ColoredNode::External(external) => {
+                    external_node[index] = Some(external);
+                }
+                ColoredNode::Interaction(rule_id) => {
+                    let rule = self.model.vertex_rule_by_id(*rule_id)?;
+                    let legs = self.interaction_half_edges(&topology.graph, index, rule)?;
+                    for (slot, leg) in legs.iter().enumerate() {
+                        match leg.flow {
+                            Flow::Source => endpoint_slots[leg.edge].0 = VertexSlot(slot),
+                            Flow::Sink => endpoint_slots[leg.edge].1 = VertexSlot(slot),
+                        }
+                    }
+                    let id = graph.add_node(CanonicalDiagramVertex::Diagram {
+                        interaction: Some(*rule_id),
+                        external: None,
+                    });
+                    interaction_node[index] = Some(id);
+                }
+            }
+        }
+        let normalize_particle =
+            |particle: ParticleId, directed: bool| -> Result<(ParticleId, bool), GenerationError> {
+                let resolved = self.model.particle_by_id(particle)?;
+                if resolved.is_antiparticle() {
+                    let anti = self.model.antiparticle(resolved)?;
+                    let base = self.model.particle_id(&anti.name)?;
+                    Ok((base, directed))
+                } else {
+                    Ok((particle, false))
+                }
+            };
+        for (edge_index, edge) in edges.iter().enumerate() {
+            let ext0 = external_node[edge.vertices.0];
+            let ext1 = external_node[edge.vertices.1];
+            let (mut source, mut target, mut source_slot, mut target_slot, mut particle, external) =
+                match (ext0, ext1) {
+                    (Some(_), Some(_)) => return Ok(None),
+                    (Some(ext), None) => {
+                        let Some(attachment) = interaction_node[edge.vertices.1] else {
+                            return Ok(None);
+                        };
+                        let old_flow = Flow::Sink;
+                        let slot = endpoint_slots[edge_index].1;
+                        let flow = match ext.state {
+                            ExternalState::Incoming => Flow::Sink,
+                            ExternalState::Outgoing => Flow::Source,
+                        };
+                        let mut particle = edge.data.particle;
+                        if old_flow != flow {
+                            particle = self.model.particle_by_id(particle)?.antiparticle;
+                        }
+                        let mut ss = endpoint_slots[edge_index].0;
+                        let mut ts = endpoint_slots[edge_index].1;
+                        match flow {
+                            Flow::Source => ss = slot,
+                            Flow::Sink => ts = slot,
+                        }
+                        let external = Some(ExternalLeg {
+                            name: String::new(),
+                            index: ext.index,
+                            state: ext.state,
+                            connection: ext.index,
+                        });
+                        let terminal = graph.add_node(CanonicalDiagramVertex::Diagram {
+                            interaction: None,
+                            external: external.clone(),
+                        });
+                        let (s, t) = match flow {
+                            Flow::Source => (attachment, terminal),
+                            Flow::Sink => (terminal, attachment),
+                        };
+                        (s, t, ss, ts, particle, external)
+                    }
+                    (None, Some(ext)) => {
+                        let Some(attachment) = interaction_node[edge.vertices.0] else {
+                            return Ok(None);
+                        };
+                        let old_flow = Flow::Source;
+                        let slot = endpoint_slots[edge_index].0;
+                        let flow = match ext.state {
+                            ExternalState::Incoming => Flow::Sink,
+                            ExternalState::Outgoing => Flow::Source,
+                        };
+                        let mut particle = edge.data.particle;
+                        if old_flow != flow {
+                            particle = self.model.particle_by_id(particle)?.antiparticle;
+                        }
+                        let mut ss = endpoint_slots[edge_index].0;
+                        let mut ts = endpoint_slots[edge_index].1;
+                        match flow {
+                            Flow::Source => ss = slot,
+                            Flow::Sink => ts = slot,
+                        }
+                        let external = Some(ExternalLeg {
+                            name: String::new(),
+                            index: ext.index,
+                            state: ext.state,
+                            connection: ext.index,
+                        });
+                        let terminal = graph.add_node(CanonicalDiagramVertex::Diagram {
+                            interaction: None,
+                            external: external.clone(),
+                        });
+                        let (s, t) = match flow {
+                            Flow::Source => (attachment, terminal),
+                            Flow::Sink => (terminal, attachment),
+                        };
+                        (s, t, ss, ts, particle, external)
+                    }
+                    (None, None) => {
+                        let (Some(s), Some(t)) = (
+                            interaction_node[edge.vertices.0],
+                            interaction_node[edge.vertices.1],
+                        ) else {
+                            return Ok(None);
+                        };
+                        let (ss, ts) = endpoint_slots[edge_index];
+                        (s, t, ss, ts, edge.data.particle, None)
+                    }
+                };
+            let (base, swap) = normalize_particle(particle, edge.directed)?;
+            particle = base;
+            if swap {
+                std::mem::swap(&mut source, &mut target);
+                std::mem::swap(&mut source_slot, &mut target_slot);
+            }
+            if graph
+                .add_edge(
+                    source,
+                    target,
+                    edge.directed,
+                    DirectEdgeColor {
+                        particle,
+                        external,
+                        is_dummy: false,
+                        source_slot,
+                        target_slot,
+                    },
+                )
+                .is_err()
+            {
+                return Ok(None);
+            }
+        }
+        let canon = graph.canonize().graph;
+        let key = CanonicalDiagramKey {
+            vertices: canon.nodes().iter().map(|node| node.data.clone()).collect(),
+            edges: canon
+                .edges()
+                .iter()
+                .map(|edge| CanonicalDiagramEdge::Diagram {
+                    endpoints: EdgeEndpoints {
+                        source: Some(VertexId(edge.vertices.0)),
+                        target: Some(VertexId(edge.vertices.1)),
+                    },
+                    particle: edge.data.particle,
+                    external: edge.data.external.clone(),
+                    is_dummy: edge.data.is_dummy,
+                    directed: edge.directed,
+                    source_slot: edge.data.source_slot,
+                    target_slot: edge.data.target_slot,
+                })
+                .collect(),
+        };
+        Ok(Some(key))
+    }
+
     fn build_diagram(
         &self,
         name: String,
@@ -3414,34 +4122,70 @@ impl Generator {
         sign: DiagramSign,
         options: &GenerationOptions,
     ) -> Result<FeynmanDiagram, GenerationError> {
+        let prepared = PreparedAssembly::new(options)?;
+        self.build_diagram_prepared(name, generation_type, topology, sign, options, &prepared)
+    }
+
+    fn build_diagram_prepared(
+        &self,
+        name: String,
+        generation_type: GenerationType,
+        topology: ColoredTopology,
+        sign: DiagramSign,
+        options: &GenerationOptions,
+        prepared: &PreparedAssembly,
+    ) -> Result<FeynmanDiagram, GenerationError> {
+        let diagram = self.assemble_diagram_prepared(
+            name,
+            generation_type,
+            &topology,
+            sign,
+            options,
+            prepared,
+        )?;
+        self.construct_numerators(diagram)
+    }
+
+    /// The finalized diagram of `topology` before its Feynman-rule numerators
+    /// are instantiated: frame, routing, overall factor, prefactor, projector
+    /// and cut metadata. Its canonical key is that of the built diagram.
+    #[cfg(test)]
+    fn assemble_diagram(
+        &self,
+        name: String,
+        generation_type: GenerationType,
+        topology: &ColoredTopology,
+        sign: DiagramSign,
+        options: &GenerationOptions,
+    ) -> Result<FeynmanDiagram, GenerationError> {
+        let prepared = PreparedAssembly::new(options)?;
+        self.assemble_diagram_prepared(name, generation_type, topology, sign, options, &prepared)
+    }
+
+    fn assemble_diagram_prepared(
+        &self,
+        name: String,
+        generation_type: GenerationType,
+        topology: &ColoredTopology,
+        sign: DiagramSign,
+        options: &GenerationOptions,
+        prepared: &PreparedAssembly,
+    ) -> Result<FeynmanDiagram, GenerationError> {
         // Symbolica's automorphism factor is a denominator in the overall
         // multiplier.
-        let mut factors = vec![
-            symbol!("feynkit_generator_factor::AutG")
-                .call(topology.symmetry)
-                .pow(-1),
-        ];
+        let mut factors = vec![factor_symbol_aut_g().call(topology.symmetry).pow(-1)];
         if topology.multiplicity != 1 {
-            factors.push(
-                symbol!("feynkit_generator_factor::CouplingsMultiplicity")
-                    .call(topology.multiplicity),
-            );
+            factors.push(factor_symbol_couplings_multiplicity().call(topology.multiplicity));
         }
         let fermion_signs = match sign {
             DiagramSign::Chain(signs) => signs,
             DiagramSign::Wick { negative } => {
-                factors.push(
-                    symbol!("feynkit_generator_factor::GrassmannSign").call(if negative {
-                        -1
-                    } else {
-                        1
-                    }),
-                );
+                factors.push(factor_symbol_grassmann_sign().call(if negative { -1 } else { 1 }));
                 FermionSigns::default()
             }
         };
         if fermion_signs.internal_loop_negative {
-            factors.push(symbol!("feynkit_generator_factor::InternalFermionLoopSign").call(-1));
+            factors.push(factor_symbol_internal_fermion_loop_sign().call(-1));
         }
         if fermion_signs.include_external_ordering {
             let sign = if fermion_signs.external_ordering_negative {
@@ -3449,8 +4193,7 @@ impl Generator {
             } else {
                 1
             };
-            factors
-                .push(symbol!("feynkit_generator_factor::ExternalFermionOrderingSign").call(sign));
+            factors.push(factor_symbol_external_fermion_ordering_sign().call(sign));
         }
         if fermion_signs.include_antifermion_spin_sum {
             let sign = if fermion_signs.antifermion_spin_sum_negative {
@@ -3458,7 +4201,7 @@ impl Generator {
             } else {
                 1
             };
-            factors.push(symbol!("feynkit_generator_factor::AntiFermionSpinSumSign").call(sign));
+            factors.push(factor_symbol_antifermion_spin_sum_sign().call(sign));
         }
         let overall_factor = Atom::mul_many(factors);
         let incoming_count = topology
@@ -3475,20 +4218,19 @@ impl Generator {
                 )
             })
             .count();
-        let projector =
-            self.external_state_projector(&topology.graph, options.projector.as_ref())?;
+        let projector = match &prepared.unit_projector {
+            Some(unit) => unit.clone(),
+            None => self.external_state_projector(&topology.graph, options.projector.as_ref())?,
+        };
         let mut builder = FeynmanDiagram::builder(Arc::clone(&self.model), name)
             .canonical_loop_momentum_basis()
             .symmetry_factor(topology.symmetry)
             .overall_factor(overall_factor)
-            .numerator_prefactor(NumeratorInterface::admit(
-                options.numerator_prefactor.clone(),
-                None,
-            )?)
+            .numerator_prefactor(prepared.numerator_prefactor.clone())
             .projector(projector)
             .cuts(topology.cut_partitions.clone())
             .topology_threshold_candidates(topology.topology_threshold_candidates.clone());
-        let mut endpoint_slots = BTreeMap::new();
+        let mut endpoint_slots = vec![(VertexSlot(0), VertexSlot(0)); topology.graph.edges().len()];
         for (index, node) in topology.graph.nodes().iter().enumerate() {
             let vertex = match &node.data {
                 ColoredNode::External(external) => {
@@ -3515,7 +4257,10 @@ impl Generator {
                     let rule = self.model.vertex_rule_by_id(*rule_id)?;
                     let legs = self.interaction_half_edges(&topology.graph, index, rule)?;
                     for (slot, leg) in legs.iter().enumerate() {
-                        endpoint_slots.insert((leg.edge, leg.flow), VertexSlot(slot));
+                        match leg.flow {
+                            Flow::Source => endpoint_slots[leg.edge].0 = VertexSlot(slot),
+                            Flow::Sink => endpoint_slots[leg.edge].1 = VertexSlot(slot),
+                        }
                     }
                     DiagramVertex::interaction(format!("v{index}"), *rule_id)
                 }
@@ -3524,14 +4269,7 @@ impl Generator {
         }
         for (edge_index, edge) in topology.graph.edges().iter().enumerate() {
             let diagram_edge = DiagramEdge::new(edge.data.particle, edge.directed);
-            let source_slot = endpoint_slots
-                .get(&(edge_index, Flow::Source))
-                .copied()
-                .unwrap_or(VertexSlot(0));
-            let target_slot = endpoint_slots
-                .get(&(edge_index, Flow::Sink))
-                .copied()
-                .unwrap_or(VertexSlot(0));
+            let (source_slot, target_slot) = endpoint_slots[edge_index];
             builder.add_edge_with_slots(
                 feynkit_graph::VertexId(edge.vertices.0),
                 feynkit_graph::VertexId(edge.vertices.1),
@@ -3540,79 +4278,92 @@ impl Generator {
                 target_slot,
             )?;
         }
-        let diagram = builder.build()?;
-        self.construct_numerators(diagram)
+        Ok(builder.build()?)
     }
 
     fn construct_numerators(
         &self,
         diagram: FeynmanDiagram,
     ) -> Result<FeynmanDiagram, GenerationError> {
-        // Instantiate directly in the finalized frame. This avoids building
-        // every factor in provisional indices and then translating it again.
-        let mut vertices = Vec::new();
+        // Instantiate directly in the finalized frame. Build per-vertex leg tables
+        // in one linear pass over edges rather than scanning all edges per vertex.
+        let n_vertices = diagram.underlying().n_nodes();
+        let mut vertex_rules: Vec<Option<VertexRuleId>> = vec![None; n_vertices];
+        let mut vertex_legs: Vec<Vec<Option<NumeratorHalfEdge>>> = Vec::with_capacity(n_vertices);
         for (vertex, data) in diagram.vertices() {
-            let Some(rule_id) = data.interaction else {
+            if let Some(rule_id) = data.interaction {
+                let rule = self.model.vertex_rule_by_id(rule_id)?;
+                vertex_rules[vertex.0] = Some(rule_id);
+                vertex_legs.push(vec![None; rule.particles.len()]);
+            } else {
+                vertex_legs.push(Vec::new());
+            }
+        }
+        let mut edges = Vec::new();
+        for (edge, endpoints, data) in diagram.edges() {
+            for (attached, slot, endpoint, flow) in [
+                (
+                    endpoints.source,
+                    data.source_slot(),
+                    DiagramEndpoint::Source,
+                    Flow::Source,
+                ),
+                (
+                    endpoints.target,
+                    data.target_slot(),
+                    DiagramEndpoint::Target,
+                    Flow::Sink,
+                ),
+            ] {
+                let Some(vertex) = attached else {
+                    continue;
+                };
+                let Some(rule_id) = vertex_rules[vertex.0] else {
+                    continue;
+                };
+                let rule = self.model.vertex_rule_by_id(rule_id)?;
+                let particle = self.model.particle_by_id(rule.particles[slot.0])?;
+                let hedge = diagram
+                    .half_edge_id(DiagramHalfEdge { edge, endpoint })
+                    .expect("finalized endpoint")
+                    .0;
+                vertex_legs[vertex.0][slot.0] = Some(NumeratorHalfEdge {
+                    edge: edge.0,
+                    hedge,
+                    flow,
+                    spin: particle.spin,
+                    color: particle.color,
+                });
+            }
+            if data.external.is_none() {
+                let hedges = [DiagramEndpoint::Source, DiagramEndpoint::Target].map(|endpoint| {
+                    diagram
+                        .half_edge_id(DiagramHalfEdge { edge, endpoint })
+                        .expect("internal edge endpoint")
+                        .0
+                });
+                edges.push((edge, self.edge_numerator(data.particle, edge.0, hedges)?));
+            }
+        }
+        let mut vertices = Vec::with_capacity(n_vertices);
+        for (v_idx, rule_opt) in vertex_rules.into_iter().enumerate() {
+            let Some(rule_id) = rule_opt else {
                 continue;
             };
-            let rule = self.model.vertex_rule_by_id(rule_id)?;
-            let mut legs = vec![None; rule.particles.len()];
-            for (edge, endpoints, data) in diagram.edges() {
-                for (attached, slot, endpoint, flow) in [
-                    (
-                        endpoints.source,
-                        data.source_slot(),
-                        DiagramEndpoint::Source,
-                        Flow::Source,
-                    ),
-                    (
-                        endpoints.target,
-                        data.target_slot(),
-                        DiagramEndpoint::Target,
-                        Flow::Sink,
-                    ),
-                ] {
-                    if attached != Some(vertex) {
-                        continue;
-                    }
-                    let particle = self.model.particle_by_id(rule.particles[slot.0])?;
-                    let hedge = diagram
-                        .half_edge_id(DiagramHalfEdge { edge, endpoint })
-                        .expect("finalized endpoint")
-                        .0;
-                    legs[slot.0] = Some(NumeratorHalfEdge {
-                        edge: edge.0,
-                        hedge,
-                        flow,
-                        spin: particle.spin,
-                        color: particle.color,
-                    });
-                }
-            }
-            let legs = legs
-                .into_iter()
+            let legs = vertex_legs[v_idx]
+                .iter()
                 .map(|leg| leg.expect("assigned interaction slot"))
                 .collect::<Vec<_>>();
             let instantiation = NumeratorInstantiation {
                 lowering: self.lowering,
-                owner: NumeratorOwner::Vertex(vertex.0),
+                owner: NumeratorOwner::Vertex(v_idx),
                 legs: &legs,
                 reversed: false,
             };
-            vertices.push((vertex, self.interaction_numerator(rule_id, &instantiation)?));
-        }
-        let mut edges = Vec::new();
-        for (edge, _, data) in diagram
-            .edges()
-            .filter(|(_, _, data)| data.external.is_none())
-        {
-            let hedges = [DiagramEndpoint::Source, DiagramEndpoint::Target].map(|endpoint| {
-                diagram
-                    .half_edge_id(DiagramHalfEdge { edge, endpoint })
-                    .expect("internal edge endpoint")
-                    .0
-            });
-            edges.push((edge, self.edge_numerator(data.particle, edge.0, hedges)?));
+            vertices.push((
+                VertexId(v_idx),
+                self.interaction_numerator(rule_id, &instantiation)?,
+            ));
         }
         Ok(diagram.with_numerator_fragments(vertices, edges)?)
     }
@@ -3796,16 +4547,13 @@ impl Generator {
             owner: instantiation.owner,
             legs: instantiation.legs.to_vec(),
         };
-        if let Some(numerator) = self.numerators.interactions.read().unwrap().get(&key) {
-            return Ok(numerator.clone());
+        if let Some(numerator) = self.numerators.interactions.get(&key) {
+            return Ok(numerator);
         }
         let numerator = self.interaction_expression(rule_id, instantiation)?;
-        let numerator = NumeratorInterface::admit(numerator, None)?;
-        self.numerators
-            .interactions
-            .write()
-            .unwrap()
-            .insert(key, numerator.clone());
+        let mut numerator = NumeratorInterface::admit(numerator, None)?;
+        numerator.enable_shared_export_cache();
+        self.numerators.interactions.insert(key, numerator.clone());
         Ok(numerator)
     }
 
@@ -3826,8 +4574,7 @@ impl Generator {
                     .and_then(|row| row.get(lorentz_index))
                     .and_then(Option::as_ref)
                 {
-                    let coupling = self.model.coupling_by_id(*coupling)?;
-                    let coupling = Atom::var(symbol!(&format!("UFO::{}", coupling.name)));
+                    let coupling = self.numerators.coupling_atom(&self.model, *coupling)?;
                     let lorentz = &self.model.lorentz_structure_by_id(*lorentz_name)?.structure;
                     let color = instantiation.instantiate(color, NumeratorSector::Color)?;
                     let lorentz = instantiation.instantiate(lorentz, NumeratorSector::Spin)?;
@@ -3853,8 +4600,8 @@ impl Generator {
             edge,
             hedges,
         };
-        if let Some(numerator) = self.numerators.propagators.read().unwrap().get(&key) {
-            return Ok(numerator.clone());
+        if let Some(numerator) = self.numerators.propagators.get(&key) {
+            return Ok(numerator);
         }
         let particle = self.model.particle_by_id(particle_id)?;
         let (propagator, reversed) = self.propagator_numerator(particle)?;
@@ -3885,13 +4632,33 @@ impl Generator {
             None => spin,
             Some(color) => spin * color,
         };
-        let numerator = NumeratorInterface::admit(numerator, None)?;
-        self.numerators
-            .propagators
-            .write()
-            .unwrap()
-            .insert(key, numerator.clone());
+        let mut numerator = NumeratorInterface::admit(numerator, None)?;
+        numerator.enable_shared_export_cache();
+        self.numerators.propagators.insert(key, numerator.clone());
         Ok(numerator)
+    }
+}
+
+/// Process-invariant admitted tensors precomputed once per `generate()` call.
+struct PreparedAssembly {
+    numerator_prefactor: SymbolicTensor<PartialStructure>,
+    unit_projector: Option<SymbolicTensor<PartialStructure>>,
+}
+
+impl PreparedAssembly {
+    fn new(options: &GenerationOptions) -> Result<Self, GenerationError> {
+        let numerator_prefactor =
+            NumeratorInterface::admit(options.numerator_prefactor.clone(), None)?;
+        let unit_projector = match options.projector.as_ref() {
+            Some(supplied) if *supplied == Atom::one() => {
+                Some(NumeratorInterface::admit(Atom::one(), None)?)
+            }
+            _ => None,
+        };
+        Ok(Self {
+            numerator_prefactor,
+            unit_projector,
+        })
     }
 }
 
@@ -4049,8 +4816,99 @@ enum ColoredNode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct NumeratorCanonicalNode(i64);
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct NumeratorCanonicalEdge(String);
+/// The color of a reduced-skeleton edge: a particle name, or a mass
+/// parameter name with a spin, standing for the text `"{mass} | {spin}"`.
+/// It compares, orders and hashes as that text, so the canonical forms and
+/// the selected representative are those of the text colors, without a
+/// string per edge.
+#[derive(Debug, Clone, Copy)]
+struct NumeratorCanonicalEdge<'a> {
+    head: &'a str,
+    spin: Option<i64>,
+}
+
+impl<'a> NumeratorCanonicalEdge<'a> {
+    fn name(name: &'a str) -> Self {
+        Self {
+            head: name,
+            spin: None,
+        }
+    }
+
+    fn mass_and_spin(mass: &'a str, spin: i64) -> Self {
+        Self {
+            head: mass,
+            spin: Some(spin),
+        }
+    }
+
+    /// The bytes of the text the color stands for.
+    fn text_bytes(self) -> impl Iterator<Item = u8> + 'a {
+        let (separator, (digits, start)): (&'static [u8], _) = match self.spin {
+            Some(spin) => (b" | ", decimal_digits(spin)),
+            None => (b"", ([0; 20], 20)),
+        };
+        self.head
+            .bytes()
+            .chain(separator.iter().copied())
+            .chain(digits.into_iter().skip(start))
+    }
+}
+
+/// The decimal text of `value` as `Display` writes it, right-aligned in a
+/// buffer: the text is `buffer[start..]` for the returned `(buffer, start)`.
+fn decimal_digits(value: i64) -> ([u8; 20], usize) {
+    let mut buffer = [0_u8; 20];
+    let mut start = buffer.len();
+    let mut magnitude = value.unsigned_abs();
+    loop {
+        start -= 1;
+        buffer[start] = b'0' + (magnitude % 10) as u8;
+        magnitude /= 10;
+        if magnitude == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        start -= 1;
+        buffer[start] = b'-';
+    }
+    (buffer, start)
+}
+
+impl PartialEq for NumeratorCanonicalEdge<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == std::cmp::Ordering::Equal
+    }
+}
+
+impl Eq for NumeratorCanonicalEdge<'_> {}
+
+impl PartialOrd for NumeratorCanonicalEdge<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for NumeratorCanonicalEdge<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self.spin, other.spin) {
+            (None, None) => self.head.cmp(other.head),
+            _ => self.text_bytes().cmp(other.text_bytes()),
+        }
+    }
+}
+
+impl Hash for NumeratorCanonicalEdge<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Byte by byte, so that equal texts hash equally however they are
+        // split into head and spin.
+        for byte in self.text_bytes() {
+            state.write_u8(byte);
+        }
+        state.write_u8(0xff);
+    }
+}
 
 type InteractionAssignment = (Graph<ColoredNode, EdgeColor>, usize);
 
@@ -4071,6 +4929,26 @@ struct ColoredTopology {
     cut_partitions: Vec<DiagramCut>,
     topology_threshold_candidates: Vec<DiagramThresholdCandidate>,
 }
+
+/// How far [`Generator::run`] goes after the interaction stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Completion {
+    /// Construct, select, group and return the diagrams (or stream them).
+    Diagrams,
+    /// Return a report whose `retained_count` is the number of diagram inputs;
+    /// only valid when every input becomes exactly one diagram.
+    CountOnly,
+}
+
+/// One input of diagram construction: the comparison topology, the normalized
+/// physical representative, the sign computed on the representative and the
+/// comparison-to-representative edge reversals.
+type DiagramInput = (
+    ColoredTopology,
+    ColoredTopology,
+    DiagramSign,
+    BTreeSet<EdgeId>,
+);
 
 struct DiagramPair {
     comparison: FeynmanDiagram,
@@ -5092,24 +5970,18 @@ impl ResolvedProcess {
                 }
                 let keep_direction = external || particle.is_ghost();
                 let color = if external || exact_internal_particles {
-                    particle.name.clone()
+                    NumeratorCanonicalEdge::name(&particle.name)
                 } else {
                     // Lines of a declared squared mass group by that parameter.
-                    format!(
-                        "{} | {}",
-                        model
+                    NumeratorCanonicalEdge::mass_and_spin(
+                        &model
                             .parameter_by_id(particle.mass_squared.unwrap_or(particle.mass))?
                             .name,
-                        particle.spin
+                        particle.spin,
                     )
                 };
                 skeleton
-                    .add_edge(
-                        vertices.0,
-                        vertices.1,
-                        keep_direction,
-                        NumeratorCanonicalEdge(color),
-                    )
+                    .add_edge(vertices.0, vertices.1, keep_direction, color)
                     .map_err(|error| GenerationError::GraphConstruction(error.to_string()))?;
             }
             candidates.push((swapped, remapping, skeleton.canonize()));
@@ -8028,7 +8900,7 @@ mod tests {
                 .to_string()
                 .contains("tensor summands do not have compatible tensor interfaces")
         );
-        assert!(generator.numerators.interactions.read().unwrap().is_empty());
+        assert_eq!(generator.numerators.interactions.len(), 0);
     }
 
     #[test]
@@ -9769,5 +10641,102 @@ mod tests {
         include!("reversed-propagator-tests.rs");
     }
 
+    mod levi_civita_split {
+        use super::*;
+
+        include!("levi_civita_split_tests.rs");
+    }
+
     include!("streaming-tests.rs");
+    include!("numerator-cache-tests.rs");
+    include!("count-tests.rs");
+
+    /// The veto and basis lookups by `DiagramId` read a pair's IDs (derived on first use) only when IDs are given.
+    /// Without any, the result is the one of the same lookups against IDs that match nothing, diagram for diagram
+    /// and group for group; IDs that are given still veto, select and choose a basis exactly as names do.
+    mod diagram_id_lookups {
+        use super::streaming_sink::qcd_options;
+        use super::*;
+
+        type Summary = (
+            Vec<(DiagramId, String, String)>,
+            Vec<(DiagramId, String, usize)>,
+        );
+
+        /// Every diagram as (ID, name, DOT) and every group member as (source ID, source name, diagram), in order.
+        fn summary(result: &GenerationResult) -> Summary {
+            (
+                result
+                    .diagrams
+                    .iter()
+                    .map(|d| (d.id(), d.name().to_owned(), d.to_dot().unwrap()))
+                    .collect(),
+                result
+                    .groups
+                    .iter()
+                    .flat_map(|g| {
+                        g.members
+                            .iter()
+                            .map(|m| (m.source_id, m.source_name.clone(), m.diagram))
+                    })
+                    .collect(),
+            )
+        }
+
+        #[test]
+        fn id_lookups_without_ids_are_the_lookups_against_ids_that_match_nothing() {
+            let standard = Arc::new(standard_model());
+            let gluon = Process::new([21_i64], [21_i64]);
+            for threads in [1, 4] {
+                let plain = qcd_options(2).threads(threads);
+                let generate = |options: GenerationOptions| -> Result<Summary, String> {
+                    let result = gluon
+                        .generate_diagrams(Arc::clone(&standard), &options)
+                        .map_err(|e| e.to_string())?;
+                    assert!(result.report.completed);
+                    Ok(summary(&result))
+                };
+                let want = generate(plain.clone()).unwrap();
+                assert!(want.0.len() >= 3, "{} diagrams", want.0.len());
+                // a veto set and a basis map that are not empty but match no diagram: every pair's IDs are read
+                let nothing = DiagramId(0);
+                assert!(want.1.iter().all(|(id, _, _)| *id != nothing));
+                let looked_up = plain
+                    .clone()
+                    .veto_diagram_ids([nothing])
+                    .with_loop_momentum_basis(nothing, [EdgeId(0)]);
+                assert_eq!(generate(looked_up).unwrap(), want, "{threads} threads");
+                // an ID given acts as the name does: veto, selection and basis of diagram 1 (its source ID)
+                let (id, name) = (want.1[1].0, want.1[1].1.clone());
+                let vetoed = generate(plain.clone().veto_diagram_ids([id])).unwrap();
+                assert_eq!(vetoed.0.len(), want.0.len() - 1);
+                assert_eq!(
+                    vetoed,
+                    generate(plain.clone().veto_diagrams([name.clone()])).unwrap()
+                );
+                assert_eq!(
+                    generate(plain.clone().select_diagram_ids([id])).unwrap(),
+                    generate(plain.clone().select_diagrams([name.clone()])).unwrap()
+                );
+                let reference = gluon
+                    .generate_diagrams(Arc::clone(&standard), &plain)
+                    .unwrap();
+                let mut edges = reference.diagrams[1]
+                    .loop_momentum_basis()
+                    .loop_edges
+                    .clone();
+                edges.reverse();
+                let by_name = generate(
+                    plain
+                        .clone()
+                        .with_named_loop_momentum_basis(name, edges.clone()),
+                );
+                assert!(by_name.is_ok(), "{by_name:?}");
+                assert_eq!(
+                    generate(plain.clone().with_loop_momentum_basis(id, edges)),
+                    by_name
+                );
+            }
+        }
+    }
 }

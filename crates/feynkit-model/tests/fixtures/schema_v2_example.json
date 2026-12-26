@@ -55,7 +55,7 @@
   ],
   "vertex_rules": [
     {"name": "V_QQG", "particles": ["Q~", "Q", "G"], "color_structures": ["T(3,2,1)"], "lorentz_structures": ["FFV_L_BAR"], "couplings": [["GC_QQG"]], "operator": "S0"},
-    {"name": "V_GHOST", "particles": ["ghG", "ghG~", "G"], "color_structures": ["f(2,3,1)"], "lorentz_structures": ["UUV"], "couplings": [["GC_GHOST"]], "operator": "S0"},
+    {"name": "V_GHOST", "particles": ["ghG", "ghG~", "G"], "color_structures": ["f(2,1,3)"], "lorentz_structures": ["UUV"], "couplings": [["GC_GHOST"]], "operator": "S0"},
     {"name": "V_SRC_RHOG_GHG", "particles": ["rhoG", "ghG"], "color_structures": ["Identity(1,2)"], "lorentz_structures": ["SRC_VU"], "couplings": [["GC_SRC_RHO"]], "role": "source", "operator": "S0", "grassmann_order": [0, 1]},
     {"name": "V_SRC_RQBAR_GHG_Q", "particles": ["RQ~", "ghG", "Q"], "color_structures": ["T(2,3,1)"], "lorentz_structures": ["SRC_FUF_L"], "couplings": [["GC_SRC_RQ"]], "role": "source", "operator": "S0", "grassmann_order": [1, 2]},
     {"name": "V_DELTA_GHG_QQ", "particles": ["ghG", "Q~", "Q"], "color_structures": ["T(1,3,2)"], "lorentz_structures": ["DELTA_L"], "couplings": [["GC_DELTA"]], "role": "breaking", "operator": "Delta_1", "grassmann_order": [0, 1, 2]},

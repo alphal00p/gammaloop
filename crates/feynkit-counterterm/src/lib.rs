@@ -21,7 +21,9 @@
 //! # Conventions
 //!
 //! - `d = 4 - 2 eps`, `dh = d - 4 = -2 eta` for closed hatted cycles only
-//!   (report sec:m-K); representation dimensions are never rewritten.
+//!   (report sec:m-K); the key index `r` is the total power of `eta` in a term
+//!   (closed hatted cycles plus the power of `eta` of a coupling that holds it);
+//!   representation dimensions are never rewritten.
 //! - Results are in units of `(i/(16 pi^2))^L`, MS-bar measure
 //!   `mu^(2 eps) int d^d k / (2 pi)^d` with `mu^2 -> mu^2 e^gamma_E / (4 pi)`.
 //! - The value of a graph is FeynKit's: overall factor (symmetry factor and

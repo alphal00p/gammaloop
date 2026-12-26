@@ -1,5 +1,7 @@
 //! Source notation for retained numerator payloads and their logical ports.
 
+use std::sync::{Arc, LazyLock};
+
 use idenso::{CookMode, CookSettings, tensor::SymbolicTensor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use spenso::structure::{
@@ -12,6 +14,96 @@ use spenso::structure::{
 use symbolica::atom::{Atom, AtomCore, AtomView};
 
 use crate::{DiagramError, FeynmanDiagram};
+
+/// Cached DOT-ready serialization and label summary for an immutable fragment
+/// numerator (shared across clones via [`SymbolicTensor::get_or_init_shared_export`]).
+#[derive(Debug)]
+pub struct CachedFragmentExport {
+    /// Uncooked source expression.
+    pub uncooked: Atom,
+    /// JSON-quoted DOT attribute value for `numerator=...` (includes surrounding quotes).
+    pub dot_numerator: String,
+    /// `None` if scalar; else `(dot_quoted_unsorted_json, dot_quoted_sorted_json)`,
+    /// matching `FeynmanDiagram::to_dot` and `canonical_dot` respectively.
+    pub dot_interface: Option<(String, String)>,
+    /// True iff `uncooked` contains any `UFO::lab` / `UFO::*::lab` symbol.
+    pub has_ufo_lab: bool,
+}
+
+/// True iff `view` contains any function or variable whose stripped name is `"lab"`
+/// in the `UFO` namespace (matching `label_probe::is_ufo(sym, "lab")`).
+pub fn contains_ufo_lab(view: AtomView<'_>) -> bool {
+    let mut found = false;
+    view.visitor(&mut |node| {
+        let sym = match node {
+            AtomView::Fun(f) => Some(f.get_symbol()),
+            AtomView::Var(v) => Some(v.get_symbol()),
+            _ => None,
+        };
+        if let Some(s) = sym
+            && s.get_stripped_name() == "lab"
+            && (s.get_namespace() == "UFO" || s.get_namespace().starts_with("UFO::"))
+        {
+            found = true;
+            return false;
+        }
+        !found
+    });
+    found
+}
+
+/// JSON-quote a string for a DOT attribute, avoiding `serde_json` overhead when
+/// no character needs escaping (which covers all Symbolica canonical strings).
+pub(crate) fn dot_quote_fast(raw: &str) -> String {
+    if !raw.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
+        let mut out = String::with_capacity(raw.len() + 2);
+        out.push('"');
+        out.push_str(raw);
+        out.push('"');
+        out
+    } else {
+        serde_json::to_string(raw).expect("strings always serialize to JSON")
+    }
+}
+
+/// Escape a JSON string using DOT's `\\`/`\"` quoting (matching `group_graphs::canonical_dot`).
+pub(crate) fn canonical_dot_quote(json_text: &str) -> String {
+    let mut out = String::with_capacity(json_text.len() + 16);
+    out.push('"');
+    for ch in json_text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Format an exported [`NumeratorInterface`] into `(dot_quoted_unsorted, dot_quoted_sorted)`.
+pub(crate) fn format_dot_interface_pair(interface: &NumeratorInterface) -> (String, String) {
+    let mut ports: Vec<String> = interface
+        .0
+        .iter()
+        .map(AtomCore::to_canonical_string)
+        .collect();
+    let unsorted_json = serde_json::to_string(&ports).expect("strings always serialize to JSON");
+    let unsorted_dot = dot_quote_fast(&unsorted_json);
+    let already_sorted = ports.windows(2).all(|w| w[0] <= w[1]);
+    let sorted_dot = if already_sorted {
+        if !unsorted_json.bytes().any(|b| b < 0x20) {
+            unsorted_dot.clone()
+        } else {
+            canonical_dot_quote(&unsorted_json)
+        }
+    } else {
+        ports.sort();
+        let sorted_json = serde_json::to_string(&ports).expect("strings always serialize to JSON");
+        canonical_dot_quote(&sorted_json)
+    };
+    (unsorted_dot, sorted_dot)
+}
 
 /// Ordered source-artifact ports for non-scalar numerators, including computed zeros.
 /// Declared logical axes survive different symbol-registration orders when source text
@@ -94,6 +186,82 @@ impl NumeratorInterface {
             expression,
             PartialStructure::from_logical_slots(ports),
         )?)
+    }
+
+    /// Export only the logical interface ports of `tensor`, without uncooking
+    /// `tensor.expression()`.
+    pub fn export_interface_only<A>(
+        tensor: &SymbolicTensor<Canonicalized<OrderedStructure<LibraryRep, A>>>,
+    ) -> Option<Self>
+    where
+        A: AbsInd + Into<PartialIndex<AbstractIndex>>,
+    {
+        let canonical = tensor.structure().canonical().external_structure();
+        let logical = tensor
+            .structure()
+            .layout()
+            .canonical_to_logical(&canonical)
+            .into_iter()
+            .map(|slot| slot.rep().slot(slot.aind.into()))
+            .collect::<Vec<_>>();
+        if logical.is_empty() {
+            return None;
+        }
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let ports = logical
+            .into_iter()
+            .map(|slot| {
+                let port = match slot.aind {
+                    PartialIndex::Explicit(index) => {
+                        slot.rep().slot::<AbstractIndex, _>(index).to_atom()
+                    }
+                    PartialIndex::Open(_) => slot.rep().to_symbolic([]),
+                };
+                cooking.uncook(port.as_view())
+            })
+            .collect();
+        Some(Self(ports))
+    }
+
+    fn build_fragment_export(tensor: &SymbolicTensor<PartialStructure>) -> CachedFragmentExport {
+        let (uncooked, interface) = Self::export(tensor);
+        let has_ufo_lab = contains_ufo_lab(uncooked.as_view());
+        let dot_numerator = dot_quote_fast(&uncooked.to_canonical_string());
+        let dot_interface = interface.as_ref().map(format_dot_interface_pair);
+        CachedFragmentExport {
+            uncooked,
+            dot_numerator,
+            dot_interface,
+            has_ufo_lab,
+        }
+    }
+
+    /// Return the cached DOT-ready export and label summary for `tensor`.
+    /// Scalar literal `1` hits a static zero-allocation entry; tensors with
+    /// [`SymbolicTensor::enable_shared_export_cache`] share one computed entry
+    /// across all clones.
+    pub fn cached_fragment_export(
+        tensor: &SymbolicTensor<PartialStructure>,
+    ) -> Arc<CachedFragmentExport> {
+        static ONE_EXPORT: LazyLock<Arc<CachedFragmentExport>> = LazyLock::new(|| {
+            Arc::new(CachedFragmentExport {
+                uncooked: Atom::one(),
+                dot_numerator: "\"1\"".to_owned(),
+                dot_interface: None,
+                has_ufo_lab: false,
+            })
+        });
+        if tensor.is_scalar() && tensor.expression() == &Atom::one() {
+            return Arc::clone(&ONE_EXPORT);
+        }
+        if let Some(cached) =
+            tensor.get_or_init_shared_export(|| Self::build_fragment_export(tensor))
+        {
+            return cached;
+        }
+        Arc::new(Self::build_fragment_export(tensor))
     }
 
     /// Export source notation with its complete nonempty logical interface.

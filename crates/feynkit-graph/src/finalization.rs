@@ -419,6 +419,20 @@ impl FeynmanDiagramBuilder {
             if !generated {
                 return Ok(atom.clone());
             }
+            let mut has_target = false;
+            atom.as_view().visitor(&mut |node| {
+                if let AtomView::Fun(function) = node {
+                    let symbol = function.get_symbol();
+                    if translated_heads.iter().any(|&(head, _)| head == symbol) {
+                        has_target = true;
+                        return false;
+                    }
+                }
+                true
+            });
+            if !has_target {
+                return Ok(atom.clone());
+            }
             let mut failure = None;
             let mut translated = atom.clone();
             // Remap indices inside momentum arguments before their carriers.
@@ -495,7 +509,9 @@ impl FeynmanDiagramBuilder {
             Ok(translated)
         };
         let translate_tensor = |tensor: &SymbolicTensor<PartialStructure>| {
-            if generated {
+            if generated
+                && !(tensor.is_scalar() && matches!(tensor.expression().as_view(), AtomView::Num(_)))
+            {
                 NumeratorInterface::translate(tensor, translate)
             } else {
                 Ok(tensor.clone())
@@ -523,7 +539,7 @@ impl FeynmanDiagramBuilder {
         };
         let mut diagram = FeynmanDiagram {
             model: self.model.clone(),
-            id: DiagramId(0),
+            id: Arc::default(),
             name: self.name,
             graph,
             symmetry_factor: self.symmetry_factor,
@@ -542,6 +558,7 @@ impl FeynmanDiagramBuilder {
             topology_threshold_candidates: self.topology_threshold_candidates.clone(),
             validation: OnceLock::new(),
             routing_validation: OnceLock::new(),
+            plain_fragment_product: false,
         };
         if generated {
             let mut incoming = BTreeSet::new();
@@ -632,7 +649,8 @@ impl FeynmanDiagramBuilder {
         let mut thresholds = std::mem::take(&mut diagram.topology_threshold_candidates);
         thresholds.sort_by_cached_key(|candidate| diagram.cut_order_key(&candidate.cut));
         diagram.topology_threshold_candidates = thresholds;
-        diagram.id = DiagramId::from_key(diagram.model.fingerprint(), &diagram.structural_key()?)?;
+        // The topology is final here; `FeynmanDiagram::id` derives the ID from
+        // it on first use, so consumers that never read it skip the labeling.
         let source_map = DiagramSourceMap {
             edges: (0..self.edges.len())
                 .map(|source| EdgeId(logical[&EdgeId(source)]))

@@ -1,13 +1,11 @@
 //! Grassmann signs, external-only particles and the automatic vertex bound.
 //!
-//! The reference values are those of the generation scout
-//! (`SCRATCHPAD/automation/scout_generation`): the global Wick sign of the
-//! report's convention `eq:m-Gamma` equals FeynKit's chain signs on standard
-//! processes (part A of `e4_wick_vs_hepkit.py`), and reproduces the hand Wick
-//! signs of the classes with ghosts, BRST sources and the breaking insertion
-//! (part B; the hand engines are `classes/g1_cFFV/check_wick_signs.py`,
-//! `classes/g0_ghost_sources/loops_result.json` and
-//! `classes/g1_ccRF/check_ccRF_dirac.py`).
+//! The reference values are those of an independent study of the generator
+//! (not part of this repository): the global Wick sign of the report's
+//! convention `eq:m-Gamma` equals FeynKit's chain signs on standard processes
+//! (its part A), and reproduces the hand Wick signs of the classes with
+//! ghosts, BRST sources and the breaking insertion (part B: hand computations
+//! of the classes (c, F, F, V), the ghost sources and (c, c, R, F)).
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -213,7 +211,7 @@ fn wick_sign_equals_the_chain_signs_on_standard_model_processes() {
     );
 }
 
-/// The fourteen processes of the scout's part A on the native-ghost model.
+/// The fourteen processes of the study's part A on the native-ghost model.
 #[test]
 fn wick_sign_equals_the_chain_signs_on_the_native_ghost_model() {
     let qcd = || orders(&[("GW", 0), ("GY", 0), ("YUK", 0)]);
@@ -446,7 +444,7 @@ fn external_only_legs_have_no_wavefunction() {
     assert!(!projector.contains_symbol(symbols::ubar()), "{projector}");
 }
 
-/// T5: the cases the scout measured at 29 s and above 60 s.
+/// The cases the study measured at 29 s and above 60 s.
 #[test]
 fn source_classes_are_fast_without_a_vertex_bound() {
     let model = native_model();
@@ -472,7 +470,7 @@ fn source_classes_are_fast_without_a_vertex_bound() {
 }
 
 /// The native model with two-point counterterm vertices of order `CT` (the
-/// scout's `sm_unbroken_bmhv_with_ct2.json` construction).
+/// study's construction of the unbroken model with two-point counterterms).
 fn counterterm_model() -> Model {
     let mut definition = native_definition();
     definition["orders"]

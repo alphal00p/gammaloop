@@ -19,13 +19,28 @@
 //! orders) or the maximum count of their role.
 //! Without one- or two-point vertices nothing is bounded here: the loop bound
 //! of the enumeration already terminates the search.
+//!
+//! The one- and two-point vertices without external-only legs are counted
+//! against all the budgets of their rules at once: their weighted number
+//! `2 N_1 + N_2` is at most the largest total weight of a multiset of their
+//! rules whose costs fit every budget together, an unbounded knapsack in
+//! several dimensions solved exactly over the table of budget states. The
+//! simpler count that charges each rule to a single budget and adds up the
+//! budgets is never smaller; it remains the bound when the table would be
+//! too large.
+//!
+//! During the search, [`PartialBudget`] rejects the partial topologies whose
+//! completed vertices already spend more of an additive budget than any
+//! completion allows.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use feynkit_model::{Model, ParticleId, VertexRole, VertexRuleId};
 use symbolica::graph::{Graph, HalfEdge};
 
-use super::{EdgeColor, GenerationError, InteractionSignatures, NodeColor};
+use super::assignment_budget::{AssignmentBudget, SumRange};
+use super::{ColoredNode, EdgeColor, GenerationError, InteractionSignatures, NodeColor};
 use crate::{GenerationFilter, GenerationOptions};
 
 /// The external legs of the process whose particles are external-only,
@@ -188,81 +203,237 @@ fn vertex_bound_at(
     external_only: &ExternalOnlyLegs,
     loops: usize,
 ) -> Result<Option<usize>, GenerationError> {
-    let mut budgets: BTreeMap<VertexBudget<'_>, usize> = coupling_order_maxima(options)
-        .into_iter()
-        .map(|(name, maximum)| (VertexBudget::Order(name), maximum))
-        .collect();
-    if let Some(total) = options.total_loop_order() {
-        budgets.insert(VertexBudget::LoopOrder, total.end().saturating_sub(loops));
-    }
-    for (role, (_, maximum)) in options.role_counts().into_iter().flatten() {
-        if let Some(maximum) = maximum {
-            budgets.insert(VertexBudget::Role(*role), *maximum);
+    let Some(low_valent) = LowValent::new(model, signatures, options, loops)? else {
+        return Ok(None);
+    };
+    let base = (2 * loops + external_legs).saturating_sub(2);
+    Ok(Some(
+        base + low_valent.sourced_weight * external_only.total() + low_valent.ordered_capacity(),
+    ))
+}
+
+/// The largest number of budget states of the joint count of the low-valent
+/// vertices; beyond it the per-budget count is used.
+const JOINT_STATES: usize = 1 << 16;
+
+/// The one- and two-point signatures of a search at a given loop count: the
+/// budgets that bound their vertices and what their rules spend.
+struct LowValent<'a> {
+    /// The budgets of the graph filters at the loop count.
+    budgets: BTreeMap<VertexBudget<'a>, usize>,
+    /// The largest Euler weight (`3 - legs`) of a low-valent signature with
+    /// an external-only leg: such vertices are bounded by the external legs.
+    sourced_weight: usize,
+    /// The Euler weight and the positive costs of every rule of a low-valent
+    /// signature without an external-only leg.
+    ordered: Vec<(usize, Vec<(VertexBudget<'a>, usize)>)>,
+}
+
+impl<'a> LowValent<'a> {
+    /// `None` when there is no low-valent signature, or when a rule of one
+    /// without an external-only leg spends no budget, so that nothing bounds
+    /// its vertices.
+    fn new(
+        model: &Model,
+        signatures: &InteractionSignatures,
+        options: &'a GenerationOptions,
+        loops: usize,
+    ) -> Result<Option<Self>, GenerationError> {
+        let mut budgets: BTreeMap<VertexBudget<'_>, usize> = coupling_order_maxima(options)
+            .into_iter()
+            .map(|(name, maximum)| (VertexBudget::Order(name), maximum))
+            .collect();
+        if let Some(total) = options.total_loop_order() {
+            budgets.insert(VertexBudget::LoopOrder, total.end().saturating_sub(loops));
         }
-    }
-    // Weighted counts of the low-valent vertices: a one-point vertex counts
-    // twice in the Euler bound.
-    let mut sourced_weight = 0;
-    let mut ordered_weight = 0;
-    // For each budget, the smallest cost of a low-valent rule counted
-    // against it.
-    let mut minimal_costs: BTreeMap<VertexBudget<'_>, usize> = BTreeMap::new();
-    let mut low_valent = false;
-    for (signature, rules) in &signatures.0 {
-        if signature.len() > 2 {
-            continue;
-        }
-        low_valent = true;
-        let weight = 3 - signature.len();
-        if !external_only_legs(model, signature)?.is_empty() {
-            sourced_weight = sourced_weight.max(weight);
-            continue;
-        }
-        ordered_weight = ordered_weight.max(weight);
-        for rule in rules {
-            let rule = model.vertex_rule_by_id(*rule)?;
-            let orders = rule.coupling_orders(model);
-            let mut costs: Vec<(VertexBudget<'_>, usize)> = orders
-                .iter()
-                .filter(|(_, power)| **power > 0)
-                .filter_map(|(name, power)| {
-                    budgets
-                        .keys()
-                        .find(|budget| matches!(budget, VertexBudget::Order(bounded) if bounded == name))
-                        .map(|budget| (*budget, *power))
-                })
-                .collect();
-            if rule.loop_order > 0 && budgets.contains_key(&VertexBudget::LoopOrder) {
-                costs.push((VertexBudget::LoopOrder, rule.loop_order as usize));
+        for (role, (_, maximum)) in options.role_counts().into_iter().flatten() {
+            if let Some(maximum) = maximum {
+                budgets.insert(VertexBudget::Role(*role), *maximum);
             }
-            if budgets.contains_key(&VertexBudget::Role(rule.role)) {
-                costs.push((VertexBudget::Role(rule.role), 1));
+        }
+        // Weighted counts of the low-valent vertices: a one-point vertex
+        // counts twice in the Euler bound.
+        let mut sourced_weight = 0;
+        let mut ordered = Vec::new();
+        let mut low_valent = false;
+        for (signature, rules) in &signatures.0 {
+            if signature.len() > 2 {
+                continue;
             }
-            // Count the rule against the budget that allows the fewest of its
-            // vertices.
+            low_valent = true;
+            let weight = 3 - signature.len();
+            if !external_only_legs(model, signature)?.is_empty() {
+                sourced_weight = sourced_weight.max(weight);
+                continue;
+            }
+            for rule in rules {
+                let rule = model.vertex_rule_by_id(*rule)?;
+                let orders = rule.coupling_orders(model);
+                let mut costs: Vec<(VertexBudget<'_>, usize)> = orders
+                    .iter()
+                    .filter(|(_, power)| **power > 0)
+                    .filter_map(|(name, power)| {
+                        budgets
+                            .keys()
+                            .find(|budget| matches!(budget, VertexBudget::Order(bounded) if bounded == name))
+                            .map(|budget| (*budget, *power))
+                    })
+                    .collect();
+                if rule.loop_order > 0 && budgets.contains_key(&VertexBudget::LoopOrder) {
+                    costs.push((VertexBudget::LoopOrder, rule.loop_order as usize));
+                }
+                if budgets.contains_key(&VertexBudget::Role(rule.role)) {
+                    costs.push((VertexBudget::Role(rule.role), 1));
+                }
+                if costs.is_empty() {
+                    return Ok(None);
+                }
+                ordered.push((weight, costs));
+            }
+        }
+        if !low_valent {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            budgets,
+            sourced_weight,
+            ordered,
+        }))
+    }
+
+    /// The bound on the weighted number `2 N_1 + N_2` of the low-valent
+    /// vertices without an external-only leg: the joint count, or the
+    /// per-budget count when the joint table would be too large.
+    fn ordered_capacity(&self) -> usize {
+        let vertices = self.counted_vertices();
+        let largest_weight = self
+            .ordered
+            .iter()
+            .map(|(weight, _)| *weight)
+            .max()
+            .unwrap_or(0);
+        let counted = largest_weight * vertices;
+        self.joint_capacity(vertices)
+            .map_or(counted, |joint| joint.min(counted))
+    }
+
+    /// An upper bound on the number of low-valent vertices without an
+    /// external-only leg: each rule is charged to the budget that allows the
+    /// fewest of its vertices, and a budget allows at most its size over the
+    /// smallest cost charged to it.
+    fn counted_vertices(&self) -> usize {
+        let mut minimal_costs: BTreeMap<VertexBudget<'a>, usize> = BTreeMap::new();
+        for (_, costs) in &self.ordered {
             let Some((budget, cost)) = costs
-                .into_iter()
-                .min_by_key(|(budget, cost)| budgets[budget] / cost)
+                .iter()
+                .copied()
+                .min_by_key(|(budget, cost)| self.budgets[budget] / cost)
             else {
-                return Ok(None);
+                continue;
             };
             minimal_costs
                 .entry(budget)
                 .and_modify(|minimum| *minimum = (*minimum).min(cost))
                 .or_insert(cost);
         }
+        minimal_costs
+            .iter()
+            .map(|(budget, cost)| self.budgets[budget] / cost)
+            .sum()
     }
-    if !low_valent {
-        return Ok(None);
+
+    /// The largest total weight of a multiset of the rules in `ordered` whose
+    /// costs fit every budget at once, given that no such multiset has more
+    /// than `vertices` elements; `None` when the table of budget states would
+    /// exceed [`JOINT_STATES`] entries.
+    ///
+    /// `best[s]` is the largest weight within the budget state `s` (one
+    /// spent amount per budget, stored in mixed radix): a nonempty multiset
+    /// within `s` contains some rule `r`, and the rest lies within `s - c_r`,
+    /// so `best[s] = max(0, max_r best[s - c_r] + w_r)` over the rules with
+    /// `c_r <= s`. Every cost vector is nonzero, so `s - c_r` precedes `s`.
+    fn joint_capacity(&self, vertices: usize) -> Option<usize> {
+        // The budgets that some rule spends, each cut to what `vertices`
+        // vertices can spend of it; no multiset within the budgets is lost.
+        let mut sizes = Vec::new();
+        let mut spent = Vec::new();
+        for (budget, size) in &self.budgets {
+            let largest = self
+                .ordered
+                .iter()
+                .flat_map(|(_, costs)| costs)
+                .filter(|(other, _)| other == budget)
+                .map(|(_, cost)| *cost)
+                .max();
+            if let Some(largest) = largest {
+                spent.push(*budget);
+                sizes.push((*size).min(vertices.saturating_mul(largest)));
+            }
+        }
+        let mut states = 1_usize;
+        let mut strides = Vec::with_capacity(sizes.len());
+        for size in &sizes {
+            strides.push(states);
+            states = states
+                .checked_mul(size + 1)
+                .filter(|states| *states <= JOINT_STATES)?;
+        }
+        // One item per cost vector, of the largest weight; a rule that does
+        // not fit once is left out.
+        let mut items: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
+        for (weight, costs) in &self.ordered {
+            let vector: Vec<usize> = spent
+                .iter()
+                .map(|budget| {
+                    costs
+                        .iter()
+                        .find(|(other, _)| other == budget)
+                        .map_or(0, |(_, cost)| *cost)
+                })
+                .collect();
+            if vector.iter().all(|cost| *cost == 0) {
+                return None;
+            }
+            if vector.iter().zip(&sizes).any(|(cost, size)| cost > size) {
+                continue;
+            }
+            items
+                .entry(vector)
+                .and_modify(|best| *best = (*best).max(*weight))
+                .or_insert(*weight);
+        }
+        let items: Vec<(usize, &Vec<usize>, usize)> = items
+            .iter()
+            .map(|(vector, weight)| {
+                let offset: usize = vector.iter().zip(&strides).map(|(c, s)| c * s).sum();
+                (offset, vector, *weight)
+            })
+            .collect();
+        let mut best = vec![0_usize; states];
+        let mut digits = vec![0_usize; sizes.len()];
+        for state in 0..states {
+            let value = items
+                .iter()
+                .filter(|(_, vector, _)| {
+                    vector
+                        .iter()
+                        .zip(&digits)
+                        .all(|(cost, digit)| cost <= digit)
+                })
+                .map(|(offset, _, weight)| best[state - offset] + weight)
+                .max()
+                .unwrap_or(0);
+            best[state] = value;
+            for (digit, size) in digits.iter_mut().zip(&sizes) {
+                if *digit < *size {
+                    *digit += 1;
+                    break;
+                }
+                *digit = 0;
+            }
+        }
+        best.last().copied()
     }
-    let ordered_vertices = minimal_costs
-        .iter()
-        .map(|(budget, cost)| budgets[budget] / cost)
-        .sum::<usize>();
-    let base = (2 * loops + external_legs).saturating_sub(2);
-    Ok(Some(
-        base + sourced_weight * external_only.total() + ordered_weight * ordered_vertices,
-    ))
 }
 
 /// The tightest upper bound of every coupling order over the graph filters.
@@ -282,6 +453,195 @@ fn coupling_order_maxima(options: &GenerationOptions) -> BTreeMap<&str, usize> {
         }
     }
     maxima
+}
+
+/// A test of the partial topologies of the search against the upper bounds
+/// of the additive vertex budgets (`assignment_budget`), and of the complete
+/// ones against their lower bounds too.
+///
+/// The search completes the vertices in index order: when it calls the test
+/// with `completed`, the vertices `0..completed` have all their legs and keep
+/// them in every graph the search derives from the partial one. Each
+/// completed interaction vertex will carry one rule of its signature, so it
+/// spends at least the smallest cost of those rules on every resource. The
+/// cycle rank `β = E − V + C` (edges, vertices and connected components) does
+/// not decrease when an edge or a vertex is added and is the loop count of a
+/// connected graph, so every completion has at least `β` loops. No upper
+/// bound grows with the loops: only the loop-order bound depends on them, as
+/// `maximum − L`. A partial graph whose smallest costs exceed a bound at `β`
+/// loops therefore has no completion with an assignment within the budgets,
+/// and every graph derived from it is rejected as well. The complete graphs
+/// that are kept are exactly those whose smallest costs fit the upper bounds
+/// and whose largest costs reach the lower bounds at their loop count: a
+/// property of the isomorphism class, whatever path the search took, so
+/// neither the kept classes nor their symmetry factors depend on the order of
+/// the search.
+#[derive(Clone)]
+pub(super) struct PartialBudget(Arc<PartialBudgetTable>);
+
+struct PartialBudgetTable {
+    /// The number of resources.
+    resources: usize,
+    /// The ranges of the vertex sums at each loop count up to the largest
+    /// enumerated one; `None` beyond the total loop order.
+    ranges: Vec<Option<Vec<SumRange>>>,
+    /// The costs of the rules of each signature.
+    costs: BTreeMap<Vec<HalfEdge<EdgeColor>>, SignatureCosts>,
+    /// The degrees of the signatures with a positive smallest cost: before a
+    /// graph is complete, vertices of other degrees cannot exceed a bound.
+    spending_degrees: BTreeSet<usize>,
+}
+
+/// The smallest and the largest cost of the rules of a signature, one per
+/// resource.
+struct SignatureCosts {
+    smallest: Vec<usize>,
+    largest: Vec<usize>,
+}
+
+impl PartialBudget {
+    /// The test of the budgets of `budget` for graphs of at most
+    /// `maximum_loops` loops; `None` when `budget` bounds nothing.
+    pub(super) fn new(
+        signatures: &InteractionSignatures,
+        budget: &AssignmentBudget,
+        maximum_loops: usize,
+    ) -> Result<Option<Self>, GenerationError> {
+        let ranges: Vec<Option<Vec<SumRange>>> = (0..=maximum_loops)
+            .map(|loops| budget.ranges_at(loops))
+            .collect();
+        let resources = match ranges.first() {
+            Some(Some(at_zero)) if !at_zero.is_empty() => at_zero.len(),
+            _ => return Ok(None),
+        };
+        let mut costs = BTreeMap::new();
+        let mut spending_degrees = BTreeSet::new();
+        for (signature, rules) in &signatures.0 {
+            let mut smallest = vec![usize::MAX; resources];
+            let mut largest = vec![0; resources];
+            for rule in rules {
+                let cost = budget.cost(&ColoredNode::Interaction(*rule))?;
+                for ((low, high), cost) in smallest.iter_mut().zip(&mut largest).zip(cost) {
+                    *low = (*low).min(*cost);
+                    *high = (*high).max(*cost);
+                }
+            }
+            if rules.is_empty() {
+                smallest.fill(0);
+            }
+            if smallest.iter().any(|cost| *cost > 0) {
+                spending_degrees.insert(signature.len());
+            }
+            costs.insert(signature.clone(), SignatureCosts { smallest, largest });
+        }
+        Ok(Some(Self(Arc::new(PartialBudgetTable {
+            resources,
+            ranges,
+            costs,
+            spending_degrees,
+        }))))
+    }
+
+    /// Whether some completion of `graph`, whose vertices `0..completed` are
+    /// complete, can carry an assignment within the budgets (see the type).
+    pub(super) fn admits(&self, graph: &Graph<NodeColor, EdgeColor>, completed: usize) -> bool {
+        let table = &*self.0;
+        let complete = completed >= graph.nodes().len();
+        if !complete && table.spending_degrees.is_empty() {
+            return true;
+        }
+        let mut smallest = vec![0_usize; table.resources];
+        let mut largest = vec![0_usize; table.resources];
+        let mut bounded_below = complete;
+        let mut signature = Vec::new();
+        for (index, node) in graph.nodes().iter().enumerate().take(completed) {
+            if node.data.external.is_some()
+                || (!complete && !table.spending_degrees.contains(&node.valence))
+            {
+                continue;
+            }
+            vertex_signature(graph, index, &mut signature);
+            let Some(costs) = table.costs.get(&signature) else {
+                // Not a signature of the search: its costs are unknown.
+                bounded_below = false;
+                continue;
+            };
+            for (sum, cost) in smallest.iter_mut().zip(&costs.smallest) {
+                *sum = sum.saturating_add(*cost);
+            }
+            for (sum, cost) in largest.iter_mut().zip(&costs.largest) {
+                *sum = sum.saturating_add(*cost);
+            }
+        }
+        // Nothing spent yet fits every upper bound.
+        if !complete && smallest.iter().all(|sum| *sum == 0) {
+            return true;
+        }
+        let loops = cycle_rank(graph).min(table.ranges.len() - 1);
+        let Some(ranges) = &table.ranges[loops] else {
+            return false;
+        };
+        ranges
+            .iter()
+            .zip(&smallest)
+            .all(|(range, sum)| *sum <= range.maximum)
+            && (!bounded_below
+                || ranges
+                    .iter()
+                    .zip(&largest)
+                    .all(|(range, sum)| *sum >= range.minimum))
+    }
+}
+
+/// The cycle rank `E − V + C` of a graph: the number of edges that close a
+/// cycle when the edges are added one by one.
+fn cycle_rank(graph: &Graph<NodeColor, EdgeColor>) -> usize {
+    fn root(parent: &mut [usize], mut node: usize) -> usize {
+        while parent[node] != node {
+            parent[node] = parent[parent[node]];
+            node = parent[node];
+        }
+        node
+    }
+    let mut parent: Vec<usize> = (0..graph.nodes().len()).collect();
+    let mut rank = 0;
+    for edge in graph.edges() {
+        let first = root(&mut parent, edge.vertices.0);
+        let second = root(&mut parent, edge.vertices.1);
+        if first == second {
+            rank += 1;
+        } else {
+            parent[first] = second;
+        }
+    }
+    rank
+}
+
+/// The interaction signature of the vertex `node` of a search graph, keyed as
+/// in [`InteractionSignatures`]: as in the interaction assignment, a
+/// self-loop contributes both of its half-edges.
+fn vertex_signature(
+    graph: &Graph<NodeColor, EdgeColor>,
+    node: usize,
+    signature: &mut Vec<HalfEdge<EdgeColor>>,
+) {
+    signature.clear();
+    for edge_id in &graph.nodes()[node].edges {
+        let edge = &graph.edges()[*edge_id];
+        let direction = edge.directed.then_some(edge.vertices.0 == node);
+        let data = EdgeColor {
+            particle: edge.data.particle,
+            direction: None,
+        };
+        signature.push(HalfEdge { direction, data });
+        if edge.vertices.0 == edge.vertices.1 {
+            signature.push(HalfEdge {
+                direction: direction.map(|value| !value),
+                data,
+            });
+        }
+    }
+    signature.sort();
 }
 
 /// A low-valent rule that may be inserted without limit when nothing bounds
@@ -402,11 +762,22 @@ fn cycle_through(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
     use feynkit_model::{Model, VertexRole};
     use serde_json::{Value, json};
+    use symbolica::domains::integer::Integer;
+    use symbolica::graph::{GenerationSettings, Graph};
 
-    use super::super::{GenerationError, InteractionSignatures, ResolvedProcess};
-    use super::{ExternalOnlyLegs, SafetyBound, automatic_vertex_bound, unbounded_insertion};
+    use super::super::assignment_budget::AssignmentBudget;
+    use super::super::{
+        EdgeColor, GenerationError, Generator, InteractionSignatures, NodeColor, ResolvedProcess,
+    };
+    use super::{
+        ExternalOnlyLegs, LowValent, PartialBudget, SafetyBound, VertexBudget,
+        automatic_vertex_bound, cycle_rank, unbounded_insertion, vertex_signature,
+    };
     use crate::{GenerationFilter, GenerationOptions, GenerationType, Process};
 
     /// A cubic scalar theory with a one-point and a two-point vertex of
@@ -630,5 +1001,308 @@ mod tests {
             automatic_vertex_bound(&model, &signatures, &options, 2, &external_only).unwrap(),
             None
         );
+    }
+
+    /// The two-point vertex of [`scalar_counterterm_model`] as a version-2
+    /// singular counterterm of loop order 1, and a finite one beside it.
+    fn two_point_counterterms_model() -> Model {
+        let mut definition: Value = serde_json::to_value(scalar_counterterm_model()).unwrap();
+        definition["schema_version"] = json!(2);
+        definition["orders"][1]["kind"] = json!("loop_counterterm");
+        definition["couplings"][1]["orders"] = json!([["CT", 1]]);
+        definition["vertex_rules"][1]["loop_order"] = json!(1);
+        definition["vertex_rules"][1]["role"] = json!("ct_singular");
+        let mut finite = definition["vertex_rules"][1].clone();
+        finite["name"] = json!("F2");
+        finite["role"] = json!("ct_finite");
+        definition["vertex_rules"]
+            .as_array_mut()
+            .unwrap()
+            .push(finite);
+        Model::from_json(&definition.to_string()).unwrap()
+    }
+
+    /// Topologies with their symmetry factors.
+    type Topologies = Vec<(Graph<NodeColor, EdgeColor>, Integer)>;
+
+    /// The topologies of `phi -> phi` with at most `vertices` interaction
+    /// vertices, sorted, searched with `partial` as filter when given; and the
+    /// interaction signatures of the search.
+    fn phi_to_phi_topologies(
+        model: &Model,
+        options: &GenerationOptions,
+        vertices: usize,
+        partial: Option<PartialBudget>,
+    ) -> (Topologies, InteractionSignatures) {
+        let process = Process::new(["phi"], ["phi"]);
+        let resolved =
+            ResolvedProcess::new(model, &process, GenerationType::Amplitude, options).unwrap();
+        let external_edges = resolved.external_edges(model).unwrap();
+        let signatures = InteractionSignatures::new(model, options).unwrap();
+        let generation_signatures: Vec<_> = signatures.keys().cloned().collect();
+        let mut settings: GenerationSettings<NodeColor, EdgeColor> = GenerationSettings::new()
+            .max_loops(options.maximum_enumerated_loops())
+            .max_vertices(vertices + external_edges.len())
+            .allow_self_loops(true)
+            .allow_zero_flow_edges(true);
+        if let Some(partial) = partial {
+            settings = settings.filter_fn(Box::new(move |graph, completed| {
+                partial.admits(graph, completed)
+            }));
+        }
+        let mut graphs: Vec<_> = Graph::generate(&external_edges, &generation_signatures, settings)
+            .unwrap()
+            .into_iter()
+            .collect();
+        graphs.sort_by(|left, right| left.0.cmp(&right.0));
+        (graphs, signatures)
+    }
+
+    /// Whether an interaction assignment of `graph` passes the interaction
+    /// filters of `options`.
+    fn has_passing_assignment(
+        generator: &Generator,
+        graph: &Graph<NodeColor, EdgeColor>,
+        signatures: &InteractionSignatures,
+        options: &GenerationOptions,
+    ) -> bool {
+        generator
+            .assign_interactions(graph, signatures, &AssignmentBudget::unbounded())
+            .unwrap()
+            .iter()
+            .any(|(colored, _)| {
+                generator
+                    .passes_interaction_filters(colored, 0, options)
+                    .unwrap()
+            })
+    }
+
+    #[test]
+    fn the_joint_bound_counts_every_vertex_against_all_its_budgets() {
+        let model = two_point_counterterms_model();
+        // At one loop the vertices carry at most two loop orders, and at most
+        // one of them is a finite counterterm.
+        let options = GenerationOptions::default()
+            .with_loop_count(1, 1)
+            .unwrap()
+            .with_graph_filter(GenerationFilter::TotalLoopOrderRange((0, 3)))
+            .with_graph_filter(GenerationFilter::RoleCounts(
+                [(VertexRole::CtFinite, (0, Some(1)))].into(),
+            ));
+        let signatures = InteractionSignatures::new(&model, &options).unwrap();
+        let low_valent = LowValent::new(&model, &signatures, &options, 1)
+            .unwrap()
+            .unwrap();
+        // Per budget: two singular counterterms by the loop orders and one
+        // finite counterterm by its count.
+        assert_eq!(low_valent.counted_vertices(), 3);
+        // Jointly two: a finite counterterm spends a loop order as well.
+        assert_eq!(low_valent.joint_capacity(3), Some(2));
+        assert_eq!(low_valent.ordered_capacity(), 2);
+        // 2 L - 2 + E = 2 plus two two-point vertices, not 2 + 3.
+        assert_eq!(bound(&model, &options), Some(4));
+
+        // The bound is reached: searched far beyond it, the largest one-loop
+        // graph with an assignment that passes the filters has four
+        // interaction vertices.
+        let generator = Generator::new(Arc::new(model.clone()));
+        let (topologies, signatures) = phi_to_phi_topologies(&model, &options, 7, None);
+        let largest = topologies
+            .iter()
+            .filter(|(graph, _)| {
+                graph.num_loops() == 1
+                    && has_passing_assignment(&generator, graph, &signatures, &options)
+            })
+            .map(|(graph, _)| {
+                graph
+                    .nodes()
+                    .iter()
+                    .filter(|node| node.data.external.is_none())
+                    .count()
+            })
+            .max();
+        assert_eq!(largest, Some(4));
+    }
+
+    /// The largest total weight of the rules of `low_valent` within its
+    /// budgets, over every multiset of them.
+    fn brute_force_capacity(low_valent: &LowValent<'_>) -> usize {
+        let spent = |counts: &[usize], budget: &VertexBudget<'_>| {
+            counts
+                .iter()
+                .zip(&low_valent.ordered)
+                .map(|(count, (_, costs))| {
+                    count
+                        * costs
+                            .iter()
+                            .find(|(other, _)| other == budget)
+                            .map_or(0, |(_, cost)| *cost)
+                })
+                .sum::<usize>()
+        };
+        let limits: Vec<usize> = low_valent
+            .ordered
+            .iter()
+            .map(|(_, costs)| {
+                costs
+                    .iter()
+                    .map(|(budget, cost)| low_valent.budgets[budget] / cost)
+                    .min()
+                    .unwrap()
+            })
+            .collect();
+        let mut counts = vec![0_usize; limits.len()];
+        let mut best = 0_usize;
+        loop {
+            if low_valent
+                .budgets
+                .iter()
+                .all(|(budget, size)| spent(&counts[..], budget) <= *size)
+            {
+                let weight = counts
+                    .iter()
+                    .zip(&low_valent.ordered)
+                    .map(|(count, (weight, _))| count * weight)
+                    .sum::<usize>();
+                best = best.max(weight);
+            }
+            let mut position = 0;
+            loop {
+                if position == counts.len() {
+                    return best;
+                }
+                if counts[position] < limits[position] {
+                    counts[position] += 1;
+                    break;
+                }
+                counts[position] = 0;
+                position += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn the_joint_bound_is_the_exact_knapsack_optimum() {
+        // Small instances from a fixed linear congruential sequence.
+        let mut state = 0x2545_f491_u64;
+        let mut next = move |bound: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 33) % bound) as usize
+        };
+        for _ in 0..300 {
+            let mut budgets = BTreeMap::new();
+            for name in ["A", "B", "C"] {
+                budgets.insert(VertexBudget::Order(name), next(6));
+            }
+            let mut ordered = Vec::new();
+            for _ in 0..1 + next(4) {
+                let mut costs = Vec::new();
+                for name in ["A", "B", "C"] {
+                    let cost = next(3);
+                    if cost > 0 {
+                        costs.push((VertexBudget::Order(name), cost));
+                    }
+                }
+                if costs.is_empty() {
+                    costs.push((VertexBudget::Order("A"), 1));
+                }
+                ordered.push((1 + next(2), costs));
+            }
+            let low_valent = LowValent {
+                budgets,
+                sourced_weight: 0,
+                ordered,
+            };
+            let vertices = low_valent.counted_vertices();
+            let joint = low_valent.joint_capacity(vertices).unwrap();
+            assert_eq!(joint, brute_force_capacity(&low_valent));
+            assert_eq!(low_valent.ordered_capacity(), joint);
+            let largest_weight = low_valent.ordered.iter().map(|(weight, _)| *weight).max();
+            assert!(joint <= largest_weight.unwrap() * vertices);
+        }
+
+        // A table beyond the limit falls back to the per-budget count.
+        let wide = LowValent {
+            budgets: [
+                (VertexBudget::Order("A"), 1000),
+                (VertexBudget::Order("B"), 1000),
+            ]
+            .into(),
+            sourced_weight: 0,
+            ordered: vec![
+                (1, vec![(VertexBudget::Order("A"), 1)]),
+                (1, vec![(VertexBudget::Order("B"), 1)]),
+            ],
+        };
+        assert_eq!(wide.joint_capacity(wide.counted_vertices()), None);
+        assert_eq!(wide.ordered_capacity(), 2000);
+    }
+
+    #[test]
+    fn partial_budgets_keep_every_topology_with_an_assignment_in_range() {
+        let model = two_point_counterterms_model();
+        let generator = Generator::new(Arc::new(model.clone()));
+        let filter_sets = [
+            vec![GenerationFilter::TotalLoopOrderRange((0, 2))],
+            vec![
+                GenerationFilter::TotalLoopOrderRange((1, 2)),
+                GenerationFilter::RoleCounts([(VertexRole::CtFinite, (1, Some(1)))].into()),
+            ],
+            vec![GenerationFilter::CouplingOrders(
+                [("G".to_owned(), (0, Some(2))), ("CT".to_owned(), (1, None))].into(),
+            )],
+        ];
+        for filters in filter_sets {
+            let mut options = GenerationOptions::default().with_loop_count(0, 2).unwrap();
+            for filter in filters.iter().cloned() {
+                options = options.with_graph_filter(filter);
+            }
+            let (all, signatures) = phi_to_phi_topologies(&model, &options, 5, None);
+            let budget = AssignmentBudget::new(&model, &options, true);
+            let partial =
+                PartialBudget::new(&signatures, &budget, options.maximum_enumerated_loops())
+                    .unwrap()
+                    .unwrap();
+            let (kept, _) = phi_to_phi_topologies(&model, &options, 5, Some(partial.clone()));
+
+            // The search keeps exactly the complete graphs that the test
+            // admits, with their symmetry factors.
+            let admitted: Vec<_> = all
+                .iter()
+                .filter(|(graph, _)| partial.admits(graph, graph.nodes().len()))
+                .cloned()
+                .collect();
+            assert!(kept == admitted, "{filters:?}");
+            assert!(kept.len() < all.len(), "{filters:?}");
+
+            // No topology with an assignment that passes the filters is lost.
+            // The signatures of the vertices are those of the search, also
+            // with self-loops.
+            let (mut passing, mut self_loops) = (0, 0);
+            let mut signature = Vec::new();
+            for (graph, _) in &all {
+                assert_eq!(cycle_rank(graph), graph.num_loops());
+                if graph
+                    .edges()
+                    .iter()
+                    .any(|edge| edge.vertices.0 == edge.vertices.1)
+                {
+                    self_loops += 1;
+                }
+                for (index, node) in graph.nodes().iter().enumerate() {
+                    if node.data.external.is_none() {
+                        vertex_signature(graph, index, &mut signature);
+                        assert!(signatures.0.contains_key(&signature));
+                    }
+                }
+                if has_passing_assignment(&generator, graph, &signatures, &options) {
+                    passing += 1;
+                    assert!(kept.iter().any(|(other, _)| other == graph), "{filters:?}");
+                }
+            }
+            assert!(passing > 0 && self_loops > 0, "{filters:?}");
+        }
     }
 }

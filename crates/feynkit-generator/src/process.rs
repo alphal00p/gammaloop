@@ -281,6 +281,36 @@ impl Process {
         crate::generation::Generator::new(model).generate(self, options, GenerationType::Amplitude)
     }
 
+    /// The number of unsewn diagrams [`Self::generate_diagrams`] returns for
+    /// `options`, that is its `diagrams.len()` without a diagram sink. A sink
+    /// set in `options` is ignored and never called.
+    ///
+    /// Unless an option acts on the diagrams after their construction (numerator
+    /// grouping other than `None`, `filter_zero_color`,
+    /// `cancel_closed_loop_orientations`, forced cuts, diagram selection or
+    /// vetoes, explicit loop-momentum bases), every diagram that survives the
+    /// topology and interaction filters is returned exactly once, so only those
+    /// stages run: no diagram is assembled and no numerator is built. With such
+    /// an option the diagrams are generated (collected) and counted. The count
+    /// therefore always equals that of a successful [`Self::generate_diagrams`];
+    /// the stages that are skipped cannot reject a diagram, but their errors
+    /// (an invalid numerator expression of the model or projector) are not
+    /// raised by the count.
+    ///
+    /// A cancelled generation is refused with
+    /// [`crate::GenerationError::IncompleteCount`].
+    pub fn count_diagrams(
+        &self,
+        model: impl Into<Arc<Model>>,
+        options: &crate::GenerationOptions,
+    ) -> Result<usize, crate::GenerationError> {
+        crate::generation::Generator::new(model).count_diagrams(
+            self,
+            options,
+            GenerationType::Amplitude,
+        )
+    }
+
     /// Generate a coherent symbolic amplitude from complete, unsewn diagrams.
     pub fn generate_amplitude(
         &self,

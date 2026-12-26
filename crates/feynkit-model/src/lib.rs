@@ -10,6 +10,7 @@
 mod card;
 mod error;
 mod evaluation;
+pub mod levi_civita;
 mod model;
 mod scalar_bindings;
 

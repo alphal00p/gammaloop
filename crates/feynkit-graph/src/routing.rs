@@ -706,13 +706,14 @@ impl<E, V, H> MomentumRouting for HedgeGraph<E, V, H> {
                         })?
                 };
 
-                debug_assert_eq!(
-                    subgraph_cover,
-                    tree.covers(subgraph),
-                    "Forest guide \n{}\n,does not cover the same nodes as subgraph \n{}\n",
-                    self.dot(forest_guide),
-                    self.dot(subgraph)
-                );
+                // Along a guide that leaves out nodes of this component the
+                // momenta would not be conserved: an error in every profile.
+                if tree.covers(subgraph) != subgraph_cover {
+                    return Err(LmbError::ForestGuideMismatch {
+                        forest_guide_dot: self.dot(forest_guide),
+                        subgraph_dot: self.dot(subgraph),
+                    });
+                }
 
                 // println!(
                 //     "//External cover:\n{}//of \n{}",
@@ -1537,6 +1538,33 @@ mod tests {
             }
             assert_eq!(sum, vec![0; 3]);
         }
+    }
+
+    #[test]
+    fn a_guide_that_leaves_out_a_node_is_an_error() {
+        let mut builder = HedgeGraphBuilder::new();
+        let nodes = (0..3).map(|_| builder.add_node(())).collect::<Vec<_>>();
+        builder.add_external_edge(nodes[0], (), Orientation::Default, Flow::Sink);
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            builder.add_edge(nodes[a], nodes[b], (), Orientation::Default);
+        }
+        builder.add_external_edge(nodes[1], (), Orientation::Default, Flow::Source);
+        let graph: HedgeGraph<(), ()> = builder.build();
+        let lines = |edges: &[usize]| {
+            let mut lines: SuBitGraph = graph.empty_subgraph();
+            for &edge in edges {
+                lines.add(graph[&EdgeIndex(edge)].1);
+            }
+            lines
+        };
+        let triangle = lines(&[1, 2, 3]);
+        let route = |guide| graph.lmb_impl(&triangle, &guide, graph.full_crown(&triangle));
+        assert_eq!(route(lines(&[1, 2])).unwrap().loop_edges, [EdgeIndex(3)]);
+        // Line 1 joins the two nodes with an external line; the third is left out.
+        assert!(matches!(
+            route(lines(&[1])),
+            Err(LmbError::ForestGuideMismatch { .. })
+        ));
     }
 
     #[test]

@@ -29,8 +29,9 @@ use crate::error;
 /// ``L`` the loop count and ``K`` the highest power kept. Every coefficient
 /// is a tensor expression with the open ports of the graph (external indices,
 /// spinor ends, colour indices and external momenta) in Idenso's BMHV
-/// canonical form. ``eta`` comes only from closed hatted cycles
-/// (``dh = -2 eta``); every other ``d`` is ``4 - 2 eps``. Returned by
+/// canonical form. ``r`` is the total power of ``eta`` in a term: ``dh = -2 eta``
+/// from closed hatted cycles plus the power of ``eta`` of a coupling that holds
+/// it; every other ``d`` is ``4 - 2 eps``. Returned by
 /// :meth:`FeynmanDiagram.extract_counterterm`.
 ///
 /// Examples
