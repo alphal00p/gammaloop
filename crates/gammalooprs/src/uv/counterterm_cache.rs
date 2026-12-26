@@ -661,7 +661,7 @@ impl CountertermCache {
                 request.model,
                 &request.settings,
                 &graph.loop_momentum_basis,
-            );
+            )?;
             ensure!(
                 catalogue
                     .iter()
@@ -725,6 +725,19 @@ impl CountertermCache {
         vakint: &Vakint,
         settings: &UVgenerationSettings,
     ) -> Result<Atom> {
+        // Every entry slot is identified with `d` (`counterterm_identity`).
+        if !settings.lorentz_scheme.is_conventional() {
+            return Err(crate::uv::lorentz::LorentzError::CacheNeedsConventional.into());
+        }
+        // A complete counterterm is the root's own: no child checks' extra order.
+        if settings.root_extra_taylor_order != 0 {
+            return Err(
+                crate::uv::lorentz::LorentzError::CacheNeedsRootTaylorOrderZero(
+                    settings.root_extra_taylor_order,
+                )
+                .into(),
+            );
+        }
         // GAMMALOOP_MASSIVE_ROUTES=p-only: every massive R request (family
         // graph with a reference mass, decorated quotient, prewarm) passes here.
         crate::uv::rstar::MassiveRoutes::from_environment().catch_all(
@@ -1773,7 +1786,7 @@ impl CountertermCache {
         let _stage = StageSpan::new("gamma.delta.compute");
         let classification_stage = StageSpan::new("gamma.delta.classify_spinneys");
         let catalogue =
-            graph.classified_spinneys(support, model, settings, &graph.loop_momentum_basis);
+            graph.classified_spinneys(support, model, settings, &graph.loop_momentum_basis)?;
         ensure!(
             catalogue
                 .iter()

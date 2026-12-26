@@ -1,0 +1,11 @@
+{
+  "provenance": {
+    "description": "The classifier case of the BMHV scheme: one loop, three massive lines, numerator kbar^2 - khat^2 + m^2 on the loop edge.",
+    "computed_by": "slice_oracle.py of this directory (python3 -I slice_oracle.py, sympy, exact); first obtained by a proof by hand and an exact sympy computation",
+    "verified_by": "an independent exact computation with separate code",
+    "conventions": "Euclidean, int d^dk/pi^(d/2) exp(gamma_E eps) (kbar^2 - khat^2 + m^2)/(k^2+m^2)^3, d = 4 - 2 eps, h = dh = -2 eta: pole coefficient (4 - h)/4 = 1 + eta/2"
+  },
+  "pole": "(1+eta/2)/eps",
+  "degree": 0,
+  "degree_with_every_slot_cast_to_d": -2
+}

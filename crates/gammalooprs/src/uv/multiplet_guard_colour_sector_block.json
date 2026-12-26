@@ -1,0 +1,259 @@
+{
+ "conventions": {
+  "T_F": "sigma/2 (SU(2)); generalised Gell-Mann/2 (SU(3)); T_Fbar = -T_F^T",
+  "adjoint_basis": "cartesian",
+  "chain": "column to row",
+  "dsym": "d^{abc} = 2 Tr(T^a {T^b, T^c})",
+  "eps_F": "eps_12 = +1",
+  "like_spinors": "the first leg of grassmann_order is the row, the second the column (none in this model)",
+  "matrix_slots": "(adjoint, row = barred leg, column = unbarred leg)",
+  "origin": "the port's writer (feynkit-renorm writer, index layout) from the order loop's order-1 store",
+  "structure": "[T^a, T^b] = i f^{abc} T^c with T(a, row, column); f of SU(2) = eps^{abc}, eps^{123} = +1"
+ },
+ "format": "gamma5-index-model/1",
+ "gradings": [
+  {
+   "charges": {
+    "U": "2/3",
+    "src_Ubar": "2/3"
+   },
+   "modulus": null,
+   "name": "Y"
+  }
+ ],
+ "groups": [
+  {
+   "heads": {
+    "dsym": "dG",
+    "generator": "TG",
+    "structure": "fG"
+   },
+   "kind": "SU",
+   "n": 3,
+   "name": "G",
+   "spaces": {
+    "A": "G.A",
+    "F": "G.F",
+    "Fbar": "G.Fbar"
+   }
+  }
+ ],
+ "index_spaces": [
+  {
+   "dim": 8,
+   "dual": "self",
+   "name": "G.A"
+  },
+  {
+   "dim": 3,
+   "dual": "G.Fbar",
+   "name": "G.F"
+  },
+  {
+   "dim": 3,
+   "dual": "G.F",
+   "name": "G.Fbar"
+  }
+ ],
+ "particles": {
+  "G": {
+   "slots": [
+    "G.A"
+   ]
+  },
+  "U": {
+   "chirality": "R",
+   "slots": [
+    "G.F"
+   ]
+  },
+  "gh_G": {
+   "slots": [
+    "G.A"
+   ]
+  },
+  "src_G": {
+   "slots": [
+    "G.A"
+   ],
+   "source_of": "G"
+  },
+  "src_Ubar": {
+   "slots": [
+    "G.F"
+   ],
+   "source_of": "U~"
+  },
+  "src_gh_G": {
+   "slots": [
+    "G.A"
+   ],
+   "source_of": "gh_G"
+  }
+ },
+ "rules": {
+  "Delta1_gh_G_U_Ubar": {
+   "rank": 1,
+   "rows": [
+    {
+     "label": null,
+     "network": "TG(leg(1),leg(3),leg(2))"
+    }
+   ]
+  },
+  "S0_G_G_G": {
+   "rank": 1,
+   "rows": [
+    {
+     "label": null,
+     "network": "fG(leg(1),leg(2),leg(3))"
+    }
+   ]
+  },
+  "S0_G_G_G_G": {
+   "rank": 2,
+   "rows": [
+    {
+     "label": 7,
+     "network": "fG(leg(1),leg(2),sum(1))*fG(leg(3),leg(4),sum(1))"
+    },
+    {
+     "label": 8,
+     "network": "fG(leg(1),leg(3),sum(1))*fG(leg(2),leg(4),sum(1))"
+    }
+   ]
+  },
+  "S0_G_U_Ubar": {
+   "rank": 1,
+   "rows": [
+    {
+     "label": null,
+     "network": "TG(leg(1),leg(3),leg(2))"
+    }
+   ]
+  },
+  "S0_G_gh_G_gh_Gbar": {
+   "rank": 1,
+   "rows": [
+    {
+     "label": null,
+     "network": "fG(leg(1),leg(2),leg(3))"
+    }
+   ]
+  },
+  "S0_G_gh_G_src_G": {
+   "rank": 1,
+   "rows": [
+    {
+     "label": null,
+     "network": "fG(leg(1),leg(2),leg(3))"
+    }
+   ]
+  },
+  "S0_gh_G_U_src_Ubarbar": {
+   "rank": 1,
+   "rows": [
+    {
+     "label": null,
+     "network": "TG(leg(1),leg(3),leg(2))"
+    }
+   ]
+  },
+  "S0_gh_G_Ubar_src_Ubar": {
+   "rank": 1,
+   "rows": [
+    {
+     "label": null,
+     "network": "TG(leg(1),leg(2),leg(3))"
+    }
+   ]
+  },
+  "S0_gh_G_gh_G_src_gh_G": {
+   "rank": 1,
+   "rows": [
+    {
+     "label": null,
+     "network": "fG(leg(1),leg(2),leg(3))"
+    }
+   ]
+  },
+  "S0_gh_G_src_G": {
+   "rank": 1,
+   "rows": [
+    {
+     "label": null,
+     "network": "delta[G.A](leg(1),leg(2))"
+    }
+   ]
+  }
+ },
+ "tensors": [
+  {
+   "antisymmetric": [],
+   "conjugate": {
+    "factor": "1",
+    "perm": [
+     0,
+     2,
+     1
+    ],
+    "tensor": "TG"
+   },
+   "group": "G",
+   "name": "TG",
+   "slots": [
+    "G.A",
+    "G.Fbar",
+    "G.F"
+   ],
+   "symmetric": []
+  },
+  {
+   "antisymmetric": [
+    [
+     0,
+     1,
+     2
+    ]
+   ],
+   "group": "G",
+   "name": "fG",
+   "slots": [
+    "G.A",
+    "G.A",
+    "G.A"
+   ],
+   "symmetric": []
+  },
+  {
+   "antisymmetric": [],
+   "group": "G",
+   "name": "dG",
+   "slots": [
+    "G.A",
+    "G.A",
+    "G.A"
+   ],
+   "symmetric": [
+    [
+     0,
+     1,
+     2
+    ]
+   ]
+  }
+ ],
+ "values": {
+  "sm_one_family": {
+   "TG": {
+    "builtin": "generator_F"
+   },
+   "dG": {
+    "builtin": "dsym"
+   },
+   "fG": {
+    "builtin": "structure"
+   }
+  }
+ }
+}

@@ -18,7 +18,7 @@ use crate::momentum::sample::{ExternalIndex, LoopIndex};
 use crate::processes::{Amplitude, AmplitudeGraph, CrossSection};
 use crate::settings::RuntimeSettings;
 use crate::utils::F;
-use crate::uv::UltravioletGraph;
+use crate::uv::{UltravioletGraph, uv_graph::DEGREE_OF_ZERO};
 use crate::{
     graph::LoopMomentumBasis,
     integrands::process::{
@@ -654,6 +654,19 @@ struct UVProfileSubsetRow {
     inspect: String,
 }
 
+/// The bare degree of divergence in a table: red from zero on, green below. A
+/// numerator that vanishes has no degree of its own ([`DEGREE_OF_ZERO`], or a
+/// sum over parts that holds it).
+fn bare_dod_label(dod: i32) -> String {
+    if dod < DEGREE_OF_ZERO / 2 {
+        "zero numerator".green().to_string()
+    } else if dod >= 0 {
+        dod.to_string().red().to_string()
+    } else {
+        dod.to_string().green().to_string()
+    }
+}
+
 #[derive(Tabled)]
 struct UVProfileOrientationSubsetRow {
     #[tabled(rename = "fixed")]
@@ -730,11 +743,7 @@ impl UVProfileAnalysis {
                                 slope,
                                 r_squared,
                                 estimated_dod,
-                                initial_dod: if subset.initial_dod >= 0 {
-                                    subset.initial_dod.to_string().red().to_string()
-                                } else {
-                                    subset.initial_dod.to_string().green().to_string()
-                                },
+                                initial_dod: bare_dod_label(subset.initial_dod),
                                 inspect: inspect_retry_label(
                                     subset.analysis.inspect_level.as_ref(),
                                 ),
@@ -882,11 +891,7 @@ impl UVProfileAnalysis {
                                         slope,
                                         r_squared,
                                         estimated_dod,
-                                        initial_dod: if subset.initial_dod >= 0 {
-                                            subset.initial_dod.to_string().red().to_string()
-                                        } else {
-                                            subset.initial_dod.to_string().green().to_string()
-                                        },
+                                        initial_dod: bare_dod_label(subset.initial_dod),
                                         inspect: inspect_retry_label(entry.analysis.as_ref()),
                                     }
                                 })

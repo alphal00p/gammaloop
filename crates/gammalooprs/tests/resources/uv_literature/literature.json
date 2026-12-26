@@ -1,0 +1,30 @@
+{
+ "provenance": "Literature values (cited): each entry names the paper, the equations read and the normalisation; the conversion to the keys of GammaLoop's forest is in the module documentation of tests/uv_literature.rs. Values were read from the papers (the equations named per entry), not typed from memory.",
+ "phi4": {
+  "source": "M. V. Kompaniets and E. Panzer, Minimally subtracted six loop renormalization of O(n)-symmetric phi^4 theory and critical exponents, Phys. Rev. D 96 (2017) 036016, arXiv:1705.06483",
+  "equations": "eq. (1) Euclidean Lagrangian with (16 pi^2/4!) g mu^(2 eps) (phi^2)^2 in D = 4 - 2 eps; eq. (2) Z_g = Z_4/Z_2^2, Z_phi = Z_2^(1/2); eq. (3) minimal subtraction; eq. (4) beta = mu dg/dmu = -2 eps g + 2 g^2 dZ_(g,1)/dg; eq. (5) gamma_phi = mu dlog Z_phi/dmu = -2 g dZ_(phi,1)/dg; eq. (9) gamma_phi starts at g^2; eqs. (19) and (16) at n = 1",
+  "beta": {
+   "1": "3",
+   "2": "-17/3"
+  },
+  "gamma_phi": {
+   "1": "0",
+   "2": "1/12"
+  }
+ },
+ "qed": {
+  "source": "A. Grozin, Lectures on QED and QCD, arXiv:hep-ph/0508242 (2005)",
+  "equations": "eqs. (3.1)-(3.7) (L = psibar_0 i Dslash psi_0 - F_0^2/4 - (dA_0)^2/(2 a_0), D = d - i e_0 A_0, psi_0 = Z_psi^(1/2) psi, A_0 = Z_A^(1/2) A, e_0 = Z_alpha^(1/2) e, a_0 = Z_A a), (3.8)-(3.10) (MS-bar, alpha/(4 pi) = mu^(-2 eps) e^2 e^(-gamma eps)/(4 pi)^(d/2), d = 4 - 2 eps), (3.42) and (5.25) Z_A, (3.64) and (5.52) Z_psi (one lepton, n_f = 1; (5.52) is written in the RENORMALISED gauge parameter a = a(mu), taken here at a(mu) = 1: Feynman gauge for the renormalised field, as in a forest without a gauge-fixing counterterm; with a_0 = 1 instead the a^2/eps^2 term of Z_psi would be -5/6), (3.76) Z_Gamma Z_psi = 1 (Ward identity: the vertex counterterm constant Z_1 equals Z_2 = Z_psi)",
+  "units": "coefficient of (alpha/(4 pi))^L / eps^k, keys \"L,k\"",
+  "Z_psi": {
+   "1,1": "-1",
+   "2,2": "1/2",
+   "2,1": "7/4"
+  },
+  "Z_A": {
+   "1,1": "-4/3",
+   "2,2": "0",
+   "2,1": "-2"
+  }
+ }
+}

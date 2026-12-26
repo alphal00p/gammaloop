@@ -29,10 +29,49 @@ use crate::{
     momentum::sample::LoopIndex,
     numerator::{AppliedFeynmanRule, Numerator},
     utils::{GS, W_, symbolica_ext::DOD},
-    uv::{ApproximationType, UVgenerationSettings, settings::CTIdentifier},
+    uv::{ApproximationType, UVgenerationSettings, lorentz::LorentzCtx, settings::CTIdentifier},
 };
 
-use super::{Spinney, Wood};
+use super::{DivergentWithoutBasis, Spinney, Wood};
+
+/// The classifier's verdict on one spinney of a forest's root
+/// ([`UltravioletGraph::classify_spinney_in`]).
+///
+/// ```
+/// use gammalooprs::uv::uv_graph::SpinneyClass;
+///
+/// // Only a subtracted spinney enters the wood.
+/// assert!(SpinneyClass::Convergent.subtracted().is_none());
+/// assert!(SpinneyClass::Unsubtracted.subtracted().is_none());
+/// ```
+#[derive(Clone, Debug)]
+pub enum SpinneyClass {
+    /// Its degree of divergence, or that of one of its connected components,
+    /// is negative: it is never subtracted.
+    Convergent,
+    /// Divergent, and a prescription rule sets `Unsubtracted` for it (a rule on
+    /// the roles of its vertices): it has no counterterm, the spinneys nested
+    /// in it keep theirs.
+    Unsubtracted,
+    /// Divergent and subtracted: the spinney with its prescription and degree.
+    Subtracted(Spinney),
+}
+
+impl SpinneyClass {
+    /// The spinney when it is subtracted (it then enters the wood).
+    ///
+    /// ```
+    /// use gammalooprs::uv::uv_graph::SpinneyClass;
+    ///
+    /// assert!(SpinneyClass::Convergent.subtracted().is_none());
+    /// ```
+    pub fn subtracted(self) -> Option<Spinney> {
+        match self {
+            Self::Subtracted(spinney) => Some(spinney),
+            Self::Convergent | Self::Unsubtracted => None,
+        }
+    }
+}
 
 pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
     fn n_loops<S: SubGraphLike, E, V, H>(&self, subgraph: &S) -> usize
@@ -43,6 +82,9 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
     }
 
     // fn concretize_spinney<S: SubGraphLike<Base = SuBitGraph>>(&self, subgraph: &S) -> Graph;
+
+    /// The graph's name, for the refusals.
+    fn graph_name(&self) -> &str;
 
     fn dummy_less_full_crown<S: SubGraphLike>(&self, subgraph: &S) -> S::Base
     where
@@ -157,42 +199,169 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         model: &Model,
         settings: &UVgenerationSettings,
         lmb: &LoopMomentumBasis,
-    ) -> Option<Spinney>
+    ) -> Result<Option<Spinney>, DivergentWithoutBasis>
     where
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
-        let dod = self.compute_dod(&spinney.filter);
-        if dod < 0 {
-            return None;
-        }
-
-        let renormalization_scheme =
-            self.approximation_scheme(&spinney.filter, model, settings, dod);
-
-        if renormalization_scheme != ApproximationType::Unsubtracted {
-            Spinney::with_scheme(spinney, self, lmb, renormalization_scheme, dod)
-        } else {
-            None
-        }
+        let root = self.as_ref().full_filter();
+        self.classify_spinney_in(spinney, &root, model, settings, lmb)
+            .map(SpinneyClass::subtracted)
     }
 
+    /// The classifier's verdict on a spinney of `root` (the subgraph whose
+    /// forest is built; [`Self::classify_spinney`] is its subtracted case for
+    /// the whole graph): the degree is counted on the numerator mapped by the
+    /// Lorentz scheme (barred and hatted slots kept under BMHV), and a role
+    /// rule of the prescription overrides applies only when the spinney is a
+    /// proper subgraph of `root`.
+    ///
+    /// # Errors
+    ///
+    /// The spinney is divergent and has no loop-momentum basis: the graph
+    /// cannot be renormalised, and the caller refuses it.
+    ///
+    /// ```
+    /// use gammalooprs::{
+    ///     graph::Graph,
+    ///     model::Model,
+    ///     uv::{
+    ///         DivergentWithoutBasis, UVgenerationSettings, UltravioletGraph,
+    ///         uv_graph::SpinneyClass,
+    ///     },
+    /// };
+    ///
+    /// // The number of spinneys of a graph that a prescription rule skips.
+    /// fn skipped(
+    ///     graph: &Graph,
+    ///     model: &Model,
+    ///     settings: &UVgenerationSettings,
+    /// ) -> Result<usize, DivergentWithoutBasis> {
+    ///     let root = graph.underlying.full_filter();
+    ///     let mut skipped = 0;
+    ///     for spinney in graph.spinneys(&root) {
+    ///         let class = graph.classify_spinney_in(
+    ///             spinney,
+    ///             &root,
+    ///             model,
+    ///             settings,
+    ///             &graph.loop_momentum_basis,
+    ///         )?;
+    ///         skipped += usize::from(matches!(class, SpinneyClass::Unsubtracted));
+    ///     }
+    ///     Ok(skipped)
+    /// }
+    /// # let _ = skipped;
+    /// ```
+    fn classify_spinney_in<E: UVE, V, H, R: SubGraphLike>(
+        &self,
+        spinney: InternalSubGraph,
+        root: &R,
+        model: &Model,
+        settings: &UVgenerationSettings,
+        lmb: &LoopMomentumBasis,
+    ) -> Result<SpinneyClass, DivergentWithoutBasis>
+    where
+        Self: AsRef<HedgeGraph<E, V, H>>,
+    {
+        let lorentz = LorentzCtx::new(settings, model)
+            .ok()
+            .filter(LorentzCtx::is_bmhv);
+        let dod = match &lorentz {
+            Some(lorentz) => self.compute_dod_with(&spinney.filter, &|numerator| {
+                lorentz.numerator_dimensions(numerator)
+            }),
+            None => self.compute_dod(&spinney.filter),
+        };
+        // The connected components decide: `dod` is the sum of their degrees, so
+        // a negative one has a negative component, and one that is not negative
+        // is checked component by component in `with_scheme_and_degree`.
+        if dod < 0 {
+            return Ok(SpinneyClass::Convergent);
+        }
+
+        let graph = self.as_ref();
+        let in_spinney = graph
+            .iter_edges_of(&spinney.filter)
+            .filter(|(pair, _, _)| pair.is_paired())
+            .map(|(_, edge, _)| edge)
+            .collect::<AHashSet<_>>();
+        let proper = graph
+            .iter_edges_of(root)
+            .any(|(pair, edge, _)| pair.is_paired() && !in_spinney.contains(&edge));
+        let renormalization_scheme = settings
+            .renormalization_prescription
+            .approximation_scheme_for_support(
+                &self.ct_identifier(&spinney.filter, model),
+                &self.support_roles(&spinney.filter, model),
+                proper,
+                dod,
+                self.has_massive_boundary_external(&spinney.filter, model),
+            );
+
+        if renormalization_scheme == ApproximationType::Unsubtracted {
+            return Ok(SpinneyClass::Unsubtracted);
+        }
+        // The direct method's colour, read on the ORIGINAL graph: a support
+        // that holds a vertex of an insertion role (the source) is a coloured
+        // element (proper supports and the top alike). The admission refuses
+        // every configured prescription but the pole part in this scheme.
+        let renormalization_scheme = match &lorentz {
+            Some(lorentz)
+                if lorentz.is_direct()
+                    && renormalization_scheme == ApproximationType::PolePart
+                    && !self
+                        .support_roles(&spinney.filter, model)
+                        .is_disjoint(&lorentz.insertion_roles()) =>
+            {
+                ApproximationType::ColouredPolePart
+            }
+            _ => renormalization_scheme,
+        };
+        let classified = match &lorentz {
+            Some(lorentz) => Spinney::with_scheme_and_degree(
+                spinney,
+                self,
+                lmb,
+                renormalization_scheme,
+                dod,
+                &|component| {
+                    self.compute_dod_with(component, &|numerator| {
+                        lorentz.numerator_dimensions(numerator)
+                    })
+                },
+            ),
+            None => Spinney::with_scheme(spinney, self, lmb, renormalization_scheme, dod),
+        }?;
+        // `None`: a connected component with a negative degree.
+        Ok(classified.map_or(SpinneyClass::Convergent, SpinneyClass::Subtracted))
+    }
+
+    /// The subtracted spinneys of `subgraph`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::classify_spinney_in`], for the first such spinney.
     fn classified_spinneys<E: UVE, V, H, S: SubGraphLike<Base = SuBitGraph>>(
         &self,
         subgraph: &S,
         model: &Model,
         settings: &UVgenerationSettings,
         lmb: &LoopMomentumBasis,
-    ) -> Vec<Spinney>
+    ) -> Result<Vec<Spinney>, DivergentWithoutBasis>
     where
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
         if !settings.subtract_uv {
-            return vec![Spinney::empty(self)];
+            return Ok(vec![Spinney::empty(self)]);
         }
 
         self.spinneys(subgraph)
             .into_iter()
-            .filter_map(|spinney| self.classify_spinney(spinney, model, settings, lmb))
+            .filter_map(|spinney| {
+                self.classify_spinney_in(spinney, subgraph, model, settings, lmb)
+                    .map(SpinneyClass::subtracted)
+                    .transpose()
+            })
             .collect()
     }
 
@@ -273,7 +442,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         &self,
         subgraph: &S,
         model: &Model,
-    ) -> Wood
+    ) -> Result<Wood, DivergentWithoutBasis>
     where
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
@@ -291,18 +460,62 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         model: &Model,
         settings: &UVgenerationSettings,
         lmb: &LoopMomentumBasis,
-    ) -> Wood
+    ) -> Result<Wood, DivergentWithoutBasis>
     where
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
-        Wood::from_spinneys(
-            self.classified_spinneys(subgraph, model, settings, lmb),
+        Ok(Wood::from_spinneys(
+            self.classified_spinneys(subgraph, model, settings, lmb)?,
             self,
-        )
+        ))
     }
 
+    /// The degree of divergence of `subgraph`: the sum of the degrees of its
+    /// connected components, each counted on its own loop-momentum basis.
+    ///
+    /// The lines between two components belong to neither, so the components
+    /// share no loop momentum and no index: the leading power of the product is
+    /// the sum of theirs. Nothing is read off a basis of the whole union, where
+    /// a line between two components is an external line of both.
+    ///
+    /// The degree is that of the Feynman rules with the momenta routed, before
+    /// any contraction: a leading power that cancels in a vertex does not
+    /// count. A subgraph whose rules vanish is convergent.
     fn compute_dod<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(&self, subgraph: &S) -> i32;
+    /// [`Self::compute_dod`] with the numerator's Lorentz slots mapped by
+    /// `dimensions` instead of every slot cast to `d` (the BMHV scheme keeps
+    /// barred and hatted slots, so `kbar^2 - khat^2` does not cancel).
+    ///
+    /// ```
+    /// use gammalooprs::{graph::Graph, uv::UltravioletGraph};
+    ///
+    /// // The degree of the whole graph with the numerator's slots as written.
+    /// fn degree_as_written(graph: &Graph) -> i32 {
+    ///     graph.compute_dod_with(&graph.underlying.full_filter(), &|numerator| numerator)
+    /// }
+    /// # let _ = degree_as_written;
+    /// ```
+    fn compute_dod_with<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+        &self,
+        subgraph: &S,
+        dimensions: &dyn Fn(Atom) -> Atom,
+    ) -> i32;
     fn local_dod<S: SubGraphLike>(&self, subgraph: &S) -> i32;
+    /// The roles (the model's role names, e.g. `breaking`) of the vertices of
+    /// `subgraph` that have a vertex rule.
+    ///
+    /// ```
+    /// use gammalooprs::{graph::Graph, model::Model, uv::UltravioletGraph};
+    ///
+    /// // Whether the graph holds a breaking insertion.
+    /// fn has_breaking_vertex(graph: &Graph, model: &Model) -> bool {
+    ///     graph
+    ///         .support_roles(&graph.underlying.full_filter(), model)
+    ///         .contains("breaking")
+    /// }
+    /// # let _ = has_breaking_vertex;
+    /// ```
+    fn support_roles<S: SubGraphLike>(&self, subgraph: &S, model: &Model) -> BTreeSet<String>;
 
     fn spinneys<E, V, H, S: SubGraphLike<Base = SuBitGraph>>(
         &self,
@@ -361,6 +574,10 @@ impl AsRef<HedgeGraph<Edge, Vertex, HedgeData>> for Graph {
 }
 
 impl UltravioletGraph for Graph {
+    fn graph_name(&self) -> &str {
+        &self.name
+    }
+
     fn dummy_less_full_crown<S: SubGraphLike>(&self, subgraph: &S) -> S::Base
     where
         S::Base: ModifySubSet<Hedge>,
@@ -450,64 +667,42 @@ impl UltravioletGraph for Graph {
     }
 
     fn compute_dod<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(&self, subgraph: &S) -> i32 {
+        if let Some(sum) = degree_of_parts(self, subgraph, &|part| self.compute_dod(part)) {
+            return sum;
+        }
         let _stage = StageSpan::new("gamma.classification.power_counting");
-        let lmb = self.lmb_of(subgraph);
         let empty = self.underlying.empty_subgraph();
-        // Mass terms do not affect the leading UV degree. Building the power-
-        // counting denominator with zero masses keeps this structural query
-        // independent of model resolution while the physical denominator
-        // remains explicitly model-aware.
-        let denominator_stage = StageSpan::new("gamma.feynman.denominator");
-        let mut denominator = Atom::one();
-        for (pair, edge_id, _) in self.underlying.iter_edges_of(subgraph) {
-            if pair.is_paired() {
-                denominator *= GS.den(
-                    usize::from(edge_id),
-                    function!(GS.emr_mom, usize::from(edge_id)),
-                    &Atom::Zero,
-                    function!(
-                        SPENSO_TAG.dot,
-                        function!(
-                            GS.emr_mom,
-                            usize::from(edge_id),
-                            Minkowski {}.new_rep(GS.dim).to_symbolic([])
-                        ),
-                        function!(
-                            GS.emr_mom,
-                            usize::from(edge_id),
-                            Minkowski {}.new_rep(GS.dim).to_symbolic([])
-                        )
-                    ),
-                );
-            }
+        let raw_num = self.numerator(subgraph, &empty);
+        let casted_num = raw_num.to_d_dim(GS.dim).get_single_atom().unwrap();
+        degree_of_connected(self, subgraph, &casted_num)
+    }
+
+    fn compute_dod_with<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+        &self,
+        subgraph: &S,
+        dimensions: &dyn Fn(Atom) -> Atom,
+    ) -> i32 {
+        if let Some(sum) = degree_of_parts(self, subgraph, &|part| {
+            self.compute_dod_with(part, dimensions)
+        }) {
+            return sum;
         }
-        drop(denominator_stage);
-        let integrand = self
-            .numerator(subgraph, &empty)
-            .to_d_dim(GS.dim)
-            .get_single_atom()
-            .unwrap()
-            / denominator;
-        let nloops: usize = self.n_loops(subgraph);
-        let rescaled = self.uv_rescaled(subgraph.included(), nloops, &lmb, &integrand);
-        // Power counting predicts the leading term at rescale^-local_dod. The
-        // series through that order holds every lower order exactly, so a
-        // nonzero truncation has the same trailing exponent as the full
-        // series through rescale^1. Only a cancellation of the predicted
-        // order needs the full expansion, whose higher orders grow with every
-        // vertex rule: at five loops they dominated the working memory.
-        let predicted = -self.local_dod(subgraph);
-        match rescaled.series(GS.rescale, Atom::Zero, predicted.min(1)) {
-            Ok(series) if !series.is_zero() => {
-                let dod = series.get_trailing_exponent();
-                if dod.is_integer() {
-                    -(dod.numerator().to_i64().unwrap() as i32)
-                } else {
-                    panic!("{dod} for {rescaled}")
-                }
-            }
-            _ => rescaled.trailing_exponent(),
-        }
+        let _stage = StageSpan::new("gamma.classification.power_counting");
+        let empty = self.underlying.empty_subgraph();
+        let num_atom = self.numerator(subgraph, &empty).get_single_atom().unwrap();
+        degree_of_connected(self, subgraph, &dimensions(num_atom))
+    }
+
+    fn support_roles<S: SubGraphLike>(&self, subgraph: &S, model: &Model) -> BTreeSet<String> {
+        self.underlying
+            .iter_nodes_of(subgraph)
+            .filter_map(|(_, _, vertex)| vertex.vertex_rule)
+            .filter_map(|id| model.vertex_rule_by_id(id).ok())
+            .filter_map(|rule| match serde_json::to_value(rule.role) {
+                Ok(serde_json::Value::String(role)) => Some(role),
+                _ => None,
+            })
+            .collect()
     }
 
     fn local_dod<S: SubGraphLike>(&self, subgraph: &S) -> i32 {
@@ -530,4 +725,322 @@ pub trait UVE {
     fn mass_atom(&self, model: &crate::model::Model) -> Atom;
     fn particle_pdg_code(&self, model: &crate::model::Model) -> Option<isize>;
     fn is_massive(&self, model: &crate::model::Model) -> bool;
+}
+
+/// The degree of a subgraph whose Feynman rules vanish identically once the
+/// momenta are routed: below every degree a graph can have, so it is convergent.
+pub(crate) const DEGREE_OF_ZERO: i32 = i32::MIN / 2;
+
+/// The sum of `degree` over the connected components of `subgraph`, or `None`
+/// when it has at most one (its degree is then counted on the subgraph itself).
+fn degree_of_parts<S: SubGraphLike>(
+    graph: &Graph,
+    subgraph: &S,
+    degree: &dyn Fn(&SuBitGraph) -> i32,
+) -> Option<i32> {
+    let parts = graph.underlying.connected_components(subgraph);
+    (parts.len() > 1).then(|| parts.iter().map(degree).fold(0, i32::saturating_add))
+}
+
+/// The degree of a connected subgraph with this numerator, counted on the
+/// factors of the numerator ([`fast_dod_from_numerator`]).
+///
+/// The series of the rescaled integrand is taken only when that count has no
+/// answer, or to check it (`GAMMALOOP_CHECK_FAST_DOD`).
+fn degree_of_connected<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+    graph: &Graph,
+    subgraph: &S,
+    numerator: &Atom,
+) -> i32 {
+    let lmb = graph.lmb_of(subgraph);
+    let nloops: usize = graph.n_loops(subgraph);
+    let counted = fast_dod_from_numerator(graph, subgraph, &lmb, nloops, numerator);
+    let check = check_fast_dod_enabled();
+    if let Some(dod) = counted
+        && !check
+    {
+        return dod;
+    }
+    // Mass terms do not affect the leading UV degree. Building the power-
+    // counting denominator with zero masses keeps this structural query
+    // independent of model resolution while the physical denominator
+    // remains explicitly model-aware.
+    let denominator_stage = StageSpan::new("gamma.feynman.denominator");
+    let mut denominator = Atom::one();
+    for (pair, edge_id, _) in graph.underlying.iter_edges_of(subgraph) {
+        if pair.is_paired() {
+            denominator *= GS.den(
+                usize::from(edge_id),
+                function!(GS.emr_mom, usize::from(edge_id)),
+                &Atom::Zero,
+                function!(
+                    SPENSO_TAG.dot,
+                    function!(
+                        GS.emr_mom,
+                        usize::from(edge_id),
+                        Minkowski {}.new_rep(GS.dim).to_symbolic([])
+                    ),
+                    function!(
+                        GS.emr_mom,
+                        usize::from(edge_id),
+                        Minkowski {}.new_rep(GS.dim).to_symbolic([])
+                    )
+                ),
+            );
+        }
+    }
+    drop(denominator_stage);
+    // A series keeps its coefficients as they are written: a leading one that
+    // vanishes is seen as zero only when it is expanded.
+    let rescaled = expand_numerator_factors(&graph.uv_rescaled(
+        subgraph.included(),
+        nloops,
+        &lmb,
+        &(numerator / &denominator),
+    ));
+    if rescaled.is_zero() {
+        assert!(
+            counted.is_none_or(|dod| dod == DEGREE_OF_ZERO),
+            "GAMMALOOP_CHECK_FAST_DOD mismatch: degree {counted:?} of a vanishing numerator"
+        );
+        return DEGREE_OF_ZERO;
+    }
+    // A count is checked at its own power, which the series has to reach.
+    let order = match counted {
+        Some(dod) if dod != DEGREE_OF_ZERO => -dod,
+        _ => (-graph.local_dod(subgraph)).min(1),
+    };
+    let series = match rescaled.series(GS.rescale, Atom::Zero, order) {
+        Ok(series) if !series.is_zero() => {
+            let dod = series.get_trailing_exponent();
+            if dod.is_integer() {
+                crate::utils::symbolica_ext::exact_dod(&dod)
+                    .unwrap_or_else(|e| panic!("{e} for {rescaled}"))
+            } else {
+                panic!("{dod} for {rescaled}")
+            }
+        }
+        // Exact down to degree -2, which also stands for every lower one.
+        _ => rescaled.trailing_exponent(),
+    };
+    if let Some(dod) = counted {
+        FAST_DOD_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(dod, series, "GAMMALOOP_CHECK_FAST_DOD mismatch");
+    }
+    series
+}
+
+/// `product` with every factor expanded on its own, except those that hold a
+/// propagator denominator.
+///
+/// An expanded factor is a sum of different monomials, so its leading
+/// coefficient is not zero, and neither is the product of these coefficients.
+fn expand_numerator_factors(product: &Atom) -> Atom {
+    use symbolica::atom::AtomView;
+    let expand = |factor: AtomView<'_>| {
+        if factor.contains_symbol(GS.den) {
+            factor.to_owned()
+        } else {
+            factor.expand()
+        }
+    };
+    match product.as_view() {
+        AtomView::Mul(factors) => Atom::mul_many(factors.iter().map(expand).collect::<Vec<_>>()),
+        single => expand(single),
+    }
+}
+
+static FAST_DOD_CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn fast_dod_checks_count() -> u64 {
+    FAST_DOD_CHECKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn check_fast_dod_raw() -> bool {
+    static CHECK: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        crate::uv::approx::parse_bool_env("GAMMALOOP_CHECK_FAST_DOD", false)
+    });
+    *CHECK
+}
+
+fn check_fast_dod_enabled() -> bool {
+    crate::uv::approx::log_fast_path_switches_once();
+    check_fast_dod_raw()
+}
+
+/// Exact O(|atom|) leading `GS.rescale` (`t`) exponent and leading coefficient
+/// of a factorized expression. Returns `None` if `t` appears inside a function
+/// argument, a non-integer power, or leading terms cancel to zero (the caller
+/// then expands the factors and counts again).
+fn leading_t_exponent(view: symbolica::atom::AtomView<'_>, t: Symbol) -> Option<(i64, Atom)> {
+    use symbolica::atom::AtomView;
+    match view {
+        AtomView::Num(n) => {
+            if n.is_zero() {
+                None
+            } else {
+                Some((0, view.to_owned()))
+            }
+        }
+        AtomView::Var(v) => {
+            if v.get_symbol() == t {
+                Some((1, Atom::one()))
+            } else {
+                Some((0, view.to_owned()))
+            }
+        }
+        AtomView::Fun(_) => {
+            if view.contains_symbol(t) {
+                None
+            } else {
+                Some((0, view.to_owned()))
+            }
+        }
+        AtomView::Pow(p) => {
+            let (base, exp) = p.get_base_exp();
+            let k = i64::try_from(exp).ok()?;
+            let (e, c) = leading_t_exponent(base, t)?;
+            Some((e.checked_mul(k)?, c.pow(Atom::num(k))))
+        }
+        AtomView::Mul(m) => {
+            let mut total_e: i64 = 0;
+            let mut coeffs = Vec::with_capacity(m.get_nargs());
+            for f in m.iter() {
+                let (e, c) = leading_t_exponent(f, t)?;
+                total_e = total_e.checked_add(e)?;
+                coeffs.push(c);
+            }
+            Some((total_e, Atom::mul_many(coeffs)))
+        }
+        AtomView::Add(a) => {
+            let mut min_e: Option<i64> = None;
+            let mut tied: Vec<Atom> = Vec::new();
+            for term in a.iter() {
+                let (e, c) = leading_t_exponent(term, t)?;
+                match min_e {
+                    None => {
+                        min_e = Some(e);
+                        tied.push(c);
+                    }
+                    Some(m) if e < m => {
+                        min_e = Some(e);
+                        tied.clear();
+                        tied.push(c);
+                    }
+                    Some(m) if e == m => {
+                        tied.push(c);
+                    }
+                    _ => {}
+                }
+            }
+            let min_e = min_e?;
+            if tied.len() == 1 {
+                Some((min_e, tied.pop().unwrap()))
+            } else {
+                let sum = Atom::add_many(tied).expand();
+                if sum.is_zero() {
+                    None
+                } else {
+                    Some((min_e, sum))
+                }
+            }
+        }
+    }
+}
+
+/// Fast exact UV degree of divergence directly from the unexpanded numerator:
+/// avoids constructing the zero-mass denominator, mapping Lorentz dimensions,
+/// deforming `GS.den`, and computing a full symbolic Laurent series. Only when
+/// the leading power of `GS.rescale` cancels are the factors of the numerator
+/// expanded, each on its own, and counted again. `None` when the numerator is
+/// no polynomial in the momenta that this count can read.
+fn fast_dod_from_numerator<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+    graph: &Graph,
+    subgraph: &S,
+    lmb: &LoopMomentumBasis,
+    nloops: usize,
+    num_atom: &Atom,
+) -> Option<i32> {
+    use symbolica::atom::AtomView;
+    if num_atom.is_zero() {
+        return Some(DEGREE_OF_ZERO);
+    }
+    if num_atom.contains_symbol(GS.den)
+        || num_atom.contains_symbol(GS.m_uv_vacuum)
+        || num_atom.contains_symbol(GS.integrated_loop_scale)
+        || num_atom.contains_symbol(GS.rescale)
+    {
+        return None;
+    }
+    let mut n_paired_edges: i64 = 0;
+    for (pair, _, _) in graph.underlying.iter_edges_of(subgraph) {
+        if pair.is_paired() {
+            n_paired_edges += 1;
+        }
+    }
+    let rescaled_num = if num_atom.contains_symbol(GS.emr_mom) {
+        let mom_reps = graph.uv_wrapped_replacement(subgraph.included(), lmb, &[W_.x___]);
+        let mut r = num_atom.replace_multiple(&mom_reps);
+        if !lmb.loop_edges.is_empty() && r.contains_symbol(GS.emr_mom) {
+            let loop_edges: Vec<Atom> = lmb
+                .loop_edges
+                .iter()
+                .map(|e| Atom::num(usize::from(*e)))
+                .collect();
+            let loop_views: std::collections::HashSet<AtomView<'_>> =
+                loop_edges.iter().map(|a| a.as_view()).collect();
+            fn rescale_q(
+                view: AtomView<'_>,
+                loop_views: &std::collections::HashSet<AtomView<'_>>,
+            ) -> Atom {
+                view.replace_map(|part, _, out| {
+                    if let AtomView::Fun(momentum) = part
+                        && momentum.get_symbol() == GS.emr_mom
+                        && momentum.get_nargs() > 0
+                        && loop_views.contains(&momentum.get(0))
+                    {
+                        let matched = momentum.get(0);
+                        let mut b = symbolica::atom::FunctionBuilder::new(GS.emr_mom);
+                        b = b.add_arg(matched);
+                        for arg in momentum.iter().skip(1) {
+                            if arg.contains_symbol(GS.emr_mom) {
+                                // Match `local_4d::uv_rescaled`: exclude the
+                                // already-matched edge from recursive descent.
+                                let mut remaining = loop_views.clone();
+                                remaining.remove(&matched);
+                                if remaining.is_empty() {
+                                    b = b.add_arg(arg);
+                                } else {
+                                    b = b.add_arg(rescale_q(arg, &remaining));
+                                }
+                            } else {
+                                b = b.add_arg(arg);
+                            }
+                        }
+                        **out = b.finish() / GS.rescale;
+                    }
+                })
+            }
+            r = rescale_q(r.as_view(), &loop_views);
+        }
+        r
+    } else {
+        num_atom.clone()
+    };
+    let num_exp = match leading_t_exponent(rescaled_num.as_view(), GS.rescale) {
+        Some((exponent, _)) => exponent,
+        None => {
+            let expanded = expand_numerator_factors(&rescaled_num);
+            if expanded.is_zero() {
+                return Some(DEGREE_OF_ZERO);
+            }
+            leading_t_exponent(expanded.as_view(), GS.rescale)?.0
+        }
+    };
+    let nloops_i64 = i64::try_from(nloops).ok()?;
+    let two_e = n_paired_edges.checked_mul(2)?;
+    let four_l = nloops_i64.checked_mul(4)?;
+    let trailing = num_exp.checked_add(two_e)?.checked_sub(four_l)?;
+    let neg_trailing = trailing.checked_neg()?;
+    i32::try_from(neg_trailing).ok()
 }

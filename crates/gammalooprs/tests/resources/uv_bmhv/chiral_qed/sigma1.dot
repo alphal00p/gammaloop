@@ -1,0 +1,14 @@
+digraph sigma1 {
+  num = "1";
+  overall_factor = "1";
+  overall_factor_evaluated = "1";
+  projector = "1";
+  vA [int_id="V_AFF" dod="0" num="1𝑖*spenso::gamma(spenso::bis(4,hedge(1)),spenso::bis(4,cqed::vA_s),spenso::mink(4,cqed::vA_x))*spenso::PiBar(spenso::mink(UFO::d,hedge(4)),spenso::mink(4,cqed::vA_x))*spenso::projp(spenso::bis(4,cqed::vA_s),spenso::bis(4,hedge(3)))"];
+  vB [int_id="V_AFF" dod="0" num="1𝑖*spenso::gamma(spenso::bis(4,hedge(2)),spenso::bis(4,cqed::vB_s),spenso::mink(4,cqed::vB_x))*spenso::PiBar(spenso::mink(UFO::d,hedge(5)),spenso::mink(4,cqed::vB_x))*spenso::projp(spenso::bis(4,cqed::vB_s),spenso::bis(4,hedge(0)))"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext0 -> vB:0 [id=0 sink="{ufo_order:1}" dod="-1" num="1" particle="psi"];
+  vA:1 -> ext1 [id=1 source="{ufo_order:2}" dod="-1" num="1" particle="psi"];
+  vB:2 -> vA:3 [id=2 source="{ufo_order:2}" sink="{ufo_order:1}" dod="-1" lmb_id="0" num="1𝑖*Q(2,spenso::mink(UFO::d,edge(2,1)))*spenso::gamma(spenso::bis(4,hedge(3)),spenso::bis(4,hedge(2)),spenso::mink(UFO::d,edge(2,1)))" particle="psi"];
+  vA:4 -> vB:5 [id=3 dir=none source="{ufo_order:0}" sink="{ufo_order:0}" dod="-2" num="-1𝑖*spenso::g(spenso::mink(UFO::d,hedge(4)),spenso::mink(UFO::d,hedge(5)))" particle="A"];
+}

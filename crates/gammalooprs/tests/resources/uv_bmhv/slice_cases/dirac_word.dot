@@ -1,0 +1,16 @@
+digraph dirac_word {
+  num = "1";
+  overall_factor = "1";
+  overall_factor_evaluated = "1";
+  projector = "1";
+  vX [int_id="V_PSIHH" dod="0" num="spenso::gamma(spenso::bis(4,hedge(1)),spenso::bis(4,uv_toy::s),spenso::mink(UFO::d,uv_toy::m))*spenso::gamma(spenso::bis(4,uv_toy::s),spenso::bis(4,hedge(0)),spenso::mink(UFO::d,uv_toy::m))"];
+  vY [int_id="V_D" dod="0" num="1"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext2 [style=invis];
+  ext0 -> vX:0 [id=0 sink="{ufo_order:1}" dod="-1" num="1" particle="psi"];
+  vX:1 -> ext1 [id=1 source="{ufo_order:0}" dod="-1" num="1" particle="psi"];
+  ext2 -> vY:2 [id=2 sink="{ufo_order:0}" dod="-2" num="1" particle="F"];
+  vX:3 -> vY:4 [id=3 source="{ufo_order:2}" sink="{ufo_order:1}" dod="-2" lmb_id="0" num="1" particle="H"];
+  vX:5 -> vY:6 [id=4 source="{ufo_order:3}" sink="{ufo_order:2}" dod="-2" num="1" particle="H"];
+}

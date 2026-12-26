@@ -44,8 +44,8 @@ use crate::{
     model::Model,
     utils::{GS, W_},
     uv::{
-        ApproximationType, Integrands, RenormalizationPart, Spinney, UVgenerationSettings,
-        UltravioletGraph,
+        ApproximationType, DivergentWithoutBasis, Integrands, RenormalizationPart, Spinney,
+        UVgenerationSettings, UltravioletGraph, UnionNotFactorized,
         approx::{
             CutStructure, ForestNodeLike, OrientationProjection, Rooted, UVCtx,
             final_integrand::{FinalIntegrandBuilder, FinalIntegrands},
@@ -56,6 +56,7 @@ use crate::{
         export::UVForestNodeExpression,
         forest::ParametricIntegrands,
         literal_zero_if_vanishing,
+        lorentz::{LorentzCtx, LorentzError},
         marker::UvMarker,
         settings::VakintSettings,
     },
@@ -68,6 +69,9 @@ pub struct Wood {
     pub root: NodeIndex,
     pub vakint_settings: vakint::VakintSettings,
     cuts: CutStructure,
+    /// The Lorentz scheme the spinneys were classified under (R*'s catalogue:
+    /// the conventional one); `Forests::integrate` refuses another scheme.
+    classified_under: crate::uv::UvLorentzScheme,
 }
 
 impl Independence<HiddenData<SuBitGraph, EdgeIndex>> for Wood {
@@ -166,7 +170,7 @@ impl Wood {
         graph: &Graph,
         model: &Model,
         settings: &UVgenerationSettings,
-    ) -> Self {
+    ) -> Result<Self, DivergentWithoutBasis> {
         let mut subgraph = graph.full_filter();
         subgraph.subtract_with(&graph.initial_state_cut.left);
         let mut spinneys = Vec::new();
@@ -178,10 +182,13 @@ impl Wood {
                 model,
                 settings,
                 &graph.loop_momentum_basis,
-            ));
+            )?);
         }
 
-        Self::from_spinneys(spinneys, graph, cuts, &settings.vakint)
+        Ok(Self {
+            classified_under: settings.lorentz_scheme.clone(),
+            ..Self::from_spinneys(spinneys, graph, cuts, &settings.vakint)
+        })
     }
 
     pub(crate) fn from_spinneys<I: IntoIterator<Item = Spinney>>(
@@ -272,6 +279,7 @@ impl Wood {
             root: root.expect("no empty spinney found"),
             cuts,
             vakint_settings,
+            classified_under: crate::uv::UvLorentzScheme::default(),
         }
     }
 
@@ -362,6 +370,18 @@ impl ComputeStore {
         key: OperationNode,
     ) -> std::collections::hash_map::Entry<'_, OperationNode, ComputeNode> {
         self.entries.entry(key)
+    }
+
+    /// Clear all 4D integrated/local terms and derived coloured-constant
+    /// projections before a fresh integration pass so re-integrating a forest
+    /// (including after a partial failure or settings change) can never reuse a
+    /// stale projected finite term.
+    fn clear_4d_state(&mut self) {
+        for node in self.entries.values_mut() {
+            node.local_4d = None;
+            node.integrated = None;
+            node.embedded_coloured_constant = std::sync::OnceLock::new();
+        }
     }
 }
 
@@ -559,20 +579,40 @@ impl OperationNode {
         acc
     }
 
-    fn forest_node(&self, graph: &Graph, topo_order: usize) -> OwnedForestNode {
+    fn forest_node(
+        &self,
+        graph: &Graph,
+        topo_order: usize,
+        scheme: &crate::uv::UvLorentzScheme,
+    ) -> Result<OwnedForestNode, DivergentWithoutBasis> {
         let spinney = match self.covers() {
             Some(cover) if !cover.is_empty() => {
                 let subgraph = InternalSubGraph::cleaned_filter_optimist(cover, graph.as_ref());
-                Spinney::new(subgraph, graph, &graph.loop_momentum_basis)
+                if scheme.is_conventional() {
+                    Spinney::new(subgraph, graph, &graph.loop_momentum_basis)?
+                        .expect("operation cover should define a valid spinney")
+                } else {
+                    // Only the cover's subgraph is used (the marker's prefix);
+                    // its degree was counted by the classifier with the scheme's
+                    // slots and is not recounted with the conventional cast.
+                    Spinney::with_scheme_and_degree(
+                        subgraph,
+                        graph,
+                        &graph.loop_momentum_basis,
+                        ApproximationType::MUV,
+                        0,
+                        &|_| 0,
+                    )?
                     .expect("operation cover should define a valid spinney")
+                }
             }
             _ => Spinney::empty(graph),
         };
 
-        OwnedForestNode {
+        Ok(OwnedForestNode {
             spinney,
             topo_order,
-        }
+        })
     }
 
     pub fn to_atom(&self) -> Atom {
@@ -619,6 +659,9 @@ impl OperationNode {
 pub struct ComputeNode {
     local_4d: Option<Local4dCts>,
     integrated: Option<IntegratedCts>,
+    /// Derived `E = PiBar P` projection bound to the current `integrated` value and Lorentz context
+    /// key; always reset whenever `integrated` is replaced or cleared.
+    embedded_coloured_constant: std::sync::OnceLock<(String, Atom)>,
     cuts: AHashMap<CutSet, CutComputation>,
 }
 
@@ -652,7 +695,7 @@ impl Forests {
         &self.wood.graph[self.graph.source_node(node)]
     }
 
-    fn recursion_input_4d(&self, node: NodeIndex) -> Result<Full4dCts> {
+    fn recursion_input_4d(&self, node: NodeIndex, lorentz: &LorentzCtx) -> Result<Full4dCts> {
         let operation = &self.graph[node];
         let computed = self.compute_store.require(operation)?;
         if self.graph.is_disjoint_union(node) {
@@ -660,12 +703,67 @@ impl Forests {
                 computed.local_4d(operation)?,
             ));
         }
+        // The direct method's coloured child: its poles and its re-embedded
+        // projected constant (`-K[F] - PiBar P [F]_0`), cached once per
+        // immutable integrated value & Lorentz context.
+        if self.source_spinney(node).renormalization_scheme == ApproximationType::ColouredPolePart
+            && node != self.root
+        {
+            let integrated = computed.integrated(operation)?;
+            let embedded = Self::cached_embedded_coloured_constant(
+                computed, operation, integrated, lorentz,
+            )?;
+            return Ok(Full4dCts::coloured_recursion_input(integrated, &embedded));
+        }
         Full4dCts::recursion_input(
-            computed.local_4d(operation)?,
+            computed.local_4d.as_ref(),
             computed.integrated(operation)?,
             self.source_spinney(node).renormalization_scheme,
             node == self.root,
         )
+    }
+
+    fn lorentz_projection_key(lorentz: &LorentzCtx) -> String {
+        format!(
+            "{:?}|{:?}|{:?}",
+            lorentz.is_direct(),
+            lorentz.guard_tag(),
+            lorentz.scalar_dimensions()
+        )
+    }
+
+    fn cached_embedded_coloured_constant(
+        computed: &ComputeNode,
+        operation: &OperationNode,
+        integrated: &IntegratedCts,
+        lorentz: &LorentzCtx,
+    ) -> Result<Atom> {
+        let key = Self::lorentz_projection_key(lorentz);
+        if let Some((cached_key, cached_val)) = computed.embedded_coloured_constant.get()
+            && *cached_key == key
+        {
+            return Ok(cached_val.clone());
+        }
+        let value = Self::embedded_coloured_constant(integrated, lorentz)
+            .wrap_err_with(|| format!("the coloured counterterm of {operation}"))?;
+        let _ = computed
+            .embedded_coloured_constant
+            .set((key, value.clone()));
+        Ok(value)
+    }
+
+    /// `E = PiBar P` of a coloured node's `epsilon^0` coefficient (signed:
+    /// `-P [F]_0`, the projected constant of its counterterm), for every site
+    /// that uses it ([`LorentzCtx::projected_and_embedded`]): the ports that were
+    /// full before `P` re-embedded into the parent's full space, each term behind
+    /// the sewing check ([`LorentzCtx::refuse_unembedded_barred_port`]).
+    fn embedded_coloured_constant(
+        integrated: &IntegratedCts,
+        lorentz: &LorentzCtx,
+    ) -> Result<Atom> {
+        // P and the re-embedding term by term: only the ports that were full before P are
+        // re-embedded; the sewing check runs on every embedded term against its projected term
+        lorentz.projected_and_embedded(&integrated.constant_coefficient())
     }
 
     fn cached_node_label_atom(&self, node: NodeIndex) -> Option<Atom> {
@@ -991,19 +1089,42 @@ impl Forests {
             return Ok((Local4dCts::root(), IntegratedCts::root()));
         }
 
+        let lorentz = LorentzCtx::new(settings, model)?;
         if self.graph.is_disjoint_union(node) {
             let components = self.disconnected_component_nodes(node)?;
             let mut full_components = Vec::with_capacity(components.len());
             let mut integrated_components = Vec::with_capacity(components.len());
+            let mut coloured_constants = Vec::with_capacity(components.len());
             for component in components {
                 let component_operation = &self.graph[component];
-                full_components.push(self.recursion_input_4d(component).wrap_err_with(|| {
-                    format!("while loading 4D component {component_operation} for {operation}")
-                })?);
-                integrated_components.push(
-                    self.compute_store
-                        .require(component_operation)?
-                        .integrated(component_operation)?,
+                full_components.push(self.recursion_input_4d(component, &lorentz).wrap_err_with(
+                    || format!("while loading 4D component {component_operation} for {operation}"),
+                )?);
+                let component_computed = self.compute_store.require(component_operation)?;
+                let integrated = component_computed.integrated(component_operation)?;
+                integrated_components.push(integrated);
+                // the coloured factor's counterterm as it is sewn: its re-embedded
+                // projected constant `E = PiBar P` (the open slots in the full
+                // space, as its poles have them), shared with `recursion_input_4d`
+                coloured_constants.push(
+                    if lorentz.is_direct()
+                        && self.source_spinney(component).renormalization_scheme
+                            == ApproximationType::ColouredPolePart
+                    {
+                        Some(
+                            Self::cached_embedded_coloured_constant(
+                                component_computed,
+                                component_operation,
+                                integrated,
+                                &lorentz,
+                            )
+                            .wrap_err_with(|| {
+                                format!("the coloured factor {component_operation} of {operation}")
+                            })?,
+                        )
+                    } else {
+                        None
+                    },
                 );
             }
 
@@ -1012,10 +1133,18 @@ impl Forests {
                     .covers()
                     .expect("a non-root operation has a cover"),
             ) + 1;
-            return Ok((
-                Local4dCts::from_full_product(full_components),
-                IntegratedCts::factorized_product(integrated_components, depth)?,
-            ));
+            // The direct method: each factor by its own rule, a coloured factor with its projected
+            // constant; the tagged method and the conventional scheme keep the homogeneous products.
+            let integrated = if lorentz.is_direct() {
+                IntegratedCts::mixed_factorized_product(
+                    integrated_components.into_iter().zip(coloured_constants),
+                    depth,
+                    &lorentz.scalar_dimensions(),
+                )?
+            } else {
+                IntegratedCts::factorized_product(integrated_components, depth)?
+            };
+            return Ok((Local4dCts::from_full_product(full_components), integrated));
         }
 
         let (parent, edge) = self
@@ -1023,10 +1152,22 @@ impl Forests {
             .unique_parent(node)
             .ok_or_else(|| eyre!("{operation} has no unique 4D parent"))?;
         let full = self
-            .recursion_input_4d(parent)
+            .recursion_input_4d(parent, &lorentz)
             .wrap_err_with(|| format!("while loading the 4D parent for {operation}"))?;
         let step_order = self.graph[parent].key.op_count();
         let (current, given) = self.wood.current_given_pair(edge, step_order);
+        if current.spinney.n_components() > 1 {
+            return Err(UnionNotFactorized {
+                graph: graph.name.clone(),
+                lines: graph
+                    .underlying
+                    .iter_edges_of(current.spinney.filter())
+                    .filter(|(pair, _, _)| pair.is_paired())
+                    .map(|(_, line, _)| usize::from(line))
+                    .collect(),
+            }
+            .into());
+        }
         let ctx = UVCtx::new(graph, model, settings);
         let integrated_approximation = Integrated::new(vakint, &self.wood.vakint_settings);
         let local =
@@ -1177,6 +1318,20 @@ impl Forests {
         vakint: &Vakint,
         settings: &UVgenerationSettings,
     ) -> Result<()> {
+        if !settings.lorentz_scheme.is_conventional()
+            && self.wood.classified_under != settings.lorentz_scheme
+        {
+            return Err(crate::uv::LorentzError::UnsupportedOrchestrator(format!(
+                "integrate with the Lorentz setting {} a forest classified with the setting {}",
+                settings.lorentz_scheme.name(),
+                self.wood.classified_under.name()
+            ))
+            .into());
+        }
+        // Clear all derived 4D state before starting a new pass so partial failures or
+        // disabled<->enabled re-integrations never leak stale local/integrated terms or cached
+        // coloured projections.
+        self.compute_store.clear_4d_state();
         for (order, nidx) in self
             .graph
             .topo_sort_kahn(DirectionBasis::Underlying)?
@@ -1205,9 +1360,16 @@ impl Forests {
                 log.integrated_finite = integrated.physical_finite_counterterm_atom(),
                 "Computed hedge-poset 4D node"
             );
+            let keep_local = !self.cuts.is_empty()
+                || self.graph.is_disjoint_union(nidx)
+                || !matches!(
+                    self.source_spinney(nidx).renormalization_scheme,
+                    ApproximationType::PolePart | ApproximationType::ColouredPolePart
+                );
             let computed = self.compute_store.entry(operation).or_default();
-            computed.local_4d = Some(local_4d);
+            computed.local_4d = keep_local.then_some(local_4d);
             computed.integrated = Some(integrated);
+            computed.embedded_coloured_constant = std::sync::OnceLock::new();
         }
 
         Ok(())
@@ -1371,11 +1533,126 @@ impl Forests {
         Ok(literal_zero_if_vanishing(result))
     }
 
+    /// [`Self::counterterm_for_support`] under the Lorentz scheme `lorentz`:
+    /// in the direct method a coloured support's value also carries its
+    /// subtracted projected constant `-P [F]_0` (its key `(0, 0)`; for the top
+    /// of a ghost-one graph the readout's constant), re-embedded (`E = PiBar
+    /// P`): its open slots are full slots joined by `PiBar` to the barred
+    /// objects, as the poles' and the tagged method's values have them, so that
+    /// the record writer gives the same building blocks (`pbar`, `gbar`, ...).
+    /// A union support's value is its product, which carries the coloured
+    /// factor's constant already.
+    pub(crate) fn counterterm_for_support_in(
+        &self,
+        support: &SuBitGraph,
+        lorentz: &LorentzCtx,
+    ) -> Result<Atom> {
+        let mut result = self.counterterm_for_support(support)?;
+        if !lorentz.is_direct() {
+            return Ok(result);
+        }
+        for (node, _, operation) in self.graph.iter_nodes() {
+            let source = self.source_spinney(node);
+            if source.filter() != support
+                || source.renormalization_scheme != ApproximationType::ColouredPolePart
+                || self.graph.is_disjoint_union(node)
+            {
+                continue;
+            }
+            let integrated = self
+                .compute_store
+                .require(operation)?
+                .integrated(operation)?;
+            result += Self::embedded_coloured_constant(integrated, lorentz)
+                .wrap_err_with(|| format!("the coloured element {operation}"))?;
+        }
+        Ok(literal_zero_if_vanishing(result))
+    }
+
+    /// The direct method's achieved window at the root: the highest order of
+    /// `epsilon` that the integration of the forest's full-support coloured
+    /// node KEPT, as the integration recorded it on the node's value (read, not
+    /// recomputed with the option's extra order assumed; the cut `kmax` of
+    /// `restore`, `nterms - own loops - 1`, a union's from its factors'; option
+    /// C's root records one order past its cut, the order of its planned
+    /// constant readouts), or `None` when no EVALUATED node of the forest is a
+    /// coloured element holding every internal edge of `graph`. The certificate
+    /// `complete` needs it at least `0` (issued from the evaluated full-root
+    /// support and its window, not from a classification of the graph).
+    pub(crate) fn direct_root_window(&self, graph: &Graph) -> Option<i64> {
+        let covers_all = |filter: &SuBitGraph| {
+            graph
+                .underlying
+                .iter_edges()
+                .all(|(pair, _, _)| !pair.is_paired() || filter.includes(&pair))
+        };
+        let mut window = None;
+        for (node, _, operation) in self.graph.iter_nodes() {
+            let source = self.source_spinney(node);
+            if source.renormalization_scheme != ApproximationType::ColouredPolePart
+                || !covers_all(source.filter())
+            {
+                continue;
+            }
+            // the node was evaluated: its integrated value exists, with the
+            // window its integration achieved; a full-support coloured node
+            // without it fails closed (below eps^0, so `incomplete`, never
+            // skipped)
+            let kmax = self
+                .compute_store
+                .require(operation)
+                .ok()
+                .and_then(|computed| computed.integrated(operation).ok())
+                .and_then(|integrated| integrated.achieved_kmax())
+                .unwrap_or(-1);
+            window = Some(window.map_or(kmax, |known: i64| known.min(kmax)));
+        }
+        window
+    }
+
+    /// [`Self::renormalization_part_of_ends_in`] without a scheme context (the
+    /// terminals as the tagged method and the conventional scheme read them).
+    #[cfg(test)]
     pub(crate) fn renormalization_part_of_ends(
         &self,
         graph: &Graph,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
+        self.renormalization_part_of_ends_in(graph, settings, None)
+    }
+
+    /// The renormalization part of the forest's ends under the Lorentz scheme
+    /// `lorentz` (`None`: as the tagged method and the conventional scheme read the
+    /// terminals). The direct method reads the coloured top of a ghost-one
+    /// graph as its open pole PLUS its projected constant `-P [Rbar G]_0` (the
+    /// keys `(0, k)` and `(0, 0)`); `P` acts on the top's value before the
+    /// graph's projector, prefactor and overall factor multiply it, which the
+    /// admission (and a check here) holds free of every tensor object, so that
+    /// `P` commutes with them; the constant is re-embedded (`E = PiBar P`), so
+    /// its open slots are the full slots of the poles. A union top (not
+    /// one-particle irreducible) is the product of its factors, each by its own
+    /// rule. In the direct method only the full root is read: a terminal that
+    /// is a non-empty proper spinney is refused
+    /// ([`LorentzError::ConvergentRootWithDivergentChild`]).
+    pub(crate) fn renormalization_part_of_ends_in(
+        &self,
+        graph: &Graph,
+        settings: &UVgenerationSettings,
+        lorentz: Option<&LorentzCtx>,
+    ) -> Result<RenormalizationPart> {
+        let direct = lorentz.filter(|lorentz| lorentz.is_direct());
+        if direct.is_some()
+            && (crate::uv::rstar::regularity::has_tensor_structure(
+                &graph.global_prefactor.projector,
+            ) || crate::uv::rstar::regularity::has_tensor_structure(
+                &graph.global_prefactor.num,
+            ))
+        {
+            return Err(eyre!(
+                "the direct method projects the top's constant before the graph's projector and \
+                 prefactor multiply it: they must hold no tensor object"
+            ));
+        }
         let mut sum = Atom::Zero;
         let marker = UvMarker::new(settings);
 
@@ -1383,16 +1660,39 @@ impl Forests {
 
         let replacements =
             graph.integrand_replacement(&graph.full_filter(), &graph.loop_momentum_basis, &[wild]);
+        let overall_factor = settings
+            .lorentz_scheme
+            .root_overall_factor(&graph.overall_factor);
         for (node, mut crown, key) in self.graph.iter_nodes() {
             if crown.any(|r| self.graph.flow(r).is_source()) {
                 continue;
             }
+            // The direct method reads only the full root: a terminal that is a
+            // non-empty proper spinney (the top is not a forest element;
+            // refused at the entry by name) is never summed into the graph's
+            // keys. The empty spinney (nothing subtracted) adds zero.
+            if direct.is_some() {
+                let filter = self.source_spinney(node).filter();
+                let full = graph
+                    .underlying
+                    .iter_edges()
+                    .all(|(pair, _, _)| !pair.is_paired() || filter.includes(&pair));
+                if !full && !filter.is_empty() {
+                    return Err(LorentzError::ConvergentRootWithDivergentChild {
+                        graph: graph.name.clone(),
+                        child: filter.string_label(),
+                    }
+                    .into());
+                }
+            }
 
-            let forest_node = key.forest_node(graph, key.key.op_count());
+            let forest_node =
+                key.forest_node(graph, key.key.op_count(), &settings.lorentz_scheme)?;
             // A disconnected terminal can combine components with different schemes. Select
             // each component's projection before multiplying; the aggregate integrated value
             // only represents the homogeneous all-finite and all-pole projections.
-            let components = if self.graph.is_disjoint_union(node) {
+            let union = self.graph.is_disjoint_union(node);
+            let components = if union {
                 self.disconnected_component_nodes(node)?
             } else {
                 vec![node]
@@ -1408,6 +1708,19 @@ impl Forests {
                     let projection = match self.source_spinney(component).renormalization_scheme {
                         ApproximationType::MUV => integrated.physical_finite_counterterm_atom(),
                         ApproximationType::PolePart => integrated.physical_pole_atom(),
+                        // the direct method's coloured top, or the coloured factor of a union top
+                        // (each factor by its own rule): open pole and re-embedded projected
+                        // constant `E = PiBar P` (the open slots in the full space, as the pole's)
+                        ApproximationType::ColouredPolePart => {
+                            let Some(lorentz) = direct else {
+                                return Err(eyre!("a coloured terminal outside the direct method"));
+                            };
+                            integrated.physical_pole_atom()
+                                + Self::embedded_coloured_constant(integrated, lorentz)
+                                    .wrap_err_with(|| {
+                                        format!("the coloured terminal {component_key}")
+                                    })?
+                        }
                         scheme => {
                             return Err(eyre!("No terminal counterterm projection for {scheme}"));
                         }
@@ -1423,7 +1736,7 @@ impl Forests {
             let atom = &atom
                 * &graph.global_prefactor.projector
                 * &graph.global_prefactor.num
-                * &graph.overall_factor;
+                * overall_factor.as_ref();
             let cooking = CookSettings::indices()
                 .with_mode(CookMode::ReversibleEncoding)
                 .with_representation_payloads(true, true);
@@ -1558,7 +1871,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let wood = Wood::new(CutStructure::empty(&graph), &graph, &model, &settings);
+        let wood = Wood::new(CutStructure::empty(&graph), &graph, &model, &settings).unwrap();
         let schemes = wood
             .graph
             .iter_nodes()
@@ -1635,6 +1948,7 @@ mod tests {
             &scalar_model(),
             &UVgenerationSettings::default(),
         )
+        .unwrap()
         .unfold();
 
         let frontier_label = |operation: &OperationNode| {
@@ -1751,7 +2065,9 @@ mod tests {
             .first()
             .expect("empty cut structure has one cut")
             .clone();
-        let mut forests = Wood::new(cut_structure, &graph, &scalar_model(), &settings).unfold();
+        let mut forests = Wood::new(cut_structure, &graph, &scalar_model(), &settings)
+            .unwrap()
+            .unfold();
 
         let root_disconnected = forests
             .graph
@@ -1957,8 +2273,9 @@ mod tests {
             ..Default::default()
         };
         let model = scalar_model();
-        let mut forests =
-            Wood::new(CutStructure::empty(&graph), &graph, &model, &settings).unfold();
+        let mut forests = Wood::new(CutStructure::empty(&graph), &graph, &model, &settings)
+            .unwrap()
+            .unfold();
         forests.integrate(&graph, &model, crate::utils::vakint()?, &settings)?;
 
         let terminals = forests
@@ -2054,14 +2371,15 @@ mod tests {
         let spinneys: Vec<_> = dumbell
             .spinneys(&dumbell.full_filter())
             .into_iter()
-            .filter_map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis))
+            .filter_map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis).unwrap())
             .collect();
         let f = Wood::new(
             CutStructure::empty(&dumbell),
             &dumbell,
             &scalar_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
 
         println!("{}", f);
 
@@ -2135,7 +2453,8 @@ mod tests {
             &dt,
             &standard_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
 
         println!("{}", dt.dot_serialize(&DotExportSettings::default()));
 
@@ -2174,14 +2493,15 @@ mod tests {
         let spinneys: Vec<_> = dumbell
             .spinneys(&dumbell.full_filter())
             .into_iter()
-            .filter_map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis))
+            .filter_map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis).unwrap())
             .collect();
         let f = Wood::new(
             CutStructure::empty(&dumbell),
             &dumbell,
             &scalar_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
 
         println!("{}", f);
 
@@ -2235,14 +2555,15 @@ mod tests {
                 let spinneys: Vec<_> = g
                     .spinneys(&g.full_filter())
                     .into_iter()
-                    .filter_map(|a| Spinney::new(a, &g, &g.loop_momentum_basis))
+                    .filter_map(|a| Spinney::new(a, &g, &g.loop_momentum_basis).unwrap())
                     .collect();
                 let f = Wood::new(
                     CutStructure::empty(&g),
                     &g,
                     &standard_model(),
                     &UVgenerationSettings::default(),
-                );
+                )
+                .unwrap();
 
                 println!("{}", f);
 
@@ -2314,7 +2635,8 @@ mod tests {
             &mercedes,
             &scalar_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
         println!("{}", f);
         insta::assert_snapshot!(
         f.graph.n_nodes(),
@@ -2351,7 +2673,8 @@ mod tests {
             &sunrise,
             &scalar_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
         println!("{}", f);
         insta::assert_snapshot!(
         f.graph.n_nodes(),
@@ -2390,7 +2713,8 @@ mod tests {
             &sunrise,
             &scalar_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
         println!("{}", f);
         insta::assert_snapshot!(
         f.graph.n_nodes(),
@@ -2431,7 +2755,8 @@ mod tests {
             &sunrise,
             &scalar_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
         println!("{}", f);
         insta::assert_snapshot!(
         f.graph.n_nodes(),
@@ -2475,7 +2800,7 @@ mod tests {
             .first()
             .expect("empty cut structure has one cut")
             .clone();
-        let f = Wood::new(cut_structure, &spectacles, &scalar_model(), &settings);
+        let f = Wood::new(cut_structure, &spectacles, &scalar_model(), &settings).unwrap();
         println!("{}", f);
         insta::assert_snapshot!(
         f.graph.n_nodes(),
@@ -2580,7 +2905,8 @@ mod tests {
             &basketball,
             &scalar_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
         println!("{}", f);
         insta::assert_snapshot!(
         f.graph.n_nodes(),
@@ -2621,7 +2947,8 @@ mod tests {
             &fourloop_b,
             &scalar_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
         println!("{}", f);
         insta::assert_snapshot!(
         f.graph.n_nodes(),
@@ -2661,7 +2988,8 @@ mod tests {
             &four_loop_a,
             &scalar_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
         println!("{}", f);
         insta::assert_snapshot!(
         f.graph.n_nodes(),
@@ -2701,7 +3029,8 @@ mod tests {
             &dumbell,
             &scalar_model(),
             &UVgenerationSettings::default(),
-        );
+        )
+        .unwrap();
 
         insta::assert_snapshot!(
             f.graph.n_nodes(),
@@ -2736,14 +3065,15 @@ mod tests {
             let spinneys: Vec<_> = dumbell
                 .spinneys(&dumbell.full_filter())
                 .into_iter()
-                .filter_map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis))
+                .filter_map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis).unwrap())
                 .collect();
             let f = Wood::new(
                 CutStructure::empty(&dumbell),
                 &dumbell,
                 &scalar_model(),
                 &UVgenerationSettings::default(),
-            );
+            )
+            .unwrap();
 
             println!("{}", f);
 
@@ -2785,6 +3115,7 @@ mod tests {
                 &scalar_model(),
                 &UVgenerationSettings::default(),
             )
+            .unwrap()
             .unfold_uncached();
             assert!(f.compute_store.entries.is_empty());
             insta::assert_snapshot!(
@@ -2815,17 +3146,13 @@ mod tests {
                 },"scalars"
             )?;
 
-            let _spinneys: Vec<_> = dumbell
-                .spinneys(&dumbell.full_filter())
-                .into_iter()
-                .map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis))
-                .collect();
             let f = Wood::new(
                 CutStructure::empty(&dumbell),
                 &dumbell,
                 &scalar_model(),
                 &UVgenerationSettings::default(),
-            );
+            )
+            .unwrap();
 
             println!("{}", f);
 
@@ -2847,6 +3174,7 @@ mod tests {
                 &scalar_model(),
                 &UVgenerationSettings::default(),
             )
+            .unwrap()
             .unfold_uncached();
 
             let foata_labels = f
@@ -2864,5 +3192,169 @@ mod tests {
 
             Ok(())
         }
+    }
+
+    /// Re-integrating the same `Forests` across disabled<->enabled transitions,
+    /// a modified graph numerator, and a disjoint union must never reuse a
+    /// stale cached `embedded_coloured_constant` or stale `local_4d`.
+    #[test]
+    fn reintegrating_forest_clears_cached_coloured_constant_across_transitions() -> Result<()> {
+        use crate::graph::parse::IntoFinalizedRuntimeGraph;
+        use crate::uv::lorentz::{BmhvDirectSettings, DirectOption, LorentzCtx, UvLorentzScheme};
+
+        test_initialise().unwrap();
+        let model_json = include_str!(
+            "../../tests/resources/uv_bmhv/toy_two_loop/toy_model.json"
+        );
+        let model = crate::model::Model::from_json(model_json)?;
+        let load_toy = |dot: &str| -> Result<Graph> {
+            let mut graphs: Vec<Graph> = dot.into_finalized_runtime_graph(&model)?;
+            let mut g = graphs.remove(0);
+            let mut rules = std::collections::HashMap::new();
+            for line in dot.lines() {
+                let line = line.trim();
+                let (Some(open), Some(start)) = (line.find(" ["), line.find("int_id=\"")) else {
+                    continue;
+                };
+                if line[..open].contains("->") {
+                    continue;
+                }
+                let rest = &line[start + 8..];
+                let end = rest.find('"').unwrap();
+                rules.insert(line[..open].trim().to_owned(), rest[..end].to_owned());
+            }
+            for (_, _, vertex) in g.underlying.iter_nodes_mut() {
+                if let Some(rule) = rules.get(&vertex.name.value) {
+                    vertex.vertex_rule = Some(model.vertex_rule_id(rule).unwrap());
+                }
+            }
+            Ok(g)
+        };
+        let direct_settings = |generate_integrated: bool| UVgenerationSettings {
+            generate_integrated,
+            lorentz_scheme: UvLorentzScheme::BmhvDirect(BmhvDirectSettings {
+                direct_option: DirectOption::A,
+                publication_manifest_sha256: None,
+                bmhv: crate::uv::BmhvSchemeSettings::default(),
+            }),
+            renormalization_prescription: RenormalizationPrescriptionSettings {
+                log_divergent: ApproximationType::PolePart,
+                massive_power_divergent: ApproximationType::PolePart,
+                massless_power_divergent: ApproximationType::PolePart,
+                ..Default::default()
+            },
+            vakint: crate::uv::settings::VakintSettings {
+                evaluation_methods: vec!["rustred".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let readout = |f: &Forests,
+                       gr: &Graph,
+                       settings: &UVgenerationSettings,
+                       lctx: &LorentzCtx|
+         -> Result<(Atom, Vec<Atom>)> {
+            let final_expr = f
+                .renormalization_part_of_ends_in(gr, settings, Some(lctx))?
+                .expression;
+            let mut intermediates = Vec::new();
+            for (node, _, op) in f.graph.iter_nodes() {
+                if f.source_spinney(node).renormalization_scheme
+                    == ApproximationType::ColouredPolePart
+                    && !f.graph.is_disjoint_union(node)
+                {
+                    let integrated = f.compute_store.require(op)?.integrated(op)?;
+                    intermediates.push(Forests::embedded_coloured_constant(integrated, lctx)?);
+                }
+            }
+            Ok((final_expr, intermediates))
+        };
+
+        let assert_same = |label: &str, got: &(Atom, Vec<Atom>), exp: &(Atom, Vec<Atom>)| {
+            assert!(
+                (&got.0 - &exp.0).expand().is_zero(),
+                "{label}: final expression mismatch"
+            );
+            assert_eq!(got.1.len(), exp.1.len(), "{label}: coloured node count mismatch");
+            for (idx, (g_c, e_c)) in got.1.iter().zip(&exp.1).enumerate() {
+                assert!(
+                    (g_c - e_c).expand().is_zero(),
+                    "{label}: intermediate embedded coloured constant #{idx} mismatch"
+                );
+            }
+        };
+
+        let vakint = crate::utils::vakint()?;
+        for dot in [
+            include_str!("../../tests/resources/uv_bmhv/toy_two_loop/graph_a.dot"),
+            include_str!("../../tests/resources/uv_bmhv/records/disjoint_pair.dot"),
+        ] {
+            let g = load_toy(dot)?;
+            let enabled = direct_settings(true);
+            let disabled = direct_settings(false);
+            let lorentz_on = LorentzCtx::new(&enabled, &model)?;
+            let lorentz_off = LorentzCtx::new(&disabled, &model)?;
+
+            let mut fresh_on = Wood::new(CutStructure::empty(&g), &g, &model, &enabled)
+                .unwrap()
+                .unfold();
+            fresh_on.integrate(&g, &model, vakint, &enabled)?;
+            let expected_on = readout(&fresh_on, &g, &enabled, &lorentz_on)?;
+            assert!(!expected_on.1.is_empty(), "fixture must exercise ColouredPolePart nodes");
+
+            let mut fresh_off = Wood::new(CutStructure::empty(&g), &g, &model, &disabled)
+                .unwrap()
+                .unfold();
+            fresh_off.integrate(&g, &model, vakint, &disabled)?;
+            let expected_off = readout(&fresh_off, &g, &disabled, &lorentz_off)?;
+
+            // Reused forest: disabled -> enabled -> disabled -> enabled
+            let mut reused = Wood::new(CutStructure::empty(&g), &g, &model, &disabled)
+                .unwrap()
+                .unfold();
+            reused.integrate(&g, &model, vakint, &disabled)?;
+            assert_same("off_1", &readout(&reused, &g, &disabled, &lorentz_off)?, &expected_off);
+
+            reused.integrate(&g, &model, vakint, &enabled)?;
+            assert_same("off->on", &readout(&reused, &g, &enabled, &lorentz_on)?, &expected_on);
+
+            reused.integrate(&g, &model, vakint, &disabled)?;
+            assert_same("on->off", &readout(&reused, &g, &disabled, &lorentz_off)?, &expected_off);
+
+            reused.integrate(&g, &model, vakint, &enabled)?;
+            assert_same("off->on_2", &readout(&reused, &g, &enabled, &lorentz_on)?, &expected_on);
+
+            // Re-integrate the same forest with a scaled vertex numerator (changed finite term)
+            let mut g_scaled = g.clone();
+            let mut scaled_count = 0usize;
+            for (_, _, v) in g_scaled.underlying.iter_nodes_mut() {
+                if v.name.value == "vC" || v.name.value == "x2" {
+                    v.num.value = Atom::num(3) * &v.num.value;
+                    scaled_count += 1;
+                }
+            }
+            assert!(
+                scaled_count > 0,
+                "expected at least one V_C vertex (vC/x2) to be scaled"
+            );
+            let mut fresh_scaled =
+                Wood::new(CutStructure::empty(&g_scaled), &g_scaled, &model, &enabled)
+                    .unwrap()
+                    .unfold();
+            fresh_scaled.integrate(&g_scaled, &model, vakint, &enabled)?;
+            let expected_scaled = readout(&fresh_scaled, &g_scaled, &enabled, &lorentz_on)?;
+            assert_ne!(
+                expected_scaled.1, expected_on.1,
+                "scaling V_C must change the ColouredPolePart finite term"
+            );
+            reused.integrate(&g_scaled, &model, vakint, &enabled)?;
+            assert_same(
+                "changed_finite",
+                &readout(&reused, &g_scaled, &enabled, &lorentz_on)?,
+                &expected_scaled,
+            );
+        }
+        Ok(())
     }
 }

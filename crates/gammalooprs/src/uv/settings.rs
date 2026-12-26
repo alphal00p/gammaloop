@@ -12,6 +12,7 @@ use crate::utils::{
         show_defaults_helper,
     },
 };
+use crate::uv::lorentz::UvLorentzScheme;
 use bincode_trait_derive::{Decode, Encode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -50,6 +51,14 @@ pub enum ApproximationType {
     Unsubtracted,
     #[serde(rename = "VaccuumLimit", alias = "vaccuum_limit")]
     VaccuumLimit,
+    /// The pole part and the four-dimensionally projected constant of a
+    /// forest element that contains the source vertex (the direct method's coloured element, `-K - PiBar P [.]_0`; the top of a
+    /// ghost-number-one graph is read, not subtracted). Written by the engine
+    /// only (`classify_spinney_in` under `UvLorentzScheme::BmhvDirect`); a
+    /// consumer that does not know it refuses it. Appended last: the encodings
+    /// of the variants above are unchanged.
+    #[serde(rename = "ColouredPolePart", alias = "coloured_pole_part")]
+    ColouredPolePart,
 }
 
 impl Display for ApproximationType {
@@ -61,6 +70,7 @@ impl Display for ApproximationType {
             ApproximationType::IR => write!(f, "IR"),
             ApproximationType::Unsubtracted => write!(f, "Unsubtracted"),
             ApproximationType::VaccuumLimit => write!(f, "VaccuumLimit"),
+            ApproximationType::ColouredPolePart => write!(f, "ColouredPolePart"),
         }
     }
 }
@@ -106,7 +116,6 @@ impl Display for UVOrchestrator {
     pyo3::pyclass(from_py_object, get_all, set_all)
 )]
 #[derive(
-    Debug,
     Clone,
     Serialize,
     Deserialize,
@@ -128,6 +137,25 @@ pub struct CTIdentifier {
     /// Optional internal PDG identifiers; omitting them makes the rule match any internal set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub internal_pdg_set: Option<BTreeSet<isize>>,
+    /// Optional vertex roles (the model's role names, e.g. breaking): a rule with roles matches a proper subgraph that contains a vertex of one of these roles; omitting them adds no role condition.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vertex_roles: Option<BTreeSet<String>>,
+}
+
+/// The `Debug` text omits `vertex_roles` when it is `None`, so that it equals
+/// the derived text of the fields that existed before it (R\* keys a store on
+/// the `Debug` text of the UV settings).
+impl std::fmt::Debug for CTIdentifier {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("CTIdentifier");
+        debug
+            .field("external_pdg_set", &self.external_pdg_set)
+            .field("internal_pdg_set", &self.internal_pdg_set);
+        if let Some(roles) = &self.vertex_roles {
+            debug.field("vertex_roles", roles);
+        }
+        debug.finish()
+    }
 }
 
 impl CTIdentifier {
@@ -138,7 +166,35 @@ impl CTIdentifier {
         Self {
             external_pdg_set,
             internal_pdg_set,
+            vertex_roles: None,
         }
+    }
+
+    /// A role rule: matches a proper subgraph that contains a vertex of one of
+    /// `roles` (the model's role names), with no particle-content condition.
+    ///
+    /// ```
+    /// use gammalooprs::uv::{ApproximationType, CTRenormalizationRule, settings::CTIdentifier};
+    ///
+    /// // Bookkeeping A of the BMHV scheme: subgraphs with a breaking insertion are not subtracted.
+    /// let rule = CTRenormalizationRule::new(
+    ///     CTIdentifier::with_vertex_roles(["breaking"]),
+    ///     ApproximationType::Unsubtracted,
+    /// );
+    /// assert!(rule.ct_identifier.vertex_roles.as_ref().unwrap().contains("breaking"));
+    /// ```
+    pub fn with_vertex_roles<'a>(roles: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            vertex_roles: Some(roles.into_iter().map(str::to_owned).collect()),
+            ..Self::default()
+        }
+    }
+
+    /// Equality of the particle-content fields (the roles of `candidate` are
+    /// those of a support, not of a rule).
+    fn matches_exactly(&self, candidate: &Self) -> bool {
+        self.external_pdg_set == candidate.external_pdg_set
+            && self.internal_pdg_set == candidate.internal_pdg_set
     }
 
     pub fn matches(&self, candidate: &Self) -> bool {
@@ -216,15 +272,86 @@ impl RenormalizationPrescriptionSettings {
         dod: i32,
         has_massive_externals: bool,
     ) -> ApproximationType {
-        if let Some(rule) = self
-            .overrides
-            .iter()
-            .find(|rule| &rule.ct_identifier == ct_identifier)
+        self.approximation_scheme_for_support(
+            ct_identifier,
+            &BTreeSet::new(),
+            false,
+            dod,
+            has_massive_externals,
+        )
+    }
+
+    /// [`Self::approximation_scheme_for`] of a support whose vertices have the
+    /// roles `support_roles`. In this order: (1) for a proper subgraph only,
+    /// the first rule with `vertex_roles` that meet `support_roles` (and whose
+    /// particle-content fields, where given, match); (2) a rule without roles
+    /// equal to `ct_identifier`; (3) a rule without roles and without an
+    /// internal set whose external set matches; (4) the divergence classes.
+    /// Without a role rule this is [`Self::approximation_scheme_for`].
+    ///
+    /// ```
+    /// use std::collections::BTreeSet;
+    /// use gammalooprs::uv::{
+    ///     ApproximationType, CTRenormalizationRule, RenormalizationPrescriptionSettings,
+    ///     settings::CTIdentifier,
+    /// };
+    ///
+    /// let settings = RenormalizationPrescriptionSettings {
+    ///     overrides: vec![CTRenormalizationRule::new(
+    ///         CTIdentifier::with_vertex_roles(["breaking"]),
+    ///         ApproximationType::Unsubtracted,
+    ///     )],
+    ///     ..Default::default()
+    /// };
+    /// let support = CTIdentifier::new(BTreeSet::from([1]), Some(BTreeSet::from([2])));
+    /// let roles = BTreeSet::from(["breaking".to_string()]);
+    /// // A proper subgraph with a breaking vertex is not subtracted; the whole graph is.
+    /// assert_eq!(
+    ///     settings.approximation_scheme_for_support(&support, &roles, true, 0, false),
+    ///     ApproximationType::Unsubtracted
+    /// );
+    /// assert_eq!(
+    ///     settings.approximation_scheme_for_support(&support, &roles, false, 0, false),
+    ///     ApproximationType::MUV
+    /// );
+    /// ```
+    pub fn approximation_scheme_for_support(
+        &self,
+        ct_identifier: &CTIdentifier,
+        support_roles: &BTreeSet<String>,
+        proper: bool,
+        dod: i32,
+        has_massive_externals: bool,
+    ) -> ApproximationType {
+        if proper
+            && let Some(rule) = self.overrides.iter().find(|rule| {
+                let rule_id = &rule.ct_identifier;
+                rule_id
+                    .vertex_roles
+                    .as_ref()
+                    .is_some_and(|roles| !roles.is_disjoint(support_roles))
+                    && (rule_id.external_pdg_set.is_empty()
+                        || rule_id.external_pdg_set == ct_identifier.external_pdg_set)
+                    && rule_id.internal_pdg_set.as_ref().is_none_or(|internal| {
+                        ct_identifier.internal_pdg_set.as_ref() == Some(internal)
+                    })
+            })
         {
             return rule.prescription;
         }
 
-        if let Some(rule) = self.overrides.iter().find(|rule| {
+        let without_roles = || {
+            self.overrides
+                .iter()
+                .filter(|rule| rule.ct_identifier.vertex_roles.is_none())
+        };
+        if let Some(rule) =
+            without_roles().find(|rule| rule.ct_identifier.matches_exactly(ct_identifier))
+        {
+            return rule.prescription;
+        }
+
+        if let Some(rule) = without_roles().find(|rule| {
             rule.ct_identifier.internal_pdg_set.is_none()
                 && rule.ct_identifier.matches(ct_identifier)
         }) {
@@ -597,7 +724,8 @@ impl Display for FinalIntegrandDimension {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+// `Debug` is written by hand below: its text is a cache key.
+#[derive(Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
 #[cfg_attr(
     feature = "python_api",
     pyo3::pyclass(from_py_object, get_all, set_all)
@@ -634,6 +762,70 @@ pub struct UVgenerationSettings {
     /// Vakint backend configuration for integrated ultraviolet counterterms.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub vakint: VakintSettings,
+    /// Lorentz and Dirac scheme of the UV forest: `conventional` (default), `bmhv` or `bmhv_direct`.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub lorentz_scheme: UvLorentzScheme,
+    /// Diagnostic of the forest's child counterterms: the Taylor expansion of the root (the whole graph) keeps this many orders beyond its degree (0: the counterterm). With correct children the extra orders have no pole.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub root_extra_taylor_order: u32,
+}
+
+/// The derived text of the fields, with `lorentz_scheme` omitted at its
+/// default and `root_extra_taylor_order` omitted at zero. The `Debug` text of
+/// the settings is a cache key (R\*'s insertion values and the context of
+/// its Delta store key on it), so a field added with its default value must
+/// leave the text unchanged; a non-default value is named.
+///
+/// ```
+/// use gammalooprs::uv::{BmhvSchemeSettings, UVgenerationSettings, UvLorentzScheme};
+///
+/// let settings = UVgenerationSettings::default();
+/// let text = format!("{settings:?}");
+/// assert!(!text.contains("lorentz_scheme") && !text.contains("root_extra_taylor_order"));
+/// let diagnostic = UVgenerationSettings {
+///     lorentz_scheme: UvLorentzScheme::Bmhv(BmhvSchemeSettings::default()),
+///     root_extra_taylor_order: 2,
+///     ..Default::default()
+/// };
+/// let text = format!("{diagnostic:?}");
+/// assert!(text.contains("lorentz_scheme: Bmhv(") && text.contains("root_extra_taylor_order: 2"));
+/// ```
+impl std::fmt::Debug for UVgenerationSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            softct,
+            generate_integrated,
+            subtract_uv,
+            final_integrand,
+            add_marker,
+            keep_marker,
+            inner_products,
+            orchestrator,
+            renormalization_prescription,
+            vakint,
+            lorentz_scheme,
+            root_extra_taylor_order,
+        } = self;
+        let mut debug = f.debug_struct("UVgenerationSettings");
+        debug
+            .field("softct", softct)
+            .field("generate_integrated", generate_integrated)
+            .field("subtract_uv", subtract_uv)
+            .field("final_integrand", final_integrand)
+            .field("add_marker", add_marker)
+            .field("keep_marker", keep_marker)
+            .field("inner_products", inner_products)
+            .field("orchestrator", orchestrator)
+            .field("renormalization_prescription", renormalization_prescription)
+            .field("vakint", vakint);
+        if !lorentz_scheme.is_conventional() {
+            debug.field("lorentz_scheme", lorentz_scheme);
+        }
+        if *root_extra_taylor_order != 0 {
+            debug.field("root_extra_taylor_order", root_extra_taylor_order);
+        }
+        debug.finish()
+    }
 }
 
 impl Default for UVgenerationSettings {
@@ -649,6 +841,8 @@ impl Default for UVgenerationSettings {
             keep_marker: true,
             renormalization_prescription: RenormalizationPrescriptionSettings::default(),
             vakint: VakintSettings::default(),
+            lorentz_scheme: UvLorentzScheme::default(),
+            root_extra_taylor_order: 0,
         }
     }
 }
@@ -930,6 +1124,125 @@ mod tests {
             ),
             ApproximationType::MUV
         );
+    }
+
+    /// The rule on vertex roles of the BMHV scheme: it applies to proper
+    /// subgraphs only, before the particle-content rules, and the
+    /// particle-content rules ignore it.
+    #[test]
+    fn renormalization_prescription_role_rule_precedence() {
+        let support = CTIdentifier::new(pdg_set([1]), Some(pdg_set([1, 22])));
+        let breaking = BTreeSet::from(["breaking".to_string()]);
+        let tree = BTreeSet::from(["tree".to_string()]);
+        let role_rule = CTRenormalizationRule::new(
+            CTIdentifier::with_vertex_roles(["breaking"]),
+            ApproximationType::Unsubtracted,
+        );
+        let pdg_rule = CTRenormalizationRule::new(support.clone(), ApproximationType::OS);
+        for overrides in [
+            vec![role_rule.clone(), pdg_rule.clone()],
+            vec![pdg_rule.clone(), role_rule.clone()],
+        ] {
+            let settings = RenormalizationPrescriptionSettings {
+                overrides,
+                ..Default::default()
+            };
+            // (1) a proper subgraph with a breaking vertex: the role rule, in
+            // either list order.
+            assert_eq!(
+                settings.approximation_scheme_for_support(&support, &breaking, true, 0, false),
+                ApproximationType::Unsubtracted
+            );
+            // The whole graph, or no breaking vertex: the particle-content rule.
+            assert_eq!(
+                settings.approximation_scheme_for_support(&support, &breaking, false, 0, false),
+                ApproximationType::OS
+            );
+            assert_eq!(
+                settings.approximation_scheme_for_support(&support, &tree, true, 0, false),
+                ApproximationType::OS
+            );
+            // Without roles the old entry point sees the particle-content rule.
+            assert_eq!(
+                settings.approximation_scheme_for(&support, 0, false),
+                ApproximationType::OS
+            );
+        }
+        // A role rule with an empty boundary never matches through the
+        // particle-content passes.
+        let settings = RenormalizationPrescriptionSettings {
+            overrides: vec![role_rule.clone()],
+            ..Default::default()
+        };
+        assert_eq!(
+            settings.approximation_scheme_for(&CTIdentifier::default(), 0, false),
+            ApproximationType::MUV
+        );
+        // A role rule with particle content matches only that content.
+        let narrowed = RenormalizationPrescriptionSettings {
+            overrides: vec![CTRenormalizationRule::new(
+                CTIdentifier {
+                    external_pdg_set: pdg_set([2]),
+                    ..CTIdentifier::with_vertex_roles(["breaking"])
+                },
+                ApproximationType::Unsubtracted,
+            )],
+            ..Default::default()
+        };
+        assert_eq!(
+            narrowed.approximation_scheme_for_support(&support, &breaking, true, 0, false),
+            ApproximationType::MUV
+        );
+        // Serialisation: the roles are omitted when absent and round-trip.
+        assert!(
+            !serde_json::to_string(&support)
+                .unwrap()
+                .contains("vertex_roles")
+        );
+        let text = serde_json::to_string(&role_rule).unwrap();
+        assert_eq!(
+            serde_json::from_str::<CTRenormalizationRule>(&text).unwrap(),
+            role_rule
+        );
+    }
+
+    /// The `Debug` text of a `CTIdentifier` and of an override without roles is
+    /// the text of the derived implementation of the fields that existed
+    /// before the roles (R* keys a store on the `Debug` text of the settings).
+    #[test]
+    fn ct_identifier_debug_text_is_unchanged_without_roles() {
+        mod before {
+            use std::collections::BTreeSet;
+            #[derive(Debug)]
+            #[allow(dead_code)]
+            pub struct CTIdentifier {
+                pub external_pdg_set: BTreeSet<isize>,
+                pub internal_pdg_set: Option<BTreeSet<isize>>,
+            }
+            #[derive(Debug)]
+            #[allow(dead_code)]
+            pub struct CTRenormalizationRule {
+                pub ct_identifier: CTIdentifier,
+                pub prescription: super::ApproximationType,
+            }
+        }
+        for internal in [None, Some(pdg_set([1, 22]))] {
+            let identifier = CTIdentifier::new(pdg_set([-1, 1]), internal.clone());
+            let old = before::CTIdentifier {
+                external_pdg_set: pdg_set([-1, 1]),
+                internal_pdg_set: internal.clone(),
+            };
+            assert_eq!(format!("{identifier:?}"), format!("{old:?}"));
+            assert_eq!(format!("{identifier:#?}"), format!("{old:#?}"));
+            let rule = CTRenormalizationRule::new(identifier, ApproximationType::PolePart);
+            let old_rule = before::CTRenormalizationRule {
+                ct_identifier: old,
+                prescription: ApproximationType::PolePart,
+            };
+            assert_eq!(format!("{rule:?}"), format!("{old_rule:?}"));
+        }
+        let with_roles = CTIdentifier::with_vertex_roles(["breaking"]);
+        assert!(format!("{with_roles:?}").contains("vertex_roles"));
     }
 
     #[test]

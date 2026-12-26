@@ -1,0 +1,18 @@
+{
+ "what": "inputs of src/uv/degree_tests.rs",
+ "model": "the operators S0 and Delta1 (tree level) of the model file with sha256 1d60ac401bbd49990a6808a0b1732f500675c0e6178c919ee82d086c7ee0a3bc",
+ "graphs": "nine three-loop graphs as generated; gh_G_D_Dbar-601bb7f20b698e86_3456_6453 is gh_G_D_Dbar-601bb7f20b698e86 with its internal lines 3, 4, 5, 6 renumbered to 6, 4, 5, 3 (same graph)",
+ "sha256": {
+  "gh_G_D_Dbar-601bb7f20b698e86.dot": "dd7df0bbedcb9eff7710fd7f11f4a10069dab2cecf67b851d2c32f14ba1cc0d0",
+  "gh_W_Q_Qbar-603dc7ad2926a5e4.dot": "80e37d1110f758019b704f2f26b9086997c66782b66c9d51e2a4539d24da289f",
+  "W_W_gh_W-60486d09efb0ed86.dot": "f4f6e9e7672f1f105605388ffe93450c5461e37c37bf73964431955bf8939bd1",
+  "D_Dbar-6067573a809a3317.dot": "d293f1465a2dd3e0f221abccca0a8e48efb65f22c1a7514b7dc9f60c6e402e93",
+  "gh_G_D_Dbar-601bb7f20b698e86_3456_6453.dot": "29d69b6cbf358b6ddfeaeb7ecee0c1fe537c67b4dee010d7e2c6d27f5ad2ec62",
+  "G_gh_G-626eec7f15906552.dot": "d3edcbd68dc37f4eace5de33b5aea904e3c490ee75a915837b2bcd6c3a42169e",
+  "W_gh_W-628a68e632ad4db9.dot": "8373d0f3eb261c2768df87db9d556e2dc41ae918a8aa27da63f3f4f05b1fdef7",
+  "W_W_W_gh_W-601cd3ec2c6ed732.dot": "1ce4838046233840f40d90ee8078795cb469c048f4003ab70ec5d22c72f29cf4",
+  "gh_W_gh_W_src_gh_W-4a24c83862ad9e4a.dot": "ee94fc3bc59fa50c6756f5e4d63153177097e0b8f1c1db9b4399415e60c5f9f5",
+  "gh_W_gh_W_src_gh_W-143eaba884f97bec.dot": "d30c86b05b75eeeb37a7681cc30203372302b7f24019d63f86de28edc6ab27b4",
+  "sm_ng_tree.json.gz": "570f0b7b106fba002b394511684e6bd897bb2993ae31b1b41dd0e178d3e0ea1d"
+ }
+}

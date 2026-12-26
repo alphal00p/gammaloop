@@ -1,0 +1,19 @@
+digraph toy_a {
+  num = "1";
+  overall_factor = "1";
+  overall_factor_evaluated = "1";
+  projector = "1";
+  vA [int_id="V_A" dod="2" num="Q(3,spenso::mink(UFO::d,edge(3,1)))*Q(1,spenso::mink(UFO::d,edge(3,1)))"];
+  vB [int_id="V_B" dod="0" num="1"];
+  vC [int_id="V_C" dod="2" num="Q(5,spenso::mink(UFO::dh,edge(5,1)))*Q(5,spenso::mink(UFO::dh,edge(5,1)))"];
+  vD [int_id="V_D" dod="0" num="1"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext0 -> vB [id=0 dir=none sink="{ufo_order:0}" dod="-2" num="1" particle="G"];
+  vA -> ext1 [id=1 dir=none source="{ufo_order:0}" dod="-2" num="1" particle="E"];
+  vB -> vA [id=2 dir=none source="{ufo_order:2}" sink="{ufo_order:2}" dod="-2" num="1" particle="S"];
+  vA -> vD [id=3 dir=none source="{ufo_order:1}" sink="{ufo_order:0}" dod="-2" lmb_id="0" num="1" particle="F"];
+  vD -> vC [id=4 dir=none source="{ufo_order:1}" sink="{ufo_order:1}" dod="-2" lmb_id="1" num="1" particle="H"];
+  vD -> vC [id=5 dir=none source="{ufo_order:2}" sink="{ufo_order:2}" dod="-2" num="1" particle="H"];
+  vB -> vC [id=6 dir=none source="{ufo_order:1}" sink="{ufo_order:0}" dod="-2" num="1" particle="G"];
+}

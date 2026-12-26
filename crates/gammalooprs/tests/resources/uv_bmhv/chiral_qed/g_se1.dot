@@ -1,0 +1,19 @@
+digraph g_se1 {
+  num = "1";
+  overall_factor = "-1";
+  overall_factor_evaluated = "-1";
+  projector = "1";
+  vD [int_id="V_DELTA" dod="1" num="spenso::gamma(spenso::bis(4,hedge(2)),spenso::bis(4,cqed::vD_s1),spenso::mink(UFO::dh,cqed::vD_y1))*Q(5,spenso::mink(UFO::dh,cqed::vD_y1))*spenso::projm(spenso::bis(4,cqed::vD_s1),spenso::bis(4,hedge(9)))-spenso::gamma(spenso::bis(4,hedge(2)),spenso::bis(4,cqed::vD_s2),spenso::mink(UFO::dh,cqed::vD_y2))*Q(2,spenso::mink(UFO::dh,cqed::vD_y2))*spenso::projp(spenso::bis(4,cqed::vD_s2),spenso::bis(4,hedge(9)))"];
+  vN [int_id="V_AFF" dod="0" num="1𝑖*spenso::gamma(spenso::bis(4,hedge(4)),spenso::bis(4,cqed::vN_s),spenso::mink(4,hedge(1)))*spenso::projp(spenso::bis(4,cqed::vN_s),spenso::bis(4,hedge(3)))"];
+  vS [int_id="V_AFF" dod="0" num="1𝑖*spenso::gamma(spenso::bis(4,hedge(6)),spenso::bis(4,cqed::vS_s),spenso::mink(4,cqed::vS_x))*spenso::PiBar(spenso::mink(UFO::d,hedge(11)),spenso::mink(4,cqed::vS_x))*spenso::projp(spenso::bis(4,cqed::vS_s),spenso::bis(4,hedge(5)))"];
+  vR [int_id="V_AFF" dod="0" num="1𝑖*spenso::gamma(spenso::bis(4,hedge(8)),spenso::bis(4,cqed::vR_s),spenso::mink(4,cqed::vR_x))*spenso::PiBar(spenso::mink(UFO::d,hedge(10)),spenso::mink(4,cqed::vR_x))*spenso::projp(spenso::bis(4,cqed::vR_s),spenso::bis(4,hedge(7)))"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext0 -> vD:0 [id=0 dir=none sink="{ufo_order:0}" dod="-2" num="1" particle="gh"];
+  vN:1 -> ext1 [id=1 dir=none source="{ufo_order:0}" dod="-2" num="1" particle="A"];
+  vD:2 -> vN:3 [id=2 source="{ufo_order:2}" sink="{ufo_order:1}" dod="-1" num="1𝑖*Q(2,spenso::mink(UFO::d,edge(2,1)))*spenso::gamma(spenso::bis(4,hedge(3)),spenso::bis(4,hedge(2)),spenso::mink(UFO::d,edge(2,1)))" particle="psi"];
+  vN:4 -> vS:5 [id=3 source="{ufo_order:2}" sink="{ufo_order:1}" dod="-1" lmb_id="0" num="1𝑖*Q(3,spenso::mink(UFO::d,edge(3,1)))*spenso::gamma(spenso::bis(4,hedge(5)),spenso::bis(4,hedge(4)),spenso::mink(UFO::d,edge(3,1)))" particle="psi"];
+  vS:6 -> vR:7 [id=4 source="{ufo_order:2}" sink="{ufo_order:1}" dod="-1" lmb_id="1" num="1𝑖*Q(4,spenso::mink(UFO::d,edge(4,1)))*spenso::gamma(spenso::bis(4,hedge(7)),spenso::bis(4,hedge(6)),spenso::mink(UFO::d,edge(4,1)))" particle="psi"];
+  vR:8 -> vD:9 [id=5 source="{ufo_order:2}" sink="{ufo_order:1}" dod="-1" num="1𝑖*Q(5,spenso::mink(UFO::d,edge(5,1)))*spenso::gamma(spenso::bis(4,hedge(9)),spenso::bis(4,hedge(8)),spenso::mink(UFO::d,edge(5,1)))" particle="psi"];
+  vR:10 -> vS:11 [id=6 dir=none source="{ufo_order:0}" sink="{ufo_order:0}" dod="-2" num="-1𝑖*spenso::g(spenso::mink(UFO::d,hedge(10)),spenso::mink(UFO::d,hedge(11)))" particle="A"];
+}

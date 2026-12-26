@@ -216,7 +216,7 @@ impl DOD for AtomView<'_> {
         let dod = series.get_trailing_exponent();
 
         if dod.is_integer() {
-            -(dod.numerator().to_i64().unwrap() as i32)
+            exact_dod(&dod).unwrap_or_else(|e| panic!("{e} for {self}"))
         } else {
             panic!("{dod} for {self}")
         }
@@ -253,4 +253,47 @@ fn test_dod() {
     assert_eq!(-2, atom2.edge_dod(e1));
     assert_eq!(1, atom3.edge_dod(e1));
     assert_eq!(1, atom3.edge_dod(e2));
+}
+
+/// The degree of divergence `-n` of the trailing exponent `n` of a rescaling series, exactly in `i32` (a cast of
+/// `n.to_i64()` would truncate a numerator beyond 32 bits), or the refusal by name.
+///
+/// The DOD sites REFUSE BY A NAMED PANIC, not by `Err`. Their callers return a plain `i32`: the DOD of a subgraph
+/// (`uv_graph.rs`, two sites) and the DOD of an edge (`DOD::edge_dod` above). They keep their failure mode, a panic,
+/// as for a fractional exponent; the panic message is this refusal's text, `REFUSED [NotExactInteger] at
+/// utils::symbolica_ext::exact_dod: ... for <expression>`.
+///
+/// In `gammaloop renormalize` the engine catches the panic of each attempt (`catch_unwind`). A panic is not a named
+/// refusal, so the graph is tried again, up to `MAX_ATTEMPTS` = 2; the same input fails the same way. The graph is
+/// then written as a record of status `failed` whose error reads `panic: REFUSED [NotExactInteger] ...`. A value is
+/// never written.
+pub(crate) fn exact_dod(
+    trailing: &symbolica::domains::rational::Rational,
+) -> Result<i32, feynkit_renorm::exact_int::ExactIntError> {
+    const SITE: &str = "utils::symbolica_ext::exact_dod";
+    let Some(n) = trailing.numerator().to_i64() else {
+        return Err(feynkit_renorm::exact_int::ExactIntError::new(
+            SITE,
+            "a trailing exponent beyond 64 bits",
+            trailing,
+        ));
+    };
+    feynkit_renorm::exact_int::narrow(SITE, "a degree of divergence", -i128::from(n))
+}
+
+#[cfg(test)]
+mod exact_int_sites {
+    //! Exact integers: `exact_dod`.
+    use super::*;
+    use symbolica::domains::{integer::Integer, rational::Rational};
+
+    #[test]
+    fn a_degree_of_divergence_is_exact_or_refused() {
+        assert_eq!(exact_dod(&Rational::from((-2, 1))), Ok(2));
+        assert_eq!(exact_dod(&Rational::from((5, 1))), Ok(-5));
+        // the old `as i32` read -(2^32 + 2) as -2
+        let e = exact_dod(&Rational::from((-(1i64 << 32) - 2, 1))).unwrap_err();
+        assert_eq!(e.site, "utils::symbolica_ext::exact_dod");
+        assert!(exact_dod(&Rational::from(Integer::from(1i128 << 70))).is_err());
+    }
 }

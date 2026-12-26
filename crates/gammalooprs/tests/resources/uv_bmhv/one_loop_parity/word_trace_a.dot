@@ -1,0 +1,18 @@
+digraph word_trace_a {
+  num = "1";
+  overall_factor = "1";
+  overall_factor_evaluated = "1";
+  projector = "1";
+  v1 [int_id="V_SSS" dod="0" num="1"];
+  v2 [int_id="V_SSS" dod="0" num="1"];
+  v3 [int_id="V_SSS" dod="2" num="spenso::gamma(spenso::bis(4,pw::a),spenso::bis(4,pw::b),spenso::mink(UFO::d,pw::x))*Q(5,spenso::mink(UFO::d,pw::x))*spenso::gamma(spenso::bis(4,pw::b),spenso::bis(4,pw::c),spenso::mink(UFO::d,pw::s))*spenso::gamma(spenso::bis(4,pw::c),spenso::bis(4,pw::e),spenso::mink(UFO::d,pw::y))*Q(5,spenso::mink(UFO::d,pw::y))*spenso::gamma(spenso::bis(4,pw::e),spenso::bis(4,pw::a),spenso::mink(UFO::d,pw::s))"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext2 [style=invis];
+  ext0 -> v1:0 [id=0 dir=none sink="{ufo_order:0}" dod="-2" num="1" particle="S"];
+  ext1 -> v2:1 [id=1 dir=none sink="{ufo_order:0}" dod="-2" num="1" particle="S"];
+  v3:2 -> ext2 [id=2 dir=none source="{ufo_order:0}" dod="-2" num="1" particle="S"];
+  v1:3 -> v2:4 [id=3 dir=none source="{ufo_order:1}" sink="{ufo_order:1}" dod="-2" num="1" particle="S"];
+  v2:5 -> v3:6 [id=4 dir=none source="{ufo_order:2}" sink="{ufo_order:1}" dod="-2" num="1" particle="S"];
+  v3:7 -> v1:8 [id=5 dir=none source="{ufo_order:2}" sink="{ufo_order:2}" dod="-2" lmb_id="0" num="1" particle="S"];
+}

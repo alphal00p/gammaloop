@@ -1499,6 +1499,9 @@ impl RStarPlan {
         marked_edge: Option<EdgeIndex>,
         settings: &UVgenerationSettings,
     ) -> Result<Self> {
+        if !settings.lorentz_scheme.is_conventional() {
+            return Err(crate::uv::lorentz::LorentzError::RstarNeedsConventional.into());
+        }
         ensure!(
             marked_edge.is_none_or(|marked| graph
                 .iter_edges_of(&support)
@@ -1530,7 +1533,7 @@ impl RStarPlan {
             ..settings.clone()
         };
         let mut catalogue =
-            graph.classified_spinneys(&support, model, &ms_settings, &graph.loop_momentum_basis);
+            graph.classified_spinneys(&support, model, &ms_settings, &graph.loop_momentum_basis)?;
         catalogue.sort_by(|left, right| {
             left.filter()
                 .n_included()
@@ -2974,7 +2977,7 @@ pub(super) mod tests {
             .into_iter()
             .find(|spinney| spinney.filter == mixed)
             .expect("the summed degree admits the mixed cycle union before classification");
-        assert!(Spinney::new(candidate, &graph, &graph.loop_momentum_basis).is_none());
+        assert!(Spinney::new(candidate, &graph, &graph.loop_momentum_basis)?.is_none());
 
         let model = load_generic_model("sm");
         let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(7), &Default::default())?;

@@ -17,6 +17,8 @@ build = "build.rs"
 bench = false
 
 [dependencies]
+# the one canonical form of summed labels in forest records (uv::bmhv_order1)
+feynkit-renorm = { version = "0.1.0", path = "../feynkit-renorm" }
 ahash = { workspace = true, features = ["serde"] }
 base62 = "2.2.4"
 bincode = { workspace = true, features = ["serde"] }
@@ -144,6 +146,7 @@ features = [
 ]
 
 [dev-dependencies]
+# the port's canonical form of summed labels, written by the forest runner (tests/uv_bmhv_order1.rs)
 criterion = { version = "0.5", features = ["html_reports"] }
 insta = { workspace = true, features = ["json", "ron", "serde", "toml"] }
 # oneloop_bridge = { git = "https://github.com/SecretGmG/OneLOopBridge", version = "0.2.0" }

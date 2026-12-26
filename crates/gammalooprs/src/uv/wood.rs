@@ -2,7 +2,10 @@ use crate::{
     debug_tags,
     graph::{Graph, LoopMomentumBasis},
     model::Model,
-    uv::{Spinney, UVgenerationSettings, approx::CutStructure, forest::CutForests},
+    uv::{
+        DivergentWithoutBasis, Spinney, UVgenerationSettings, approx::CutStructure,
+        forest::CutForests,
+    },
 };
 use gammaloop_tracing_filter::{LogMessage, debug_instrument};
 use slotmap::SecondaryMap;
@@ -34,7 +37,7 @@ impl CutWoods {
         graph: &Graph,
         model: &Model,
         settings: &UVgenerationSettings,
-    ) -> Self {
+    ) -> Result<Self, DivergentWithoutBasis> {
         let mut woods = vec![];
         let mut vakint_settings = vec![];
         for cut in cuts.cuts.iter() {
@@ -42,8 +45,12 @@ impl CutWoods {
             subgraph.subtract_with(&graph.initial_state_cut.left);
             subgraph.subtract_with(&cut.union);
 
-            let spinneys =
-                graph.classified_spinneys(&subgraph, model, settings, &graph.loop_momentum_basis);
+            let spinneys = graph.classified_spinneys(
+                &subgraph,
+                model,
+                settings,
+                &graph.loop_momentum_basis,
+            )?;
 
             for spinney in spinneys.iter() {
                 debug_tags!(#uv, #graph, #spinney,#generation;
@@ -64,11 +71,11 @@ impl CutWoods {
             vakint_settings.push(lvk_settings);
             woods.push(wood);
         }
-        CutWoods {
+        Ok(CutWoods {
             cuts,
             woods,
             settings: vakint_settings,
-        }
+        })
     }
 
     pub(crate) fn unfold(self, graph: &Graph) -> CutForests {

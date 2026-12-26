@@ -2495,6 +2495,7 @@ dependencies = [
  "feynkit-graph",
  "feynkit-kinematics",
  "feynkit-model",
+ "feynkit-renorm",
  "feynkit-tensor",
  "gammaloop-tracing-filter",
  "gammaloop-workspace-hack",

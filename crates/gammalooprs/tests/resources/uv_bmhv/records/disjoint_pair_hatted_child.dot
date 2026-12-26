@@ -1,0 +1,24 @@
+digraph toy_disjoint_pair_hatted_child {
+  num = "1";
+  overall_factor = "1";
+  overall_factor_evaluated = "1";
+  projector = "1";
+  vA [int_id="V_D" dod="2" num="Q(2,spenso::mink(UFO::d,edge(2,1)))*Q(2,spenso::mink(UFO::d,edge(2,1)))"];
+  vB [int_id="V_D" dod="0" num="1"];
+  x1 [int_id="V_D" dod="0" num="1"];
+  x2 [int_id="V_C" dod="2" num="Q(4,spenso::mink(UFO::dh,edge(4,1)))*Q(4,spenso::mink(UFO::dh,edge(4,1)))"];
+  y1 [int_id="V_D" dod="2" num="Q(7,spenso::mink(UFO::dh,edge(7,1)))*Q(7,spenso::mink(UFO::dh,edge(7,1)))"];
+  y2 [int_id="V_D" dod="0" num="1"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext0 -> vA [id=0 dir=none sink="{ufo_order:0}" dod="-2" num="1" particle="F"];
+  vB -> ext1 [id=1 dir=none source="{ufo_order:0}" dod="-2" num="1" particle="F"];
+  vA -> x1 [id=2 dir=none source="{ufo_order:1}" sink="{ufo_order:0}" dod="-2" lmb_id="0" num="1" particle="H"];
+  x1 -> x2 [id=3 dir=none source="{ufo_order:1}" sink="{ufo_order:0}" dod="-2" lmb_id="1" num="1" particle="H"];
+  x1 -> x2 [id=4 dir=none source="{ufo_order:2}" sink="{ufo_order:1}" dod="-2" num="1" particle="H"];
+  x2 -> vB [id=5 dir=none source="{ufo_order:2}" sink="{ufo_order:1}" dod="-2" num="1" particle="H"];
+  vA -> y1 [id=6 dir=none source="{ufo_order:2}" sink="{ufo_order:0}" dod="-2" num="1" particle="H"];
+  y1 -> y2 [id=7 dir=none source="{ufo_order:1}" sink="{ufo_order:0}" dod="-2" lmb_id="2" num="1" particle="H"];
+  y1 -> y2 [id=8 dir=none source="{ufo_order:2}" sink="{ufo_order:1}" dod="-2" num="1" particle="H"];
+  y2 -> vB [id=9 dir=none source="{ufo_order:2}" sink="{ufo_order:2}" dod="-2" num="1" particle="H"];
+}

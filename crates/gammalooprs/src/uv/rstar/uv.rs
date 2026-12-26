@@ -131,7 +131,7 @@ impl<'a> MassiveUvEvaluator<'a> {
             self.model,
             &self.settings,
             &graph.loop_momentum_basis,
-        );
+        )?;
         ensure!(
             catalogue.iter().any(|spinney| spinney.filter() == support),
             "the decorated UV argument has no overall spinney with a compatible momentum basis"

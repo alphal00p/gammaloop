@@ -1,0 +1,104 @@
+{
+ "provenance": {
+  "script": "count_slice.py of this directory",
+  "package": "hepkit_renorm at commit 85a68ac6a, generator route of hepkit_graphs",
+  "model": "sm_one_family_bmhv_bstar_insertions.json",
+  "model_sha256": "00c4e76f8d6bbe26d4b4a68a6fe2f33e7a3d307597c5f141dc43c91377482930", "model_layout": "counted on the writer's own file; the committed one has one entry per line and equals it by value",
+  "python": "3.14.8"
+ },
+ "classes": {
+  "B B": {
+   "bare": {
+    "total": 259,
+    "per_tuple": {
+     "B B": 259
+    }
+   },
+   "insertion_package_forest": {
+    "total": 55,
+    "per_tuple": {
+     "B B": 55
+    }
+   },
+   "insertion_bstar": {
+    "total": 55,
+    "per_tuple": {
+     "B B": 55
+    }
+   }
+  },
+  "B gh_B": {
+   "bare": {
+    "total": 117,
+    "per_tuple": {
+     "B gh_B": 117
+    }
+   },
+   "insertion_package_forest": {
+    "total": 55,
+    "per_tuple": {
+     "B gh_B": 55
+    }
+   },
+   "insertion_bstar": {
+    "total": 22,
+    "per_tuple": {
+     "B gh_B": 22
+    }
+   }
+  },
+  "gh_W L Lbar": {
+   "bare": {
+    "total": 3038,
+    "per_tuple": {
+     "gh_W1 L1 L1~": 0,
+     "gh_W1 L1 L2~": 507,
+     "gh_W1 L2 L1~": 507,
+     "gh_W1 L2 L2~": 0,
+     "gh_W2 L1 L1~": 0,
+     "gh_W2 L1 L2~": 507,
+     "gh_W2 L2 L1~": 507,
+     "gh_W2 L2 L2~": 0,
+     "gh_W3 L1 L1~": 505,
+     "gh_W3 L1 L2~": 0,
+     "gh_W3 L2 L1~": 0,
+     "gh_W3 L2 L2~": 505
+    }
+   },
+   "insertion_package_forest": {
+    "total": 486,
+    "per_tuple": {
+     "gh_W1 L1 L1~": 0,
+     "gh_W1 L1 L2~": 81,
+     "gh_W1 L2 L1~": 81,
+     "gh_W1 L2 L2~": 0,
+     "gh_W2 L1 L1~": 0,
+     "gh_W2 L1 L2~": 81,
+     "gh_W2 L2 L1~": 81,
+     "gh_W2 L2 L2~": 0,
+     "gh_W3 L1 L1~": 81,
+     "gh_W3 L1 L2~": 0,
+     "gh_W3 L2 L1~": 0,
+     "gh_W3 L2 L2~": 81
+    }
+   },
+   "insertion_bstar": {
+    "total": 204,
+    "per_tuple": {
+     "gh_W1 L1 L1~": 0,
+     "gh_W1 L1 L2~": 34,
+     "gh_W1 L2 L1~": 34,
+     "gh_W1 L2 L2~": 0,
+     "gh_W2 L1 L1~": 0,
+     "gh_W2 L1 L2~": 34,
+     "gh_W2 L2 L1~": 34,
+     "gh_W2 L2 L2~": 0,
+     "gh_W3 L1 L1~": 34,
+     "gh_W3 L1 L2~": 0,
+     "gh_W3 L2 L1~": 0,
+     "gh_W3 L2 L2~": 34
+    }
+   }
+  }
+ }
+}

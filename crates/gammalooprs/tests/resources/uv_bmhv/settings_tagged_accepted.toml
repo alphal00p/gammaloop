@@ -1,0 +1,14 @@
+[global.generation.uv]
+generate_integrated = true
+[global.generation.uv.lorentz_scheme]
+scheme = "bmhv"
+max_split_gammas = 1000
+[global.generation.uv.vakint]
+evaluation_methods = ["rustred"]
+n_cores = 1
+[global.generation.uv.renormalization_prescription]
+log_divergent = "PolePart"
+massive_power_divergent = "PolePart"
+massless_power_divergent = "PolePart"
+[global.log_style]
+include_fields = true

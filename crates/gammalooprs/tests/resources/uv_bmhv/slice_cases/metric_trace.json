@@ -1,0 +1,10 @@
+{
+  "provenance": {
+    "description": "The closed bosonic metric trace of the BMHV scheme (one loop): a closed full metric g_d(a,a) times the one-loop int khat^2/(k^2+1)^3. Under rule alpha the closed full metric is d = 4 - 2 eps; written as 4 + dh it would give the wrong value below.",
+    "computed_by": "slice_oracle.py of this directory (python3 -I slice_oracle.py, sympy, exact)",
+    "verified_by": "two independent exact computations with separate code: int khat^2/D^3 pole -eta/(2 eps), closed as d (rule alpha) -2 eta/eps, closed as 4 + dh (wrong) eta (eta - 2)/eps",
+    "conventions": "Euclidean, int d^dk/pi^(d/2) exp(gamma_E eps) d khat^2/(k^2+m^2)^3, d = 4 - 2 eps, h = dh = -2 eta; the pole does not depend on m"
+  },
+  "pole": "-2*eta/eps",
+  "pole_with_four_plus_dh": "(eta^2-2*eta)/eps"
+}

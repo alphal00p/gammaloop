@@ -1,0 +1,29 @@
+{
+  "provenance": {
+    "description": "Exact pole coefficients of the two-loop toy with one evanescent insertion (the nested toy of toy_nested.py; graphs of this directory), bookkeeping B, per graph. Keys are coefficients of eta^r / eps^k of K_f T Rbar_eta G in the oracle's units.",
+    "oracle": "toy_nested.py (exact, massless G-functions; arguments '2 1 l+k kp') and toy_two_loop.py (vacuum integrals with the auxiliary mass on every line), both in this directory",
+    "computed_by": "python3 -I toy_nested.py 2 1 l+k kp (graph (a) with its subtraction, the physical sum eta/(72 eps^2) - 5 eta/(432 eps)) and python3 -I toy_two_loop.py (graph (a) per p^2 and phat^2, (c'), the sum; its variant 'naive' (kappa = 0) gives the mutated values -89/432 and -77/432; the log(M^2) coefficient 1/36 of graph (a) at eta/eps is its term 12 Lm/432, Lm = log M^2), sympy, exact. The closed metric trace of graph (a) (metric_trace_graph_a_physical), the eta^2 key and its mutated value have no script in the repository: see verified_by",
+    "verified_by": "every value by two independent exact computations with separate code; the closed metric trace of graph (a) and the eta^2 key G_{eta^2,log} (graph eta_squared.dot: int khat_2^2 (khat_1+khat_2)^2/[k_1^2 (k_1+k_2)^2 (k_2^2)^4], k_1 the child's loop) with its mutated value by two independent exact computations with separate code; the ratio of the FeynKit-generated graph (a) (stored overall factor GrassmannSign(1)/AutG(2)) to graph_a.dot by hand from the toy model: the Wick sign +1, the symmetry factor 1/2 (the two H lines of the bubble exchanged), 2 from USS_HAT_23 = phat_2^2 + phat_3^2 against the DOT vertex's single phat^2 (the bubble's two H lines give equal integrals), the vertices and propagators of the toy model carry no other factor, so the ratio is the coupling product; checked by an independent reading of the factors and a run of both graphs (ratio 2*GC_DELTA*GC_B*GC_A*GC_D/AutG(2) with AutG left unevaluated)",
+    "conventions": "Euclidean, mu = 1, measure exp(gamma_E eps) d^dk/pi^(d/2) per loop, d = 4 - 2 eps, dh = -2 eta, external momentum in 4 + dh: p^2 = pb2 + ph2 (pb2 = pbar^2, ph2 = phat^2); k2, kh2: the full and hatted squares of the child's external momentum. GammaLoop's keys are -(c^L) times these with every square read as the Minkowski square (the toy's integrands: one sign per key, derived in the test)."
+  },
+  "calibration_bubble": "1/eps",
+  "child": "(kh2/3+eta*k2/6)/eps",
+  "graph_a": "pb2*(eta/(72*eps^2)-17*eta/(432*eps))+ph2*((1/36+eta/72)/eps^2-(1/108+17*eta/432)/eps)",
+  "graph_c_prime": "pb2*eta/(36*eps)+ph2*(eta-1)/(36*eps)",
+  "sum_physical": "pb2*(eta/(72*eps^2)-5*eta/(432*eps))",
+  "ratios": {
+    "graph_a_eta1_k1_over_eta1_k2": "-17/6",
+    "sum_eta1_k1_over_eta1_k2": "-5/6",
+    "c_prime_eta1_k1_over_graph_a_eta1_k2": "2"
+  },
+  "mutated": {
+    "description": "the child's UV mass mUV counted soft in the local Taylor step (crates/gammalooprs/src/uv/approx/local_4d.rs): the eta/eps coefficient at pb2 of graph (a) and of the sum, shift -1/6 at pb2 and -eta/6 at ph2; the eta/eps^2 keys unchanged; the eta^2 key: shift -eta^2/6 at 1/eps",
+    "graph_a": "pb2*(eta/(72*eps^2)-89*eta/(432*eps))+ph2*((1/36+eta/72)/eps^2-(1/108+17*eta/432+eta/6)/eps)",
+    "sum_physical": "pb2*(eta/(72*eps^2)-77*eta/(432*eps))",
+    "eta_squared_log": "(eta^2/72+eta/36)/eps^2+(-89*eta^2/432-eta/108)/eps"
+  },
+  "metric_trace_graph_a_physical": "pb2*(eta/(18*eps^2)-5*eta/(27*eps))",
+  "role_rule_graph_a_log_mass_squared_at_eta_over_eps": "pb2/36",
+  "eta_squared_log": "(eta^2/72+eta/36)/eps^2+(-17*eta^2/432-eta/108)/eps",
+  "feynkit_graph_a_over_dot_graph_a": "GC_A*GC_B*GC_D*GC_DELTA"
+}

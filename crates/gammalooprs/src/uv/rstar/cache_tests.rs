@@ -193,7 +193,7 @@ fn pole_depth_preserves_finite_quotient_terms_promoted_by_child_poles() -> Resul
     let vakint = Vakint::new()?;
     let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(4), &settings)?;
     let catalogue =
-        graph.classified_spinneys(&plan.support, &model, &settings, &graph.loop_momentum_basis);
+        graph.classified_spinneys(&plan.support, &model, &settings, &graph.loop_momentum_basis)?;
     let current = ForestNode {
         spinney: catalogue
             .iter()
@@ -246,7 +246,7 @@ fn pole_depth_combines_child_and_dimension_poles_with_open_tensor_ports() -> Res
     let vakint = Vakint::new()?;
     let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(4), &settings)?;
     let catalogue =
-        graph.classified_spinneys(&plan.support, &model, &settings, &graph.loop_momentum_basis);
+        graph.classified_spinneys(&plan.support, &model, &settings, &graph.loop_momentum_basis)?;
     let current = ForestNode {
         spinney: catalogue
             .iter()

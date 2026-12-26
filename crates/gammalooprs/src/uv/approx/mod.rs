@@ -34,12 +34,146 @@ use linnet::half_edge::subgraph::{InternalSubGraph, SuBitGraph, SubSetLike, SubS
 use super::IntegrandExpr;
 use vakint::Vakint;
 
+pub(crate) mod coefficient_alias;
 pub(crate) mod counts;
+pub(crate) mod fast_vacuum_tensor;
 pub mod final_integrand;
 pub mod integrated;
 pub mod local_3d;
 pub mod local_4d;
+pub(crate) mod open_slots;
+#[cfg(test)]
+mod open_slots_tests;
+pub(crate) mod prefactor;
+#[doc(hidden)]
+pub use prefactor::optc_audit;
 pub(crate) mod streamed;
+
+/// Strict fail-closed parser for boolean fast-path / check-mode environment
+/// switches. Accepts only `1`/`on`/`true`/`yes` and `0`/`off`/`false`/`no`
+/// (case-insensitive after trimming). Any other value, including empty strings
+/// or non-UTF-8 bytes, panics immediately rather than silently falling back to
+/// the default.
+pub(crate) fn parse_bool_env_value(var: &str, raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" | "yes" => Ok(true),
+        "0" | "off" | "false" | "no" => Ok(false),
+        other => Err(format!(
+            "invalid value {other:?} for {var}: expected one of 1/on/true/yes or 0/off/false/no"
+        )),
+    }
+}
+
+/// Strict fail-closed parser for boolean fast-path environment variables.
+pub(crate) fn parse_bool_env(var: &str, default: bool) -> bool {
+    match std::env::var(var) {
+        Err(std::env::VarError::NotPresent) => default,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            panic!("invalid non-UTF-8 value for {var}")
+        }
+        Ok(raw) => match parse_bool_env_value(var, &raw) {
+            Ok(v) => v,
+            Err(msg) => panic!("{msg}"),
+        },
+    }
+}
+
+/// Strict fail-closed parser for tri-state (`on` / `off` / `shadow`) fast-path environment
+/// switches.
+pub(crate) fn parse_tri_env_value(
+    var: &str,
+    raw: &str,
+) -> Result<coefficient_alias::FastScalarMode, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" | "yes" => Ok(coefficient_alias::FastScalarMode::On),
+        "0" | "off" | "false" | "no" => Ok(coefficient_alias::FastScalarMode::Off),
+        "shadow" => Ok(coefficient_alias::FastScalarMode::Shadow),
+        other => Err(format!(
+            "invalid value {other:?} for {var}: expected on/off/shadow (or 1/0/true/false/yes/no)"
+        )),
+    }
+}
+
+/// Strict fail-closed resolution of a tri-state fast-path switch `var` from the
+/// value an environment holds (`None`: unset, `default`), or the message the
+/// engine's read panics with (the engine's reads,
+/// `coefficient_alias::fast_scalar_mode_raw` and `fast_restore_mode_raw`, and
+/// the run identity's record, `crate::engine_switches`, share it).
+pub(crate) fn resolve_tri_env(
+    var: &str,
+    raw: Option<&std::ffi::OsStr>,
+    default: coefficient_alias::FastScalarMode,
+) -> Result<coefficient_alias::FastScalarMode, String> {
+    let Some(raw) = raw else {
+        return Ok(default);
+    };
+    let Some(raw) = raw.to_str() else {
+        return Err(format!("invalid non-UTF-8 value for {var}"));
+    };
+    parse_tri_env_value(var, raw)
+}
+
+/// Strict fail-closed parser for unsigned integer environment variables. Rejects empty, negative,
+/// non-numeric, or non-UTF-8 values.
+pub(crate) fn parse_usize_env_value(var: &str, raw: &str) -> Result<usize, String> {
+    let trimmed = raw.trim();
+    trimmed.parse::<usize>().map_err(|_| {
+        format!("invalid value {raw:?} for {var}: expected a non-negative integer")
+    })
+}
+
+/// Strict fail-closed parser for unsigned integer environment variables.
+pub(crate) fn parse_usize_env(var: &str, default: usize) -> usize {
+    match std::env::var(var) {
+        Err(std::env::VarError::NotPresent) => default,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            panic!("invalid non-UTF-8 value for {var}")
+        }
+        Ok(raw) => match parse_usize_env_value(var, &raw) {
+            Ok(v) => v,
+            Err(msg) => panic!("{msg}"),
+        },
+    }
+}
+
+/// Validate and log the effective state of every fast-path and check-mode environment switch once
+/// per process. Called lazily on first switch evaluation so an invalid value on any switch fails
+/// immediately.
+pub(crate) fn log_fast_path_switches_once() {
+    static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    LOGGED.get_or_init(|| {
+        let fast_scalar = coefficient_alias::fast_scalar_mode_raw();
+        let fast_restore = coefficient_alias::fast_restore_mode_raw();
+        let fast_tensor = fast_vacuum_tensor::repo_adapter::enabled_raw();
+        let fast_tensor_check = fast_vacuum_tensor::repo_adapter::check_raw();
+        let early_traces = crate::uv::lorentz::early_traces_enabled_raw();
+        let early_trace_max_terms = crate::uv::lorentz::early_trace_max_terms_raw();
+        let early_trace_max_multi_terms = crate::uv::lorentz::early_trace_max_multi_terms_raw();
+        let direct_materialize = integrated::Integrated::direct_materialize_enabled_raw();
+        let direct_materialize_check = integrated::Integrated::direct_materialize_check_raw();
+        let check_fast_dod = crate::uv::uv_graph::check_fast_dod_raw();
+        let check_algebra = prefactor::check_algebra_raw();
+        let present_path = prefactor::present_path_raw();
+        let word_memo = idenso::dirac::global_word_memo_enabled();
+        tracing::info!(
+            fast_scalar = ?fast_scalar,
+            fast_restore = ?fast_restore,
+            fast_vacuum_tensor = fast_tensor,
+            fast_vacuum_tensor_check = fast_tensor_check,
+            early_traces,
+            early_trace_max_terms,
+            early_trace_max_multi_terms,
+            direct_materialize,
+            direct_materialize_check,
+            check_fast_dod,
+            check_algebra,
+            present_path,
+            word_memo,
+            memo_cap_bytes = open_slots::memo_cap_bytes(),
+            "effective BMHV fast-path and check-mode switches"
+        );
+    });
+}
 
 pub trait Rooted {
     fn root() -> Self;
@@ -178,7 +312,7 @@ impl Approximation {
 
     pub(crate) fn recursion_input_4d(&self, graph: &Graph) -> Result<Full4dCts> {
         Full4dCts::recursion_input(
-            self.local(graph)?,
+            Some(self.local(graph)?),
             self.integrated(graph)?,
             self.renormalization_scheme(),
             self.spinney.subgraph.is_empty(),

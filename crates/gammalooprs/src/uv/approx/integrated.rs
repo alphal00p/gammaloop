@@ -5,7 +5,6 @@ use eyre::{WrapErr, eyre};
 use gammaloop_tracing_filter::debug_instrument;
 use idenso::{
     CookMode, CookSettings, IndexTooling,
-    dirac::GammaSimplifySettings,
     shorthands::UndoShorthands,
     tensor::{AlgebraSettings, ContractSettings, SymbolicNetExt, SymbolicNetParse, SymbolicTensor},
 };
@@ -14,7 +13,7 @@ use linnet::half_edge::{
     HedgeGraph, NodeIndex,
     builder::HedgeGraphBuilder,
     involution::HedgePair,
-    subgraph::{ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike},
+    subgraph::{Inclusion, ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike},
 };
 use spenso::{
     network::{
@@ -26,7 +25,7 @@ use spenso::{
     structure::representation::{BaseRepName, Minkowski, RepName},
 };
 use symbolica::{
-    atom::{Atom, AtomCore, AtomView, FunctionBuilder},
+    atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol},
     domains::atom::AtomField,
     function,
     id::{Pattern, Replacement},
@@ -35,7 +34,11 @@ use symbolica::{
     solve::SolveCoverage,
 };
 use symbolica_utils::ReplaceBuilderExt;
-use vakint::{Vakint, VakintExpression, stage_timing::StageSpan, vakint_symbol};
+use vakint::{Vakint, VakintExpression, stage_timing::StageSpan, vakint_symbol, zero_confirmations};
+
+use super::coefficient_alias::{
+    CoefficientAliases, every_outcome, scalar_memo_counts, vakint_outcomes,
+};
 
 use crate::{
     debug_tags,
@@ -45,11 +48,15 @@ use crate::{
     uv::{
         ApproximationType, UltravioletGraph,
         approx::{ForestNodeLike, Rooted, UVCtx, counts, local_4d::Local4dCts, streamed},
+        lorentz::{LorentzCtx, SpectatorAliases},
         marker::{UvMarker, UvOperation},
         settings::VakintSettings,
         uv_graph::UVE,
     },
 };
+
+static DIRECT_MATERIALIZE_CHECKS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 /// Laurent projections of an integrated counterterm.
 ///
@@ -59,9 +66,44 @@ use crate::{
 pub(crate) struct IntegratedCts {
     expansion: Series<AtomField>,
     scale_power: i64,
+    /// The ACHIEVED window of the value: its deepest pole order and the highest
+    /// order of `epsilon` the integration kept, as the integration ran (`None`:
+    /// the forest's root, no integration).
+    window: Option<Window>,
+}
+
+/// The orders of `epsilon` an integrated value spans: from `epsilon^-poles`
+/// through `epsilon^kmax`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Window {
+    /// The deepest pole order (the loops integrated).
+    pub(crate) poles: i64,
+    /// The highest order kept.
+    pub(crate) kmax: i64,
+}
+
+impl Window {
+    /// The window of a product of values of the windows `factors`: the poles
+    /// add, and the product is known through the lowest `kmax_i - (P - p_i)`
+    /// (`P` the poles of the product); `None` when a factor has none.
+    pub(crate) fn of_product(factors: impl IntoIterator<Item = Option<Self>>) -> Option<Self> {
+        let factors: Vec<Self> = factors.into_iter().collect::<Option<_>>()?;
+        let poles: i64 = factors.iter().map(|factor| factor.poles).sum();
+        let kmax = factors
+            .iter()
+            .map(|factor| factor.kmax - (poles - factor.poles))
+            .min()?;
+        Some(Self { poles, kmax })
+    }
 }
 
 impl IntegratedCts {
+    /// The highest order of `epsilon` the value is known through, as the
+    /// integration ran.
+    pub(crate) fn achieved_kmax(&self) -> Option<i64> {
+        self.window.map(|window| window.kmax)
+    }
+
     pub(crate) fn factorized_product<'a>(
         factors: impl IntoIterator<Item = &'a Self>,
         depth: usize,
@@ -85,6 +127,9 @@ impl IntegratedCts {
             // its negative while keeping the pole product unchanged.
             expansion: series(&(pole - finite_counterterm), depth)?,
             scale_power,
+            // a product of truncated poles and a product of finite parts: no Laurent window (the
+            // the tagged method and the conventional scheme read none)
+            window: None,
         })
     }
 
@@ -112,10 +157,136 @@ impl IntegratedCts {
             .replace(GS.integrated_loop_scale)
             .with(Atom::one())
     }
+
+    /// The coefficient of `epsilon^0` of the signed series (the series whose
+    /// negative powers [`Self::pole_atom`] inserts: `-T Rbar gamma` of the
+    /// node), without the loop-measure scale. The direct method projects it
+    /// (`P`) for a coloured element's counterterm and a ghost-one root's
+    /// readout.
+    pub(crate) fn constant_coefficient(&self) -> Atom {
+        self.order_coefficient(0)
+    }
+
+    /// The coefficient of `epsilon^order` of the signed series, without the
+    /// loop-measure scale.
+    pub(crate) fn order_coefficient(&self, order: i64) -> Atom {
+        let mut constant = Atom::Zero;
+        for (power, coefficient) in self.expansion.terms() {
+            if power == order {
+                constant += coefficient;
+            }
+        }
+        constant
+    }
+
+    /// The loop-measure scale of the node's value (`integrated_loop_scale^p`).
+    pub(crate) fn scale_atom(&self) -> Atom {
+        Atom::var(GS.integrated_loop_scale).pow(self.scale_power)
+    }
+
+    /// The direct method's product for union element records: `Z(gamma_1 u ...
+    /// u gamma_n) = Z(gamma_1) ... Z(gamma_n)` with each factor by its own
+    /// rule, `poles_i + c_i` where `c_i` is the coloured factor's re-embedded
+    /// projected constant (`None` for an uncoloured factor). The product is
+    /// stored as the pole series of the result (at most one factor is coloured,
+    /// so it has no `epsilon^0` term). The series guards every scalar dimension
+    /// of the scheme (`dimensions`, [`LorentzCtx::scalar_dimensions`]: a stray
+    /// scalar `dh` is refused there).
+    pub(crate) fn mixed_factorized_product<'a>(
+        factors: impl IntoIterator<Item = (&'a Self, Option<Atom>)>,
+        depth: usize,
+        dimensions: &[Symbol],
+    ) -> Result<Self> {
+        let mut product = Atom::one();
+        let mut scale_power = 0;
+        let mut any = false;
+        let mut windows = Vec::new();
+        for (factor, constant) in factors {
+            any = true;
+            // each factor's window as the product takes it: its poles (truncated below eps^0) and,
+            // for a coloured factor, its constant: an uncoloured factor is known through eps^-1
+            // only
+            let bound = if constant.is_some() { 0 } else { -1 };
+            windows.push(factor.window.map(|window| Window {
+                poles: window.poles,
+                kmax: window.kmax.min(bound),
+            }));
+            let mut value = truncate(&factor.expansion, false);
+            if let Some(constant) = constant {
+                value += constant;
+            }
+            product *= value;
+            scale_power += factor.scale_power;
+        }
+        if !any {
+            return Err(eyre!("a factorized integrated counterterm cannot be empty"));
+        }
+        Ok(Self {
+            expansion: series_guarded(&product.expand(), depth, dimensions)?,
+            scale_power,
+            window: Window::of_product(windows),
+        })
+    }
+}
+
+/// The integration route of a node's Vakint expression: the process-wide memo of scalar vacuum integrals when every
+/// term is a sum of loop-scalar monomials times aliases, else one Vakint call
+/// per term when the scheme separates the calls, else one call for the whole
+/// expression. A pure decision, tested on its own.
+///
+/// On the BMHV pipeline (`Integrated::evaluate_terms_bmhv`, both BMHV methods)
+/// every node is memoisable, so the two other routes are not reached there: the
+/// node's aliases come from `prefactor::aliased_expression` only, whose one
+/// constructor pushes each alias with its piece (`has_all_pieces`); and a
+/// term's `vectors` are fixed when the integrand is split into Vakint terms
+/// (`to_vakint_integrand_kept`), while its momenta are still GammaLoop's (`K`,
+/// `Q`), which Vakint's `identify_vectors_in_numerator` does not count (it
+/// counts Vakint's `k` and `p`); the rename to Vakint's symbols comes after the
+/// split and does not refresh them. Should the direct method reach them all the
+/// same, Vakint answers there per term as well (`vakint_outcomes`), so that no
+/// integral can go missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IntegrationRoute {
+    /// The memo of scalar vacuum integrals.
+    Memoised,
+    /// One Vakint call per term.
+    TermByTerm,
+    /// One Vakint call for the whole expression.
+    WholeExpression,
+}
+
+impl IntegrationRoute {
+    /// The route of an expression that the memo can serve (`memoisable`) and
+    /// whose calls the scheme separates (`separate`).
+    pub(crate) fn choose(memoisable: bool, separate: bool) -> Self {
+        if memoisable {
+            Self::Memoised
+        } else if separate {
+            Self::TermByTerm
+        } else {
+            Self::WholeExpression
+        }
+    }
 }
 
 fn series(expr: &Atom, depth: usize) -> Result<Series<AtomField>> {
-    let expr = Integrated::regulated_for_expansion(expr, "integrated_counterterm_series")?;
+    series_guarded(expr, depth, &[GS.dim])
+}
+
+/// [`series`] whose truncation guard refuses every scalar symbol of
+/// `dimensions` (the Lorentz scheme's [`LorentzCtx::scalar_dimensions`];
+/// the forest reaches it through [`LorentzCtx::epsilon_series`]).
+pub(crate) fn series_guarded(
+    expr: &Atom,
+    depth: usize,
+    dimensions: &[Symbol],
+) -> Result<Series<AtomField>> {
+    let expr = Integrated::regulated_for_expansion_guarded(
+        expr,
+        GS.dim_epsilon,
+        dimensions,
+        "integrated_counterterm_series",
+    )?;
     Ok(expr.series(GS.dim_epsilon, 0, depth)?)
 }
 
@@ -142,11 +313,22 @@ impl std::fmt::Display for DimensionAtTruncation {
 
 impl std::error::Error for DimensionAtTruncation {}
 
-/// The first scalar occurrence of the dimension symbol `d` in `expression`
-/// (outside a Lorentz representation `mink(d, …)`, whose dimension the tensor
-/// algebra handles), as a short text; `None` when there is none.
+/// [`scalar_dimension_in`] for the conventional scheme's `[d]`.
+#[cfg(test)]
 pub(crate) fn scalar_dimension(expression: &Atom) -> Option<String> {
-    if !expression.contains_symbol(GS.dim) {
+    scalar_dimension_in(expression, &[GS.dim])
+}
+
+/// The first scalar occurrence of a dimension symbol of `dimensions` (`[d]`
+/// in the conventional scheme; [`LorentzCtx::scalar_dimensions`]) in
+/// `expression` (outside a Lorentz representation `mink(d, …)`, whose
+/// dimension the tensor algebra handles), as a short text; `None` when there
+/// is none.
+pub(crate) fn scalar_dimension_in(expression: &Atom, dimensions: &[Symbol]) -> Option<String> {
+    if !dimensions
+        .iter()
+        .any(|dimension| expression.contains_symbol(*dimension))
+    {
         return None;
     }
     let minkowski = Minkowski {}.to_symbolic([GS.dim]).get_symbol().unwrap();
@@ -157,7 +339,7 @@ pub(crate) fn scalar_dimension(expression: &Atom) -> Option<String> {
         }
         match view {
             AtomView::Fun(function) if function.get_symbol() == minkowski => false,
-            AtomView::Var(variable) if variable.get_symbol() == GS.dim => {
+            AtomView::Var(variable) if dimensions.contains(&variable.get_symbol()) => {
                 found = Some(view.to_owned().to_canonical_string());
                 false
             }
@@ -192,21 +374,100 @@ impl Rooted for IntegratedCts {
         Self {
             expansion: series(&Atom::Zero, 1).expect("zero has a Laurent expansion"),
             scale_power: 0,
+            window: None,
         }
     }
 }
 
-fn simplify(integrand: &Atom) -> Result<Atom> {
+/// Collect all explicit representation slot labels (`mink(d, a)`, `bis(4, s)`, ...)
+/// occurring anywhere in `view`.
+fn collect_explicit_slot_labels(view: AtomView<'_>, out: &mut std::collections::HashSet<Atom>) {
+    view.visitor(&mut |part| {
+        if let AtomView::Fun(fun) = part
+            && fun.get_nargs() == 2
+            && fun.get_symbol().has_tag(&SPENSO_TAG.representation)
+            && let Some(label) = fun.iter().nth(1)
+        {
+            out.insert(label.to_owned());
+            return false;
+        }
+        true
+    });
+}
+
+/// Whether `view` contains an unexpanded product (`Mul`) where an `Add` factor
+/// shares at least one explicit representation slot label with another factor
+/// in the same `Mul` (e.g. `(Q*g + eps(..., d0, d1, d2)) * (chain(d1, d0, d2) + ...)`
+/// left unexpanded by factorized slot contraction when `epsilon` blocks linear
+/// distribution). Disjoint factored products (like unexpanded pre-integration
+/// numerators) return `false` so they are never spuriously expanded.
+fn has_unexpanded_shared_slot_product(view: AtomView<'_>) -> bool {
+    match view {
+        AtomView::Add(a) => a.iter().any(has_unexpanded_shared_slot_product),
+        AtomView::Mul(m) => {
+            let factors: Vec<AtomView<'_>> = m.iter().collect();
+            let mut add_labels: Vec<std::collections::HashSet<Atom>> = Vec::new();
+            let mut all_counts: std::collections::HashMap<Atom, usize> =
+                std::collections::HashMap::new();
+            for &f in &factors {
+                let mut set = std::collections::HashSet::new();
+                collect_explicit_slot_labels(f, &mut set);
+                if set.is_empty() {
+                    continue;
+                }
+                for lbl in &set {
+                    *all_counts.entry(lbl.clone()).or_insert(0) += 1;
+                }
+                if matches!(f, AtomView::Add(_)) {
+                    add_labels.push(set);
+                }
+            }
+            if add_labels
+                .iter()
+                .any(|set| set.iter().any(|lbl| all_counts.get(lbl).copied().unwrap_or(0) >= 2))
+            {
+                return true;
+            }
+            factors.into_iter().any(has_unexpanded_shared_slot_product)
+        }
+        _ => false,
+    }
+}
+
+/// The tensor and Dirac algebra of the Lorentz scheme
+/// ([`LorentzCtx::pre_integration_algebra`]), then dot products.
+pub(crate) fn simplify(integrand: &Atom, algebra: &AlgebraSettings) -> Result<Atom> {
     let cooking = CookSettings::indices()
         .with_mode(CookMode::ReversibleEncoding)
         .with_representation_payloads(true, true);
-    let simplified = SymbolicTensor::infer_indexed(cooking.try_cook(integrand.as_view())?)?
-        .simplify_algebra(&AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::canonical()),
-            epsilon: true,
-            ..Default::default()
-        })?
-        .to_dots()?;
+    let mut simplified = SymbolicTensor::infer_indexed(cooking.try_cook(integrand.as_view())?)?
+        .simplify_algebra(algebra)?;
+    // When `simplify_algebra` evaluates multiple Dirac words in one product
+    // (e.g. a closed trace producing `epsilon` beside an open chain sharing 4D
+    // bound indices), Idenso's factorized contraction can leave an unexpanded
+    // `(Sum A) * (Sum B)` with unresolved repeated indices across the sums.
+    // Expanding and running one bounded follow-up `simplify_algebra` pass
+    // (only when `epsilon` is present and an `Add` factor actually shares an
+    // explicit slot with a sibling factor) completes those exact metric/gamma
+    // contractions regardless of Symbolica's symbol-ID ordering, without ever
+    // expanding disjoint pre-integration integrands.
+    if simplified.reduction_status() != idenso::tensor::ReductionStatus::Capped
+        && simplified
+            .expression()
+            .contains_symbol(*idenso::epsilon::EPSILON_SYMBOL)
+        && has_unexpanded_shared_slot_product(simplified.expression().as_view())
+    {
+        let expanded = simplified.expression().expand();
+        if expanded != *simplified.expression()
+            && expanded.as_view().get_byte_size() <= 512 * 1024
+            && let Ok(re_inferred) = SymbolicTensor::infer_indexed(expanded)
+            && let Ok(re_simplified) = re_inferred.simplify_algebra(algebra)
+            && re_simplified.reduction_status() != idenso::tensor::ReductionStatus::Capped
+        {
+            simplified = re_simplified;
+        }
+    }
+    let simplified = simplified.to_dots()?;
     let dotted = cooking
         .uncook(simplified.expression().as_view())
         .expand_num();
@@ -249,35 +510,102 @@ impl Integrated<'_> {
 
         let scheme = current.renormalization_scheme();
         match scheme {
-            ApproximationType::MUV | ApproximationType::PolePart => {
+            ApproximationType::MUV
+            | ApproximationType::PolePart
+            | ApproximationType::ColouredPolePart => {
+                let lorentz = LorentzCtx::new(ctx.settings, ctx.model)?;
                 let simplify_stage = StageSpan::new("gamma.integrated.pre_simplify");
                 let integrand = integrand
                     .atom()
                     .replace(GS.integrated_loop_scale)
                     .with(Atom::one());
-                let simplified = simplify(&integrand)?;
+                // Four-dimensional external space: the hatted occurrences of the true external momenta that this
+                // node's routing and Taylor step wrote (and those of its children's counterterms re-routed here) are
+                // zero before any algebra; a parent's loop momentum is a paired edge's and is never in the
+                // projector's sets.
+                let integrand = match lorentz.external_projector(graph) {
+                    Some(projector) => {
+                        let _stage = StageSpan::new("gamma.integrated.external_space");
+                        projector.apply(&integrand)?
+                    }
+                    None => integrand,
+                };
+                let simplified = simplify(&integrand, &lorentz.pre_integration_algebra())?;
+                drop(integrand);
+                let simplified = {
+                    let _early = StageSpan::new("gamma.integrated.early_traces");
+                    lorentz.closed_traces_first(&simplified)?
+                };
                 drop(simplify_stage);
                 let marker = UvMarker::new(ctx.settings);
+                // The depth a node's poles need (BMHV); the wood's otherwise.
+                // The direct method's coloured top of a ghost-one graph keeps
+                // its product through eps^0 under option A. The top is the node
+                // that holds EVERY internal edge of the graph (a proper core
+                // cut off by a bridge can have the graph's loops).
+                let is_top = graph
+                    .underlying
+                    .iter_edges()
+                    .all(|(pair, _, _)| !pair.is_paired() || current.subgraph().includes(&pair));
+                let ghost_one_root = scheme == ApproximationType::ColouredPolePart
+                    && is_top;
+                // option C reads the root's coefficient orders (`aliased_expression`);
+                // the census reads the top of every scheme
+                let lorentz = if ghost_one_root {
+                    lorentz.at_ghost_one_root()
+                } else if is_top {
+                    lorentz.at_top()
+                } else {
+                    lorentz
+                };
+                let node_settings = lorentz.node_vakint_settings_at(
+                    self.vakint_settings,
+                    graph.n_loops(given.subgraph()),
+                    ghost_one_root,
+                );
+                let integration = Integrated::new(
+                    self.vakint,
+                    node_settings.as_ref().unwrap_or(self.vakint_settings),
+                );
+                // the achieved window: the terms the integration was given cut it at `nterms - own
+                // loops - 1` (the cut `kmax` of `restore`); the deepest pole is the node's loops,
+                // its own and its subtracted child's (a subtracted node multiplies the child's
+                // poles by the cograph's) (option C's root reaches one order past its cut: every
+                // root coefficient's projected constant, or its complete product, is kept at `kmax
+                // + 1`; `prefactor::root_plan`; a cut below `1/eps` is refused)
+                let own_loops = i64::try_from(n_loops - graph.n_loops(given.subgraph()))
+                    .wrap_err("the node's own loops")?;
+                let window = Window {
+                    poles: i64::try_from(n_loops).wrap_err("the node's loops")?,
+                    kmax: node_settings
+                        .as_ref()
+                        .unwrap_or(self.vakint_settings)
+                        .number_of_terms_in_epsilon_expansion
+                        - own_loops
+                        - 1
+                        + i64::from(lorentz.root_coefficient_orders()),
+                };
                 let integrated = marker.apply(
                     UvOperation::Integrate,
                     marker_current.subgraph(),
                     marker_given.subgraph(),
-                    &self.integrate(&simplified, ctx, current, given)?,
+                    &integration.integrate(simplified, ctx, current, given, &lorentz)?,
                 );
                 let expansion_stage = StageSpan::new("gamma.integrated.final_epsilon_series");
                 let expansion_depth =
                     usize::try_from(self.vakint_settings.number_of_terms_in_epsilon_expansion)
                         .wrap_err("Vakint epsilon expansion depth must be nonnegative")?;
-                let expanded = series(&integrated, expansion_depth.max(n_loops + 1))?.map_coeff(
-                    |coefficient| {
+                let expanded = lorentz
+                    .epsilon_series(&integrated, expansion_depth.max(n_loops + 1))?;
+                drop(integrated);
+                let expanded = expanded.map_coeff(|coefficient| {
                         marker.apply(
                             UvOperation::Series,
                             marker_current.subgraph(),
                             marker_given.subgraph(),
                             coefficient,
                         )
-                    },
-                );
+                    });
                 let expansion = expanded.map_coeff(|coefficient| {
                     marker.apply(
                         UvOperation::Truncate,
@@ -293,6 +621,7 @@ impl Integrated<'_> {
                 Ok(IntegratedCts {
                     expansion,
                     scale_power: 4 * n_loops as i64,
+                    window: Some(window),
                 })
             }
             ApproximationType::IR => Err(eyre!("Not yet implemented IR")),
@@ -311,17 +640,20 @@ impl Integrated<'_> {
     )]
     fn integrate<S: ForestNodeLike>(
         &self,
-        integrand: &Atom,
+        integrand: Atom,
         ctx: &UVCtx<'_>,
         current: &S,
         given: &S,
+        lorentz: &LorentzCtx,
     ) -> Result<Atom> {
         let _stage = StageSpan::new("gamma.integrated.integrate");
+        let prep_stage = StageSpan::new("gamma.integrated.subgraph_label");
         let graph = ctx.graph;
         let reduced = current.reduced_subgraph(given);
         let settings = ctx.settings;
         let reduced_label = reduced.string_label();
         tracing::Span::current().record("reduced", reduced_label.as_str());
+        drop(prep_stage);
         debug_tags!(#uv, #integrated, #vakint, #trace, #input;
             log.integrand = integrand,
             "Integrating and truncating"
@@ -330,7 +662,7 @@ impl Integrated<'_> {
         // Vakint's configured per-loop normalization hook. Forest-subtraction
         // signs are folded into the expression at the integrated CT composition
         // sites.
-        let mut integrand_vakint = to_vakint_integrand(
+        let integrand_vakint = to_vakint_integrand(
             integrand,
             graph,
             current.subgraph(),
@@ -354,6 +686,26 @@ impl Integrated<'_> {
         //     .evaluate(&vakint.1, integrand_vakint.as_view())
         //     .unwrap();
 
+        self.evaluate_terms(integrand_vakint, current.topo_order(), lorentz)
+    }
+
+    /// The vacuum integration of Vakint terms, from the Lorentz scheme's
+    /// preparation before Vakint's topology canonicalization to its algebra
+    /// after the integration (GammaLoop's names restored, topology-local
+    /// dummies of `topology_order`).
+    pub(crate) fn evaluate_terms(
+        &self,
+        mut integrand_vakint: VakintExpression,
+        topology_order: usize,
+        lorentz: &LorentzCtx,
+    ) -> Result<Atom> {
+        let mut aliases = SpectatorAliases::default();
+        let before_stage = StageSpan::new("gamma.integrated.before_canonicalize");
+        for term in &mut integrand_vakint.0 {
+            term.numerator =
+                lorentz.before_canonicalize(std::mem::take(&mut term.numerator), &mut aliases)?;
+        }
+        drop(before_stage);
         let topology_stage = StageSpan::new("gamma.integrated.topology_canonicalization");
         integrand_vakint.canonicalize(self.vakint_settings, &self.vakint.topologies, false)?;
         drop(topology_stage);
@@ -381,8 +733,13 @@ impl Integrated<'_> {
                 .with(function!(minkowski, &dimension, W_.x___));
         }
         drop(dimension_stage);
+        if lorentz.is_bmhv() {
+            return self.evaluate_terms_bmhv(integrand_vakint, topology_order, lorentz, &aliases);
+        }
         let tensor_stage = StageSpan::new("gamma.integrated.tensor_reduce");
-        idenso::strict::owned_by_vakint(|| integrand_vakint.tensor_reduce(self.vakint, self.vakint_settings))?;
+        idenso::strict::owned_by_vakint(|| {
+            integrand_vakint.tensor_reduce(self.vakint, self.vakint_settings)
+        })?;
         drop(tensor_stage);
         for (term_index, t) in integrand_vakint.0.iter().enumerate() {
             debug_tags!(#uv,#integrated,#vakint,#trace,#tensor_reduce;
@@ -392,8 +749,57 @@ impl Integrated<'_> {
                 "Vakint term after tensor reduction"
             );
         }
+        // BMHV with `alias_loop_coefficients`: one alias per loop-free
+        // coefficient (put back right after the integration).
+        let coefficient_aliases = lorentz.alias_loop_coefficients().then(|| {
+            let _alias_stage = StageSpan::new("gamma.integrated.coefficient_aliases");
+            CoefficientAliases::hide(&mut integrand_vakint)
+        });
         let evaluation_stage = StageSpan::new("gamma.integrated.evaluate_integral");
-        idenso::strict::owned_by_vakint(|| integrand_vakint.evaluate_integral(self.vakint, self.vakint_settings))?;
+        // The size estimate is taken only when the scheme can split (BMHV with
+        // `separate_term_calls_above_bytes`): the conventional path and the
+        // default are today's single call.
+        let mut aliased_value = None;
+        if let Some(aliases) = &coefficient_aliases {
+            // The aliased terms through the process-wide memo of scalar vacuum
+            // integrals; the others by Vakint's call.
+            let (vakint, settings) = (self.vakint, self.vakint_settings);
+            let expression = std::mem::replace(&mut integrand_vakint, VakintExpression(Vec::new()));
+            aliased_value = Some(aliases.evaluate(
+                expression,
+                settings,
+                |e| {
+                    idenso::strict::owned_by_vakint(|| e.evaluate_integral(vakint, settings))?;
+                    Ok(())
+                },
+                |terms| vakint_outcomes(vakint, settings, terms),
+            )?);
+            let (hits, misses, entries) = scalar_memo_counts();
+            tracing::info!(
+                scalar_memo_hits = hits,
+                scalar_memo_misses = misses,
+                scalar_memo_entries = entries,
+                aliases = aliases.len(),
+                "Scalar vacuum integral memo"
+            );
+        } else {
+            let separate = integrand_vakint.0.len() >= 2
+                && lorentz.separate_term_calls(
+                    integrand_vakint.0.len(),
+                    integrand_vakint
+                        .0
+                        .iter()
+                        .map(|term| term.numerator.as_view().get_byte_size())
+                        .sum(),
+                );
+            if separate {
+                self.evaluate_integral_term_by_term(&mut integrand_vakint)?;
+            } else {
+                idenso::strict::owned_by_vakint(|| {
+                    integrand_vakint.evaluate_integral(self.vakint, self.vakint_settings)
+                })?;
+            }
+        }
         drop(evaluation_stage);
         for (term_index, t) in integrand_vakint.0.iter().enumerate() {
             debug_tags!(#uv,#integrated,#vakint,#trace,#evaluate;
@@ -405,7 +811,17 @@ impl Integrated<'_> {
         }
 
         let assembly_stage = StageSpan::new("gamma.integrated.assemble_result");
-        let mut res: Atom = integrand_vakint.into();
+        let mut res: Atom = match aliased_value {
+            Some(value) => value,
+            None => integrand_vakint.into(),
+        };
+        if let Some(aliases) = &coefficient_aliases {
+            debug_tags!(#uv,#integrated,#vakint; aliases = %aliases.len(), "Restoring coefficient aliases");
+            res = aliases.restore(
+                &res,
+                self.vakint_settings.number_of_terms_in_epsilon_expansion,
+            )?;
+        }
         drop(assembly_stage);
 
         debug_tags!(#uv,#integrated,#vakint,#trace,#raw;
@@ -414,42 +830,280 @@ impl Integrated<'_> {
         );
 
         let restore_stage = StageSpan::new("gamma.integrated.restore_numerator");
-        res = Self::restore_numerator(res, current.topo_order());
+        res = lorentz.restore_spectators(res, &aliases);
+        res = Self::restore_numerator(res, topology_order);
         drop(restore_stage);
 
         let cleanup_stage = StageSpan::new("gamma.integrated.final_gamma_metric_algebra");
-        res = Self::reduce_integrated_numerator(&res)?;
+        res = lorentz.after_integration(res)?;
         drop(cleanup_stage);
         debug_tags!(#uv, #integrated, #vakint, #profile, #trace, #collect;
             log.expr = res,
             "Integrated UV chain cleanup through native tensor contraction"
         );
 
-        if res
-            .replace(GS.dim)
-            .max_level(0)
-            .match_iter()
-            .next()
-            .is_some()
-        {
-            panic!(
-                "The t_arg should not contain dim after expansion, found {}",
-                res
-            );
-        }
-
         // println!("\nIntegrated CT:\n{}\n", res);
         Ok(res)
     }
 
-    fn reduce_integrated_numerator(numerator: &Atom) -> Result<Atom> {
+    /// The BMHV pipeline of a node after the dimensional preparation
+    /// ([`super::prefactor`]): prefactors collected, the distinct loop
+    /// tensors reduced once, the pairings contracted into the prefactors, the
+    /// scheme's algebra on the loop-free coefficients, the integration of
+    /// loop-scalar monomials times aliases, the aliases put back, then the
+    /// scheme's after-integration step (on reduced structures).
+    fn evaluate_terms_bmhv(
+        &self,
+        integrand_vakint: VakintExpression,
+        topology_order: usize,
+        lorentz: &LorentzCtx,
+        spectators: &SpectatorAliases,
+    ) -> Result<Atom> {
+        use super::prefactor;
+        let mut sizes = prefactor::PipelineSizes::default();
+        let integrand_loops = integrand_vakint
+            .0
+            .iter()
+            .map(|t| super::coefficient_alias::integral_loops(t.integral.as_view()))
+            .max()
+            .unwrap_or(0);
+        let bytes_in: usize = integrand_vakint
+            .0
+            .iter()
+            .map(|t| t.numerator.as_view().get_byte_size())
+            .sum();
+        if prefactor::dumping() {
+            let mut objects = Vec::new();
+            for (t, term) in integrand_vakint.0.iter().enumerate() {
+                objects.push((format!("term {t} integral"), term.integral.clone()));
+                objects.push((format!("term {t} numerator"), term.numerator.clone()));
+            }
+            let refs: Vec<(String, &Atom)> = objects.iter().map(|(l, a)| (l.clone(), a)).collect();
+            prefactor::dump_objects("expand", "out", None, &refs);
+        }
+        let collect_stage = StageSpan::new("gamma.integrated.tensor_reduce");
+        // Vakint's and the shield's names back to GammaLoop's on the loop-free
+        // parts (the prefactors once, the table terms' metrics and momenta),
+        // before the contraction multiplies them
+        let restore = |value: Atom| -> Atom {
+            Self::restore_numerator(
+                lorentz.restore_spectators(value, spectators),
+                topology_order,
+            )
+        };
+        let contracted = prefactor::contracted_coefficients(
+            self.vakint,
+            self.vakint_settings,
+            &integrand_vakint,
+            &restore,
+            lorentz,
+            topology_order,
+            &mut sizes,
+        )?;
+        drop(integrand_vakint);
+        drop(collect_stage);
+        let algebra_stage = StageSpan::new("gamma.integrated.prefactor_algebra");
+        let nterms = self.vakint_settings.number_of_terms_in_epsilon_expansion;
+        let mut channels = crate::uv::evaluation::RootChannels::default();
+        let (mut expression, coefficient_aliases) =
+            prefactor::aliased_expression(contracted, lorentz, &mut sizes, nterms, &mut channels)?;
+        drop(algebra_stage);
+        // the integral requests (option C's instrumentation; every scheme when
+        // the census is asked for)
+        if super::coefficient_alias::census_running() {
+            super::coefficient_alias::census_record(
+                &coefficient_aliases.requests(nterms),
+                lorentz.is_top(),
+                lorentz.root_coefficient_orders().then_some(&channels),
+            );
+        }
+        debug_tags!(#uv,#integrated,#vakint;
+            bytes_in = %bytes_in,
+            sizes = ?sizes,
+            "BMHV prefactor pipeline"
+        );
+        if prefactor::dumping() {
+            let objects: Vec<(String, Atom)> = expression
+                .0
+                .iter()
+                .enumerate()
+                .map(|(t, term)| {
+                    (
+                        format!("term {t}: integral x numerator"),
+                        term.integral.clone() * &term.numerator,
+                    )
+                })
+                .collect();
+            let refs: Vec<(String, &Atom)> = objects.iter().map(|(l, a)| (l.clone(), a)).collect();
+            prefactor::dump_objects("integrate", "in", None, &refs);
+        }
+        let clock = Instant::now();
+        let evaluation_stage = StageSpan::new("gamma.integrated.evaluate_integral");
+        let separate = expression.0.len() >= 2
+            && lorentz.separate_term_calls(
+                expression.0.len(),
+                expression
+                    .0
+                    .iter()
+                    .map(|term| term.numerator.as_view().get_byte_size())
+                    .sum(),
+            );
+        // Every term is a sum of loop-scalar monomials times aliases: the
+        // process-wide memo of scalar vacuum integrals serves them (each
+        // distinct integral evaluated once per process).
+        let route = IntegrationRoute::choose(
+            coefficient_aliases.has_all_pieces()
+                && expression.0.iter().all(|term| term.vectors.is_empty()),
+            separate,
+        );
+        let mut memo_value = None;
+        if route == IntegrationRoute::Memoised {
+            let (vakint, settings) = (self.vakint, self.vakint_settings);
+            let (value, call) =
+                coefficient_aliases.evaluate_pieces_counted_with(
+                    settings,
+                    Some(vakint),
+                    &|terms| vakint_outcomes(vakint, settings, terms),
+                )?;
+            memo_value = Some(value);
+            // the node's own count (a difference of the process-wide counters also counts another
+            // thread's call)
+            sizes.integral_memo_hits = Some(call.hits as usize);
+            sizes.requested_integrals = Some((call.misses, call.requested));
+            let (hits, misses, entries) = scalar_memo_counts();
+            tracing::info!(
+                scalar_memo_hits = hits,
+                scalar_memo_misses = misses,
+                scalar_memo_entries = entries,
+                aliases = coefficient_aliases.len(),
+                requested = call.misses,
+                requested_fast = call.requested.fast,
+                zero_no_scale = call.requested.no_scale,
+                zero_numerator = call.requested.zero_numerator,
+                zero_odd_numerator = call.requested.odd_numerator,
+                zero_reduction = call.requested.zero_reduction,
+                zero_above_window = call.requested.above_window,
+                zero_confirmations = zero_confirmations().0,
+                zero_confirmation_seconds = zero_confirmations().1.as_secs_f64(),
+                "Scalar vacuum integral memo"
+            );
+        } else if lorentz.is_direct() {
+            // No integral of the direct method goes missing without a word:
+            // each term has a value, a zero with its reason, or an error.
+            let mut value = Atom::Zero;
+            let outcomes = vakint_outcomes(self.vakint, self.vakint_settings, &expression.0)?;
+            for outcome in every_outcome(&expression.0, outcomes)? {
+                value += outcome.into_atom();
+            }
+            memo_value = Some(value);
+        } else if route == IntegrationRoute::TermByTerm {
+            self.evaluate_integral_term_by_term(&mut expression)?;
+        } else if !expression.0.is_empty() {
+            idenso::strict::owned_by_vakint(|| {
+                expression.evaluate_integral(self.vakint, self.vakint_settings)
+            })?;
+        }
+        drop(evaluation_stage);
+        let integrate_seconds = clock.elapsed().as_secs_f64();
+        let clock = Instant::now();
+        let assembly_stage = StageSpan::new("gamma.integrated.assemble_result");
+        let res: Atom = match memo_value {
+            Some(value) => value,
+            None => expression.into(),
+        };
+        prefactor::dump_objects(
+            "integrate",
+            "out",
+            None,
+            &[("value (aliases)".to_owned(), &res)],
+        );
+        let res = coefficient_aliases.restore(
+            &res,
+            self.vakint_settings.number_of_terms_in_epsilon_expansion,
+        )?;
+        drop(assembly_stage);
+        let restore_stage = StageSpan::new("gamma.integrated.restore_numerator");
+        let res = Self::restore_numerator(res, topology_order);
+        drop(restore_stage);
+        let restore_seconds = clock.elapsed().as_secs_f64();
+        prefactor::dump_objects("restore", "out", None, &[("value".to_owned(), &res)]);
+        let restored_bytes = res.as_view().get_byte_size();
+        let clock = Instant::now();
+        let cleanup_stage = StageSpan::new("gamma.integrated.final_gamma_metric_algebra");
+        let res = lorentz.after_integration(res)?;
+        drop(cleanup_stage);
+        let release_stage = StageSpan::new("gamma.integrated.release_labels");
+        let res = prefactor::finish_labels(&res, lorentz)?;
+        drop(release_stage);
+        prefactor::dump_objects("finish", "out", None, &[("node value".to_owned(), &res)]);
+        let loops = integrand_loops;
+        let _trace_stage = StageSpan::new("gamma.integrated.trace_node");
+        prefactor::trace_node(
+            loops,
+            bytes_in,
+            &sizes,
+            &[
+                ("integrate", integrate_seconds, sizes.aliases),
+                ("restore", restore_seconds, restored_bytes),
+                (
+                    "finish",
+                    clock.elapsed().as_secs_f64(),
+                    res.as_view().get_byte_size(),
+                ),
+            ],
+            res.as_view().get_byte_size(),
+        );
+        Ok(res)
+    }
+
+    /// Vakint's integral evaluation of `expression` one term at a time: each
+    /// term is evaluated as an expression of its own and its value (a
+    /// constant integral times the integrated numerator) stays in the
+    /// term's slot, so that the sum of the slots is the value of one call
+    /// for all terms (the evaluation is linear in the terms). A term that
+    /// evaluates to zero is dropped. Vakint's own checks (the refusal of an
+    /// unknown master coefficient) run on each call; any error is returned
+    /// as is.
+    fn evaluate_integral_term_by_term(&self, expression: &mut VakintExpression) -> Result<()> {
+        let terms = std::mem::take(&mut expression.0);
+        let count = terms.len();
+        for (term_index, term) in terms.into_iter().enumerate() {
+            let _term_stage = StageSpan::new("gamma.integrated.evaluate_integral.term");
+            let mut single = VakintExpression(vec![term]);
+            idenso::strict::owned_by_vakint(|| {
+                single.evaluate_integral(self.vakint, self.vakint_settings)
+            })?;
+            debug_tags!(#uv,#integrated,#vakint;
+                term_index = %term_index,
+                terms = %count,
+                "Vakint term evaluated as a separate call"
+            );
+            expression.0.extend(single.0);
+        }
+        Ok(())
+    }
+
+    /// [`Self::reduce_integrated_numerator_with`] with the conventional
+    /// scheme's algebra.
+    #[cfg(test)]
+    pub(crate) fn reduce_integrated_numerator(numerator: &Atom) -> Result<Atom> {
+        Self::reduce_integrated_numerator_with(
+            numerator,
+            &crate::uv::lorentz::conventional_integration_algebra(),
+        )
+    }
+
+    pub(crate) fn reduce_integrated_numerator_with(
+        numerator: &Atom,
+        algebra: &AlgebraSettings,
+    ) -> Result<Atom> {
         // Vacuum tensor reduction can create contracted Clifford words even
         // when the incoming numerator was already simplified. Reduce those
         // words before taking Laurent coefficients: gamma_mu gamma^mu = d
         // contributes evanescent terms to poles and finite counterterms.
         // Open Lorentz-slot dimensions remain metadata; scalar dimensions
         // produced by the Clifford reduction must become 4 - 2 epsilon.
-        let reduced = simplify(numerator)?;
+        let reduced = simplify(numerator, algebra)?;
         Self::warn_repeated_lorentz_indices(&reduced, "R", None);
         Ok(Self::dimensionally_regularized(&reduced))
     }
@@ -519,7 +1173,19 @@ impl Integrated<'_> {
         epsilon: symbolica::atom::Symbol,
         site: &'static str,
     ) -> Result<std::borrow::Cow<'a, Atom>> {
-        if scalar_dimension(expression).is_none() {
+        Self::regulated_for_expansion_guarded(expression, epsilon, &[GS.dim], site)
+    }
+
+    /// [`Self::regulated_for_expansion_in`] whose guard refuses a scalar
+    /// occurrence of any symbol of `dimensions` (a Lorentz scheme's
+    /// [`LorentzCtx::scalar_dimensions`]); only `d` is substituted.
+    pub(crate) fn regulated_for_expansion_guarded<'a>(
+        expression: &'a Atom,
+        epsilon: symbolica::atom::Symbol,
+        dimensions: &[Symbol],
+        site: &'static str,
+    ) -> Result<std::borrow::Cow<'a, Atom>> {
+        if scalar_dimension_in(expression, dimensions).is_none() {
             return Ok(std::borrow::Cow::Borrowed(expression));
         }
         let regulated = if epsilon == GS.dim_epsilon {
@@ -529,7 +1195,7 @@ impl Integrated<'_> {
                 .replace(Atom::var(GS.dim_epsilon))
                 .with(Atom::var(epsilon))
         };
-        if let Some(detail) = scalar_dimension(&regulated) {
+        if let Some(detail) = scalar_dimension_in(&regulated, dimensions) {
             debug_assert!(
                 false,
                 "dimension symbol present at truncation ({site}): {detail}"
@@ -585,7 +1251,90 @@ impl Integrated<'_> {
         Self::materialize_tensor_view(expression.as_view())
     }
 
+    pub(crate) fn direct_materialize_enabled_raw() -> bool {
+        static DIRECT_MAT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            super::parse_bool_env("GAMMALOOP_DIRECT_MATERIALIZE", true)
+        });
+        *DIRECT_MAT
+    }
+
+    pub(crate) fn direct_materialize_check_raw() -> bool {
+        static CHECK_DIRECT_MAT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            super::parse_bool_env("GAMMALOOP_DIRECT_MATERIALIZE_CHECK", false)
+        });
+        *CHECK_DIRECT_MAT
+    }
+
+    pub(crate) fn direct_materialize_checks_count() -> u64 {
+        DIRECT_MATERIALIZE_CHECKS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(crate) fn materialize_tensor_view(expression: AtomView<'_>) -> Result<Atom> {
+        super::log_fast_path_switches_once();
+        if Self::direct_materialize_enabled_raw() {
+            let mode = SchoonschipExpansionMode {
+                inner_products: false,
+                expand_inside_chains: true,
+                expand_schoonship: true,
+            };
+            let direct_res = if !expression.contains_symbol(SPENSO_TAG.trace)
+                && !expression.contains_symbol(SPENSO_TAG.chain)
+            {
+                spenso::network::parsing::materialize_schoonschip_direct::<Aind>(expression, mode)
+            } else {
+                let explicit = expression.undo_trace::<Aind>()?.undo_chain::<Aind>()?;
+                spenso::network::parsing::materialize_schoonschip_direct::<Aind>(
+                    explicit.as_view(),
+                    mode,
+                )
+            };
+            if let Some(mat) = direct_res {
+                if Self::direct_materialize_check_raw() {
+                    DIRECT_MATERIALIZE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let whole = Self::materialize_whole(expression)?;
+                    if mat != whole && !(&mat - &whole).expand().is_zero() {
+                        // Independent Spenso canonicalization check only (no self-checking through
+                        // this branch's `bound_normal_form_signed`).
+                        let cooking = idenso::CookSettings::indices()
+                            .with_mode(idenso::CookMode::ReversibleEncoding)
+                            .with_representation_payloads(true, true);
+                        let spenso_equal = cooking
+                            .try_cook(mat.expand().as_view())
+                            .ok()
+                            .zip(cooking.try_cook(whole.expand().as_view()).ok())
+                            .and_then(|(cm, cw)| {
+                                let tm = idenso::tensor::SymbolicTensor::infer_indexed(cm)
+                                    .ok()?
+                                    .canonize()
+                                    .ok()?;
+                                let tw = idenso::tensor::SymbolicTensor::infer_indexed(cw)
+                                    .ok()?
+                                    .canonize()
+                                    .ok()?;
+                                let um = cooking.uncook(tm.expression().as_view());
+                                let uw = cooking.uncook(tw.expression().as_view());
+                                Some((um - uw).expand().is_zero())
+                            })
+                            .unwrap_or(false);
+                        if !spenso_equal {
+                            return Err(eyre!(
+                                "GAMMALOOP_DIRECT_MATERIALIZE_CHECK mismatch: direct={} vs whole={}",
+                                mat.to_canonical_string()
+                                    .chars()
+                                    .take(1000)
+                                    .collect::<String>(),
+                                whole
+                                    .to_canonical_string()
+                                    .chars()
+                                    .take(1000)
+                                    .collect::<String>(),
+                            ));
+                        }
+                    }
+                }
+                return Ok(mat);
+            }
+        }
         let limit = streamed::piece_limit();
         let materialized = if streamed::nothing_to_materialize(expression) {
             expression.to_owned()
@@ -637,67 +1386,113 @@ impl Integrated<'_> {
         // represented gamma/metric slots. Restore their identity before
         // handling momentum and metric heads, so every occurrence shares the
         // same topology-local index without adding a second representation.
-        res = res
-            .replace(vakint::symbols::S.dot_dummy_ind(W_.j_))
-            .when(W_.j_.filter(|index| index.is_integer().is_true()))
-            .with(function!(GS.uvaind, topology_order, W_.j_));
-        res = res
-            .replace(parse_lit!(vakint::cl2))
-            .with(parse_lit!(cl2))
-            .replace(parse_lit!(vakint::sqrt3))
-            .with(parse_lit!(sqrt(3)));
-
-        for (source, target) in [
-            (vakint::symbols::S.k, GS.loop_mom),
-            (vakint::symbols::S.p, GS.emr_mom),
-        ] {
-            res = res
-                .replace(function!(source, W_.i_, W_.j_))
-                .when(W_.j_.filter(|index| index.is_integer().is_true()))
-                .with(function!(
-                    source,
-                    W_.i_,
-                    mink.to_symbolic([function!(GS.uvaind, topology_order, W_.j_)])
-                ))
-                // Native projection retains a source index's identity while
-                // omitting its representation. Only numeric backend dummies
-                // belong to the topology-local chart above.
-                .replace(function!(source, W_.i_, W_.j_))
-                .when(W_.j_.filter(|index| Aind::try_from(index).is_ok()))
-                .with(function!(
-                    source,
-                    W_.i_,
-                    mink.to_symbolic([Atom::var(W_.j_)])
-                ))
-                .replace(function!(source, W_.x___))
-                .with(function!(target, W_.x___));
+        let dot_dummy = vakint::symbols::S.dot_dummy_ind;
+        if res.contains_symbol(dot_dummy) {
+            res = res.replace_map(|view, _, out| {
+                if let AtomView::Fun(f) = view
+                    && f.get_symbol() == dot_dummy
+                    && f.get_nargs() == 1
+                    && f.get(0).is_integer().is_true()
+                {
+                    **out = function!(GS.uvaind, topology_order, f.get(0));
+                }
+            });
+        }
+        static VK_CL2: std::sync::LazyLock<Symbol> =
+            std::sync::LazyLock::new(|| parse_lit!(vakint::cl2).get_symbol().unwrap());
+        static VK_SQRT3: std::sync::LazyLock<Symbol> =
+            std::sync::LazyLock::new(|| parse_lit!(vakint::sqrt3).get_symbol().unwrap());
+        static CL2_ATOM: std::sync::LazyLock<Atom> = std::sync::LazyLock::new(|| parse_lit!(cl2));
+        static SQRT3_ATOM: std::sync::LazyLock<Atom> =
+            std::sync::LazyLock::new(|| parse_lit!(sqrt(3)));
+        let vk_k = vakint::symbols::S.k;
+        let vk_p = vakint::symbols::S.p;
+        let vk_i = vakint::symbols::S.cmplx_i;
+        let vk_cl2 = *VK_CL2;
+        let vk_sqrt3 = *VK_SQRT3;
+        if res.contains_symbol(vk_k)
+            || res.contains_symbol(vk_p)
+            || res.contains_symbol(vk_i)
+            || res.contains_symbol(vk_cl2)
+            || res.contains_symbol(vk_sqrt3)
+        {
+            res = res.replace_map(|view, _, out| match view {
+                AtomView::Var(v) => {
+                    let s = v.get_symbol();
+                    if s == vk_i {
+                        **out = Atom::i();
+                    } else if s == vk_cl2 {
+                        **out = CL2_ATOM.clone();
+                    } else if s == vk_sqrt3 {
+                        **out = SQRT3_ATOM.clone();
+                    }
+                }
+                AtomView::Fun(f) => {
+                    let s = f.get_symbol();
+                    let target = if s == vk_k {
+                        GS.loop_mom
+                    } else if s == vk_p {
+                        GS.emr_mom
+                    } else {
+                        return;
+                    };
+                    if f.get_nargs() == 2 {
+                        let i = f.get(0);
+                        let j = f.get(1);
+                        if j.is_integer().is_true() {
+                            **out = function!(
+                                target,
+                                i,
+                                mink.to_symbolic([function!(GS.uvaind, topology_order, j)])
+                            );
+                            return;
+                        } else if Aind::try_from(j).is_ok() {
+                            **out = function!(target, i, mink.to_symbolic([j.to_owned()]));
+                            return;
+                        }
+                    }
+                    let mut b = symbolica::atom::FunctionBuilder::new(target);
+                    for a in f.iter() {
+                        b = b.add_arg(a);
+                    }
+                    **out = b.finish();
+                }
+                _ => {}
+            });
         }
 
         let vk_metric = vakint_symbol!("g");
-        res = res
-            .replace(function!(vk_metric, W_.x_, W_.y_) * function!(GS.emr_mom, W_.x___, W_.x_))
-            .with(function!(GS.emr_mom, W_.x___, W_.y_));
-        res = res.replace_map(|view, _, output| {
-            let symbolica::atom::AtomView::Fun(metric) = view else {
-                return;
-            };
-            if metric.get_symbol() != vk_metric || metric.get_nargs() != 2 {
-                return;
+        if res.contains_symbol(vk_metric) {
+            if res.contains_symbol(GS.emr_mom) {
+                res = res
+                    .replace(
+                        function!(vk_metric, W_.x_, W_.y_) * function!(GS.emr_mom, W_.x___, W_.x_),
+                    )
+                    .with(function!(GS.emr_mom, W_.x___, W_.y_));
             }
-            let slots = [metric.get(0), metric.get(1)].map(|slot| {
-                let raw_index = slot;
-                if raw_index.is_integer().is_true() {
-                    mink.to_symbolic([function!(GS.uvaind, topology_order, raw_index)])
-                } else if Aind::try_from(raw_index).is_ok() {
-                    mink.to_symbolic([raw_index.to_owned()])
-                } else {
-                    slot.to_owned()
-                }
-            });
-            **output = function!(ETS.metric, &slots[0], &slots[1]);
-        });
-
-        res.replace(vakint::symbols::S.cmplx_i).with(Atom::i())
+            if res.contains_symbol(vk_metric) {
+                res = res.replace_map(|view, _, output| {
+                    let symbolica::atom::AtomView::Fun(metric) = view else {
+                        return;
+                    };
+                    if metric.get_symbol() != vk_metric || metric.get_nargs() != 2 {
+                        return;
+                    }
+                    let slots = [metric.get(0), metric.get(1)].map(|slot| {
+                        let raw_index = slot;
+                        if raw_index.is_integer().is_true() {
+                            mink.to_symbolic([function!(GS.uvaind, topology_order, raw_index)])
+                        } else if Aind::try_from(raw_index).is_ok() {
+                            mink.to_symbolic([raw_index.to_owned()])
+                        } else {
+                            slot.to_owned()
+                        }
+                    });
+                    **output = function!(ETS.metric, &slots[0], &slots[1]);
+                });
+            }
+        }
+        res
     }
 }
 
@@ -2463,6 +3258,18 @@ impl VakintMomentumSolution {
 
 #[cfg(test)]
 mod tests {
+    /// The integration route is a pure decision (no process-global switch or
+    /// counter): the memo wins whenever it can serve the expression, then the
+    /// separated calls, then one call.
+    #[test]
+    fn integration_route_is_a_pure_decision() {
+        use super::IntegrationRoute;
+        assert_eq!(IntegrationRoute::choose(true, true), IntegrationRoute::Memoised);
+        assert_eq!(IntegrationRoute::choose(true, false), IntegrationRoute::Memoised);
+        assert_eq!(IntegrationRoute::choose(false, true), IntegrationRoute::TermByTerm);
+        assert_eq!(IntegrationRoute::choose(false, false), IntegrationRoute::WholeExpression);
+    }
+
     use crate::{
         finalized_runtime_dot, graph::parse::IntoFinalizedRuntimeGraph,
         initialisation::test_initialise,
@@ -3129,6 +3936,7 @@ mod tests {
         let integrated = IntegratedCts {
             expansion,
             scale_power: 4,
+            window: None,
         };
         let scale = Atom::var(GS.integrated_loop_scale).pow(4);
 
@@ -3154,6 +3962,7 @@ mod tests {
         let factors = [2, 3, 5].map(|finite| IntegratedCts {
             expansion: series(&(epsilon.pow(-1) + Atom::num(finite)), 1).unwrap(),
             scale_power: 0,
+            window: None,
         });
         let product = IntegratedCts::factorized_product(&factors[..2], 1).unwrap();
 
@@ -3163,6 +3972,75 @@ mod tests {
         let product = IntegratedCts::factorized_product(&factors, 1).unwrap();
         assert_eq!(product.physical_pole_atom(), epsilon.pow(-3));
         assert_eq!(product.physical_finite_counterterm_atom(), Atom::num(-30));
+    }
+
+    /// The direct method's union product: each factor by its own rule,
+    /// `(poles_1 + E_1) poles_2` with `E_1` the coloured factor's re-embedded
+    /// projected constant (here a symbol `e`) and `poles_2` the uncoloured
+    /// factor's poles; neither factor's own `epsilon^0` coefficient (`c_1`,
+    /// `f_2`) enters, and the loop scales multiply. With `a/eps` and `b2/eps^2
+    /// + b1/eps`: `a b2/eps^3 + (a b1 + e b2)/eps^2 + e b1/eps`.
+    #[test]
+    fn mixed_factorized_product_takes_each_factor_by_its_rule() {
+        test_initialise().unwrap();
+        let epsilon = Atom::var(GS.dim_epsilon);
+        let [a, b1, b2, c1, f2, e] = ["a", "b1", "b2", "c1", "f2", "e"]
+            .map(|name| Atom::var(symbolica::symbol!(&format!("integrated_mixed_{name}"))));
+        let coloured = IntegratedCts {
+            expansion: series(&(&a / &epsilon + &c1), 2).unwrap(),
+            scale_power: 4,
+            window: Some(Window { poles: 1, kmax: 1 }),
+        };
+        let plain = IntegratedCts {
+            expansion: series(&(&b2 / epsilon.pow(2) + &b1 / &epsilon + &f2), 2).unwrap(),
+            scale_power: 8,
+            window: Some(Window { poles: 2, kmax: 0 }),
+        };
+        let product = IntegratedCts::mixed_factorized_product(
+            [(&coloured, Some(e.clone())), (&plain, None)],
+            3,
+            &[GS.dim],
+        )
+        .unwrap();
+        let expected = &a * &b2 / epsilon.pow(3)
+            + (&a * &b1 + &e * &b2) / epsilon.pow(2)
+            + &e * &b1 / &epsilon;
+        assert_eq!(
+            product.physical_pole_atom().expand(),
+            expected.expand(),
+            "the union's poles"
+        );
+        assert!(product.constant_coefficient().is_zero());
+        assert_eq!(product.scale_power, 12);
+        // (the dispatch's decision is tested in `integration_route_is_a_pure_decision`) the
+        // achieved window of the union: each factor's window as the product takes it, the coloured
+        // factor's at most eps^0 and the plain one's at most eps^-1: the poles add (3); the product
+        // is known through min(0 - 2, -1 - 1) = -2
+        assert_eq!(product.achieved_kmax(), Some(-2));
+        // factors whose own windows reach eps^3: a union with an uncoloured factor
+        // never reaches eps^0 (before: kmax 2, a false `complete`)
+        let wide = |poles: i64| IntegratedCts {
+            expansion: series(&(&a / &epsilon + &c1), 2).unwrap(),
+            scale_power: 4,
+            window: Some(Window { poles, kmax: 3 }),
+        };
+        let union = IntegratedCts::mixed_factorized_product(
+            [(&wide(1), Some(e.clone())), (&wide(1), None)],
+            3,
+            &[GS.dim],
+        )
+        .unwrap();
+        assert_eq!(union.achieved_kmax(), Some(-2));
+        assert_eq!(
+            IntegratedCts::factorized_product([&wide(1), &wide(1)], 2).unwrap().achieved_kmax(),
+            None,
+            "a homogeneous product has no Laurent window"
+        );
+        assert_eq!(
+            Window::of_product([Some(Window { poles: 1, kmax: 1 }), None]),
+            None,
+            "a factor without a window"
+        );
     }
 
     // #[test]
@@ -3322,4 +4200,3 @@ mod tests {
         }
     }
 }
-

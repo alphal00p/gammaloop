@@ -1,0 +1,15 @@
+{
+ "provenance": {
+  "description": "Pure Dirac words of full gamma matrices (vector-like, no gamma5 or projector) closed into a trace on a vertex of a logarithmically divergent scalar triangle int N(k)/(k^2 (k+p1)^2 (k+p2)^2): the class-(a) words (pure full words in a closed trace) that rule alpha tags at ghost number 0. Values: K_f of the Minkowski integral int d^dk/(2 pi)^d N/(...) in units i/(16 pi^2), the pole only (the triangle's pole does not depend on the external momenta).",
+  "computed_by": "a hand computation (exact): rule alpha gives tr(kslash g^s kslash g_s) -> -4 (2+dh)(4+dh) k^2/d and tr(kslash kslash) -> 4 (4+dh) k^2/d after the tensor reduction in d, with dh = -2 eta; the log pole of int k^2/(k^2)^3 is 1/eps in these units and 4/d does not change it",
+  "verified_by": "a run of feynkit-counterterm's extract_counterterm on the same words (not committed): N0 = -4, N1 = 6 for word a and N0 = 2, N1 = -1 for word b in that crate's normalisation, so the ratios N1/N0 = -3/2 and -1/2; a second, independent hand derivation gave both",
+  "fixtures": "word_model.json and the two DOT graphs are written by make_parity.py of this directory (python3 make_parity.py .)",
+  "conventions": "keys of GammaLoop = -c x these values (c the per-loop factor of uv_bmhv_toy.rs); eta the evanescent tag, eps the regulator"
+ },
+ "word_trace_a": "-(2-2*eta)*(4-2*eta)/eps",
+ "word_trace_b": "(4-2*eta)/eps",
+ "extract_counterterm_n1_over_n0": {
+  "word_trace_a": "6/(-4)",
+  "word_trace_b": "-1/2"
+ }
+}

@@ -166,6 +166,19 @@ mod orchestrator;
 pub mod renormalization;
 pub mod rstar;
 pub use renormalization::{RenormalizationPart, RenormalizationStats};
+pub mod admission;
+pub mod blocks;
+pub mod bmhv_order1;
+pub mod bmhv_routing;
+pub mod evaluation;
+pub mod external_space;
+pub mod exact_zero;
+pub mod lorentz;
+pub mod multiplet_guard;
+pub mod open_contractions;
+pub mod records;
+pub mod relabel;
+pub use lorentz::{BmhvSchemeSettings, BmhvSymbols, LorentzError, UvLorentzScheme};
 pub mod settings;
 pub use settings::{
     ApproximationType, CTIdentifier, CTRenormalizationRule, RenormalizationPrescriptionSettings,
@@ -175,7 +188,7 @@ pub mod uv_graph;
 pub use uv_graph::UltravioletGraph;
 
 pub mod spinney;
-pub use spinney::Spinney;
+pub use spinney::{DivergentWithoutBasis, Spinney, UnionNotFactorized};
 
 pub mod poset;
 pub use poset::Poset;
@@ -194,5 +207,19 @@ pub use forest::Forest;
 pub mod profile;
 pub use profile::{UVProfile, UVProfileAnalysis, UVProfilePassFail};
 
+#[cfg(test)]
+mod degree_tests;
+#[cfg(test)]
+mod exact_zero_tests;
+#[cfg(test)]
+mod forest_bruteforce_tests;
+#[cfg(test)]
+mod lorentz_bmhv_tests;
+#[cfg(test)]
+mod lorentz_default_tests;
+#[cfg(test)]
+mod open_contractions_tests;
+#[cfg(test)]
+mod records_tests;
 #[cfg(test)]
 mod tests;

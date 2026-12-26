@@ -1,0 +1,9 @@
+{
+  "provenance": {
+    "description": "The pure Dirac word of the BMHV scheme (open spin line): gamma_mu gamma^mu (full indices) on a vertex times a unit-residue logarithmic bubble. The same scalar 4 + h (the pole times eps) is the factor between every key of the two-loop parent dirac_parent.dot (the word's vertex closed into a trace with gamma5 and four barred matrices) and the keys of the same graph with the identity in place of the word (proof: the word is the eps-free scalar 4 + h and K_f(c X) = c K_f X; the parent's own value is computed by the test).",
+    "computed_by": "slice_oracle.py of this directory (python3 -I slice_oracle.py, sympy, exact); the word is the eps-free scalar 4 + h under rule alpha (proof by hand)",
+    "verified_by": "explicit Clifford matrices in D = 4 + dh, dh = 0, 2, 4, 6, fitted as a polynomial in dh (separate code); Idenso's (4 + dh) pinned by Idenso's own BMHV tests (crates/idenso/src/dirac/bmhv/tests.rs)",
+    "conventions": "pole of gamma_mu gamma^mu int d^dk/pi^(d/2) exp(gamma_E eps) 1/(k^2 + 1)^2 = (4 + h)/eps times the spinor identity, h = dh = -2 eta (the old contraction in d gives 4/eps)"
+  },
+  "pole": "(4-2*eta)/eps"
+}

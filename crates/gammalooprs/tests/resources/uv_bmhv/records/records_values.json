@@ -1,0 +1,22 @@
+{
+  "provenance": {
+    "description": "Expected values of the negative controls of tests/uv_bmhv_records.rs on the report's two-loop toy (graph (a) of toy_two_loop/), and values recorded but not asserted. Units of the oracle: Euclidean, measure exp(gamma_E eps) d^dk/pi^(d/2) per loop, d = 4 - 2 eps, dh = -2 eta, the positive pole K_f T Rbar_eta G; external momentum in 4 + dh (pb2 = pbar^2, ph2 = phat^2); M2 = M_vac^2 (mUV^2), Me2 = M_exp^2 (mUVexp^2), m2 = the physical mass squared.",
+    "d2a": "D2A = keys with the root expanded two orders beyond its degree minus keys at its degree (the over-expansion check of the forest). The correct forest gives exactly 0 (a theorem of the auxiliary-mass forest). Under the child's mUV counted soft (cmm, a one-line change of the Taylor step) and with the child's auxiliary-mass term dropped (massfree, case E1a): computed by an independent computation (exact SymPy arithmetic, not part of this repository: the toy with the CMM auxiliary-mass rearrangement, over-expanded by two orders) and verified by a second independent program with its own exact code (the toy through the auxiliary-mass forest, over-expanded by two orders: 'mutation weight 4' and 'mass-free child weight 4' at me2 = 0).",
+    "wform": "an independent exact reference computation of the toy at higher orders (exact rationals, not part of this repository), its probe with every inserted child written barred plus hatted ('toy2 C2[cog.gamma1]', barred_plus_hatted, 'q2 2,1' = (L+gE)/36 - 5/108, L = log p^2): the coefficient of the logarithm at eta^2/eps and pbar^2 when every child is written barred plus hatted before insertion. The test compares the value with its sign: the logarithm comes from the one forest term in which the child's pole written on W multiplies the parent's one-loop integral, (X)^(-eps) with X = p^2 in the probe's exact integrals and X = M_vac^2 in the UV-expanded vacuum integral, every other factor being the same (argument in records_children_keep_their_open_slots).",
+    "recorded": "Not asserted (items (iii-d), (iii-e) of the records' specification): the khat^2-dressed massive sunset at zero momentum and the plain massive sunset, values of an independent computation (exact SymPy arithmetic, not part of this repository; re-run with a byte-identical output by a second program), not recomputed by another method."
+  },
+  "d2a": {
+    "cmm_before_identification": "eta*(pb2+ph2)*(5*(M2-Me2)+(pb2+ph2))/(30*M2*eps)",
+    "cmm_after_identification": "eta*(pb2+ph2)^2/(30*M2*eps)",
+    "massfree_before_identification": "eta*(pb2+ph2)^2/(30*M2*eps)",
+    "massfree_after_identification": "eta*(pb2+ph2)^2/(30*M2*eps)"
+  },
+  "wform": {
+    "log_mass_squared_at_eta2_over_eps": "1/36"
+  },
+  "recorded": {
+    "khat_sunset_at_zero_momentum": "11*eta*m2/(24*eps)-3*eta*m2/(4*eps^2)",
+    "khat_sunset_at_zero_momentum_cmm": "(M2*eta-13*eta*m2/24)/eps-3*eta*m2/(4*eps^2)",
+    "plain_sunset_at_zero_momentum": "3*m2/(2*eps^2)-3*m2/(2*eps)"
+  }
+}

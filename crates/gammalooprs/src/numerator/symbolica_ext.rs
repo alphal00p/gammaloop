@@ -26,6 +26,26 @@ pub type ParsingNetError = spenso::network::TensorNetworkError<
 pub trait NumeratorAtomExt {
     fn map_mink_dim<'a>(&self, dim: impl Into<AtomOrView<'a>>) -> Atom;
 
+    /// Every Minkowski representation of dimension `from` (`mink(from, ..)`)
+    /// moved to dimension `to`; slots of any other dimension are kept (the
+    /// BMHV scheme's barred and hatted slots).
+    ///
+    /// ```
+    /// use gammalooprs::numerator::symbolica_ext::NumeratorAtomExt;
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    /// use symbolica::{atom::Atom, function, symbol};
+    ///
+    /// let (model_d, d, mu) = (symbol!("mmdf_doc::D"), symbol!("mmdf_doc::d"), symbol!("mmdf_doc::mu"));
+    /// let p = symbol!("mmdf_doc::p");
+    /// let full = function!(p, Minkowski {}.new_rep(model_d).to_symbolic([Atom::var(mu)]));
+    /// let barred = function!(p, Minkowski {}.new_rep(4).to_symbolic([Atom::var(mu)]));
+    /// assert_eq!(
+    ///     (&full * &barred).map_mink_dim_from(model_d, d),
+    ///     function!(p, Minkowski {}.new_rep(d).to_symbolic([Atom::var(mu)])) * barred
+    /// );
+    /// ```
+    fn map_mink_dim_from(&self, from: Symbol, to: Symbol) -> Atom;
+
     fn unwrap_function(&self, symbol: Symbol) -> Atom;
 
     #[allow(clippy::result_large_err)]
@@ -35,6 +55,10 @@ pub trait NumeratorAtomExt {
 impl NumeratorAtomExt for Atom {
     fn map_mink_dim<'a>(&self, dim: impl Into<AtomOrView<'a>>) -> Atom {
         self.as_view().map_mink_dim(dim)
+    }
+
+    fn map_mink_dim_from(&self, from: Symbol, to: Symbol) -> Atom {
+        self.as_view().map_mink_dim_from(from, to)
     }
 
     fn unwrap_function(&self, symbol: Symbol) -> Atom {
@@ -50,6 +74,11 @@ impl NumeratorAtomExt for AtomView<'_> {
     fn map_mink_dim<'a>(&self, dim: impl Into<AtomOrView<'a>>) -> Atom {
         self.replace(Minkowski {}.to_symbolic([W_.d_, W_.a___]))
             .with(Minkowski {}.to_symbolic([dim.into().into_owned(), Atom::var(W_.a___)]))
+    }
+
+    fn map_mink_dim_from(&self, from: Symbol, to: Symbol) -> Atom {
+        self.replace(Minkowski {}.to_symbolic([Atom::var(from), Atom::var(W_.a___)]))
+            .with(Minkowski {}.to_symbolic([Atom::var(to), Atom::var(W_.a___)]))
     }
 
     fn unwrap_function(&self, symbol: Symbol) -> Atom {

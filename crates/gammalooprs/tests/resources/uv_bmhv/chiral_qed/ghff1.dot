@@ -1,0 +1,18 @@
+digraph ghff1 {
+  num = "1";
+  overall_factor = "1";
+  overall_factor_evaluated = "1";
+  projector = "1";
+  vA [int_id="V_AFF" dod="0" num="1𝑖*spenso::gamma(spenso::bis(4,hedge(2)),spenso::bis(4,cqed::vA_s),spenso::mink(4,cqed::vA_x))*spenso::PiBar(spenso::mink(UFO::d,hedge(7)),spenso::mink(4,cqed::vA_x))*spenso::projp(spenso::bis(4,cqed::vA_s),spenso::bis(4,hedge(6)))"];
+  vD [int_id="V_DELTA" dod="1" num="spenso::gamma(spenso::bis(4,hedge(5)),spenso::bis(4,cqed::vD_s1),spenso::mink(UFO::dh,cqed::vD_y1))*Q(3,spenso::mink(UFO::dh,cqed::vD_y1))*spenso::projm(spenso::bis(4,cqed::vD_s1),spenso::bis(4,hedge(4)))-spenso::gamma(spenso::bis(4,hedge(5)),spenso::bis(4,cqed::vD_s2),spenso::mink(UFO::dh,cqed::vD_y2))*Q(4,spenso::mink(UFO::dh,cqed::vD_y2))*spenso::projp(spenso::bis(4,cqed::vD_s2),spenso::bis(4,hedge(4)))"];
+  vB [int_id="V_AFF" dod="0" num="1𝑖*spenso::gamma(spenso::bis(4,hedge(3)),spenso::bis(4,cqed::vB_s),spenso::mink(4,cqed::vB_x))*spenso::PiBar(spenso::mink(UFO::d,hedge(8)),spenso::mink(4,cqed::vB_x))*spenso::projp(spenso::bis(4,cqed::vB_s),spenso::bis(4,hedge(1)))"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext2 [style=invis];
+  ext0 -> vD:0 [id=0 dir=none sink="{ufo_order:0}" dod="-2" num="1" particle="gh"];
+  ext1 -> vB:1 [id=1 sink="{ufo_order:1}" dod="-1" num="1" particle="psi"];
+  vA:2 -> ext2 [id=2 source="{ufo_order:2}" dod="-1" num="1" particle="psi"];
+  vB:3 -> vD:4 [id=3 source="{ufo_order:2}" sink="{ufo_order:1}" dod="-1" num="1𝑖*Q(3,spenso::mink(UFO::d,edge(3,1)))*spenso::gamma(spenso::bis(4,hedge(4)),spenso::bis(4,hedge(3)),spenso::mink(UFO::d,edge(3,1)))" particle="psi"];
+  vD:5 -> vA:6 [id=4 source="{ufo_order:2}" sink="{ufo_order:1}" dod="-1" num="1𝑖*Q(4,spenso::mink(UFO::d,edge(4,1)))*spenso::gamma(spenso::bis(4,hedge(6)),spenso::bis(4,hedge(5)),spenso::mink(UFO::d,edge(4,1)))" particle="psi"];
+  vA:7 -> vB:8 [id=5 dir=none source="{ufo_order:0}" sink="{ufo_order:0}" dod="-2" lmb_id="0" num="-1𝑖*spenso::g(spenso::mink(UFO::d,hedge(7)),spenso::mink(UFO::d,hedge(8)))" particle="A"];
+}

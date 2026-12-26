@@ -78,7 +78,8 @@ fn scalar_bubble_root_integrand_reference(
         &amplitude_graph.graph,
         &model,
         &reference_settings.uv,
-    );
+    )
+    .unwrap();
     let mut forests = woods.unfold(&amplitude_graph.graph);
     let vakint = crate::utils::vakint().unwrap();
     let valid_orientations: Vec<_> = amplitude_graph
@@ -296,8 +297,12 @@ fn spinney_partial_cmp_is_equal_for_identical_subgraphs() {
         .into_iter()
         .next()
         .expect("expected at least one UV spinney");
-    let lhs = Spinney::new(subgraph.clone(), graph, &graph.loop_momentum_basis).unwrap();
-    let rhs = Spinney::new(subgraph, graph, &graph.loop_momentum_basis).unwrap();
+    let lhs = Spinney::new(subgraph.clone(), graph, &graph.loop_momentum_basis)
+        .unwrap()
+        .unwrap();
+    let rhs = Spinney::new(subgraph, graph, &graph.loop_momentum_basis)
+        .unwrap()
+        .unwrap();
 
     assert_eq!(lhs.partial_cmp(&rhs), Some(std::cmp::Ordering::Equal));
 }
@@ -1766,12 +1771,14 @@ mod failing {
             ..Default::default()
         };
 
-        let spinneys = graph.classified_spinneys(
-            &graph.full_filter(),
-            &model,
-            &settings,
-            &graph.loop_momentum_basis,
-        );
+        let spinneys = graph
+            .classified_spinneys(
+                &graph.full_filter(),
+                &model,
+                &settings,
+                &graph.loop_momentum_basis,
+            )
+            .unwrap();
         let spinney = spinneys
             .iter()
             .find(|spinney| {

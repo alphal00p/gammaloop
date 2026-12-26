@@ -1,0 +1,129 @@
+{
+  "conventions": {},
+  "format": "gamma5-index-model/1",
+  "gradings": [],
+  "groups": [
+    {
+      "kind": "SU",
+      "n": 3,
+      "name": "G",
+      "native": true
+    }
+  ],
+  "index_spaces": [],
+  "particles": {
+    "B": {
+      "slots": []
+    },
+    "D": {
+      "slots": []
+    },
+    "E": {
+      "slots": []
+    },
+    "G": {
+      "slots": []
+    },
+    "H1": {
+      "slots": []
+    },
+    "H2": {
+      "slots": []
+    },
+    "L1": {
+      "slots": []
+    },
+    "L2": {
+      "slots": []
+    },
+    "Q1": {
+      "slots": []
+    },
+    "Q2": {
+      "slots": []
+    },
+    "U": {
+      "slots": []
+    },
+    "W1": {
+      "slots": []
+    },
+    "W2": {
+      "slots": []
+    },
+    "W3": {
+      "slots": []
+    },
+    "gh_B": {
+      "slots": []
+    },
+    "gh_G": {
+      "slots": []
+    },
+    "gh_W1": {
+      "slots": []
+    },
+    "gh_W2": {
+      "slots": []
+    },
+    "gh_W3": {
+      "slots": []
+    },
+    "src_B": {
+      "slots": []
+    },
+    "src_Dbar": {
+      "slots": []
+    },
+    "src_Ebar": {
+      "slots": []
+    },
+    "src_G": {
+      "slots": []
+    },
+    "src_Hdag1": {
+      "slots": []
+    },
+    "src_Hdag2": {
+      "slots": []
+    },
+    "src_Lbar1": {
+      "slots": []
+    },
+    "src_Lbar2": {
+      "slots": []
+    },
+    "src_Qbar1": {
+      "slots": []
+    },
+    "src_Qbar2": {
+      "slots": []
+    },
+    "src_Ubar": {
+      "slots": []
+    },
+    "src_W1": {
+      "slots": []
+    },
+    "src_W2": {
+      "slots": []
+    },
+    "src_W3": {
+      "slots": []
+    },
+    "src_gh_G": {
+      "slots": []
+    },
+    "src_gh_W1": {
+      "slots": []
+    },
+    "src_gh_W2": {
+      "slots": []
+    },
+    "src_gh_W3": {
+      "slots": []
+    }
+  },
+  "rules": {},
+  "tensors": []
+}

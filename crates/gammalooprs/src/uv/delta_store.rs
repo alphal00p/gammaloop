@@ -67,7 +67,9 @@ impl StoreMode {
 /// profile, so every context (its `env`) changed; beta refuses a store born
 /// with another key format instead of silently missing its rows.
 pub const KEY_FORMAT: u16 = 2;
-pub const DELTA_SEMANTICS: u16 = 1;
+/// 2: the product of the counterterms of disjoint divergent loops is always in the value. Rows of
+/// semantics 1 can lack it for some numberings of the edges and are not served any more.
+pub const DELTA_SEMANTICS: u16 = 2;
 pub const KIND_RSTAR_CHILD: &str = "rstar-child-delta";
 
 /// A stored row as the backend returns it.

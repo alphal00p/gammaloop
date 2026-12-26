@@ -509,6 +509,12 @@ impl PropagatorInsertionEvaluator {
         &self.settings
     }
 
+    /// The cache key text of the settings (their `Debug` text).
+    #[cfg(test)]
+    pub(crate) fn settings_key(&self) -> &str {
+        &self.settings_key
+    }
+
     /// Override the insertion closure ([`InsertionClosure`]) taken from
     /// `GAMMALOOP_INSERTION_CLOSURE`.
     pub fn with_insertion_closure(mut self, closure: InsertionClosure) -> Self {

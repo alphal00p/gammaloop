@@ -15,7 +15,8 @@ use crate::{
         Integrands, RenormalizationPart, UVOrchestrator, UVgenerationSettings, UltravioletGraph,
         approx::{CutStructure, OrientationProjection, local_3d::Localizer},
         forest::ParametricIntegrands,
-        hedge_poset::Wood as HedgePosetWood,
+        hedge_poset::{Forests as HedgePosetForests, Wood as HedgePosetWood},
+        lorentz::ForestEntry,
         marker::UvMarker,
         settings::FinalIntegrandDimension,
         wood::CutWoods,
@@ -32,6 +33,9 @@ impl UVOrchestrator {
         orientation: OrientationProjection<'_>,
         settings: &UVgenerationSettings,
     ) -> Result<Vec<ParametricIntegrands>> {
+        settings
+            .lorentz_scheme
+            .admit(ForestEntry::ParametricIntegrands, self, settings, model)?;
         if !matches!(settings.final_integrand, FinalIntegrandDimension::ThreeD) {
             return Err(eyre!(
                 "4D parametric UV integrands are not supported yet; this mode is planned for a future implementation"
@@ -78,19 +82,49 @@ impl UVOrchestrator {
         orientation: OrientationProjection<'_>,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
+        self.renormalization_part_and_forests(graph, model, orientation, settings, 0)
+            .map(|(part, _)| part)
+    }
+
+    /// [`Self::renormalization_part`] and, for the hedge-poset orchestrator,
+    /// the integrated forests it was assembled from, with the vacuum
+    /// integrals of the hedge-poset forest `depth_margin` orders of `epsilon`
+    /// deeper than the forest's rule ([`apply_depth_margin`]).
+    pub(crate) fn renormalization_part_and_forests(
+        self,
+        graph: &mut Graph,
+        model: &Model,
+        orientation: OrientationProjection<'_>,
+        settings: &UVgenerationSettings,
+        depth_margin: u32,
+    ) -> Result<(RenormalizationPart, Option<HedgePosetForests>)> {
+        settings
+            .lorentz_scheme
+            .admit(ForestEntry::RenormalizationPart, self, settings, model)?;
+        settings
+            .lorentz_scheme
+            .admit_graph(graph, model, settings)?;
         let settings = UVgenerationSettings {
             final_integrand: FinalIntegrandDimension::FourD,
             ..settings.clone()
         };
-        let mut result = match self {
-            Self::LegacyDagForest => {
-                legacy_renormalization_part(graph, model, orientation, &settings)
+        let (mut result, forests) = match self {
+            Self::LegacyDagForest => (
+                legacy_renormalization_part(graph, model, orientation, &settings)?,
+                None,
+            ),
+            Self::HedgePoset => {
+                let (part, forests) =
+                    hedge_poset_renormalization_part(graph, model, &settings, depth_margin)?;
+                (part, Some(forests))
             }
-            Self::HedgePoset => hedge_poset_renormalization_part(graph, model, &settings),
-            Self::Compare => compare_renormalization_part(graph, model, orientation, &settings),
-        }?;
+            Self::Compare => (
+                compare_renormalization_part(graph, model, orientation, &settings)?,
+                None,
+            ),
+        };
         result.expression = UvMarker::new(&settings).finish(&result.expression);
-        Ok(result)
+        Ok((result, forests))
     }
 }
 
@@ -102,7 +136,7 @@ fn legacy_parametric_integrands(
     orientation: OrientationProjection<'_>,
     settings: &UVgenerationSettings,
 ) -> Result<Vec<ParametricIntegrands>> {
-    let cut_woods = CutWoods::new(cut_structure, graph, model, settings);
+    let cut_woods = CutWoods::new(cut_structure, graph, model, settings)?;
     let mut cut_forests = cut_woods.unfold(graph);
     cut_forests.compute(graph, model, vakint, orientation, settings)?;
     cut_forests.orientation_parametric_exprs(graph, settings)
@@ -116,7 +150,7 @@ fn hedge_poset_parametric_integrands(
     orientation: OrientationProjection<'_>,
     settings: &UVgenerationSettings,
 ) -> Result<Vec<ParametricIntegrands>> {
-    let wood = HedgePosetWood::new(cut_structure, graph, model, settings);
+    let wood = HedgePosetWood::new(cut_structure, graph, model, settings)?;
     let mut forests = wood.unfold();
     forests.compute(graph, model, vakint, orientation, settings)?;
     forests.orientation_parametric_exprs(graph, settings)
@@ -168,7 +202,7 @@ fn legacy_renormalization_part(
         model,
         settings,
         &graph.loop_momentum_basis,
-    );
+    )?;
     vk_settings.number_of_terms_in_epsilon_expansion = wood.max_loops as i64;
 
     let mut forest = wood.unfold(graph, &graph.loop_momentum_basis);
@@ -184,16 +218,45 @@ fn legacy_renormalization_part(
     forest.renormalization_part_of_ends(graph, settings)
 }
 
+/// The hedge-poset renormalization part and the integrated forests it was
+/// assembled from (per-support values for `uv::evaluation`).
 fn hedge_poset_renormalization_part(
     graph: &mut Graph,
     model: &Model,
     settings: &UVgenerationSettings,
-) -> Result<RenormalizationPart> {
+    depth_margin: u32,
+) -> Result<(RenormalizationPart, HedgePosetForests)> {
     let cuts = CutStructure::empty(graph);
-    let wood = HedgePosetWood::new(cuts, graph, model, settings);
+    let mut wood = HedgePosetWood::new(cuts, graph, model, settings)?;
+    apply_depth_margin(&mut wood.vakint_settings, settings, depth_margin);
     let mut forest = wood.unfold();
     forest.integrate(graph, model, crate::utils::vakint()?, settings)?;
-    forest.renormalization_part_of_ends(graph, settings)
+    // the direct method reads a coloured top's projected constant beside its pole
+    let lorentz = crate::uv::lorentz::LorentzCtx::new(settings, model)?;
+    let part = forest.renormalization_part_of_ends_in(graph, settings, Some(&lorentz))?;
+    Ok((part, forest))
+}
+
+/// The depth of the vacuum integrals of a hedge-poset forest: the wood's
+/// `number_of_terms_in_epsilon_expansion` (which the wood sets to `L + 1` for
+/// its largest spinney of `L` loops), `depth_margin` orders of `epsilon`
+/// deeper. Conventional: `L + 1 + depth_margin` for every node (under MUV the
+/// children's finite parts multiply parent poles). BMHV (the pole part on
+/// every node): `L + depth_margin`, which `Integrated::run` lowers per node
+/// by the loops of its children (`LorentzCtx::node_vakint_settings`), so that
+/// the root's integrals are computed to exactly their poles at margin 0. Two
+/// margins that give the same pole keys are the depth-convergence check.
+pub(crate) fn apply_depth_margin(
+    vakint: &mut vakint::VakintSettings,
+    settings: &UVgenerationSettings,
+    depth_margin: u32,
+) {
+    let margin = i64::from(depth_margin);
+    vakint.number_of_terms_in_epsilon_expansion += if settings.lorentz_scheme.is_conventional() {
+        margin
+    } else {
+        margin - 1
+    };
 }
 
 fn compare_renormalization_part(
@@ -204,7 +267,7 @@ fn compare_renormalization_part(
 ) -> Result<RenormalizationPart> {
     let mut hedge_graph = graph.clone();
     let legacy = legacy_renormalization_part(graph, model, orientation, settings)?;
-    let hedge = hedge_poset_renormalization_part(&mut hedge_graph, model, settings)?;
+    let (hedge, _) = hedge_poset_renormalization_part(&mut hedge_graph, model, settings, 0)?;
 
     RenormalizationComparison {
         legacy: &legacy,

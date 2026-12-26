@@ -1,0 +1,15 @@
+digraph plain_sunset {
+  num = "1";
+  overall_factor = "1";
+  overall_factor_evaluated = "1";
+  projector = "1";
+  vA [int_id="V_PSIHH" dod="0" num="1"];
+  vB [int_id="V_PSIHH" dod="0" num="1"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext0 -> vA [id=0 dir=none sink="{ufo_order:0}" dod="-2" num="1" particle="M"];
+  vB -> ext1 [id=1 dir=none source="{ufo_order:0}" dod="-2" num="1" particle="M"];
+  vA -> vB [id=2 dir=none source="{ufo_order:1}" sink="{ufo_order:1}" dod="-2" lmb_id="0" num="1" particle="M"];
+  vA -> vB [id=3 dir=none source="{ufo_order:2}" sink="{ufo_order:2}" dod="-2" lmb_id="1" num="1" particle="M"];
+  vA -> vB [id=4 dir=none source="{ufo_order:3}" sink="{ufo_order:3}" dod="-2" num="1" particle="M"];
+}

@@ -1,0 +1,14 @@
+{
+ "directory": "Fixtures of tests/uv_bmhv_sm_slice.rs and of the test of the committed model in crates/gammaloop-renorm.",
+ "sm_one_family_bmhv_bstar_insertions.json": {
+  "what": "The frozen order-2 insertion model of the one-family Standard Model: S_0 (tree and source rules), Delta_1, and the order-1 counterterm vertices of the store with their Laurent keys (deltaS1 with its evanescent operators, DeltaS1, b_d deltaS1, b_d DeltaS1). The order-1 store has no B* remainder entry (E1, hatDelta1): the oracle has no remainders step.",
+  "sha256": "ba8a7a39df0cc192ef10a8a28ca87b0291262e4b0c9930ce2ceb15028680c657",
+  "layout": "one entry per line; the writer's own file, equal to this one by value, has sha256 00c4e76f8d6bbe26d4b4a68a6fe2f33e7a3d307597c5f141dc43c91377482930",
+  "writer": "hepkit_renorm.output.insertion_model(builtin_model('sm_one_family'), store, WriterOptions(schema='v2', substitutions=feynman_gauge(model))) of python/hepkit_renorm, run with write_insertion_model.py of this directory (python write_insertion_model.py <store.json> <out.json>)",
+  "store": "the one-family store of python -m hepkit_renorm sm_one_family --schema v2, equal to python/hepkit_renorm/tests/data/sm_one_family_store.json.gz unzipped"
+ },
+ "counts.json": {
+  "what": "The package enumerator's component-level graph counts of the three classes, per component tuple: bare two-loop graphs, one-loop graphs with one order-1 vertex as the package counts them (option forest: every order-1 rule but deltaS1), and the B* forest form (DeltaS1 only).",
+  "script": "count_slice.py of this directory (hepkit_graphs.component_tuples, _process, generation_options), on sm_one_family_bmhv_bstar_insertions.json"
+ }
+}

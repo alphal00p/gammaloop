@@ -894,6 +894,11 @@ impl Local3DLoopRescaling {
                 }
                 ApproximationType::VaccuumLimit => Err(eyre!("Not yet implemented VaccuumLimit")),
                 ApproximationType::OS => Err(eyre!("Not yet implemented OS")),
+                // the direct method's coloured element: admitted only at the
+                // hedge-poset renormalization part, never on the local 3D path
+                ApproximationType::ColouredPolePart => Err(eyre!(
+                    "the local 3D path does not take the direct method's coloured elements"
+                )),
                 ApproximationType::Unsubtracted => {
                     panic!("should have been kept out of the wood");
                 }

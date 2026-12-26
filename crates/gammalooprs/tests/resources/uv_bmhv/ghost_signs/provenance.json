@@ -1,0 +1,10 @@
+{
+ "directory": "Fixture of tests/uv_bmhv_ghost_signs.rs: regression tests of the Grassmann signs of ghost-vector vertices with a declared leg order.",
+ "gauge_ghost_model.json": {
+  "what": "The pure-gauge part of the frozen one-family insertion model of the Standard Model: the gluon, W1, W2, W3 and their ghosts, the tree rules among them (three- and four-vector vertices, ghost-vector vertices with grassmann_order [1, 2]), their Lorentz structures, couplings and propagators, every parameter, the operator S0 restricted to the kept rules. Every kept entry is a verbatim copy.",
+  "source": "sm_one_family_bmhv_bstar_insertions.json, sha256 ba8a7a39df0cc192ef10a8a28ca87b0291262e4b0c9930ce2ceb15028680c657: hepkit_renorm.output.insertion_model(builtin_model('sm_one_family'), store, WriterOptions(schema='v2', substitutions=feynman_gauge(model))) of python/hepkit_renorm at commit 85a68ac6a; the model fixture of tests/uv_bmhv_sm_slice.rs",
+  "writer": "python3 make_fixture.py <source> gauge_ghost_model.json (this directory; it refuses a source with another sha256)",
+  "sha256": "b0f6362c82c9e94dd220f48ef127bc04f8c69d5f55b7bf1189409d14f9ffc6c7",
+  "checked": "the one-loop G G G class of this file and of the full source model (vertex rules restricted to the same three) give identical keys"
+ }
+}

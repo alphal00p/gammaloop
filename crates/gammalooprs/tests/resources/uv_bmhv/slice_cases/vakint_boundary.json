@@ -1,0 +1,32 @@
+{
+  "provenance": {
+    "description": "Expected values of the Vakint-boundary cases of the BMHV scheme: the seven pieces of the one-loop child of the two-loop toy (../toy_two_loop) and their assembly, and the correlated rank-four vacuum averages.",
+    "toy_child": {
+      "computed_by": "slice_oracle.py of this directory (python3 -I slice_oracle.py, sympy, exact); first computed with the same exact one-loop Gamma-function integrals (sympy, exact rationals)",
+      "verified_by": "the same values through GammaLoop's Vakint boundary with the alias shield (the test bmhv_boundary_toy_child_pieces_assemble_to_the_exact_pole); at m = 0 the child's pieces N0 = qhat^2/3, N1 = q^2/6 agree with toy_nested.py of ../toy_two_loop",
+      "conventions": "Euclidean, measure d^dl/pi^(d/2), d = 4 - 2 eps, dh = -2 eta; one-loop massive tadpole with propagator P = l^2 + M2 in Vakint's convention (l.l = P + M2 at the integrand level); each piece is the eps^-1 coefficient of the Vakint result divided by that of int 1/P^2, then Euclidean = -(ratio) with the Minkowski squares k.k = -k2, khat.khat = -kh2 (the sign map measured with Vakint)"
+    },
+    "rank_four": {
+      "computed_by": "slice_oracle.py of this directory (python3 -I slice_oracle.py, sympy, exact) (the symmetric rank-four tensor contracted with the split metrics); first a proof by hand",
+      "verified_by": "two independent exact computations with separate code, exact in h and d",
+      "conventions": "any vacuum integral; v = k + z l of two loop momenta; average of (vhat.vhat)^2 and of (vbar.vbar)(vhat.vhat) over the integral, relative to (v.v)^2; h the hatted dimension, d the full one"
+    }
+  },
+  "toy_child_pieces": {
+    "T1": "eta*M2",
+    "T2": "0",
+    "T3": "-eta*k2/2",
+    "T4": "-eta*k2/12+kh2/12",
+    "T5": "0",
+    "T6": "kh2/4",
+    "T7": "kh2"
+  },
+  "toy_child_assembly": {
+    "coefficients": {"T1": 1, "T2": -2, "T3": -1, "T4": 4, "T5": 2, "T6": -4, "T7": 1},
+    "pole": "kh2/3+eta*k2/6+eta*M2"
+  },
+  "rank_four_averages": {
+    "hat_hat": "h*(h+2)/(d*(d+2))",
+    "bar_hat": "4*h/(d*(d+2))"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "case": "settings_serialisation",
+  "producer": "GAMMALOOP_LORENTZ_PINS_EMIT=1 cargo nextest run -p gammalooprs --lib --run-ignored all -E 'test(/uv::lorentz_default_tests::pinned_/)'",
+  "provenance": "emitted on base commit e6c0a7a865d1cb8d624ad72df212c3da499527d1 with only the pinned tests added; the values were the same on later commits",
+  "values": {
+    "default": "{}",
+    "pole_part_rustred": "{\"renormalization_prescription\":{\"log_divergent\":\"PolePart\",\"massive_power_divergent\":\"PolePart\",\"massless_power_divergent\":\"PolePart\"},\"vakint\":{\"evaluation_methods\":[\"rustred\"],\"run_time_decimal_precision\":100,\"normalization\":\"FMFTandMATAD\",\"additional_normalization\":\"1\"}}"
+  }
+}

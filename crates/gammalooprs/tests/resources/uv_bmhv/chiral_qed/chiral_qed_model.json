@@ -1,0 +1,511 @@
+{
+ "schema_version": 2,
+ "name": "bmhv_chiral_qed",
+ "restriction": null,
+ "orders": [
+  {
+   "name": "QED",
+   "expansion_order": 99,
+   "hierarchy": 1
+  },
+  {
+   "name": "DELTA",
+   "expansion_order": 1,
+   "hierarchy": 2,
+   "kind": "insertion"
+  },
+  {
+   "name": "CT",
+   "expansion_order": 99,
+   "hierarchy": 3,
+   "kind": "loop_counterterm"
+  },
+  {
+   "name": "CTFIN",
+   "expansion_order": 99,
+   "hierarchy": 4,
+   "kind": "role",
+   "role": "ct_finite"
+  }
+ ],
+ "parameters": [
+  {
+   "name": "ZERO",
+   "lhablock": null,
+   "lhacode": null,
+   "nature": "internal",
+   "parameter_type": "real",
+   "value": [
+    0.0,
+    0.0
+   ],
+   "expression": null
+  },
+  {
+   "name": "ee",
+   "lhablock": "CHIRALQED",
+   "lhacode": [
+    1
+   ],
+   "nature": "external",
+   "parameter_type": "real",
+   "value": [
+    1.0,
+    0.0
+   ],
+   "expression": null
+  },
+  {
+   "name": "cK",
+   "lhablock": "CHIRALQED",
+   "lhacode": [
+    2
+   ],
+   "nature": "external",
+   "parameter_type": "real",
+   "value": [
+    1.0,
+    0.0
+   ],
+   "expression": null
+  },
+  {
+   "name": "cV",
+   "lhablock": "CHIRALQED",
+   "lhacode": [
+    3
+   ],
+   "nature": "external",
+   "parameter_type": "real",
+   "value": [
+    1.0,
+    0.0
+   ],
+   "expression": null
+  },
+  {
+   "name": "cAA",
+   "lhablock": "CHIRALQED",
+   "lhacode": [
+    4
+   ],
+   "nature": "external",
+   "parameter_type": "real",
+   "value": [
+    1.0,
+    0.0
+   ],
+   "expression": null
+  }
+ ],
+ "particles": [
+  {
+   "pdg_code": 9401,
+   "name": "A",
+   "antiname": "A",
+   "spin": 3,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "A",
+   "antitexname": "A",
+   "charge": 0,
+   "ghost_number": 0,
+   "lepton_number": 0,
+   "y_charge": null,
+   "propagating": true,
+   "statistics": "bosonic",
+   "field_kind": "field"
+  },
+  {
+   "pdg_code": 9402,
+   "name": "psi",
+   "antiname": "psi~",
+   "spin": 2,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "psi",
+   "antitexname": "psi~",
+   "charge": 0,
+   "ghost_number": 0,
+   "lepton_number": 0,
+   "y_charge": null,
+   "propagating": true,
+   "statistics": "fermionic",
+   "field_kind": "field"
+  },
+  {
+   "pdg_code": -9402,
+   "name": "psi~",
+   "antiname": "psi",
+   "spin": 2,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "psi~",
+   "antitexname": "psi",
+   "charge": 0,
+   "ghost_number": 0,
+   "lepton_number": 0,
+   "y_charge": null,
+   "propagating": true,
+   "statistics": "fermionic",
+   "field_kind": "field"
+  },
+  {
+   "pdg_code": 9403,
+   "name": "gh",
+   "antiname": "gh~",
+   "spin": -1,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "c",
+   "antitexname": "\\bar{c}",
+   "charge": 0,
+   "ghost_number": 1,
+   "lepton_number": 0,
+   "y_charge": null,
+   "propagating": true,
+   "statistics": "fermionic",
+   "field_kind": "ghost"
+  },
+  {
+   "pdg_code": -9403,
+   "name": "gh~",
+   "antiname": "gh",
+   "spin": -1,
+   "color": 1,
+   "mass": "ZERO",
+   "width": "ZERO",
+   "texname": "\\bar{c}",
+   "antitexname": "c",
+   "charge": 0,
+   "ghost_number": -1,
+   "lepton_number": 0,
+   "y_charge": null,
+   "propagating": true,
+   "statistics": "fermionic",
+   "field_kind": "antighost"
+  }
+ ],
+ "propagators": [
+  {
+   "name": "A_prop",
+   "particle": "A",
+   "numerator": "(-1)*1𝑖*Metric(idx(1,2),idx(1,1))",
+   "denominator": "(P(idx(1,1)))^2"
+  },
+  {
+   "name": "psi_prop",
+   "particle": "psi",
+   "numerator": "1𝑖*PSlash(idx(1,2),idx(1,1))",
+   "denominator": "(P(idx(1,1)))^2"
+  },
+  {
+   "name": "psi~_prop",
+   "particle": "psi~",
+   "numerator": "-1𝑖*PSlash(idx(1,1),idx(1,2))",
+   "denominator": "(P(idx(1,1)))^2"
+  },
+  {
+   "name": "gh_prop",
+   "particle": "gh",
+   "numerator": "1𝑖",
+   "denominator": "(P(idx(1,1)))^2"
+  },
+  {
+   "name": "gh~_prop",
+   "particle": "gh~",
+   "numerator": "1𝑖",
+   "denominator": "(P(idx(1,1)))^2"
+  }
+ ],
+ "lorentz_structures": [
+  {
+   "name": "VFF_BAR_R",
+   "spins": [
+    3,
+    2,
+    2
+   ],
+   "structure": "ProjP(dummy(1),idx(1,2))*Gamma(Bar(idx(1,1)),idx(1,3),dummy(1))"
+  },
+  {
+   "name": "UFF_DELTA_L",
+   "spins": [
+    -1,
+    2,
+    2
+   ],
+   "structure": "ProjM(dummy(1),idx(1,2))*Gamma(Hat(dummy(2)),idx(1,3),dummy(1))*P(Hat(dummy(2)),2)"
+  },
+  {
+   "name": "UFF_DELTA_R",
+   "spins": [
+    -1,
+    2,
+    2
+   ],
+   "structure": "ProjP(dummy(1),idx(1,2))*Gamma(Hat(dummy(2)),idx(1,3),dummy(1))*P(Hat(dummy(2)),3)"
+  },
+  {
+   "name": "FF_K_R",
+   "spins": [
+    2,
+    2
+   ],
+   "structure": "ProjP(dummy(1),idx(1,1))*Gamma(Bar(dummy(2)),idx(1,2),dummy(1))*P(Bar(dummy(2)),1)"
+  },
+  {
+   "name": "VV_AA_BAR",
+   "spins": [
+    3,
+    3
+   ],
+   "structure": "Metric(Bar(idx(1,1)),Bar(idx(1,2)))*P(Bar(dummy(1)),1)*P(Bar(dummy(1)),1)"
+  }
+ ],
+ "couplings": [
+  {
+   "name": "GC_E",
+   "expression": "1𝑖*ee",
+   "orders": [
+    [
+     "QED",
+     1
+    ]
+   ],
+   "value": null
+  },
+  {
+   "name": "GC_DELTA",
+   "expression": "ee",
+   "orders": [
+    [
+     "DELTA",
+     1
+    ],
+    [
+     "QED",
+     1
+    ]
+   ],
+   "value": null
+  },
+  {
+   "name": "GC_CTFIN_K",
+   "expression": "cK*ee^2",
+   "orders": [
+    [
+     "CT",
+     1
+    ],
+    [
+     "CTFIN",
+     1
+    ],
+    [
+     "QED",
+     2
+    ]
+   ],
+   "value": null
+  },
+  {
+   "name": "GC_CTFIN_V",
+   "expression": "cV*ee^3",
+   "orders": [
+    [
+     "CT",
+     1
+    ],
+    [
+     "CTFIN",
+     1
+    ],
+    [
+     "QED",
+     3
+    ]
+   ],
+   "value": null
+  },
+  {
+   "name": "GC_CTFIN_AA",
+   "expression": "cAA*ee^2",
+   "orders": [
+    [
+     "CT",
+     1
+    ],
+    [
+     "CTFIN",
+     1
+    ],
+    [
+     "QED",
+     2
+    ]
+   ],
+   "value": null
+  }
+ ],
+ "vertex_rules": [
+  {
+   "name": "V_AFF",
+   "particles": [
+    "A",
+    "psi",
+    "psi~"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "VFF_BAR_R"
+   ],
+   "couplings": [
+    [
+     "GC_E"
+    ]
+   ],
+   "operator": "S0"
+  },
+  {
+   "name": "V_DELTA",
+   "particles": [
+    "gh",
+    "psi",
+    "psi~"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "UFF_DELTA_L",
+    "UFF_DELTA_R"
+   ],
+   "couplings": [
+    [
+     "GC_DELTA",
+     "GC_DELTA"
+    ]
+   ],
+   "role": "breaking",
+   "operator": "Delta_1"
+  },
+  {
+   "name": "V_CTFIN_K",
+   "particles": [
+    "psi",
+    "psi~"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "FF_K_R"
+   ],
+   "couplings": [
+    [
+     "GC_CTFIN_K"
+    ]
+   ],
+   "loop_order": 1,
+   "role": "ct_finite",
+   "operator": "DeltaS1_K"
+  },
+  {
+   "name": "V_CTFIN_V",
+   "particles": [
+    "A",
+    "psi",
+    "psi~"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "VFF_BAR_R"
+   ],
+   "couplings": [
+    [
+     "GC_CTFIN_V"
+    ]
+   ],
+   "loop_order": 1,
+   "role": "ct_finite",
+   "operator": "DeltaS1_V"
+  },
+  {
+   "name": "V_CTFIN_AA",
+   "particles": [
+    "A",
+    "A"
+   ],
+   "color_structures": [
+    "1"
+   ],
+   "lorentz_structures": [
+    "VV_AA_BAR"
+   ],
+   "couplings": [
+    [
+     "GC_CTFIN_AA"
+    ]
+   ],
+   "loop_order": 1,
+   "role": "ct_finite",
+   "operator": "DeltaS1_AA"
+  }
+ ],
+ "functions": [],
+ "form_factors": [],
+ "regularization": {
+  "scheme": "BMHV",
+  "epsilon": "eps",
+  "evanescent_tag": "eta",
+  "dimension": "d",
+  "hat_dimension": "dh",
+  "renormalization_scale": "MU_R",
+  "renormalization_scheme": "MSbar"
+ },
+ "operators": [
+  {
+   "name": "S0",
+   "loop_order": 0,
+   "description": "abelian chiral QED with one right-handed Weyl fermion of unit charge and its sterile left-handed partner (Feynman gauge); the fermion line is the full Dirac field, the current is psibar gbar^mu P_R psi"
+  },
+  {
+   "name": "Delta_1",
+   "loop_order": 0,
+   "role": "breaking",
+   "description": "the tree breaking of the BMHV-regularised action: vertex (phat_slash P_L - p'hat_slash P_R), ghost c incoming, psi(p) incoming, psibar(p') outgoing"
+  },
+  {
+   "name": "DeltaS1_K",
+   "loop_order": 1,
+   "role": "ct_finite",
+   "description": "finite symmetry-restoring counterterm c_K psibar i dbar_slash P_R psi (Belusca-Maito et al. 2021, c_K = 1 in Feynman gauge)"
+  },
+  {
+   "name": "DeltaS1_V",
+   "loop_order": 1,
+   "role": "ct_finite",
+   "description": "finite symmetry-restoring counterterm c_V psibar Abar_slash P_R psi (the report's normalisation N1, c_V = -1)"
+  },
+  {
+   "name": "DeltaS1_AA",
+   "loop_order": 1,
+   "role": "ct_finite",
+   "description": "finite photon counterterm c_AA Abar dbar^2 Abar, vertex c_AA kbar^2 gbar^{mu nu} (c_AA = 1/3)"
+  }
+ ],
+ "extensions": {
+  "provenance": {
+   "reference": "values.json of this directory; Belusca-Maito et al. 2021 (arXiv:2109.11042)"
+  }
+ }
+}

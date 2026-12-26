@@ -786,11 +786,24 @@ impl AmplitudeGraph {
 }
 
 impl AmplitudeGraph {
+    /// The renormalization part of the graph through the orchestrator. The
+    /// direct method in the BMHV scheme is refused here by name
+    /// ([`crate::uv::LorentzError::DirectAtLibraryEntry`]): it is evaluated
+    /// through the forest's records path only. Error precedence: this refusal
+    /// is the FIRST check, before any other setting is read, so direct settings
+    /// that also carry a symbols override (or another loop normalisation) are
+    /// refused here as `DirectAtLibraryEntry`; the records path names those
+    /// (`DirectSymbolOverrideRefused`, `DirectNormalisationRefused`).
     pub fn renormalization_part(
         &mut self,
         model: &Model,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
+        if settings.lorentz_scheme.direct_option().is_some() {
+            return Err(eyre::Report::new(crate::uv::LorentzError::DirectAtLibraryEntry {
+                entry: "AmplitudeGraph::renormalization_part",
+            }));
+        }
         if self.derived_data.cff_expression.is_none() {
             self.generate_cff(&OrientationPattern::default())?;
         }

@@ -9,6 +9,7 @@
 //
 
 pub mod cff;
+pub mod engine_switches;
 pub mod feyngen;
 pub mod graph;
 pub mod initialisation;
@@ -26,6 +27,7 @@ pub mod tests;
 pub mod utils;
 pub mod uv;
 pub use gammaloop_tracing_filter::LogMessage;
+pub use vakint::disable_mimalloc_thp_option;
 use integrands::*;
 use model::Model;
 use momentum::signature::ExternalSignature;

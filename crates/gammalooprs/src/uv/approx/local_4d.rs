@@ -5,8 +5,7 @@ use eyre::eyre;
 use gammaloop_tracing_filter::debug_instrument;
 use idenso::{
     CookMode, CookSettings,
-    dirac::GammaSimplifySettings,
-    tensor::{AlgebraContraction, AlgebraSettings, SymbolicTensor},
+    tensor::{AlgebraSettings, SymbolicTensor},
 };
 
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike};
@@ -21,6 +20,7 @@ use crate::{
     uv::{
         ApproximationType, UltravioletGraph,
         approx::{ForestNodeLike, Rooted, UVCtx, integrated::IntegratedCts},
+        lorentz::LorentzCtx,
         marker::{UvMarker, UvOperation},
     },
 };
@@ -44,17 +44,36 @@ impl Full4dCts {
     /// Pole-part subtraction inserts only completed poles; MUV keeps the local
     /// counterterm together with its integrated finite contribution.
     pub(crate) fn recursion_input(
-        local: &Local4dCts,
+        local: Option<&Local4dCts>,
         integrated: &IntegratedCts,
         scheme: ApproximationType,
         is_root: bool,
     ) -> Result<Self> {
         match scheme {
-            ApproximationType::MUV => Ok(Self(&local.0 + integrated.finite_counterterm_atom())),
+            ApproximationType::MUV => {
+                let local = local.ok_or_else(|| eyre!("MUV node missing local 4D counterterm"))?;
+                Ok(Self(&local.0 + integrated.finite_counterterm_atom()))
+            }
             ApproximationType::PolePart if !is_root => Ok(Self(integrated.pole_atom())),
-            ApproximationType::PolePart => Ok(Self(&local.0 + integrated.pole_atom())),
+            ApproximationType::PolePart => {
+                let local =
+                    local.ok_or_else(|| eyre!("root PolePart node missing local 4D counterterm"))?;
+                Ok(Self(&local.0 + integrated.pole_atom()))
+            }
             scheme => Err(eyre!("No recursive counterterm projection for {scheme}")),
         }
+    }
+
+    /// The direct method's coloured element (`ColouredPolePart`, not the
+    /// top): its completed poles plus its re-embedded projected constant
+    /// `embedded_constant` (`PiBar P` of the `epsilon^0` coefficient of its
+    /// signed series, sign included), both with the loop-measure scale of the
+    /// integrations it consumed: `Z = -K[F] - PiBar P [F]_0`.
+    pub(crate) fn coloured_recursion_input(
+        integrated: &IntegratedCts,
+        embedded_constant: &Atom,
+    ) -> Self {
+        Self(integrated.pole_atom() + integrated.scale_atom() * embedded_constant)
     }
 
     /// A disconnected local value already contains every component's recursive
@@ -107,19 +126,55 @@ impl Graph {
         let mom_reps = self.uv_wrapped_replacement(replacement_subgraph, lmb, &[W_.x___]);
         let mut atomarg = atom.replace_multiple(&mom_reps);
 
-        // Keep one top-down pass per loop label: nested momentum/index metadata
-        // can contain other loop labels, which later passes must still rescale.
-        for edge in &lmb.loop_edges {
-            let edge = Atom::num(usize::from(*edge));
-            atomarg = atomarg.replace_map(|part, _, out| {
-                if let AtomView::Fun(momentum) = part
-                    && momentum.get_symbol() == GS.emr_mom
-                    && momentum.get_nargs() > 0
-                    && momentum.get(0) == edge.as_view()
-                {
-                    **out = part.to_owned() / GS.rescale;
-                }
-            });
+        // Keep one top-down pass per loop label if nested, OR single-pass recursive
+        // replace_map on all loop edges simultaneously (handling nested momentum/index
+        // metadata inside Q(edge, ...) identically in one traversal!).
+        if !lmb.loop_edges.is_empty() && atomarg.contains_symbol(GS.emr_mom) {
+            let loop_edges: Vec<Atom> = lmb
+                .loop_edges
+                .iter()
+                .map(|e| Atom::num(usize::from(*e)))
+                .collect();
+            let loop_views: std::collections::HashSet<AtomView<'_>> =
+                loop_edges.iter().map(|a| a.as_view()).collect();
+            fn rescale_q(
+                view: AtomView<'_>,
+                loop_views: &std::collections::HashSet<AtomView<'_>>,
+            ) -> Atom {
+                view.replace_map(|part, _, out| {
+                    if let AtomView::Fun(momentum) = part
+                        && momentum.get_symbol() == GS.emr_mom
+                        && momentum.get_nargs() > 0
+                        && loop_views.contains(&momentum.get(0))
+                    {
+                        // Match sequential top-down per-edge rescaling: once an outer
+                        // `Q(e, ...)` is rescaled, `e` is not rescaled again inside its
+                        // own arguments, while distinct loop edges inside metadata still are.
+                        let edge = momentum.get(0);
+                        let mut b = symbolica::atom::FunctionBuilder::new(GS.emr_mom);
+                        b = b.add_arg(edge);
+                        let remaining: Option<std::collections::HashSet<AtomView<'_>>> =
+                            if loop_views.len() > 1 {
+                                let mut rem = loop_views.clone();
+                                rem.remove(&edge);
+                                Some(rem)
+                            } else {
+                                None
+                            };
+                        for arg in momentum.iter().skip(1) {
+                            if let Some(ref rem) = remaining
+                                && arg.contains_symbol(GS.emr_mom)
+                            {
+                                b = b.add_arg(rescale_q(arg, rem));
+                            } else {
+                                b = b.add_arg(arg);
+                            }
+                        }
+                        **out = b.finish() / GS.rescale;
+                    }
+                })
+            }
+            atomarg = rescale_q(atomarg.as_view(), &loop_views);
         }
         drop(momentum_stage);
 
@@ -136,17 +191,21 @@ impl Graph {
         // The stored scale restores consumed loop measures independently of mUV.
         // These independent leaf substitutions commute, including inside metadata.
         let mass_stage = StageSpan::new("gamma.local.rescale_masses");
-        let scaled_mass = Atom::var(GS.m_uv_vacuum) / GS.rescale;
-        let consumed_scale = Atom::var(GS.integrated_loop_scale) * GS.rescale;
-        atomarg = atomarg.replace_map(|part, _, out| {
-            if let AtomView::Var(variable) = part {
-                if variable.get_symbol() == GS.m_uv_vacuum {
-                    **out = scaled_mass.clone();
-                } else if variable.get_symbol() == GS.integrated_loop_scale {
-                    **out = consumed_scale.clone();
+        if atomarg.contains_symbol(GS.m_uv_vacuum)
+            || atomarg.contains_symbol(GS.integrated_loop_scale)
+        {
+            let scaled_mass = Atom::var(GS.m_uv_vacuum) / GS.rescale;
+            let consumed_scale = Atom::var(GS.integrated_loop_scale) * GS.rescale;
+            atomarg = atomarg.replace_map(|part, _, out| {
+                if let AtomView::Var(variable) = part {
+                    if variable.get_symbol() == GS.m_uv_vacuum {
+                        **out = scaled_mass.clone();
+                    } else if variable.get_symbol() == GS.integrated_loop_scale {
+                        **out = consumed_scale.clone();
+                    }
                 }
-            }
-        });
+            });
+        }
         drop(mass_stage);
 
         let denominator_stage = StageSpan::new("gamma.local.deform_denominators");
@@ -158,45 +217,56 @@ impl Graph {
             log.res = atomarg,
             "Rescaled momenta expanded"
         );
-        // Keep the two passes separate: a non-four-argument outer den can contain
-        // a four-argument inner den that the deformation pass must first visit.
-        // Both callbacks are pure; bound reuse of identical RHSs to this call.
-        atomarg = atomarg
-            .replace(GS.den(W_.a_, W_.mom_, W_.mass_, W_.prop_))
-            .rhs_cache_size(128)
-            .with_map(move |m| {
-                let edge = m.get(W_.a_).unwrap().to_atom();
-                let momentum = m.get(W_.mom_).unwrap().to_atom();
-                let mass = m.get(W_.mass_).unwrap().to_atom();
-                let propagator = m.get(W_.prop_).unwrap().to_atom();
-
-                let (mass, propagator) = if mass == m_uv_expansion_sq {
-                    // The MUV deformation was already introduced by an inner UV limit.
-                    // Rescale it without adding the vacuum mass a second time.
-                    (mass, propagator * &tsquare)
-                } else {
-                    (
-                        mass * &tsquare + &m_uv_expansion_sq,
-                        propagator * &tsquare + &m_uv_expansion_sq * &tsquare - &m_uv_vacuum_sq,
-                    )
-                };
-
-                GS.den(edge, momentum, mass, propagator) / &tsquare
-            })
-            .replace(function!(GS.den, W_.a_, W_.mom_, W_.a___))
-            .rhs_cache_size(128)
-            .with_map(move |m| {
-                let mut f = symbolica::atom::FunctionBuilder::new(GS.den);
-                f = f.add_arg(m.get(W_.a_).unwrap().to_atom());
-                f = f.add_arg(
-                    (m.get(W_.mom_).unwrap().to_atom() * GS.rescale)
-                        .expand()
-                        .replace(GS.rescale)
-                        .with(Atom::Zero),
-                );
-                f = f.add_arg(m.get(W_.a___).unwrap().to_atom());
-                f.finish()
+        // Keep the two passes separate via fast top-down replace_map (zero Pattern matching):
+        // Pass 1 deforms 4-arg `den(edge, mom, mass, prop)` top-down (matching Symbolica's
+        // top-down Pattern replacement: nested `den` inside a matched 4-arg `den` is untouched).
+        // Pass 2 extracts leading momentum in `den`.
+        if atomarg.contains_symbol(GS.den) {
+            atomarg = atomarg.replace_map(|part, _, out| {
+                if let AtomView::Fun(f) = part
+                    && f.get_symbol() == GS.den
+                    && f.get_nargs() == 4
+                {
+                    let edge = f.get(0).to_owned();
+                    let momentum = f.get(1).to_owned();
+                    let mass = f.get(2).to_owned();
+                    let propagator = f.get(3).to_owned();
+                    let (mass, propagator) = if mass == m_uv_expansion_sq {
+                        (mass, propagator * &tsquare)
+                    } else {
+                        (
+                            mass * &tsquare + &m_uv_expansion_sq,
+                            propagator * &tsquare + &m_uv_expansion_sq * &tsquare
+                                - &m_uv_vacuum_sq,
+                        )
+                    };
+                    **out = GS.den(edge, momentum, mass, propagator) / &tsquare;
+                }
             });
+            atomarg = atomarg.replace_map(|part, _, out| {
+                if let AtomView::Fun(f) = part
+                    && f.get_symbol() == GS.den
+                    && f.get_nargs() >= 2
+                {
+                    let mut b = symbolica::atom::FunctionBuilder::new(GS.den);
+                    b = b.add_arg(f.get(0));
+                    let mom = (f.get(1).to_owned() * GS.rescale)
+                        .expand()
+                        .replace_map(|v, _, o| {
+                            if let AtomView::Var(var) = v
+                                && var.get_symbol() == GS.rescale
+                            {
+                                **o = Atom::Zero;
+                            }
+                        });
+                    b = b.add_arg(mom);
+                    for a in f.iter().skip(2) {
+                        b = b.add_arg(a);
+                    }
+                    **out = b.finish();
+                }
+            });
+        }
 
         atomarg *= Atom::var(GS.rescale).pow(-4 * n_loops as i64);
         drop(denominator_stage);
@@ -227,12 +297,13 @@ fn grow<S: super::ForestNodeLike>(
     let n_loops = graph.n_loops(current.subgraph());
 
     let numerator_stage = StageSpan::new("gamma.local.feynman_numerator");
-    let mut t_arg = ctx
-        .graph
-        .numerator(&reduced, given.subgraph())
-        .to_d_dim(GS.dim)
-        .get_single_atom()
-        .unwrap();
+    let lorentz = LorentzCtx::new(ctx.settings, ctx.model)?;
+    let mut t_arg = lorentz.numerator_dimensions(
+        ctx.graph
+            .numerator(&reduced, given.subgraph())
+            .get_single_atom()
+            .unwrap(),
+    );
     drop(numerator_stage);
 
     let denominator_stage = StageSpan::new("gamma.local.feynman_denominator");
@@ -252,16 +323,13 @@ fn local_cooking() -> CookSettings {
 }
 
 /// Fill in and contract a tensor product to dot products, keeping
-/// factorization, with gamma-matrix and epsilon-tensor simplification.
-fn contract_to_dots(expression: &Atom) -> Result<Atom> {
+/// factorization, with the local algebra of the Lorentz scheme
+/// ([`LorentzCtx::local_algebra`]: gamma-matrix and epsilon-tensor
+/// simplification in the conventional scheme).
+pub(crate) fn contract_to_dots(expression: &Atom, algebra: &AlgebraSettings) -> Result<Atom> {
     let cooking = local_cooking();
     let contracted = SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view())?)?
-        .simplify_algebra(&AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::default()),
-            epsilon: true,
-            contract: AlgebraContraction::Dots,
-            ..Default::default()
-        })?;
+        .simplify_algebra(algebra)?;
     Ok(cooking.uncook(contracted.expression().as_view()))
 }
 
@@ -332,19 +400,17 @@ fn laurent_orders(expression: AtomView<'_>, variable: Symbol) -> Option<Vec<(i64
             orders
         }
         AtomView::Mul(product) => {
-            let mut orders = vec![(0, Atom::num(1))];
+            let mut orders = vec![(0i64, Atom::num(1))];
             for factor in product.iter() {
                 let factor_orders = laurent_orders(factor, variable)?;
-                orders = orders
-                    .iter()
-                    .flat_map(|(exponent, coefficient)| {
-                        factor_orders
-                            .iter()
-                            .map(move |(factor_exponent, factor_coefficient)| {
-                                (exponent + factor_exponent, coefficient * factor_coefficient)
-                            })
-                    })
-                    .collect();
+                let mut next = Vec::with_capacity(orders.len().saturating_mul(factor_orders.len()));
+                for (exponent, coefficient) in &orders {
+                    for (factor_exponent, factor_coefficient) in &factor_orders {
+                        let sum_exp = exponent.checked_add(*factor_exponent)?;
+                        next.push((sum_exp, coefficient * factor_coefficient));
+                    }
+                }
+                orders = next;
             }
             orders
         }
@@ -438,7 +504,11 @@ fn pull_rescale_out_of_multilinear_heads(expression: &Atom) -> Atom {
 /// (one route whatever the size; exact, since the dropped products only
 /// carry orders above zero, which the UV limit discards; counted as
 /// `route:local_4d_beyond_network_cap` when the cap would have acted).
-fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
+fn contract_truncated(
+    rescaled: &Atom,
+    algebra: &AlgebraSettings,
+    extra_order: i64,
+) -> Result<Option<Atom>> {
     let _stage = StageSpan::new("gamma.local.truncated_contraction");
     let factors: Vec<Atom> = match rescaled.as_view() {
         AtomView::Mul(product) => product.iter().map(|factor| factor.to_owned()).collect(),
@@ -446,7 +516,26 @@ fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
     };
     let cooking = local_cooking();
     let mut leading_orders = Vec::with_capacity(factors.len());
+    let mut cached_laurent: Vec<Option<Vec<(i64, Atom)>>> = Vec::with_capacity(factors.len());
     for factor in &factors {
+        if factor.is_zero() {
+            return Ok(Some(Atom::Zero));
+        }
+        if !factor.as_view().contains_symbol(GS.rescale) {
+            leading_orders.push(0);
+            cached_laurent.push(None);
+            continue;
+        }
+        if let Some(mut ords) = laurent_orders(factor.as_view(), GS.rescale) {
+            ords.sort_by_key(|(e, _)| *e);
+            ords.retain(|(_, c)| !c.is_zero() && !c.expand().is_zero());
+            if ords.is_empty() {
+                return Ok(Some(Atom::Zero));
+            }
+            leading_orders.push(ords[0].0);
+            cached_laurent.push(Some(ords));
+            continue;
+        }
         let series = factor
             .series(GS.rescale, Atom::Zero, SeriesDepth::relative(1))
             .map_err(|error| eyre!("leading order of a local UV factor: {error}"))?;
@@ -460,19 +549,50 @@ fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
             return Ok(None);
         };
         leading_orders.push(order);
+        cached_laurent.push(None);
     }
-    let depth = -leading_orders.iter().sum::<i64>();
+    let mut leading_sum = 0i64;
+    for &ord in &leading_orders {
+        let Some(next) = leading_sum.checked_add(ord) else {
+            return Ok(None);
+        };
+        leading_sum = next;
+    }
+    let Some(depth) = extra_order.checked_sub(leading_sum) else {
+        return Ok(None);
+    };
     if depth < 0 {
         return Ok(Some(Atom::Zero));
     }
 
     let mut scalars = Atom::num(1);
     let mut networks = vec![(0, Atom::num(1))];
-    for (factor, leading) in factors.iter().zip(&leading_orders) {
-        let open = !SymbolicTensor::infer(cooking.try_cook(factor.as_view())?)?
-            .structure()
-            .logical_slots()
-            .is_empty();
+    for ((factor, leading), precomputed) in factors
+        .iter()
+        .zip(&leading_orders)
+        .zip(cached_laurent.into_iter())
+    {
+        // Fast check: a factor containing no Spenso representation head cannot
+        // hold any logical tensor slot, avoiding `cooking.try_cook` +
+        // `SymbolicTensor::infer` on couplings, masses, numbers, and denominators.
+        let mut has_rep = false;
+        factor.as_view().visitor(&mut |n| {
+            if let AtomView::Fun(f) = n
+                && f.get_symbol().has_tag(&spenso::network::tags::SPENSO_TAG.representation)
+            {
+                has_rep = true;
+                return false;
+            }
+            true
+        });
+        let open = if !has_rep {
+            false
+        } else {
+            !SymbolicTensor::infer(cooking.try_cook(factor.as_view())?)?
+                .structure()
+                .logical_slots()
+                .is_empty()
+        };
         if !open {
             // Scalars, including the denominators, join the final series.
             scalars *= factor;
@@ -484,24 +604,36 @@ fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
             }
             continue;
         }
-        let series = factor
-            .series(GS.rescale, Atom::Zero, leading + depth)
-            .map_err(|error| eyre!("expansion of a local UV factor: {error}"))?;
         let mut orders = Vec::new();
-        for (exponent, coefficient) in series.terms() {
-            if coefficient.is_zero() {
-                continue;
+        if let Some(ords) = precomputed {
+            let max_exp = leading + depth;
+            for (exponent, coefficient) in ords {
+                if exponent <= max_exp {
+                    orders.push((
+                        exponent - leading,
+                        coefficient * Atom::var(GS.rescale).pow(exponent),
+                    ));
+                }
             }
-            let Some(exponent) = integer_exponent(&exponent) else {
-                crate::uv::rstar::strict::fallback("local_4d_series_not_integer", || {
-                    format!("order {exponent} of a local UV factor")
-                })?;
-                return Ok(None);
-            };
-            orders.push((
-                exponent - leading,
-                coefficient * Atom::var(GS.rescale).pow(exponent),
-            ));
+        } else {
+            let series = factor
+                .series(GS.rescale, Atom::Zero, leading + depth)
+                .map_err(|error| eyre!("expansion of a local UV factor: {error}"))?;
+            for (exponent, coefficient) in series.terms() {
+                if coefficient.is_zero() {
+                    continue;
+                }
+                let Some(exponent) = integer_exponent(&exponent) else {
+                    crate::uv::rstar::strict::fallback("local_4d_series_not_integer", || {
+                        format!("order {exponent} of a local UV factor")
+                    })?;
+                    return Ok(None);
+                };
+                orders.push((
+                    exponent - leading,
+                    coefficient * Atom::var(GS.rescale).pow(exponent),
+                ));
+            }
         }
         let mut next = Vec::new();
         for (order, network) in &networks {
@@ -525,24 +657,31 @@ fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
 
     let mut contracted = Atom::Zero;
     for (_, network) in &networks {
-        contracted += contract_to_dots(network)?;
+        contracted += contract_to_dots(network, algebra)?;
     }
     Ok(Some(scalars * contracted))
 }
 
-/// The orders through zero of the expansion of `rescaled` in the rescaling
-/// parameter, contracted to dot products and evaluated at unit scale.
-fn taylor_at_unit_scale(rescaled: &Atom) -> Result<Atom> {
+/// The orders through `extra_order` (zero but at the root under the
+/// diagnostic setting, [`root_extra_taylor_order`]) of the expansion of
+/// `rescaled` in the rescaling parameter, contracted to dot products with
+/// `algebra` (the local algebra of the Lorentz scheme,
+/// [`LorentzCtx::local_algebra`]) and evaluated at unit scale.
+fn taylor_at_unit_scale(
+    rescaled: &Atom,
+    algebra: &AlgebraSettings,
+    extra_order: i64,
+) -> Result<Atom> {
     let contraction_stage = StageSpan::new("gamma.local.contraction");
-    let contracted = match contract_truncated(rescaled)? {
+    let contracted = match contract_truncated(rescaled, algebra, extra_order)? {
         Some(contracted) => contracted,
-        None => contract_to_dots(rescaled)?,
+        None => contract_to_dots(rescaled, algebra)?,
     };
     drop(contraction_stage);
 
     let series_stage = StageSpan::new("gamma.local.taylor_series");
     let series = contracted
-        .series(GS.rescale, Atom::Zero, 0)
+        .series(GS.rescale, Atom::Zero, extra_order)
         .unwrap()
         .to_atom();
     drop(series_stage);
@@ -566,20 +705,28 @@ fn t<S: super::ForestNodeLike>(
     given: &S,
 ) -> Result<Local4dCts> {
     let _stage = StageSpan::new("gamma.local.taylor");
-    let _ = (ctx, current, given);
+    let _ = given;
+    let algebra = LorentzCtx::new(ctx.settings, ctx.model)?.local_algebra();
+    let extra_order = root_extra_taylor_order(ctx, current);
 
-    let evalutated = taylor_at_unit_scale(rescaled)?;
+    let evalutated = taylor_at_unit_scale(rescaled, &algebra, extra_order)?;
+    if evalutated.is_zero() {
+        return Ok(Local4dCts(Atom::Zero));
+    }
 
     let algebra_stage = StageSpan::new("gamma.local.gamma_metric_algebra");
     let cooking = local_cooking();
-    let simplified = SymbolicTensor::infer_indexed(cooking.try_cook(evalutated.as_view())?)?
-        .simplify_algebra(&AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::default()),
-            epsilon: true,
-            contract: AlgebraContraction::Dots,
-            ..Default::default()
-        })?
-        .to_dots()?;
+    let cooked = cooking.try_cook(evalutated.as_view())?;
+    let tensor = SymbolicTensor::infer_indexed(cooked)?;
+    // `taylor_at_unit_scale` already ran `simplify_algebra(&algebra)` on every
+    // tensor network (all remaining factors in `scalars` are slot-free). Under
+    // BMHV (`gamma = None, epsilon = false`) only `.to_dots()` remains to
+    // collapse scalar vector contractions into `dot(...)` / `trace(...)`.
+    let simplified = if algebra.gamma.is_none() && !algebra.epsilon {
+        tensor.to_dots()?
+    } else {
+        tensor.simplify_algebra(&algebra)?.to_dots()?
+    };
     let dotted = cooking.uncook(simplified.expression().as_view());
     drop(algebra_stage);
     debug_tags!(#uv, #integrated, #vakint, #profile, #trace, #dots;
@@ -588,6 +735,23 @@ fn t<S: super::ForestNodeLike>(
     );
 
     Ok(Local4dCts(dotted))
+}
+
+/// The orders of the rescaling parameter that the Taylor step of `current`
+/// keeps beyond its degree: the diagnostic setting `root_extra_taylor_order`
+/// when `current` is the root (it holds every internal edge of the graph),
+/// zero for every other node.
+pub(crate) fn root_extra_taylor_order<S: ForestNodeLike>(ctx: &UVCtx<'_>, current: &S) -> i64 {
+    let extra = i64::from(ctx.settings.root_extra_taylor_order);
+    if extra == 0 {
+        return 0;
+    }
+    let is_root = ctx
+        .graph
+        .underlying
+        .iter_edges()
+        .all(|(pair, _, _)| !pair.is_paired() || current.subgraph().includes(&pair));
+    if is_root { extra } else { 0 }
 }
 
 /// A loop-momentum basis of the current subgraph that keeps the child loops
@@ -678,7 +842,9 @@ fn uv_limit_with<S: ForestNodeLike, M: ForestNodeLike>(
 ) -> Result<Local4dCts> {
     let _stage = StageSpan::new("gamma.local.uv_limit");
     match current.renormalization_scheme() {
-        ApproximationType::MUV | ApproximationType::PolePart => {
+        ApproximationType::MUV
+        | ApproximationType::PolePart
+        | ApproximationType::ColouredPolePart => {
             let lmb = uv_lmb(ctx, current, given)?;
             let grown = grow(integrand, ctx, current, given, &lmb)?;
             let grown = if rescale_multilinear_heads {
@@ -706,7 +872,13 @@ mod tests {
         GenerationFilter, GenerationOptions, NumeratorGrouping, Process, VertexSelector,
     };
 
-    use idenso::{bis, color::ColorSimplifySettings, dirac::AGS, gamma, tensor::ContractSettings};
+    use idenso::{
+        bis,
+        color::ColorSimplifySettings,
+        dirac::{AGS, GammaSimplifySettings},
+        gamma,
+        tensor::ContractSettings,
+    };
     use spenso::{
         network::tags::SPENSO_TAG,
         shadowing::{cyclic, trace},
@@ -723,6 +895,7 @@ mod tests {
             RenormalizationPrescriptionSettings, Spinney, UVgenerationSettings,
             approx::integrated::Integrated,
             hedge_poset::ForestNode,
+            lorentz::conventional_local_algebra,
             rstar::{CountertermCache, RStarPlan},
         },
     };
@@ -1046,7 +1219,7 @@ mod tests {
                 &model,
                 &settings,
                 &graph.loop_momentum_basis,
-            );
+            )?;
             let child = catalogue.iter().position(|spinney| {
                 spinney.filter() != &plan.support
                     && graph.n_loops(spinney.filter()) == 1
@@ -1368,10 +1541,58 @@ mod tests {
             "the fixture keeps 1/t inside the trace"
         );
 
-        let expected = taylor_at_unit_scale(&scaled_out)?;
+        let algebra = conventional_local_algebra();
+        let expected = taylor_at_unit_scale(&scaled_out, &algebra, 0)?;
         assert!(!expected.is_zero());
         let pulled = pull_rescale_out_of_multilinear_heads(&rescaled);
-        assert_eq!(taylor_at_unit_scale(&pulled)?, expected);
+        assert_eq!(taylor_at_unit_scale(&pulled, &algebra, 0)?, expected);
+        Ok(())
+    }
+
+    /// The extra order of the root (D2A, `root_extra_taylor_order`) reaches
+    /// the truncated contraction as well as the series in `t`: an open-index
+    /// factor whose expansion runs past the degree keeps its higher orders.
+    /// With `f = Q0^mu/t + Q1^mu + t Q2^mu + t^2 Q3^mu` times `Q0_mu / t`
+    /// (degree 2), the orders through `extra` equal the complete contraction
+    /// expanded to `extra`; at `extra = 2` the term `Q3.Q0` is there, which a
+    /// truncation at depth zero drops.
+    #[test]
+    fn taylor_at_unit_scale_keeps_the_extra_orders_of_open_factors() -> Result<()> {
+        test_initialise()?;
+        let t = Atom::var(GS.rescale);
+        let mu = Minkowski {}
+            .new_rep(GS.dim)
+            .to_symbolic([Atom::var(symbol!("local_4d_extra_order_mu"))]);
+        let q = |id: i64| function!(GS.emr_mom, id, mu.clone());
+        let open = q(0) / &t + q(1) + &t * q(2) + t.pow(2) * q(3);
+        let rescaled = open * q(0) / &t;
+        let algebra = conventional_local_algebra();
+        let complete = contract_to_dots(&rescaled, &algebra)?;
+        let reference = |extra: i64| -> Result<Atom> {
+            Ok(complete
+                .series(GS.rescale, Atom::Zero, extra)
+                .map_err(|error| eyre!("{error}"))?
+                .to_atom()
+                .replace(GS.rescale)
+                .with(Atom::num(1))
+                .expand())
+        };
+        let mut values = Vec::new();
+        for extra in 0..=2 {
+            let value = taylor_at_unit_scale(&rescaled, &algebra, extra)?.expand();
+            let expected = reference(extra)?;
+            assert!(
+                (&value - &expected).expand().is_zero(),
+                "extra order {extra}: {value} against the complete contraction {expected}"
+            );
+            values.push(value);
+        }
+        let gained = (&values[2] - &values[0]).expand();
+        let q3_q0 = contract_to_dots(&(q(3) * q(0)), &algebra)?;
+        assert!(
+            (&gained - &q3_q0).expand().is_zero(),
+            "order 2 adds Q3.Q0 only: {gained} against {q3_q0}"
+        );
         Ok(())
     }
 }
