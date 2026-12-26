@@ -37,14 +37,117 @@
       "additionalProperties": false
     },
     "ApproximationType": {
-      "type": "string",
-      "enum": [
-        "MUV",
-        "PolePart",
-        "OS",
-        "IR",
-        "Unsubtracted",
-        "VaccuumLimit"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "MUV",
+            "PolePart",
+            "OS",
+            "IR",
+            "Unsubtracted",
+            "VaccuumLimit"
+          ]
+        },
+        {
+          "description": "The pole part and the four-dimensionally projected constant of a\nforest element that contains the source vertex (the direct method's coloured element, `-K - PiBar P [.]_0`; the top of a\nghost-number-one graph is read, not subtracted). Written by the engine\nonly (`classify_spinney_in` under `UvLorentzScheme::BmhvDirect`); a\nconsumer that does not know it refuses it. Appended last: the encodings\nof the variants above are unchanged.",
+          "type": "string",
+          "const": "ColouredPolePart"
+        }
+      ]
+    },
+    "BmhvSchemeSettings": {
+      "description": "Settings of the BMHV scheme.",
+      "type": "object",
+      "properties": {
+        "alias_loop_coefficients": {
+          "description": "Hand the vacuum integration each loop-scalar monomial of a term's numerator with ONE opaque alias for its loop-free coefficient, and put the coefficients back afterwards (truncated in epsilon as the integration truncated); `false`: the numerators as written.",
+          "type": "boolean"
+        },
+        "external_space": {
+          "description": "The space of the TRUE external momenta and of the open Lorentz indices of the external legs: `d_dimensional` (default; not written), or `four_dimensional` (their hatted parts zero from the Feynman rules on; the keys are `P_ext` of the full keys; only for the ghost-number-one classes of an order whose hatted external dependence nothing reads; the records name the space). See [`crate::uv::external_space`].",
+          "$ref": "#/$defs/ExternalSpace"
+        },
+        "insertion_roles": {
+          "description": "Vertex roles (serde names of the model's vertex roles) of insertion vertices, which carry ghost number one.",
+          "type": "array",
+          "default": [
+            "breaking"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "loop_momentum_rule": {
+          "description": "Give the forest the cheapest loop-momentum basis of the graph by the rule of `uv::bmhv_routing` (the values do not depend on it); `false`: the graph's own basis.",
+          "type": "boolean"
+        },
+        "max_split_gammas": {
+          "description": "Refuse a term that splits more full-dimensional gamma matrices than this.",
+          "type": "integer",
+          "format": "uint",
+          "default": 12,
+          "minimum": 0
+        },
+        "open_slot_threshold": {
+          "description": "The open-slot path of the node's Dirac algebra: a prefactor with at most this many open slots takes its algebra once with its slots open and is contracted by index bookkeeping; one with more is contracted first and then goes through the scheme's algebra (the present path). `0`: every prefactor is contracted first (no open-slot path). The two paths give identical records; the choice is one of cost.",
+          "type": "integer",
+          "format": "uint",
+          "default": 5,
+          "minimum": 0
+        },
+        "separate_term_calls_above_bytes": {
+          "description": "Evaluate the vacuum integrals of a forest node one Vakint term at a time and add the values (the value is linear in the terms; the peak memory of a heavy node falls): `None` one call for all terms; `Some(n)` separate calls when the node has two terms or more and their numerators after tensor reduction take at least `n` bytes together (`Some(0)`: always).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "symbols": {
+          "description": "Explicit symbol names; `None`: the symbols of the model's `regularization` block. Refused under the direct method (`bmhv_direct`), which reads the model's block only.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BmhvSymbols"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "BmhvSymbols": {
+      "description": "Symbol names of the BMHV scheme, for graphs whose model has no `regularization` block.",
+      "type": "object",
+      "properties": {
+        "dimension": {
+          "description": "The full Lorentz dimension `d`.",
+          "type": "string"
+        },
+        "epsilon": {
+          "description": "The dimensional regulator, `d = 4 - 2 epsilon`.",
+          "type": "string"
+        },
+        "evanescent_tag": {
+          "description": "The evanescent tag `eta` (`dh = -2 eta` on closed hatted cycles); the key\nindex `r` counts its total power in a term.",
+          "type": "string"
+        },
+        "hat_dimension": {
+          "description": "The hatted dimension `d - 4`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "epsilon",
+        "dimension",
+        "hat_dimension",
+        "evanescent_tag"
       ]
     },
     "CTIdentifier": {
@@ -68,6 +171,17 @@
           "items": {
             "type": "integer",
             "format": "int"
+          },
+          "uniqueItems": true
+        },
+        "vertex_roles": {
+          "description": "Optional vertex roles (the model's role names, e.g. breaking): a rule with roles matches a proper subgraph that contains a vertex of one of these roles; omitting them adds no role condition.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
           },
           "uniqueItems": true
         }
@@ -114,6 +228,21 @@
       "enum": [
         "SmallestDegree",
         "MinResultRank"
+      ]
+    },
+    "DirectOption": {
+      "description": "Sub-option of the direct method: `A` (the complete product at every ghost-one root, the reference) or `C` (coefficient orders at ghost-one roots).",
+      "oneOf": [
+        {
+          "description": "The complete product at every ghost-number-one root: one more order of\n`epsilon` for every pair of the root.",
+          "type": "string",
+          "const": "A"
+        },
+        {
+          "description": "The coefficient orders at ghost-number-one roots: each coefficient's\nopen pole through `1/eps` and its projected constant at `eps^0`, each\nintegral requested through the order its coefficient's valuation needs;\na coefficient whose split is not certified keeps the complete product\n(counted as a fallback).",
+          "type": "string",
+          "const": "C"
+        }
       ]
     },
     "EvaluatorSettings": {
@@ -227,6 +356,21 @@
         "Parallel",
         "SequentialRef",
         "SequentialExtract"
+      ]
+    },
+    "ExternalSpace": {
+      "description": "The space of the true external momenta and of the open Lorentz indices of the external legs (the setting; the\nrecord's spelling is [`Self::space`]'s).",
+      "oneOf": [
+        {
+          "description": "Full `d`-dimensional external momenta and indices (the default).",
+          "type": "string",
+          "const": "d_dimensional"
+        },
+        {
+          "description": "Four-dimensional external momenta and indices: `P_ext` of the full result. Only for the ghost-number-one\nclasses of an order whose hatted external dependence nothing reads.",
+          "type": "string",
+          "const": "four_dimensional"
+        }
       ]
     },
     "FMFTSettings": {
@@ -603,6 +747,10 @@
           "description": "Preserve ultraviolet marker functions after counterterm orchestration.",
           "type": "boolean"
         },
+        "lorentz_scheme": {
+          "description": "Lorentz and Dirac scheme of the UV forest: `conventional` (default), `bmhv` or `bmhv_direct`.",
+          "$ref": "#/$defs/UvLorentzScheme"
+        },
         "orchestrator": {
           "description": "Algorithm used to enumerate and combine nested ultraviolet counterterms.",
           "$ref": "#/$defs/UVOrchestrator"
@@ -610,6 +758,12 @@
         "renormalization_prescription": {
           "description": "Default and counterterm-specific renormalization approximation schemes.",
           "$ref": "#/$defs/RenormalizationPrescriptionSettings"
+        },
+        "root_extra_taylor_order": {
+          "description": "Diagnostic of the forest's child counterterms: the Taylor expansion of the root (the whole graph) keeps this many orders beyond its degree (0: the counterterm). With correct children the extra orders have no pole.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
         },
         "softct": {
           "description": "Generate soft ultraviolet counterterms where required by the selected prescription.",
@@ -625,6 +779,139 @@
         }
       },
       "additionalProperties": false
+    },
+    "UvLorentzScheme": {
+      "description": "Lorentz and Dirac scheme of the UV forest: `conventional` (default), `bmhv` or `bmhv_direct`. `bmhv` and `bmhv_direct` are two methods of subtraction in the BMHV scheme, with the same counterterms.",
+      "oneOf": [
+        {
+          "description": "One `d`-dimensional Lorentz space; gamma5 is not given a scheme.",
+          "type": "object",
+          "properties": {
+            "scheme": {
+              "description": "Selects the Lorentz scheme and its method of subtraction: `conventional` (default), or `bmhv_direct` or `bmhv` for the BMHV scheme.",
+              "type": "string",
+              "const": "conventional"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "scheme"
+          ]
+        },
+        {
+          "description": "BMHV: four-dimensional (barred), `d - 4`-dimensional (hatted) and full\n`d`-dimensional slots kept apart, evanescent tag on hatted traces.",
+          "type": "object",
+          "properties": {
+            "alias_loop_coefficients": {
+              "description": "Hand the vacuum integration each loop-scalar monomial of a term's numerator with ONE opaque alias for its loop-free coefficient, and put the coefficients back afterwards (truncated in epsilon as the integration truncated); `false`: the numerators as written.",
+              "type": "boolean"
+            },
+            "external_space": {
+              "description": "The space of the TRUE external momenta and of the open Lorentz indices of the external legs: `d_dimensional` (default; not written), or `four_dimensional` (their hatted parts zero from the Feynman rules on; the keys are `P_ext` of the full keys; only for the ghost-number-one classes of an order whose hatted external dependence nothing reads; the records name the space). See [`crate::uv::external_space`].",
+              "$ref": "#/$defs/ExternalSpace"
+            },
+            "insertion_roles": {
+              "description": "Vertex roles (serde names of the model's vertex roles) of insertion vertices, which carry ghost number one.",
+              "type": "array",
+              "default": [
+                "breaking"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "loop_momentum_rule": {
+              "description": "Give the forest the cheapest loop-momentum basis of the graph by the rule of `uv::bmhv_routing` (the values do not depend on it); `false`: the graph's own basis.",
+              "type": "boolean"
+            },
+            "max_split_gammas": {
+              "description": "Refuse a term that splits more full-dimensional gamma matrices than this.",
+              "type": "integer",
+              "format": "uint",
+              "default": 12,
+              "minimum": 0
+            },
+            "open_slot_threshold": {
+              "description": "The open-slot path of the node's Dirac algebra: a prefactor with at most this many open slots takes its algebra once with its slots open and is contracted by index bookkeeping; one with more is contracted first and then goes through the scheme's algebra (the present path). `0`: every prefactor is contracted first (no open-slot path). The two paths give identical records; the choice is one of cost.",
+              "type": "integer",
+              "format": "uint",
+              "default": 5,
+              "minimum": 0
+            },
+            "scheme": {
+              "description": "Selects the Lorentz scheme and its method of subtraction: `conventional` (default), or `bmhv_direct` or `bmhv` for the BMHV scheme.",
+              "type": "string",
+              "const": "bmhv"
+            },
+            "separate_term_calls_above_bytes": {
+              "description": "Evaluate the vacuum integrals of a forest node one Vakint term at a time and add the values (the value is linear in the terms; the peak memory of a heavy node falls): `None` one call for all terms; `Some(n)` separate calls when the node has two terms or more and their numerators after tensor reduction take at least `n` bytes together (`Some(0)`: always).",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "minimum": 0
+            },
+            "symbols": {
+              "description": "Explicit symbol names; `None`: the symbols of the model's `regularization` block. Refused under the direct method (`bmhv_direct`), which reads the model's block only.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BmhvSymbols"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "scheme"
+          ]
+        },
+        {
+          "description": "The direct (coloured-vertex) method in the BMHV scheme: the slots of [`Self::Bmhv`],\nno evanescent tag (`dh = -2 eps` everywhere), a forest element that\ncontains the source vertex subtracted with `-K - PiBar P [.]_0`, and the\nprojected constant of a ghost-number-one root read beside its open pole.\nIt gives the same counterterms as [`Self::Bmhv`], in the same normalisation;\nthe two differ in intermediate quantities and in cost.\nAppended last: the JSON, `Debug` text and binary encoding of every\nconfiguration of the variants above are unchanged.",
+          "type": "object",
+          "properties": {
+            "bmhv": {
+              "description": "The settings of the BMHV scheme's slots, algebra and integration (as for `bmhv`).",
+              "$ref": "#/$defs/BmhvSchemeSettings",
+              "default": {
+                "insertion_roles": [
+                  "breaking"
+                ],
+                "max_split_gammas": 12,
+                "open_slot_threshold": 5,
+                "symbols": null
+              }
+            },
+            "direct_option": {
+              "description": "`A` (the complete product at every ghost-one root) or `C` (coefficient orders at ghost-one roots).",
+              "$ref": "#/$defs/DirectOption"
+            },
+            "publication_manifest_sha256": {
+              "description": "The sha256 of the publication manifest a direct run is bound to (the frozen source of the manifest pin is\nthe run settings file); validated when read, absent when `None` (not written).",
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "scheme": {
+              "description": "Selects the Lorentz scheme and its method of subtraction: `conventional` (default), or `bmhv_direct` or `bmhv` for the BMHV scheme.",
+              "type": "string",
+              "const": "bmhv_direct"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "scheme",
+            "direct_option"
+          ]
+        }
+      ]
     },
     "VakintPMasterBasis": {
       "description": "Master basis of Vakint's five-loop p results (vakint `p_master_basis`).",

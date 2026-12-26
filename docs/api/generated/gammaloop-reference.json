@@ -13720,7 +13720,9 @@
           "require_equals": false,
           "value_delimiter": null,
           "value_terminator": null,
-          "conflicts_with": [],
+          "conflicts_with": [
+            "capabilities"
+          ],
           "defaults": [],
           "possible_values": []
         },
@@ -13748,7 +13750,10 @@
           "require_equals": false,
           "value_delimiter": null,
           "value_terminator": null,
-          "conflicts_with": [],
+          "conflicts_with": [
+            "capabilities",
+            "records"
+          ],
           "defaults": [
             "false"
           ],
@@ -13810,7 +13815,9 @@
           "require_equals": false,
           "value_delimiter": null,
           "value_terminator": null,
-          "conflicts_with": [],
+          "conflicts_with": [
+            "capabilities"
+          ],
           "defaults": [],
           "possible_values": []
         },
@@ -13833,6 +13840,605 @@
           "required": false,
           "positional": false,
           "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [
+            "capabilities",
+            "records"
+          ],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "records",
+          "long": "records",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "FILE"
+          ],
+          "help": "Write one JSON line per graph (keys of the forest's counterterm by powers of the evanescent tag and of epsilon, and the forest elements) to this file, with a journal beside it (`<file>.journal`). Under the direct method (bmhv_direct) the run CREATES the file, its journal and the group file (none may exist: `DirectRecordsExist`), and is done only when the completion check passes on the file (`feynkit_renorm::direct_completion::verify_direct_completion`: the journal's last line is `finished` with the digest of the records the run wrote)",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [
+            "align_to_rqft",
+            "capabilities",
+            "result_path"
+          ],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "record_level",
+          "long": "record-level",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "LEVEL"
+          ],
+          "help": "What a record holds: the graph's keys only (`none`), also one record per forest element (`elements`, the default), also the local numerators at tag zero (`numerators`)",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": [
+            "none",
+            "elements",
+            "numerators"
+          ]
+        },
+        {
+          "id": "symbolic_couplings",
+          "long": "symbolic-couplings",
+          "short": null,
+          "aliases": [],
+          "action": "set_true",
+          "arity": {
+            "min": 0,
+            "max": 0
+          },
+          "takes_values": false,
+          "value_required": false,
+          "value_names": [],
+          "help": "Conventional scheme only: keep the coupling symbols in the records (no coupling expansion, no parameter replacement rules). Under the BMHV scheme the forest writes every coupling in the model's input parameters before the forest (records: `couplings` = `input_parameters`), so the option is refused by name there",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [
+            "false"
+          ],
+          "possible_values": []
+        },
+        {
+          "id": "resume",
+          "long": "resume",
+          "short": null,
+          "aliases": [],
+          "action": "set_true",
+          "arity": {
+            "min": 0,
+            "max": 0
+          },
+          "takes_values": false,
+          "value_required": false,
+          "value_names": [],
+          "help": "Skip the graphs that already have a record; retry a graph that started without a record once. Never under the direct method (bmhv_direct), whose run creates its files afresh: an existing records file, journal or group file is refused there (`DirectRecordsExist`), with or without this flag",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [
+            "false"
+          ],
+          "possible_values": []
+        },
+        {
+          "id": "depth_margin",
+          "long": "depth-margin",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "N"
+          ],
+          "help": "Compute every vacuum integral of the forest this many orders of epsilon beyond the forest's own depth (the depth-convergence check compares the pole keys of margins 0 and 1)",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "wall_limit",
+          "long": "wall-limit",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "SECONDS"
+          ],
+          "help": "Wall-time limit of one evaluation of one graph, in seconds: a graph still running after it is recorded `timed_out` (with the limit) and the process ends with exit status 124, since the forest cannot be interrupted inside a process; continue with `--resume`, which skips the timed-out graph. Under the direct method (bmhv_direct) the stopped run is void instead: its journal's last line is `stopped` (`void: true`, the counts of its constants), nothing is moved, and the run is redone on fresh paths",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "loop_momentum_rule",
+          "long": "loop-momentum-rule",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "on|off"
+          ],
+          "help": "Under the BMHV scheme: route every graph by the loop-momentum rule (`on`) or keep the graph's own loop momentum basis (`off`). Without it the UV settings decide (code default: off). Every record names the value used (`loop_momentum_rule`)",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "max_split_gammas",
+          "long": "max-split-gammas",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "N"
+          ],
+          "help": "Under the BMHV scheme: the split guard's limit, the full gamma matrices of one Dirac structure that the scheme splits before it refuses the graph (`SplitLimit`). Without it the UV settings decide (code default: 12). Every record names the value used (`max_split_gammas`)",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "separate_term_calls_above_bytes",
+          "long": "separate-term-calls-above-bytes",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "BYTES"
+          ],
+          "help": "Under the BMHV scheme: evaluate the vacuum integrals of a forest node one Vakint term at a time and add the values, when the node has two terms or more whose numerators after tensor reduction take at least BYTES together (`0`: always). Without it the UV settings decide (code default: one call for all terms). A record names the value (`separate_term_calls_above_bytes`) only when it is set",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "alias_loop_coefficients",
+          "long": "alias-loop-coefficients",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "on|off"
+          ],
+          "help": "Under the BMHV scheme: hand the vacuum integration each loop-scalar monomial with one opaque alias for its loop-free coefficient and put the coefficients back afterwards (`on`), or the numerators as written (`off`). Without it the UV settings decide (code default: off). A record names it (`alias_loop_coefficients`) only when it is on",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "external_space",
+          "long": "external-space",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "d-dimensional|four-dimensional"
+          ],
+          "help": "Under the BMHV scheme: the space of the TRUE external momenta and of the open Lorentz indices of the external legs, `d-dimensional` (the default) or `four-dimensional` (their hatted parts zero from the Feynman rules on: the keys are `P_ext` of the full keys). Only for the ghost-number-one classes of an order whose hatted external dependence nothing reads (under the direct method a ghost-zero graph is refused). A record and the group record name the space (`external_space`) only when it is `four_dimensional`",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "open_slot_threshold",
+          "long": "open-slot-threshold",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "SLOTS"
+          ],
+          "help": "Under the BMHV scheme: the most open slots a prefactor may have for the open-slot path of the node's Dirac algebra (its algebra once with the slots open, contracted by index bookkeeping); one with more is contracted first (`0`: every prefactor). The two paths give identical records; the choice is one of cost. Without it the UV settings decide (code default: 5). A BMHV record names the value (`open_slot_threshold`)",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "group_record",
+          "long": "group-record",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "FILE"
+          ],
+          "help": "After the records: write the GROUP record of all graphs of the run to this file, the sum over the graphs of `(-1)^(L - L_G)` times each graph's keys, per key `(k, r)` (`L` the group's order, `L_G` the graph's loop count: the factor that takes a graph with inserted vertices to the units of the order, as the Python route's class sum does). Refused unless every graph has an `ok` record with the same legs and key form. Under the direct method the run writes it from its own records before its `finished` line, and the file must not exist",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "group_order",
+          "long": "group-order",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "L"
+          ],
+          "help": "The order `L` of the group record (default: the largest loop count of its graphs)",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "workflow_trace",
+          "long": "workflow-trace",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "FILE"
+          ],
+          "help": "Under the BMHV scheme: append one JSON line per stage of every forest node (format `gammaloop.workflow_trace/1`: graph, node, stage, seconds, terms and bytes in and out, memo hits) to this file",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "workflow_dump",
+          "long": "workflow-dump",
+          "short": null,
+          "aliases": [],
+          "action": "append",
+          "arity": {
+            "min": 2,
+            "max": 2
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "GRAPH_ID",
+            "DIR"
+          ],
+          "help": "Under the BMHV scheme: write what each stage of each forest node of the graph GRAPH_ID received and returned (Feynman rules, prefactors and loop tensors, reduced tables, contracted structures, scalar coefficients, the integration's input and value, the node's value), as Symbolica canonical text, one file per node, stage and direction, into DIR",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "capabilities",
+          "long": "capabilities",
+          "short": null,
+          "aliases": [],
+          "action": "set",
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "takes_values": true,
+          "value_required": true,
+          "value_names": [
+            "FILE"
+          ],
+          "help": "Write the capabilities of this binary (build identity, record schema, vacuum loop counts) as JSON to this file and do nothing else",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [
+            "align_to_rqft",
+            "integrand_name",
+            "process",
+            "records",
+            "result_path"
+          ],
+          "defaults": [],
+          "possible_values": []
+        },
+        {
+          "id": "help",
+          "long": "help",
+          "short": "h",
+          "aliases": [],
+          "action": "help",
+          "arity": {
+            "min": 0,
+            "max": 0
+          },
+          "takes_values": false,
+          "value_required": false,
+          "value_names": [],
+          "help": "Print help (see a summary with '-h')",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [],
+          "possible_values": []
+        }
+      ]
+    },
+    {
+      "path": "gammaLoop renorm",
+      "name": "renorm",
+      "usage": "Usage: gammaLoop renorm [ARGS]...",
+      "about": "Run the order loop of a renormalisation run: plan, drive, worker, merge, report",
+      "hidden": false,
+      "generated_help": false,
+      "short_flag": null,
+      "long_flag": null,
+      "aliases": [],
+      "arguments": [
+        {
+          "id": "args",
+          "long": null,
+          "short": null,
+          "aliases": [],
+          "action": "append",
+          "arity": {
+            "min": 0,
+            "max": null
+          },
+          "takes_values": true,
+          "value_required": false,
+          "value_names": [
+            "ARGS"
+          ],
+          "help": "Subcommand (`plan`, `drive`, `worker`, `merge`, `report`, `admission`, `gate`, `share`, `packed`) and its options, for example `drive --run RUN --node 0`",
+          "required": false,
+          "positional": true,
+          "index": 1,
           "hidden": false,
           "global": false,
           "inherited": false,
@@ -15990,6 +16596,18 @@
       "arguments": []
     },
     {
+      "path": "gammaLoop help renorm",
+      "name": "renorm",
+      "usage": "Usage: gammaLoop help renorm",
+      "about": "Run the order loop of a renormalisation run: plan, drive, worker, merge, report",
+      "hidden": false,
+      "generated_help": true,
+      "short_flag": null,
+      "long_flag": null,
+      "aliases": [],
+      "arguments": []
+    },
+    {
       "path": "gammaLoop help bench",
       "name": "bench",
       "usage": "Usage: gammaLoop help bench",
@@ -16447,6 +17065,223 @@
       "possible_values": []
     },
     {
+      "path": "cli.global.generation.uv.lorentz_scheme.alias_loop_coefficients",
+      "value_type": "boolean",
+      "description": "Hand the vacuum integration each loop-scalar monomial of a term's numerator with ONE opaque alias for its loop-free coefficient, and put the coefficients back afterwards (truncated in epsilon as the integration truncated); `false`: the numerators as written.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.alias_loop_coefficients",
+      "value_type": "boolean",
+      "description": "Hand the vacuum integration each loop-scalar monomial of a term's numerator with ONE opaque alias for its loop-free coefficient, and put the coefficients back afterwards (truncated in epsilon as the integration truncated); `false`: the numerators as written.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.external_space",
+      "value_type": "string",
+      "description": "The space of the TRUE external momenta and of the open Lorentz indices of the external legs: `d_dimensional` (default; not written), or `four_dimensional` (their hatted parts zero from the Feynman rules on; the keys are `P_ext` of the full keys; only for the ghost-number-one classes of an order whose hatted external dependence nothing reads; the records name the space). See [`crate::uv::external_space`].",
+      "required": false,
+      "default": null,
+      "possible_values": [
+        "d_dimensional",
+        "four_dimensional"
+      ]
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.insertion_roles",
+      "value_type": "array<string>",
+      "description": "Vertex roles (serde names of the model's vertex roles) of insertion vertices, which carry ghost number one.",
+      "required": false,
+      "default": [
+        "breaking"
+      ],
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.loop_momentum_rule",
+      "value_type": "boolean",
+      "description": "Give the forest the cheapest loop-momentum basis of the graph by the rule of `uv::bmhv_routing` (the values do not depend on it); `false`: the graph's own basis.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.max_split_gammas",
+      "value_type": "integer",
+      "description": "Refuse a term that splits more full-dimensional gamma matrices than this.",
+      "required": false,
+      "default": 12,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.open_slot_threshold",
+      "value_type": "integer",
+      "description": "The open-slot path of the node's Dirac algebra: a prefactor with at most this many open slots takes its algebra once with its slots open and is contracted by index bookkeeping; one with more is contracted first and then goes through the scheme's algebra (the present path). `0`: every prefactor is contracted first (no open-slot path). The two paths give identical records; the choice is one of cost.",
+      "required": false,
+      "default": 5,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.separate_term_calls_above_bytes",
+      "value_type": "integer | null",
+      "description": "Evaluate the vacuum integrals of a forest node one Vakint term at a time and add the values (the value is linear in the terms; the peak memory of a heavy node falls): `None` one call for all terms; `Some(n)` separate calls when the node has two terms or more and their numerators after tensor reduction take at least `n` bytes together (`Some(0)`: always).",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.symbols.dimension",
+      "value_type": "string",
+      "description": "The full Lorentz dimension `d`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.symbols.epsilon",
+      "value_type": "string",
+      "description": "The dimensional regulator, `d = 4 - 2 epsilon`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.symbols.evanescent_tag",
+      "value_type": "string",
+      "description": "The evanescent tag `eta` (`dh = -2 eta` on closed hatted cycles); the key\nindex `r` counts its total power in a term.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.symbols.hat_dimension",
+      "value_type": "string",
+      "description": "The hatted dimension `d - 4`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.direct_option",
+      "value_type": "string",
+      "description": "`A` (the complete product at every ghost-one root) or `C` (coefficient orders at ghost-one roots).",
+      "required": false,
+      "default": null,
+      "possible_values": [
+        "A",
+        "C"
+      ]
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.external_space",
+      "value_type": "string",
+      "description": "The space of the TRUE external momenta and of the open Lorentz indices of the external legs: `d_dimensional` (default; not written), or `four_dimensional` (their hatted parts zero from the Feynman rules on; the keys are `P_ext` of the full keys; only for the ghost-number-one classes of an order whose hatted external dependence nothing reads; the records name the space). See [`crate::uv::external_space`].",
+      "required": false,
+      "default": null,
+      "possible_values": [
+        "d_dimensional",
+        "four_dimensional"
+      ]
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.insertion_roles",
+      "value_type": "array<string>",
+      "description": "Vertex roles (serde names of the model's vertex roles) of insertion vertices, which carry ghost number one.",
+      "required": false,
+      "default": [
+        "breaking"
+      ],
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.loop_momentum_rule",
+      "value_type": "boolean",
+      "description": "Give the forest the cheapest loop-momentum basis of the graph by the rule of `uv::bmhv_routing` (the values do not depend on it); `false`: the graph's own basis.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.max_split_gammas",
+      "value_type": "integer",
+      "description": "Refuse a term that splits more full-dimensional gamma matrices than this.",
+      "required": false,
+      "default": 12,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.open_slot_threshold",
+      "value_type": "integer",
+      "description": "The open-slot path of the node's Dirac algebra: a prefactor with at most this many open slots takes its algebra once with its slots open and is contracted by index bookkeeping; one with more is contracted first and then goes through the scheme's algebra (the present path). `0`: every prefactor is contracted first (no open-slot path). The two paths give identical records; the choice is one of cost.",
+      "required": false,
+      "default": 5,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.publication_manifest_sha256",
+      "value_type": "string | null",
+      "description": "The sha256 of the publication manifest a direct run is bound to (the frozen source of the manifest pin is\nthe run settings file); validated when read, absent when `None` (not written).",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.scheme",
+      "value_type": "string",
+      "description": "Selects the Lorentz scheme and its method of subtraction: `conventional` (default), or `bmhv_direct` or `bmhv` for the BMHV scheme.",
+      "required": true,
+      "default": "conventional",
+      "possible_values": [
+        "bmhv",
+        "bmhv_direct",
+        "conventional"
+      ]
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.separate_term_calls_above_bytes",
+      "value_type": "integer | null",
+      "description": "Evaluate the vacuum integrals of a forest node one Vakint term at a time and add the values (the value is linear in the terms; the peak memory of a heavy node falls): `None` one call for all terms; `Some(n)` separate calls when the node has two terms or more and their numerators after tensor reduction take at least `n` bytes together (`Some(0)`: always).",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.symbols.dimension",
+      "value_type": "string",
+      "description": "The full Lorentz dimension `d`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.symbols.epsilon",
+      "value_type": "string",
+      "description": "The dimensional regulator, `d = 4 - 2 epsilon`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.symbols.evanescent_tag",
+      "value_type": "string",
+      "description": "The evanescent tag `eta` (`dh = -2 eta` on closed hatted cycles); the key\nindex `r` counts its total power in a term.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.symbols.hat_dimension",
+      "value_type": "string",
+      "description": "The hatted dimension `d - 4`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
       "path": "cli.global.generation.uv.orchestrator",
       "value_type": "UVOrchestrator",
       "description": "Algorithm used to enumerate and combine nested ultraviolet counterterms.",
@@ -16460,11 +17295,12 @@
     },
     {
       "path": "cli.global.generation.uv.renormalization_prescription.log_divergent",
-      "value_type": "ApproximationType",
+      "value_type": "string",
       "description": "Approximation applied to logarithmically divergent ultraviolet counterterms.",
       "required": false,
       "default": "MUV",
       "possible_values": [
+        "ColouredPolePart",
         "IR",
         "MUV",
         "OS",
@@ -16475,11 +17311,12 @@
     },
     {
       "path": "cli.global.generation.uv.renormalization_prescription.massive_power_divergent",
-      "value_type": "ApproximationType",
+      "value_type": "string",
       "description": "Approximation applied to power-divergent counterterms with massive external structure.",
       "required": false,
       "default": "MUV",
       "possible_values": [
+        "ColouredPolePart",
         "IR",
         "MUV",
         "OS",
@@ -16490,11 +17327,12 @@
     },
     {
       "path": "cli.global.generation.uv.renormalization_prescription.massless_power_divergent",
-      "value_type": "ApproximationType",
+      "value_type": "string",
       "description": "Approximation applied to power-divergent counterterms with massless external structure.",
       "required": false,
       "default": "MUV",
       "possible_values": [
+        "ColouredPolePart",
         "IR",
         "MUV",
         "OS",
@@ -16528,12 +17366,21 @@
       "possible_values": []
     },
     {
+      "path": "cli.global.generation.uv.renormalization_prescription.overrides[].ct_identifier.vertex_roles",
+      "value_type": "array | null",
+      "description": "Optional vertex roles (the model's role names, e.g. breaking): a rule with roles matches a proper subgraph that contains a vertex of one of these roles; omitting them adds no role condition.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
       "path": "cli.global.generation.uv.renormalization_prescription.overrides[].prescription",
-      "value_type": "ApproximationType",
+      "value_type": "string",
       "description": "Approximation that replaces the default prescription for matching counterterms.",
       "required": true,
       "default": null,
       "possible_values": [
+        "ColouredPolePart",
         "IR",
         "MUV",
         "OS",
@@ -16541,6 +17388,14 @@
         "Unsubtracted",
         "VaccuumLimit"
       ]
+    },
+    {
+      "path": "cli.global.generation.uv.root_extra_taylor_order",
+      "value_type": "integer",
+      "description": "Diagnostic of the forest's child counterterms: the Taylor expansion of the root (the whole graph) keeps this many orders beyond its degree (0: the counterterm). With correct children the extra orders have no pole.",
+      "required": false,
+      "default": 0,
+      "possible_values": []
     },
     {
       "path": "cli.global.generation.uv.softct",

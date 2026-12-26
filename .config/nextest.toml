@@ -5,6 +5,13 @@
 # test recipes. Older versions fail before running the selected tests.
 nextest-version = "0.9.80"
 
+# 26 tests need a test program that knows its commit: 21 in ng_result (feynkit-renorm), 4 in groups::projection_tests
+# (gammaloop-renorm-forest) and 1 in campaign (gammaloop-api). Built without it, each of them checks only the refusal of
+# such a program, prints "NOT TESTED" and counts as passed; one more test of campaign checks less. To run them whole,
+# and to see what they print:
+#   GAMMALOOP_ID=$(git rev-parse HEAD) cargo nextest run --success-output final \
+#     -p feynkit-renorm -p gammaloop-renorm-forest -p gammaloop-api
+
 [profile.default]
 # Slow tests get extra time
 slow-timeout = { period = "10s", terminate-after = 6 }
@@ -19,6 +26,27 @@ retries = 1
 # Status level configuration
 status-level = "fail"
 final-status-level = "fail"
+
+[[profile.default.overrides]]
+# The N_g rules of loop order 1 write two models each (the N_g one per flavour factor) and compare both
+# loop orders at N_g = 1: above the default 60 s on a loaded host. The admission's fixtures, plants, input errors and
+# the card test write the rich fixture and run the admission on it (56-170 s with 3 threads).
+filter = "binary(ng_rules_check_loop1) or binary(ng_rules_writer) or binary(ng_rules_admission_plants) or binary(ng_rules_inputs) or binary(ng_rules_admission_values) or binary(ng_rules_admission_coverage)"
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[[profile.default.overrides]]
+# Each probe of a false acceptance runs the admission on the rich fixture several times (the clean model and its
+# plants; per gauge component tuple of every physical vertex). The card test runs the three consumers on both files,
+# clean and with a card reader planted at each. The plants of the spinor cycles and of the spinor roles write a graded
+# fixture each and run the admission on it.
+filter = "binary(ng_rules_false_acceptance) or binary(ng_rules_card) or binary(ng_rules_spinor_cycles) or binary(ng_rules_spinor_roles)"
+slow-timeout = { period = "60s", terminate-after = 15 }
+
+[[profile.default.overrides]]
+# Each test contracts the graphs of a class and sums or checks them several times (60-150 s with 4 threads on a loaded
+# host).
+filter = "binary(campaign) or binary(records_scheme) or binary(direct_replay) or binary(networks_verify_cli)"
+slow-timeout = { period = "60s", terminate-after = 10 }
 
 [[profile.default.overrides]]
 # The four-loop graph exercises three-loop propagator reductions for each mark.
@@ -43,6 +71,13 @@ retries = 0
 test-group = "ordered-rung-comparisons"
 
 [[profile.default.overrides]]
+# One test of this group keeps one thread busy for 15 to 20 minutes (899 s and 1,159 s in the profile dev-optim, alone).
+filter = "test(=rustred_evaluation::five_loop::partial_acceptance::outside_recorded_inputs_keep_safe_partial_reduction_semantics)"
+slow-timeout = { period = "60s", terminate-after = 40 }
+retries = 0
+test-group = "five-loop-reduction"
+
+[[profile.default.overrides]]
 # Five-loop closure pairs are selected below 240s and must finish within five minutes.
 filter = "binary(rustred_five_loop_closure_tests) or test(/^rustred_evaluation::five_loop::partial_acceptance::/)"
 slow-timeout = { period = "60s", terminate-after = 5 }
@@ -58,19 +93,12 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 retries = 0
 
 [[profile.default.overrides]]
-# The four-loop uncontracted check == off runs (U7a: K1 roots and K2 children of
-# a whole L4 diagram, check and on mode, each against off; REC-LEAN's on against
-# check, the same diagrams): 170-345 s on four test
-# threads (helper VH round 2, R2-I5); _l4_100 took 54 s, at the default bound.
+# The four-loop uncontracted runs (the K1 roots of a whole L4 diagram, the on
+# mode against off): 170-345 s on four test threads; _l4_100 took 54 s, at the
+# default bound.
 # Per test, no retry; a default-profile override also applies under the other
 # profiles (ci, ci_gammaloop, test_gammaloop): fifteen minutes there too.
-filter = """
-test(=uv::rstar::uncontracted_tests::k1_check_equals_off_l4_40)
-or test(=uv::rstar::uncontracted_tests::k1_check_equals_off_l4_42)
-or test(=uv::rstar::uncontracted_tests::k1_check_equals_off_l4_49)
-or test(=uv::rstar::uncontracted_tests::k1_check_equals_off_l4_100)
-or test(/^uv::rstar::uncontracted_tests::on_evaluates_what_check_reads_l4_/)
-"""
+filter = "test(/^uv::rstar::uncontracted_tests::k1_on_equals_off_l4_/)"
 slow-timeout = { period = "60s", terminate-after = 15 }
 retries = 0
 
@@ -80,6 +108,38 @@ retries = 0
 # L5 22807: ignored, minutes); per test, no retry, fifteen minutes.
 filter = "test(/^uv::rstar::uncontracted_k5_tests::k5_l5_/)"
 slow-timeout = { period = "60s", terminate-after = 15 }
+retries = 0
+
+[[profile.default.overrides]]
+# feynkit-renorm's order step as one call, end to end on the E Ebar fixture:
+# the b_d couplings, the closing and the restoring rank over the whole model
+# (about 290 s in the test profile on an idle node). Per test, no retry,
+# fifteen minutes.
+filter = "package(feynkit-renorm) and binary(order_step)"
+slow-timeout = { period = "60s", terminate-after = 15 }
+retries = 0
+
+[[profile.default.overrides]]
+# feynkit-renorm's check of the order-1 sm_ng store: every call reads
+# the whole store and forms its tree side (about 20 s) before it compares the
+# classes; six calls in the plant test. Per test, no retry, five minutes.
+filter = "package(feynkit-renorm) and binary(ng_order1_store_check)"
+slow-timeout = { period = "60s", terminate-after = 5 }
+retries = 0
+
+[[profile.default.overrides]]
+# feynkit-renorm's checks of the decoded sm_ng values: the planted readers
+# test runs six decode checks at N = 3 and 4, about 60 s under the whole suite's load. Per test, no retry, five minutes, as for ng_order1_store_check.
+filter = "package(feynkit-renorm) and binary(ng_decode)"
+slow-timeout = { period = "60s", terminate-after = 5 }
+retries = 0
+
+[[profile.default.overrides]]
+# feynkit-renorm's order-1 sm_ng entry, its slow:: test (the UnverifiedFit guard by
+# the hook's count): the writer writes the run's model file, then the fit of the
+# real B B record is made. Per test, no retry, ten minutes.
+filter = "package(feynkit-renorm) and binary(ng_store_o1) and test(/^slow::/)"
+slow-timeout = { period = "60s", terminate-after = 10 }
 retries = 0
 
 [[profile.default.overrides]]
@@ -181,6 +241,12 @@ retries = 0
 test-group = "ordered-rung-comparisons"
 
 [[profile.ci.overrides]]
+filter = "test(=rustred_evaluation::five_loop::partial_acceptance::outside_recorded_inputs_keep_safe_partial_reduction_semantics)"
+slow-timeout = { period = "60s", terminate-after = 40 }
+retries = 0
+test-group = "five-loop-reduction"
+
+[[profile.ci.overrides]]
 filter = "binary(rustred_five_loop_closure_tests) or test(/^rustred_evaluation::five_loop::partial_acceptance::/)"
 slow-timeout = { period = "60s", terminate-after = 5 }
 retries = 0
@@ -199,6 +265,12 @@ filter = "binary(ordered_reduction_rungs) and not test(/^five_loop_/)"
 slow-timeout = { period = "60s", terminate-after = 15 }
 retries = 0
 test-group = "symbolica-singleton"
+
+[[profile.ci_gammaloop.overrides]]
+filter = "test(=rustred_evaluation::five_loop::partial_acceptance::outside_recorded_inputs_keep_safe_partial_reduction_semantics)"
+slow-timeout = { period = "60s", terminate-after = 40 }
+retries = 0
+test-group = "five-loop-reduction"
 
 [[profile.ci_gammaloop.overrides]]
 filter = "binary(rustred_five_loop_closure_tests) or test(/^rustred_evaluation::five_loop::partial_acceptance::/)"
@@ -249,12 +321,28 @@ retries = 0
 fail-fast = false
 
 [[profile.partition.overrides]]
+filter = "test(=rustred_evaluation::five_loop::partial_acceptance::outside_recorded_inputs_keep_safe_partial_reduction_semantics)"
+slow-timeout = { period = "60s", terminate-after = 40 }
+retries = 0
+test-group = "five-loop-reduction"
+
+[[profile.partition.overrides]]
 filter = "binary(rustred_five_loop_closure_tests) or test(/^rustred_evaluation::five_loop::partial_acceptance::/)"
 slow-timeout = { period = "60s", terminate-after = 5 }
 retries = 0
 test-group = "five-loop-reduction"
 
+[[profile.default.overrides]]
+# The renormalisation driver's integration tests each run a driver with its
+# worker processes (timing-dependent guards): at most eight at once, whatever
+# the number of test threads (at 32 threads some exceeded 60 s).
+filter = "package(gammaloop-renorm) and kind(test)"
+test-group = "renorm-driver-drives"
+
 [test-groups]
+renorm-driver-drives = { max-threads = 8 }
+# The slow tests of feynkit-renorm (fits on the toy and the frozen order-1 data).
+feynkit-renorm-slow = { max-threads = 4 }
 # Avoid contention between the exact tensor counterterm comparisons.
 rstar-tensor-comparisons = { max-threads = 1 }
 # Keep five-loop native programs from competing for memory and their time budget.
@@ -286,3 +374,37 @@ fail-fast = false
 # ran them green at 900 s), round8b::repair_rc_s1_one_projection_object included
 filter = "test(/^uv::rstar::depth_tests::a_/) or test(/^uv::rstar::depth_tests::round8b::/)"
 slow-timeout = { period = "60s", terminate-after = 15 }
+
+[[profile.default.overrides]]
+# feynkit-renorm: the class data of one input are evaluated once whatever the readout (the
+# per-key fits on forest data repeated that evaluation per key). Thirty seconds.
+filter = "package(feynkit-renorm) and test(=class_data_are_evaluated_once_per_input_whatever_the_readout)"
+slow-timeout = { period = "10s", terminate-after = 3 }
+retries = 0
+
+[[profile.default.overrides]]
+# feynkit-renorm, slow tests: eight tests timed out at 60 s in the crate's full default suite
+# under load (debug) and passed alone in 20 to 148 s; at most four of them at once, fifteen
+# minutes each.
+filter = """
+package(feynkit-renorm) and (
+  test(=a_non_admitted_channel_is_refused_by_name_on_the_path_of_a_fit)
+  or test(=an_inconsistent_normalisation_is_refused_or_relaxed_and_flagged)
+  or test(=a_sign_of_the_pole_data_changes_the_fit)
+  or test(=an_operator_invisible_in_the_fit_dimension_is_refused_by_the_verification)
+  or test(=toy_flavour_singular_counterterm_equals_the_oracle)
+  or test(=laurent_data_and_functional_data_give_identical_fits)
+  or test(=sample_configurations_from_the_frozen_order_data)
+  or test(=the_opposite_sign_of_the_pole_data_is_seen)
+)
+"""
+slow-timeout = { period = "60s", terminate-after = 15 }
+retries = 0
+test-group = "feynkit-renorm-slow"
+
+[[profile.default.overrides]]
+# feynkit-renorm: the order-1 fits on the flavoured toy (singular fit verified
+# in D = 6, 8, 10; restoring solve) take 55 to 60 s each in a debug build on a
+# loaded host: ten minutes.
+filter = "package(feynkit-renorm) and (binary(matching) or binary(st_solve) or binary(laurent_data))"
+slow-timeout = { period = "60s", terminate-after = 10 }

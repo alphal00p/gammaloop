@@ -425,6 +425,9 @@
     ];
     "gammaloop-api" = [
       "crates/linnest/build_assets.rs"
+      # The contraction compiles in the second decider's source (include_bytes!) to check the side file's decider
+      # sha256; gammaloop-api does not depend on the zside crate.
+      "crates/zside/src/second_decider.rs"
       "assets/embedded"
       "assets/models"
       "crates/kurvst/typst/kurvst.wasm"
@@ -485,6 +488,7 @@
     ];
     "feynkit-ufo" = ["crates/feynkit-ufo/src/model_metadata.py"];
     "feynkit-model" = ["crates/feynkit-model/data/sm.json.zlib"];
+    "feynkit-renorm" = ["crates/feynkit-renorm/models"];
     "linnet-render-py" = [ ];
     "typst-renderer" = ["crates/typst-renderer/fonts" "crates/typst-renderer/data.json"];
   };
@@ -518,6 +522,11 @@
       "crates/linnet-py/python/symbolica/community/graph/__init__.py"
       "crates/linnet-render-py/python/symbolica/community/graph/__init__.py"
     ];
+    "feynkit-renorm" = [
+      "crates/feynkit-model/tests/fixtures"
+      "crates/feynkit-renorm/tests/fixtures"
+      "crates/zside/tests/vectors"
+    ];
     "feynkit-tensor" = ["crates/feynkit-model/tests/fixtures"];
     spynso3 = ["crates/spynso3/tests/evaluator_horner.py"];
     vakint = [
@@ -540,10 +549,24 @@
     ];
     gammalooprs = [
       "crates/feynkit-model/tests/fixtures"
+      "crates/gammalooprs/src/uv/multiplet_guard_colour_sector_block.json"
+      "crates/gammalooprs/src/uv/multiplet_guard_trivial_block_mj.json"
+      "crates/gammalooprs/src/uv/multiplet_guard_trivial_block_mj.sha256"
       "crates/gammalooprs/tests/fixtures/renormalization"
+      "crates/gammalooprs/tests/resources"
+      "python/hepkit_renorm/models/generated/sm_one_family_bmhv.json"
       "tests/resources/graphs/scalar/dod2_bubble.dot"
     ];
+    "gammaloop-api" = ["crates/gammalooprs/tests/resources"];
     "gammaloop-integration-tests" = ["crates/feynkit-model/tests/fixtures"];
+    "gammaloop-renorm" = ["crates/zside/tests/vectors"];
+    "gammaloop-renorm-forest" = [
+      "crates/feynkit-model/tests/fixtures"
+      "crates/gammaloop-renorm-forest/tests/fixtures"
+      "crates/gammalooprs/tests/resources"
+      "crates/zside/tests/vectors"
+    ];
+    zside = ["crates/zside/tests/vectors"];
     idenso = [
       "crates/idenso/tests/fixtures/aa_aa_2l_gl16_odd_trace_term.sym"
       "crates/idenso/tests/fixtures/d11_contracted_temporal_chain.sym"
@@ -559,6 +582,18 @@
   };
 
   workspacePackageExtraSourceRoots.runtimeTest = {
+    "feynkit-renorm" = [
+      "crates/feynkit-renorm/tests/data"
+      "crates/feynkit-renorm/tests/fixtures"
+      "crates/gammaloop-api/tests/fixtures"
+      "python/hepkit_renorm/hepkit_renorm"
+      "python/hepkit_renorm/tools/export_fixtures.py"
+    ];
+    "gammaloop-renorm-forest" = [
+      "crates/feynkit-renorm/tests/fixtures"
+      "crates/gammaloop-renorm-forest/tests/fixtures"
+      "crates/gammalooprs/tests/resources"
+    ];
     vakint = [
       "crates/vakint/data"
       "crates/vakint/examples/five_loop_q0_coefficients.py"
@@ -596,12 +631,19 @@
       "docs/assets/typst/theme.typ"
     ];
     "gammaloop-api" = [
+      "crates/feynkit-renorm/tests/fixtures"
+      "crates/gammaloop-api/tests/fixtures"
+      "crates/gammalooprs/tests/resources"
+      "crates/zside/tests/vectors"
       "tests/resources/graphs/scalar_bubble.dot"
+      "tests/resources/renormalize_records"
     ];
     "gammaloop-tracing-filter" = [
       "tests/resources/run_cards"
     ];
     gammalooprs = [
+      "crates/feynkit-renorm/tests/fixtures/multiplet"
+      "crates/gammalooprs/tests/resources"
       "tests/resources/graphs/uv_tests/rqft_a_3l_no_ghost.dot"
       "tests/resources/graphs/uv_tests/rqft_ghG_3l.dot"
     ];

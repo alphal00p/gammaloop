@@ -33,6 +33,18 @@ which every line denominator uses (`Particle::symbolic_mass_squared`; `is_massle
 loader checks the propagator denominator against it. The counterterm extraction no longer reads
 masses from propagator denominators.
 
+Diagram generation now drops many of the graphs that a filter rejects while it builds them, not
+afterwards. The diagrams that it returns are the same, but:
+
+- `topology_count` and `interaction_assignment_count` of a generation report can be smaller than
+  before for the same diagrams.
+- `UnsupportedFermionBranching` is no longer returned for a graph that a filter removes, for example
+  a vertex of four fermions that a limit on an order of the couplings excludes.
+- `ForestGuideMismatch` is an error in release builds too; before, only a debug build noticed that a
+  loop-momentum basis along a guide leaves out vertices of its component.
+- `count_diagrams` gives the number of diagrams; without an option that acts on finished diagrams it
+  builds none of them.
+
 The current toolkit provides canonical model and graph ownership, deterministic generation,
 shared CFF arenas, native rank-20 vacuum tensor projection, and notebook diagram rendering.
 Use the #link("reference/interfaces/")[component references] to inspect the exact shipped surface.

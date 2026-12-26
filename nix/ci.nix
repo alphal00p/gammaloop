@@ -11,10 +11,14 @@
       name = "core";
       packages = [
         "gammaloop-api"
+        "gammaloop-renorm"
+        "gammaloop-renorm-forest"
         "gammaloop-tracing-filter"
         "gammaloop-tracing-filter-macros"
         "gammalooprs"
+        "json-strict"
         "three-dimensional-reps"
+        "zside"
       ];
     }
     {
@@ -29,6 +33,7 @@
         "feynkit-kinematics"
         "feynkit-model"
         "feynkit-py"
+        "feynkit-renorm"
         "feynkit-tensor"
         "feynkit-ufo"
       ];

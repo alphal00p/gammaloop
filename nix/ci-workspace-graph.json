@@ -116,6 +116,15 @@
       "spynso3",
       "typst-renderer"
     ],
+    "feynkit-renorm": [
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-model",
+      "gammaloop-renorm",
+      "idenso",
+      "json-strict",
+      "spenso"
+    ],
     "feynkit-tensor": [
       "feynkit-graph",
       "idenso",
@@ -129,11 +138,15 @@
       "feynkit-cff",
       "feynkit-generator",
       "feynkit-graph",
+      "feynkit-renorm",
       "feynkit-ufo",
+      "gammaloop-renorm",
+      "gammaloop-renorm-forest",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
       "gammalooprs",
       "idenso",
+      "json-strict",
       "linnet",
       "spenso",
       "symbolica-utils"
@@ -149,6 +162,14 @@
       "symbolica-utils",
       "vakint"
     ],
+    "gammaloop-renorm": [],
+    "gammaloop-renorm-forest": [
+      "feynkit-model",
+      "feynkit-renorm",
+      "gammaloop-renorm",
+      "gammalooprs",
+      "vakint"
+    ],
     "gammaloop-tracing-filter": [
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
@@ -162,6 +183,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-renorm",
       "feynkit-tensor",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
@@ -178,6 +200,7 @@
       "spenso-macros",
       "symbolica-utils"
     ],
+    "json-strict": [],
     "kurvst": [],
     "linnest": [
       "kurvst",
@@ -237,7 +260,8 @@
       "idenso",
       "spenso",
       "spenso-macros"
-    ]
+    ],
+    "zside": []
   },
   "normal_dependency_features": {
     "alphal00p-docs-builder": {
@@ -414,6 +438,17 @@
       "spynso3": [],
       "typst-renderer": []
     },
+    "feynkit-renorm": {
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-model": [],
+      "gammaloop-renorm": [],
+      "idenso": [],
+      "json-strict": [],
+      "spenso": [
+        "shadowing"
+      ]
+    },
     "feynkit-tensor": {
       "feynkit-graph": [],
       "idenso": [],
@@ -429,13 +464,17 @@
       "feynkit-cff": [],
       "feynkit-generator": [],
       "feynkit-graph": [],
+      "feynkit-renorm": [],
       "feynkit-ufo": [],
+      "gammaloop-renorm": [],
+      "gammaloop-renorm-forest": [],
       "gammaloop-tracing-filter": [
         "clap"
       ],
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
       "idenso": [],
+      "json-strict": [],
       "linnet": [
         "bincode",
         "serde",
@@ -465,6 +504,14 @@
       ],
       "vakint": []
     },
+    "gammaloop-renorm": {},
+    "gammaloop-renorm-forest": {
+      "feynkit-model": [],
+      "feynkit-renorm": [],
+      "gammaloop-renorm": [],
+      "gammalooprs": [],
+      "vakint": []
+    },
     "gammaloop-tracing-filter": {
       "gammaloop-tracing-filter-macros": [],
       "gammaloop-workspace-hack": [],
@@ -481,6 +528,7 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-renorm": [],
       "feynkit-tensor": [],
       "gammaloop-tracing-filter": [
         "symbolica"
@@ -518,6 +566,7 @@
       "spenso-macros": [],
       "symbolica-utils": []
     },
+    "json-strict": {},
     "kurvst": {},
     "linnest": {
       "kurvst": [],
@@ -605,7 +654,8 @@
       "idenso": [],
       "spenso": [],
       "spenso-macros": []
-    }
+    },
+    "zside": {}
   },
   "package_dirs": {
     "alphal00p-docs-builder": "crates/alphal00p-docs-builder",
@@ -624,15 +674,19 @@
     "feynkit-kinematics": "crates/feynkit-kinematics",
     "feynkit-model": "crates/feynkit-model",
     "feynkit-py": "crates/feynkit-py",
+    "feynkit-renorm": "crates/feynkit-renorm",
     "feynkit-tensor": "crates/feynkit-tensor",
     "feynkit-ufo": "crates/feynkit-ufo",
     "gammaloop-api": "crates/gammaloop-api",
     "gammaloop-integration-tests": "tests",
+    "gammaloop-renorm": "crates/gammaloop-renorm",
+    "gammaloop-renorm-forest": "crates/gammaloop-renorm-forest",
     "gammaloop-tracing-filter": "crates/gammaloop-tracing-filter",
     "gammaloop-tracing-filter-macros": "crates/gammaloop-tracing-filter-macros",
     "gammaloop-workspace-hack": "crates/gammaloop-workspace-hack",
     "gammalooprs": "crates/gammalooprs",
     "idenso": "crates/idenso",
+    "json-strict": "crates/json-strict",
     "kurvst": "crates/kurvst",
     "linnest": "crates/linnest",
     "linnet": "crates/linnet",
@@ -646,7 +700,8 @@
     "symbolica-utils": "crates/symbolica-utils",
     "three-dimensional-reps": "crates/three-dimensional-reps",
     "typst-renderer": "crates/typst-renderer",
-    "vakint": "crates/vakint"
+    "vakint": "crates/vakint",
+    "zside": "crates/zside"
   },
   "packages": [
     "alphal00p-docs-builder",
@@ -665,15 +720,19 @@
     "feynkit-kinematics",
     "feynkit-model",
     "feynkit-py",
+    "feynkit-renorm",
     "feynkit-tensor",
     "feynkit-ufo",
     "gammaloop-api",
     "gammaloop-integration-tests",
+    "gammaloop-renorm",
+    "gammaloop-renorm-forest",
     "gammaloop-tracing-filter",
     "gammaloop-tracing-filter-macros",
     "gammaloop-workspace-hack",
     "gammalooprs",
     "idenso",
+    "json-strict",
     "kurvst",
     "linnest",
     "linnet",
@@ -687,7 +746,8 @@
     "symbolica-utils",
     "three-dimensional-reps",
     "typst-renderer",
-    "vakint"
+    "vakint",
+    "zside"
   ],
   "resolved_normal_dependencies": {
     "alphal00p-docs-builder": [
@@ -708,14 +768,18 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-renorm",
       "feynkit-tensor",
       "feynkit-ufo",
       "gammaloop-api",
+      "gammaloop-renorm",
+      "gammaloop-renorm-forest",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
       "gammalooprs",
       "idenso",
+      "json-strict",
       "linnet",
       "spenso",
       "spenso-hep-lib",
@@ -778,7 +842,6 @@
       "linnet",
       "spenso",
       "spenso-macros",
-      "symbolica-notation",
       "symbolica-utils"
     ],
     "feynkit-generator": [
@@ -841,6 +904,22 @@
       "three-dimensional-reps",
       "typst-renderer"
     ],
+    "feynkit-renorm": [
+      "feynkit-amplitude",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-renorm",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "json-strict",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-utils"
+    ],
     "feynkit-tensor": [
       "feynkit-graph",
       "feynkit-kinematics",
@@ -863,12 +942,16 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-renorm",
       "feynkit-tensor",
+      "gammaloop-renorm",
+      "gammaloop-renorm-forest",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
       "gammalooprs",
       "idenso",
+      "json-strict",
       "linnet",
       "spenso",
       "spenso-hep-lib",
@@ -884,13 +967,42 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-renorm",
       "feynkit-tensor",
       "gammaloop-api",
+      "gammaloop-renorm",
+      "gammaloop-renorm-forest",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
       "gammalooprs",
       "idenso",
+      "json-strict",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-utils",
+      "three-dimensional-reps",
+      "vakint"
+    ],
+    "gammaloop-renorm": [],
+    "gammaloop-renorm-forest": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-renorm",
+      "feynkit-tensor",
+      "gammaloop-renorm",
+      "gammaloop-tracing-filter",
+      "gammaloop-tracing-filter-macros",
+      "gammaloop-workspace-hack",
+      "gammalooprs",
+      "idenso",
+      "json-strict",
       "linnet",
       "spenso",
       "spenso-hep-lib",
@@ -916,11 +1028,14 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-renorm",
       "feynkit-tensor",
+      "gammaloop-renorm",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
       "idenso",
+      "json-strict",
       "linnet",
       "spenso",
       "spenso-hep-lib",
@@ -936,6 +1051,7 @@
       "spenso-macros",
       "symbolica-utils"
     ],
+    "json-strict": [],
     "kurvst": [],
     "linnest": [
       "kurvst",
@@ -1009,7 +1125,8 @@
       "spenso",
       "spenso-macros",
       "symbolica-utils"
-    ]
+    ],
+    "zside": []
   },
   "resolved_test_dependencies": {
     "alphal00p-docs-builder": [
@@ -1030,14 +1147,18 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-renorm",
       "feynkit-tensor",
       "feynkit-ufo",
       "gammaloop-api",
+      "gammaloop-renorm",
+      "gammaloop-renorm-forest",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
       "gammalooprs",
       "idenso",
+      "json-strict",
       "linnet",
       "spenso",
       "spenso-hep-lib",
@@ -1105,7 +1226,6 @@
       "spenso",
       "spenso-hep-lib",
       "spenso-macros",
-      "symbolica-notation",
       "symbolica-utils"
     ],
     "feynkit-generator": [
@@ -1168,6 +1288,22 @@
       "three-dimensional-reps",
       "typst-renderer"
     ],
+    "feynkit-renorm": [
+      "feynkit-amplitude",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "gammaloop-renorm",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "json-strict",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-utils"
+    ],
     "feynkit-tensor": [
       "feynkit-graph",
       "feynkit-kinematics",
@@ -1190,12 +1326,16 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-renorm",
       "feynkit-tensor",
+      "gammaloop-renorm",
+      "gammaloop-renorm-forest",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
       "gammalooprs",
       "idenso",
+      "json-strict",
       "linnet",
       "spenso",
       "spenso-hep-lib",
@@ -1211,13 +1351,42 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-renorm",
       "feynkit-tensor",
       "gammaloop-api",
+      "gammaloop-renorm",
+      "gammaloop-renorm-forest",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
       "gammalooprs",
       "idenso",
+      "json-strict",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-utils",
+      "three-dimensional-reps",
+      "vakint"
+    ],
+    "gammaloop-renorm": [],
+    "gammaloop-renorm-forest": [
+      "feynkit-amplitude",
+      "feynkit-cff",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-renorm",
+      "feynkit-tensor",
+      "gammaloop-renorm",
+      "gammaloop-tracing-filter",
+      "gammaloop-tracing-filter-macros",
+      "gammaloop-workspace-hack",
+      "gammalooprs",
+      "idenso",
+      "json-strict",
       "linnet",
       "spenso",
       "spenso-hep-lib",
@@ -1243,11 +1412,14 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-renorm",
       "feynkit-tensor",
+      "gammaloop-renorm",
       "gammaloop-tracing-filter",
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
       "idenso",
+      "json-strict",
       "linnet",
       "spenso",
       "spenso-hep-lib",
@@ -1263,6 +1435,7 @@
       "spenso-macros",
       "symbolica-utils"
     ],
+    "json-strict": [],
     "kurvst": [],
     "linnest": [
       "kurvst",
@@ -1339,7 +1512,8 @@
       "spenso-hep-lib",
       "spenso-macros",
       "symbolica-utils"
-    ]
+    ],
+    "zside": []
   },
   "symbolica_normal_packages": [
     "alphal00p-docs-examples",
@@ -1352,10 +1526,13 @@
     "feynkit-kinematics",
     "feynkit-model",
     "feynkit-py",
+    "feynkit-renorm",
     "feynkit-tensor",
     "feynkit-ufo",
     "gammaloop-api",
     "gammaloop-integration-tests",
+    "gammaloop-renorm",
+    "gammaloop-renorm-forest",
     "gammaloop-tracing-filter",
     "gammaloop-workspace-hack",
     "gammalooprs",
@@ -1381,10 +1558,13 @@
     "feynkit-kinematics",
     "feynkit-model",
     "feynkit-py",
+    "feynkit-renorm",
     "feynkit-tensor",
     "feynkit-ufo",
     "gammaloop-api",
     "gammaloop-integration-tests",
+    "gammaloop-renorm",
+    "gammaloop-renorm-forest",
     "gammaloop-tracing-filter",
     "gammaloop-workspace-hack",
     "gammalooprs",
@@ -1520,6 +1700,15 @@
       "spynso3",
       "typst-renderer"
     ],
+    "feynkit-renorm": [
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-model",
+      "gammaloop-renorm",
+      "idenso",
+      "json-strict",
+      "spenso"
+    ],
     "feynkit-tensor": [
       "feynkit-graph",
       "feynkit-model",
@@ -1534,11 +1723,16 @@
       "feynkit-cff",
       "feynkit-generator",
       "feynkit-graph",
+      "feynkit-model",
+      "feynkit-renorm",
       "feynkit-ufo",
+      "gammaloop-renorm",
+      "gammaloop-renorm-forest",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
       "gammalooprs",
       "idenso",
+      "json-strict",
       "linnet",
       "spenso",
       "symbolica-utils"
@@ -1554,6 +1748,16 @@
       "symbolica-utils",
       "vakint"
     ],
+    "gammaloop-renorm": [],
+    "gammaloop-renorm-forest": [
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-model",
+      "feynkit-renorm",
+      "gammaloop-renorm",
+      "gammalooprs",
+      "vakint"
+    ],
     "gammaloop-tracing-filter": [
       "gammaloop-tracing-filter-macros",
       "gammaloop-workspace-hack",
@@ -1567,6 +1771,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "feynkit-renorm",
       "feynkit-tensor",
       "gammaloop-tracing-filter",
       "gammaloop-workspace-hack",
@@ -1583,6 +1788,7 @@
       "spenso-macros",
       "symbolica-utils"
     ],
+    "json-strict": [],
     "kurvst": [],
     "linnest": [
       "kurvst",
@@ -1645,7 +1851,8 @@
       "linnet",
       "spenso",
       "spenso-macros"
-    ]
+    ],
+    "zside": []
   },
   "test_dependency_features": {
     "alphal00p-docs-builder": {
@@ -1826,6 +2033,17 @@
       "spynso3": [],
       "typst-renderer": []
     },
+    "feynkit-renorm": {
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-model": [],
+      "gammaloop-renorm": [],
+      "idenso": [],
+      "json-strict": [],
+      "spenso": [
+        "shadowing"
+      ]
+    },
     "feynkit-tensor": {
       "feynkit-graph": [],
       "feynkit-model": [],
@@ -1842,13 +2060,18 @@
       "feynkit-cff": [],
       "feynkit-generator": [],
       "feynkit-graph": [],
+      "feynkit-model": [],
+      "feynkit-renorm": [],
       "feynkit-ufo": [],
+      "gammaloop-renorm": [],
+      "gammaloop-renorm-forest": [],
       "gammaloop-tracing-filter": [
         "clap"
       ],
       "gammaloop-workspace-hack": [],
       "gammalooprs": [],
       "idenso": [],
+      "json-strict": [],
       "linnet": [
         "bincode",
         "serde",
@@ -1878,6 +2101,16 @@
       ],
       "vakint": []
     },
+    "gammaloop-renorm": {},
+    "gammaloop-renorm-forest": {
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-model": [],
+      "feynkit-renorm": [],
+      "gammaloop-renorm": [],
+      "gammalooprs": [],
+      "vakint": []
+    },
     "gammaloop-tracing-filter": {
       "gammaloop-tracing-filter-macros": [],
       "gammaloop-workspace-hack": [],
@@ -1894,6 +2127,7 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "feynkit-renorm": [],
       "feynkit-tensor": [],
       "gammaloop-tracing-filter": [
         "symbolica"
@@ -1931,6 +2165,7 @@
       "spenso-macros": [],
       "symbolica-utils": []
     },
+    "json-strict": {},
     "kurvst": {},
     "linnest": {
       "kurvst": [],
@@ -2027,7 +2262,8 @@
       "linnet": [],
       "spenso": [],
       "spenso-macros": []
-    }
+    },
+    "zside": {}
   },
   "workspace_root": "."
 }

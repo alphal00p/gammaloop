@@ -166,6 +166,99 @@ uses a bounded, call-local replacement cache to avoid rebuilding repeated
 results across numerator terms. This cache does not retain graph identities or
 counterterms between calls.
 
+== Lorentz schemes
+<lorentz-schemes>
+`UVgenerationSettings::lorentz_scheme` selects how the forest treats Lorentz
+dimensions and the Dirac algebra in the kernel of the local and the integrated
+counterterm. Those decisions live in `uv::lorentz`: each kernel site (`grow` and
+`t` of the local Taylor step, `Integrated::run`) resolves a `LorentzCtx` from
+the settings and the model and asks it for the node numerator's Lorentz
+dimensions, the local Taylor algebra, the algebra before integration, the
+numerator handed to Vakint's topology canonicalization, the cleanup after
+integration, and the scalar dimension symbols that the truncation guard
+(`DimensionAtTruncation`) refuses before any expansion in the regulator. The
+power counting of the conventional scheme (`compute_dod`), the counterterm
+identity (the key of the counterterm cache and of R\*'s Δ store) and R\* itself
+map every Lorentz slot to $d$ themselves; the BMHV forest counts powers with the
+numerator dimensions of its scheme.
+
+The setting has three values. `conventional` is one scheme. `bmhv_direct` and
+`bmhv` are two methods of subtraction in one other scheme, that of Breitenlohner,
+Maison, 't Hooft and Veltman (BMHV) with $d = 4 - 2 epsilon$. Both methods give the
+same counterterms in the same normalisation; they differ in intermediate
+quantities and in cost.
+
+- `conventional` is the default: one $d$-dimensional Lorentz space, Idenso's
+  default gamma algebra locally and its canonical algebra around the
+  integration, and $d$ as the only scalar dimension. It is omitted from
+  serialized settings and from the `Debug` text of `UVgenerationSettings`,
+  which is written by hand for this reason (R\*'s insertion evaluator and,
+  through it, the Δ store key their values on that text), so settings texts and
+  every cache key derived from them are unchanged. The other two values are
+  named in both.
+- `bmhv_direct` is the direct method. Barred (four-dimensional),
+  hatted ($(d-4)$-dimensional) and full slots of the numerator are kept apart
+  through the Taylor step. A forest element without the source vertex (the
+  vertex of an insertion role, which carries ghost number one) is subtracted by
+  its poles, one that contains it also by its projected constant: hatted
+  external objects set to zero, the result embedded again in the parent. The
+  hatted dimension is $-2 epsilon$ everywhere. The keys of a graph are its open
+  poles, hatted parts kept, and for a graph of ghost number one the projected
+  constant at $epsilon^0$. The option `A` evaluates the complete product at every
+  such graph and is the reference; `C` asks for coefficient orders and falls
+  back to the complete product where it cannot certify its split. Use this
+  method for new calculations.
+- `bmhv` is the older, tagged method. It marks the hatted dimension of
+  every closed hatted cycle by an evanescent tag $eta$ and keeps the powers of
+  $eta$ in the keys. It is kept so that records made with it can be read and
+  repeated.
+
+With both methods the Levi-Civita tensor is four-dimensional and written
+with $epsilon^(0123) = +1$, only the hedge-poset `renormalization_part` is
+admitted, and `LorentzError` names what is refused: the legacy and compare
+orchestrators, parametric (three-dimensional) integrands, the export of the
+forest by `save`, R\*, the complete counterterm cache, vacuum integrals by any
+method other than RustRed, a prescription other than the pole part, more than
+one insertion vertex, and a coupling that holds the tag, a dimension or the
+regulator. The record that `renormalize --records` writes names the method and
+the form of its keys.
+
+=== Input that can give a wrong value without a refusal
+<bmhv-unsafe-input>
+The algebra of the BMHV scheme identifies a sum over an index by the name of
+the index. In some written forms it takes two sums for one, or one for two, and
+returns a wrong value *without a refusal*. The known forms were found with
+expressions made up for tests. They concern numerators, vertex rules and tensors
+that you write or edit yourself, and calls of the Idenso functions with your own
+expressions. Until a repair is released, refuse or avoid input of these forms:
+
++ *A power of an expression with a summed index inside*, for example the square
+  of a trace, of a spinor chain, of a scalar product in index form, or of a sum
+  that holds one. Write the power as a product and give every copy its own names.
++ *One name for two sums in one term*, for example a name summed in two factors,
+  in two traces, or twice in one trace; also in two terms of a sum that is
+  multiplied by another sum later. Give every sum of the whole expression its own
+  name.
++ *One name in two spaces*: an index that stands once as a full and once as a
+  barred or hatted one, or once as a barred and once as a hatted one, without an
+  embedding tensor between them.
++ *A rule in which terms cancel only after it is multiplied out*, when two sums in
+  it share a name. The power counting and the Taylor step then read too low a
+  degree, and a subtraction can be left out.
++ *The square of a metric with open indices* in a function that projects to four
+  dimensions, and *products of two Levi-Civita tensors* whose eight arguments are
+  all sums of full or hatted vectors. Contract them before.
++ *A coefficient that is zero but not written as zero* in front of a vector inside
+  a Levi-Civita tensor. Expand and simplify coefficients first.
++ *Colour indices named `d_` and a number.* These names are used inside the colour
+  basis.
+
+Besides avoiding the forms above, give every sum a name of its own, write no power on
+an expression with a summed index, and write every coefficient in expanded form. This
+list holds the cases that are known; it is not a proof that there are no others.
+Compare a value that depends on hand-written tensors with a second way of writing the same
+expression.
+
 == Marker Representation
 <marker-representation>
 UV markers are diagnostic symbolic structure. Approximation,

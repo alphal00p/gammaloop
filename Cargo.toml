@@ -181,8 +181,40 @@ opt-level = 2
 inherits = "dev-optim"
 debug = false
 
+# Optimised diagram generation: O3, thin LTO and stripped symbols for speed and
+# size, with overflow checks kept on (results stay checked, unlike a timing-only
+# profile).
+[profile.perf-gen]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = false
+debug-assertions = false
+overflow-checks = true
+strip = "symbols"
+
 [profile.profiling]
 inherits = "release"
 opt-level = 3
 debug = true
 lto = "fat"
+
+# Performance profile: O3 + thin LTO + stripped symbols + no debug assertions/overflow checks.
+# The executables are about 30 times smaller than those of dev-optim. For long production runs and for timing only;
+# tests, references and checks use a profile with overflow checks (`dev-optim`), and an executable built with this
+# profile is compared with the `dev-optim` build of the same commit before its results are used.
+[profile.perf]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = false
+strip = "symbols"
+debug-assertions = false
+overflow-checks = false
+
+[profile.perf-fast]
+inherits = "perf"
+lto = false
+codegen-units = 32

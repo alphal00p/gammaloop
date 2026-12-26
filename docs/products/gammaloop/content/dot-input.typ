@@ -1,4 +1,4 @@
-#import "../../shared.typ": callout, boundary, product-link, source-link
+#import "../../shared.typ": callout, boundary, product-link, source-link, developer-link
 
 #let dot-input = [
 = GammaLoop DOT input
@@ -223,4 +223,108 @@ For PDF figures, run `just draw` from the directory written by `save dot`. See
 #product-link("linnet", label: "Clinnet DOT rendering", page: "guides/clinnet/") for renderer
 configuration, or #product-link("linnet", label: "Rendering graphs from Python", page: "guides/python-rendering/")
 to build graphs with arbitrary Python data and custom drawing selectors.
+
+== UV counterterm records of imported graphs
+
+`renormalize --records <file.jsonl>` evaluates the UV forest of every graph of the selected integrand and writes one
+JSON line per graph. Three terms are used here. The *evanescent tag* `eta` marks every factor
+`d - 4` that a closed contraction outside four dimensions gives. A *breaking vertex* is an insertion of the terms by which the
+regularised theory violates its symmetry; it carries ghost number one. The *order* of a graph is its number of
+loops plus the loop orders of the counterterm vertices in it. The line holds the counterterm `Z(G) = -K T Rbar G` (with `bmhv` it is taken with `K_f`, the pole part at fixed
+evanescent tag; with `bmhv_direct` it is the open poles, and for a graph of ghost number one its projected constant) by powers of the evanescent tag and of epsilon (`keys`, each value as a Symbolica canonical string),
+the external legs in the order of the momenta `P(i)`, and with `--record-level elements` (the default) one record
+per forest element (support edges, loops, degree, ghost number, counterterm identifier, prescription and value
+before the graph's projector and factors). A record is identified by the graph's name: for canonical FeynKit DOT
+this is the diagram name `feynkit_name`, which must be unique within the integrand. `--record-level numerators`
+adds the numerator at tag zero of the graph and of every ghost-number-one element (`numerators_at_tag_zero`); every
+record also carries the check flags of its pole keys (`checks`). The record names the form of its keys and element
+values (`key_form`, read from the forest): under the conventional scheme the forest's raw keys with their contracted
+dummy indices renamed canonically (`raw_dummies_renamed/1`), so that the same graph gives the same text in every run
+of one binary, but equal values may still print differently (canonicalise before comparing or summing); under
+`bmhv_direct` and `bmhv` the forest's canonical forms `bmhv_direct/1` and `bmhv_blocks/2`, written as the forest
+returns them, in which equal values print the same text within one binary (compare values across binaries), except
+keys with an open spinor line, which have to be compared by value: two such keys can be equal and print differently,
+for example one with a Levi-Civita tensor and three gamma matrices and one with five. `bmhv_direct` and
+`bmhv` are two methods of subtraction: the keys of a single graph differ, the counterterms of the theory and their
+normalisation are the same. The field
+`key_meaning` of such a record says in words what its keys and building blocks are. `key_form` does not describe the numerators:
+they are always written raw with their dummy indices renamed. An unknown `key_form` is to be read as raw.
+
+Every record carries the graph's loop count `L` (`loops`). The keys hold GammaLoop's loop normalisation
+`N_L = -i^(1-L) c^L` with `c = -i/(16 pi^2)` (Vakint's `MSbar` normalisation with the default
+`additional_normalization`): `keys / N_L` is the graph's coefficient in units of `(16 pi^2)^(-L)` of the vertex
+function, the integrand's Feynman rules read as `i` times the vertex function. The sign alternates with `L`, so
+every record is divided by its own `N_L` before records are summed. The forest gives a vertex no loop order: a
+counterterm or remainder vertex of loop order `l` inserted into a graph carries its loop factor in its coupling,
+`i (16 pi^2)^(-l)` times its coefficient (the convention of the model files written by `hepkit_renorm`), and the
+graph then contributes `(16 pi^2)^l keys / N_L` at the order `L + l`.
+
+Under the conventional scheme, without `--symbolic-couplings`, the couplings are expanded after the forest has split its
+value into the keys; a coupling whose expansion holds the evanescent tag or the regulator is refused there (pass
+`--symbolic-couplings` and substitute the couplings afterwards). The BMHV scheme writes every coupling in the model's
+input parameters and refuses the flag. In the BMHV scheme, `--loop-momentum-rule on|off` routes every graph
+by the loop-momentum rule (`on`, recommended for long runs) or keeps the graph's own loop-momentum basis, and
+`--max-split-gammas <N>` sets the split guard's limit; without them the UV settings decide (rule off, limit 12), and
+every record names the values used (`loop_momentum_rule`, `max_split_gammas`; `null` under the conventional
+scheme). `--depth-margin <N>` computes every vacuum integral of the forest `N`
+orders of epsilon beyond the forest's own depth: the pole keys of margins 0 and 1 agree when that depth is
+sufficient. `--resume` skips graphs that already have a record and retries a graph that started without one; a
+graph whose evaluation fails twice is recorded as `failed` with its error, and a graph whose record is deleted
+from the file is evaluated again by the next `--resume`. With `bmhv_direct` a run starts on a new file, and a stopped run
+cannot be resumed: a records file, a journal or a group file that exists is refused (`DirectRecordsExist`), with or
+without the flag. A graph that the Lorentz scheme refuses (an entry without
+a kernel of the scheme, an admission or a guard of the scheme) is recorded at once as `refused`, with the name of
+the refusal (`refusal`) and its message; it is never evaluated in another scheme, and a sum over a set of graphs
+that contains it is not complete. `--wall-limit <seconds>` records a graph whose evaluation runs longer as
+`timed_out` (with the limit) and ends the process with exit status 124: run the command again with `--resume`, or, with
+`bmhv_direct`, from the start on a new file. A
+journal `<file.jsonl>.journal` holds the times and ends with a `finished` line when the command completed; it is
+locked while a process writes the file. `renormalize --capabilities <file.json>` writes the binary's build
+identity, the record schema, the form of the record values per Lorentz scheme (`key_form`, an object with one entry
+for each of `conventional`, `bmhv` and `bmhv_direct`), the named engine defects whose fix the binary's code holds
+(`fixed_defects`, each declared only together with its regression test) and the largest vacuum loop count the
+loaded integral data reach.
+
+// docs-example: syntax
+```text
+set global file ./bmhv.toml
+import model ./model.json
+import graphs ./dots -p uv -i graphs
+renormalize -p uv -i graphs --records ./records.jsonl
+```
+
+The file `bmhv.toml` chooses the scheme with the setting `lorentz_scheme`. Without it the scheme is `conventional`.
+
+// docs-example: syntax
+```toml
+[global.generation.uv]
+generate_integrated = true
+
+[global.generation.uv.lorentz_scheme]
+scheme = "bmhv"
+
+[global.generation.uv.vakint]
+evaluation_methods = ["rustred"]
+
+[global.generation.uv.renormalization_prescription]
+log_divergent = "PolePart"
+massive_power_divergent = "PolePart"
+massless_power_divergent = "PolePart"
+```
+
+With `scheme = "bmhv_direct"` the table `lorentz_scheme` also needs `direct_option = "A"` (the complete product at every root of
+ghost number one, the reference) or `"C"` (only the orders of epsilon that are needed there).
+
+Some input forms can give a wrong value in the BMHV scheme without a refusal. They are listed in the section "Input
+that can give a wrong value without a refusal" of
+#developer-link("uv-renormalization", "uv-renormalization.typ", "the architecture notes on UV renormalization"). Read it
+before you write numerators, vertex rules or tensors by hand.
+
+=== Groups of constants that two programs decide
+
+Under `bmhv_direct` a record can hold groups of terms with constants that have to cancel (`retained_constant_groups`).
+The engine reduces each of them exactly. The program `zside` decides them a second time, with code of its own, and
+writes its verdicts into a side file. `gammaloop-contract-networks` takes a group out only if both agree that it is
+zero. A side file names the source text of the decider that wrote it by its digest: side files made by another build of
+the decider are refused, so run `zside` again after an update.
 ]

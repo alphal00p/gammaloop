@@ -121,6 +121,15 @@ trace). A bosonic `k^2` or `g^mu_mu` outside a Dirac word stays in `d`.
 refuses an expression with a summed full or hatted index. `BmhvSpaces::embed_in_full_space`
 writes a loop momentum through its full components for a `d`-dimensional tensor reduction.
 
+#callout("Give every sum a name of its own", [
+  In the BMHV scheme some written forms give a wrong value without a refusal: a power of an
+  expression with a summed index inside, one name used for two sums, or one name that stands for a
+  full index in one place and for a barred or hatted one in another. Write powers as products and
+  rename the summed indices of every copy before you call the algebra. The known cases are in the
+  section "Input that can give a wrong value without a refusal" of
+  #developer-link("uv-renormalization", "uv-renormalization.typ", "the architecture notes on UV renormalization").
+])
+
 == Schoonschip network parsing
 
 The Schoonschip path parses large gamma-chain expressions into the same Spenso-compatible
