@@ -43,29 +43,33 @@ pub(crate) fn map_ordered_by_cost<T: Sync, R: Send>(
     // The caller's strict scope (p_integral::route_census); each worker's
     // route counts are added to the caller's thread.
     let census = crate::p_integral::route_census::Inherited::capture();
+    // the caller's collector of master orders (diagnostics; `census`)
+    let masters = crate::census::inherited_master_collector();
     let next = AtomicUsize::new(0);
     let mut results = (0..items.len()).map(|_| None).collect::<Vec<_>>();
     std::thread::scope(|scope| {
         let handles = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
-                    census.run(|| {
-                        budget.run_captured(|| {
-                            let work = || {
-                                let mut done = Vec::new();
-                                loop {
-                                    let Some(&index) =
-                                        order.get(next.fetch_add(1, Ordering::Relaxed))
-                                    else {
-                                        break done;
-                                    };
-                                    done.push((index, task(index, &items[index])));
+                    crate::census::with_master_collector(masters.clone(), || {
+                        census.run(|| {
+                            budget.run_captured(|| {
+                                let work = || {
+                                    let mut done = Vec::new();
+                                    loop {
+                                        let Some(&index) =
+                                            order.get(next.fetch_add(1, Ordering::Relaxed))
+                                        else {
+                                            break done;
+                                        };
+                                        done.push((index, task(index, &items[index])));
+                                    }
+                                };
+                                match &request {
+                                    Some(request) => request.run(work),
+                                    None => work(),
                                 }
-                            };
-                            match &request {
-                                Some(request) => request.run(work),
-                                None => work(),
-                            }
+                            })
                         })
                     })
                 })

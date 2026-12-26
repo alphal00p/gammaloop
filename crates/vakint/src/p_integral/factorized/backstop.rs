@@ -1122,7 +1122,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
     /// as that constructor). A site missing here, a count that differs and an
     /// entry no site matches all fail.
     #[rustfmt::skip]
-    const REVIEWED_SITES: [(&str, &str, &str, usize, &str); 179] = [
+    const REVIEWED_SITES: [(&str, &str, &str, usize, &str); 182] = [
         ("display.rs", "NamespacedSymbol::parse", "&self.name", 1, "data"),
         ("display.rs", "NamespacedSymbol::parse", "full_name", 1, "data"),
         ("display.rs", "SymbolBuilder::new", "NamespacedSymbol::parse(&self.name)", 1, "data"),
@@ -1196,6 +1196,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
         ("matad.rs", "vk_symbol!", "&settings.epsilon_symbol", 1, "settings"),
         ("matad.rs", "vk_symbol!", "settings.epsilon_symbol.as_str()", 2, "settings"),
         ("matad.rs", "vk_symbol!", "settings.mu_r_sq_symbol.as_str()", 2, "settings"),
+        ("outcome.rs", "vk_symbol!", "&settings.epsilon_symbol", 1, "settings"),
         ("p_integral.rs", "vk_parse!", "data.lines", 1, "data"),
         ("p_integral.rs", "vk_parse!", "family.lines", 1, "data"),
         ("p_integral.rs", "vk_symbol!", "name", 1, "data"),
@@ -1254,6 +1255,8 @@ fn after() { let _ = symbol!("witness::kept_b"); }
         ("refpath/direct.rs", "vk_symbol!", "&settings.epsilon_symbol", 2, "settings"),
         ("rustred_evaluation/experimental/native.rs", "vakint_parse!", "label.as_str()", 2, "data"),
         ("rustred_evaluation/experimental/native.rs", "vk_symbol!", "settings.epsilon_symbol.as_str()", 1, "settings"),
+        ("rustred_evaluation/fast_path.rs", "vk_symbol!", "deep.epsilon_symbol.as_str()", 1, "settings"),
+        ("rustred_evaluation/fast_path.rs", "vk_symbol!", "settings.epsilon_symbol.as_str()", 1, "settings"),
         ("rustred_evaluation/five_loop.rs", "vk_parse!", "format!( \"(𝑖*𝜋^(2-({eps}))*exp(-EulerGamma*({eps})))^{loop_count}\", eps = settings.epsilon_symbol )", 1, "settings"),
         ("rustred_evaluation/five_loop.rs", "vk_symbol!", "settings.epsilon_symbol.as_str()", 1, "settings"),
         ("rustred_evaluation/five_loop.rs", "vk_symbol!", "settings.mu_r_sq_symbol.as_str()", 1, "settings"),
@@ -1266,7 +1269,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
         ("rustred_evaluation/masters.rs", "vk_parse!", "name", 1, "data"),
         ("rustred_evaluation/masters.rs", "vk_parse!", "recorded", 1, "data"),
         ("rustred_evaluation/masters.rs", "vk_parse!", "value", 1, "data"),
-        ("rustred_evaluation/masters.rs", "vk_symbol!", "&settings.epsilon_symbol", 3, "settings"),
+        ("rustred_evaluation/masters.rs", "vk_symbol!", "&settings.epsilon_symbol", 4, "settings"),
         ("rustred_evaluation/masters.rs", "vk_symbol!", "&tag", 1, "format"),
         ("rustred_evaluation/materialize.rs", "vk_symbol!", "settings.epsilon_symbol.as_str()", 1, "settings"),
         ("rustred_evaluation/mod.rs", "vk_symbol!", "&settings.epsilon_symbol", 1, "settings"),

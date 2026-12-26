@@ -39,8 +39,12 @@ pub use shipped_cache::{
     ShippedOrderedCacheCheck, ShippedOrderedCacheMetadata, ShippedOrderedCacheProgram,
     ShippedOrderedCacheStatus, ShippedOrderedCacheUse, ordered_cache_producer,
 };
+pub(crate) mod canonical_ibp_cache;
 mod factor_projection;
 mod factor_provider;
+pub mod fast_laurent;
+mod fast_path;
+pub use fast_path::{clear_fast_path_caches, fast_path_cache_stats, fast_path_counters};
 pub(crate) mod five_loop;
 pub(crate) use five_loop::rustred_evaluates_loop;
 mod four_loop;

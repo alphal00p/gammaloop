@@ -12,6 +12,51 @@ pub mod timing;
 #[global_allocator]
 static VAKINT_GLOBAL_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Executable-callable helper to disable mimalloc's default `MADV_HUGEPAGE`
+/// option (`mi_option_allow_thp`) for pinned `libmimalloc-sys 0.1.49` versions
+/// (`v2`: `20302 -> 37`, `v3`: `30302 -> 43`). Unknown versions are left
+/// untouched. Library crates never install process-wide `.init_array` hooks;
+/// CLI executables opt into startup policy explicitly.
+///
+/// # Safety
+/// Must be called before concurrent allocator-option mutations (e.g. from
+/// executable startup).
+#[cfg(all(target_os = "linux", feature = "mimalloc"))]
+pub unsafe fn disable_mimalloc_thp_option() -> bool {
+    unsafe extern "C" {
+        fn mi_version() -> std::ffi::c_int;
+        fn mi_option_set_enabled_default(option: std::ffi::c_int, enable: bool);
+        fn mi_option_set_enabled(option: std::ffi::c_int, enable: bool);
+    }
+    const MI_VERSION_V2_PINNED: std::ffi::c_int = 20302;
+    const MI_VERSION_V3_PINNED: std::ffi::c_int = 30302;
+    const MI_OPT_ALLOW_THP_V2: std::ffi::c_int = 37;
+    const MI_OPT_ALLOW_THP_V3: std::ffi::c_int = 43;
+    unsafe {
+        let opt = match mi_version() {
+            MI_VERSION_V2_PINNED => Some(MI_OPT_ALLOW_THP_V2),
+            MI_VERSION_V3_PINNED => Some(MI_OPT_ALLOW_THP_V3),
+            _ => None,
+        };
+        if let Some(opt) = opt {
+            mi_option_set_enabled_default(opt, false);
+            mi_option_set_enabled(opt, false);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// No-op when `mimalloc` or Linux is disabled.
+///
+/// # Safety
+/// Always safe (no-op).
+#[cfg(not(all(target_os = "linux", feature = "mimalloc")))]
+pub unsafe fn disable_mimalloc_thp_option() -> bool {
+    false
+}
+
 /// The mimalloc of vakint, for a binary that wraps it in a global allocator of
 /// its own (feature `external-global-allocator`): one mimalloc in the graph.
 #[cfg(feature = "mimalloc")]
@@ -35,6 +80,7 @@ mod lorentz;
 mod master_precision;
 pub mod matad;
 pub mod matad_numerics;
+mod outcome;
 pub mod p_integral;
 #[cfg(test)]
 mod request_build_tests;
@@ -67,6 +113,7 @@ pub use inspection::{
 };
 #[allow(unused)]
 use log::{debug, info, warn};
+pub use outcome::{IntegralOutcome, ZeroReason, zero_confirmations};
 pub use precision::{
     AvailablePrecision, CoefficientPrecision, ComponentPrecision, ErrorQuality,
     NumericalCoefficient, NumericalEvaluationResult, PrecisionSource, PrecisionWarning,
@@ -656,6 +703,15 @@ pub enum VakintError {
         "vakint strict mode: fallback site `{site}` reached ({reason}); no alternative route is taken"
     )]
     StrictFallback { site: &'static str, reason: String },
+    /// An integral without a value and without a checked reason to be zero
+    /// ([`Vakint::evaluate_integral_outcomes`]).
+    #[error("no value through ε^{highest_order} for the integral {integral} with numerator {numerator}: {detail}")]
+    MissingIntegral {
+        integral: String,
+        numerator: String,
+        highest_order: i64,
+        detail: String,
+    },
     #[error("unknown vakint error")]
     Unknown,
 }

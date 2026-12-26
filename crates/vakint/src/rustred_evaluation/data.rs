@@ -10,13 +10,14 @@ use std::{
 use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use symbolica::atom::AtomCore;
 use symbolica::utils::resources;
 
 use super::{
     RustRedEvaluationError,
     artifact::{ArtifactFamily, ArtifactSnapshot},
 };
-use crate::{Vakint, VakintError};
+use crate::{Vakint, VakintError, VakintSettings};
 
 mod vendored {
     include!(concat!(env!("OUT_DIR"), "/vakint_vendored_data.rs"));
@@ -713,10 +714,39 @@ impl Vakint {
         )
     }
 
-    pub(crate) fn has_rustred_loop(&self, count: usize) -> bool {
+    /// Whether external RustRed data for `count` loops are loaded (the shipped
+    /// data cover one to three loops and are not reported here).
+    ///
+    /// ```no_run
+    /// let vakint = vakint::Vakint::new()?;
+    /// assert!(!vakint.has_rustred_loop(4), "no external data loaded");
+    /// # Ok::<(), vakint::VakintError>(())
+    /// ```
+    pub fn has_rustred_loop(&self, count: usize) -> bool {
         self.rustred_data
             .as_ref()
             .is_some_and(|data| data.loops.contains_key(&count))
+    }
+
+    /// The highest loop count of a vacuum topology whose RustRed data this
+    /// engine reads: the loaded external data, otherwise the shipped data;
+    /// four loops count only with their programs (as the reduction requires
+    /// them). `None` when this engine forbids vacuum data or cannot read them.
+    /// A configured application package (`rustred_artifact_path`) adds five
+    /// loops at evaluation and is not counted here.
+    ///
+    /// ```no_run
+    /// let vakint = vakint::Vakint::new()?;
+    /// assert_eq!(vakint.rustred_max_vacuum_loops(), Some(3), "the shipped data");
+    /// # Ok::<(), vakint::VakintError>(())
+    /// ```
+    pub fn rustred_max_vacuum_loops(&self) -> Option<usize> {
+        let data = self.rustred_data().ok()?;
+        data.loops
+            .keys()
+            .copied()
+            .filter(|loops| *loops != 4 || data.four_loop.is_some())
+            .max()
     }
 
     pub(crate) fn rustred_data(&self) -> Result<Arc<RustRedData>, RustRedEvaluationError> {
@@ -752,6 +782,51 @@ impl Vakint {
     /// Whether [`Self::forbid_vacuum_data`] was called.
     pub fn vacuum_data_forbidden(&self) -> bool {
         self.vacuum_data_forbidden
+    }
+
+    /// Cryptographic/structural identity of this engine's admitted vacuum data
+    /// and RustRed reduction policy. Validates admission first via
+    /// [`Self::rustred_data`], so an engine with forbidden vacuum data fails
+    /// immediately before any outer process-wide scalar memo lookup.
+    pub fn scalar_memo_identity(&self, settings: &VakintSettings) -> Result<String, VakintError> {
+        let data = self.rustred_data()?;
+        let mut hasher = Sha256::new();
+        hasher.update(data.version.as_bytes());
+        hasher.update(b"|");
+        hasher.update(
+            data.masters
+                .coefficient_snapshot_tag()
+                .to_canonical_string()
+                .as_bytes(),
+        );
+        hasher.update(b"|");
+        hasher.update(if data.four_loop.is_some() { b"4L:1|" } else { b"4L:0|" });
+        for (loop_count, pack) in &data.loops {
+            hasher.update(format!("L{loop_count}:{}:", pack.manifest_sha256).as_bytes());
+            for (file, digest) in &pack.manifest.files {
+                hasher.update(format!("{file}={}({});", digest.sha256, digest.bytes).as_bytes());
+            }
+            hasher.update(b"|");
+        }
+        hasher.update(
+            format!(
+                "{:?}|{:?}",
+                settings.rustred_application_options.reduction_limits,
+                settings.rustred_ordered_weight_arithmetic()
+            )
+            .as_bytes(),
+        );
+        if let Ok(guard) = self.rustred_application.lock()
+            && let Some(app) = guard.as_ref()
+        {
+            hasher.update(b"|app:");
+            hasher.update(app.path.to_string_lossy().as_bytes());
+            hasher.update(
+                format!("|{:?}|{:?}|{:?}", app.options, app.product_limits, app.application)
+                    .as_bytes(),
+            );
+        }
+        Ok(format!("{:x}", hasher.finalize()))
     }
 
     /// Load all loop packs up to the requested maximum from an existing checkout.

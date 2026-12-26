@@ -1641,6 +1641,74 @@ impl MasterCatalog {
         &self.coefficient_tag
     }
 
+    /// The exact replacement [`Self::finalize_aliased`] applies to `master`
+    /// (a representative master, or a rational combination of primitive
+    /// masters in `ep`), `None` for a master that is its own representative.
+    /// Read by the scalar vacuum fast path (`fast_path.rs`).
+    pub(super) fn basis_alias(&self, master: &Atom) -> Option<&Atom> {
+        self.basis_aliases.get(master)
+    }
+
+    /// `raw` on the independent masters: the basis relations applied, then the
+    /// coefficient of every master combined exactly. It is zero only if every
+    /// coefficient is.
+    pub(crate) fn in_independent_masters(&self, raw: &Atom, settings: &VakintSettings) -> Atom {
+        let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
+        let replacements: Vec<_> = self
+            .basis_aliases
+            .iter()
+            .map(|(master, basis)| {
+                let basis = basis
+                    .replace(Atom::var(S.form_epsilon).to_pattern())
+                    .with(epsilon.clone());
+                Replacement::new(master.clone(), basis)
+            })
+            .collect();
+        Self::combine_master_coefficients(
+            raw.replace_multiple(&replacements),
+            super::postprocessing_threads(settings),
+        )
+    }
+
+    /// The leading epsilon power of a catalogued master, as
+    /// [`Self::finalize_independent`] reads it for its order requirements.
+    /// Read by the scalar vacuum fast path (`fast_path.rs`).
+    pub(super) fn master_leading_power(&self, master: &Atom) -> Option<i64> {
+        self.masters.get(master)?.leading_power().ok()
+    }
+
+    fn parse_exact_formula(formula: &str) -> Result<Atom, String> {
+        vk_parse!(formula).map_err(|error| error.to_string())
+    }
+
+    /// Validate that an aliased source master has no corrupt exact formula or
+    /// malformed leading power before alias substitution eliminates it on the
+    /// scalar vacuum fast path. Missing higher orders remain valid and are
+    /// served by the basis representative.
+    pub(super) fn validate_aliased_source_master(&self, master: &Atom) -> Result<(), VakintError> {
+        let Some(record) = self.masters.get(master) else {
+            return Ok(());
+        };
+        let failure = |error: String| {
+            VakintError::RustRedEvaluation(RustRedEvaluationError::ExternalData {
+                detail: format!("invalid RustRed master coefficient expression: {error}"),
+            })
+        };
+        let first = record.leading_power()?;
+        let known_through = record.known_through(first);
+        for power in first..=known_through {
+            if let Some(coefficient) = record.coefficients.get(&power)
+                && let Some(formula) = &coefficient.exact
+            {
+                let exact = Self::parse_exact_formula(formula).map_err(failure)?;
+                if Self::finite_precision(&exact).is_none() {
+                    let _ = crate::hpl::normalize_constants(exact.as_view())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn referenced_masters(expression: &Atom) -> BTreeSet<Atom> {
         let (coefficient_head, master_head) = (S.rustred_coefficient, S.rustred_master);
         let mut result = BTreeSet::new();
@@ -2216,6 +2284,8 @@ impl MasterCatalog {
         for (symbol, last) in required {
             let master = &self.masters[&symbol];
             let first = master.leading_power()?;
+            // diagnostics only (the requested master orders; no effect on the result)
+            crate::census::note_required_master(first, last);
             // Substitute the available coefficients the planned depth needs
             // and an explicit unknown tail ε^k·Oep(k, master) beyond them.
             // Missing data and any misplanned depth thus survive truncation
@@ -2252,7 +2322,7 @@ impl MasterCatalog {
                 if let Some(coefficient) = master.coefficients.get(&power)
                     && let Some(formula) = &coefficient.exact
                 {
-                    let exact = vk_parse!(formula).map_err(failure)?;
+                    let exact = Self::parse_exact_formula(formula).map_err(failure)?;
                     // Keep finite embedded constants behind a named coefficient
                     // until their precision has been checked in numerical mode.
                     if Self::finite_precision(&exact).is_none() {
@@ -3681,23 +3751,60 @@ mod tests {
             ),
         ]);
         assert!(catalog.basis_aliases.contains_key(&alias));
-        assert!(
-            catalog
-                .finalize(
-                    representative,
-                    &settings(16, 3),
-                    1,
-                    RustRedMasterMode::Symbolic
-                )
-                .is_ok()
-        );
-        let error = catalog
-            .finalize(alias, &settings(16, 3), 1, RustRedMasterMode::Symbolic)
-            .unwrap_err();
+        for n_cores in [1usize, 2, 4] {
+            let mut s = settings(16, 3);
+            s.n_cores = n_cores;
+            assert!(
+                catalog
+                    .finalize(representative.clone(), &s, 1, RustRedMasterMode::Symbolic)
+                    .is_ok(),
+                "representative failed at n_cores={n_cores}"
+            );
+            let error = catalog
+                .finalize(alias.clone(), &s, 1, RustRedMasterMode::Symbolic)
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    VakintError::RustRedEvaluation(RustRedEvaluationError::ExternalData { .. })
+                ),
+                "expected ExternalData at n_cores={n_cores}, got {error:?}"
+            );
+        }
+        // Source validation used by the scalar vacuum fast path also rejects
+        // the corrupt aliased source before alias substitution.
         assert!(matches!(
-            error,
-            VakintError::RustRedEvaluation(RustRedEvaluationError::ExternalData { .. })
+            catalog.validate_aliased_source_master(&alias),
+            Err(VakintError::RustRedEvaluation(
+                RustRedEvaluationError::ExternalData { .. }
+            ))
         ));
+        assert!(catalog.validate_aliased_source_master(&representative).is_ok());
+
+        // Legitimate recovery: fixing the corrupt lower-order formula allows
+        // the aliased representative to supply the missing higher order at all
+        // worker counts identically.
+        catalog
+            .masters
+            .get_mut(&alias)
+            .unwrap()
+            .coefficients
+            .get_mut(&0)
+            .unwrap()
+            .exact = Some("2".into());
+        assert!(catalog.validate_aliased_source_master(&alias).is_ok());
+        let mut results = Vec::new();
+        for n_cores in [1usize, 2, 4] {
+            let mut s = settings(16, 3);
+            s.n_cores = n_cores;
+            results.push(
+                catalog
+                    .finalize(alias.clone(), &s, 1, RustRedMasterMode::Symbolic)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[1], results[2]);
     }
 
     #[test]
