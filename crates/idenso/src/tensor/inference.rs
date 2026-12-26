@@ -113,6 +113,7 @@ impl TensorInferenceError {
 
 type InferenceResult<T> = Result<T, TensorInferenceError>;
 
+mod factor_collection;
 mod observation;
 mod summand_owners;
 pub(super) use observation::ObservationScope;
@@ -2148,10 +2149,14 @@ impl SymbolicTensor<PartialStructure> {
     }
 
     /// A plain scalar symbol absent from `payload` and `selected`, which marks
-    /// selected occurrences during one expansion. Each candidate is requested
-    /// without attributes through the fallible builder: a name which another
-    /// owner registered differently is refused and skipped instead of
-    /// panicking, and a free plain candidate is reused by later expansions.
+    /// selected occurrences during one expansion or heads the placeholders of
+    /// one factor collection. Each candidate is requested without attributes
+    /// through the fallible builder: a name which another owner registered
+    /// differently is refused and skipped instead of panicking, and a free
+    /// plain candidate is reused by later calls. The builder accepts a
+    /// registered callback when it supplies none, so a candidate registered
+    /// with a normalization, derivative, series or evaluation callback is
+    /// skipped too: a placeholder built on it would run that callback.
     fn expansion_carrier(payload: AtomView<'_>, selected: AtomView<'_>) -> InferenceResult<Symbol> {
         let mut reserved = payload.get_all_symbols(true);
         reserved.extend(selected.get_all_symbols(true));
@@ -2162,6 +2167,7 @@ impl SymbolicTensor<PartialStructure> {
             )))
             .with_attributes(Vec::<SymbolAttribute>::new())
             .build()
+                && !symbol.has_semantic_callbacks()
                 && !reserved.contains(&symbol)
             {
                 return Ok(symbol);

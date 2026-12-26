@@ -1958,7 +1958,14 @@ anchor = "pub struct AlgebraSettings {"
 # whose reducible word writes only a Minkowski slot, which schedules no gamma
 # round under `AlgebraContraction::None` with or without a pass cap; the planner
 # is unchanged.
-digest = "fa5c1e79a57093307c4ed4709bead07431b03805"
+# Reviewed 2026-12-26: AlgebraSettings gains opt-in collect_factors. The outer
+# reduction collects the factors of its finished result once through
+# with_collected_factors, which gives a sum's closed pairs that an enclosing factor
+# also writes fresh dummies and keeps tensor-bearing powers whole, and records
+# completion on the collected result; intermediate passes, isolated BMHV words and
+# typed scalar power payloads stay uncollected, as the Idenso note describes.
+# Scheduling, budgets, and the other ReductionPolicy semantics are unchanged.
+digest = "0918ea3e15829eb40e70bfbff96802ea77e10ab6"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"

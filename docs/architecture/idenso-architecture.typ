@@ -544,6 +544,23 @@ still authorize their own prerequisites. `Minimal` and `ContractSettings.expand 
 retain independent sum alternatives while allowing existing-branch substitutions;
 they do not suppress distribution required by an enabled identity. Exact generated
 coefficients are collected by default, independently of expanding unrelated input sums.
+Opt-in `collect_factors` applies Symbolica's `collect_factors` once to the finished
+result of the outer reduction. Collection moves a factor common to every term of a
+sum into the enclosing product, so a closed pair of that sum which an enclosing
+factor also writes first takes a fresh dummy, the same in every term, and
+tensor-bearing powers stay whole rather than raising each base factor. They are
+held by placeholder functions whose head has no registered callback, and function
+arguments stay opaque, as in Symbolica's collector, so no placeholder reruns a
+normalization callback. The result is validated and published as expansion
+publishes its separated scopes.
+Intermediate passes, isolated BMHV words and typed scalar power payloads keep the
+uncollected form, so the scheduler's identity and contraction work is unchanged;
+the completion record is attached to the collected result. On every twentieth
+graph of the four-loop gluon propagator showcase (249 graphs, `contract="dots"`,
+measured 2026-12-26 on a loaded host), final collection added about 6% to the
+summed reduction time and removed 8% of the printed output. Collecting after
+every intermediate pass instead added about 21%, and its forms differed from
+collecting the finished result.
 Both settings types have an optional `max_passes`; `None` is unlimited. Completion
 is relative to the requested policy.
 

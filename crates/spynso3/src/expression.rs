@@ -2537,6 +2537,17 @@ impl TensorExpression {
     ///     existing coefficient normalization. This is not global expansion:
     ///     unrelated input sums and scalar prefactors remain factorized. It neither
     ///     expands free Dirac traces nor reverses simplification already performed.
+    /// collect_factors : bool, default False
+    ///     Pull common factors out of the sums of the reduced result, as
+    ///     collect_factors() does, retaining the tensor interface and
+    ///     reduction_status. Identity and contraction passes still work on the
+    ///     uncollected intermediate expressions: this changes the form of the
+    ///     result, not the reduction. A pair which an enclosing factor also
+    ///     writes takes a fresh dummy, and tensor-bearing powers stay whole.
+    ///     Rerunning the same request on a collected result which reported
+    ///     Complete reports Complete without expanding it again. A Capped or
+    ///     Deferred result is not complete: a rerun under the same budget may
+    ///     still report Capped.
     /// gamma_output : {"reduced", "chains"}, optional
     ///     Defaults to "reduced": apply supported Clifford and trace identities.
     ///     "chains" collects Dirac chains/traces without Clifford reduction or
@@ -2754,6 +2765,15 @@ impl TensorExpression {
     /// >>> product = epsilon("i", "j", "k") * epsilon("i", "j", "k")
     /// >>> assert product.simplify_algebra(**structural, epsilon=True).to_expression() == 6
     ///
+    /// collect_factors=True groups the reduced terms by their common factors.
+    ///
+    /// >>> x, y = S("algebra_docs::x"), S("algebra_docs::y")
+    /// >>> summed = (x * p("mu") + y * p("mu")) * q("mu")
+    /// >>> dots = dict(structural, contract="dots")
+    /// >>> grouped = summed.simplify_algebra(**dots, collect_factors=True)
+    /// >>> assert grouped == (x + y) * sp.dot(p, q)
+    /// >>> assert (grouped - summed.simplify_algebra(**dots)).expand().to_expression() == 0
+    ///
     /// Minimal contraction leaves a product of tensor sums exact and factorized.
     /// It can report Complete even though full contraction would do more work.
     /// The equivalent structural-only request is contract(expand=False).
@@ -2786,7 +2806,7 @@ impl TensorExpression {
     /// >>> word = g5("a", "b") * ghat("b", "c", "mu") * g5("c", "e") * ghat("e", "a", "nu")
     /// >>> bmhv = dict(color=False, gamma_scheme="bmhv", bmhv_dimension=d, bmhv_hat_dimension=dh)
     /// >>> assert word.simplify_algebra(**bmhv) == 4 * sp.TensorExpression.g(hat)("mu", "nu")
-    #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, gamma_scheme=None, bmhv_dimension=None, bmhv_hat_dimension=None, bmhv_four_dimensional=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, epsilon_convention=None, max_steps_per_domain=None))]
+    #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, collect_factors=false, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, gamma_scheme=None, bmhv_dimension=None, bmhv_hat_dimension=None, bmhv_four_dimensional=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, epsilon_convention=None, max_steps_per_domain=None))]
     #[allow(clippy::too_many_arguments)]
     fn simplify_algebra(
         &self,
@@ -2799,6 +2819,7 @@ impl TensorExpression {
         #[gen_stub(override_type(type_repr="typing.Optional[typing.Sequence[Representation | RepresentationName]]", imports=("typing")))]
         representations: Option<Vec<Bound<'_, PyAny>>>,
         collect_coefficients: bool,
+        collect_factors: bool,
         #[gen_stub(override_type(type_repr="typing.Optional[typing.Literal['reduced', 'chains']]", imports=("typing")))]
         gamma_output: Option<&str>,
         #[gen_stub(override_type(type_repr="typing.Optional[typing.Literal['repeated_pairs', 'canonical']]", imports=("typing")))]
@@ -2827,6 +2848,7 @@ impl TensorExpression {
             contract,
             representations,
             collect_coefficients,
+            collect_factors,
             gamma_output,
             gamma_ordering,
             gamma_evaluate_traces,

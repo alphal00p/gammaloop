@@ -5275,7 +5275,7 @@ class TensorExpression(Expression):
         >>> gamma.shape[:2]
         (4, 4)
         """
-    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, gamma_scheme: typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']] = None, bmhv_dimension: typing.Optional[Expression] = None, bmhv_hat_dimension: typing.Optional[Expression] = None, bmhv_four_dimensional: typing.Optional[typing.Sequence[Expression]] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, epsilon_convention: typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
+    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, collect_factors: builtins.bool = False, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, gamma_scheme: typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']] = None, bmhv_dimension: typing.Optional[Expression] = None, bmhv_hat_dimension: typing.Optional[Expression] = None, bmhv_four_dimensional: typing.Optional[typing.Sequence[Expression]] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, epsilon_convention: typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
         r"""
         Reduce enabled tensor identities and their required index contractions.
 
@@ -5331,6 +5331,17 @@ class TensorExpression(Expression):
             existing coefficient normalization. This is not global expansion:
             unrelated input sums and scalar prefactors remain factorized. It neither
             expands free Dirac traces nor reverses simplification already performed.
+        collect_factors : bool, default False
+            Pull common factors out of the sums of the reduced result, as
+            collect_factors() does, retaining the tensor interface and
+            reduction_status. Identity and contraction passes still work on the
+            uncollected intermediate expressions: this changes the form of the
+            result, not the reduction. A pair which an enclosing factor also
+            writes takes a fresh dummy, and tensor-bearing powers stay whole.
+            Rerunning the same request on a collected result which reported
+            Complete reports Complete without expanding it again. A Capped or
+            Deferred result is not complete: a rerun under the same budget may
+            still report Capped.
         gamma_output : {"reduced", "chains"}, optional
             Defaults to "reduced": apply supported Clifford and trace identities.
             "chains" collects Dirac chains/traces without Clifford reduction or
@@ -5547,6 +5558,15 @@ class TensorExpression(Expression):
         >>> epsilon = sp.TensorExpression.levi_civita(sp.Representation.euc(3), rank=3)
         >>> product = epsilon("i", "j", "k") * epsilon("i", "j", "k")
         >>> assert product.simplify_algebra(**structural, epsilon=True).to_expression() == 6
+
+        collect_factors=True groups the reduced terms by their common factors.
+
+        >>> x, y = S("algebra_docs::x"), S("algebra_docs::y")
+        >>> summed = (x * p("mu") + y * p("mu")) * q("mu")
+        >>> dots = dict(structural, contract="dots")
+        >>> grouped = summed.simplify_algebra(**dots, collect_factors=True)
+        >>> assert grouped == (x + y) * sp.dot(p, q)
+        >>> assert (grouped - summed.simplify_algebra(**dots)).expand().to_expression() == 0
 
         Minimal contraction leaves a product of tensor sums exact and factorized.
         It can report Complete even though full contraction would do more work.

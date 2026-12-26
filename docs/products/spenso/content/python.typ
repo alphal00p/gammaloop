@@ -528,6 +528,8 @@ and applying `expand_num()` numerical distribution inside those generated
 coefficients while preserving unrelated input sums and scalar prefactors. Set it to `False`
 to retain nested identity output; free traces remain factorized in either mode.
 Other identity kernels keep their existing coefficient normalization.
+`collect_factors=True` also pulls common factors out of the sums of the finished
+result, as `collect_factors()` does; it defaults to `False`.
 The result is a `TensorExpression` and reports `Complete`, `Deferred`, or `Capped` through
 `reduction_status`. A `max_steps_per_domain` budget caps work while retaining the exact
 remaining expression. Explicit `expand()` requests polynomial materialization.

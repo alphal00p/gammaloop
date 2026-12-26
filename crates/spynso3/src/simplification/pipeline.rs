@@ -123,6 +123,7 @@ pub(crate) fn algebra_settings(
     contract: &str,
     representations: Option<Vec<Bound<'_, PyAny>>>,
     collect_coefficients: bool,
+    collect_factors: bool,
     gamma_output: Option<&str>,
     gamma_ordering: Option<&str>,
     gamma_evaluate_traces: Option<bool>,
@@ -274,6 +275,7 @@ pub(crate) fn algebra_settings(
         epsilon_convention,
         contract,
         collect_coefficients,
+        collect_factors,
         expand_scalar_spectators: false,
         max_passes: max_steps_per_domain,
     })

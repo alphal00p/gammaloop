@@ -1155,6 +1155,101 @@ fn raised_scalar_expression(
     SymbolicTensor::<PartialStructure>::scalar_power_expression(term.to_owned(), Some(true))
 }
 
+/// Keep each closed scope which factor collection opens apart from the
+/// factors it joins.
+///
+/// [`AtomCore::collect_factors`] moves a factor common to every term of a sum
+/// into the enclosing product, and on through each enclosing sum whose terms
+/// all share it. A sum binds its internal pairs, so a factor of an enclosing
+/// product may write the same name, as `V_i` of `V_i (x A_i B_i + y A_i B_i)`,
+/// where collecting `A_i B_i` would write `i` three times. Each closed pair of
+/// a sum which a factor of an enclosing product also writes is renamed with
+/// fresh `dummies`, the same in every term, so the terms still share their
+/// factors. A pair which no enclosing factor writes stays: extracting it keeps
+/// both of its uses in the product that replaces the sum. A bare scalar slot
+/// binds nothing and keeps its name, so when a sum factor writes one, as `b`
+/// of `A_i B_i (b C_j D_j + b E_j F_j)` with `b = mink(4, i)`, the pair which
+/// the product contracts under that name is renamed instead, as expansion
+/// renames it beside a distributing factor. Functions and powers are not
+/// entered: collection keeps functions whole, and its caller
+/// keeps tensor-bearing powers whole. Returns `None` when nothing can collide.
+pub(in crate::tensor) fn separate_collection_scopes(
+    value: AtomView<'_>,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
+) -> Option<Atom> {
+    separate_collected(value, &HashSet::new(), &mut SlotMatcher::default(), dummies)
+}
+
+/// [`separate_collection_scopes`] for `value`, whose enclosing products
+/// write the keys of `enclosing` beside it.
+fn separate_collected(
+    value: AtomView<'_>,
+    enclosing: &HashSet<Slot<LibraryRep, AbstractIndex>>,
+    slots: &mut SlotMatcher,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
+) -> Option<Atom> {
+    match value {
+        AtomView::Add(_) => {
+            let mut colliding = written::closed_slots(value, slots);
+            colliding.retain(|slot| enclosing.contains(slot));
+            let renamed_sum =
+                (!colliding.is_empty()).then(|| renamed(value, &colliding, slots, dummies));
+            let AtomView::Add(sum) = renamed_sum.as_ref().map_or(value, Atom::as_view) else {
+                // Renaming merged the terms into one.
+                return renamed_sum;
+            };
+            separate_terms(sum.iter(), |term| {
+                separate_collected(term, enclosing, slots, dummies)
+            })
+            .or(renamed_sum)
+        }
+        AtomView::Mul(product) => {
+            // A bare scalar slot which every term of a sum factor writes moves
+            // beside the other factors, so a pair which this product contracts
+            // under its name takes a fresh dummy first, as in expansion.
+            let original = product.iter().collect::<Vec<_>>();
+            let distributing = original
+                .iter()
+                .map(|factor| matches!(factor, AtomView::Add(_)))
+                .collect::<Vec<_>>();
+            let mut freshened = None;
+            separate_bare_sibling_pairs(&original, &mut freshened, &distributing, slots, dummies);
+            let mut changed = freshened.is_some();
+            let mut factors = match freshened {
+                Some(factors) => factors.into_iter().map(AtomOrView::Atom).collect(),
+                None => original
+                    .into_iter()
+                    .map(AtomOrView::from)
+                    .collect::<Vec<_>>(),
+            };
+            for position in 0..factors.len() {
+                if !matches!(
+                    factors[position].as_view(),
+                    AtomView::Add(_) | AtomView::Mul(_)
+                ) {
+                    continue;
+                }
+                let mut beside = enclosing.clone();
+                for (other, factor) in factors.iter().enumerate() {
+                    if other != position {
+                        written::visit_written_slots(factor.as_view(), slots, &mut |slot| {
+                            beside.insert(slot);
+                        });
+                    }
+                }
+                if let Some(separated) =
+                    separate_collected(factors[position].as_view(), &beside, slots, dummies)
+                {
+                    factors[position] = AtomOrView::Atom(separated);
+                    changed = true;
+                }
+            }
+            changed.then(|| Atom::product(factors))
+        }
+        _ => None,
+    }
+}
+
 fn renamed(
     value: AtomView<'_>,
     closed: &HashSet<Slot<LibraryRep, AbstractIndex>>,
