@@ -322,14 +322,56 @@ printing remains a separate concern. Native Typst labels and shared particle lin
 are also model metadata.
 
 The model file format has a version, `schema_version`, which is 1 when the file does not
-name it. The canonical reader refuses another version, and an unknown or repeated key on
-the model object or on one of its entries: a dropped key could describe a different model.
+name it. The canonical reader reads versions 1 and 2, and refuses any other. It refuses an
+unknown or repeated key on the model object or on one of its entries: a dropped key could
+describe a different model.
 It accepts and drops the source records `raw_ufo` and `raw_ufo_error` of the Python UFO
-loader. Export writes none of these three keys, so fingerprints and saved states do not
-depend on them. For a JSON input, the UFO adapter checks the version and the keys of the
-original text with `Model::check_json_keys` before the Python loader rewrites it; values
-are left to that loader. A new key is therefore an incompatible change of the format for
-every build that does not know it.
+loader. Export writes neither of them, and `schema_version` only above 1, so fingerprints
+and saved states of version 1 models do not depend on these keys. For a JSON input, the UFO
+adapter checks the version and the keys of the original text with `Model::check_json_keys`
+before the Python loader rewrites it; values are left to that loader. It refuses version 2,
+whose keys the loader would drop. A new key is therefore an incompatible change of the
+format for every build that does not know it.
+
+Each key belongs to a version: a list in the reader names those of version 2, and the key
+check refuses them in a version 1 file, also in an object that is written as an array of
+its values, where a key is only a position. A model keeps its version. Above 1 it is
+written, and is therefore part of both fingerprints. The one key of version 2 is
+`grassmann_order` of a vertex rule, the order of the anticommuting legs for which the rule
+states its coefficient. The coefficient is used for one reference order: antiparticles,
+then self-conjugate legs, then particles, and legs of one kind as they stand in
+`particles`. The labels in `particles` say what a leg is. First the self-conjugate legs are set
+apart. Of the others, those with a negative PDG code are antiparticles, and the rest are
+particles. For ghosts whose propagator is the contraction of the ghost with the antighost, as
+`i/(p^2-M^2)` is for the quadratic term $overline(c) (p^2 - M^2) c$, this order goes with the
+coefficient of the monomial "antighost, ghost", whichever of the two has the negative code; the
+#link("sm-conventions-audit.typ#ghost-slot-dictionary")[ghost slot dictionary] says which field
+each ghost label of the Standard Model file stands for.
+`VertexRule::coupling_sign` is the parity of the permutation between the two
+orders, defined for every rule and 1 in version 1, and is the only owner of this sign. The
+generator puts it beside the coupling in the vertex numerator. The electric charge, the
+certificate of the minimal quark-gluon rule and GammaLoop's coupling tensor of a rule use
+the same function. Closed-loop signs, the ordering of external states, the overall factor
+of a single graph and diagram counts contain no coupling and do not know the key. For a
+rule with one antiparticle and one particle, they are the same for both ways to write it.
+The factor of a group contains the ratios of the numerators of its members to that of its
+master, which can contain couplings and their signs. The group keeps the numerator of its
+master.
+
+`VertexRule::has_graph_sign` is a separate question: whether the fermion sign of a graph
+with this rule is defined. It is for a rule without anticommuting legs, and for a rule
+with exactly one antiparticle and one particle. The counter without preparation uses it to
+choose its requests. For a version 2 model, the preparation of a graph refuses any other
+rule by its name before it computes the sign, which covers counting, generation without
+numerators and routing. A hand-written graph states its own overall factor, or has the
+factor 1, and is not refused for its fermion sign. The fermion sign in this factor is the one
+for the reference order of its rules. In a vertex numerator you supply yourself, multiply each
+coupling taken from a rule by that rule's `coupling_sign` once.
+
+A model of either version refuses `Bar(...)` and `Hat(...)` in Lorentz structures, propagators
+and colour structures, unless it declares a function or form factor of that name. A
+model file has no split indices, and the tensor layer would take the call for the name of an
+index and contract it.
 
 Chemical potentials are optional validated parameter identifiers in that same
 model and survive JSON and binary round trips. Exact internal zero expressions

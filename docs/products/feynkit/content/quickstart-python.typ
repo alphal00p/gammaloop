@@ -418,10 +418,11 @@ same Feynman-gauge propagators, Goldstone flags, and Lorentz structures.
 == Version and keys of a model file
 
 A model file is one JSON object. It may name the version of its format with
-`"schema_version": 1`; a file without this key has that version. `Model(path)`,
-`Model.from_json`, and `UfoLoader.load` refuse any other version. They also refuse
-an unknown or repeated key on the model object or on one of its entries, so a
-misspelled optional key cannot silently leave its default in place:
+`schema_version`; a file without this key has version 1. `Model(path)` and
+`Model.from_json` read versions 1 and 2, `UfoLoader.load` reads version 1, and all
+refuse any other version. They also refuse an unknown or repeated key on the model
+object or on one of its entries, so a misspelled optional key cannot silently leave
+its default in place:
 
 // docs-example: compile
 ```python
@@ -439,20 +440,128 @@ else:
 
 Correct a misspelled key, keep private notes outside the file, and read a file of a
 later version with a build that knows it. The keys `raw_ufo` and `raw_ufo_error`,
-which `ufo_model_loader` may add, are accepted and not kept, and `to_json` writes
-neither them nor `schema_version`. FeynKit does not check what they contain. The Python
+which `ufo_model_loader` may add, are accepted and not kept, and `to_json` does not
+write them. FeynKit does not check what they contain. The Python
 loader does when `UfoLoader.load` reads a JSON file, and it refuses a `raw_ufo` of another
 version or layout.
+
+In a file of either version, a Lorentz structure, a propagator or a colour structure must not
+contain `Bar(...)` or `Hat(...)`, which other programs write for a part of an index. A model
+file has no split indices, and `Metric(Bar(-1), 3)` would be read as a metric with an index
+named `Bar(-1)`. A function or form factor of that name in the file is not affected.
 
 `UfoLoader.load` checks a JSON file before the Python loader rewrites it, and leaves
 its values to that loader. The loader does not keep every accepted key of such a file: it
 drops `covariant_cut_multiplets`, a Goldstone flag spelled `goldstone` or `GoldstoneBoson`
 instead of `goldstoneboson`, and the particle labels `typstname` and `antitypstname`.
-`Model(path)` keeps them all.
+`Model(path)` keeps them all. A file of version 2 is refused on this route, because the
+loader would drop the keys of that version: read it with `Model(path)`.
 
 The output of the Python loader follows the same rule as a file: if an installed loader
 writes a key that this build does not know, the error names the key and, if it can be
 found, the version of the loader.
+
+=== Version 2: the order of anticommuting legs
+
+A vertex rule states the coefficient of a monomial of fields. Fermion and ghost fields
+anticommute, $psi overline(psi) = -overline(psi) psi$, so the sign of the coefficient
+depends on their order. In a version 1 file, a rule with one antiparticle and one particle
+is read as the coefficient of the monomial with the antiparticle first, wherever it stands
+in `particles`. For a fermion this is $overline(psi) psi$. The labels in `particles` say
+what a leg is. First the self-conjugate legs are set apart. Of the others, those with a
+negative PDG code are antiparticles, and the rest are particles.
+
+A version 2 file says which order it means. The key `grassmann_order` of a vertex rule lists
+the positions of its anticommuting legs in `particles`, counted from 0, in the order of the
+monomial. It names each of these legs once.
+
+// docs-example: compile
+```python
+import json
+import symbolica.community.hepkit as hep
+
+file = json.loads(hep.Model.qed(fermions=["e-"]).to_json())
+[rule] = file["vertex_rules"]
+assert rule["particles"] == ["e+", "e-", "a"]
+
+file["schema_version"] = 2
+rule["grassmann_order"] = [0, 1]  # the coefficient for e+ before e-, as in version 1
+model = hep.Model.from_json(json.dumps(file))
+assert model.vertex_rules[0].coupling_sign == 1
+
+rule["grassmann_order"] = [1, 0]  # the same coefficient for e- before e+
+model = hep.Model.from_json(json.dumps(file))
+assert model.vertex_rules[0].coupling_sign == -1
+```
+
+FeynKit uses the coefficient of a rule for one fixed order: antiparticles, then
+self-conjugate legs, then particles, and legs of one kind as they stand in `particles`.
+`coupling_sign` is the sign of the permutation from the stated order to that one. The
+numerator that FeynKit builds for a vertex contains it. `couplings` does not: it stays as the
+file states it.
+
+For ghosts, the propagator says which field plays the antiparticle. The fixed order,
+antiparticle before particle, belongs to a propagator that is the contraction of the particle
+field with the antiparticle field, in this order. For a fermion, this is $psi$ with
+$overline(psi)$. For an action with the quadratic ghost term $overline(c) (p^2 - M^2) c$, the
+propagator `i/(p^2-M^2)` is the contraction of the ghost with the antighost, so the antighost
+plays the antiparticle. If this term has the other sign in your action, put the minus sign in
+the ghost propagator's `numerator` and keep the denominator `p^2-M^2`. FeynKit builds the
+denominator of a diagram from the momentum and mass.
+
+- In a new file, give the negative PDG code to the antighost. Then `grassmann_order` is the
+  order of the fields in the monomial of the action, for ghosts as for fermions.
+- In the Standard Model file, the labels are the other way round. The label `ghG`, with the
+  positive code, stands for the antighost, and the propagator is still `i/(p^2-M^2)`.
+  There, the coefficient of the monomial "antighost, ghost" goes with the order that has the
+  negative code first. For the rule `V_35` with the legs `["ghG", "ghG~", "g"]`, this is
+  `[1, 0]` with the coefficient of the file. The same interaction is `[0, 1]` with the
+  opposite coefficient. The section "Ghost slot dictionary" of the
+  #source-link("docs/architecture/sm-conventions-audit.typ", label: "Standard Model conventions audit")
+  says which field each ghost label stands for. The coefficients given there are those of the
+  file.
+
+The fermion sign of a graph, `sign`, its overall factor and the weight of a count,
+`physical_weight`, do not contain the `coupling_sign` of its rules. For a rule with one
+antiparticle and one particle, they are the same for both ways to write it. If you
+multiply one of them with the couplings of the graph yourself, multiply with
+`coupling_sign` too. A weight is a sum over graphs, so this works for it only if all these
+graphs have the same product of couplings and signs.
+
+After grouping, the overall factor also contains the numerators of the other graphs of the
+group, divided by the numerator that is kept. These ratios have the right signs, and with
+`"up_to_scalar"` they can contain couplings. The couplings of the graph that is kept still
+need `coupling_sign`.
+
+- The key is compulsory in version 2 for every rule with two or more anticommuting legs,
+  because a missing order would be a silent sign. The error lists all rules that lack it,
+  each with the order that version 1 reads, if there is one. There is none if two legs are of
+  one kind, for example two particles. A wrong order is reported before missing ones.
+- To convert a file of version 1, set `"schema_version": 2` and state the orders that the
+  error gives. For the rules without an order in the error, state the antiparticles, then
+  the self-conjugate legs, then the particles, each kind as it stands in `particles`. Then
+  `coupling_sign` is 1 for every rule, and a graph that you wrote by hand keeps its value.
+  The converted model has another fingerprint, so graphs that were saved as JSON or as
+  annotated DOT with the old model cannot be read with it.
+- A version 1 file that contains the key is refused.
+- FeynKit defines the fermion sign of a graph for two kinds of rules: a rule without
+  anticommuting legs, and a rule with exactly one antiparticle and one particle. Other
+  rules, for example with four fermions or with a self-conjugate fermion, are loaded from a
+  version 2 file. If generation, counting or routing meets a graph with one of them, the
+  request ends with an error that names the rule. In a version 1 file these rules behave as
+  before.
+- FeynKit computes the fermion sign along lines that run from an antiparticle leg to a
+  particle leg. For two self-conjugate legs, it has no rule for the direction of the line and
+  the matching form of the spinor structure. This is why it refuses a graph with such a rule
+  from a version 2 file.
+- A graph that you write yourself states its own overall factor, or has the factor 1, so it is
+  not refused for its fermion sign. The fermion sign in this factor is the one for the fixed
+  order above, and not for the order that a rule states. FeynKit puts `coupling_sign` into each
+  vertex that it builds. If you write the numerator of a vertex yourself, it must be the one
+  for the fixed order too: if you take the coupling from the file, multiply it with
+  `coupling_sign`.
+- A model keeps the version of its file, `Model.schema_version`, and `to_json` writes
+  version 2 as the first key.
 
 Try the #link("guides/showcases/first-diagram/")[interactive first-diagram showcase] or choose
 a component from the #link("guides/showcases/")[notebook gallery].

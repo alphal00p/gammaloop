@@ -716,7 +716,11 @@ anchor = "pub struct Model {"
 # Reviewed 2026-12-27: the reader refuses an unknown schema_version and unknown or repeated keys, and
 # check_json_keys makes the same check on text for the UFO adapter. The architecture records the rule;
 # model ownership, serialization and fingerprints are unchanged.
-digest = "a5eefd0208f73bd0072d35794c4c0aacfe6f4813"
+# Reviewed 2026-12-27: version 2 of the model file adds grassmann_order of a vertex rule. The model
+# keeps its version; coupling_sign owns the resulting sign and has_graph_sign names the rules whose
+# graphs have a fermion sign, both recorded in the architecture. Bar(...) and Hat(...) are refused.
+# Model ownership is unchanged, and so are the serialization and fingerprints of version 1 models.
+digest = "fa7ea87a4898de6156a64a40992934eaad8a14bc"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
