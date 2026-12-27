@@ -236,7 +236,7 @@ fn fnv(text: &str) -> u64 {
 
 /// The variations are byte for byte the review's inputs
 /// (`depth/<run>/input/L3/diagram-000006.dot`) and the IRH-DEPTH grid's
-/// (`/common/build-cache/ben/consol/irh-depth/grid/inputs/<point>`).
+/// (`irh-depth/grid/inputs/<point>`).
 #[test]
 fn the_variations_are_the_reviewed_inputs() {
     for (powers, hash, length) in [
