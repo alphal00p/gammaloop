@@ -32,10 +32,11 @@ fn from_binary(json: &str) -> Result<Model, String> {
 }
 
 /// The error of each route that reads the version before anything else.
-fn refusals(json: &str) -> [String; 2] {
+fn refusals(json: &str) -> [String; 3] {
     [
         Model::from_json(json).unwrap_err().to_string(),
         from_binary(json).unwrap_err(),
+        Model::check_json_keys(json).unwrap_err().to_string(),
     ]
 }
 
@@ -141,6 +142,7 @@ fn accepted_format_keys_change_neither_the_model_nor_its_output() {
             r#""raw_ufo_error":null"#,
         ] {
             for json in [with_first_key(text, key), with_last_key(text, key)] {
+                Model::check_json_keys(&json).unwrap();
                 let read = Model::from_json(&json).unwrap();
                 assert_eq!(read.to_json().unwrap(), model.to_json().unwrap(), "{key}");
                 assert_eq!(read.fingerprint(), model.fingerprint(), "{key}");
@@ -153,6 +155,60 @@ fn accepted_format_keys_change_neither_the_model_nor_its_output() {
             for key in ["schema_version", "raw_ufo", "raw_ufo_error"] {
                 assert!(!output.contains(&format!("\"{key}\"")), "{key} is written");
             }
+        }
+    }
+}
+
+#[test]
+fn the_key_check_leaves_values_to_another_reader() {
+    // Values, and entries without a required key, that `from_json` refuses.
+    let mut values = definition();
+    values["parameters"][0]["value"] = json!("cmath.sqrt(2)");
+    values["parameters"][1] = json!({"name": "g", "value": [2.5]});
+    values["couplings"][0]["orders"] = json!({"QED": 1, "anything": {"at": "all"}});
+    values["particles"][0]["charge"] = json!("1e-3");
+    // The two spellings of this key are two names, of which another reader may use one.
+    values["particles"][0]["goldstone"] = json!(true);
+    values["particles"][0]["goldstoneboson"] = json!(true);
+    let other_shapes = json!({
+        "orders": {"QED": 1}, "parameters": [["g", 1], 2, null], "particles": "none",
+        "functions": {}, "form_factors": null, "vertex_rules": 1.5, "couplings": false
+    });
+    for text in [values.to_string(), other_shapes.to_string()] {
+        assert!(Model::from_json(&text).is_err());
+        Model::check_json_keys(&text).unwrap();
+    }
+    for text in ["null", "1", "{\"name\":NaN}", "{} {}", "{", ""] {
+        assert!(Model::check_json_keys(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn the_key_check_reads_keys_as_they_are_written() {
+    let model = definition().to_string();
+    let escaped = model.replacen(r#""particles""#, r#""p\u0061rticles""#, 1);
+    assert_ne!(escaped, model);
+    Model::check_json_keys(&escaped).unwrap();
+
+    for (text, expected) in [
+        (
+            escaped.replacen(r#""pdg_code""#, r#""pdg\u005fcod""#, 1),
+            "unknown field `pdg_cod`",
+        ),
+        (
+            with_first_key(&model, r#""particles":[]"#),
+            "duplicate field `particles`",
+        ),
+        (
+            model.replacen(r#""pdg_code""#, r#""pdg_code":7,"pdg_code""#, 1),
+            "duplicate field `pdg_code`",
+        ),
+    ] {
+        for error in [
+            Model::check_json_keys(&text).unwrap_err().to_string(),
+            Model::from_json(&text).unwrap_err().to_string(),
+        ] {
+            assert!(error.contains(expected), "{expected}: {error}");
         }
     }
 }

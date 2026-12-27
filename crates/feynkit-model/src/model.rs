@@ -1489,6 +1489,34 @@ impl Model {
         Self::new(definition)
     }
 
+    /// Check the version and the keys of a model file without reading its values.
+    ///
+    /// This is for adapters that give the file to another reader first, which may drop the keys
+    /// it does not know and may accept values that [`Self::from_json`] does not. The keys of the
+    /// model object and of the entries of its lists are compared, as they are written, with
+    /// those that [`Self::from_json`] accepts. A value in place of a list or of an entry is left
+    /// to the other reader. No model is built and no symbol is created.
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let file = r#"{"name":"toy","parameters":[{"name":"g","value":"to be filled in"}]}"#;
+    /// Model::check_json_keys(file)?;
+    ///
+    /// let misspelled = file.replace("value", "valeu");
+    /// let error = Model::check_json_keys(&misspelled).unwrap_err();
+    /// assert!(error.to_string().contains("unknown field `valeu`"));
+    /// # Ok::<(), feynkit_model::ModelError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::UnsupportedSchemaVersion`] as [`Self::from_json`] does, and
+    /// [`ModelError::Json`] for text that is not JSON, for a version of another type, and for an
+    /// unknown or repeated key.
+    pub fn check_json_keys(json: &str) -> Result<(), ModelError> {
+        format::check_keys(json)
+    }
+
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self, ModelError> {
         let path = path.as_ref();
         let json = fs::read_to_string(path).map_err(|source| ModelError::Read {
