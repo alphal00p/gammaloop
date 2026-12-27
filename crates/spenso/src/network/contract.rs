@@ -6,6 +6,7 @@
 //! [`ProductPairs`], which [`ProductContraction::replay`] contracts again
 //! without rescoring them (see [`super::ExecutionPlan`]).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fmt::{Debug, Display};
 use std::ops::{AddAssign, MulAssign};
@@ -19,10 +20,11 @@ use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 use crate::algebra::ScalarMul;
 use crate::contraction::Contract;
 use crate::network::graph::{
-    NetworkLeaf, NetworkNode, NetworkOp, NetworkOperation, ScaledTensorRef,
+    NetworkEdge, NetworkLeaf, NetworkNode, NetworkOp, NetworkOperation, ScaledTensorRef,
 };
 use crate::structure::permuted::ApplyPendingIndexPermutation;
-use crate::structure::slot::{AbsInd, IsAbstractSlot};
+use crate::structure::representation::{LibrarySlot, RepName};
+use crate::structure::slot::{AbsInd, DualSlotTo, IsAbstractSlot};
 use crate::structure::{Canonicalized, HasStructure, StructureContract, TensorStructure};
 
 use super::graph::NetworkGraph;
@@ -36,7 +38,7 @@ use super::{
 
 const MAX_LAZY_TENSOR_SUM_DISTRIBUTED_TERMS: usize = 96;
 
-fn max_lazy_tensor_sum_distributed_terms() -> usize {
+pub(super) fn max_lazy_tensor_sum_distributed_terms() -> usize {
     static VALUE: OnceLock<usize> = OnceLock::new();
     *VALUE.get_or_init(|| {
         env::var("SPENSO_NETWORK_MAX_LAZY_DISTRIBUTED_TERMS")
@@ -465,6 +467,64 @@ pub trait ContractionStrategy<E, L, K, FK, Aind>: Sized {
         graph.finish_deferred_node_identifications();
         Ok(true)
     }
+
+    /// Contracts a ready product without exterior products between its
+    /// connected slot components.
+    ///
+    /// Each component is contracted to one leaf and the scalar operands are
+    /// combined separately; see [`ProductFactors`]. The graph is not modified.
+    /// The default returns `None`, which tells the caller to contract the
+    /// product as a whole with this strategy's ordinary semantics instead.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the same failures as [`Self::contract`].
+    fn contract_factorized(
+        _executor: &mut E,
+        _graph: &NetworkGraph<K, FK, Aind>,
+        _operation: &NetworkOperation<FK>,
+        _lib: &L,
+    ) -> Result<Option<ProductFactors<K, Aind>>, TensorNetworkError<K, FK>>
+    where
+        K: Display,
+        FK: Display,
+    {
+        Ok(None)
+    }
+}
+
+/// Operands of one product grouped by slot connectivity.
+///
+/// Two tensor operands belong to the same component when a slot edge of the
+/// graph joins their source nodes, directly or through other operands of the
+/// component. Slot labels alone never join two operands with source nodes:
+/// separately sewn subproducts may reuse a dummy label without being
+/// contracted with each other. Only an operand without a source node, such as
+/// an intermediate result, joins the operands whose slots match its own.
+/// Scalar operands, which [`ProductContraction::contract_scalars`] folds into
+/// the scalar factor, are kept apart. Components are ordered by their first
+/// operand and keep the product's relative operand order, so the split is
+/// deterministic.
+#[derive(Debug, Clone)]
+pub struct ProductComponents<K, Aind> {
+    /// The scalar operands in operand order, or `None` when the product has
+    /// none.
+    pub scalars: Option<ProductContraction<K, Aind>>,
+    /// The connected tensor components.
+    pub components: Vec<ProductContraction<K, Aind>>,
+}
+
+/// Leaves of one product contracted without exterior products between its
+/// connected slot components.
+///
+/// The product of all leaves, in any order, equals the contracted product.
+#[derive(Debug, Clone)]
+pub struct ProductFactors<K, Aind> {
+    /// One leaf per connected component, in component order. A component
+    /// without open slots may reduce to a scalar leaf.
+    pub factors: Vec<NetworkLeaf<K, Aind>>,
+    /// The product of the scalar operands, or `None` when there are none.
+    pub scalar: Option<NetworkLeaf<K, Aind>>,
 }
 
 #[derive(Debug, Clone)]
@@ -478,9 +538,22 @@ pub struct ProductOperand<K, Aind> {
     leaf: NetworkLeaf<K, Aind>,
     source: Option<Hedge>,
     id: OperandId,
+    /// Original graph source half-edges merged into this operand.
+    graph_sources: Vec<Hedge>,
 }
 
 impl<K, Aind> ProductOperand<K, Aind> {
+    /// An operand replacing others: [`ProductContraction::replace_operands`]
+    /// merges their graph sources into it.
+    fn replaced(leaf: NetworkLeaf<K, Aind>, source: Option<Hedge>, id: OperandId) -> Self {
+        Self {
+            leaf,
+            source,
+            id,
+            graph_sources: Vec::new(),
+        }
+    }
+
     /// Returns the leaf value represented by this operand.
     pub fn leaf(&self) -> &NetworkLeaf<K, Aind> {
         &self.leaf
@@ -509,6 +582,827 @@ pub struct ProductContraction<K, Aind> {
     pairs: Option<ProductPairs>,
     /// The dense identity of the next actually-contracted pair result.
     next_id: u32,
+}
+
+const MAX_DUPLICATE_LOOKAHEAD_STATES: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LookaheadOutcome {
+    Valid,
+    Deadlock,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+struct DuplicatePriority {
+    proven_valid: bool,
+    eliminates_duplicate: bool,
+}
+
+fn find_disjoint_root(parent: &mut [usize], mut node: usize) -> usize {
+    while parent[node] != node {
+        parent[node] = parent[parent[node]];
+        node = parent[node];
+    }
+    node
+}
+
+/// Reports whether `left` and `right` carry an equal slot that does not match
+/// itself, a non-self-dual or a
+/// [`LibraryRep::Dummy`](crate::structure::representation::LibraryRep::Dummy)
+/// slot, which would remain unmatched in [`OrderedStructure::merge`].
+fn structures_share_duplicate_unmatched_slot<S>(left: &S, right: &S) -> bool
+where
+    S: TensorStructure,
+{
+    let left_slots: Vec<_> = left.external_structure_iter().collect();
+    right
+        .external_structure_iter()
+        .any(|right_slot| !right_slot.matches(&right_slot) && left_slots.contains(&right_slot))
+}
+
+/// Reports whether `structure` repeats a slot more often than
+/// [`OrderedStructure::merge`] accepts on one operand.
+///
+/// [`OrderedStructure`] partitions slots by [`RepName::is_self_dual`], and the
+/// merge checks each partition with [`DualSlotTo::matches`]:
+///
+/// - The base and dual parts must be strictly increasing, so an equal
+///   non-self-dual slot may occur only once. A self-traceable pair of opposite
+///   variance, such as `i+` with `i-`, consists of two distinct slots and is
+///   accepted.
+/// - The self-dual part rejects three mutually matching slots, so an equal
+///   self-dual slot that matches itself may occur at most twice.
+/// - A self-dual slot that does not match itself, such as a
+///   [`LibraryRep::Dummy`](crate::structure::representation::LibraryRep::Dummy)
+///   slot, never forms such a triple and may occur any number of times.
+fn structure_repeats_unmergeable_slot<S>(structure: &S) -> bool
+where
+    S: TensorStructure,
+{
+    let slots: Vec<_> = structure.external_structure_iter().collect();
+    slots.iter().enumerate().any(|(position, slot)| {
+        let allowed_earlier_copies = if !slot.rep_name().is_self_dual() {
+            1
+        } else if slot.matches(slot) {
+            2
+        } else {
+            return false;
+        };
+        slots[..position]
+            .iter()
+            .filter(|earlier| *earlier == slot)
+            .count()
+            >= allowed_earlier_copies
+    })
+}
+
+/// Reports whether [`OrderedStructure::merge`] of `left` and `right` would
+/// violate its slot-uniqueness preconditions: an operand repeats a slot (see
+/// [`structure_repeats_unmergeable_slot`]) or the operands share an equal slot
+/// that does not match itself (see
+/// [`structures_share_duplicate_unmatched_slot`]).
+pub(super) fn structures_violate_merge_slot_invariants<S>(left: &S, right: &S) -> bool
+where
+    S: TensorStructure,
+{
+    structure_repeats_unmergeable_slot(left)
+        || structure_repeats_unmergeable_slot(right)
+        || structures_share_duplicate_unmatched_slot(left, right)
+}
+
+/// Reports whether a slot of `left` that matches a slot of `right` has more
+/// than one compatible axis on either side.
+///
+/// [`TensorStructure::match_indices`] and [`OrderedStructure::merge`] pair
+/// axes by slot label alone. When a matched label occurs on two axes of one
+/// operand, as after a free port is relabelled to a dummy index of the same
+/// operand, they contract whichever axis comes first in canonical order, which
+/// need not be the axis that the graph slot edge joins.
+fn slots_match_ambiguously<S>(left: &[S], right: &[S]) -> bool
+where
+    S: DualSlotTo<Dual = S>,
+{
+    left.iter().any(|left_slot| {
+        let mut partners = right
+            .iter()
+            .filter(|right_slot| left_slot.matches(right_slot));
+        partners.next().is_some_and(|partner| {
+            partners.next().is_some()
+                || left
+                    .iter()
+                    .filter(|other| partner.matches(other))
+                    .nth(1)
+                    .is_some()
+        })
+    })
+}
+
+/// Reports whether merging `left` and `right` by slot label is unsound: the
+/// merge would violate the slot-uniqueness preconditions of
+/// [`OrderedStructure::merge`] (see
+/// [`structures_violate_merge_slot_invariants`]) or a matched slot has more
+/// than one compatible axis on either operand (see
+/// [`slots_match_ambiguously`]).
+///
+/// Every pair selector applies this check before it scores or merges a pair.
+fn structures_merge_unsoundly<S>(left: &S, right: &S) -> bool
+where
+    S: TensorStructure,
+{
+    if structures_violate_merge_slot_invariants(left, right) {
+        return true;
+    }
+    let left_slots: Vec<_> = left.external_structure_iter().collect();
+    let right_slots: Vec<_> = right.external_structure_iter().collect();
+    slots_match_ambiguously(&left_slots, &right_slots)
+}
+
+fn biconnected_blocks_containing(adj: &[Vec<usize>], focus: usize) -> Vec<Vec<usize>> {
+    let num_vertices = adj.len();
+    let mut disc = vec![0usize; num_vertices];
+    let mut low = vec![0usize; num_vertices];
+    let mut parent = vec![usize::MAX; num_vertices];
+    let mut next_edge = vec![0usize; num_vertices];
+    let mut timer = 0usize;
+    let mut edge_stack: Vec<(usize, usize)> = Vec::new();
+    let mut dfs_stack: Vec<usize> = Vec::new();
+    let mut blocks: Vec<Vec<usize>> = Vec::new();
+
+    timer += 1;
+    disc[focus] = timer;
+    low[focus] = timer;
+    dfs_stack.push(focus);
+
+    while let Some(&u) = dfs_stack.last() {
+        if next_edge[u] < adj[u].len() {
+            let v = adj[u][next_edge[u]];
+            next_edge[u] += 1;
+            if disc[v] == 0 {
+                parent[v] = u;
+                edge_stack.push((u, v));
+                timer += 1;
+                disc[v] = timer;
+                low[v] = timer;
+                dfs_stack.push(v);
+            } else if v != parent[u] && disc[v] < disc[u] {
+                edge_stack.push((u, v));
+                if disc[v] < low[u] {
+                    low[u] = disc[v];
+                }
+            }
+        } else {
+            dfs_stack.pop();
+            let p = parent[u];
+            if p != usize::MAX {
+                if low[u] < low[p] {
+                    low[p] = low[u];
+                }
+                if low[u] >= disc[p] {
+                    let mut block_vertices = BTreeSet::new();
+                    while let Some((eu, ev)) = edge_stack.pop() {
+                        block_vertices.insert(eu);
+                        block_vertices.insert(ev);
+                        if eu == p && ev == u {
+                            break;
+                        }
+                    }
+                    if block_vertices.contains(&focus) {
+                        blocks.push(block_vertices.into_iter().collect());
+                    }
+                }
+            }
+        }
+    }
+    blocks
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AbstractInternalEdge {
+    left: usize,
+    right: usize,
+}
+
+/// Purely topological slot-incidence view of a product with reused dummy
+/// labels, used to reject pair contractions that would leave the remaining
+/// graph deadlocked under label-matching tensor contraction.
+///
+/// Edge connectivity comes from the graph, while each operand's oriented slots
+/// (including dual variance) come directly from its tensor structure.
+#[derive(Clone, Debug)]
+struct AbstractSlotGraph<SlotAind> {
+    /// Canonical group representative for each initial operand index.
+    groups: Vec<usize>,
+    /// Oriented open slots currently carried by each active group.
+    open_slots: Vec<Vec<LibrarySlot<SlotAind>>>,
+    internal_edges: Vec<AbstractInternalEdge>,
+}
+
+impl<SlotAind: AbsInd> AbstractSlotGraph<SlotAind> {
+    fn from_product<K, FK, Aind, Store>(
+        product: &ProductContraction<K, Aind>,
+        executor: &Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+    ) -> Self
+    where
+        Aind: AbsInd,
+        Store: NetworkStoreAccess,
+        Store::Tensor: HasStructure,
+        <<Store::Tensor as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = SlotAind>,
+    {
+        let mut owner_of_node = BTreeMap::new();
+        let mut open_slots = Vec::with_capacity(product.operands.len());
+        for (operand_index, operand) in product.operands.iter().enumerate() {
+            for hedge in &operand.graph_sources {
+                owner_of_node.insert(graph.graph.node_id(*hedge), operand_index);
+            }
+            let slots = product
+                .tensor_structure(executor, operand_index)
+                .map(|structure| {
+                    structure
+                        .external_structure_iter()
+                        .map(|slot| slot.to_lib())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            open_slots.push(slots);
+        }
+        let mut internal_edges = Vec::new();
+        for (&node, &owner) in &owner_of_node {
+            for hedge in graph.graph.iter_crown(node) {
+                if !graph.graph[[&hedge]].is_slot() {
+                    continue;
+                }
+                let inv = graph.graph.inv(hedge);
+                if inv == hedge {
+                    continue;
+                }
+                let other = graph.graph.node_id(inv);
+                if let Some(&other_owner) = owner_of_node.get(&other)
+                    && other_owner != owner
+                    && node < other
+                {
+                    internal_edges.push(AbstractInternalEdge {
+                        left: owner,
+                        right: other_owner,
+                    });
+                }
+            }
+        }
+        Self {
+            groups: (0..product.operands.len()).collect(),
+            open_slots,
+            internal_edges,
+        }
+    }
+
+    fn merged(&self, first: usize, second: usize) -> Self {
+        let keep = first.min(second);
+        let drop = first.max(second);
+        let remap = |group: usize| if group == drop { keep } else { group };
+        let groups = self.groups.iter().map(|&g| remap(g)).collect();
+
+        let mut open_slots = self.open_slots.clone();
+        let u_slots = &self.open_slots[keep];
+        let v_slots = &self.open_slots[drop];
+        let mut matched_u = vec![false; u_slots.len()];
+        let mut matched_v = vec![false; v_slots.len()];
+        for (u_idx, left_slot) in u_slots.iter().enumerate() {
+            if let Some(v_idx) = v_slots
+                .iter()
+                .enumerate()
+                .position(|(idx, right_slot)| !matched_v[idx] && left_slot.matches(right_slot))
+            {
+                matched_u[u_idx] = true;
+                matched_v[v_idx] = true;
+            }
+        }
+        let mut combined = Vec::with_capacity(u_slots.len() + v_slots.len());
+        for (u_idx, &slot) in u_slots.iter().enumerate() {
+            if !matched_u[u_idx] {
+                combined.push(slot);
+            }
+        }
+        for (v_idx, &slot) in v_slots.iter().enumerate() {
+            if !matched_v[v_idx] {
+                combined.push(slot);
+            }
+        }
+        open_slots[keep] = combined;
+        open_slots[drop].clear();
+
+        let internal_edges = self
+            .internal_edges
+            .iter()
+            .filter_map(|edge| {
+                let left = remap(edge.left);
+                let right = remap(edge.right);
+                (left != right).then_some(AbstractInternalEdge { left, right })
+            })
+            .collect();
+        Self {
+            groups,
+            open_slots,
+            internal_edges,
+        }
+    }
+
+    fn open_key_counts(&self) -> BTreeMap<LibrarySlot<SlotAind>, usize> {
+        let mut open_counts: BTreeMap<LibrarySlot<SlotAind>, usize> = BTreeMap::new();
+        for slots in &self.open_slots {
+            for &slot in slots {
+                *open_counts.entry(slot.min(slot.dual())).or_default() += 1;
+            }
+        }
+        open_counts
+    }
+
+    fn check_without_duplicated_keys(
+        &self,
+        open_counts: &BTreeMap<LibrarySlot<SlotAind>, usize>,
+    ) -> LookaheadOutcome {
+        if self.internal_edges.is_empty() {
+            return LookaheadOutcome::Valid;
+        }
+        let mut parent: Vec<usize> = (0..self.open_slots.len()).collect();
+        for edge in &self.internal_edges {
+            let left_root = find_disjoint_root(&mut parent, edge.left);
+            let right_root = find_disjoint_root(&mut parent, edge.right);
+            if left_root != right_root {
+                parent[right_root] = left_root;
+            }
+        }
+        let mut comp_edges: BTreeMap<usize, usize> = BTreeMap::new();
+        for edge in &self.internal_edges {
+            let root = find_disjoint_root(&mut parent, edge.left);
+            *comp_edges.entry(root).or_default() += 1;
+        }
+        let mut key_owners: BTreeMap<LibrarySlot<SlotAind>, Vec<(usize, LibrarySlot<SlotAind>)>> =
+            BTreeMap::new();
+        for (owner, slots) in self.open_slots.iter().enumerate() {
+            for &slot in slots {
+                let key = slot.min(slot.dual());
+                if open_counts.get(&key).copied().unwrap_or(0) == 2 {
+                    key_owners.entry(key).or_default().push((owner, slot));
+                }
+            }
+        }
+        let mut comp_matching_keys: BTreeMap<usize, usize> = BTreeMap::new();
+        for owners in key_owners.values() {
+            if owners.len() != 2 {
+                continue;
+            }
+            let (owner_a, slot_a) = owners[0];
+            let (owner_b, slot_b) = owners[1];
+            if owner_a == owner_b {
+                continue;
+            }
+            let root_a = find_disjoint_root(&mut parent, owner_a);
+            let root_b = find_disjoint_root(&mut parent, owner_b);
+            if root_a != root_b {
+                continue;
+            }
+            if slot_a.matches(&slot_b) {
+                *comp_matching_keys.entry(root_a).or_default() += 1;
+            } else if slot_a == slot_b {
+                // Two identical same-variance non-self-dual slots in one
+                // connected component cannot merge in OrderedStructure::merge.
+                return LookaheadOutcome::Deadlock;
+            }
+        }
+        for (root, edge_count) in comp_edges {
+            if comp_matching_keys.get(&root).copied().unwrap_or(0) != edge_count {
+                return LookaheadOutcome::Deadlock;
+            }
+        }
+        LookaheadOutcome::Valid
+    }
+
+    /// Necessary condition for completion: every duplicated key
+    /// (`open_counts > 2`) must be reachable by at least one internal edge
+    /// whose remaining unresolvable matches do not exceed its edge count and
+    /// whose endpoints share no unresolvable equal same-variance slot.
+    fn has_unresolvable_duplicated_key(
+        &self,
+        open_counts: &BTreeMap<LibrarySlot<SlotAind>, usize>,
+    ) -> bool {
+        let mut pair_edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for edge in &self.internal_edges {
+            let pair = (edge.left.min(edge.right), edge.left.max(edge.right));
+            *pair_edges.entry(pair).or_default() += 1;
+        }
+        let mut resolvable: BTreeSet<LibrarySlot<SlotAind>> = BTreeSet::new();
+        loop {
+            let mut grew = false;
+            for (&(u, v), &edge_count) in &pair_edges {
+                let u_slots = &self.open_slots[u];
+                let v_slots = &self.open_slots[v];
+                let mut matched_u = vec![false; u_slots.len()];
+                let mut matched_v = vec![false; v_slots.len()];
+                let mut mandatory_matches = 0usize;
+                let mut pair_unres_keys = Vec::new();
+                for (u_idx, &left_slot) in u_slots.iter().enumerate() {
+                    if let Some(v_idx) = v_slots.iter().enumerate().position(|(idx, right_slot)| {
+                        !matched_v[idx] && left_slot.matches(right_slot)
+                    }) {
+                        matched_u[u_idx] = true;
+                        matched_v[v_idx] = true;
+                        let key = left_slot.min(left_slot.dual());
+                        if !resolvable.contains(&key) {
+                            mandatory_matches += 1;
+                            if open_counts.get(&key).copied().unwrap_or(0) > 2 {
+                                pair_unres_keys.push(key);
+                            }
+                        }
+                    }
+                }
+                if pair_unres_keys.is_empty() || mandatory_matches > edge_count {
+                    continue;
+                }
+                let has_unres_same_var = u_slots
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, _)| !matched_u[*idx])
+                    .any(|(_, &left_slot)| {
+                        let key = left_slot.min(left_slot.dual());
+                        !resolvable.contains(&key)
+                            && v_slots
+                                .iter()
+                                .enumerate()
+                                .filter(|(idx, _)| !matched_v[*idx])
+                                .any(|(_, &right_slot)| left_slot == right_slot)
+                    });
+                if has_unres_same_var {
+                    continue;
+                }
+                for key in pair_unres_keys {
+                    if resolvable.insert(key) {
+                        grew = true;
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        open_counts
+            .iter()
+            .any(|(key, &count)| count > 2 && !resolvable.contains(key))
+    }
+
+    /// Commits admissible duplicate-eliminating contractions whose folded
+    /// endpoint carries only unique external ports and clean unique internal
+    /// edges. Such contractions strictly reduce duplicated-key multiplicities
+    /// without altering excess matches or same-variance collisions elsewhere.
+    fn reduce_confluent(&self) -> Self {
+        let mut current = self.clone();
+        loop {
+            let open_counts = current.open_key_counts();
+            if !open_counts.values().any(|&count| count > 2) {
+                break;
+            }
+            let mut pair_edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+            for edge in &current.internal_edges {
+                let pair = (edge.left.min(edge.right), edge.left.max(edge.right));
+                *pair_edges.entry(pair).or_default() += 1;
+            }
+            let mut key_owners: BTreeMap<
+                LibrarySlot<SlotAind>,
+                Vec<(usize, LibrarySlot<SlotAind>)>,
+            > = BTreeMap::new();
+            for (owner, slots) in current.open_slots.iter().enumerate() {
+                for &slot in slots {
+                    let key = slot.min(slot.dual());
+                    if open_counts.get(&key).copied().unwrap_or(0) == 2 {
+                        key_owners.entry(key).or_default().push((owner, slot));
+                    }
+                }
+            }
+            let is_safe_fold_side = |side: usize, other: usize, matched_side: &[bool]| -> bool {
+                let mut unmatched_unique_neighbors: BTreeMap<usize, usize> = BTreeMap::new();
+                for (idx, &slot) in current.open_slots[side].iter().enumerate() {
+                    if matched_side[idx] {
+                        continue;
+                    }
+                    let key = slot.min(slot.dual());
+                    let count = open_counts.get(&key).copied().unwrap_or(0);
+                    if count == 1 {
+                        continue;
+                    }
+                    if count != 2 {
+                        return false;
+                    }
+                    let Some(owners) = key_owners.get(&key) else {
+                        return false;
+                    };
+                    if owners.len() != 2 {
+                        return false;
+                    }
+                    let (partner, partner_slot) = if owners[0].0 == side {
+                        owners[1]
+                    } else {
+                        owners[0]
+                    };
+                    if partner == side || partner == other || !slot.matches(&partner_slot) {
+                        return false;
+                    }
+                    *unmatched_unique_neighbors.entry(partner).or_default() += 1;
+                }
+                let mut external_edge_neighbors: BTreeMap<usize, usize> = BTreeMap::new();
+                for (&(a, b), &count) in &pair_edges {
+                    if a == side && b != other {
+                        *external_edge_neighbors.entry(b).or_default() += count;
+                    } else if b == side && a != other {
+                        *external_edge_neighbors.entry(a).or_default() += count;
+                    }
+                }
+                external_edge_neighbors == unmatched_unique_neighbors
+            };
+
+            let mut safe_pair = None;
+            for (&(u, v), &edge_count) in &pair_edges {
+                let u_slots = &current.open_slots[u];
+                let v_slots = &current.open_slots[v];
+                let mut matched_u = vec![false; u_slots.len()];
+                let mut matched_v = vec![false; v_slots.len()];
+                let mut label_matches = 0usize;
+                let mut eliminates_dup = false;
+                for (u_idx, &left_slot) in u_slots.iter().enumerate() {
+                    if let Some(v_idx) = v_slots.iter().enumerate().position(|(idx, right_slot)| {
+                        !matched_v[idx] && left_slot.matches(right_slot)
+                    }) {
+                        matched_u[u_idx] = true;
+                        matched_v[v_idx] = true;
+                        label_matches += 1;
+                        let key = left_slot.min(left_slot.dual());
+                        if open_counts.get(&key).copied().unwrap_or(0) > 2 {
+                            eliminates_dup = true;
+                        }
+                    }
+                }
+                if edge_count != label_matches
+                    || !eliminates_dup
+                    || slots_match_ambiguously(u_slots, v_slots)
+                {
+                    continue;
+                }
+                let has_dup_same_var = u_slots
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, _)| !matched_u[*idx])
+                    .any(|(_, left_slot)| {
+                        v_slots
+                            .iter()
+                            .enumerate()
+                            .filter(|(idx, _)| !matched_v[*idx])
+                            .any(|(_, right_slot)| left_slot == right_slot)
+                    });
+                if has_dup_same_var {
+                    continue;
+                }
+                if is_safe_fold_side(u, v, &matched_u) || is_safe_fold_side(v, u, &matched_v) {
+                    safe_pair = Some((u, v));
+                    break;
+                }
+            }
+            let Some((u, v)) = safe_pair else {
+                break;
+            };
+            current = current.merged(u, v);
+        }
+        current
+    }
+
+    /// Decomposes the graph into independent biconnected blocks containing
+    /// `focus_group` over group vertices and shared slot-key vertices.
+    ///
+    /// Two subgraphs sharing at most one articulation group and no shared keys
+    /// cannot interfere during internal contractions, so each block can be
+    /// checked independently without exploring unrelated pendants or copies.
+    fn focus_biconnected_blocks(
+        &self,
+        focus_group: usize,
+        open_counts: &BTreeMap<LibrarySlot<SlotAind>, usize>,
+    ) -> Vec<Self> {
+        let num_groups = self.open_slots.len();
+        let mut key_owners: BTreeMap<LibrarySlot<SlotAind>, Vec<(usize, LibrarySlot<SlotAind>)>> =
+            BTreeMap::new();
+        for (owner, slots) in self.open_slots.iter().enumerate() {
+            for &slot in slots {
+                let key = slot.min(slot.dual());
+                if open_counts.get(&key).copied().unwrap_or(0) >= 2 {
+                    key_owners.entry(key).or_default().push((owner, slot));
+                }
+            }
+        }
+
+        let mut tracked_keys: Vec<LibrarySlot<SlotAind>> = Vec::new();
+        for (key, owners) in &key_owners {
+            let count = open_counts.get(key).copied().unwrap_or(0);
+            let is_shared_pair = count == 2 && owners.len() == 2 && owners[0].0 != owners[1].0;
+            if count > 2 || is_shared_pair {
+                tracked_keys.push(*key);
+            }
+        }
+
+        let num_vertices = num_groups + tracked_keys.len();
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); num_vertices];
+        for edge in &self.internal_edges {
+            if edge.left != edge.right {
+                adj[edge.left].push(edge.right);
+                adj[edge.right].push(edge.left);
+            }
+        }
+        for (key_idx, key) in tracked_keys.iter().enumerate() {
+            let key_vertex = num_groups + key_idx;
+            if let Some(owners) = key_owners.get(key) {
+                for &(owner, _) in owners {
+                    adj[owner].push(key_vertex);
+                    adj[key_vertex].push(owner);
+                }
+            }
+        }
+        for neighbors in &mut adj {
+            neighbors.sort_unstable();
+            neighbors.dedup();
+        }
+
+        let blocks = biconnected_blocks_containing(&adj, focus_group);
+        let mut restricted_blocks = Vec::new();
+        for block in blocks {
+            let mut block_groups = BTreeSet::new();
+            let mut block_keys = BTreeSet::new();
+            for vertex in block {
+                if vertex < num_groups {
+                    block_groups.insert(vertex);
+                } else {
+                    block_keys.insert(tracked_keys[vertex - num_groups]);
+                }
+            }
+            let internal_edges: Vec<AbstractInternalEdge> = self
+                .internal_edges
+                .iter()
+                .copied()
+                .filter(|edge| {
+                    block_groups.contains(&edge.left) && block_groups.contains(&edge.right)
+                })
+                .collect();
+            if internal_edges.is_empty() {
+                continue;
+            }
+            let mut open_slots = vec![Vec::new(); num_groups];
+            for &group in &block_groups {
+                open_slots[group] = self.open_slots[group]
+                    .iter()
+                    .copied()
+                    .filter(|&slot| block_keys.contains(&slot.min(slot.dual())))
+                    .collect();
+            }
+            let groups = self
+                .groups
+                .iter()
+                .map(|&group| {
+                    if block_groups.contains(&group) {
+                        group
+                    } else {
+                        usize::MAX
+                    }
+                })
+                .collect();
+            restricted_blocks.push(Self {
+                groups,
+                open_slots,
+                internal_edges,
+            });
+        }
+        restricted_blocks
+    }
+
+    fn check_completion_after_merge(&self, first: usize, second: usize) -> LookaheadOutcome {
+        let merged = self.merged(first, second);
+        let open_counts = merged.open_key_counts();
+        if !open_counts.values().any(|&count| count > 2) {
+            return merged.check_without_duplicated_keys(&open_counts);
+        }
+        let focus = first.min(second);
+        let mut saw_unknown = false;
+        for block in merged.focus_biconnected_blocks(focus, &open_counts) {
+            match block.check_completion() {
+                LookaheadOutcome::Valid => {}
+                LookaheadOutcome::Unknown => saw_unknown = true,
+                LookaheadOutcome::Deadlock => return LookaheadOutcome::Deadlock,
+            }
+        }
+        if saw_unknown {
+            LookaheadOutcome::Unknown
+        } else {
+            LookaheadOutcome::Valid
+        }
+    }
+
+    fn check_completion(&self) -> LookaheadOutcome {
+        let open_counts = self.open_key_counts();
+        if !open_counts.values().any(|&count| count > 2) {
+            return self.check_without_duplicated_keys(&open_counts);
+        }
+        let mut visited = BTreeSet::new();
+        let mut budget = self
+            .internal_edges
+            .len()
+            .saturating_mul(4)
+            .max(MAX_DUPLICATE_LOOKAHEAD_STATES);
+        self.can_complete(&mut visited, &mut budget)
+    }
+
+    fn can_complete(
+        &self,
+        visited: &mut BTreeSet<Vec<usize>>,
+        budget: &mut usize,
+    ) -> LookaheadOutcome {
+        let reduced = self.reduce_confluent();
+        if reduced.internal_edges.is_empty() {
+            return LookaheadOutcome::Valid;
+        }
+        let open_counts = reduced.open_key_counts();
+        if !open_counts.values().any(|&count| count > 2) {
+            return reduced.check_without_duplicated_keys(&open_counts);
+        }
+        if reduced.has_unresolvable_duplicated_key(&open_counts) {
+            return LookaheadOutcome::Deadlock;
+        }
+        if !visited.insert(reduced.groups.clone()) {
+            return LookaheadOutcome::Deadlock;
+        }
+        if *budget == 0 {
+            return LookaheadOutcome::Unknown;
+        }
+        *budget -= 1;
+
+        let mut pair_edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for edge in &reduced.internal_edges {
+            let pair = (edge.left.min(edge.right), edge.left.max(edge.right));
+            *pair_edges.entry(pair).or_default() += 1;
+        }
+
+        let mut candidates = Vec::new();
+        for ((u, v), edge_count) in pair_edges {
+            let u_slots = &reduced.open_slots[u];
+            let v_slots = &reduced.open_slots[v];
+            let mut matched_u = vec![false; u_slots.len()];
+            let mut matched_v = vec![false; v_slots.len()];
+            let mut label_matches = 0usize;
+            let mut eliminates_dup = false;
+            for (u_idx, &left_slot) in u_slots.iter().enumerate() {
+                if let Some(pos) = v_slots
+                    .iter()
+                    .enumerate()
+                    .position(|(idx, right_slot)| !matched_v[idx] && left_slot.matches(right_slot))
+                {
+                    matched_u[u_idx] = true;
+                    matched_v[pos] = true;
+                    label_matches += 1;
+                    let key = left_slot.min(left_slot.dual());
+                    if open_counts.get(&key).copied().unwrap_or(0) > 2 {
+                        eliminates_dup = true;
+                    }
+                }
+            }
+            if edge_count != label_matches
+                || !eliminates_dup
+                || slots_match_ambiguously(u_slots, v_slots)
+            {
+                continue;
+            }
+            let has_dup_same_var = u_slots
+                .iter()
+                .enumerate()
+                .filter(|(idx, _)| !matched_u[*idx])
+                .any(|(_, left_slot)| {
+                    v_slots
+                        .iter()
+                        .enumerate()
+                        .filter(|(idx, _)| !matched_v[*idx])
+                        .any(|(_, right_slot)| left_slot == right_slot)
+                });
+            if !has_dup_same_var {
+                candidates.push((u, v));
+            }
+        }
+        let mut saw_unknown = false;
+        for (u, v) in candidates {
+            match reduced.merged(u, v).can_complete(visited, budget) {
+                LookaheadOutcome::Valid => return LookaheadOutcome::Valid,
+                LookaheadOutcome::Unknown => saw_unknown = true,
+                LookaheadOutcome::Deadlock => {}
+            }
+        }
+        if saw_unknown {
+            LookaheadOutcome::Unknown
+        } else {
+            LookaheadOutcome::Deadlock
+        }
+    }
 }
 
 struct ProductPairReplacement<K, Aind> {
@@ -559,11 +1453,15 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         let mut operands = Vec::with_capacity(operation.children().len());
         for (id, child) in (0..next_id).zip(operation.children()) {
             match &graph.graph[*child] {
-                NetworkNode::Leaf(leaf) => operands.push(ProductOperand {
-                    leaf: leaf.clone(),
-                    source: graph.graph.iter_crown(*child).next(),
-                    id: OperandId(id),
-                }),
+                NetworkNode::Leaf(leaf) => {
+                    let source = graph.graph.iter_crown(*child).next();
+                    operands.push(ProductOperand {
+                        leaf: leaf.clone(),
+                        source,
+                        id: OperandId(id),
+                        graph_sources: source.into_iter().collect(),
+                    });
+                }
                 NetworkNode::Op(op) => {
                     return Err(TensorNetworkError::Other(eyre!(
                         "ready product child was still an operation: {op}"
@@ -644,6 +1542,25 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Store::Tensor: HasStructure,
     {
         self.tensor_structure(executor, operand)
+    }
+
+    /// Whether [`Self::contract_scalars`] folds this operand into its scalar
+    /// accumulator: a scalar leaf, or a scalar-valued tensor whose type does
+    /// not preserve scalar metadata.
+    fn is_scalar_operand<Store>(&self, executor: &Store, operand: usize) -> bool
+    where
+        Store: NetworkStoreAccess,
+        Store::Tensor: HasStructure,
+    {
+        let tensor = match &self.operands[operand].leaf {
+            NetworkLeaf::Scalar(_) => return true,
+            NetworkLeaf::LocalTensor(index) => *index,
+            NetworkLeaf::ScaledTensor(term) => term.tensor,
+            NetworkLeaf::TensorSum(_)
+            | NetworkLeaf::ScaledTensorSum(_)
+            | NetworkLeaf::LibraryKey { .. } => return false,
+        };
+        !Store::Tensor::PRESERVE_SCALAR_METADATA && executor.tensor(tensor).scalar_ref().is_some()
     }
 
     fn tensor_operand_profile<Sc, Store>(
@@ -982,11 +1899,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 let id = self.smallest_id(&scalar_positions);
                 self.absorb_operands(
                     &scalar_positions,
-                    ProductOperand {
-                        leaf: NetworkLeaf::Scalar(index),
-                        source: None,
-                        id,
-                    },
+                    ProductOperand::replaced(NetworkLeaf::Scalar(index), None, id),
                     parents,
                 );
                 Ok(true)
@@ -1006,11 +1919,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 positions.sort_unstable();
                 self.absorb_operands(
                     &positions,
-                    ProductOperand {
-                        leaf,
-                        source: None,
-                        id,
-                    },
+                    ProductOperand::replaced(leaf, None, id),
                     parents,
                 );
                 Ok(true)
@@ -1020,11 +1929,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 let id = self.smallest_id(&scalar_positions);
                 self.absorb_operands(
                     &scalar_positions,
-                    ProductOperand {
-                        leaf: NetworkLeaf::Scalar(index),
-                        source: None,
-                        id,
-                    },
+                    ProductOperand::replaced(NetworkLeaf::Scalar(index), None, id),
                     parents,
                 );
                 Ok(true)
@@ -1236,11 +2141,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 let id = self.smallest_id(&scalar_positions);
                 self.replace_operands(
                     &scalar_positions,
-                    ProductOperand {
-                        leaf: NetworkLeaf::Scalar(scalar),
-                        source,
-                        id,
-                    },
+                    ProductOperand::replaced(NetworkLeaf::Scalar(scalar), source, id),
                 );
                 Ok(ProductRewriteProgress::UpdatedProduct)
             }
@@ -1784,7 +2685,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             IsAbstractSlot<Aind = Aind>,
     {
         self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        let Some((left, right, _degree)) = self.best_degree_pair::<Store, LARGEST>(executor) else {
+        let Some((left, right, _degree)) =
+            self.best_degree_pair_in_graph::<FK, Store, LARGEST>(executor, Some(graph))
+        else {
             return Ok(false);
         };
 
@@ -1877,7 +2780,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             IsAbstractSlot<Aind = Aind>,
     {
         self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        let Some((left, right, degree)) = self.best_degree_pair::<Store, LARGEST>(executor) else {
+        let Some((left, right, degree)) =
+            self.best_degree_pair_in_graph::<FK, Store, LARGEST>(executor, Some(graph))
+        else {
             return Ok(None);
         };
         let left_source = self.operands[left].source.ok_or_else(|| {
@@ -2014,6 +2919,141 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Ok(true)
     }
 
+    /// Counts the graph slot edges connecting the original source nodes merged
+    /// into `left` with those merged into `right`, or returns `None` if either
+    /// operand has no recorded graph provenance.
+    fn graph_slot_edge_count<FK>(
+        &self,
+        graph: &NetworkGraph<K, FK, Aind>,
+        left: usize,
+        right: usize,
+    ) -> Option<u32> {
+        let left_sources = &self.operands[left].graph_sources;
+        let right_sources = &self.operands[right].graph_sources;
+        if left_sources.is_empty() || right_sources.is_empty() {
+            return None;
+        }
+        let mut left_nodes = BTreeSet::new();
+        for hedge in left_sources {
+            left_nodes.insert(graph.graph.node_id(*hedge));
+        }
+        let mut right_nodes = BTreeSet::new();
+        for hedge in right_sources {
+            right_nodes.insert(graph.graph.node_id(*hedge));
+        }
+        let mut edges = 0u32;
+        for node in left_nodes {
+            for hedge in graph.graph.iter_crown(node) {
+                if graph.graph[[&hedge]].is_slot()
+                    && right_nodes.contains(&graph.graph.node_id(graph.graph.inv(hedge)))
+                {
+                    edges += 1;
+                }
+            }
+        }
+        Some(edges)
+    }
+
+    /// Returns canonical slot keys (`slot.min(slot.dual())`) that appear on
+    /// more than one distinct remaining slot edge or external port across the
+    /// current product's operands.
+    fn duplicated_slot_keys<FK>(
+        &self,
+        graph: &NetworkGraph<K, FK, Aind>,
+    ) -> BTreeSet<LibrarySlot<Aind>> {
+        let mut owner_of_node = BTreeMap::new();
+        for (operand_index, operand) in self.operands.iter().enumerate() {
+            for hedge in &operand.graph_sources {
+                owner_of_node.insert(graph.graph.node_id(*hedge), operand_index);
+            }
+        }
+        let mut counts: BTreeMap<LibrarySlot<Aind>, usize> = BTreeMap::new();
+        for (&node, &owner) in &owner_of_node {
+            for hedge in graph.graph.iter_crown(node) {
+                let NetworkEdge::Slot(slot) = graph.graph[[&hedge]] else {
+                    continue;
+                };
+                let inv = graph.graph.inv(hedge);
+                let key = slot.min(slot.dual());
+                if inv == hedge {
+                    *counts.entry(key).or_default() += 1;
+                } else {
+                    let other = graph.graph.node_id(inv);
+                    match owner_of_node.get(&other) {
+                        Some(&other_owner) if other_owner == owner => {}
+                        Some(_) => {
+                            if node < other {
+                                *counts.entry(key).or_default() += 1;
+                            }
+                        }
+                        None => {
+                            *counts.entry(key).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        counts
+            .into_iter()
+            .filter_map(|(key, count)| (count >= 2).then_some(key))
+            .collect()
+    }
+
+    /// Reports whether any graph slot edge between `left` and `right` carries a
+    /// duplicated slot key from `duplicated_keys`.
+    fn pair_eliminates_duplicated_key<FK>(
+        &self,
+        graph: &NetworkGraph<K, FK, Aind>,
+        left: usize,
+        right: usize,
+        duplicated_keys: &BTreeSet<LibrarySlot<Aind>>,
+    ) -> bool {
+        if duplicated_keys.is_empty() {
+            return false;
+        }
+        let left_sources = &self.operands[left].graph_sources;
+        let right_sources = &self.operands[right].graph_sources;
+        if left_sources.is_empty() || right_sources.is_empty() {
+            return false;
+        }
+        let mut left_nodes = BTreeSet::new();
+        for hedge in left_sources {
+            left_nodes.insert(graph.graph.node_id(*hedge));
+        }
+        let mut right_nodes = BTreeSet::new();
+        for hedge in right_sources {
+            right_nodes.insert(graph.graph.node_id(*hedge));
+        }
+        for node in left_nodes {
+            for hedge in graph.graph.iter_crown(node) {
+                let NetworkEdge::Slot(slot) = graph.graph[[&hedge]] else {
+                    continue;
+                };
+                if right_nodes.contains(&graph.graph.node_id(graph.graph.inv(hedge)))
+                    && duplicated_keys.contains(&slot.min(slot.dual()))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Reports whether `degree` matched slot labels between `left` and `right`
+    /// agree with the slot edges between their graph source nodes.
+    fn pair_matches_graph_edges<FK>(
+        &self,
+        graph: &NetworkGraph<K, FK, Aind>,
+        left: usize,
+        right: usize,
+        degree: u32,
+    ) -> bool {
+        let Some(edges) = self.graph_slot_edge_count(graph, left, right) else {
+            return true;
+        };
+        edges == degree
+    }
+
     /// Returns the next minimum- or maximum-degree tensor pair without
     /// contracting it.
     ///
@@ -2027,20 +3067,107 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Store: NetworkStoreAccess,
         Store::Tensor: HasStructure,
     {
-        self.best_tensor_pair_structure_by::<Store, _, LARGEST>(executor, |_, _, degree, _, _| {
-            if degree == 0 { u32::MAX } else { degree }
-        })
-        .map(|(left, right, degree, _)| (left, right, degree))
+        self.best_degree_pair_in_graph::<(), Store, LARGEST>(executor, None)
+    }
+
+    fn best_degree_pair_in_graph<FK, Store, const LARGEST: bool>(
+        &self,
+        executor: &Store,
+        graph: Option<&NetworkGraph<K, FK, Aind>>,
+    ) -> Option<(usize, usize, u32)>
+    where
+        Store: NetworkStoreAccess,
+        Store::Tensor: HasStructure,
+    {
+        let tensors = self
+            .operands
+            .iter()
+            .enumerate()
+            .filter_map(|(operand, _)| {
+                self.tensor_structure(executor, operand)
+                    .map(|structure| (operand, structure))
+            })
+            .collect::<Vec<_>>();
+        let duplicated_keys = graph
+            .map(|graph| self.duplicated_slot_keys(graph))
+            .unwrap_or_default();
+        let abstract_graph = graph
+            .filter(|_| !duplicated_keys.is_empty())
+            .map(|graph| AbstractSlotGraph::from_product(self, executor, graph));
+
+        let mut best: Option<(usize, usize, u32, DuplicatePriority, u32)> = None;
+        for (left_position, (left_operand, left)) in tensors.iter().enumerate() {
+            for (right_operand, right) in &tensors[left_position + 1..] {
+                if structures_merge_unsoundly(*left, *right) {
+                    continue;
+                }
+                let degree = matching_degree(*left, *right);
+                if let Some(graph) = graph
+                    && !self.pair_matches_graph_edges(graph, *left_operand, *right_operand, degree)
+                {
+                    continue;
+                }
+                let proven_valid = if degree > 0
+                    && let Some(abstract_graph) = &abstract_graph
+                {
+                    match abstract_graph.check_completion_after_merge(*left_operand, *right_operand)
+                    {
+                        LookaheadOutcome::Valid => true,
+                        LookaheadOutcome::Unknown => false,
+                        LookaheadOutcome::Deadlock => continue,
+                    }
+                } else {
+                    true
+                };
+                let eliminates_duplicate = graph.is_some_and(|graph| {
+                    self.pair_eliminates_duplicated_key(
+                        graph,
+                        *left_operand,
+                        *right_operand,
+                        &duplicated_keys,
+                    )
+                });
+                let priority = DuplicatePriority {
+                    proven_valid,
+                    eliminates_duplicate,
+                };
+                let candidate_score = if degree == 0 { u32::MAX } else { degree };
+                let replace = match &best {
+                    None => true,
+                    Some((_, _, _, best_priority, best_score)) => {
+                        if priority != *best_priority {
+                            priority > *best_priority
+                        } else if LARGEST {
+                            candidate_score > *best_score
+                        } else {
+                            candidate_score < *best_score
+                        }
+                    }
+                };
+                if replace {
+                    best = Some((
+                        *left_operand,
+                        *right_operand,
+                        degree,
+                        priority,
+                        candidate_score,
+                    ));
+                }
+            }
+        }
+        best.map(|(left, right, degree, _, _)| (left, right, degree))
     }
 
     fn best_result_rank_pair_by_degree<
         Sc,
+        FK,
         Store,
         const SCORE_ORDER: u128,
         const EXACT_JOIN_LIMIT: usize,
     >(
         &self,
         executor: &Store,
+        graph: Option<&NetworkGraph<K, FK, Aind>>,
         mut accept_degree: impl FnMut(u32) -> bool,
     ) -> Option<(usize, usize, u32)>
     where
@@ -2058,14 +3185,23 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 Some((operand, single_tensor, structure, profile))
             })
             .collect::<Vec<_>>();
+        let duplicated_keys = graph
+            .map(|graph| self.duplicated_slot_keys(graph))
+            .unwrap_or_default();
+        let abstract_graph = graph
+            .filter(|_| !duplicated_keys.is_empty())
+            .map(|graph| AbstractSlotGraph::from_product(self, executor, graph));
 
-        let mut best = None;
+        let mut best: Option<(usize, usize, u32, DuplicatePriority, ResultRankPairScore)> = None;
         for (left_position, (left_operand, left_tensor, left_structure, left_profile)) in
             tensors.iter().enumerate()
         {
             for (right_operand, right_tensor, right_structure, right_profile) in
                 &tensors[left_position + 1..]
             {
+                if structures_merge_unsoundly(*left_structure, *right_structure) {
+                    continue;
+                }
                 let Some((left_match_permutation, left_matches, right_matches)) =
                     left_structure.match_indices(right_structure)
                 else {
@@ -2073,6 +3209,40 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 };
                 let degree = left_matches.iter().filter(|matched| **matched).count() as u32;
                 if !accept_degree(degree) {
+                    continue;
+                }
+                if let Some(graph) = graph
+                    && !self.pair_matches_graph_edges(graph, *left_operand, *right_operand, degree)
+                {
+                    continue;
+                }
+                let proven_valid = if degree > 0
+                    && let Some(abstract_graph) = &abstract_graph
+                {
+                    match abstract_graph.check_completion_after_merge(*left_operand, *right_operand)
+                    {
+                        LookaheadOutcome::Valid => true,
+                        LookaheadOutcome::Unknown => false,
+                        LookaheadOutcome::Deadlock => continue,
+                    }
+                } else {
+                    true
+                };
+                let eliminates_duplicate = graph.is_some_and(|graph| {
+                    self.pair_eliminates_duplicated_key(
+                        graph,
+                        *left_operand,
+                        *right_operand,
+                        &duplicated_keys,
+                    )
+                });
+                let priority = DuplicatePriority {
+                    proven_valid,
+                    eliminates_duplicate,
+                };
+                if let Some((_, _, _, best_priority, _)) = &best
+                    && priority < *best_priority
+                {
                     continue;
                 }
 
@@ -2150,16 +3320,22 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
 
                 let replace = match &best {
                     None => true,
-                    Some((_, _, _, best_score)) => score.less_by::<SCORE_ORDER>(best_score),
+                    Some((_, _, _, best_priority, best_score)) => {
+                        if priority != *best_priority {
+                            priority > *best_priority
+                        } else {
+                            score.less_by::<SCORE_ORDER>(best_score)
+                        }
+                    }
                 };
 
                 if replace {
-                    best = Some((*left_operand, *right_operand, degree, score));
+                    best = Some((*left_operand, *right_operand, degree, priority, score));
                 }
             }
         }
 
-        best.map(|(left, right, degree, _)| (left, right, degree))
+        best.map(|(left, right, degree, _, _)| (left, right, degree))
     }
 
     /// Returns the matched pair with the smallest configured result score.
@@ -2179,8 +3355,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Store: NetworkStoreAccess,
         Store::Tensor: HasStructure + FastTensorSumContractible<Sc>,
     {
-        self.best_result_rank_pair_by_degree::<Sc, Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(
+        self.best_result_rank_pair_by_degree::<Sc, (), Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(
             executor,
+            None,
             |degree| degree > 0,
         )
     }
@@ -2195,6 +3372,27 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     >(
         &self,
         executor: &Store,
+    ) -> Option<(usize, usize, u32)>
+    where
+        Store: NetworkStoreAccess,
+        Store::Tensor: HasStructure + FastTensorSumContractible<Sc>,
+        <Store::Tensor as HasStructure>::Structure: StructureContract,
+    {
+        self.best_exterior_result_rank_pair_in_graph::<Sc, (), Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(
+            executor, None,
+        )
+    }
+
+    fn best_exterior_result_rank_pair_in_graph<
+        Sc,
+        FK,
+        Store,
+        const SCORE_ORDER: u128,
+        const EXACT_JOIN_LIMIT: usize,
+    >(
+        &self,
+        executor: &Store,
+        graph: Option<&NetworkGraph<K, FK, Aind>>,
     ) -> Option<(usize, usize, u32)>
     where
         Store: NetworkStoreAccess,
@@ -2217,6 +3415,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             tensors.iter().enumerate()
         {
             for (right_operand, right_structure, right_profile) in &tensors[left_position + 1..] {
+                if structures_merge_unsoundly(*left_structure, *right_structure) {
+                    continue;
+                }
                 let Ok((result_structure, left_matches, _, _)) =
                     left_structure.merge(right_structure)
                 else {
@@ -2224,6 +3425,11 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 };
                 let degree = left_matches.n_included() as u32;
                 if degree != 0 {
+                    continue;
+                }
+                if let Some(graph) = graph
+                    && !self.pair_matches_graph_edges(graph, *left_operand, *right_operand, 0)
+                {
                     continue;
                 }
 
@@ -2306,8 +3512,12 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             IsAbstractSlot<Aind = Aind>,
     {
         self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        let Some((left, right, degree)) =
-            self.best_result_rank_pair::<Sc, Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(executor)
+        let Some((left, right, degree)) = self
+            .best_result_rank_pair_by_degree::<Sc, FK, Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(
+                executor,
+                Some(graph),
+                |degree| degree > 0,
+            )
         else {
             return Ok(false);
         };
@@ -2370,7 +3580,10 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     {
         self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         let Some((left, right, degree)) = self
-            .best_exterior_result_rank_pair::<Sc, Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(executor)
+            .best_exterior_result_rank_pair_in_graph::<Sc, FK, Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(
+                executor,
+                Some(graph),
+            )
         else {
             return Ok(false);
         };
@@ -2482,6 +3695,13 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Ok(())
     }
 
+    /// Returns the local tensor pair with the minimum or maximum `score`
+    /// without contracting it.
+    ///
+    /// Pairs whose merge by slot label is unsound, because an operand repeats
+    /// a slot, the operands share an unmatched non-self-dual slot, or a matched
+    /// slot has two compatible axes on one operand, are never scored or
+    /// returned, so [`Self::contract_pair`] is safe on the result.
     pub fn best_tensor_pair_by<Store, Score: Ord, const LARGEST: bool>(
         &self,
         executor: &Store,
@@ -2506,6 +3726,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             for (right_operand, right_tensor) in &tensors[left_position + 1..] {
                 let left = executor.tensor(*left_tensor);
                 let right = executor.tensor(*right_tensor);
+                if structures_merge_unsoundly(left.structure(), right.structure()) {
+                    continue;
+                }
                 let degree = matching_degree(left.structure(), right.structure());
                 let candidate_score = score(*left_operand, *right_operand, degree, left, right);
 
@@ -2557,6 +3780,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         let mut best = None;
         for (left_position, (left_operand, left)) in tensors.iter().enumerate() {
             for (right_operand, right) in &tensors[left_position + 1..] {
+                if structures_merge_unsoundly(*left, *right) {
+                    continue;
+                }
                 let degree = matching_degree(*left, *right);
                 let candidate_score = score(*left_operand, *right_operand, degree, left, right);
 
@@ -2677,8 +3903,10 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     /// absorbed before every pair, as the strategies do. A pair whose operands
     /// were already combined by scalar absorption is skipped. If an operand of
     /// a pair is no longer a tensor operand, which differing values can cause,
-    /// replay stops: the caller's strategy then contracts what remains, so a
-    /// replay never contracts an invalid pair. The logged pairs of this
+    /// or if the pair fails the slot-label, graph-edge or reused-dummy checks
+    /// of fresh pair selection, which relabelled ports can cause, replay
+    /// stops: the caller's strategy then contracts what remains, so a replay
+    /// never contracts an invalid pair. The logged pairs of this
     /// product are those that it actually contracted.
     ///
     /// # Errors
@@ -2743,6 +3971,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         // recorded and actual identities separate ensures that any logged fallback pairs remain
         // densely numbered and directly replayable.
         let mut live_map = (0..identities).map(OperandId).collect::<Vec<_>>();
+        // Contractions only merge operands, so a product without reused dummy
+        // labels never acquires them and needs no deadlock lookahead.
+        let reused_dummies = !self.duplicated_slot_keys(graph).is_empty();
         for (rec_result, &[rec_left, rec_right]) in (operands..).zip(&recorded.0) {
             let rec_result = OperandId(rec_result);
             if rec_left >= rec_result || rec_right >= rec_result {
@@ -2767,6 +3998,16 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             else {
                 break;
             };
+            self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+            if !self.replayed_pair_is_admissible(
+                &*executor,
+                graph,
+                left_position,
+                right_position,
+                reused_dummies,
+            ) {
+                break;
+            }
             let actual_result = OperandId(self.next_id);
             self.contract_pair::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
                 left_position,
@@ -2783,6 +4024,47 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             live_map[rec_result.as_index()] = actual_result;
         }
         Ok(())
+    }
+
+    /// Reports whether the tensor operands at `left` and `right` pass the
+    /// checks that fresh pair selection applies before contracting them.
+    ///
+    /// Neither operand may repeat a slot beyond what [`OrderedStructure::merge`]
+    /// accepts, the operands must share no unmatched non-self-dual slot, no
+    /// matched slot may have two compatible axes on one operand, and their matched
+    /// slot labels must agree with the graph slot edges between their sources,
+    /// so a reindexed port that reuses a dummy label is never summed over. With `reused_dummies`, the merge must also be proven to leave the
+    /// remaining operands contractible.
+    fn replayed_pair_is_admissible<FK, Store>(
+        &self,
+        executor: &Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        left: usize,
+        right: usize,
+        reused_dummies: bool,
+    ) -> bool
+    where
+        Store: NetworkStoreAccess,
+        Store::Tensor: HasStructure,
+    {
+        let (Some(left_structure), Some(right_structure)) = (
+            self.tensor_structure(executor, left),
+            self.tensor_structure(executor, right),
+        ) else {
+            return false;
+        };
+        if structures_merge_unsoundly(left_structure, right_structure) {
+            return false;
+        }
+        let degree = matching_degree(left_structure, right_structure);
+        if !self.pair_matches_graph_edges(graph, left, right, degree) {
+            return false;
+        }
+        degree == 0
+            || !reused_dummies
+            || AbstractSlotGraph::from_product(self, executor, graph)
+                .check_completion_after_merge(left, right)
+                == LookaheadOutcome::Valid
     }
 
     /// The position of the tensor operand with identity `id`, if there is one.
@@ -2806,17 +4088,17 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         self.next_id += 1;
         let mut positions = [left, right];
         positions.sort_unstable();
-        self.replace_operands(
-            &positions,
-            ProductOperand {
-                leaf,
-                source: None,
-                id,
-            },
-        );
+        self.replace_operands(&positions, ProductOperand::replaced(leaf, None, id));
     }
 
-    fn replace_operands(&mut self, positions: &[usize], replacement: ProductOperand<K, Aind>) {
+    fn replace_operands(&mut self, positions: &[usize], mut replacement: ProductOperand<K, Aind>) {
+        if replacement.graph_sources.is_empty() {
+            let mut merged_sources = Vec::new();
+            for position in positions {
+                merged_sources.extend_from_slice(&self.operands[*position].graph_sources);
+            }
+            replacement.graph_sources = merged_sources;
+        }
         let insert_at = positions[0];
         for position in positions.iter().rev() {
             self.operands.remove(*position);
@@ -2824,6 +4106,326 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         self.operands
             .insert(insert_at.min(self.operands.len()), replacement);
     }
+
+    /// Splits the operands into their connected slot components.
+    ///
+    /// Library operands are materialized first so that every tensor operand
+    /// exposes its structure. Connectivity follows the slot edges of `graph`
+    /// between the operands' source nodes; see [`ProductComponents`].
+    /// Operands that [`Self::contract_scalars`] folds into the scalar factor,
+    /// and operands without a tensor structure, are returned as
+    /// [`ProductComponents::scalars`].
+    ///
+    /// # Errors
+    ///
+    /// Propagates library-resolution failures.
+    pub fn into_components<LT, T, L, Sc, FK, Store>(
+        mut self,
+        executor: &mut Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        lib: &L,
+    ) -> Result<ProductComponents<K, Aind>, TensorNetworkError<K, FK>>
+    where
+        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+        K: Clone + Debug + Display,
+        FK: Debug + Display,
+        LT: LibraryTensor + Clone,
+        T: HasStructure + From<LT::WithIndices>,
+        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+        LT::WithIndices: ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+        <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = Aind>,
+    {
+        self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+
+        let mut scalar_positions = Vec::new();
+        let mut tensors = Vec::new();
+        for position in 0..self.operands.len() {
+            match self.tensor_structure(executor, position) {
+                Some(structure) if !self.is_scalar_operand(executor, position) => {
+                    tensors.push(ComponentMember {
+                        position,
+                        structure,
+                        source: self.operands[position].source(graph),
+                    });
+                }
+                _ => scalar_positions.push(position),
+            }
+        }
+
+        let member_of_source = tensors
+            .iter()
+            .enumerate()
+            .filter_map(|(member, tensor)| Some((tensor.source?, member)))
+            .collect::<BTreeMap<_, _>>();
+        let mut parents = (0..tensors.len()).collect::<Vec<_>>();
+        for (member, tensor) in tensors.iter().enumerate() {
+            let Some(source) = tensor.source else {
+                for (other, candidate) in tensors.iter().enumerate() {
+                    if other != member && matching_degree(tensor.structure, candidate.structure) > 0
+                    {
+                        join_components(&mut parents, member, other);
+                    }
+                }
+                continue;
+            };
+            for hedge in graph.graph.iter_crown(source) {
+                if graph.graph[[&hedge]].is_slot()
+                    && let Some(&other) =
+                        member_of_source.get(&graph.graph.node_id(graph.graph.inv(hedge)))
+                {
+                    join_components(&mut parents, member, other);
+                }
+            }
+        }
+
+        let mut component_of_root = vec![None; tensors.len()];
+        let mut component_positions: Vec<Vec<usize>> = Vec::new();
+        for (member, tensor) in tensors.iter().enumerate() {
+            let root = component_root(&mut parents, member);
+            let component = *component_of_root[root].get_or_insert_with(|| {
+                component_positions.push(Vec::new());
+                component_positions.len() - 1
+            });
+            component_positions[component].push(tensor.position);
+        }
+
+        // Components are contracted on their own and never logged for replay.
+        // They keep the operand identities and continue the result identities.
+        let next_id = self.next_id;
+        let mut operands = self.operands.into_iter().map(Some).collect::<Vec<_>>();
+        let mut take = |positions: &[usize]| Self {
+            operands: positions
+                .iter()
+                .map(|position| {
+                    operands[*position]
+                        .take()
+                        .expect("each operand belongs to exactly one component")
+                })
+                .collect(),
+            pairs: None,
+            next_id,
+        };
+        let scalars = (!scalar_positions.is_empty()).then(|| take(&scalar_positions));
+        let components = component_positions
+            .iter()
+            .map(|positions| take(positions))
+            .collect();
+
+        Ok(ProductComponents {
+            scalars,
+            components,
+        })
+    }
+
+    /// Contracts each connected slot component without exterior products
+    /// between components.
+    ///
+    /// The scalar operands are first folded together in operand order, as
+    /// ordinary contraction does before it selects a pair; a product with a
+    /// single tensor operand absorbs them into that operand.
+    /// `contract_component` then rewrites one component, normally by
+    /// contracting its matched pairs. Each component and the scalar operands
+    /// are finally finished into single leaves. A connected component never
+    /// needs an exterior product, since contracting a matched pair keeps the
+    /// remaining operands connected.
+    ///
+    /// # Errors
+    ///
+    /// Propagates library-resolution and contraction failures, and reports a
+    /// component that did not collapse to one leaf.
+    pub fn contract_components<LT, T, L, Sc, FK, Store>(
+        mut self,
+        executor: &mut Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        lib: &L,
+        mut contract_component: impl FnMut(
+            &mut Self,
+            &mut Store,
+        ) -> Result<(), TensorNetworkError<K, FK>>,
+    ) -> Result<ProductFactors<K, Aind>, TensorNetworkError<K, FK>>
+    where
+        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+        K: Clone + Debug + Display,
+        FK: Debug + Display,
+        LT: LibraryTensor + Clone,
+        T: HasStructure + Clone + From<LT::WithIndices> + ScalarMul<Sc, Output = T>,
+        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+        Sc: for<'a> MulAssign<Sc::Ref<'a>>
+            + Clone
+            + for<'a> MulAssign<T::ScalarRef<'a>>
+            + From<T::Scalar>
+            + Ref,
+        LT::WithIndices:
+            ScalarMul<Sc, Output = T> + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+        <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = Aind>,
+    {
+        self.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+        let ProductComponents {
+            scalars,
+            components,
+        } = self.into_components::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+
+        let mut factors = Vec::with_capacity(components.len());
+        for mut component in components {
+            contract_component(&mut component, executor)?;
+            factors.push(component.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?);
+        }
+        let scalar = scalars
+            .map(|scalars| scalars.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib))
+            .transpose()?;
+
+        Ok(ProductFactors { factors, scalar })
+    }
+
+    /// Contracts matched pairs by result rank until none remains.
+    ///
+    /// Scalar operands are folded after each contraction, as in
+    /// [`MinResultRankWith`]. Disjoint tensor operands are left in place.
+    ///
+    /// # Errors
+    ///
+    /// Propagates library-resolution, coefficient, and contraction failures.
+    pub fn contract_matched_by_result_rank<
+        LT,
+        T,
+        L,
+        Sc,
+        CStrat,
+        COpt,
+        FK,
+        Store,
+        const SCORE_ORDER: u128,
+        const EXACT_JOIN_LIMIT: usize,
+    >(
+        &mut self,
+        executor: &mut Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        lib: &L,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+        K: Clone + Debug + Display,
+        FK: Debug + Display,
+        LT: LibraryTensor + Clone,
+        T: HasStructure
+            + From<LT::WithIndices>
+            + Contract<T, CStrat, LCM = T>
+            + AtomComponentOptimizable<COpt>
+            + Clone
+            + Ref
+            + FastTensorSum
+            + FastTensorSumContractible<Sc>
+            + TensorCommonFactor<Sc>
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        T::Structure: Display,
+        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+        Sc: for<'a> MulAssign<Sc::Ref<'a>>
+            + Clone
+            + for<'a> MulAssign<T::ScalarRef<'a>>
+            + From<T::Scalar>
+            + Ref,
+        LT::WithIndices:
+            ScalarMul<Sc, Output = T> + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+        <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = Aind>,
+    {
+        self.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+        while self.contract_one_by_result_rank::<
+            LT,
+            T,
+            L,
+            Sc,
+            CStrat,
+            COpt,
+            FK,
+            Store,
+            SCORE_ORDER,
+            EXACT_JOIN_LIMIT,
+        >(executor, graph, lib)?
+        {
+            self.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+        }
+        Ok(())
+    }
+
+    /// Contracts minimum-degree pairs until one tensor operand remains.
+    ///
+    /// Matched pairs are preferred; disjoint operands are combined by exterior
+    /// product only once no pair shares a slot. Scalar operands are folded
+    /// after each contraction, as in [`SmallestDegree`].
+    ///
+    /// # Errors
+    ///
+    /// Propagates library-resolution, coefficient, and contraction failures.
+    pub fn contract_by_smallest_degree<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+        &mut self,
+        executor: &mut Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        lib: &L,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+        K: Clone + Debug + Display,
+        FK: Debug + Display,
+        LT: LibraryTensor + Clone,
+        T: HasStructure
+            + From<LT::WithIndices>
+            + Contract<T, CStrat, LCM = T>
+            + AtomComponentOptimizable<COpt>
+            + Clone
+            + Ref
+            + FastTensorSum
+            + FastTensorSumContractible<Sc>
+            + TensorCommonFactor<Sc>
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        T::Structure: Display,
+        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+        Sc: for<'a> MulAssign<Sc::Ref<'a>>
+            + Clone
+            + for<'a> MulAssign<T::ScalarRef<'a>>
+            + From<T::Scalar>
+            + Ref,
+        LT::WithIndices:
+            ScalarMul<Sc, Output = T> + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+        <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = Aind>,
+    {
+        self.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+        while self.contract_one_by_degree::<false, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
+            executor, graph, lib,
+        )? {
+            self.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+        }
+        Ok(())
+    }
+}
+
+/// A tensor operand considered while splitting a product into components.
+struct ComponentMember<'a, S> {
+    position: usize,
+    structure: &'a S,
+    source: Option<NodeIndex>,
+}
+
+/// Joins the components of two members, keeping the earlier root so that roots
+/// follow operand order.
+fn join_components(parents: &mut [usize], left: usize, right: usize) {
+    let left_root = component_root(parents, left);
+    let right_root = component_root(parents, right);
+    parents[left_root.max(right_root)] = left_root.min(right_root);
+}
+
+/// Returns the root of `member`'s component, halving the path on the way.
+fn component_root(parents: &mut [usize], mut member: usize) -> usize {
+    while parents[member] != member {
+        parents[member] = parents[parents[member]];
+        member = parents[member];
+    }
+    member
 }
 
 fn matching_degree<S>(left: &S, right: &S) -> u32
@@ -3003,16 +4605,35 @@ where
             product
                 .replay::<LT, T, L, Sc, CStrat, COpt, FK, Store>(replay, executor, graph, lib)?;
         }
-        product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        while product
-            .contract_one_by_degree::<false, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
-                executor, graph, lib,
-            )?
-        {
-            product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        }
+        product.contract_by_smallest_degree::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+            executor, graph, lib,
+        )?;
         product.write_pairs(record);
         product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
+    }
+
+    fn contract_factorized(
+        executor: &mut Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        operation: &NetworkOperation<FK>,
+        lib: &L,
+    ) -> Result<Option<ProductFactors<K, Aind>>, TensorNetworkError<K, FK>>
+    where
+        K: Display,
+        FK: Display,
+    {
+        ProductContraction::from_operation(graph, operation)?
+            .contract_components::<LT, T, L, Sc, FK, Store>(
+                executor,
+                graph,
+                lib,
+                |component, executor| {
+                    component.contract_by_smallest_degree::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+                        executor, graph, lib,
+                    )
+                },
+            )
+            .map(Some)
     }
 }
 
@@ -3205,23 +4826,18 @@ where
             product
                 .replay::<LT, T, L, Sc, CStrat, COpt, FK, Store>(replay, executor, graph, lib)?;
         }
-        product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        while product
-            .contract_one_by_result_rank::<
-                LT,
-                T,
-                L,
-                Sc,
-                CStrat,
-                COpt,
-                FK,
-                Store,
-                SCORE_ORDER,
-                EXACT_JOIN_LIMIT,
-            >(executor, graph, lib)?
-        {
-            product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        }
+        product.contract_matched_by_result_rank::<
+            LT,
+            T,
+            L,
+            Sc,
+            CStrat,
+            COpt,
+            FK,
+            Store,
+            SCORE_ORDER,
+            EXACT_JOIN_LIMIT,
+        >(executor, graph, lib)?;
         while product
             .contract_one_exterior_by_result_rank::<
                 LT,
@@ -3240,6 +4856,39 @@ where
         }
         product.write_pairs(record);
         product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
+    }
+
+    fn contract_factorized(
+        executor: &mut Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        operation: &NetworkOperation<FK>,
+        lib: &L,
+    ) -> Result<Option<ProductFactors<K, Aind>>, TensorNetworkError<K, FK>>
+    where
+        K: Display,
+        FK: Display,
+    {
+        ProductContraction::from_operation(graph, operation)?
+            .contract_components::<LT, T, L, Sc, FK, Store>(
+                executor,
+                graph,
+                lib,
+                |component, executor| {
+                    component.contract_matched_by_result_rank::<
+                        LT,
+                        T,
+                        L,
+                        Sc,
+                        CStrat,
+                        COpt,
+                        FK,
+                        Store,
+                        SCORE_ORDER,
+                        EXACT_JOIN_LIMIT,
+                    >(executor, graph, lib)
+                },
+            )
+            .map(Some)
     }
 }
 

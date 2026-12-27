@@ -127,6 +127,25 @@ pub trait FastTensorSum: Sized {
     fn fast_tensor_sum(_terms: &[&Self], _sum_start: Option<std::time::Instant>) -> Option<Self> {
         None
     }
+
+    /// Reports whether every stored component belongs to an exact distributive
+    /// domain where adding lazy-sum terms before an exterior product preserves
+    /// exceptional arithmetic (`0 * ∞`, finite fields, non-finite floats).
+    fn is_exact_distributive(&self) -> bool {
+        false
+    }
+
+    /// Reports whether this tensor uses sparse storage with implicit zeros.
+    fn is_sparse_storage(&self) -> bool {
+        false
+    }
+
+    /// Reports whether this tensor's entries are proven to be exact-distributive
+    /// and safe to reassociate across disconnected exterior products alongside
+    /// sparse factors without differing from eager execution.
+    fn is_factorizable_without_eager_fallback(&self) -> bool {
+        false
+    }
 }
 
 pub trait AtomComponentOptimizer {
@@ -292,6 +311,13 @@ pub trait FastTensorSumContractible<Sc>: Sized {
         TensorContractionProfile::unit()
     }
 
+    /// Reports whether multiplying by `scalar` is proven to be exact-distributive
+    /// and safe to keep factored across disconnected exterior products alongside
+    /// sparse factors.
+    fn scalar_is_factorizable(_scalar: &Sc) -> bool {
+        false
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn contraction_pair_estimate(
         &self,
@@ -317,13 +343,29 @@ pub trait TensorCommonFactor<Sc>: Sized {
 impl<T, S> FastTensorSum for DenseTensor<T, S> {}
 impl<T, S, Sc> FastTensorSumContractible<Sc> for DenseTensor<T, S> {}
 impl<T, S, Sc> TensorCommonFactor<Sc> for DenseTensor<T, S> {}
-impl<T, S> FastTensorSum for SparseTensor<T, S> {}
+impl<T, S> FastTensorSum for SparseTensor<T, S> {
+    fn is_sparse_storage(&self) -> bool {
+        true
+    }
+}
 impl<T, S, Sc> FastTensorSumContractible<Sc> for SparseTensor<T, S> {}
 impl<T, S, Sc> TensorCommonFactor<Sc> for SparseTensor<T, S> {}
-impl<T, S> FastTensorSum for DataTensor<T, S> {}
+impl<T, S> FastTensorSum for DataTensor<T, S> {
+    fn is_sparse_storage(&self) -> bool {
+        matches!(self, DataTensor::Sparse(_))
+    }
+}
 impl<T, S, Sc> FastTensorSumContractible<Sc> for DataTensor<T, S> {}
 impl<T, S, Sc> TensorCommonFactor<Sc> for DataTensor<T, S> {}
-impl<T, S: TensorStructure> FastTensorSum for RealOrComplexTensor<T, S> {}
+impl<T, S: TensorStructure> FastTensorSum for RealOrComplexTensor<T, S> {
+    fn is_sparse_storage(&self) -> bool {
+        matches!(
+            self,
+            RealOrComplexTensor::Real(DataTensor::Sparse(_))
+                | RealOrComplexTensor::Complex(DataTensor::Sparse(_))
+        )
+    }
+}
 impl<T, S: TensorStructure, Sc> FastTensorSumContractible<Sc> for RealOrComplexTensor<T, S> {}
 impl<T, S: TensorStructure, Sc> TensorCommonFactor<Sc> for RealOrComplexTensor<T, S> {}
 impl<S> FastTensorSum for TensorShell<S> {}
@@ -335,6 +377,18 @@ impl<S> FastTensorSum for ParamTensor<S>
 where
     S: TensorStructure + Clone + Sync,
 {
+    fn is_exact_distributive(&self) -> bool {
+        ParamTensor::is_exact_distributive(self)
+    }
+
+    fn is_sparse_storage(&self) -> bool {
+        matches!(self.tensor, DataTensor::Sparse(_))
+    }
+
+    fn is_factorizable_without_eager_fallback(&self) -> bool {
+        ParamTensor::is_exact_distributive(self)
+    }
+
     fn fast_tensor_sum(terms: &[&Self], sum_start: Option<std::time::Instant>) -> Option<Self> {
         if terms.len() < 2 {
             return None;
@@ -519,6 +573,10 @@ where
 {
     fn contraction_profile(&self) -> TensorContractionProfile {
         TensorContractionProfile::from_param_tensor(self)
+    }
+
+    fn scalar_is_factorizable(scalar: &Atom) -> bool {
+        ParamTensor::<S>::is_exact_distributive_atom(scalar)
     }
 
     fn contraction_pair_estimate(
@@ -760,6 +818,27 @@ impl<C, S> FastTensorSum for ParamOrConcrete<C, S>
 where
     S: TensorStructure + Clone + Sync,
 {
+    fn is_exact_distributive(&self) -> bool {
+        match self {
+            ParamOrConcrete::Param(param) => param.is_exact_distributive(),
+            ParamOrConcrete::Concrete(_) => false,
+        }
+    }
+
+    fn is_sparse_storage(&self) -> bool {
+        match self {
+            ParamOrConcrete::Param(param) => param.is_sparse_storage(),
+            ParamOrConcrete::Concrete(_) => true,
+        }
+    }
+
+    fn is_factorizable_without_eager_fallback(&self) -> bool {
+        match self {
+            ParamOrConcrete::Param(param) => param.is_exact_distributive(),
+            ParamOrConcrete::Concrete(_) => false,
+        }
+    }
+
     fn fast_tensor_sum(terms: &[&Self], sum_start: Option<std::time::Instant>) -> Option<Self> {
         let param_terms = terms
             .iter()
@@ -785,6 +864,10 @@ where
             ParamOrConcrete::Param(param) => TensorContractionProfile::from_param_tensor(param),
             ParamOrConcrete::Concrete(_) => TensorContractionProfile::unit(),
         }
+    }
+
+    fn scalar_is_factorizable(scalar: &Atom) -> bool {
+        ParamTensor::<S>::is_exact_distributive_atom(scalar)
     }
 
     fn contraction_pair_estimate(
@@ -855,6 +938,13 @@ where
         match self {
             ParamOrConcrete::Param(param) => TensorContractionProfile::from_param_tensor(param),
             ParamOrConcrete::Concrete(_) => TensorContractionProfile::unit(),
+        }
+    }
+
+    fn scalar_is_factorizable(scalar: &ConcreteOrParam<CSc>) -> bool {
+        match scalar {
+            ConcreteOrParam::Param(atom) => ParamTensor::<S>::is_exact_distributive_atom(atom),
+            ConcreteOrParam::Concrete(_) => false,
         }
     }
 
@@ -3512,7 +3602,12 @@ pub use contract::{
     ContractScalars, ContractionStrategy, DEFAULT_EXACT_JOIN_LIMIT, MinIntermediateCost,
     MinResultRank, MinResultRankWith, PAIR_SCORE_ATOM_AWARE, PAIR_SCORE_ENTRY_AWARE,
     PAIR_SCORE_INTERMEDIATE_COST, PAIR_SCORE_RESULT_RANK_ONLY, PAIR_SCORE_SPARSE_ATOM_AWARE,
-    ProductContraction, SingleSmallestDegree, SmallestDegree, SmallestDegreeIter,
+    ProductComponents, ProductContraction, ProductFactors, SingleSmallestDegree, SmallestDegree,
+    SmallestDegreeIter,
+};
+mod factorized;
+pub use factorized::{
+    FactorAxis, FactorizedError, FactorizedLayout, FactorizedProduct, FactorizedResult,
 };
 mod plan;
 pub use plan::{ExecutionPlan, OperandId, ProductPairs};
@@ -4784,56 +4879,105 @@ where
         K: Display,
         FK: Display,
     {
-        if <C as ContractionStrategy<E, L, K, FK, Aind>>::SUPPORTS_PARTIAL_GRAPH_REWRITE {
-            let mut ignored: SuBitGraph = graph.graph.empty_subgraph();
-            loop {
-                if executor.execute_self_loop_traces_ignoring(graph, lib, &mut ignored)? {
-                    executor.retain_graph_tensors(graph);
-                    continue;
-                }
-
-                profile::bump(Counter::ExecuteIteration, 1);
-                let planned = plan_ready_operation_batch(graph, &ignored);
-                if planned.is_empty() {
-                    break;
-                }
-
-                let mut did_progress = false;
-                for operation in planned {
-                    if execute_operation_in_place::<C, E, FL, L, K, FK, Aind>(
-                        executor,
-                        graph,
-                        &operation,
-                        lib,
-                        fnlib,
-                        &mut ignored,
-                    )? {
-                        did_progress = true;
-                        break;
-                    }
-                }
-
-                if !did_progress {
-                    break;
-                }
-                executor.retain_graph_tensors(graph);
-            }
-
-            if !ignored.is_empty() {
-                graph.delete(&ignored);
-            }
-
-            return Ok(());
-        }
-
-        run_sequential_batches::<C, E, FL, L, K, FK, Aind>(
+        execute_sequential::<C, E, FL, L, K, FK, Aind>(
             executor,
             graph,
             lib,
             fnlib,
-            &mut BatchSchedule::Scan,
+            SequentialScope::Everything,
         )
     }
+}
+
+/// The ready operations that [`execute_sequential`] evaluates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SequentialScope {
+    /// Every ready operation, until none remains.
+    Everything,
+    /// Every ready operation except the root, which stays unevaluated.
+    BelowRoot,
+}
+
+impl SequentialScope {
+    fn select<K: Debug, FK: Debug, Aind: AbsInd>(
+        self,
+        graph: &NetworkGraph<K, FK, Aind>,
+        mut planned: Vec<NetworkOperation<FK>>,
+    ) -> Vec<NetworkOperation<FK>> {
+        if self == Self::BelowRoot {
+            let root = graph.graph.node_id(graph.head());
+            planned.retain(|operation| operation.op_node() != root);
+        }
+        planned
+    }
+}
+
+/// The scheduling loop of [`Sequential`], restricted to `scope`.
+fn execute_sequential<C, E, FL, L, K, FK, Aind>(
+    executor: &mut E,
+    graph: &mut NetworkGraph<K, FK, Aind>,
+    lib: &L,
+    fnlib: &FL,
+    scope: SequentialScope,
+) -> Result<(), TensorNetworkError<K, FK>>
+where
+    C: ContractionStrategy<E, L, K, FK, Aind>,
+    E: ExecuteOp<FL, L, K, FK, Aind>,
+    K: Clone + Debug + Display,
+    FK: Clone + Debug + Display,
+    Aind: AbsInd,
+{
+    if <C as ContractionStrategy<E, L, K, FK, Aind>>::SUPPORTS_PARTIAL_GRAPH_REWRITE {
+        let mut ignored: SuBitGraph = graph.graph.empty_subgraph();
+        loop {
+            if executor.execute_self_loop_traces_ignoring(graph, lib, &mut ignored)? {
+                executor.retain_graph_tensors(graph);
+                continue;
+            }
+
+            profile::bump(Counter::ExecuteIteration, 1);
+            let planned = plan_ready_operation_batch(graph, &ignored);
+            let planned = scope.select(graph, planned);
+            if planned.is_empty() {
+                break;
+            }
+
+            let mut did_progress = false;
+            for operation in planned {
+                if execute_operation_in_place::<C, E, FL, L, K, FK, Aind>(
+                    executor,
+                    graph,
+                    &operation,
+                    lib,
+                    fnlib,
+                    &mut ignored,
+                )? {
+                    did_progress = true;
+                    break;
+                }
+            }
+
+            if !did_progress {
+                break;
+            }
+            executor.retain_graph_tensors(graph);
+        }
+
+        if !ignored.is_empty() {
+            graph.delete(&ignored);
+        }
+
+        return Ok(());
+    }
+
+    run_sequential_batches::<C, E, FL, L, K, FK, Aind>(
+        executor,
+        graph,
+        lib,
+        fnlib,
+        scope,
+        &mut BatchSchedule::Scan,
+    )
 }
 
 /// Where [`run_sequential_batches`] takes its ready-operation batches from.
@@ -4887,7 +5031,8 @@ fn check_replayed_batch<K: Debug + Display, FK: Debug + Display, Aind: AbsInd>(
 }
 
 /// Executes ready-operation batches of a non-partial contraction strategy until
-/// none remains, taking the batches from `schedule`.
+/// none remains, taking the batches from `schedule` and restricting them to
+/// `scope`.
 ///
 /// Every batch first traces the self-loops that the previous batch created,
 /// which only depends on the graph structure. A replayed batch is checked
@@ -4898,6 +5043,7 @@ fn run_sequential_batches<C, E, FL, L, K, FK, Aind>(
     graph: &mut NetworkGraph<K, FK, Aind>,
     lib: &L,
     fnlib: &FL,
+    scope: SequentialScope,
     schedule: &mut BatchSchedule<'_, FK>,
 ) -> Result<(), TensorNetworkError<K, FK>>
 where
@@ -4920,7 +5066,9 @@ where
         let mut scanned = Vec::new();
         let planned: &[PlannedOperation<FK>] = match schedule {
             BatchSchedule::Scan | BatchSchedule::Record(_) => {
-                scanned = plan_ready_operation_batch(graph, &ignored)
+                let ready = plan_ready_operation_batch(graph, &ignored);
+                scanned = scope
+                    .select(graph, ready)
                     .into_iter()
                     .map(PlannedOperation::scanned)
                     .collect();
@@ -4938,8 +5086,13 @@ where
                         check_replayed_batch(graph, batch, &ignored, *same_op)?;
                         batch
                     }
-                    None if plan_ready_operation_batch(graph, &ignored).is_empty() => break,
-                    None => return Err(plan_mismatch()),
+                    None => {
+                        let ready = plan_ready_operation_batch(graph, &ignored);
+                        if scope.select(graph, ready).is_empty() {
+                            break;
+                        }
+                        return Err(plan_mismatch());
+                    }
                 }
             }
         };
@@ -5437,6 +5590,7 @@ where
             &mut self.graph,
             lib,
             fn_lib,
+            SequentialScope::Everything,
             &mut BatchSchedule::Record(&mut plan),
         )?;
         self.complete_execution::<LT, L, FL>()?;
@@ -5495,6 +5649,7 @@ where
             &mut self.graph,
             lib,
             fn_lib,
+            SequentialScope::Everything,
             &mut BatchSchedule::Replay {
                 plan,
                 next: 0,

@@ -1906,6 +1906,35 @@ where
 
 impl<I> ParamTensor<I>
 where
+    I: TensorStructure,
+{
+    /// Reports whether every stored component (and sparse default) belongs to
+    /// the ordinary exact rational domain where `a * (b + c) = a * b + a * c`
+    /// holds without introducing `Indeterminate`, finite-field, or float
+    /// order-dependence.
+    pub(crate) fn is_exact_distributive_atom(atom: &Atom) -> bool {
+        grouped_contract::is_safe_for_grouped_sum(atom)
+    }
+
+    pub(crate) fn is_exact_distributive(&self) -> bool {
+        match &self.tensor {
+            DataTensor::Dense(dense) => dense
+                .data
+                .iter()
+                .all(grouped_contract::is_safe_for_grouped_sum),
+            DataTensor::Sparse(sparse) => {
+                grouped_contract::is_safe_for_grouped_sum(&sparse.zero)
+                    && sparse
+                        .elements
+                        .values()
+                        .all(grouped_contract::is_safe_for_grouped_sum)
+            }
+        }
+    }
+}
+
+impl<I> ParamTensor<I>
+where
     I: TensorStructure + Clone + StructureContract,
 {
     fn contract_with_component_optimizer<CStrat>(

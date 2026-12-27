@@ -24,6 +24,12 @@ pub trait TensorScalarStore: Default + TensorScalarStoreMapping {
     fn n_scalars(&self) -> usize;
     fn extend(&mut self, other: Self);
 
+    /// Discards the scalars added after the store held `len` of them.
+    ///
+    /// No graph may still reference a discarded scalar. Execution uses this
+    /// to drop temporaries of a result it has already copied out.
+    fn truncate_scalars(&mut self, len: usize);
+
     /// Keep the specified payloads in the given order, moving each value once.
     /// Indices must be unique and in bounds. Parser construction uses this to
     /// discard evaluated scalar temporaries without cloning tensor payloads.
@@ -409,6 +415,11 @@ impl<T, S> TensorScalarStore for NetworkStore<T, S> {
 
     fn n_scalars(&self) -> usize {
         self.scalar.len()
+    }
+
+    fn truncate_scalars(&mut self, len: usize) {
+        self.scalar.truncate(len);
+        self.scalar_aliases.truncate(len);
     }
 
     fn extend(&mut self, other: Self) {
