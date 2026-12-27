@@ -71,8 +71,13 @@ jobs:
         env:
           SOURCE_COMMIT: ${{ inputs.source_commit }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          TAG_PACKAGES: ${{ inputs.tag_packages }}
         run: |
           set -euo pipefail
+          if [ -n "$TAG_PACKAGES" ] && { [ -z "$SOURCE_COMMIT" ] || [ -z "$RELEASE_TAG" ]; }; then
+            echo '::error::tag_packages tags a release; pass both source_commit and release_tag'
+            exit 1
+          fi
           if [ -z "$SOURCE_COMMIT" ]; then
             if [ -n "$RELEASE_TAG" ]; then
               echo '::error::release_tag needs the source_commit that it tags'
@@ -112,12 +117,13 @@ jobs:
         env:
           SOURCE_BRANCH: ${{ github.ref_name }}
           SOURCE_COMMIT: ${{ inputs.source_commit }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
           TAG_PACKAGES: ${{ inputs.tag_packages }}
         run: |
           set -euo pipefail
           if [ -n "$TAG_PACKAGES" ]; then
-            if [ "$GITHUB_REF" != refs/heads/main ] || [ -z "$SOURCE_COMMIT" ]; then
-              echo '::error::tag_packages tags a release; dispatch the workflow on main with its source_commit'
+            if [ "$GITHUB_REF" != refs/heads/main ] || [ -z "$SOURCE_COMMIT" ] || [ -z "$RELEASE_TAG" ]; then
+              echo '::error::tag_packages tags a release; dispatch the workflow on main with its source_commit and release_tag'
               exit 1
             fi
             # A release snapshot is only tagged; the mirror branches keep following main.

@@ -188,7 +188,7 @@ class ExcludePattern:
     bundler's walk skips an excluded directory with everything in it. As in a
     gitignore line, trailing whitespace is dropped unless the pattern ends with
     a backslash-escaped space. Negated patterns, which the bundler rejects,
-    comments, which it ignores, and brace alternatives are refused.
+    and brace alternatives are refused.
     """
 
     pattern: str
@@ -202,10 +202,6 @@ class ExcludePattern:
         body = pattern
         while body.startswith("./"):
             body = body[2:]
-        if body.startswith("#"):
-            raise TypstPackageError(
-                f"exclude pattern {pattern!r} is a comment, which excludes nothing"
-            )
         # The `ignore` crate keeps the whitespace only after an escaped space.
         if not body.endswith("\\ "):
             body = body.rstrip()

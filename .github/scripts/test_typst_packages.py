@@ -340,18 +340,15 @@ class ExcludeTests(unittest.TestCase):
             ):
                 typst_packages.ExcludePattern.parse(pattern)
 
-    def test_refuses_comments_which_the_bundler_ignores(self):
-        for pattern in ["#docs", "./#docs"]:
-            with (
-                self.subTest(pattern=pattern),
-                self.assertRaisesRegex(TypstPackageError, "is a comment"),
-            ):
-                typst_packages.ExcludePattern.parse(pattern)
-        self.assertTrue(
-            typst_packages.ExcludePattern.parse("\\#docs").matches(
-                PurePosixPath("#docs"), directory=False
-            )
-        )
+    def test_matches_leading_hash_as_literal(self):
+        # The upstream bundler prepends `!` before gitignore parsing, so a
+        # leading `#` is matched literally rather than treated as a comment.
+        for pattern in ["#docs", "./#docs", "\\#docs"]:
+            with self.subTest(pattern=pattern):
+                self.assertTrue(self.excluded("#docs", [pattern]))
+                self.assertTrue(self.excluded("#docs/guide.typ", [pattern]))
+                self.assertTrue(self.excluded("src/#docs", [pattern]))
+                self.assertFalse(self.excluded("docs/guide.typ", [pattern]))
 
 
 class IgnoreFileTests(FixtureTestCase):
