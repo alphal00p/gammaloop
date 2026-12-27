@@ -1186,9 +1186,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The mirror workflow runs from main and checks that the release tag
+          # points to the release commit, which it then tags in the mirrors.
           gh workflow run mirror-typst-packages.yml \
             --repo "${GITHUB_REPOSITORY}" \
-            --ref "${RELEASE_TAG}" \
+            --ref main \
+            --raw-field source_commit="${RELEASE_COMMIT}" \
+            --raw-field release_tag="${RELEASE_TAG}" \
             --raw-field tag_packages="${TYPST_SUBMISSIONS}"
 
       - name: Submit to Typst Universe

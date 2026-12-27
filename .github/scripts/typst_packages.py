@@ -25,11 +25,14 @@ which sibling package sources it imports.
   with only the files of the bundle that the compiler downloads.
 - ``universe-plan`` stages packages into a checkout of ``typst/packages`` and
   prints, as JSON, which are ready to submit, already published or waiting for
-  a dependency to be published.
+  a dependency to be published, with the digest of every staged file.
+- ``verify-submission`` checks a downloaded submission against its plan, the
+  plan's digest, the source commit and the requested packages, and prints the
+  submissions that are ready, one JSON object per line.
 - ``list`` prints the name of every package.
 
 Typst Universe rejects symbolic links, so every command refuses a package tree
-that contains one, and refuses to write through one.
+that contains one, and refuses to read or write through one.
 
 Usage:
   typst_packages.py validate [--root PATH] (--all | PACKAGE...)
@@ -42,6 +45,8 @@ Usage:
       [--typst PATH] [--root PATH] (--all | PACKAGE...)
   typst_packages.py universe-plan --universe-repo PATH --repository-url URL
       --commit SHA [--kurvst-version VERSION] [--root PATH] (--all | PACKAGE...)
+  typst_packages.py verify-submission --submission DIR --plan-sha256 DIGEST
+      --commit SHA (--all | PACKAGE...)
   typst_packages.py list
 """
 
@@ -50,6 +55,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import filecmp
+import hashlib
 import json
 import os
 import re
@@ -66,6 +72,7 @@ from typing import Any
 NAMESPACES = ("local", "preview")
 STABLE_SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 # Manifest fields Typst Universe requires, with the repository and minimum
 # compiler that every package of this repository declares.
 REQUIRED_FIELDS = (
@@ -80,6 +87,8 @@ REQUIRED_FIELDS = (
 REQUIRED_FILES = ("LICENSE", "README.md")
 # Top-level directories that Typst Universe asks submitters not to commit.
 UNPUBLISHED_DIRECTORIES = frozenset({".git", "benches", "tests"})
+# Files that the typst/packages bundler reads as further exclude patterns.
+IGNORE_FILES = frozenset({".gitignore", ".ignore"})
 WASM_MAGIC = b"\0asm"
 PLUGIN_LIMIT = 10 * 1024 * 1024
 # Typst Universe size limits. The bundle that the compiler downloads leaves out
@@ -90,6 +99,7 @@ UNIVERSE_NAMESPACE = PurePosixPath("packages/preview")
 READY = "ready"
 ALREADY_PUBLISHED = "already-published"
 BLOCKED = "blocked-on-dependency"
+PLAN = "plan.json"
 
 
 class TypstPackageError(RuntimeError):
@@ -106,6 +116,10 @@ def _load_toml(path: Path) -> dict[str, Any]:
             return tomllib.load(source)
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise TypstPackageError(f"cannot read {path}: {error}") from None
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -171,8 +185,10 @@ class ExcludePattern:
     depth, a leading or inner slash anchors it to the package root, and a
     trailing slash matches only directories. `*`, `?` and classes match within
     one path component, while a `**` component matches any number of them. The
-    bundler's walk skips an excluded directory with everything in it. Negated
-    patterns, which the bundler rejects, and brace alternatives are refused.
+    bundler's walk skips an excluded directory with everything in it. As in a
+    gitignore line, trailing whitespace is dropped unless the pattern ends with
+    a backslash-escaped space. Negated patterns, which the bundler rejects,
+    comments, which it ignores, and brace alternatives are refused.
     """
 
     pattern: str
@@ -186,6 +202,13 @@ class ExcludePattern:
         body = pattern
         while body.startswith("./"):
             body = body[2:]
+        if body.startswith("#"):
+            raise TypstPackageError(
+                f"exclude pattern {pattern!r} is a comment, which excludes nothing"
+            )
+        # The `ignore` crate keeps the whitespace only after an escaped space.
+        if not body.endswith("\\ "):
+            body = body.rstrip()
         anchored = body.startswith("/")
         body = body.removeprefix("/")
         directory_only = body.endswith("/")
@@ -239,15 +262,25 @@ def _link_error(path: Path) -> TypstPackageError:
 
 
 def _reject_links(base: Path, path: Path) -> None:
-    """Refuse a symbolic link at `path` or between it and `base`.
+    """Refuse a symbolic link at `base`, at `path` or between them.
 
-    Writing through such a link would leave the directory tree it names.
+    Reading or writing through such a link would leave the directory tree it
+    names.
     """
     current = base
+    if current.is_symlink():
+        raise _link_error(current)
     for part in path.relative_to(base).parts:
         current = current / part
         if current.is_symlink():
             raise _link_error(current)
+
+
+def _checked(base: Path, relative: PurePosixPath | str) -> Path:
+    """Return `base / relative` after refusing every symbolic link on the way."""
+    path = base / relative
+    _reject_links(base, path)
+    return path
 
 
 def _walk(directory: Path) -> Iterator[Path]:
@@ -283,12 +316,21 @@ def _walk(directory: Path) -> Iterator[Path]:
 def package_files(
     directory: Path, patterns: Sequence[ExcludePattern]
 ) -> list[PackageFile]:
-    """List the files of a package directory that a submission carries."""
+    """List the files of a package directory that a submission carries.
+
+    The bundler would read an ignore file as further exclude patterns, so a
+    submitted ignore file is refused.
+    """
     files = []
     for path in _walk(directory):
         relative = PurePosixPath(path.relative_to(directory).as_posix())
         if relative.parts[0] in UNPUBLISHED_DIRECTORIES:
             continue
+        if relative.name in IGNORE_FILES:
+            raise TypstPackageError(
+                f"{path} would change which files the typst/packages bundler "
+                "keeps; list its patterns in the exclude list of typst.toml"
+            )
         files.append(
             PackageFile(relative, path.stat().st_size, _excluded(relative, patterns))
         )
@@ -329,8 +371,7 @@ class WorkspaceImport:
 
     def rewrite(self, directory: Path, target: str) -> None:
         """Replace the relative import line in a copy of the package."""
-        path = directory / self.file
-        _reject_links(directory, path)
+        path = _checked(directory, self.file)
         lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
         expected = self.line(self.target)
         matches = [
@@ -384,8 +425,7 @@ class TypstPackage:
         """Return the versions that each self-importing file names."""
         versions = {}
         for name in self.self_imports:
-            path = root / self.source / name
-            _reject_links(root, path)
+            path = _checked(root, self.source / name)
             if not path.is_file():
                 raise TypstPackageError(f"{self.name} has no {name}")
             text = path.read_text(encoding="utf-8")
@@ -396,7 +436,7 @@ class TypstPackage:
 
     def manifest(self, root: Path) -> dict[str, Any]:
         """Return the `[package]` table of the package manifest."""
-        package = _load_toml(root / self.manifest_path).get("package")
+        package = _load_toml(_checked(root, self.manifest_path)).get("package")
         if not isinstance(package, dict):
             raise TypstPackageError(f"{self.manifest_path} has no [package] table")
         return package
@@ -411,7 +451,7 @@ class TypstPackage:
         return version
 
     def cargo_version(self, root: Path) -> str:
-        value: Any = _load_toml(root / self.version_manifest)
+        value: Any = _load_toml(_checked(root, self.version_manifest))
         for key in self.version_key:
             value = value.get(key) if isinstance(value, dict) else None
         if not isinstance(value, str):
@@ -472,8 +512,7 @@ class TypstPackage:
 
     def validate(self, root: Path) -> None:
         """Check the package source against its Cargo version and Typst Universe."""
-        directory = root / self.source
-        _reject_links(root, directory)
+        directory = _checked(root, self.source)
         manifest = self.manifest(root)
         if manifest.get("name") != self.name:
             raise TypstPackageError(
@@ -536,7 +575,7 @@ class TypstPackage:
                             f"{self.source / name} is not a WebAssembly module"
                         )
         for item in self.workspace_imports:
-            path = directory / item.file
+            path = _checked(directory, item.file)
             expected = item.line(item.target)
             if not path.is_file():
                 raise TypstPackageError(f"{self.name} has no {item.file}")
@@ -570,7 +609,7 @@ class TypstPackage:
                 )
             if set(versions) == {target}:
                 continue
-            path = root / self.source / name
+            path = _checked(root, self.source / name)
             text = path.read_text(encoding="utf-8")
             path.write_text(
                 self.self_import.sub(rf'\g<spec>{target}"', text), encoding="utf-8"
@@ -580,7 +619,7 @@ class TypstPackage:
 
     def _sync_manifest(self, root: Path, target: str) -> bool:
         """Set the manifest version to `target`; return whether it changed."""
-        path = root / self.manifest_path
+        path = _checked(root, self.manifest_path)
         lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
         table = None
         matches = []
@@ -622,7 +661,7 @@ class TypstPackage:
         self.validate(root)
         if output.exists() or output.is_symlink():
             raise TypstPackageError(f"{output} already exists")
-        source = root / self.source
+        source = _checked(root, self.source)
         manifest = self.manifest(root)
         for file in self.files(source, manifest):
             destination = output / file.path
@@ -815,7 +854,9 @@ def bundle(package_path: Path, namespace: str, output: Path) -> None:
     _reject_links(package_path, packages)
     for manifest_path in sorted(packages.glob("*/*/typst.toml")):
         directory = manifest_path.parent
-        manifest = _load_toml(manifest_path).get("package")
+        manifest = _load_toml(
+            _checked(package_path, manifest_path.relative_to(package_path))
+        ).get("package")
         if not isinstance(manifest, dict):
             raise TypstPackageError(f"{manifest_path} has no [package] table")
         patterns = exclude_patterns(manifest, manifest_path)
@@ -877,15 +918,17 @@ def smoke_test(
                     )
 
 
-def _same_tree(left: Path, right: Path) -> bool:
-    def paths(directory: Path) -> list[PurePosixPath]:
-        return sorted(
-            PurePosixPath(path.relative_to(directory).as_posix())
-            for path in _walk(directory)
-        )
+def _tree_paths(directory: Path) -> list[PurePosixPath]:
+    """Return every file below `directory`, relative to it, refusing links."""
+    return sorted(
+        PurePosixPath(path.relative_to(directory).as_posix())
+        for path in _walk(directory)
+    )
 
-    files = paths(left)
-    return files == paths(right) and all(
+
+def _same_tree(left: Path, right: Path) -> bool:
+    files = _tree_paths(left)
+    return files == _tree_paths(right) and all(
         filecmp.cmp(left / file, right / file, shallow=False) for file in files
     )
 
@@ -897,20 +940,24 @@ def universe_plan(
     dependency_versions: Mapping[str, str],
     repository_url: str,
     commit: str,
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     """Stage packages into a typst/packages checkout and return the submission plan.
 
     `commit` is the commit of the repository at `repository_url` that `root`
-    holds. A version that typst/packages already contains must match the
-    staged package exactly. A package whose sibling import names a version
-    that typst/packages does not contain yet waits until that dependency's
-    submission merges, so no submission can import an unpublished package.
-    Its retry instructions name the same commit and dependency versions.
+    holds. The plan records it, the requested packages and, for each staged
+    submission, the SHA-256 digest of every file, which `verify_submission`
+    checks before anything is submitted. A version that typst/packages
+    already contains must match the staged package exactly. A package whose
+    sibling import names a version that typst/packages does not contain yet
+    waits until that dependency's submission merges, so no submission can
+    import an unpublished package. Its retry instructions name the same commit
+    and dependency versions.
     """
     if not COMMIT.fullmatch(commit):
         raise TypstPackageError(f"commit must be a full commit ID, found {commit!r}")
+    packages = tuple(packages)
     source_url = f"{repository_url.rstrip('/')}/tree/{commit}"
-    plan: list[dict[str, Any]] = []
+    submissions: list[dict[str, Any]] = []
     # Versions staged by this plan, which typst/packages does not contain yet.
     submitted: dict[str, str] = {}
     for candidate in packages:
@@ -982,8 +1029,126 @@ def universe_plan(
             entry["body"] = candidate.pull_request_body(
                 root, source_url, import_versions, new=new
             )
-        plan.append(entry)
-    return plan
+            entry["files"] = {
+                path.as_posix(): _sha256(target / path) for path in _tree_paths(target)
+            }
+        submissions.append(entry)
+    return {
+        "source_commit": commit,
+        "packages": [candidate.name for candidate in packages],
+        "submissions": submissions,
+    }
+
+
+def verify_submission(
+    submission: Path,
+    plan_sha256: str,
+    commit: str,
+    packages: Sequence[TypstPackage],
+) -> list[dict[str, Any]]:
+    """Check a downloaded submission and return its ready entries.
+
+    `submission` holds `plan.json` and, for each ready entry, the staged
+    package at its `path`. The plan must have the digest `plan_sha256`, name
+    `commit` and the requested `packages`, and list one entry per package. A
+    ready entry must describe a staged `typst.toml` of its name and version,
+    and the submission must hold exactly the files that the ready entries
+    list, with their digests and without symbolic links.
+    """
+    if not SHA256.fullmatch(plan_sha256):
+        raise TypstPackageError(f"plan digest must be a SHA-256, found {plan_sha256!r}")
+    if not COMMIT.fullmatch(commit):
+        raise TypstPackageError(f"commit must be a full commit ID, found {commit!r}")
+    plan_path = _checked(submission, PLAN)
+    data = plan_path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != plan_sha256:
+        raise TypstPackageError(f"{plan_path} does not have the digest {plan_sha256}")
+    try:
+        plan = json.loads(data)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise TypstPackageError(f"cannot read {plan_path}: {error}") from None
+    names = [candidate.name for candidate in packages]
+    if not isinstance(plan, dict) or not isinstance(plan.get("submissions"), list):
+        raise TypstPackageError(f"{plan_path} is not a submission plan")
+    if plan.get("source_commit") != commit:
+        raise TypstPackageError(
+            f"{plan_path} names the commit {plan.get('source_commit')!r}, not {commit}"
+        )
+    if plan.get("packages") != names:
+        raise TypstPackageError(
+            f"{plan_path} names the packages {plan.get('packages')!r}, not {names}"
+        )
+    entries = plan["submissions"]
+    if [
+        entry.get("name") if isinstance(entry, dict) else None for entry in entries
+    ] != names:
+        raise TypstPackageError(
+            f"{plan_path} must list one entry per requested package"
+        )
+
+    ready = []
+    expected: dict[PurePosixPath, str] = {}
+    for entry in entries:
+        # Every name is a requested package, so the derived paths, branches
+        # and titles stay within packages/preview.
+        name, version, files = entry["name"], entry.get("version"), entry.get("files")
+        malformed = TypstPackageError(
+            f"{plan_path} has a malformed submission of {name}"
+        )
+        if entry.get("status") not in (READY, ALREADY_PUBLISHED, BLOCKED):
+            raise malformed
+        if entry["status"] != READY:
+            continue
+        if (
+            not isinstance(version, str)
+            or not STABLE_SEMVER.fullmatch(version)
+            or entry.get("path") != f"{UNIVERSE_NAMESPACE}/{name}/{version}"
+            or entry.get("branch") != f"gammaloop-release/{name}-{version}"
+            or entry.get("title") != f"{name}:{version}"
+            or not isinstance(entry.get("draft"), bool)
+            or not isinstance(entry.get("body"), str)
+            or not isinstance(files, dict)
+            or "typst.toml" not in files
+            or not all(
+                isinstance(path, str)
+                and isinstance(digest, str)
+                and SHA256.fullmatch(digest)
+                for path, digest in files.items()
+            )
+        ):
+            raise malformed
+        for path, digest in files.items():
+            expected[PurePosixPath(entry["path"]) / path] = digest
+        ready.append(entry)
+
+    actual = set(_tree_paths(submission)) - {PurePosixPath(PLAN)}
+    if unexpected := sorted(actual - expected.keys()):
+        raise TypstPackageError(
+            f"{submission} holds files that no ready submission lists: "
+            + ", ".join(path.as_posix() for path in unexpected)
+        )
+    if missing := sorted(expected.keys() - actual):
+        raise TypstPackageError(
+            f"{submission} lacks listed files: "
+            + ", ".join(path.as_posix() for path in missing)
+        )
+    for path, digest in sorted(expected.items()):
+        if _sha256(submission / path) != digest:
+            raise TypstPackageError(
+                f"{submission / path} does not have the digest {digest}"
+            )
+    for entry in ready:
+        manifest_path = submission / entry["path"] / "typst.toml"
+        manifest = _load_toml(manifest_path).get("package")
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("name") != entry["name"]
+            or manifest.get("version") != entry["version"]
+        ):
+            raise TypstPackageError(
+                f"{manifest_path} does not describe {entry['title']}"
+            )
+    return ready
 
 
 def _packages(arguments: argparse.Namespace) -> tuple[TypstPackage, ...]:
@@ -1047,6 +1212,14 @@ def _parser() -> argparse.ArgumentParser:
         "--commit", required=True, help="full ID of the source commit that ROOT holds"
     )
     dependency_version(plan_command)
+    verify_command = command(
+        "verify-submission", "check a staged submission against its plan"
+    )
+    verify_command.add_argument("--submission", type=Path, required=True)
+    verify_command.add_argument("--plan-sha256", required=True)
+    verify_command.add_argument(
+        "--commit", required=True, help="full ID of the source commit that was staged"
+    )
     command("list", "print every package name", selection=False)
     return parser
 
@@ -1096,6 +1269,14 @@ def main(argv: list[str] | None = None) -> int:
                 arguments.commit,
             )
             print(json.dumps(plan, indent=2))
+        elif arguments.command == "verify-submission":
+            for entry in verify_submission(
+                arguments.submission,
+                arguments.plan_sha256,
+                arguments.commit,
+                _packages(arguments),
+            ):
+                print(json.dumps(entry))
         elif arguments.command == "list":
             for candidate in PACKAGES:
                 print(candidate.name)

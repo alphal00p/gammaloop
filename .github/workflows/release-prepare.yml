@@ -87,7 +87,7 @@ jobs:
 
       # The version bumps also change the versioned package IDs that
       # nix/dyndrv-ci-graph.json records and NixCI compares byte for byte.
-      # Regenerating it needs Nix, which this job does not run.
+      # Regenerating it needs Nix on x86_64-linux, which this job does not run.
       - name: Ask the release pull request to regenerate the CI graphs
         if: steps.release-plz.outputs.prs_created == 'true'
         shell: bash
@@ -108,7 +108,8 @@ jobs:
             cat <<'BODY'
           The version bumps change the versioned package IDs in `nix/dyndrv-ci-graph.json`,
           which NixCI compares byte for byte. Once the versions of this pull request are
-          final, run `just ci-update` on its branch and push the regenerated files before
-          merging.
+          final, run `just ci-update` on its branch on an `x86_64-linux` host and push the
+          regenerated files before merging. Only `x86_64-linux` regenerates
+          `nix/dyndrv-ci-graph.json`; on macOS, `just ci-update` leaves it unchanged.
           BODY
           } | gh pr comment "${number}" --repo "${GITHUB_REPOSITORY}" --body-file -

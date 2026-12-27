@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import re
@@ -306,12 +307,31 @@ class ExcludeTests(unittest.TestCase):
             # The bundler's walk leaves out hidden files and directories.
             (".hidden", [], True),
             ("src/.cache/a.typ", [], True),
+            # Unescaped trailing whitespace is dropped, as in a gitignore line.
+            ("docs/a.typ", ["docs   "], True),
+            ("docs/a.typ", ["docs/ \t"], True),
+            ("docs", ["docs/  "], False),
+            ("src/lib.typ", ["src/lib.typ  "], True),
+            # A backslash-escaped trailing space stays part of the pattern.
+            ("docs /a.typ", ["docs\\ "], True),
+            ("docs/a.typ", ["docs\\ "], False),
+            ("src/a  ", ["src/a \\ "], True),
+            ("src/a", ["src/a \\ "], False),
         ]:
             with self.subTest(path=path, patterns=patterns):
                 self.assertEqual(self.excluded(path, patterns), expected)
 
     def test_refuses_patterns_it_cannot_match_like_the_bundler(self):
-        for pattern in ["!docs", "", "./", "/", "src/{a,b}.typ", "src/[ab.typ", "a\\"]:
+        for pattern in [
+            "!docs",
+            "",
+            "   ",
+            "./",
+            "/",
+            "src/{a,b}.typ",
+            "src/[ab.typ",
+            "a\\",
+        ]:
             with (
                 self.subTest(pattern=pattern),
                 self.assertRaisesRegex(
@@ -319,6 +339,39 @@ class ExcludeTests(unittest.TestCase):
                 ),
             ):
                 typst_packages.ExcludePattern.parse(pattern)
+
+    def test_refuses_comments_which_the_bundler_ignores(self):
+        for pattern in ["#docs", "./#docs"]:
+            with (
+                self.subTest(pattern=pattern),
+                self.assertRaisesRegex(TypstPackageError, "is a comment"),
+            ):
+                typst_packages.ExcludePattern.parse(pattern)
+        self.assertTrue(
+            typst_packages.ExcludePattern.parse("\\#docs").matches(
+                PurePosixPath("#docs"), directory=False
+            )
+        )
+
+
+class IgnoreFileTests(FixtureTestCase):
+    def test_refuses_ignore_files_that_the_bundler_would_read(self):
+        output = self.temporary / "packages"
+        for name in [".gitignore", ".ignore", "src/.gitignore", "docs/sub/.ignore"]:
+            with self.subTest(name=name):
+                path = self.fixture.write(KURVST.source / name, "*.typ\n")
+                self.assertInvalid(
+                    KURVST,
+                    f"{re.escape(str(path))} would change which files the "
+                    "typst/packages bundler keeps",
+                )
+                with self.assertRaisesRegex(TypstPackageError, "bundler keeps"):
+                    typst_packages.stage(self.root, [KURVST], output, "local", {})
+                self.assertFalse(output.exists())
+                path.unlink()
+        # Development directories are not submitted, so their ignore files stay.
+        self.fixture.write(KURVST.source / "tests/.gitignore", "*.pdf\n")
+        KURVST.validate(self.root)
 
 
 class SymbolicLinkTests(FixtureTestCase):
@@ -389,6 +442,68 @@ class SymbolicLinkTests(FixtureTestCase):
         self.assertEqual(
             target.read_text(), f"{CURVE.line(CURVE.target)}\n#let extra = 1\n"
         )
+
+    def assertRefusedBehindLink(self, relative, action, *command):
+        """Check that `action` and `command` refuse a link at `relative`."""
+        path = self.root / relative
+        target = self.temporary / f"moved-{path.name}"
+        path.rename(target)
+        path.symlink_to(target)
+        before = target.read_text()
+        self.assertLinkRefused(path, action)
+        code, _, error = run_main(*command, "--root", str(self.root))
+        self.assertEqual(code, 1)
+        self.assertIn(f"{path} is a symbolic link", error)
+        self.assertEqual(target.read_text(), before)
+        path.unlink()
+        target.rename(path)
+
+    def test_refuses_linked_manifests_and_self_imports(self):
+        linked = [
+            (KURVST, KURVST.manifest_path),
+            (KURVST, KURVST.version_manifest),
+            (TYDENSO, TYDENSO.manifest_path),
+            (TYDENSO, TYDENSO.version_manifest),
+            (TYDENSO, TYDENSO.source / LOCAL_EXAMPLE),
+        ]
+        for package, relative in linked:
+            with self.subTest(command="validate", path=relative):
+                self.assertRefusedBehindLink(
+                    relative,
+                    lambda package=package: package.validate(self.root),
+                    "validate",
+                    package.name,
+                )
+        # Every Cargo version differs, so sync-versions would write each file.
+        for package in PACKAGES:
+            self.fixture.cargo_version(package, "0.2.0")
+        for package, relative in linked:
+            with self.subTest(command="sync-versions", path=relative):
+                self.assertRefusedBehindLink(
+                    relative,
+                    lambda package=package: package.sync_versions(self.root),
+                    "sync-versions",
+                )
+
+    def test_refuses_a_linked_root(self):
+        self.fixture.cargo_version(KURVST, "0.2.0")
+        link = self.temporary / "linked-source"
+        link.symlink_to(self.root, target_is_directory=True)
+        before = (self.root / KURVST.manifest_path).read_text()
+        for action in [
+            lambda: KURVST.validate(link),
+            lambda: KURVST.sync_versions(link),
+            lambda: typst_packages.stage(
+                link, [KURVST], self.temporary / "packages", "local", {}
+            ),
+        ]:
+            self.assertLinkRefused(link, action)
+        for command in [["validate", "--all"], ["sync-versions"]]:
+            with self.subTest(command=command[0]):
+                code, _, error = run_main(command[0], "--root", str(link), *command[1:])
+                self.assertEqual(code, 1)
+                self.assertIn(f"{link} is a symbolic link", error)
+        self.assertEqual((self.root / KURVST.manifest_path).read_text(), before)
 
 
 class SyncVersionTests(FixtureTestCase):
@@ -776,7 +891,7 @@ class UniversePlanTests(FixtureTestCase):
         self.universe = self.temporary / "universe"
         (self.universe / "packages/preview").mkdir(parents=True)
 
-    def plan(self, packages=PACKAGES, versions=None):
+    def full_plan(self, packages=PACKAGES, versions=None):
         return typst_packages.universe_plan(
             self.root,
             packages,
@@ -785,6 +900,9 @@ class UniversePlanTests(FixtureTestCase):
             "https://example.test/gammaloop/",
             COMMIT,
         )
+
+    def plan(self, packages=PACKAGES, versions=None):
+        return self.full_plan(packages, versions)["submissions"]
 
     def publish(self, package, version="0.1.0", versions=None):
         """Place a package version in the typst/packages checkout, as merged."""
@@ -825,6 +943,24 @@ class UniversePlanTests(FixtureTestCase):
         )
         self.assertNotIn("body", linnest)
         self.assertFalse((self.universe / linnest["path"]).exists())
+
+    def test_records_the_commit_packages_and_file_digests(self):
+        plan = self.full_plan([KURVST, TYDENSO])
+        self.assertEqual(plan["source_commit"], COMMIT)
+        self.assertEqual(plan["packages"], ["kurvst", "tydenso"])
+        kurvst = plan["submissions"][0]
+        staged = self.universe / kurvst["path"]
+        self.assertEqual(
+            kurvst["files"],
+            {
+                path.relative_to(staged).as_posix(): hashlib.sha256(
+                    path.read_bytes()
+                ).hexdigest()
+                for path in sorted(staged.rglob("*"))
+                if path.is_file()
+            },
+        )
+        self.assertIn("typst.toml", kurvst["files"])
 
     def test_blocks_on_a_dependency_that_is_not_submitted(self):
         (linnest,) = self.plan([LINNEST])
@@ -914,9 +1050,158 @@ class UniversePlanTests(FixtureTestCase):
             "--all",
         )
         self.assertEqual(code, 0)
+        plan = json.loads(output)
+        self.assertEqual(plan["source_commit"], COMMIT)
         self.assertEqual(
-            [entry["status"] for entry in json.loads(output)], [READY, BLOCKED, READY]
+            [entry["status"] for entry in plan["submissions"]], [READY, BLOCKED, READY]
         )
+
+
+class VerifySubmissionTests(FixtureTestCase):
+    """A submission as the stage job uploads it: the plan and the ready packages."""
+
+    def setUp(self):
+        super().setUp()
+        universe = self.temporary / "universe"
+        (universe / "packages/preview").mkdir(parents=True)
+        plan = typst_packages.universe_plan(
+            self.root, PACKAGES, universe, {}, "https://example.test/gammaloop", COMMIT
+        )
+        self.submission = self.temporary / "submission"
+        self.submission.mkdir()
+        for entry in plan["submissions"]:
+            if entry["status"] == READY:
+                shutil.copytree(
+                    universe / entry["path"], self.submission / entry["path"]
+                )
+        self.write_plan(plan)
+
+    def write_plan(self, plan):
+        data = json.dumps(plan, indent=2).encode()
+        (self.submission / "plan.json").write_bytes(data)
+        self.digest = hashlib.sha256(data).hexdigest()
+        self.plan = plan
+
+    def verify(self, packages=PACKAGES, commit=COMMIT, digest=None):
+        return typst_packages.verify_submission(
+            self.submission, digest or self.digest, commit, packages
+        )
+
+    def assertRefused(self, message, **arguments):
+        with self.assertRaisesRegex(TypstPackageError, message):
+            self.verify(**arguments)
+
+    def test_accepts_the_staged_submission(self):
+        ready = self.verify()
+        self.assertEqual([entry["name"] for entry in ready], ["kurvst", "tydenso"])
+        self.assertEqual(ready[0]["path"], "packages/preview/kurvst/0.1.0")
+
+    def test_requires_the_plan_digest_commit_and_selection(self):
+        self.assertRefused("does not have the digest", digest="0" * 64)
+        self.assertRefused("plan digest must be a SHA-256", digest="main")
+        self.assertRefused("names the commit", commit="f" * 40)
+        self.assertRefused("full commit ID", commit="main")
+        self.assertRefused("names the packages", packages=(KURVST, TYDENSO))
+        # A plan that lists a package outside the selection cannot pass for it.
+        self.plan["packages"] = ["kurvst", "linnest", "tydenso", "evil"]
+        self.plan["submissions"].append(dict(self.plan["submissions"][0], name="evil"))
+        self.write_plan(self.plan)
+        self.assertRefused("names the packages")
+
+    def test_refuses_entries_that_do_not_match_the_selection(self):
+        kurvst = self.plan["submissions"][0]
+        self.plan["submissions"][0] = dict(kurvst, name="linnest")
+        self.write_plan(self.plan)
+        self.assertRefused("one entry per requested package")
+
+    def test_refuses_malformed_ready_entries(self):
+        for field, value in [
+            ("version", "0.1"),
+            ("path", "packages/preview/kurvst/../linnest/0.1.0"),
+            ("branch", "main"),
+            ("title", "linnest:0.1.0"),
+            ("draft", "no"),
+            ("files", {"typst.toml": "0" * 63}),
+            ("files", {}),
+        ]:
+            with self.subTest(field=field):
+                original = dict(self.plan["submissions"][0])
+                self.plan["submissions"][0][field] = value
+                self.write_plan(self.plan)
+                self.assertRefused("has a malformed submission of kurvst")
+                self.plan["submissions"][0] = original
+
+    def test_refuses_tampered_extra_and_missing_files(self):
+        staged = self.submission / "packages/preview/kurvst/0.1.0"
+        lib = staged / "src/lib.typ"
+        original = lib.read_text()
+        lib.write_text("#let answer = 43\n")
+        self.assertRefused(f"{re.escape(str(lib))} does not have the digest")
+        lib.write_text(original)
+        self.verify()
+
+        extra = staged / "src/extra.typ"
+        extra.write_text("#let extra = 1\n")
+        self.assertRefused("files that no ready submission lists: .*src/extra.typ")
+        extra.unlink()
+        stray = self.submission / "packages/preview/linnest/0.1.0/typst.toml"
+        stray.parent.mkdir(parents=True)
+        stray.write_text("[package]\n")
+        self.assertRefused("linnest/0.1.0/typst.toml")
+        shutil.rmtree(stray.parent.parent)
+
+        lib.unlink()
+        self.assertRefused("lacks listed files: .*kurvst/0.1.0/src/lib.typ")
+        lib.write_text(original)
+        self.verify()
+
+    def test_refuses_links_in_the_submission(self):
+        staged = self.submission / "packages/preview/kurvst/0.1.0"
+        lib = staged / "src/lib.typ"
+        target = self.temporary / "lib.typ"
+        lib.rename(target)
+        lib.symlink_to(target)
+        self.assertRefused(f"{re.escape(str(lib))} is a symbolic link")
+
+    def test_requires_a_staged_manifest_of_the_entry(self):
+        manifest = self.submission / "packages/preview/kurvst/0.1.0/typst.toml"
+        manifest.write_text(
+            manifest.read_text().replace('version = "0.1.0"', 'version = "0.2.0"', 1)
+        )
+        self.plan["submissions"][0]["files"]["typst.toml"] = hashlib.sha256(
+            manifest.read_bytes()
+        ).hexdigest()
+        self.write_plan(self.plan)
+        self.assertRefused("typst.toml does not describe kurvst:0.1.0")
+
+    def test_command_prints_the_ready_entries(self):
+        code, output, error = run_main(
+            "verify-submission",
+            "--submission",
+            str(self.submission),
+            "--plan-sha256",
+            self.digest,
+            "--commit",
+            COMMIT,
+            "--all",
+        )
+        self.assertEqual((code, error), (0, ""))
+        lines = output.splitlines()
+        self.assertEqual(
+            [json.loads(line)["name"] for line in lines], ["kurvst", "tydenso"]
+        )
+        code, _, error = run_main(
+            "verify-submission",
+            "--submission",
+            str(self.submission),
+            "--plan-sha256",
+            self.digest,
+            "--commit",
+            COMMIT,
+            "kurvst",
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("names the packages", error)
 
 
 class CommandLineTests(unittest.TestCase):

@@ -9,7 +9,11 @@ name: Publish Typst packages
 # until the Kurvst version it imports has been published.
 #
 # The requested ref is only read as data: every script runs from the commit
-# that this workflow runs on, and the publish job runs no code of the ref.
+# that this workflow runs on, and the publish job runs no code of the ref. The
+# stage job hands the publish job the requested packages, the source commit and
+# the digest of its plan, which records the digest of every staged file. The
+# publish job, which runs only on main, checks the downloaded submissions
+# against them before it pushes anything.
 
 on:
   workflow_dispatch:
@@ -50,6 +54,9 @@ jobs:
     timeout-minutes: 30
     outputs:
       ready: ${{ steps.plan.outputs.ready }}
+      packages: ${{ steps.selection.outputs.packages }}
+      source_commit: ${{ steps.source.outputs.commit }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
     steps:
       - name: Check out the workflow's scripts
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -98,21 +105,22 @@ jobs:
           set -euo pipefail
           read -ra packages <<< "${PACKAGES//,/ }"
           if [[ "${packages[*]}" == all ]]; then
-            packages=(--all)
+            output="$(python3 tools/.github/scripts/typst_packages.py list)"
+            mapfile -t packages <<< "${output}"
           elif (( ${#packages[@]} == 0 )); then
             echo '::error::name the packages to submit, or all'
             exit 1
           fi
           for package in "${packages[@]}"; do
             # Names reach the script as arguments, so none may pass for an option.
-            if [[ "${package}" != --all && ! "${package}" =~ ^[a-z][a-z0-9-]*$ ]]; then
+            if [[ ! "${package}" =~ ^[a-z][a-z0-9-]*$ ]]; then
               echo "::error::${package} is not a package name"
               exit 1
             fi
           done
           # Unknown names fail here, before anything is cloned.
           python3 tools/.github/scripts/typst_packages.py validate --root source "${packages[@]}"
-          echo "arguments=${packages[*]}" >> "${GITHUB_OUTPUT}"
+          echo "packages=${packages[*]}" >> "${GITHUB_OUTPUT}"
 
       - name: Check out typst/packages
         shell: bash
@@ -130,7 +138,7 @@ jobs:
         shell: bash
         env:
           KURVST_VERSION: ${{ inputs.kurvst_preview_version }}
-          SELECTION: ${{ steps.selection.outputs.arguments }}
+          SELECTION: ${{ steps.selection.outputs.packages }}
           SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
         run: |
           set -euo pipefail
@@ -151,26 +159,28 @@ jobs:
           {
             echo '| Package | Version | Status | Details |'
             echo '| --- | --- | --- | --- |'
-            jq --raw-output '.[] | "| \(.name) | \(.version) | \(.status) | \(.message) |"' \
+            jq --raw-output '.submissions[] | "| \(.name) | \(.version) | \(.status) | \(.message) |"' \
               "${submission}/plan.json"
           } >> "${GITHUB_STEP_SUMMARY}"
           # A blocked package is not a failure: a later run submits it.
           jq --raw-output \
-            '.[] | select(.status == "blocked-on-dependency") | "::notice title=\(.name) \(.version) waits for a dependency::\(.message)"' \
+            '.submissions[] | select(.status == "blocked-on-dependency") | "::notice title=\(.name) \(.version) waits for a dependency::\(.message)"' \
             "${submission}/plan.json"
-          ready="$(jq --raw-output '.[] | select(.status == "ready") | .name' "${submission}/plan.json")"
+          ready="$(jq --raw-output '.submissions[] | select(.status == "ready") | .name' "${submission}/plan.json")"
           if [[ -n "${ready}" ]]; then
             echo 'ready=true' >> "${GITHUB_OUTPUT}"
           else
             echo 'ready=false' >> "${GITHUB_OUTPUT}"
           fi
+          digest="$(sha256sum "${submission}/plan.json")"
+          echo "plan_sha256=${digest%% *}" >> "${GITHUB_OUTPUT}"
 
       - name: Compile the staged submissions
         if: steps.plan.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          output="$(jq --raw-output '.[] | select(.status == "ready") | .name' \
+          output="$(jq --raw-output '.submissions[] | select(.status == "ready") | .name' \
             "${RUNNER_TEMP}/submission/plan.json")"
           mapfile -t ready <<< "${output}"
           # Imported Kurvst versions are published, so the checkout holds them too.
@@ -185,7 +195,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          output="$(jq --raw-output '.[] | select(.status == "ready") | .path' \
+          output="$(jq --raw-output '.submissions[] | select(.status == "ready") | .path' \
             "${RUNNER_TEMP}/submission/plan.json")"
           mapfile -t paths <<< "${output}"
           for path in "${paths[@]}"; do
@@ -205,11 +215,17 @@ jobs:
   publish:
     name: Submit to Typst Universe
     needs: stage
-    if: ${{ !inputs.dry_run && needs.stage.outputs.ready == 'true' }}
+    if: >-
+      ${{
+        github.ref == 'refs/heads/main' &&
+        !inputs.dry_run &&
+        needs.stage.outputs.ready == 'true'
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # The environment guards the token that pushes to the fork and opens pull
-    # requests. This job only moves the staged files into the fork.
+    # requests. This job only checks the staged files and moves them into the
+    # fork.
     environment: typst-universe
     env:
       FORK: ${{ vars.TYPST_PACKAGES_FORK }}
@@ -224,34 +240,37 @@ jobs:
             exit 1
           fi
 
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Download the staged submissions
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: typst-universe-submission
           path: ${{ runner.temp }}/submission
 
-      - name: Read the submissions
+      - name: Verify the submissions
         shell: bash
+        env:
+          PACKAGES: ${{ needs.stage.outputs.packages }}
+          PLAN_SHA256: ${{ needs.stage.outputs.plan_sha256 }}
+          SOURCE_COMMIT: ${{ needs.stage.outputs.source_commit }}
         run: |
           set -euo pipefail
-          plan="${RUNNER_TEMP}/submission/plan.json"
-          jq --compact-output '.[] | select(.status == "ready")' "${plan}" > "${RUNNER_TEMP}/ready.jsonl"
-          # Every name, path, branch and title follows from a package name and
-          # stable version, so none can leave packages/preview.
-          while IFS= read -r entry; do
-            field() { jq --raw-output ".$1" <<< "${entry}"; }
-            name="$(field name)"
-            version="$(field version)"
-            if [[ ! "${name}" =~ ^[a-z][a-z0-9-]*$ ]] ||
-              [[ ! "${version}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
-              [[ "$(field path)" != "packages/preview/${name}/${version}" ]] ||
-              [[ "$(field branch)" != "gammaloop-release/${name}-${version}" ]] ||
-              [[ "$(field title)" != "${name}:${version}" ]] ||
-              [[ ! -f "${RUNNER_TEMP}/submission/packages/preview/${name}/${version}/typst.toml" ]]; then
-              echo "::error::malformed submission ${entry}"
-              exit 1
-            fi
-          done < "${RUNNER_TEMP}/ready.jsonl"
+          read -ra packages <<< "${PACKAGES}"
+          # The plan must be the one the stage job wrote for this selection and
+          # commit, and the staged files exactly the ones it lists, so every
+          # name, path, branch and title stays within packages/preview.
+          python3 tools/.github/scripts/typst_packages.py verify-submission \
+            --submission "${RUNNER_TEMP}/submission" \
+            --plan-sha256 "${PLAN_SHA256}" \
+            --commit "${SOURCE_COMMIT}" \
+            "${packages[@]}" > "${RUNNER_TEMP}/ready.jsonl"
 
       - name: Sync the fork with typst/packages
         shell: bash

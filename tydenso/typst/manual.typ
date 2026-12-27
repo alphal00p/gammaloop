@@ -606,8 +606,8 @@ simplify tensors with Tydenso, then pass the result to Symbolica for a general
 algebraic operation. Custom representations keep the information Tydenso needs
 to use them again, including their index palette.
 
-```typst
-#import "@local/tydenso:0.1.0" as tensors
+#let symbolica-example = ```typst
+#import "@local/tydenso:{version}" as tensors
 #import "@local/symbolica:0.1.0" as algebra
 
 #let V = tensors.representation(
@@ -623,6 +623,11 @@ to use them again, including their index palette.
 #let expanded = algebra.expand(expression)
 #tensors.to-typst(expanded)
 ```
+#raw(
+  symbolica-example.text.replace("{version}", package-version),
+  lang: symbolica-example.lang,
+  block: true,
+)
 
 Keep package versions aligned. Matrix payloads from Symbolica are a different
 format and are not Tydenso inputs.
