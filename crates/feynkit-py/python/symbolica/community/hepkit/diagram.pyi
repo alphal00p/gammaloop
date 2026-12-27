@@ -192,7 +192,10 @@ class AmplitudeRequest:
         Parameters
         ----------
         particles : sequence[Particle | ParticleSelector | str | int]
-            Allowed internal particle species.
+            Particle species, with their antiparticles, that the diagrams may
+            contain. Only vertex rules whose particles all belong to the set are
+            used, so the external particles must be listed too. Repeated clauses
+            intersect.
         """
     def exclude_particles(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> AmplitudeRequest:
         r"""
@@ -212,7 +215,9 @@ class AmplitudeRequest:
         Parameters
         ----------
         particles : sequence[Particle | ParticleSelector | str | int]
-            Excluded internal particle species.
+            Particle species, with their antiparticles, that no diagram may contain:
+            every vertex rule involving one is dropped, and excluding an external
+            particle leaves no diagram. Repeated clauses accumulate.
         """
     def only_vertices(self, vertices: typing.Sequence[VertexRule | builtins.str]) -> AmplitudeRequest:
         r"""
@@ -231,7 +236,8 @@ class AmplitudeRequest:
         Parameters
         ----------
         vertices : sequence[VertexRule | str]
-            Allowed vertex rules.
+            Vertex rules, given as records or model rule names, that the diagrams
+            may use. Repeated clauses intersect.
         """
     def exclude_vertices(self, vertices: typing.Sequence[VertexRule | builtins.str]) -> AmplitudeRequest:
         r"""
@@ -251,7 +257,8 @@ class AmplitudeRequest:
         Parameters
         ----------
         vertices : sequence[VertexRule | str]
-            Excluded vertex rules.
+            Vertex rules, given as records or model rule names, that no diagram may
+            use. Repeated clauses accumulate.
         """
     def amputated(self) -> AmplitudeRequest:
         r"""
@@ -290,7 +297,10 @@ class AmplitudeRequest:
         Parameters
         ----------
         options : str | sequence[str]
-            One QGRAF option or several.
+            QGRAF ``options`` keywords, one string or a sequence: ``"onepi"`` requires
+            one-particle-irreducible diagrams, ``"onshell"`` vetoes every loop insertion on an
+            external leg, ``"notadpole"`` vetoes tadpoles and ``"nosnail"`` vetoes snails and
+            tadpoles. Each option sets its own field; the other fields keep their values.
 
         Raises
         ------
@@ -314,7 +324,10 @@ class AmplitudeRequest:
         Parameters
         ----------
         bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int
-            Bridge policy; an int ``n`` means ``Bridges.at_most(n)``.
+            How many bridges, internal propagators whose removal disconnects the diagram, a
+            diagram may contain: ``"any"`` any number, ``"one_pi"`` none (1PI diagrams),
+            ``"one_pi_in_loops"`` none from one loop on while trees stay unrestricted, and an
+            int ``n`` at most ``n``, as ``Bridges.at_most(n)``.
         """
     def tadpoles(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> AmplitudeRequest:
         r"""
@@ -333,7 +346,10 @@ class AmplitudeRequest:
         Parameters
         ----------
         veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            Which tadpoles to veto; ``"none"`` allows them again.
+            Which tadpoles to veto, by the mass of the lines they hang from (massive if any
+            of them is massive): ``"massless"`` those on massless lines, ``"massive"`` those
+            on massive lines, ``"all"``, the default, both, and ``"none"`` neither, which
+            allows them again.
         """
     def snails(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> AmplitudeRequest:
         r"""
@@ -353,7 +369,10 @@ class AmplitudeRequest:
         Parameters
         ----------
         veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            Which snails to veto; ``"none"`` allows them again.
+            Which snails to veto, by the mass of the lines at their vertex (massive if any of
+            them is massive): ``"massless"`` those on massless lines, ``"massive"`` those on
+            massive lines, ``"all"``, the default, both, and ``"none"`` neither, which allows
+            them again.
         """
     def self_energies(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> AmplitudeRequest:
         r"""
@@ -375,7 +394,10 @@ class AmplitudeRequest:
         Parameters
         ----------
         veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            Which external self-energy insertions to veto; ``"none"`` allows them again.
+            Which self-energy insertions to veto, by the mass of their leg: ``"massless"``
+            those on massless legs, ``"massive"`` those on massive legs, ``"all"``, the
+            default, both, and ``"none"`` neither, which allows them again. In a two-point
+            function both legs need the vetoed mass.
         """
     def leg_insertions(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> AmplitudeRequest:
         r"""
@@ -397,8 +419,10 @@ class AmplitudeRequest:
         Parameters
         ----------
         veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            Which leg insertions to veto, by the mass of their leg; ``"none"`` allows
-            them again.
+            Which leg insertions to veto, by the mass of their leg: ``"massless"`` those on
+            massless legs, ``"massive"`` those on massive legs, ``"all"``, the default,
+            both, and ``"none"`` neither, which allows them again. In a two-point function
+            both legs need the vetoed mass.
         """
     def self_loops(self, allowed: builtins.bool) -> AmplitudeRequest:
         r"""
@@ -416,7 +440,8 @@ class AmplitudeRequest:
         Parameters
         ----------
         allowed : bool
-            Whether self-loop edges are allowed.
+            True allows propagators that start and end at the same vertex, one-edge loops
+            such as the snail of a quartic vertex; False forbids them.
         """
     def zero_flow_edges(self, allowed: builtins.bool) -> AmplitudeRequest:
         r"""
@@ -435,7 +460,9 @@ class AmplitudeRequest:
         Parameters
         ----------
         allowed : bool
-            Whether zero-momentum edges are allowed.
+            True allows bridges with no external leg beyond them, which carry identically
+            zero momentum, such as tadpole stems and the bridges of vacuum diagrams; False
+            forbids them, and with them the tadpoles hanging from such a bridge.
         """
     def max_vertices(self, n: builtins.int) -> AmplitudeRequest:
         r"""
@@ -453,7 +480,8 @@ class AmplitudeRequest:
         Parameters
         ----------
         n : int
-            Upper bound on the number of internal vertices.
+            The largest number of internal interaction vertices a diagram may have. Models
+            with one- or two-point vertex rules need such a bound to keep the search finite.
         """
     def fermion_loops(self, bounds: Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]) -> AmplitudeRequest:
         r"""
@@ -471,8 +499,10 @@ class AmplitudeRequest:
         Parameters
         ----------
         bounds : Range | int | tuple[int, int | None]
-            Exact count or inclusive ``(minimum, maximum)`` range; None as maximum means
-            unbounded.
+            Allowed number of closed fermion loops, fermion lines that close on themselves and
+            each contribute a factor of -1 and a spinor trace; ghost loops do not count. An int
+            is an exact count and a pair an inclusive ``(minimum, maximum)`` range, with None
+            for no maximum.
         """
     def factorized_loops(self, bounds: Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]) -> AmplitudeRequest:
         r"""
@@ -490,8 +520,11 @@ class AmplitudeRequest:
         Parameters
         ----------
         bounds : Range | int | tuple[int, int | None]
-            Exact count or inclusive ``(minimum, maximum)`` range; None as maximum means
-            unbounded.
+            Allowed number of factorized loops, the loop blocks (biconnected components
+            containing a cycle) through which the momentum of at most one external leg flows:
+            vacuum bubbles, snails, tadpoles and self-energy insertions on external legs. An
+            int is an exact count and a pair an inclusive ``(minimum, maximum)`` range, with
+            None for no maximum.
         """
     def count(self, *, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Counts:
         r"""
@@ -528,49 +561,6 @@ class AmplitudeRequest:
 
         >>> report = request.explain()
         >>> criteria = report.criteria
-        """
-    def generate_diagrams(self, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
-        r"""
-        Generate the diagrams and apply the Feynman rules: the usual way to obtain
-        diagrams with numerators.
-
-        Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
-        ``DiagramSet.apply_feynman_rules(...)`` under one Run. Pass ``name_prefix="D"``
-        to name the diagrams ``D0``, ``D1``, ... For a complete ``NumeratorOptions``
-        object, use ``generate().apply_feynman_rules(options)``.
-
-        Examples
-        --------
-        Using the setup in this class example:
-
-        >>> built = request.generate_diagrams(name_prefix="D", threads=1)
-        >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
-        >>> assert len(request.generate_diagrams(run=hep.diagram.Run(threads=1))) == len(built)
-
-        Parameters
-        ----------
-        prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor.
-        projector : Expression | None
-            NumeratorOptions field: optional numerator projector.
-        name_prefix : Naming | str | None
-            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            policy; None requests no names.
-        filter_zero_color : bool
-            NumeratorOptions field: True removes diagrams whose color numerator
-            vanishes. Defaults to False.
-        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
-        run : Run | None
-            Execution settings, cancellation, and progress for generation and
-            construction. Mutually exclusive with threads.
-        threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
-
-        Raises
-        ------
-        TypeError
-            If run is combined with threads.
         """
     def _repr_html_(self) -> builtins.str:
         r"""
@@ -613,53 +603,6 @@ class AmplitudeRequest:
         ----------
         mode : bool | 'loops'
             True for 1PI at every loop order, ``"loops"`` for 1PI from one loop on.
-        """
-    def amplitude(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Amplitude:
-        r"""
-        Generate the diagrams, apply the Feynman rules and sum them coherently into an
-        ``Amplitude``.
-
-        Equal to ``generate_diagrams(...).to_amplitude(...)``: amplitude settings go inline as
-        ``dimension=`` and ``real=``; numerator settings as in ``generate_diagrams``. For
-        complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
-        ``generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
-
-        Examples
-        --------
-        Using the setup in this class example:
-
-        >>> amplitude = request.amplitude(name_prefix="D", threads=1)
-        >>> in_four = request.amplitude(dimension=4)
-        >>> squared = amplitude.squared()
-
-        Parameters
-        ----------
-        dimension : Expression | int | None
-            AmplitudeOptions field: Lorentz dimension; None keeps the default.
-        real : sequence[Expression] | None
-            AmplitudeOptions field: additional expressions treated as real under complex
-            conjugation.
-        prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor.
-        projector : Expression | None
-            NumeratorOptions field: optional numerator projector.
-        name_prefix : Naming | str | None
-            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
-            None requests no names.
-        filter_zero_color : bool
-            NumeratorOptions field: True removes diagrams whose color numerator vanishes.
-            Defaults to False.
-        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
-        run : Run | None
-            Execution settings, cancellation, and progress. Mutually exclusive with threads.
-        threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
-
-        Raises
-        ------
-        TypeError
-            If run is combined with threads.
         """
     @overload
     def prune_skeletons(self, callback: collections.abc.Callable[[SkeletonView], builtins.bool], *, thread_safe: builtins.bool = False) -> collections.abc.Callable[[SkeletonView], builtins.bool]:
@@ -1040,24 +983,38 @@ class AmplitudeRequest:
         Parameters
         ----------
         numerators : bool
-            False for compact diagrams without numerators, True to apply the Feynman rules.
+            False, the default, returns the compact ``DiagramSet`` of topologies with their
+            particle assignments; True also applies the Feynman rules and returns a
+            ``FeynmanDiagramSet`` with numerators. The numerator keywords below require True.
         prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1. Requires numerators=True.
         projector : Expression | None
-            NumeratorOptions field: optional numerator projector. Requires numerators=True.
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg. Requires numerators=True.
         name_prefix : Naming | str | None
-            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
-            None requests no names. Requires numerators=True.
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed. Requires numerators=True.
         filter_zero_color : bool
-            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
-            requires numerators=True. Defaults to False.
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them. Requires numerators=True.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
-            numerators=True.
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis. Requires numerators=True.
         run : Run | None
-            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
         threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
 
         Raises
         ------
@@ -1092,30 +1049,162 @@ class AmplitudeRequest:
         Parameters
         ----------
         numerators : bool
-            False for compact diagrams without numerators, True to apply the Feynman rules.
+            False, the default, returns the compact ``DiagramSet`` of topologies with their
+            particle assignments; True also applies the Feynman rules and returns a
+            ``FeynmanDiagramSet`` with numerators. The numerator keywords below require True.
         prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1. Requires numerators=True.
         projector : Expression | None
-            NumeratorOptions field: optional numerator projector. Requires numerators=True.
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg. Requires numerators=True.
         name_prefix : Naming | str | None
-            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
-            None requests no names. Requires numerators=True.
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed. Requires numerators=True.
         filter_zero_color : bool
-            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
-            requires numerators=True. Defaults to False.
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them. Requires numerators=True.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
-            numerators=True.
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis. Requires numerators=True.
         run : Run | None
-            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
         threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
 
         Raises
         ------
         TypeError
             If a numerator setting (including filter_zero_color=True) is given with
             numerators=False, or run is combined with threads.
+        """
+    def generate_diagrams(self, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+        r"""
+        Generate the diagrams and apply the Feynman rules: the usual way to obtain
+        diagrams with numerators.
+
+        Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
+        ``DiagramSet.apply_feynman_rules(...)`` under one Run. Pass ``name_prefix="D"``
+        to name the diagrams ``D0``, ``D1``, ... For a complete ``NumeratorOptions``
+        object, use ``generate().apply_feynman_rules(options)``.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> built = request.generate_diagrams(name_prefix="D", threads=1)
+        >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
+        >>> assert len(request.generate_diagrams(run=hep.diagram.Run(threads=1))) == len(built)
+
+        Parameters
+        ----------
+        prefactor : Expression | None
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1.
+        projector : Expression | None
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg.
+        name_prefix : Naming | str | None
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis.
+        run : Run | None
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
+
+        Raises
+        ------
+        TypeError
+            If run is combined with threads.
+        """
+    def amplitude(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Amplitude:
+        r"""
+        Generate the diagrams, apply the Feynman rules and sum them coherently into an
+        ``Amplitude``.
+
+        Equal to ``generate_diagrams(...).to_amplitude(...)``: amplitude settings go inline as
+        ``dimension=`` and ``real=``; numerator settings as in ``generate_diagrams``. For
+        complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
+        ``generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> amplitude = request.amplitude(name_prefix="D", threads=1)
+        >>> in_four = request.amplitude(dimension=4)
+        >>> squared = amplitude.squared()
+
+        Parameters
+        ----------
+        dimension : Expression | int | None
+            AmplitudeOptions field: spacetime dimension of the Lorentz indices of the amplitude: a
+            non-negative integer such as ``4``, a symbol such as ``D`` for dimensional
+            regularization, or a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.
+        real : sequence[Expression] | None
+            AmplitudeOptions field: further expressions, such as masses or couplings, that complex
+            conjugation treats as real, for example when ``Amplitude.squared()`` multiplies the
+            amplitude by its conjugate.
+        prefactor : Expression | None
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1.
+        projector : Expression | None
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg.
+        name_prefix : Naming | str | None
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis.
+        run : Run | None
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
+
+        Raises
+        ------
+        TypeError
+            If run is combined with threads.
         """
 
 @typing.final
@@ -1407,7 +1496,10 @@ class CrossSectionRequest:
         Parameters
         ----------
         particles : sequence[Particle | ParticleSelector | str | int]
-            Allowed internal particle species.
+            Particle species, with their antiparticles, that the diagrams may
+            contain. Only vertex rules whose particles all belong to the set are
+            used, so the external particles must be listed too. Repeated clauses
+            intersect.
         """
     def exclude_particles(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> CrossSectionRequest:
         r"""
@@ -1427,7 +1519,9 @@ class CrossSectionRequest:
         Parameters
         ----------
         particles : sequence[Particle | ParticleSelector | str | int]
-            Excluded internal particle species.
+            Particle species, with their antiparticles, that no diagram may contain:
+            every vertex rule involving one is dropped, and excluding an external
+            particle leaves no diagram. Repeated clauses accumulate.
         """
     def only_vertices(self, vertices: typing.Sequence[VertexRule | builtins.str]) -> CrossSectionRequest:
         r"""
@@ -1446,7 +1540,8 @@ class CrossSectionRequest:
         Parameters
         ----------
         vertices : sequence[VertexRule | str]
-            Allowed vertex rules.
+            Vertex rules, given as records or model rule names, that the diagrams
+            may use. Repeated clauses intersect.
         """
     def exclude_vertices(self, vertices: typing.Sequence[VertexRule | builtins.str]) -> CrossSectionRequest:
         r"""
@@ -1466,7 +1561,8 @@ class CrossSectionRequest:
         Parameters
         ----------
         vertices : sequence[VertexRule | str]
-            Excluded vertex rules.
+            Vertex rules, given as records or model rule names, that no diagram may
+            use. Repeated clauses accumulate.
         """
     def amputated(self) -> CrossSectionRequest:
         r"""
@@ -1505,7 +1601,10 @@ class CrossSectionRequest:
         Parameters
         ----------
         options : str | sequence[str]
-            One QGRAF option or several.
+            QGRAF ``options`` keywords, one string or a sequence: ``"onepi"`` requires
+            one-particle-irreducible diagrams, ``"onshell"`` vetoes every loop insertion on an
+            external leg, ``"notadpole"`` vetoes tadpoles and ``"nosnail"`` vetoes snails and
+            tadpoles. Each option sets its own field; the other fields keep their values.
 
         Raises
         ------
@@ -1529,7 +1628,10 @@ class CrossSectionRequest:
         Parameters
         ----------
         bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int
-            Bridge policy; an int ``n`` means ``Bridges.at_most(n)``.
+            How many bridges, internal propagators whose removal disconnects the diagram, a
+            diagram may contain: ``"any"`` any number, ``"one_pi"`` none (1PI diagrams),
+            ``"one_pi_in_loops"`` none from one loop on while trees stay unrestricted, and an
+            int ``n`` at most ``n``, as ``Bridges.at_most(n)``.
         """
     def tadpoles(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> CrossSectionRequest:
         r"""
@@ -1548,7 +1650,10 @@ class CrossSectionRequest:
         Parameters
         ----------
         veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            Which tadpoles to veto; ``"none"`` allows them again.
+            Which tadpoles to veto, by the mass of the lines they hang from (massive if any
+            of them is massive): ``"massless"`` those on massless lines, ``"massive"`` those
+            on massive lines, ``"all"``, the default, both, and ``"none"`` neither, which
+            allows them again.
         """
     def snails(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> CrossSectionRequest:
         r"""
@@ -1568,7 +1673,10 @@ class CrossSectionRequest:
         Parameters
         ----------
         veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            Which snails to veto; ``"none"`` allows them again.
+            Which snails to veto, by the mass of the lines at their vertex (massive if any of
+            them is massive): ``"massless"`` those on massless lines, ``"massive"`` those on
+            massive lines, ``"all"``, the default, both, and ``"none"`` neither, which allows
+            them again.
         """
     def self_energies(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> CrossSectionRequest:
         r"""
@@ -1590,7 +1698,10 @@ class CrossSectionRequest:
         Parameters
         ----------
         veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            Which external self-energy insertions to veto; ``"none"`` allows them again.
+            Which self-energy insertions to veto, by the mass of their leg: ``"massless"``
+            those on massless legs, ``"massive"`` those on massive legs, ``"all"``, the
+            default, both, and ``"none"`` neither, which allows them again. In a two-point
+            function both legs need the vetoed mass.
         """
     def leg_insertions(self, veto: Veto | typing.Literal['all', 'massless', 'massive', 'none'] = 'all') -> CrossSectionRequest:
         r"""
@@ -1612,8 +1723,10 @@ class CrossSectionRequest:
         Parameters
         ----------
         veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            Which leg insertions to veto, by the mass of their leg; ``"none"`` allows
-            them again.
+            Which leg insertions to veto, by the mass of their leg: ``"massless"`` those on
+            massless legs, ``"massive"`` those on massive legs, ``"all"``, the default,
+            both, and ``"none"`` neither, which allows them again. In a two-point function
+            both legs need the vetoed mass.
         """
     def self_loops(self, allowed: builtins.bool) -> CrossSectionRequest:
         r"""
@@ -1631,7 +1744,8 @@ class CrossSectionRequest:
         Parameters
         ----------
         allowed : bool
-            Whether self-loop edges are allowed.
+            True allows propagators that start and end at the same vertex, one-edge loops
+            such as the snail of a quartic vertex; False forbids them.
         """
     def zero_flow_edges(self, allowed: builtins.bool) -> CrossSectionRequest:
         r"""
@@ -1650,7 +1764,9 @@ class CrossSectionRequest:
         Parameters
         ----------
         allowed : bool
-            Whether zero-momentum edges are allowed.
+            True allows bridges with no external leg beyond them, which carry identically
+            zero momentum, such as tadpole stems and the bridges of vacuum diagrams; False
+            forbids them, and with them the tadpoles hanging from such a bridge.
         """
     def max_vertices(self, n: builtins.int) -> CrossSectionRequest:
         r"""
@@ -1668,7 +1784,8 @@ class CrossSectionRequest:
         Parameters
         ----------
         n : int
-            Upper bound on the number of internal vertices.
+            The largest number of internal interaction vertices a diagram may have. Models
+            with one- or two-point vertex rules need such a bound to keep the search finite.
         """
     def fermion_loops(self, bounds: Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]) -> CrossSectionRequest:
         r"""
@@ -1686,8 +1803,10 @@ class CrossSectionRequest:
         Parameters
         ----------
         bounds : Range | int | tuple[int, int | None]
-            Exact count or inclusive ``(minimum, maximum)`` range; None as maximum means
-            unbounded.
+            Allowed number of closed fermion loops, fermion lines that close on themselves and
+            each contribute a factor of -1 and a spinor trace; ghost loops do not count. An int
+            is an exact count and a pair an inclusive ``(minimum, maximum)`` range, with None
+            for no maximum.
         """
     def factorized_loops(self, bounds: Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]) -> CrossSectionRequest:
         r"""
@@ -1705,8 +1824,11 @@ class CrossSectionRequest:
         Parameters
         ----------
         bounds : Range | int | tuple[int, int | None]
-            Exact count or inclusive ``(minimum, maximum)`` range; None as maximum means
-            unbounded.
+            Allowed number of factorized loops, the loop blocks (biconnected components
+            containing a cycle) through which the momentum of at most one external leg flows:
+            vacuum bubbles, snails, tadpoles and self-energy insertions on external legs. An
+            int is an exact count and a pair an inclusive ``(minimum, maximum)`` range, with
+            None for no maximum.
         """
     def count(self, *, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> Counts:
         r"""
@@ -1743,49 +1865,6 @@ class CrossSectionRequest:
 
         >>> report = request.explain()
         >>> criteria = report.criteria
-        """
-    def generate_diagrams(self, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
-        r"""
-        Generate the diagrams and apply the Feynman rules: the usual way to obtain
-        diagrams with numerators.
-
-        Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
-        ``DiagramSet.apply_feynman_rules(...)`` under one Run. Pass ``name_prefix="D"``
-        to name the diagrams ``D0``, ``D1``, ... For a complete ``NumeratorOptions``
-        object, use ``generate().apply_feynman_rules(options)``.
-
-        Examples
-        --------
-        Using the setup in this class example:
-
-        >>> built = request.generate_diagrams(name_prefix="D", threads=1)
-        >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
-        >>> assert len(request.generate_diagrams(run=hep.diagram.Run(threads=1))) == len(built)
-
-        Parameters
-        ----------
-        prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor.
-        projector : Expression | None
-            NumeratorOptions field: optional numerator projector.
-        name_prefix : Naming | str | None
-            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            policy; None requests no names.
-        filter_zero_color : bool
-            NumeratorOptions field: True removes diagrams whose color numerator
-            vanishes. Defaults to False.
-        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
-        run : Run | None
-            Execution settings, cancellation, and progress for generation and
-            construction. Mutually exclusive with threads.
-        threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
-
-        Raises
-        ------
-        TypeError
-            If run is combined with threads.
         """
     def _repr_html_(self) -> builtins.str:
         r"""
@@ -2187,24 +2266,38 @@ class CrossSectionRequest:
         Parameters
         ----------
         numerators : bool
-            False for compact diagrams without numerators, True to apply the Feynman rules.
+            False, the default, returns the compact ``DiagramSet`` of topologies with their
+            particle assignments; True also applies the Feynman rules and returns a
+            ``FeynmanDiagramSet`` with numerators. The numerator keywords below require True.
         prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1. Requires numerators=True.
         projector : Expression | None
-            NumeratorOptions field: optional numerator projector. Requires numerators=True.
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg. Requires numerators=True.
         name_prefix : Naming | str | None
-            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
-            None requests no names. Requires numerators=True.
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed. Requires numerators=True.
         filter_zero_color : bool
-            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
-            requires numerators=True. Defaults to False.
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them. Requires numerators=True.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
-            numerators=True.
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis. Requires numerators=True.
         run : Run | None
-            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
         threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
 
         Raises
         ------
@@ -2239,30 +2332,99 @@ class CrossSectionRequest:
         Parameters
         ----------
         numerators : bool
-            False for compact diagrams without numerators, True to apply the Feynman rules.
+            False, the default, returns the compact ``DiagramSet`` of topologies with their
+            particle assignments; True also applies the Feynman rules and returns a
+            ``FeynmanDiagramSet`` with numerators. The numerator keywords below require True.
         prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1. Requires numerators=True.
         projector : Expression | None
-            NumeratorOptions field: optional numerator projector. Requires numerators=True.
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg. Requires numerators=True.
         name_prefix : Naming | str | None
-            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
-            None requests no names. Requires numerators=True.
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed. Requires numerators=True.
         filter_zero_color : bool
-            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
-            requires numerators=True. Defaults to False.
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them. Requires numerators=True.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
-            numerators=True.
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis. Requires numerators=True.
         run : Run | None
-            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
         threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
 
         Raises
         ------
         TypeError
             If a numerator setting (including filter_zero_color=True) is given with
             numerators=False, or run is combined with threads.
+        """
+    def generate_diagrams(self, *, prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, name_prefix: typing.Optional[Naming | builtins.str] = None, filter_zero_color: builtins.bool = False, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, run: typing.Optional[Run] = None, threads: typing.Optional[builtins.int] = None) -> FeynmanDiagramSet:
+        r"""
+        Generate the diagrams and apply the Feynman rules: the usual way to obtain
+        diagrams with numerators.
+
+        Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
+        ``DiagramSet.apply_feynman_rules(...)`` under one Run. Pass ``name_prefix="D"``
+        to name the diagrams ``D0``, ``D1``, ... For a complete ``NumeratorOptions``
+        object, use ``generate().apply_feynman_rules(options)``.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> built = request.generate_diagrams(name_prefix="D", threads=1)
+        >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
+        >>> assert len(request.generate_diagrams(run=hep.diagram.Run(threads=1))) == len(built)
+
+        Parameters
+        ----------
+        prefactor : Expression | None
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1.
+        projector : Expression | None
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg.
+        name_prefix : Naming | str | None
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed.
+        filter_zero_color : bool
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them.
+        loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis.
+        run : Run | None
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
+        threads : int | None
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
+
+        Raises
+        ------
+        TypeError
+            If run is combined with threads.
         """
     @overload
     def cuts(self, cuts: None = None) -> Cuts:
@@ -2317,6 +2479,21 @@ class CutAmplitude:
     >>> from symbolica.community import hepkit as hep
     >>> side = hep.diagram.CutAmplitude(loops=hep.diagram.Range.exact(0))
     >>> assert 0 in side.loops and 1 not in side.loops
+
+    Parameters
+    ----------
+    orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None
+        Coupling-order constraints on each of the two amplitudes a physical cut
+        separates, the amplitude and its complex conjugate, keyed by coupling-order
+        name. Only plain bounds apply: a mapping constrains plain orders exactly as
+        ``Orders(plain=...)``, and an ``Orders`` with squared or perturbative orders
+        raises GenerationError when the request is validated. None imposes no
+        constraint.
+    loops : Range | int | tuple[int, int | None] | None
+        Allowed loop count of each of the two amplitudes a physical cut separates, so
+        ``0`` keeps only cuts between tree amplitudes. An int is an exact count, a pair
+        an inclusive ``(minimum, maximum)`` range matching Range.between (Range.at_least
+        for a None maximum), and None is unrestricted.
     """
     @property
     def orders(self) -> Orders:
@@ -2351,11 +2528,17 @@ class CutAmplitude:
         Parameters
         ----------
         orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None
-            Coupling-order constraints for each cut amplitude; a mapping gives plain orders,
-            exactly as Orders(plain=...).
+            Coupling-order constraints on each of the two amplitudes a physical cut
+            separates, the amplitude and its complex conjugate, keyed by coupling-order
+            name. Only plain bounds apply: a mapping constrains plain orders exactly as
+            ``Orders(plain=...)``, and an ``Orders`` with squared or perturbative orders
+            raises GenerationError when the request is validated. None imposes no
+            constraint.
         loops : Range | int | tuple[int, int | None] | None
-            Loop interval for each cut amplitude; an int is exact, a pair matches Range.between
-            (Range.at_least for a None maximum), and None is unrestricted.
+            Allowed loop count of each of the two amplitudes a physical cut separates, so
+            ``0`` keeps only cuts between tree amplitudes. An int is an exact count, a pair
+            an inclusive ``(minimum, maximum)`` range matching Range.between (Range.at_least
+            for a None maximum), and None is unrestricted.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -2430,11 +2613,40 @@ class Cuts:
     >>> from symbolica.community import hepkit as hep
     >>> cuts = hep.diagram.Cuts(amplitude=hep.diagram.CutAmplitude(loops=hep.diagram.Range.exact(0)))
     >>> assert 1 not in cuts.amplitude.loops
+
+    Parameters
+    ----------
+    amplitude : CutAmplitude | None
+        Loop and coupling-order constraints on each of the two amplitudes a physical cut
+        separates, the amplitude and its complex conjugate; None keeps every cut.
+    blobs : Range | int | tuple[int, int | None] | None
+        Allowed number of blobs on each side of a cut: connected pieces of the amplitude
+        into which the side splits, so ``1`` keeps only cuts whose amplitudes are
+        connected. An int is an exact count, a pair an inclusive ``(minimum, maximum)``
+        range matching Range.between (Range.at_least for a None maximum), and None is
+        unrestricted.
+    spectators : Range | int | tuple[int, int | None] | None
+        Allowed number of spectators on each side of a cut: initial-state legs crossing
+        the cut without interacting. Cuts with spectators only select a graph and are
+        never physical cuts. They are enumerated only for a range with a finite positive
+        maximum, such as ``(0, 1)``; a range without a maximum enumerates none, so
+        ``(1, None)`` selects no graph. An int is an exact count and a pair an inclusive
+        ``(minimum, maximum)`` range matching Range.between (Range.at_least for a None
+        maximum). None, the default, enumerates no spectator cuts.
+    sewn_tadpoles : bool
+        Veto graphs in which sewing each incoming leg to its outgoing partner
+        creates a tadpole; False keeps them.
+    symmetrize_left_right : bool
+        Identify each forward-scattering graph with its mirror image, in which the
+        amplitude and conjugate-amplitude sides of the cut are exchanged, incoming legs
+        with outgoing ones and particles with antiparticles, so that mirror pairs count
+        as one graph. False keeps both orientations.
     """
     @property
     def amplitude(self) -> CutAmplitude:
         r"""
-        Constraints on each amplitude separated by the cut.
+        Loop and coupling-order constraints on each of the two amplitudes a physical cut
+        separates.
 
         Examples
         --------
@@ -2443,7 +2655,7 @@ class Cuts:
     @property
     def blobs(self) -> Range:
         r"""
-        Allowed number of cut blobs; None is unrestricted.
+        Allowed number of blobs, connected pieces of the amplitude, on each side of a cut.
 
         Examples
         --------
@@ -2452,7 +2664,7 @@ class Cuts:
     @property
     def spectators(self) -> Range:
         r"""
-        Allowed spectator count; None is unrestricted.
+        Allowed number of spectators, initial-state legs crossing a cut without interacting.
 
         Examples
         --------
@@ -2470,7 +2682,8 @@ class Cuts:
     @property
     def symmetrize_left_right(self) -> builtins.bool:
         r"""
-        Identify equivalent left-right cut assignments.
+        Whether each forward-scattering graph is identified with its mirror image, with the
+        amplitude and conjugate-amplitude sides of the cut exchanged.
 
         Examples
         --------
@@ -2489,17 +2702,30 @@ class Cuts:
         Parameters
         ----------
         amplitude : CutAmplitude | None
-            Constraints on each amplitude separated by the cut.
+            Loop and coupling-order constraints on each of the two amplitudes a physical cut
+            separates, the amplitude and its complex conjugate; None keeps every cut.
         blobs : Range | int | tuple[int, int | None] | None
-            Allowed number of cut blobs; an int is exact, a pair matches Range.between
-            (Range.at_least for a None maximum), and None is unrestricted.
+            Allowed number of blobs on each side of a cut: connected pieces of the amplitude
+            into which the side splits, so ``1`` keeps only cuts whose amplitudes are
+            connected. An int is an exact count, a pair an inclusive ``(minimum, maximum)``
+            range matching Range.between (Range.at_least for a None maximum), and None is
+            unrestricted.
         spectators : Range | int | tuple[int, int | None] | None
-            Allowed spectator count, with the same shorthands; None is unrestricted.
+            Allowed number of spectators on each side of a cut: initial-state legs crossing
+            the cut without interacting. Cuts with spectators only select a graph and are
+            never physical cuts. They are enumerated only for a range with a finite positive
+            maximum, such as ``(0, 1)``; a range without a maximum enumerates none, so
+            ``(1, None)`` selects no graph. An int is an exact count and a pair an inclusive
+            ``(minimum, maximum)`` range matching Range.between (Range.at_least for a None
+            maximum). None, the default, enumerates no spectator cuts.
         sewn_tadpoles : bool
             Veto graphs in which sewing each incoming leg to its outgoing partner
             creates a tadpole; False keeps them.
         symmetrize_left_right : bool
-            Identify equivalent left-right cut assignments.
+            Identify each forward-scattering graph with its mirror image, in which the
+            amplitude and conjugate-amplitude sides of the cut are exchanged, incoming legs
+            with outgoing ones and particles with antiparticles, so that mirror pairs count
+            as one graph. False keeps both orientations.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -6127,6 +6353,49 @@ class Grouping:
 
     ``FeynmanDiagramSet.group`` also accepts the mode string alone, as in
     ``diagrams.group("identical")``, for the default comparison settings.
+
+    Parameters
+    ----------
+    mode : 'none' | 'identical' | 'up_to_sign' | 'up_to_scalar'
+        Numerator equivalence relation; ``"none"`` (the default) keeps every diagram in
+        its own group.
+    numerical_sample_seed : int
+        Seed of the random kinematic points at which numerators are compared, so a
+        grouping is reproducible.
+    number_of_numerical_samples : int
+        Number of comparison samples. ``0`` groups by canonicalized numerators alone and
+        requires ``check_canonical_numerator=True``. With numerical sampling
+        (``number_of_numerical_samples > 0``), up_to_scalar needs at least two,
+        since one sample makes any two nonzero numerators look proportional; identical
+        and up_to_sign accept one with a warning.
+    differentiate_particle_masses_only : bool
+        Class internal lines by mass and spin only, so lines of different species with
+        the same mass and statistics, such as massless quarks of different flavours, can
+        be mapped onto each other. False requires the exact particle on every line.
+    fully_numerical_substitution : bool
+        Substitute integer-valued complex numbers for the model parameters, and 3 for the
+        number of colours, as well as for the kinematics at each sample, so the samples
+        compare as exact numbers. False keeps the model parameters symbolic and compares
+        the samples exactly as expressions in them. Neither compares floating-point
+        values.
+    check_canonical_numerator : bool
+        Also compare canonicalized numerators; pairs they do not match are still compared
+        at the numerical samples, if any.
+    symmetric_polarizations : bool
+        Reuse the external wavefunction samples of a sewn state for both of its sides,
+        so the amplitude and conjugate-amplitude legs of one particle see the same
+        polarization.
+    identify_equal_denominators : bool
+        Let lines of uncut diagrams with equal propagator denominators share a class
+        whatever their species. Turn it off when line weights depend on more than the
+        denominator, as in a thermal medium.
+
+    Raises
+    ------
+    TypeError
+        If mode is not a string.
+    ValueError
+        If mode is not one of the four grouping modes.
     """
     def __new__(cls, mode: typing.Literal['none', 'identical', 'up_to_sign', 'up_to_scalar'] = 'none', *, numerical_sample_seed: builtins.int = 3, number_of_numerical_samples: builtins.int = 5, differentiate_particle_masses_only: builtins.bool = True, fully_numerical_substitution: builtins.bool = False, check_canonical_numerator: builtins.bool = False, symmetric_polarizations: builtins.bool = False, identify_equal_denominators: builtins.bool = True) -> Grouping:
         r"""
@@ -6142,20 +6411,31 @@ class Grouping:
             Numerator equivalence relation; ``"none"`` (the default) keeps every diagram in
             its own group.
         numerical_sample_seed : int
-            Seed for deterministic numerical comparison samples.
+            Seed of the random kinematic points at which numerators are compared, so a
+            grouping is reproducible.
         number_of_numerical_samples : int
-            Number of comparison samples. up_to_scalar needs at least two, since one sample
-            makes any two nonzero numerators look proportional; identical and up_to_sign
-            accept one with a warning.
+            Number of comparison samples. ``0`` groups by canonicalized numerators alone and
+            requires ``check_canonical_numerator=True``. With numerical sampling
+            (``number_of_numerical_samples > 0``), up_to_scalar needs at least two,
+            since one sample makes any two nonzero numerators look proportional; identical
+            and up_to_sign accept one with a warning.
         differentiate_particle_masses_only : bool
-            Distinguish particle masses while sharing other substitutions.
+            Class internal lines by mass and spin only, so lines of different species with
+            the same mass and statistics, such as massless quarks of different flavours, can
+            be mapped onto each other. False requires the exact particle on every line.
         fully_numerical_substitution : bool
-            Substitute all supported numerator variables numerically.
+            Substitute integer-valued complex numbers for the model parameters, and 3 for the
+            number of colours, as well as for the kinematics at each sample, so the samples
+            compare as exact numbers. False keeps the model parameters symbolic and compares
+            the samples exactly as expressions in them. Neither compares floating-point
+            values.
         check_canonical_numerator : bool
             Also compare canonicalized numerators; pairs they do not match are still compared
-            at the numerical samples.
+            at the numerical samples, if any.
         symmetric_polarizations : bool
-            Use symmetric external polarization treatment during comparison.
+            Reuse the external wavefunction samples of a sewn state for both of its sides,
+            so the amplitude and conjugate-amplitude legs of one particle see the same
+            polarization.
         identify_equal_denominators : bool
             Let lines of uncut diagrams with equal propagator denominators share a class
             whatever their species. Turn it off when line weights depend on more than the
@@ -6873,6 +7153,29 @@ class NumeratorOptions:
     >>> from symbolica.community import hepkit as hep
     >>> options = hep.diagram.NumeratorOptions(name_prefix="sample")
     >>> assert options.prefactor == 1 and "sample" in repr(options.name_prefix)
+
+    Parameters
+    ----------
+    prefactor : Expression | None
+        Overall factor multiplied into the numerator of every diagram, such as a
+        coupling or normalization convention; None uses 1.
+    projector : Expression | None
+        Replacement for the automatically generated external-state projector, the
+        product of the external spinors and polarization vectors in each numerator;
+        ``E("1")`` disables the external wavefunctions. None generates the physical
+        wavefunction of every external leg.
+    name_prefix : Naming | str | None
+        Diagram names: a prefix such as ``"D"`` names them ``D0``, ``D1``, ... exactly as
+        ``Naming.named("D")``, and None requests no names.
+    filter_zero_color : bool
+        True removes every diagram whose color factor vanishes exactly, such as one with
+        a single gluon attached to a closed quark loop, where the trace of one generator
+        is zero. False, the default, keeps them.
+    loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
+        Explicit loop-momentum bases, as pairs of a diagram (a ``FeynmanDiagram``, its
+        stable ID string or its name) and the indices of the edges whose momenta become
+        its independent loop momenta, one edge per loop. Unlisted diagrams keep their
+        automatically chosen basis.
     """
     @property
     def prefactor(self) -> Expression:
@@ -6926,16 +7229,25 @@ class NumeratorOptions:
         Parameters
         ----------
         prefactor : Expression | None
-            Global numerator prefactor; None uses one.
+            Overall factor multiplied into the numerator of every diagram, such as a
+            coupling or normalization convention; None uses 1.
         projector : Expression | None
-            Optional numerator projector.
+            Replacement for the automatically generated external-state projector, the
+            product of the external spinors and polarization vectors in each numerator;
+            ``E("1")`` disables the external wavefunctions. None generates the physical
+            wavefunction of every external leg.
         name_prefix : Naming | str | None
             Diagram names: a prefix such as ``"D"`` names them ``D0``, ``D1``, ... exactly as
             ``Naming.named("D")``, and None requests no names.
         filter_zero_color : bool
-            Remove diagrams whose constructed color numerator vanishes.
+            True removes every diagram whose color factor vanishes exactly, such as one with
+            a single gluon attached to a closed quark loop, where the trace of one generator
+            is zero. False, the default, keeps them.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            Loop-momentum edge indices keyed by a diagram, stable ID string, or explicit name.
+            Explicit loop-momentum bases, as pairs of a diagram (a ``FeynmanDiagram``, its
+            stable ID string or its name) and the indices of the edges whose momenta become
+            its independent loop momenta, one edge per loop. Unlisted diagrams keep their
+            automatically chosen basis.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -6959,6 +7271,24 @@ class Orders:
     >>> from symbolica.community import hepkit as hep
     >>> orders = hep.diagram.Orders().min("QED", 3).max("QED", 2)
     >>> assert orders.is_empty()
+
+    Parameters
+    ----------
+    plain : Mapping[str, Range | int | tuple[int, int | None]] | None
+        Bounds on coupling powers of each amplitude or generated diagram. An int is an
+        exact power and a pair matches Range.between, or Range.at_least for a None maximum.
+    squared : Mapping[str, Range | int | tuple[int, int | None]] | None
+        Bounds on the summed coupling powers of each interfering pair of an amplitude
+        and a conjugate amplitude, that is on the orders of the squared matrix element,
+        keyed by coupling-order name. An int is an exact power and a pair an inclusive
+        ``(minimum, maximum)`` range, with None for no maximum.
+    perturbative : Mapping[str, int] | None
+        Cross sections only: perturbative powers, keyed by coupling-order name, of the
+        unresolved radiation a physical cut may carry beyond the requested final state.
+        A cut matches when its extra particles number at most the sum of the powers and
+        are all massless particles of vertex rules carrying one of the named orders, so
+        ``{"QCD": 1}`` admits one extra gluon or massless quark, as in a real-emission
+        correction.
     """
     def __new__(cls, *, plain: typing.Optional[typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, squared: typing.Optional[typing.Mapping[builtins.str, Range | builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, perturbative: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None) -> Orders:
         r"""
@@ -6976,10 +7306,17 @@ class Orders:
             Bounds on coupling powers of each amplitude or generated diagram. An int is an
             exact power and a pair matches Range.between, or Range.at_least for a None maximum.
         squared : Mapping[str, Range | int | tuple[int, int | None]] | None
-            Bounds on summed coupling powers of interfering amplitude pairs, with the same
-            shorthands as plain.
+            Bounds on the summed coupling powers of each interfering pair of an amplitude
+            and a conjugate amplitude, that is on the orders of the squared matrix element,
+            keyed by coupling-order name. An int is an exact power and a pair an inclusive
+            ``(minimum, maximum)`` range, with None for no maximum.
         perturbative : Mapping[str, int] | None
-            Perturbative expansion powers for cross-section cut-content resolution.
+            Cross sections only: perturbative powers, keyed by coupling-order name, of the
+            unresolved radiation a physical cut may carry beyond the requested final state.
+            A cut matches when its extra particles number at most the sum of the powers and
+            are all massless particles of vertex rules carrying one of the named orders, so
+            ``{"QCD": 1}`` admits one extra gluon or massless quark, as in a real-emission
+            correction.
         """
     def max(self, name: builtins.str, maximum: builtins.int) -> Orders:
         r"""
@@ -7752,69 +8089,157 @@ class Process:
         Parameters
         ----------
         loops : Loops | int | tuple[int, int]
-            Number of loops, such as ``1``, or an inclusive ``(minimum, maximum)`` range;
-            both mean ``Loops.total(...)``. An explicit Loops must count total loops.
+            Loop order of the amplitude diagrams: an int such as ``1`` asks for exactly that many
+            loops, and an inclusive ``(minimum, maximum)`` pair such as ``(0, 1)`` for trees and
+            one-loop diagrams together. Both mean ``Loops.total(...)``; an explicit ``Loops`` must
+            count total loops.
         orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-            Coupling-order constraints. A mapping such as ``{"QED": 2}`` constrains plain
-            orders, exactly as ``Orders(plain=...)``; use Orders for squared orders.
+            Coupling-order constraints on each diagram, keyed by the coupling-order names of the
+            model such as ``"QCD"`` or ``"QED"``: the powers of the vertex couplings of a diagram
+            add up and must lie in the given range. In a mapping such as ``{"QED": 2}``, an int is
+            an exact power and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum; a mapping constrains plain orders exactly as ``Orders(plain=...)``. Pass an
+            ``Orders`` to constrain squared orders of interfering amplitude pairs as well. None
+            imposes no constraint.
         restrict : Restrict or None, optional
-            Allowed or excluded particles and vertices, checked against the model. Mutually
-            exclusive with the four restriction keywords below.
+            Particle and vertex restrictions, ``Restrict(...)`` with the four clauses below,
+            checked against the model. None restricts nothing. Mutually exclusive with the four
+            restriction keywords below, which build the same ``Restrict`` inline.
         only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
-            Inline Restrict clause: allowed internal particle species.
+            Inline ``Restrict`` clause: the particle species, given as particles, selectors,
+            names or PDG codes, that the diagrams may contain; antiparticles are included. Only
+            vertex rules whose particles all belong to this set are used, so the external
+            particles must be listed too. An empty list allows no particle.
         exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
-            Inline Restrict clause: excluded internal particle species.
+            Inline ``Restrict`` clause: particle species, with their antiparticles, that no
+            diagram may contain. Every vertex rule involving one is dropped, so the species
+            appears neither as a propagator nor at a vertex; excluding an external particle leaves
+            no diagram.
         only_vertices : sequence[VertexRule | str] or None, optional
-            Inline Restrict clause: allowed vertex rules.
+            Inline ``Restrict`` clause: the vertex rules, given as ``VertexRule`` records or model
+            rule names, that the diagrams may use; every other interaction is dropped. An empty
+            list allows no vertex.
         exclude_vertices : sequence[VertexRule | str] or None, optional
-            Inline Restrict clause: excluded vertex rules.
+            Inline ``Restrict`` clause: vertex rules, given as ``VertexRule`` records or model
+            rule names, that no diagram may use.
         topology : TopologyRules or None, optional
-            Topology rules such as ``TopologyRules.one_pi()``; None keeps every topology.
-            Mutually exclusive with the topology keywords below.
+            Complete topology rules, such as ``TopologyRules.one_pi()`` or
+            ``TopologyRules.amputated()``. None, the default, uses ``TopologyRules()`` unless the inline topology keywords
+            below are given: it vetoes no insertion, but its ``zero_flow_edges=False`` excludes
+            zero-momentum bridges such as tadpole stems, and with them the tadpoles hanging from
+            them, unless enabled. Mutually exclusive with those keywords, which build the rules inline: they start from
+            ``TopologyRules.qgraf(qgraf)``, from ``TopologyRules.amputated()`` for
+            ``amputated=True``, or from ``TopologyRules()``, and each given field keyword
+            overrides its field of that start.
         one_pi : bool | 'loops' or None, optional
-            Inline topology field: True keeps one-particle irreducible (1PI) diagrams at every
-            loop order, and ``"loops"`` keeps trees and requires 1PI from one loop on.
-            Mutually exclusive with bridges and qgraf.
+            Inline topology field for one-particle irreducibility (1PI): a 1PI diagram has no
+            bridge, an internal propagator whose removal disconnects it. True keeps only 1PI
+            diagrams at every loop order, which removes tree-level exchanges, self-energy and other
+            loop insertions on external legs and tadpoles hanging from a bridge. ``"loops"`` keeps
+            every tree diagram and requires 1PI from one loop on, for intervals such as
+            ``loops=(0, 1)``. False imposes no 1PI cut, keeping any number of bridges. Equivalent to
+            ``bridges="one_pi"`` or ``bridges="one_pi_in_loops"``; mutually exclusive with bridges
+            and qgraf.
         amputated : bool or None, optional
-            Inline topology preset: True starts from ``TopologyRules.amputated()``, vetoing
-            self-energy insertions on external legs, tadpoles and snails.
+            Inline topology preset for amputated Green's functions: True starts from
+            ``TopologyRules.amputated()``, which vetoes self-energy insertions on external legs,
+            tadpoles and snails of every mass (``"all"``) but keeps one-particle-reducible
+            diagrams such as tree-level exchanges; False starts from ``TopologyRules()`` (where
+            ``zero_flow_edges=False`` still drops tadpole stems unless enabled). Field keywords
+            such as ``snails="massive"`` override the preset;
+            mutually exclusive with qgraf.
         qgraf : str | sequence[str] or None, optional
-            Inline topology preset: QGRAF options, as in ``TopologyRules.qgraf``. Mutually
-            exclusive with one_pi, amputated and bridges.
+            Inline topology preset: QGRAF ``options`` keywords, one string or a sequence, as in
+            ``TopologyRules.qgraf``: ``"onepi"`` requires one-particle-irreducible diagrams,
+            ``"onshell"`` vetoes every loop insertion on an external leg (``leg_insertions``),
+            ``"notadpole"`` vetoes tadpoles, and ``"nosnail"`` vetoes snails and, since QGRAF
+            counts a tadpole as a snail at the end of its stem, tadpoles too. The options commute.
+            Other QGRAF options, such as ``"nosigma"``, ``"floop"`` or ``"topol"``, raise
+            ValueError. Field keywords such as ``self_loops=`` override the preset; mutually exclusive with one_pi, amputated and bridges.
         bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
-            Inline topology field: bridge policy; an int ``n`` means ``Bridges.at_most(n)``.
+            Inline topology field: how many bridges a diagram may contain, a bridge being
+            an internal propagator whose removal disconnects the diagram; dangling external legs
+            never count. ``"any"`` allows any number, ``"one_pi"`` none, giving 1PI diagrams,
+            ``"one_pi_in_loops"`` none from one loop on while tree diagrams stay unrestricted, and
+            an int ``n`` at most ``n``, as ``Bridges.at_most(n)``. None keeps the policy of the
+            start, any number by default. Mutually exclusive with one_pi and qgraf.
         self_loops : bool or None, optional
-            Inline topology field: allow graph edges joining a vertex to itself.
+            Inline topology field: whether a propagator may start and end at the same vertex, a
+            one-edge loop such as the snail of a quartic vertex. None keeps the value of the
+            start, True by default.
         zero_flow_edges : bool or None, optional
-            Inline topology field: allow edges carrying identically zero momentum.
+            Inline topology field: whether a diagram may contain bridges that carry identically
+            zero momentum because no external leg lies beyond them, such as the stem of a tadpole
+            or a bridge of a vacuum diagram. None keeps the value of the start, False by default,
+            so these bridges and the tadpoles hanging from them are absent unless enabled; QGRAF
+            keeps them.
         max_vertices : int or None, optional
-            Inline topology field: upper bound on the number of internal vertices.
+            Inline topology field: the largest number of internal interaction vertices a diagram
+            may have. Models with one- or two-point vertex rules, such as mass insertions, need a
+            bound to keep the search finite. None keeps the bound of the start, none by default.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-            Inline topology field: veto of self-energy insertions on external legs whose loop
-            carries the leg momentum, as GammaLoop's ``--filter-selfenergies``.
+            Inline topology field: veto of self-energy insertions on external legs, as GammaLoop's
+            ``--filter-selfenergies``: a loop correction that an internal bridge cuts off together
+            with exactly one external leg and whose loop carries that leg's momentum. An insertion
+            has the mass of its leg: ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. In a two-point function both legs need the vetoed mass. Snails and
+            tadpoles on a leg carry no leg momentum and are left to snails and tadpoles. None
+            keeps the veto of the start.
         leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-            Inline topology field: veto of every loop insertion on an external leg, snails and
-            tadpoles cut off with the leg included, as QGRAF's ``onshell``.
+            Inline topology field: veto of every loop insertion on an external leg, as QGRAF's
+            ``onshell``: an internal bridge that cuts off exactly one external leg together with
+            at least one loop of any kind. Besides the self-energy insertions this covers the
+            snails and tadpoles cut off with that leg, but not a snail at a vertex holding two
+            legs or a tadpole on a propagator between legs. An insertion has the mass of its leg:
+            ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
         tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-            Inline topology field: tadpole veto.
+            Inline topology field: veto of tadpoles, loops that carry no external momentum and
+            hang from the momentum-carrying rest of the diagram through bridges. A tadpole has
+            the mass of the lines it is attached to, massive if any of them is massive: ``"massless"`` vetoes tadpoles on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. Tadpoles hanging from a zero-momentum bridge exist only with
+            ``zero_flow_edges=True``, and the loops of a vacuum diagram count as a tadpole on a
+            massive line. None keeps the veto of the start.
         snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-            Inline topology field: snail veto.
+            Inline topology field: veto of snails, loops that carry no external momentum and
+            touch the momentum-carrying rest of the diagram, or another such loop, at a single
+            vertex, such as a self-loop at a quartic vertex. A snail has the mass of the lines at
+            that vertex, massive if any of them is massive: ``"massless"`` vetoes snails on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
         fermion_loops : Range | int | tuple[int, int | None] or None, optional
-            Inline topology field: allowed number of closed fermion loops.
+            Inline topology field: the allowed number of closed fermion loops, fermion lines that
+            close on themselves and each contribute a factor of -1 and a spinor trace; ghost loops
+            do not count. An int is an exact count and a pair an inclusive ``(minimum, maximum)``
+            range, with None for no maximum, so ``fermion_loops=0`` keeps only diagrams without
+            closed fermion loops. None keeps the range of the start, unrestricted by default.
         factorized_loops : Range | int | tuple[int, int | None] or None, optional
-            Inline topology field: allowed number of factorized loops.
+            Inline topology field: the allowed number of factorized loops, the loop blocks
+            (biconnected components containing a cycle) through which the momentum of at most one
+            external leg flows: vacuum bubbles, snails, tadpoles and self-energy insertions on
+            external legs, but not a propagator correction between two groups of legs. An int is
+            an exact count and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum. None keeps the range of the start, unrestricted by default.
         symmetrize : Symmetrize or None, optional
-            Symmetrize over permutations of the external legs; off by default.
+            External-leg symmetrization, such as ``Symmetrize.INITIAL | Symmetrize.FINAL``:
+            external legs of one species in a symmetrized state become interchangeable, so
+            diagrams that differ only by permuting them are generated once instead of once per
+            labelling. Fermion and ghost legs join only with ``Symmetrize.EXTERNAL_FERMIONS``,
+            and ``Symmetrize.LEFT_RIGHT`` also permutes legs across the two states when both are
+            symmetrized. None, the default, keeps every external leg distinguishable.
         prune_skeletons : Callable[[SkeletonView], bool] or None, optional
-            Called on partial particle-agnostic topologies while they grow; return False to
-            prune the topology and every diagram grown from it. Same as
-            ``AmplitudeRequest.prune_skeletons``.
+            Hereditary topology predicate, called with a ``SkeletonView`` of every partial,
+            particle-agnostic topology while the search grows it. Returning False prunes that
+            topology and every diagram grown from it, so a rejection must hold for all extensions.
+            Equivalent to registering it with the request's ``prune_skeletons`` decorator.
         prune_dressings : Callable[[DressingView], bool] or None, optional
-            Called on partial particle assignments; return False to prune the assignment and
-            every refinement. Same as ``AmplitudeRequest.prune_dressings``.
+            Hereditary particle-assignment predicate, called with a ``DressingView`` of every
+            partial assignment of particles to a topology. Returning False prunes that assignment
+            and every refinement of it. Equivalent to registering it with the request's
+            ``prune_dressings`` decorator.
         select : Callable[[GenerationDiagramView], bool] or None, optional
-            Called once on every complete diagram; return False to drop it. Same as
-            ``AmplitudeRequest.select``.
+            Terminal predicate, called once with a ``GenerationDiagramView`` of every complete
+            diagram; returning False drops that diagram. Unlike the pruning hooks it need not be
+            hereditary. Equivalent to registering it with the request's ``select`` decorator.
 
         Raises
         ------
@@ -7847,37 +8272,195 @@ class Process:
 
         Parameters
         ----------
-        loops, orders, restrict, symmetrize : see ``Process.amplitude_request``
-            Loop order, coupling orders, restrictions and external-leg symmetrization.
-        only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.amplitude_request``
-            Inline Restrict clauses.
-        topology, one_pi, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.amplitude_request``
-            Topology rules, or their inline presets and fields.
-        max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.amplitude_request``
-            Further inline topology fields.
-        prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
-            Generation hooks.
+        loops : Loops | int | tuple[int, int]
+            Loop order of the amplitude diagrams: an int such as ``1`` asks for exactly that many
+            loops, and an inclusive ``(minimum, maximum)`` pair such as ``(0, 1)`` for trees and
+            one-loop diagrams together. Both mean ``Loops.total(...)``; an explicit ``Loops`` must
+            count total loops.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Coupling-order constraints on each diagram, keyed by the coupling-order names of the
+            model such as ``"QCD"`` or ``"QED"``: the powers of the vertex couplings of a diagram
+            add up and must lie in the given range. In a mapping such as ``{"QED": 2}``, an int is
+            an exact power and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum; a mapping constrains plain orders exactly as ``Orders(plain=...)``. Pass an
+            ``Orders`` to constrain squared orders of interfering amplitude pairs as well. None
+            imposes no constraint.
+        restrict : Restrict or None, optional
+            Particle and vertex restrictions, ``Restrict(...)`` with the four clauses below,
+            checked against the model. None restricts nothing. Mutually exclusive with the four
+            restriction keywords below, which build the same ``Restrict`` inline.
+        only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline ``Restrict`` clause: the particle species, given as particles, selectors,
+            names or PDG codes, that the diagrams may contain; antiparticles are included. Only
+            vertex rules whose particles all belong to this set are used, so the external
+            particles must be listed too. An empty list allows no particle.
+        exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline ``Restrict`` clause: particle species, with their antiparticles, that no
+            diagram may contain. Every vertex rule involving one is dropped, so the species
+            appears neither as a propagator nor at a vertex; excluding an external particle leaves
+            no diagram.
+        only_vertices : sequence[VertexRule | str] or None, optional
+            Inline ``Restrict`` clause: the vertex rules, given as ``VertexRule`` records or model
+            rule names, that the diagrams may use; every other interaction is dropped. An empty
+            list allows no vertex.
+        exclude_vertices : sequence[VertexRule | str] or None, optional
+            Inline ``Restrict`` clause: vertex rules, given as ``VertexRule`` records or model
+            rule names, that no diagram may use.
+        topology : TopologyRules or None, optional
+            Complete topology rules, such as ``TopologyRules.one_pi()`` or
+            ``TopologyRules.amputated()``. None, the default, uses ``TopologyRules()`` unless the inline topology keywords
+            below are given: it vetoes no insertion, but its ``zero_flow_edges=False`` excludes
+            zero-momentum bridges such as tadpole stems, and with them the tadpoles hanging from
+            them, unless enabled. Mutually exclusive with those keywords, which build the rules inline: they start from
+            ``TopologyRules.qgraf(qgraf)``, from ``TopologyRules.amputated()`` for
+            ``amputated=True``, or from ``TopologyRules()``, and each given field keyword
+            overrides its field of that start.
+        one_pi : bool | 'loops' or None, optional
+            Inline topology field for one-particle irreducibility (1PI): a 1PI diagram has no
+            bridge, an internal propagator whose removal disconnects it. True keeps only 1PI
+            diagrams at every loop order, which removes tree-level exchanges, self-energy and other
+            loop insertions on external legs and tadpoles hanging from a bridge. ``"loops"`` keeps
+            every tree diagram and requires 1PI from one loop on, for intervals such as
+            ``loops=(0, 1)``. False imposes no 1PI cut, keeping any number of bridges. Equivalent to
+            ``bridges="one_pi"`` or ``bridges="one_pi_in_loops"``; mutually exclusive with bridges
+            and qgraf.
+        amputated : bool or None, optional
+            Inline topology preset for amputated Green's functions: True starts from
+            ``TopologyRules.amputated()``, which vetoes self-energy insertions on external legs,
+            tadpoles and snails of every mass (``"all"``) but keeps one-particle-reducible
+            diagrams such as tree-level exchanges; False starts from ``TopologyRules()`` (where
+            ``zero_flow_edges=False`` still drops tadpole stems unless enabled). Field keywords
+            such as ``snails="massive"`` override the preset;
+            mutually exclusive with qgraf.
+        qgraf : str | sequence[str] or None, optional
+            Inline topology preset: QGRAF ``options`` keywords, one string or a sequence, as in
+            ``TopologyRules.qgraf``: ``"onepi"`` requires one-particle-irreducible diagrams,
+            ``"onshell"`` vetoes every loop insertion on an external leg (``leg_insertions``),
+            ``"notadpole"`` vetoes tadpoles, and ``"nosnail"`` vetoes snails and, since QGRAF
+            counts a tadpole as a snail at the end of its stem, tadpoles too. The options commute.
+            Other QGRAF options, such as ``"nosigma"``, ``"floop"`` or ``"topol"``, raise
+            ValueError. Field keywords such as ``self_loops=`` override the preset; mutually exclusive with one_pi, amputated and bridges.
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
+            Inline topology field: how many bridges a diagram may contain, a bridge being
+            an internal propagator whose removal disconnects the diagram; dangling external legs
+            never count. ``"any"`` allows any number, ``"one_pi"`` none, giving 1PI diagrams,
+            ``"one_pi_in_loops"`` none from one loop on while tree diagrams stay unrestricted, and
+            an int ``n`` at most ``n``, as ``Bridges.at_most(n)``. None keeps the policy of the
+            start, any number by default. Mutually exclusive with one_pi and qgraf.
+        self_loops : bool or None, optional
+            Inline topology field: whether a propagator may start and end at the same vertex, a
+            one-edge loop such as the snail of a quartic vertex. None keeps the value of the
+            start, True by default.
+        zero_flow_edges : bool or None, optional
+            Inline topology field: whether a diagram may contain bridges that carry identically
+            zero momentum because no external leg lies beyond them, such as the stem of a tadpole
+            or a bridge of a vacuum diagram. None keeps the value of the start, False by default,
+            so these bridges and the tadpoles hanging from them are absent unless enabled; QGRAF
+            keeps them.
+        max_vertices : int or None, optional
+            Inline topology field: the largest number of internal interaction vertices a diagram
+            may have. Models with one- or two-point vertex rules, such as mass insertions, need a
+            bound to keep the search finite. None keeps the bound of the start, none by default.
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of self-energy insertions on external legs, as GammaLoop's
+            ``--filter-selfenergies``: a loop correction that an internal bridge cuts off together
+            with exactly one external leg and whose loop carries that leg's momentum. An insertion
+            has the mass of its leg: ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. In a two-point function both legs need the vetoed mass. Snails and
+            tadpoles on a leg carry no leg momentum and are left to snails and tadpoles. None
+            keeps the veto of the start.
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of every loop insertion on an external leg, as QGRAF's
+            ``onshell``: an internal bridge that cuts off exactly one external leg together with
+            at least one loop of any kind. Besides the self-energy insertions this covers the
+            snails and tadpoles cut off with that leg, but not a snail at a vertex holding two
+            legs or a tadpole on a propagator between legs. An insertion has the mass of its leg:
+            ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of tadpoles, loops that carry no external momentum and
+            hang from the momentum-carrying rest of the diagram through bridges. A tadpole has
+            the mass of the lines it is attached to, massive if any of them is massive: ``"massless"`` vetoes tadpoles on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. Tadpoles hanging from a zero-momentum bridge exist only with
+            ``zero_flow_edges=True``, and the loops of a vacuum diagram count as a tadpole on a
+            massive line. None keeps the veto of the start.
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of snails, loops that carry no external momentum and
+            touch the momentum-carrying rest of the diagram, or another such loop, at a single
+            vertex, such as a self-loop at a quartic vertex. A snail has the mass of the lines at
+            that vertex, massive if any of them is massive: ``"massless"`` vetoes snails on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
+        fermion_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: the allowed number of closed fermion loops, fermion lines that
+            close on themselves and each contribute a factor of -1 and a spinor trace; ghost loops
+            do not count. An int is an exact count and a pair an inclusive ``(minimum, maximum)``
+            range, with None for no maximum, so ``fermion_loops=0`` keeps only diagrams without
+            closed fermion loops. None keeps the range of the start, unrestricted by default.
+        factorized_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: the allowed number of factorized loops, the loop blocks
+            (biconnected components containing a cycle) through which the momentum of at most one
+            external leg flows: vacuum bubbles, snails, tadpoles and self-energy insertions on
+            external legs, but not a propagator correction between two groups of legs. An int is
+            an exact count and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum. None keeps the range of the start, unrestricted by default.
+        symmetrize : Symmetrize or None, optional
+            External-leg symmetrization, such as ``Symmetrize.INITIAL | Symmetrize.FINAL``:
+            external legs of one species in a symmetrized state become interchangeable, so
+            diagrams that differ only by permuting them are generated once instead of once per
+            labelling. Fermion and ghost legs join only with ``Symmetrize.EXTERNAL_FERMIONS``,
+            and ``Symmetrize.LEFT_RIGHT`` also permutes legs across the two states when both are
+            symmetrized. None, the default, keeps every external leg distinguishable.
+        prune_skeletons : Callable[[SkeletonView], bool] or None, optional
+            Hereditary topology predicate, called with a ``SkeletonView`` of every partial,
+            particle-agnostic topology while the search grows it. Returning False prunes that
+            topology and every diagram grown from it, so a rejection must hold for all extensions.
+            Equivalent to registering it with the request's ``prune_skeletons`` decorator.
+        prune_dressings : Callable[[DressingView], bool] or None, optional
+            Hereditary particle-assignment predicate, called with a ``DressingView`` of every
+            partial assignment of particles to a topology. Returning False prunes that assignment
+            and every refinement of it. Equivalent to registering it with the request's
+            ``prune_dressings`` decorator.
+        select : Callable[[GenerationDiagramView], bool] or None, optional
+            Terminal predicate, called once with a ``GenerationDiagramView`` of every complete
+            diagram; returning False drops that diagram. Unlike the pruning hooks it need not be
+            hereditary. Equivalent to registering it with the request's ``select`` decorator.
         dimension : Expression | int | None
-            AmplitudeOptions field: Lorentz dimension; None keeps the default.
+            AmplitudeOptions field: spacetime dimension of the Lorentz indices of the amplitude: a
+            non-negative integer such as ``4``, a symbol such as ``D`` for dimensional
+            regularization, or a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.
         real : sequence[Expression] | None
-            AmplitudeOptions field: additional expressions treated as real under complex
-            conjugation.
+            AmplitudeOptions field: further expressions, such as masses or couplings, that complex
+            conjugation treats as real, for example when ``Amplitude.squared()`` multiplies the
+            amplitude by its conjugate.
         prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor.
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1.
         projector : Expression | None
-            NumeratorOptions field: optional numerator projector.
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg.
         name_prefix : Naming | str | None
-            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
-            None requests no names.
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed.
         filter_zero_color : bool
-            NumeratorOptions field: True removes diagrams whose color numerator vanishes.
-            Defaults to False.
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis.
         run : Run | None
-            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
         threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
 
         Raises
         ------
@@ -7921,67 +8504,159 @@ class Process:
         Parameters
         ----------
         loops : Loops | int | tuple[int, int]
-            Number of loops of the forward graph, or an inclusive ``(minimum, maximum)``
-            range; both mean ``Loops.forward(...)``. An explicit Loops must be forward.
+            Loop order of the forward-scattering graphs, which glue each amplitude to a complex
+            conjugate amplitude along the cut: a tree-level two-particle final state already gives
+            a one-loop forward graph. An int asks for exactly that many loops and an inclusive
+            ``(minimum, maximum)`` pair for a range; both mean ``Loops.forward(...)``, and an
+            explicit ``Loops`` must be forward.
         orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-            Plain, squared, and perturbative coupling-order constraints. A mapping such as
-            ``{"QED": 2}`` constrains plain orders, exactly as ``Orders(plain=...)``.
+            Coupling-order constraints, keyed by the coupling-order names of the model such as
+            ``"QCD"`` or ``"QED"``. In a mapping such as ``{"QED": 2}``, an int is an exact power
+            and a pair an inclusive ``(minimum, maximum)`` range, with None for no maximum; a
+            mapping constrains plain orders exactly as ``Orders(plain=...)``. Pass an ``Orders``
+            for squared orders of the interfering amplitude pairs and for the perturbative
+            expansion powers that resolve the content of each cut. None imposes no constraint.
         restrict : Restrict or None, optional
-            Allowed or excluded particles and vertices, checked against the model. Mutually
-            exclusive with the four restriction keywords below.
+            Particle and vertex restrictions, ``Restrict(...)`` with the four clauses below,
+            checked against the model. None restricts nothing. Mutually exclusive with the four
+            restriction keywords below, which build the same ``Restrict`` inline.
         only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
-            Inline Restrict clause: allowed internal particle species.
+            Inline ``Restrict`` clause: the particle species, given as particles, selectors,
+            names or PDG codes, that the diagrams may contain; antiparticles are included. Only
+            vertex rules whose particles all belong to this set are used, so the external
+            particles must be listed too. An empty list allows no particle.
         exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
-            Inline Restrict clause: excluded internal particle species.
+            Inline ``Restrict`` clause: particle species, with their antiparticles, that no
+            diagram may contain. Every vertex rule involving one is dropped, so the species
+            appears neither as a propagator nor at a vertex; excluding an external particle leaves
+            no diagram.
         only_vertices : sequence[VertexRule | str] or None, optional
-            Inline Restrict clause: allowed vertex rules.
+            Inline ``Restrict`` clause: the vertex rules, given as ``VertexRule`` records or model
+            rule names, that the diagrams may use; every other interaction is dropped. An empty
+            list allows no vertex.
         exclude_vertices : sequence[VertexRule | str] or None, optional
-            Inline Restrict clause: excluded vertex rules.
+            Inline ``Restrict`` clause: vertex rules, given as ``VertexRule`` records or model
+            rule names, that no diagram may use.
         topology : TopologyRules or None, optional
-            Topology rules for the forward graphs; None keeps every topology. Mutually
-            exclusive with the topology keywords below.
+            Complete topology rules for the forward-scattering graphs, such as
+            ``TopologyRules.amputated()``. None, the default, uses ``TopologyRules()`` unless the inline topology keywords
+            below are given: it vetoes no insertion, but its ``zero_flow_edges=False`` excludes
+            zero-momentum bridges such as tadpole stems, and with them the tadpoles hanging from
+            them, unless enabled. Mutually exclusive with those keywords, which build the rules inline: they start from
+            ``TopologyRules.qgraf(qgraf)``, from ``TopologyRules.amputated()`` for
+            ``amputated=True``, or from ``TopologyRules()``, and each given field keyword
+            overrides its field of that start.
         amputated : bool or None, optional
-            Inline topology preset: True starts from ``TopologyRules.amputated()``.
+            Inline topology preset for amputated Green's functions: True starts from
+            ``TopologyRules.amputated()``, which vetoes self-energy insertions on external legs,
+            tadpoles and snails of every mass (``"all"``) but keeps one-particle-reducible
+            diagrams such as tree-level exchanges; False starts from ``TopologyRules()`` (where
+            ``zero_flow_edges=False`` still drops tadpole stems unless enabled). Field keywords
+            such as ``snails="massive"`` override the preset;
+            mutually exclusive with qgraf.
         qgraf : str | sequence[str] or None, optional
-            Inline topology preset: QGRAF options, as in ``TopologyRules.qgraf``. Mutually
-            exclusive with amputated and bridges.
+            Inline topology preset: QGRAF ``options`` keywords, one string or a sequence, as in
+            ``TopologyRules.qgraf``: ``"onepi"`` requires one-particle-irreducible diagrams,
+            ``"onshell"`` vetoes every loop insertion on an external leg (``leg_insertions``),
+            ``"notadpole"`` vetoes tadpoles, and ``"nosnail"`` vetoes snails and, since QGRAF
+            counts a tadpole as a snail at the end of its stem, tadpoles too. The options commute.
+            Other QGRAF options, such as ``"nosigma"``, ``"floop"`` or ``"topol"``, raise
+            ValueError. Field keywords such as ``self_loops=`` override the preset; mutually exclusive with amputated and bridges.
         bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
-            Inline topology field: bridge policy of the forward graphs; an int ``n`` means
-            ``Bridges.at_most(n)``.
+            Inline topology field for the forward-scattering graphs: how many bridges a diagram may contain, a bridge being
+            an internal propagator whose removal disconnects the diagram; dangling external legs
+            never count. ``"any"`` allows any number, ``"one_pi"`` none, giving 1PI diagrams,
+            ``"one_pi_in_loops"`` none from one loop on while tree diagrams stay unrestricted, and
+            an int ``n`` at most ``n``, as ``Bridges.at_most(n)``. None keeps the policy of the
+            start, any number by default. The forward graph of a two-particle final state has physical s-channel
+            bridges, which ``"one_pi_in_loops"`` can remove too; keep ``"any"`` or an explicit
+            bound for unrestricted cross sections. Mutually exclusive with qgraf.
         self_loops : bool or None, optional
-            Inline topology field: allow graph edges joining a vertex to itself.
+            Inline topology field: whether a propagator may start and end at the same vertex, a
+            one-edge loop such as the snail of a quartic vertex. None keeps the value of the
+            start, True by default.
         zero_flow_edges : bool or None, optional
-            Inline topology field: allow edges carrying identically zero momentum.
+            Inline topology field: whether a diagram may contain bridges that carry identically
+            zero momentum because no external leg lies beyond them, such as the stem of a tadpole
+            or a bridge of a vacuum diagram. None keeps the value of the start, False by default,
+            so these bridges and the tadpoles hanging from them are absent unless enabled; QGRAF
+            keeps them.
         max_vertices : int or None, optional
-            Inline topology field: upper bound on the number of internal vertices.
+            Inline topology field: the largest number of internal interaction vertices a diagram
+            may have. Models with one- or two-point vertex rules, such as mass insertions, need a
+            bound to keep the search finite. None keeps the bound of the start, none by default.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-            Inline topology field: veto of self-energy insertions on external legs whose loop
-            carries the leg momentum, as GammaLoop's ``--filter-selfenergies``.
+            Inline topology field: veto of self-energy insertions on external legs, as GammaLoop's
+            ``--filter-selfenergies``: a loop correction that an internal bridge cuts off together
+            with exactly one external leg and whose loop carries that leg's momentum. An insertion
+            has the mass of its leg: ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. In a two-point function both legs need the vetoed mass. Snails and
+            tadpoles on a leg carry no leg momentum and are left to snails and tadpoles. None
+            keeps the veto of the start.
         leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-            Inline topology field: veto of every loop insertion on an external leg, snails and
-            tadpoles cut off with the leg included, as QGRAF's ``onshell``.
+            Inline topology field: veto of every loop insertion on an external leg, as QGRAF's
+            ``onshell``: an internal bridge that cuts off exactly one external leg together with
+            at least one loop of any kind. Besides the self-energy insertions this covers the
+            snails and tadpoles cut off with that leg, but not a snail at a vertex holding two
+            legs or a tadpole on a propagator between legs. An insertion has the mass of its leg:
+            ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
         tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-            Inline topology field: tadpole veto.
+            Inline topology field: veto of tadpoles, loops that carry no external momentum and
+            hang from the momentum-carrying rest of the diagram through bridges. A tadpole has
+            the mass of the lines it is attached to, massive if any of them is massive: ``"massless"`` vetoes tadpoles on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. Tadpoles hanging from a zero-momentum bridge exist only with
+            ``zero_flow_edges=True``, and the loops of a vacuum diagram count as a tadpole on a
+            massive line. None keeps the veto of the start.
         snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-            Inline topology field: snail veto.
+            Inline topology field: veto of snails, loops that carry no external momentum and
+            touch the momentum-carrying rest of the diagram, or another such loop, at a single
+            vertex, such as a self-loop at a quartic vertex. A snail has the mass of the lines at
+            that vertex, massive if any of them is massive: ``"massless"`` vetoes snails on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
         fermion_loops : Range | int | tuple[int, int | None] or None, optional
-            Inline topology field: allowed number of closed fermion loops.
+            Inline topology field: the allowed number of closed fermion loops, fermion lines that
+            close on themselves and each contribute a factor of -1 and a spinor trace; ghost loops
+            do not count. An int is an exact count and a pair an inclusive ``(minimum, maximum)``
+            range, with None for no maximum, so ``fermion_loops=0`` keeps only diagrams without
+            closed fermion loops. None keeps the range of the start, unrestricted by default.
         factorized_loops : Range | int | tuple[int, int | None] or None, optional
-            Inline topology field: allowed number of factorized loops.
+            Inline topology field: the allowed number of factorized loops, the loop blocks
+            (biconnected components containing a cycle) through which the momentum of at most one
+            external leg flows: vacuum bubbles, snails, tadpoles and self-energy insertions on
+            external legs, but not a propagator correction between two groups of legs. An int is
+            an exact count and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum. None keeps the range of the start, unrestricted by default.
         cuts : Cuts or None, optional
-            Which physical cuts to keep; blobs and spectators are unrestricted by default.
+            Constraints on the physical cuts that split each forward-scattering graph into an
+            amplitude and a complex conjugate amplitude: the loops and coupling orders of each cut
+            amplitude, the numbers of blobs and spectators, sewn tadpoles and left-right
+            symmetrization. None keeps every physical cut, as ``Cuts()`` with unrestricted blobs
+            and no spectator cuts.
         symmetrize : Symmetrize or None, optional
-            Symmetrize over permutations of the external legs; off by default.
+            Beam symmetrization, the only symmetrization cross sections accept:
+            ``Symmetrize.INITIAL`` exchanges the two identical beams of a ``2 -> X`` process,
+            such as the gluons of ``g g -> H``, so forward-scattering graphs related by the
+            exchange are generated once; a repeated species among more than two incoming
+            particles raises GenerationError. ``Symmetrize.FINAL`` raises GenerationError, since
+            identical final-state particles are cut edges already counted by the graph
+            automorphisms, and so does ``Symmetrize.LEFT_RIGHT``; identify mirror-image graphs
+            with ``Cuts(symmetrize_left_right=True)`` instead. ``Symmetrize.EXTERNAL_FERMIONS``
+            has no effect. None, the default, keeps the beams distinguishable.
         prune_skeletons : Callable[[SkeletonView], bool] or None, optional
-            Called on partial particle-agnostic topologies while they grow; return False to
-            prune the topology and every diagram grown from it. Same as
-            ``CrossSectionRequest.prune_skeletons``.
+            Hereditary topology predicate, called with a ``SkeletonView`` of every partial,
+            particle-agnostic topology while the search grows it. Returning False prunes that
+            topology and every diagram grown from it, so a rejection must hold for all extensions.
+            Equivalent to registering it with the request's ``prune_skeletons`` decorator.
         prune_dressings : Callable[[DressingView], bool] or None, optional
-            Called on partial particle assignments; return False to prune the assignment and
-            every refinement. Same as ``CrossSectionRequest.prune_dressings``.
+            Hereditary particle-assignment predicate, called with a ``DressingView`` of every
+            partial assignment of particles to a topology. Returning False prunes that assignment
+            and every refinement of it. Equivalent to registering it with the request's
+            ``prune_dressings`` decorator.
         select : Callable[[GenerationDiagramView], bool] or None, optional
-            Called once on every complete diagram; return False to drop it. Same as
-            ``CrossSectionRequest.select``.
+            Terminal predicate, called once with a ``GenerationDiagramView`` of every complete
+            diagram; returning False drops that diagram. Unlike the pruning hooks it need not be
+            hereditary. Equivalent to registering it with the request's ``select`` decorator.
 
         Raises
         ------
@@ -8015,35 +8690,192 @@ class Process:
 
         Parameters
         ----------
-        loops, orders, restrict, symmetrize : see ``Process.amplitude_request``
-            Loop order, coupling orders, restrictions and external-leg symmetrization.
-        only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.amplitude_request``
-            Inline Restrict clauses.
-        topology, one_pi, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.amplitude_request``
-            Topology rules, or their inline presets and fields.
-        max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.amplitude_request``
-            Further inline topology fields.
-        prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
-            Generation hooks.
+        loops : Loops | int | tuple[int, int]
+            Loop order of the amplitude diagrams: an int such as ``1`` asks for exactly that many
+            loops, and an inclusive ``(minimum, maximum)`` pair such as ``(0, 1)`` for trees and
+            one-loop diagrams together. Both mean ``Loops.total(...)``; an explicit ``Loops`` must
+            count total loops.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Coupling-order constraints on each diagram, keyed by the coupling-order names of the
+            model such as ``"QCD"`` or ``"QED"``: the powers of the vertex couplings of a diagram
+            add up and must lie in the given range. In a mapping such as ``{"QED": 2}``, an int is
+            an exact power and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum; a mapping constrains plain orders exactly as ``Orders(plain=...)``. Pass an
+            ``Orders`` to constrain squared orders of interfering amplitude pairs as well. None
+            imposes no constraint.
+        restrict : Restrict or None, optional
+            Particle and vertex restrictions, ``Restrict(...)`` with the four clauses below,
+            checked against the model. None restricts nothing. Mutually exclusive with the four
+            restriction keywords below, which build the same ``Restrict`` inline.
+        only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline ``Restrict`` clause: the particle species, given as particles, selectors,
+            names or PDG codes, that the diagrams may contain; antiparticles are included. Only
+            vertex rules whose particles all belong to this set are used, so the external
+            particles must be listed too. An empty list allows no particle.
+        exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline ``Restrict`` clause: particle species, with their antiparticles, that no
+            diagram may contain. Every vertex rule involving one is dropped, so the species
+            appears neither as a propagator nor at a vertex; excluding an external particle leaves
+            no diagram.
+        only_vertices : sequence[VertexRule | str] or None, optional
+            Inline ``Restrict`` clause: the vertex rules, given as ``VertexRule`` records or model
+            rule names, that the diagrams may use; every other interaction is dropped. An empty
+            list allows no vertex.
+        exclude_vertices : sequence[VertexRule | str] or None, optional
+            Inline ``Restrict`` clause: vertex rules, given as ``VertexRule`` records or model
+            rule names, that no diagram may use.
+        topology : TopologyRules or None, optional
+            Complete topology rules, such as ``TopologyRules.one_pi()`` or
+            ``TopologyRules.amputated()``. None, the default, uses ``TopologyRules()`` unless the inline topology keywords
+            below are given: it vetoes no insertion, but its ``zero_flow_edges=False`` excludes
+            zero-momentum bridges such as tadpole stems, and with them the tadpoles hanging from
+            them, unless enabled. Mutually exclusive with those keywords, which build the rules inline: they start from
+            ``TopologyRules.qgraf(qgraf)``, from ``TopologyRules.amputated()`` for
+            ``amputated=True``, or from ``TopologyRules()``, and each given field keyword
+            overrides its field of that start.
+        one_pi : bool | 'loops' or None, optional
+            Inline topology field for one-particle irreducibility (1PI): a 1PI diagram has no
+            bridge, an internal propagator whose removal disconnects it. True keeps only 1PI
+            diagrams at every loop order, which removes tree-level exchanges, self-energy and other
+            loop insertions on external legs and tadpoles hanging from a bridge. ``"loops"`` keeps
+            every tree diagram and requires 1PI from one loop on, for intervals such as
+            ``loops=(0, 1)``. False imposes no 1PI cut, keeping any number of bridges. Equivalent to
+            ``bridges="one_pi"`` or ``bridges="one_pi_in_loops"``; mutually exclusive with bridges
+            and qgraf.
+        amputated : bool or None, optional
+            Inline topology preset for amputated Green's functions: True starts from
+            ``TopologyRules.amputated()``, which vetoes self-energy insertions on external legs,
+            tadpoles and snails of every mass (``"all"``) but keeps one-particle-reducible
+            diagrams such as tree-level exchanges; False starts from ``TopologyRules()`` (where
+            ``zero_flow_edges=False`` still drops tadpole stems unless enabled). Field keywords
+            such as ``snails="massive"`` override the preset;
+            mutually exclusive with qgraf.
+        qgraf : str | sequence[str] or None, optional
+            Inline topology preset: QGRAF ``options`` keywords, one string or a sequence, as in
+            ``TopologyRules.qgraf``: ``"onepi"`` requires one-particle-irreducible diagrams,
+            ``"onshell"`` vetoes every loop insertion on an external leg (``leg_insertions``),
+            ``"notadpole"`` vetoes tadpoles, and ``"nosnail"`` vetoes snails and, since QGRAF
+            counts a tadpole as a snail at the end of its stem, tadpoles too. The options commute.
+            Other QGRAF options, such as ``"nosigma"``, ``"floop"`` or ``"topol"``, raise
+            ValueError. Field keywords such as ``self_loops=`` override the preset; mutually exclusive with one_pi, amputated and bridges.
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
+            Inline topology field: how many bridges a diagram may contain, a bridge being
+            an internal propagator whose removal disconnects the diagram; dangling external legs
+            never count. ``"any"`` allows any number, ``"one_pi"`` none, giving 1PI diagrams,
+            ``"one_pi_in_loops"`` none from one loop on while tree diagrams stay unrestricted, and
+            an int ``n`` at most ``n``, as ``Bridges.at_most(n)``. None keeps the policy of the
+            start, any number by default. Mutually exclusive with one_pi and qgraf.
+        self_loops : bool or None, optional
+            Inline topology field: whether a propagator may start and end at the same vertex, a
+            one-edge loop such as the snail of a quartic vertex. None keeps the value of the
+            start, True by default.
+        zero_flow_edges : bool or None, optional
+            Inline topology field: whether a diagram may contain bridges that carry identically
+            zero momentum because no external leg lies beyond them, such as the stem of a tadpole
+            or a bridge of a vacuum diagram. None keeps the value of the start, False by default,
+            so these bridges and the tadpoles hanging from them are absent unless enabled; QGRAF
+            keeps them.
+        max_vertices : int or None, optional
+            Inline topology field: the largest number of internal interaction vertices a diagram
+            may have. Models with one- or two-point vertex rules, such as mass insertions, need a
+            bound to keep the search finite. None keeps the bound of the start, none by default.
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of self-energy insertions on external legs, as GammaLoop's
+            ``--filter-selfenergies``: a loop correction that an internal bridge cuts off together
+            with exactly one external leg and whose loop carries that leg's momentum. An insertion
+            has the mass of its leg: ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. In a two-point function both legs need the vetoed mass. Snails and
+            tadpoles on a leg carry no leg momentum and are left to snails and tadpoles. None
+            keeps the veto of the start.
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of every loop insertion on an external leg, as QGRAF's
+            ``onshell``: an internal bridge that cuts off exactly one external leg together with
+            at least one loop of any kind. Besides the self-energy insertions this covers the
+            snails and tadpoles cut off with that leg, but not a snail at a vertex holding two
+            legs or a tadpole on a propagator between legs. An insertion has the mass of its leg:
+            ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of tadpoles, loops that carry no external momentum and
+            hang from the momentum-carrying rest of the diagram through bridges. A tadpole has
+            the mass of the lines it is attached to, massive if any of them is massive: ``"massless"`` vetoes tadpoles on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. Tadpoles hanging from a zero-momentum bridge exist only with
+            ``zero_flow_edges=True``, and the loops of a vacuum diagram count as a tadpole on a
+            massive line. None keeps the veto of the start.
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of snails, loops that carry no external momentum and
+            touch the momentum-carrying rest of the diagram, or another such loop, at a single
+            vertex, such as a self-loop at a quartic vertex. A snail has the mass of the lines at
+            that vertex, massive if any of them is massive: ``"massless"`` vetoes snails on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
+        fermion_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: the allowed number of closed fermion loops, fermion lines that
+            close on themselves and each contribute a factor of -1 and a spinor trace; ghost loops
+            do not count. An int is an exact count and a pair an inclusive ``(minimum, maximum)``
+            range, with None for no maximum, so ``fermion_loops=0`` keeps only diagrams without
+            closed fermion loops. None keeps the range of the start, unrestricted by default.
+        factorized_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: the allowed number of factorized loops, the loop blocks
+            (biconnected components containing a cycle) through which the momentum of at most one
+            external leg flows: vacuum bubbles, snails, tadpoles and self-energy insertions on
+            external legs, but not a propagator correction between two groups of legs. An int is
+            an exact count and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum. None keeps the range of the start, unrestricted by default.
+        symmetrize : Symmetrize or None, optional
+            External-leg symmetrization, such as ``Symmetrize.INITIAL | Symmetrize.FINAL``:
+            external legs of one species in a symmetrized state become interchangeable, so
+            diagrams that differ only by permuting them are generated once instead of once per
+            labelling. Fermion and ghost legs join only with ``Symmetrize.EXTERNAL_FERMIONS``,
+            and ``Symmetrize.LEFT_RIGHT`` also permutes legs across the two states when both are
+            symmetrized. None, the default, keeps every external leg distinguishable.
+        prune_skeletons : Callable[[SkeletonView], bool] or None, optional
+            Hereditary topology predicate, called with a ``SkeletonView`` of every partial,
+            particle-agnostic topology while the search grows it. Returning False prunes that
+            topology and every diagram grown from it, so a rejection must hold for all extensions.
+            Equivalent to registering it with the request's ``prune_skeletons`` decorator.
+        prune_dressings : Callable[[DressingView], bool] or None, optional
+            Hereditary particle-assignment predicate, called with a ``DressingView`` of every
+            partial assignment of particles to a topology. Returning False prunes that assignment
+            and every refinement of it. Equivalent to registering it with the request's
+            ``prune_dressings`` decorator.
+        select : Callable[[GenerationDiagramView], bool] or None, optional
+            Terminal predicate, called once with a ``GenerationDiagramView`` of every complete
+            diagram; returning False drops that diagram. Unlike the pruning hooks it need not be
+            hereditary. Equivalent to registering it with the request's ``select`` decorator.
         numerators : bool
-            True (the default) to apply the Feynman rules, False for compact diagrams.
+            True, the default, applies the Feynman rules and returns a ``FeynmanDiagramSet`` with
+            numerators. False returns the compact ``DiagramSet`` of topologies with their particle
+            assignments, cheap to count, render and select before
+            ``DiagramSet.apply_feynman_rules()``; the numerator keywords below then stay unset.
         prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1. Requires numerators=True.
         projector : Expression | None
-            NumeratorOptions field: optional numerator projector. Requires numerators=True.
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg. Requires numerators=True.
         name_prefix : Naming | str | None
-            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
-            None requests no names. Requires numerators=True.
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed. Requires numerators=True.
         filter_zero_color : bool
-            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
-            requires numerators=True. Defaults to False.
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them. Requires numerators=True.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
-            numerators=True.
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis. Requires numerators=True.
         run : Run | None
-            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
         threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
 
         Raises
         ------
@@ -8078,35 +8910,192 @@ class Process:
 
         Parameters
         ----------
-        loops, orders, restrict, symmetrize : see ``Process.amplitude_request``
-            Loop order, coupling orders, restrictions and external-leg symmetrization.
-        only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.amplitude_request``
-            Inline Restrict clauses.
-        topology, one_pi, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.amplitude_request``
-            Topology rules, or their inline presets and fields.
-        max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.amplitude_request``
-            Further inline topology fields.
-        prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
-            Generation hooks.
+        loops : Loops | int | tuple[int, int]
+            Loop order of the amplitude diagrams: an int such as ``1`` asks for exactly that many
+            loops, and an inclusive ``(minimum, maximum)`` pair such as ``(0, 1)`` for trees and
+            one-loop diagrams together. Both mean ``Loops.total(...)``; an explicit ``Loops`` must
+            count total loops.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Coupling-order constraints on each diagram, keyed by the coupling-order names of the
+            model such as ``"QCD"`` or ``"QED"``: the powers of the vertex couplings of a diagram
+            add up and must lie in the given range. In a mapping such as ``{"QED": 2}``, an int is
+            an exact power and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum; a mapping constrains plain orders exactly as ``Orders(plain=...)``. Pass an
+            ``Orders`` to constrain squared orders of interfering amplitude pairs as well. None
+            imposes no constraint.
+        restrict : Restrict or None, optional
+            Particle and vertex restrictions, ``Restrict(...)`` with the four clauses below,
+            checked against the model. None restricts nothing. Mutually exclusive with the four
+            restriction keywords below, which build the same ``Restrict`` inline.
+        only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline ``Restrict`` clause: the particle species, given as particles, selectors,
+            names or PDG codes, that the diagrams may contain; antiparticles are included. Only
+            vertex rules whose particles all belong to this set are used, so the external
+            particles must be listed too. An empty list allows no particle.
+        exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline ``Restrict`` clause: particle species, with their antiparticles, that no
+            diagram may contain. Every vertex rule involving one is dropped, so the species
+            appears neither as a propagator nor at a vertex; excluding an external particle leaves
+            no diagram.
+        only_vertices : sequence[VertexRule | str] or None, optional
+            Inline ``Restrict`` clause: the vertex rules, given as ``VertexRule`` records or model
+            rule names, that the diagrams may use; every other interaction is dropped. An empty
+            list allows no vertex.
+        exclude_vertices : sequence[VertexRule | str] or None, optional
+            Inline ``Restrict`` clause: vertex rules, given as ``VertexRule`` records or model
+            rule names, that no diagram may use.
+        topology : TopologyRules or None, optional
+            Complete topology rules, such as ``TopologyRules.one_pi()`` or
+            ``TopologyRules.amputated()``. None, the default, uses ``TopologyRules()`` unless the inline topology keywords
+            below are given: it vetoes no insertion, but its ``zero_flow_edges=False`` excludes
+            zero-momentum bridges such as tadpole stems, and with them the tadpoles hanging from
+            them, unless enabled. Mutually exclusive with those keywords, which build the rules inline: they start from
+            ``TopologyRules.qgraf(qgraf)``, from ``TopologyRules.amputated()`` for
+            ``amputated=True``, or from ``TopologyRules()``, and each given field keyword
+            overrides its field of that start.
+        one_pi : bool | 'loops' or None, optional
+            Inline topology field for one-particle irreducibility (1PI): a 1PI diagram has no
+            bridge, an internal propagator whose removal disconnects it. True keeps only 1PI
+            diagrams at every loop order, which removes tree-level exchanges, self-energy and other
+            loop insertions on external legs and tadpoles hanging from a bridge. ``"loops"`` keeps
+            every tree diagram and requires 1PI from one loop on, for intervals such as
+            ``loops=(0, 1)``. False imposes no 1PI cut, keeping any number of bridges. Equivalent to
+            ``bridges="one_pi"`` or ``bridges="one_pi_in_loops"``; mutually exclusive with bridges
+            and qgraf.
+        amputated : bool or None, optional
+            Inline topology preset for amputated Green's functions: True starts from
+            ``TopologyRules.amputated()``, which vetoes self-energy insertions on external legs,
+            tadpoles and snails of every mass (``"all"``) but keeps one-particle-reducible
+            diagrams such as tree-level exchanges; False starts from ``TopologyRules()`` (where
+            ``zero_flow_edges=False`` still drops tadpole stems unless enabled). Field keywords
+            such as ``snails="massive"`` override the preset;
+            mutually exclusive with qgraf.
+        qgraf : str | sequence[str] or None, optional
+            Inline topology preset: QGRAF ``options`` keywords, one string or a sequence, as in
+            ``TopologyRules.qgraf``: ``"onepi"`` requires one-particle-irreducible diagrams,
+            ``"onshell"`` vetoes every loop insertion on an external leg (``leg_insertions``),
+            ``"notadpole"`` vetoes tadpoles, and ``"nosnail"`` vetoes snails and, since QGRAF
+            counts a tadpole as a snail at the end of its stem, tadpoles too. The options commute.
+            Other QGRAF options, such as ``"nosigma"``, ``"floop"`` or ``"topol"``, raise
+            ValueError. Field keywords such as ``self_loops=`` override the preset; mutually exclusive with one_pi, amputated and bridges.
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
+            Inline topology field: how many bridges a diagram may contain, a bridge being
+            an internal propagator whose removal disconnects the diagram; dangling external legs
+            never count. ``"any"`` allows any number, ``"one_pi"`` none, giving 1PI diagrams,
+            ``"one_pi_in_loops"`` none from one loop on while tree diagrams stay unrestricted, and
+            an int ``n`` at most ``n``, as ``Bridges.at_most(n)``. None keeps the policy of the
+            start, any number by default. Mutually exclusive with one_pi and qgraf.
+        self_loops : bool or None, optional
+            Inline topology field: whether a propagator may start and end at the same vertex, a
+            one-edge loop such as the snail of a quartic vertex. None keeps the value of the
+            start, True by default.
+        zero_flow_edges : bool or None, optional
+            Inline topology field: whether a diagram may contain bridges that carry identically
+            zero momentum because no external leg lies beyond them, such as the stem of a tadpole
+            or a bridge of a vacuum diagram. None keeps the value of the start, False by default,
+            so these bridges and the tadpoles hanging from them are absent unless enabled; QGRAF
+            keeps them.
+        max_vertices : int or None, optional
+            Inline topology field: the largest number of internal interaction vertices a diagram
+            may have. Models with one- or two-point vertex rules, such as mass insertions, need a
+            bound to keep the search finite. None keeps the bound of the start, none by default.
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of self-energy insertions on external legs, as GammaLoop's
+            ``--filter-selfenergies``: a loop correction that an internal bridge cuts off together
+            with exactly one external leg and whose loop carries that leg's momentum. An insertion
+            has the mass of its leg: ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. In a two-point function both legs need the vetoed mass. Snails and
+            tadpoles on a leg carry no leg momentum and are left to snails and tadpoles. None
+            keeps the veto of the start.
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of every loop insertion on an external leg, as QGRAF's
+            ``onshell``: an internal bridge that cuts off exactly one external leg together with
+            at least one loop of any kind. Besides the self-energy insertions this covers the
+            snails and tadpoles cut off with that leg, but not a snail at a vertex holding two
+            legs or a tadpole on a propagator between legs. An insertion has the mass of its leg:
+            ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of tadpoles, loops that carry no external momentum and
+            hang from the momentum-carrying rest of the diagram through bridges. A tadpole has
+            the mass of the lines it is attached to, massive if any of them is massive: ``"massless"`` vetoes tadpoles on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. Tadpoles hanging from a zero-momentum bridge exist only with
+            ``zero_flow_edges=True``, and the loops of a vacuum diagram count as a tadpole on a
+            massive line. None keeps the veto of the start.
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of snails, loops that carry no external momentum and
+            touch the momentum-carrying rest of the diagram, or another such loop, at a single
+            vertex, such as a self-loop at a quartic vertex. A snail has the mass of the lines at
+            that vertex, massive if any of them is massive: ``"massless"`` vetoes snails on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
+        fermion_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: the allowed number of closed fermion loops, fermion lines that
+            close on themselves and each contribute a factor of -1 and a spinor trace; ghost loops
+            do not count. An int is an exact count and a pair an inclusive ``(minimum, maximum)``
+            range, with None for no maximum, so ``fermion_loops=0`` keeps only diagrams without
+            closed fermion loops. None keeps the range of the start, unrestricted by default.
+        factorized_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: the allowed number of factorized loops, the loop blocks
+            (biconnected components containing a cycle) through which the momentum of at most one
+            external leg flows: vacuum bubbles, snails, tadpoles and self-energy insertions on
+            external legs, but not a propagator correction between two groups of legs. An int is
+            an exact count and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum. None keeps the range of the start, unrestricted by default.
+        symmetrize : Symmetrize or None, optional
+            External-leg symmetrization, such as ``Symmetrize.INITIAL | Symmetrize.FINAL``:
+            external legs of one species in a symmetrized state become interchangeable, so
+            diagrams that differ only by permuting them are generated once instead of once per
+            labelling. Fermion and ghost legs join only with ``Symmetrize.EXTERNAL_FERMIONS``,
+            and ``Symmetrize.LEFT_RIGHT`` also permutes legs across the two states when both are
+            symmetrized. None, the default, keeps every external leg distinguishable.
+        prune_skeletons : Callable[[SkeletonView], bool] or None, optional
+            Hereditary topology predicate, called with a ``SkeletonView`` of every partial,
+            particle-agnostic topology while the search grows it. Returning False prunes that
+            topology and every diagram grown from it, so a rejection must hold for all extensions.
+            Equivalent to registering it with the request's ``prune_skeletons`` decorator.
+        prune_dressings : Callable[[DressingView], bool] or None, optional
+            Hereditary particle-assignment predicate, called with a ``DressingView`` of every
+            partial assignment of particles to a topology. Returning False prunes that assignment
+            and every refinement of it. Equivalent to registering it with the request's
+            ``prune_dressings`` decorator.
+        select : Callable[[GenerationDiagramView], bool] or None, optional
+            Terminal predicate, called once with a ``GenerationDiagramView`` of every complete
+            diagram; returning False drops that diagram. Unlike the pruning hooks it need not be
+            hereditary. Equivalent to registering it with the request's ``select`` decorator.
         numerators : bool
-            True (the default) to apply the Feynman rules, False for compact diagrams.
+            True, the default, applies the Feynman rules and returns a ``FeynmanDiagramSet`` with
+            numerators. False returns the compact ``DiagramSet`` of topologies with their particle
+            assignments, cheap to count, render and select before
+            ``DiagramSet.apply_feynman_rules()``; the numerator keywords below then stay unset.
         prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1. Requires numerators=True.
         projector : Expression | None
-            NumeratorOptions field: optional numerator projector. Requires numerators=True.
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg. Requires numerators=True.
         name_prefix : Naming | str | None
-            NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
-            None requests no names. Requires numerators=True.
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed. Requires numerators=True.
         filter_zero_color : bool
-            NumeratorOptions field: True removes diagrams whose color numerator vanishes and
-            requires numerators=True. Defaults to False.
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them. Requires numerators=True.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
-            numerators=True.
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis. Requires numerators=True.
         run : Run | None
-            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
         threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
 
         Raises
         ------
@@ -8139,36 +9128,194 @@ class Process:
 
         Parameters
         ----------
-        loops, orders, restrict, cuts, symmetrize : see ``Process.cross_section_request``
-            Forward loop order, coupling orders, restrictions, physical cuts and external-leg
-            symmetrization.
-        only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.cross_section_request``
-            Inline Restrict clauses.
-        topology, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.cross_section_request``
-            Topology rules, or their inline presets and fields.
-        max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.cross_section_request``
-            Further inline topology fields.
-        prune_skeletons, prune_dressings, select : see ``Process.cross_section_request``
-            Generation hooks.
+        loops : Loops | int | tuple[int, int]
+            Loop order of the forward-scattering graphs, which glue each amplitude to a complex
+            conjugate amplitude along the cut: a tree-level two-particle final state already gives
+            a one-loop forward graph. An int asks for exactly that many loops and an inclusive
+            ``(minimum, maximum)`` pair for a range; both mean ``Loops.forward(...)``, and an
+            explicit ``Loops`` must be forward.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Coupling-order constraints, keyed by the coupling-order names of the model such as
+            ``"QCD"`` or ``"QED"``. In a mapping such as ``{"QED": 2}``, an int is an exact power
+            and a pair an inclusive ``(minimum, maximum)`` range, with None for no maximum; a
+            mapping constrains plain orders exactly as ``Orders(plain=...)``. Pass an ``Orders``
+            for squared orders of the interfering amplitude pairs and for the perturbative
+            expansion powers that resolve the content of each cut. None imposes no constraint.
+        restrict : Restrict or None, optional
+            Particle and vertex restrictions, ``Restrict(...)`` with the four clauses below,
+            checked against the model. None restricts nothing. Mutually exclusive with the four
+            restriction keywords below, which build the same ``Restrict`` inline.
+        only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline ``Restrict`` clause: the particle species, given as particles, selectors,
+            names or PDG codes, that the diagrams may contain; antiparticles are included. Only
+            vertex rules whose particles all belong to this set are used, so the external
+            particles must be listed too. An empty list allows no particle.
+        exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline ``Restrict`` clause: particle species, with their antiparticles, that no
+            diagram may contain. Every vertex rule involving one is dropped, so the species
+            appears neither as a propagator nor at a vertex; excluding an external particle leaves
+            no diagram.
+        only_vertices : sequence[VertexRule | str] or None, optional
+            Inline ``Restrict`` clause: the vertex rules, given as ``VertexRule`` records or model
+            rule names, that the diagrams may use; every other interaction is dropped. An empty
+            list allows no vertex.
+        exclude_vertices : sequence[VertexRule | str] or None, optional
+            Inline ``Restrict`` clause: vertex rules, given as ``VertexRule`` records or model
+            rule names, that no diagram may use.
+        topology : TopologyRules or None, optional
+            Complete topology rules for the forward-scattering graphs, such as
+            ``TopologyRules.amputated()``. None, the default, uses ``TopologyRules()`` unless the inline topology keywords
+            below are given: it vetoes no insertion, but its ``zero_flow_edges=False`` excludes
+            zero-momentum bridges such as tadpole stems, and with them the tadpoles hanging from
+            them, unless enabled. Mutually exclusive with those keywords, which build the rules inline: they start from
+            ``TopologyRules.qgraf(qgraf)``, from ``TopologyRules.amputated()`` for
+            ``amputated=True``, or from ``TopologyRules()``, and each given field keyword
+            overrides its field of that start.
+        amputated : bool or None, optional
+            Inline topology preset for amputated Green's functions: True starts from
+            ``TopologyRules.amputated()``, which vetoes self-energy insertions on external legs,
+            tadpoles and snails of every mass (``"all"``) but keeps one-particle-reducible
+            diagrams such as tree-level exchanges; False starts from ``TopologyRules()`` (where
+            ``zero_flow_edges=False`` still drops tadpole stems unless enabled). Field keywords
+            such as ``snails="massive"`` override the preset;
+            mutually exclusive with qgraf.
+        qgraf : str | sequence[str] or None, optional
+            Inline topology preset: QGRAF ``options`` keywords, one string or a sequence, as in
+            ``TopologyRules.qgraf``: ``"onepi"`` requires one-particle-irreducible diagrams,
+            ``"onshell"`` vetoes every loop insertion on an external leg (``leg_insertions``),
+            ``"notadpole"`` vetoes tadpoles, and ``"nosnail"`` vetoes snails and, since QGRAF
+            counts a tadpole as a snail at the end of its stem, tadpoles too. The options commute.
+            Other QGRAF options, such as ``"nosigma"``, ``"floop"`` or ``"topol"``, raise
+            ValueError. Field keywords such as ``self_loops=`` override the preset; mutually exclusive with amputated and bridges.
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
+            Inline topology field for the forward-scattering graphs: how many bridges a diagram may contain, a bridge being
+            an internal propagator whose removal disconnects the diagram; dangling external legs
+            never count. ``"any"`` allows any number, ``"one_pi"`` none, giving 1PI diagrams,
+            ``"one_pi_in_loops"`` none from one loop on while tree diagrams stay unrestricted, and
+            an int ``n`` at most ``n``, as ``Bridges.at_most(n)``. None keeps the policy of the
+            start, any number by default. The forward graph of a two-particle final state has physical s-channel
+            bridges, which ``"one_pi_in_loops"`` can remove too; keep ``"any"`` or an explicit
+            bound for unrestricted cross sections. Mutually exclusive with qgraf.
+        self_loops : bool or None, optional
+            Inline topology field: whether a propagator may start and end at the same vertex, a
+            one-edge loop such as the snail of a quartic vertex. None keeps the value of the
+            start, True by default.
+        zero_flow_edges : bool or None, optional
+            Inline topology field: whether a diagram may contain bridges that carry identically
+            zero momentum because no external leg lies beyond them, such as the stem of a tadpole
+            or a bridge of a vacuum diagram. None keeps the value of the start, False by default,
+            so these bridges and the tadpoles hanging from them are absent unless enabled; QGRAF
+            keeps them.
+        max_vertices : int or None, optional
+            Inline topology field: the largest number of internal interaction vertices a diagram
+            may have. Models with one- or two-point vertex rules, such as mass insertions, need a
+            bound to keep the search finite. None keeps the bound of the start, none by default.
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of self-energy insertions on external legs, as GammaLoop's
+            ``--filter-selfenergies``: a loop correction that an internal bridge cuts off together
+            with exactly one external leg and whose loop carries that leg's momentum. An insertion
+            has the mass of its leg: ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. In a two-point function both legs need the vetoed mass. Snails and
+            tadpoles on a leg carry no leg momentum and are left to snails and tadpoles. None
+            keeps the veto of the start.
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of every loop insertion on an external leg, as QGRAF's
+            ``onshell``: an internal bridge that cuts off exactly one external leg together with
+            at least one loop of any kind. Besides the self-energy insertions this covers the
+            snails and tadpoles cut off with that leg, but not a snail at a vertex holding two
+            legs or a tadpole on a propagator between legs. An insertion has the mass of its leg:
+            ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of tadpoles, loops that carry no external momentum and
+            hang from the momentum-carrying rest of the diagram through bridges. A tadpole has
+            the mass of the lines it is attached to, massive if any of them is massive: ``"massless"`` vetoes tadpoles on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. Tadpoles hanging from a zero-momentum bridge exist only with
+            ``zero_flow_edges=True``, and the loops of a vacuum diagram count as a tadpole on a
+            massive line. None keeps the veto of the start.
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of snails, loops that carry no external momentum and
+            touch the momentum-carrying rest of the diagram, or another such loop, at a single
+            vertex, such as a self-loop at a quartic vertex. A snail has the mass of the lines at
+            that vertex, massive if any of them is massive: ``"massless"`` vetoes snails on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
+        fermion_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: the allowed number of closed fermion loops, fermion lines that
+            close on themselves and each contribute a factor of -1 and a spinor trace; ghost loops
+            do not count. An int is an exact count and a pair an inclusive ``(minimum, maximum)``
+            range, with None for no maximum, so ``fermion_loops=0`` keeps only diagrams without
+            closed fermion loops. None keeps the range of the start, unrestricted by default.
+        factorized_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: the allowed number of factorized loops, the loop blocks
+            (biconnected components containing a cycle) through which the momentum of at most one
+            external leg flows: vacuum bubbles, snails, tadpoles and self-energy insertions on
+            external legs, but not a propagator correction between two groups of legs. An int is
+            an exact count and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum. None keeps the range of the start, unrestricted by default.
+        cuts : Cuts or None, optional
+            Constraints on the physical cuts that split each forward-scattering graph into an
+            amplitude and a complex conjugate amplitude: the loops and coupling orders of each cut
+            amplitude, the numbers of blobs and spectators, sewn tadpoles and left-right
+            symmetrization. None keeps every physical cut, as ``Cuts()`` with unrestricted blobs
+            and no spectator cuts.
+        symmetrize : Symmetrize or None, optional
+            Beam symmetrization, the only symmetrization cross sections accept:
+            ``Symmetrize.INITIAL`` exchanges the two identical beams of a ``2 -> X`` process,
+            such as the gluons of ``g g -> H``, so forward-scattering graphs related by the
+            exchange are generated once; a repeated species among more than two incoming
+            particles raises GenerationError. ``Symmetrize.FINAL`` raises GenerationError, since
+            identical final-state particles are cut edges already counted by the graph
+            automorphisms, and so does ``Symmetrize.LEFT_RIGHT``; identify mirror-image graphs
+            with ``Cuts(symmetrize_left_right=True)`` instead. ``Symmetrize.EXTERNAL_FERMIONS``
+            has no effect. None, the default, keeps the beams distinguishable.
+        prune_skeletons : Callable[[SkeletonView], bool] or None, optional
+            Hereditary topology predicate, called with a ``SkeletonView`` of every partial,
+            particle-agnostic topology while the search grows it. Returning False prunes that
+            topology and every diagram grown from it, so a rejection must hold for all extensions.
+            Equivalent to registering it with the request's ``prune_skeletons`` decorator.
+        prune_dressings : Callable[[DressingView], bool] or None, optional
+            Hereditary particle-assignment predicate, called with a ``DressingView`` of every
+            partial assignment of particles to a topology. Returning False prunes that assignment
+            and every refinement of it. Equivalent to registering it with the request's
+            ``prune_dressings`` decorator.
+        select : Callable[[GenerationDiagramView], bool] or None, optional
+            Terminal predicate, called once with a ``GenerationDiagramView`` of every complete
+            diagram; returning False drops that diagram. Unlike the pruning hooks it need not be
+            hereditary. Equivalent to registering it with the request's ``select`` decorator.
         numerators : bool
-            True (the default) to apply the Feynman rules, False for compact graphs.
+            True, the default, applies the Feynman rules and returns a ``FeynmanDiagramSet`` with
+            numerators. False returns the compact ``DiagramSet`` of topologies with their particle
+            assignments, cheap to count, render and select before
+            ``DiagramSet.apply_feynman_rules()``; the numerator keywords below then stay unset.
         prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1. Requires numerators=True.
         projector : Expression | None
-            NumeratorOptions field: optional numerator projector. Requires numerators=True.
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg. Requires numerators=True.
         name_prefix : Naming | str | None
-            NumeratorOptions field: graph-name prefix such as ``"S"``, or a naming policy; None
-            requests no names. Requires numerators=True.
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed. Requires numerators=True.
         filter_zero_color : bool
-            NumeratorOptions field: True removes graphs whose color numerator vanishes and
-            requires numerators=True. Defaults to False.
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them. Requires numerators=True.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name. Requires
-            numerators=True.
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis. Requires numerators=True.
         run : Run | None
-            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
         threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
 
         Raises
         ------
@@ -8201,36 +9348,194 @@ class Process:
 
         Parameters
         ----------
-        loops, orders, restrict, cuts, symmetrize : see ``Process.cross_section_request``
-            Forward loop order, coupling orders, restrictions, physical cuts and external-leg
-            symmetrization.
-        only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.cross_section_request``
-            Inline Restrict clauses.
-        topology, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.cross_section_request``
-            Topology rules, or their inline presets and fields.
-        max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.cross_section_request``
-            Further inline topology fields.
-        prune_skeletons, prune_dressings, select : see ``Process.cross_section_request``
-            Generation hooks.
+        loops : Loops | int | tuple[int, int]
+            Loop order of the forward-scattering graphs, which glue each amplitude to a complex
+            conjugate amplitude along the cut: a tree-level two-particle final state already gives
+            a one-loop forward graph. An int asks for exactly that many loops and an inclusive
+            ``(minimum, maximum)`` pair for a range; both mean ``Loops.forward(...)``, and an
+            explicit ``Loops`` must be forward.
+        orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
+            Coupling-order constraints, keyed by the coupling-order names of the model such as
+            ``"QCD"`` or ``"QED"``. In a mapping such as ``{"QED": 2}``, an int is an exact power
+            and a pair an inclusive ``(minimum, maximum)`` range, with None for no maximum; a
+            mapping constrains plain orders exactly as ``Orders(plain=...)``. Pass an ``Orders``
+            for squared orders of the interfering amplitude pairs and for the perturbative
+            expansion powers that resolve the content of each cut. None imposes no constraint.
+        restrict : Restrict or None, optional
+            Particle and vertex restrictions, ``Restrict(...)`` with the four clauses below,
+            checked against the model. None restricts nothing. Mutually exclusive with the four
+            restriction keywords below, which build the same ``Restrict`` inline.
+        only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline ``Restrict`` clause: the particle species, given as particles, selectors,
+            names or PDG codes, that the diagrams may contain; antiparticles are included. Only
+            vertex rules whose particles all belong to this set are used, so the external
+            particles must be listed too. An empty list allows no particle.
+        exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
+            Inline ``Restrict`` clause: particle species, with their antiparticles, that no
+            diagram may contain. Every vertex rule involving one is dropped, so the species
+            appears neither as a propagator nor at a vertex; excluding an external particle leaves
+            no diagram.
+        only_vertices : sequence[VertexRule | str] or None, optional
+            Inline ``Restrict`` clause: the vertex rules, given as ``VertexRule`` records or model
+            rule names, that the diagrams may use; every other interaction is dropped. An empty
+            list allows no vertex.
+        exclude_vertices : sequence[VertexRule | str] or None, optional
+            Inline ``Restrict`` clause: vertex rules, given as ``VertexRule`` records or model
+            rule names, that no diagram may use.
+        topology : TopologyRules or None, optional
+            Complete topology rules for the forward-scattering graphs, such as
+            ``TopologyRules.amputated()``. None, the default, uses ``TopologyRules()`` unless the inline topology keywords
+            below are given: it vetoes no insertion, but its ``zero_flow_edges=False`` excludes
+            zero-momentum bridges such as tadpole stems, and with them the tadpoles hanging from
+            them, unless enabled. Mutually exclusive with those keywords, which build the rules inline: they start from
+            ``TopologyRules.qgraf(qgraf)``, from ``TopologyRules.amputated()`` for
+            ``amputated=True``, or from ``TopologyRules()``, and each given field keyword
+            overrides its field of that start.
+        amputated : bool or None, optional
+            Inline topology preset for amputated Green's functions: True starts from
+            ``TopologyRules.amputated()``, which vetoes self-energy insertions on external legs,
+            tadpoles and snails of every mass (``"all"``) but keeps one-particle-reducible
+            diagrams such as tree-level exchanges; False starts from ``TopologyRules()`` (where
+            ``zero_flow_edges=False`` still drops tadpole stems unless enabled). Field keywords
+            such as ``snails="massive"`` override the preset;
+            mutually exclusive with qgraf.
+        qgraf : str | sequence[str] or None, optional
+            Inline topology preset: QGRAF ``options`` keywords, one string or a sequence, as in
+            ``TopologyRules.qgraf``: ``"onepi"`` requires one-particle-irreducible diagrams,
+            ``"onshell"`` vetoes every loop insertion on an external leg (``leg_insertions``),
+            ``"notadpole"`` vetoes tadpoles, and ``"nosnail"`` vetoes snails and, since QGRAF
+            counts a tadpole as a snail at the end of its stem, tadpoles too. The options commute.
+            Other QGRAF options, such as ``"nosigma"``, ``"floop"`` or ``"topol"``, raise
+            ValueError. Field keywords such as ``self_loops=`` override the preset; mutually exclusive with amputated and bridges.
+        bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
+            Inline topology field for the forward-scattering graphs: how many bridges a diagram may contain, a bridge being
+            an internal propagator whose removal disconnects the diagram; dangling external legs
+            never count. ``"any"`` allows any number, ``"one_pi"`` none, giving 1PI diagrams,
+            ``"one_pi_in_loops"`` none from one loop on while tree diagrams stay unrestricted, and
+            an int ``n`` at most ``n``, as ``Bridges.at_most(n)``. None keeps the policy of the
+            start, any number by default. The forward graph of a two-particle final state has physical s-channel
+            bridges, which ``"one_pi_in_loops"`` can remove too; keep ``"any"`` or an explicit
+            bound for unrestricted cross sections. Mutually exclusive with qgraf.
+        self_loops : bool or None, optional
+            Inline topology field: whether a propagator may start and end at the same vertex, a
+            one-edge loop such as the snail of a quartic vertex. None keeps the value of the
+            start, True by default.
+        zero_flow_edges : bool or None, optional
+            Inline topology field: whether a diagram may contain bridges that carry identically
+            zero momentum because no external leg lies beyond them, such as the stem of a tadpole
+            or a bridge of a vacuum diagram. None keeps the value of the start, False by default,
+            so these bridges and the tadpoles hanging from them are absent unless enabled; QGRAF
+            keeps them.
+        max_vertices : int or None, optional
+            Inline topology field: the largest number of internal interaction vertices a diagram
+            may have. Models with one- or two-point vertex rules, such as mass insertions, need a
+            bound to keep the search finite. None keeps the bound of the start, none by default.
+        self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of self-energy insertions on external legs, as GammaLoop's
+            ``--filter-selfenergies``: a loop correction that an internal bridge cuts off together
+            with exactly one external leg and whose loop carries that leg's momentum. An insertion
+            has the mass of its leg: ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. In a two-point function both legs need the vetoed mass. Snails and
+            tadpoles on a leg carry no leg momentum and are left to snails and tadpoles. None
+            keeps the veto of the start.
+        leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of every loop insertion on an external leg, as QGRAF's
+            ``onshell``: an internal bridge that cuts off exactly one external leg together with
+            at least one loop of any kind. Besides the self-energy insertions this covers the
+            snails and tadpoles cut off with that leg, but not a snail at a vertex holding two
+            legs or a tadpole on a propagator between legs. An insertion has the mass of its leg:
+            ``"massless"`` vetoes insertions on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
+        tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of tadpoles, loops that carry no external momentum and
+            hang from the momentum-carrying rest of the diagram through bridges. A tadpole has
+            the mass of the lines it is attached to, massive if any of them is massive: ``"massless"`` vetoes tadpoles on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. Tadpoles hanging from a zero-momentum bridge exist only with
+            ``zero_flow_edges=True``, and the loops of a vacuum diagram count as a tadpole on a
+            massive line. None keeps the veto of the start.
+        snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
+            Inline topology field: veto of snails, loops that carry no external momentum and
+            touch the momentum-carrying rest of the diagram, or another such loop, at a single
+            vertex, such as a self-loop at a quartic vertex. A snail has the mass of the lines at
+            that vertex, massive if any of them is massive: ``"massless"`` vetoes snails on massless lines, ``"massive"`` those on massive lines, ``"all"``
+            both, and ``"none"`` neither. None keeps the veto of the start.
+        fermion_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: the allowed number of closed fermion loops, fermion lines that
+            close on themselves and each contribute a factor of -1 and a spinor trace; ghost loops
+            do not count. An int is an exact count and a pair an inclusive ``(minimum, maximum)``
+            range, with None for no maximum, so ``fermion_loops=0`` keeps only diagrams without
+            closed fermion loops. None keeps the range of the start, unrestricted by default.
+        factorized_loops : Range | int | tuple[int, int | None] or None, optional
+            Inline topology field: the allowed number of factorized loops, the loop blocks
+            (biconnected components containing a cycle) through which the momentum of at most one
+            external leg flows: vacuum bubbles, snails, tadpoles and self-energy insertions on
+            external legs, but not a propagator correction between two groups of legs. An int is
+            an exact count and a pair an inclusive ``(minimum, maximum)`` range, with None for no
+            maximum. None keeps the range of the start, unrestricted by default.
+        cuts : Cuts or None, optional
+            Constraints on the physical cuts that split each forward-scattering graph into an
+            amplitude and a complex conjugate amplitude: the loops and coupling orders of each cut
+            amplitude, the numbers of blobs and spectators, sewn tadpoles and left-right
+            symmetrization. None keeps every physical cut, as ``Cuts()`` with unrestricted blobs
+            and no spectator cuts.
+        symmetrize : Symmetrize or None, optional
+            Beam symmetrization, the only symmetrization cross sections accept:
+            ``Symmetrize.INITIAL`` exchanges the two identical beams of a ``2 -> X`` process,
+            such as the gluons of ``g g -> H``, so forward-scattering graphs related by the
+            exchange are generated once; a repeated species among more than two incoming
+            particles raises GenerationError. ``Symmetrize.FINAL`` raises GenerationError, since
+            identical final-state particles are cut edges already counted by the graph
+            automorphisms, and so does ``Symmetrize.LEFT_RIGHT``; identify mirror-image graphs
+            with ``Cuts(symmetrize_left_right=True)`` instead. ``Symmetrize.EXTERNAL_FERMIONS``
+            has no effect. None, the default, keeps the beams distinguishable.
+        prune_skeletons : Callable[[SkeletonView], bool] or None, optional
+            Hereditary topology predicate, called with a ``SkeletonView`` of every partial,
+            particle-agnostic topology while the search grows it. Returning False prunes that
+            topology and every diagram grown from it, so a rejection must hold for all extensions.
+            Equivalent to registering it with the request's ``prune_skeletons`` decorator.
+        prune_dressings : Callable[[DressingView], bool] or None, optional
+            Hereditary particle-assignment predicate, called with a ``DressingView`` of every
+            partial assignment of particles to a topology. Returning False prunes that assignment
+            and every refinement of it. Equivalent to registering it with the request's
+            ``prune_dressings`` decorator.
+        select : Callable[[GenerationDiagramView], bool] or None, optional
+            Terminal predicate, called once with a ``GenerationDiagramView`` of every complete
+            diagram; returning False drops that diagram. Unlike the pruning hooks it need not be
+            hereditary. Equivalent to registering it with the request's ``select`` decorator.
         numerators : bool
-            True (the default) to apply the Feynman rules, False for compact graphs.
+            True, the default, applies the Feynman rules and returns a ``FeynmanDiagramSet`` with
+            numerators. False returns the compact ``DiagramSet`` of topologies with their particle
+            assignments, cheap to count, render and select before
+            ``DiagramSet.apply_feynman_rules()``; the numerator keywords below then stay unset.
         prefactor : Expression | None
-            NumeratorOptions field: global numerator prefactor. Requires numerators=True.
+            NumeratorOptions field: overall factor multiplied into the numerator of every
+            diagram, such as a coupling or normalization convention; None uses 1. Requires numerators=True.
         projector : Expression | None
-            NumeratorOptions field: optional numerator projector. Requires numerators=True.
+            NumeratorOptions field: replacement for the automatically generated external-state
+            projector, the product of the external spinors and polarization vectors in each
+            numerator; ``E("1")`` disables the external wavefunctions. None generates the
+            physical wavefunction of every external leg. Requires numerators=True.
         name_prefix : Naming | str | None
-            NumeratorOptions field: graph-name prefix such as ``"S"``, or a naming policy; None
-            requests no names. Requires numerators=True.
+            NumeratorOptions field: diagram names. A prefix such as ``"D"`` names the diagrams
+            ``D0``, ``D1``, ..., zero-padded to equal width, exactly as ``Naming.named("D")``; a
+            ``Naming`` sets the policy directly, and None leaves the diagrams unnamed. Requires numerators=True.
         filter_zero_color : bool
-            NumeratorOptions field: True removes graphs whose color numerator vanishes and
-            requires numerators=True. Defaults to False.
+            NumeratorOptions field: True removes every diagram whose color factor vanishes
+            exactly, such as one with a single gluon attached to a closed quark loop, where the
+            trace of one generator is zero. False, the default, keeps them. Requires numerators=True.
         loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name. Requires
-            numerators=True.
+            NumeratorOptions field: explicit loop-momentum bases, as pairs of a diagram (a
+            ``FeynmanDiagram``, its stable ID string or its name) and the indices of the edges
+            whose momenta become its independent loop momenta, one edge per loop. Unlisted
+            diagrams keep their automatically chosen basis. Requires numerators=True.
         run : Run | None
-            Execution settings, cancellation, and progress. Mutually exclusive with threads.
+            Execution settings: the native worker threads, flavour-class search, cancellation and
+            progress display of ``Run(...)``; None uses the defaults of ``Run()``. Mutually
+            exclusive with threads.
         threads : int | None
-            Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            Shorthand for ``run=Run(threads=threads)``: a positive cap on the concurrent native
+            worker threads, so ``1`` runs the stages serially; None uses the native default.
+            Mutually exclusive with run.
 
         Raises
         ------
@@ -8409,6 +9714,22 @@ class Restrict:
     >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=restriction)
     >>> inline = model.process([11, -11], [22, 22]).amplitude_request(loops=0, only_particles=[11, 22])
     >>> assert repr(inline.restrict()) == repr(request.restrict())
+
+    Parameters
+    ----------
+    only_particles : sequence[Particle | ParticleSelector | str | int] | None
+        Particle species, with their antiparticles, that the diagrams may contain. Only
+        vertex rules whose particles all belong to the set are used, so the external
+        particles must be listed too. An empty list allows none.
+    exclude_particles : sequence[Particle | ParticleSelector | str | int] | None
+        Particle species, with their antiparticles, that no diagram may contain: every
+        vertex rule involving one is dropped, and excluding an external particle leaves
+        no diagram.
+    only_vertices : sequence[VertexRule | str] | None
+        Vertex rules, given as records or model rule names, that the diagrams may use.
+        An empty list allows none.
+    exclude_vertices : sequence[VertexRule | str] | None
+        Vertex rules, given as records or model rule names, that no diagram may use.
     """
     def __new__(cls, *, only_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, exclude_particles: typing.Optional[typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]] = None, only_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None, exclude_vertices: typing.Optional[typing.Sequence[VertexRule | builtins.str]] = None) -> Restrict:
         r"""
@@ -8427,13 +9748,18 @@ class Restrict:
         Parameters
         ----------
         only_particles : sequence[Particle | ParticleSelector | str | int] | None
-            Allowed internal particle species; an empty list allows none.
+            Particle species, with their antiparticles, that the diagrams may contain. Only
+            vertex rules whose particles all belong to the set are used, so the external
+            particles must be listed too. An empty list allows none.
         exclude_particles : sequence[Particle | ParticleSelector | str | int] | None
-            Excluded internal particle species.
+            Particle species, with their antiparticles, that no diagram may contain: every
+            vertex rule involving one is dropped, and excluding an external particle leaves
+            no diagram.
         only_vertices : sequence[VertexRule | str] | None
-            Allowed vertex rules; an empty list allows none.
+            Vertex rules, given as records or model rule names, that the diagrams may use.
+            An empty list allows none.
         exclude_vertices : sequence[VertexRule | str] | None
-            Excluded vertex rules.
+            Vertex rules, given as records or model rule names, that no diagram may use.
         """
     def only_particles(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> Restrict:
         r"""
@@ -8447,7 +9773,9 @@ class Restrict:
         Parameters
         ----------
         particles : sequence[Particle | ParticleSelector | str | int]
-            Model-bound records or selectors to resolve in the request model.
+            Particle species, with their antiparticles, that the diagrams may contain. Only
+            vertex rules whose particles all belong to the set are used, so the external
+            particles must be listed too. They resolve in the request model.
         """
     def exclude_particles(self, particles: typing.Sequence[Particle | ParticleSelector | builtins.str | builtins.int]) -> Restrict:
         r"""
@@ -8461,7 +9789,9 @@ class Restrict:
         Parameters
         ----------
         particles : sequence[Particle | ParticleSelector | str | int]
-            Model-bound records or selectors to resolve in the request model.
+            Particle species, with their antiparticles, that no diagram may contain: every
+            vertex rule involving one is dropped, and excluding an external particle leaves
+            no diagram. They resolve in the request model.
         """
     def only_vertices(self, vertices: typing.Sequence[VertexRule | builtins.str]) -> Restrict:
         r"""
@@ -8475,7 +9805,8 @@ class Restrict:
         Parameters
         ----------
         vertices : sequence[VertexRule | str]
-            Model-bound records or selectors to resolve in the request model.
+            Vertex rules, given as records or model rule names, that the diagrams may use.
+            They resolve in the request model.
         """
     def exclude_vertices(self, vertices: typing.Sequence[VertexRule | builtins.str]) -> Restrict:
         r"""
@@ -8489,7 +9820,8 @@ class Restrict:
         Parameters
         ----------
         vertices : sequence[VertexRule | str]
-            Model-bound records or selectors to resolve in the request model.
+            Vertex rules, given as records or model rule names, that no diagram may use.
+            They resolve in the request model.
         """
     def merge(self, other: Restrict) -> Restrict:
         r"""
@@ -8715,8 +10047,9 @@ class Run:
 
     Native stages share a worker pool for this Run and its active executions.
     Overlapping executions use temporary pools. A shared-pool initialization failure
-    stays cached; construct a new Run to retry. With ``threads=1``, stages run on the
-    caller without creating a pool.
+    stays cached; construct a new Run to retry. With ``threads=1``, stages run serially
+    without creating a pool. Native execution still runs on a coordinator thread that each
+    execution spawns, never on the calling thread.
 
     Examples
     --------
@@ -8724,6 +10057,39 @@ class Run:
     >>> run = hep.diagram.Run(threads=1)
     >>> process = hep.Model.standard_model().process(["e-", "e+"], ["a", "a"])
     >>> counts = process.amplitude_request(loops=hep.diagram.Loops.total(0)).count(run=run)
+
+    Parameters
+    ----------
+    threads : int or None, optional
+        Positive cap on the concurrent native worker threads; ``1`` runs every stage,
+        including numerator construction and grouping, serially without a worker pool,
+        still on the coordinator thread of the execution rather than the calling thread.
+        None uses the native default.
+    classes : hep.diagram.Classes or None, optional
+        Flavour-class search policy for this execution: whether interchangeable directed
+        lines, such as quark flavours, are first assigned as one flavour class and refined
+        into particles afterwards, or every particle is searched directly. The result is
+        the same; None uses Classes.auto().
+    parallel : bool, optional
+        Permit the native search to run in parallel, default True; WebAssembly always
+        runs inline.
+    check_heredity : bool, optional
+        Debugging aid for the pruning hooks: search without pruning partial states, mark
+        the ones a hook rejects, and raise an error when a completed diagram grown from a
+        rejected state is accepted, which means the hook was not hereditary. Slower;
+        default False.
+    cancellation : CancellationToken or None, optional
+        Shared cancellation flag: cancelling the token from another thread or a callback
+        stops the generation. None creates a fresh token for this Run.
+    progress : callable, str or None, optional
+        Defaults to "auto": show a live Marimo progress bar (for stages with a known
+        total) or spinner (for unknown totals) when running in a Marimo notebook.
+        Pass None to disable progress display, or a calling-thread observer receiving
+        each stage's latest snapshot (at most every 150 ms).
+    thread_safe : bool, optional
+        Allow typed hook predicates to run on one reused callback worker thread instead
+        of the calling thread. Such predicates may inspect typed fields, but ``graph()``
+        and ``complete_graph()`` snapshots require False. Default False.
     """
     @property
     def cancellation(self) -> CancellationToken:
@@ -8750,22 +10116,35 @@ class Run:
         Parameters
         ----------
         threads : int or None, optional
-            Positive native worker limit; None uses the native default.
+            Positive cap on the concurrent native worker threads; ``1`` runs every stage,
+            including numerator construction and grouping, serially without a worker pool,
+            still on the coordinator thread of the execution rather than the calling thread.
+            None uses the native default.
         classes : hep.diagram.Classes or None, optional
-            Flavour-class search policy for this execution; None uses Classes.auto().
+            Flavour-class search policy for this execution: whether interchangeable directed
+            lines, such as quark flavours, are first assigned as one flavour class and refined
+            into particles afterwards, or every particle is searched directly. The result is
+            the same; None uses Classes.auto().
         parallel : bool, optional
-            Permit native parallel search, default True; WebAssembly runs inline.
+            Permit the native search to run in parallel, default True; WebAssembly always
+            runs inline.
         check_heredity : bool, optional
-            Check that pruning callbacks preserve hereditary rejection.
+            Debugging aid for the pruning hooks: search without pruning partial states, mark
+            the ones a hook rejects, and raise an error when a completed diagram grown from a
+            rejected state is accepted, which means the hook was not hereditary. Slower;
+            default False.
         cancellation : CancellationToken or None, optional
-            Shared cancellation flag; None creates an execution control token.
+            Shared cancellation flag: cancelling the token from another thread or a callback
+            stops the generation. None creates a fresh token for this Run.
         progress : callable, str or None, optional
             Defaults to "auto": show a live Marimo progress bar (for stages with a known
             total) or spinner (for unknown totals) when running in a Marimo notebook.
             Pass None to disable progress display, or a calling-thread observer receiving
             each stage's latest snapshot (at most every 150 ms).
         thread_safe : bool, optional
-            Opt into one reused predicate worker; Graph snapshots require False.
+            Allow typed hook predicates to run on one reused callback worker thread instead
+            of the calling thread. Such predicates may inspect typed fields, but ``graph()``
+            and ``complete_graph()`` snapshots require False. Default False.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -8788,6 +10167,17 @@ class Selection:
     >>> from symbolica.community import hepkit as hep
     >>> selection = hep.diagram.Selection(select=[])
     >>> assert "Selection" in repr(selection)
+
+    Parameters
+    ----------
+    select : sequence[FeynmanDiagram | str] | None
+        Diagrams, stable IDs, or explicit names to retain; None retains all and [] retains none.
+    veto : sequence[FeynmanDiagram | str] | None
+        Diagrams, given as diagrams, stable ID strings or explicit names, to remove
+        after select is applied; None removes none.
+    forced_cuts : sequence[sequence[int]] | None
+        Cross sections: the physical cuts to accept, each given as the indices of the
+        edges it crosses; None accepts every physical cut.
     """
     def __new__(cls, *, select: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, veto: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, forced_cuts: typing.Optional[typing.Sequence[typing.Sequence[builtins.int]]] = None) -> Selection:
         r"""
@@ -8803,9 +10193,11 @@ class Selection:
         select : sequence[FeynmanDiagram | str] | None
             Diagrams, stable IDs, or explicit names to retain; None retains all and [] retains none.
         veto : sequence[FeynmanDiagram | str] | None
-            Diagrams, stable IDs, or names to exclude.
+            Diagrams, given as diagrams, stable ID strings or explicit names, to remove
+            after select is applied; None removes none.
         forced_cuts : sequence[sequence[int]] | None
-            Accepted cuts represented by edge indices.
+            Cross sections: the physical cuts to accept, each given as the indices of the
+            edges it crosses; None accepts every physical cut.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -9377,6 +10769,22 @@ class Symmetrize:
     >>> from symbolica.community import hepkit as hep
     >>> symmetry = hep.diagram.Symmetrize.INITIAL | hep.diagram.Symmetrize.FINAL
     >>> assert symmetry.initial and symmetry.final_state
+
+    Parameters
+    ----------
+    initial : bool
+        Make incoming external legs of the same species interchangeable, so diagrams
+        that differ only by permuting them are generated once.
+    final_state : bool
+        Make outgoing external legs of the same species interchangeable, so diagrams
+        that differ only by permuting them are generated once.
+    external_fermions : bool
+        Amplitudes only: include fermion and ghost legs, the anticommuting ones, in the
+        symmetrized states; without it they stay distinguishable. Cross sections do not
+        use it.
+    left_right : bool
+        For amplitudes, also permute the symmetrized legs across the two states, an outgoing
+        leg counting as its incoming antiparticle. Generation requires both states.
     """
     INITIAL: Symmetrize
     r"""
@@ -9459,11 +10867,15 @@ class Symmetrize:
         Parameters
         ----------
         initial : bool
-            Symmetrize incoming external states.
+            Make incoming external legs of the same species interchangeable, so diagrams
+            that differ only by permuting them are generated once.
         final_state : bool
-            Symmetrize outgoing external states.
+            Make outgoing external legs of the same species interchangeable, so diagrams
+            that differ only by permuting them are generated once.
         external_fermions : bool
-            Apply external-fermion symmetrization.
+            Amplitudes only: include fermion and ghost legs, the anticommuting ones, in the
+            symmetrized states; without it they stay distinguishable. Cross sections do not
+            use it.
         left_right : bool
             For amplitudes, also permute the symmetrized legs across the two states, an outgoing
             leg counting as its incoming antiparticle. Generation requires both states.
@@ -9496,7 +10908,9 @@ class TopologyRules:
     r"""
     Topology constraints for diagram generation.
 
-    ``TopologyRules()`` is unrestricted. Two presets cover the common cases:
+    ``TopologyRules()`` imposes no bridge, loop or insertion vetoes, except
+    ``zero_flow_edges=False``, which drops zero-momentum-flow stems such as tadpole stems
+    unless enabled. Two presets cover the common cases:
 
     - ``TopologyRules.one_pi()`` keeps only one-particle irreducible (1PI) diagrams: no
       internal propagator may disconnect the diagram when cut. External legs never count, so
@@ -9562,6 +10976,67 @@ class TopologyRules:
     >>> legs = hep.Model.phi4().process(["phi"], ["phi"] * 3)
     >>> assert len(legs.generate_diagrams(loops=1, numerators=False)) == 7
     >>> assert len(legs.generate_diagrams(loops=1, qgraf="onshell", numerators=False)) == 3
+
+    Parameters
+    ----------
+    one_pi : bool | 'loops' | None
+        One-particle irreducibility (1PI) shorthand: True means ``Bridges.one_pi()``,
+        ``"loops"`` means ``Bridges.one_pi_in_loops()``, and False or None allows any
+        number of bridges. Mutually exclusive with bridges.
+    bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int | None
+        One-particle irreducibility (1PI) policy, such as ``Bridges.one_pi()`` or its
+        string name; an int ``n`` means ``Bridges.at_most(n)``, and None allows any number
+        of bridges.
+    self_loops : bool
+        Allow propagators that start and end at the same vertex, one-edge loops such as
+        the snail of a quartic vertex.
+    zero_flow_edges : bool
+        Allow bridges with no external leg beyond them, which carry identically zero
+        momentum, such as tadpole stems and the bridges of vacuum diagrams; QGRAF keeps
+        them.
+    max_vertices : int | None
+        Largest number of internal interaction vertices, None for no bound. Models with
+        one- or two-point vertex rules need a bound to keep the search finite.
+    self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+        Veto of self-energy insertions on external legs, as GammaLoop's
+        ``--filter-selfenergies``: loops cut off with exactly one leg by an internal bridge
+        and carrying that leg's momentum, by the mass of the leg. ``"massless"`` vetoes
+        those on massless legs, ``"massive"`` those on massive legs, ``"all"`` both and
+        ``"none"`` neither. None disables it.
+    leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+        Veto of every loop insertion on an external leg, as QGRAF's ``onshell``:
+        self-energy insertions and the snails and tadpoles cut off with the leg, by the
+        mass of the leg. ``"massless"`` vetoes those on massless legs, ``"massive"`` those
+        on massive legs, ``"all"`` both and ``"none"`` neither. None disables it.
+    tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+        Veto of tadpoles, loops without external momentum that hang from the rest of the
+        diagram through bridges, by the mass of the lines they hang from (massive if any
+        is massive): ``"massless"`` vetoes those on massless lines, ``"massive"`` those
+        on massive lines, ``"all"`` both and ``"none"`` neither. None disables it.
+    snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+        Veto of snails, loops without external momentum that touch the rest of the
+        diagram at a single vertex, such as a self-loop at a quartic vertex, by the mass
+        of the lines at that vertex (massive if any is massive): ``"massless"`` vetoes
+        those on massless lines, ``"massive"`` those on massive lines, ``"all"`` both
+        and ``"none"`` neither. None disables it.
+    fermion_loops : Range | int | tuple[int, int | None] | None
+        Allowed number of closed fermion loops, fermion lines that close on themselves
+        and each contribute a factor of -1 and a spinor trace; ghost loops do not count.
+        An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+        matching Range.between (Range.at_least for a None maximum). None is
+        unrestricted.
+    factorized_loops : Range | int | tuple[int, int | None] | None
+        Allowed number of factorized loops, the loop blocks (biconnected components
+        containing a cycle) through which the momentum of at most one external leg
+        flows: vacuum bubbles, snails, tadpoles and self-energy insertions on external
+        legs. An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+        matching Range.between (Range.at_least for a None maximum). None is
+        unrestricted.
+
+    Raises
+    ------
+    TypeError
+        If one_pi and bridges are both given, or a veto is a bool.
     """
     @property
     def bridges(self) -> Bridges:
@@ -9582,7 +11057,8 @@ class TopologyRules:
     @property
     def self_loops(self) -> builtins.bool:
         r"""
-        Allow graph edges joining a vertex to itself.
+        Allow propagators that start and end at the same vertex, one-edge loops such as the
+        snail of a quartic vertex.
 
         Examples
         --------
@@ -9591,7 +11067,8 @@ class TopologyRules:
     @property
     def zero_flow_edges(self) -> builtins.bool:
         r"""
-        Allow edges carrying identically zero momentum.
+        Allow bridges with no external leg beyond them, which carry identically zero momentum,
+        such as tadpole stems and the bridges of vacuum diagrams.
 
         Examples
         --------
@@ -9600,7 +11077,7 @@ class TopologyRules:
     @property
     def max_vertices(self) -> typing.Optional[builtins.int]:
         r"""
-        Optional upper bound on the number of internal vertices.
+        Largest number of internal interaction vertices, or None for no bound.
 
         Examples
         --------
@@ -9609,7 +11086,7 @@ class TopologyRules:
     @property
     def self_energies(self) -> Veto:
         r"""
-        Mass-qualified veto of self-energy insertions on external legs, as GammaLoop's
+        Veto of self-energy insertions on external legs, by leg mass, as GammaLoop's
         ``--filter-selfenergies``.
 
         Only bridge-attached insertions count: a loop correction joined to one external leg by
@@ -9626,7 +11103,7 @@ class TopologyRules:
     @property
     def leg_insertions(self) -> Veto:
         r"""
-        Mass-qualified veto of every loop insertion on an external leg, as QGRAF's ``onshell``.
+        Veto of every loop insertion on an external leg, by leg mass, as QGRAF's ``onshell``.
 
         An insertion is an internal propagator that cuts off one external leg together with a
         loop of any kind: the self-energy insertions of ``self_energies`` and also the snails
@@ -9644,7 +11121,8 @@ class TopologyRules:
     @property
     def tadpoles(self) -> Veto:
         r"""
-        Mass-qualified tadpole veto; None disables it.
+        Veto of tadpoles, loops without external momentum hanging from the rest of the diagram
+        through bridges, by the mass of the lines they hang from (massive if any is massive).
 
         Examples
         --------
@@ -9653,7 +11131,8 @@ class TopologyRules:
     @property
     def snails(self) -> Veto:
         r"""
-        Mass-qualified snail veto; None disables it.
+        Veto of snails, loops without external momentum touching the rest of the diagram at a
+        single vertex, by the mass of the lines at that vertex (massive if any is massive).
 
         Examples
         --------
@@ -9662,7 +11141,7 @@ class TopologyRules:
     @property
     def fermion_loops(self) -> Range:
         r"""
-        Allowed number of closed fermion loops; None is unrestricted.
+        Allowed number of closed fermion loops; ghost loops do not count.
 
         Examples
         --------
@@ -9671,7 +11150,8 @@ class TopologyRules:
     @property
     def factorized_loops(self) -> Range:
         r"""
-        Allowed number of factorized loops; None is unrestricted.
+        Allowed number of factorized loops, loop blocks through which the momentum of at most
+        one external leg flows.
 
         Examples
         --------
@@ -9700,27 +11180,50 @@ class TopologyRules:
             string name; an int ``n`` means ``Bridges.at_most(n)``, and None allows any number
             of bridges.
         self_loops : bool
-            Allow graph edges joining a vertex to itself.
+            Allow propagators that start and end at the same vertex, one-edge loops such as
+            the snail of a quartic vertex.
         zero_flow_edges : bool
-            Allow edges carrying identically zero momentum.
+            Allow bridges with no external leg beyond them, which carry identically zero
+            momentum, such as tadpole stems and the bridges of vacuum diagrams; QGRAF keeps
+            them.
         max_vertices : int | None
-            Optional upper bound on the number of internal vertices.
+            Largest number of internal interaction vertices, None for no bound. Models with
+            one- or two-point vertex rules need a bound to keep the search finite.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified veto of bridge-attached self-energy insertions on external legs
-            whose loop carries the leg momentum, as GammaLoop's ``--filter-selfenergies``;
-            None disables it.
+            Veto of self-energy insertions on external legs, as GammaLoop's
+            ``--filter-selfenergies``: loops cut off with exactly one leg by an internal bridge
+            and carrying that leg's momentum, by the mass of the leg. ``"massless"`` vetoes
+            those on massless legs, ``"massive"`` those on massive legs, ``"all"`` both and
+            ``"none"`` neither. None disables it.
         leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified veto of every loop insertion on an external leg, snails and tadpoles
-            cut off with the leg included, as QGRAF's ``onshell``; None disables it.
+            Veto of every loop insertion on an external leg, as QGRAF's ``onshell``:
+            self-energy insertions and the snails and tadpoles cut off with the leg, by the
+            mass of the leg. ``"massless"`` vetoes those on massless legs, ``"massive"`` those
+            on massive legs, ``"all"`` both and ``"none"`` neither. None disables it.
         tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified tadpole veto; None disables it.
+            Veto of tadpoles, loops without external momentum that hang from the rest of the
+            diagram through bridges, by the mass of the lines they hang from (massive if any
+            is massive): ``"massless"`` vetoes those on massless lines, ``"massive"`` those
+            on massive lines, ``"all"`` both and ``"none"`` neither. None disables it.
         snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified snail veto; None disables it.
+            Veto of snails, loops without external momentum that touch the rest of the
+            diagram at a single vertex, such as a self-loop at a quartic vertex, by the mass
+            of the lines at that vertex (massive if any is massive): ``"massless"`` vetoes
+            those on massless lines, ``"massive"`` those on massive lines, ``"all"`` both
+            and ``"none"`` neither. None disables it.
         fermion_loops : Range | int | tuple[int, int | None] | None
-            Allowed number of closed fermion loops; an int is exact, a pair matches
-            Range.between (Range.at_least for a None maximum), and None is unrestricted.
+            Allowed number of closed fermion loops, fermion lines that close on themselves
+            and each contribute a factor of -1 and a spinor trace; ghost loops do not count.
+            An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+            matching Range.between (Range.at_least for a None maximum). None is
+            unrestricted.
         factorized_loops : Range | int | tuple[int, int | None] | None
-            Allowed number of factorized loops, with the same shorthands; None is unrestricted.
+            Allowed number of factorized loops, the loop blocks (biconnected components
+            containing a cycle) through which the momentum of at most one external leg
+            flows: vacuum bubbles, snails, tadpoles and self-energy insertions on external
+            legs. An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+            matching Range.between (Range.at_least for a None maximum). None is
+            unrestricted.
 
         Raises
         ------
@@ -9756,24 +11259,49 @@ class TopologyRules:
             string name; an int ``n`` means ``Bridges.at_most(n)``, and None allows any number
             of bridges.
         self_loops : bool
-            Allow graph edges joining a vertex to itself.
+            Allow propagators that start and end at the same vertex, one-edge loops such as
+            the snail of a quartic vertex.
         zero_flow_edges : bool
-            Allow edges carrying identically zero momentum.
+            Allow bridges with no external leg beyond them, which carry identically zero
+            momentum, such as tadpole stems and the bridges of vacuum diagrams; QGRAF keeps
+            them.
         max_vertices : int | None
-            Optional upper bound on the number of internal vertices.
+            Largest number of internal interaction vertices, None for no bound. Models with
+            one- or two-point vertex rules need a bound to keep the search finite.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified self-energy veto; None keeps Veto.all().
+            Veto of self-energy insertions on external legs, cut off with exactly one leg by
+            an internal bridge and with a loop carrying that leg's momentum, by the mass of
+            the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+            massive legs, ``"all"`` both and ``"none"`` neither. None keeps ``Veto.all()``.
         leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified veto of every loop insertion on an external leg; None disables it.
+            Veto of every loop insertion on an external leg, as QGRAF's ``onshell``: self-
+            energy insertions and the snails and tadpoles cut off with the leg, by the mass
+            of the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+            massive legs, ``"all"`` both and ``"none"`` neither. None disables it.
         tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified tadpole veto; None keeps Veto.all().
+            Veto of tadpoles, loops without external momentum that hang from the rest of the
+            diagram through bridges, by the mass of the lines they hang from (massive if any
+            is massive): ``"massless"`` vetoes those on massless lines, ``"massive"`` those
+            on massive lines, ``"all"`` both and ``"none"`` neither. None keeps
+            ``Veto.all()``.
         snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified snail veto; None keeps Veto.all().
+            Veto of snails, loops without external momentum that touch the rest of the
+            diagram at a single vertex, such as a self-loop at a quartic vertex, by the mass
+            of the lines at that vertex (massive if any is massive): ``"massless"`` vetoes
+            those on massless lines, ``"massive"`` those on massive lines, ``"all"`` both
+            and ``"none"`` neither. None keeps ``Veto.all()``.
         fermion_loops : Range | int | tuple[int, int | None] | None
-            Allowed number of closed fermion loops, with the constructor's shorthands; None is
+            Allowed number of closed fermion loops, fermion lines that close on themselves
+            and each contribute a factor of -1 and a spinor trace; ghost loops do not count.
+            An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+            matching Range.between (Range.at_least for a None maximum). None is
             unrestricted.
         factorized_loops : Range | int | tuple[int, int | None] | None
-            Allowed number of factorized loops, with the constructor's shorthands; None is
+            Allowed number of factorized loops, the loop blocks (biconnected components
+            containing a cycle) through which the momentum of at most one external leg
+            flows: vacuum bubbles, snails, tadpoles and self-energy insertions on external
+            legs. An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+            matching Range.between (Range.at_least for a None maximum). None is
             unrestricted.
         """
     @staticmethod
@@ -9804,25 +11332,51 @@ class TopologyRules:
         Parameters
         ----------
         self_loops : bool
-            Allow graph edges joining a vertex to itself.
+            Allow propagators that start and end at the same vertex, one-edge loops such as
+            the snail of a quartic vertex.
         zero_flow_edges : bool
-            Allow edges carrying identically zero momentum.
+            Allow bridges with no external leg beyond them, which carry identically zero
+            momentum, such as tadpole stems and the bridges of vacuum diagrams; QGRAF keeps
+            them.
         max_vertices : int | None
-            Optional upper bound on the number of internal vertices.
+            Largest number of internal interaction vertices, None for no bound. Models with
+            one- or two-point vertex rules need a bound to keep the search finite.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified self-energy veto; strict 1PI already excludes these insertions.
+            Veto of self-energy insertions on external legs, cut off with exactly one leg by
+            an internal bridge and with a loop carrying that leg's momentum, by the mass of
+            the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+            massive legs, ``"all"`` both and ``"none"`` neither. Strict 1PI already excludes
+            these insertions.
         leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified veto of every loop insertion on an external leg; strict 1PI already
-            excludes these insertions.
+            Veto of every loop insertion on an external leg, as QGRAF's ``onshell``: self-
+            energy insertions and the snails and tadpoles cut off with the leg, by the mass
+            of the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+            massive legs, ``"all"`` both and ``"none"`` neither. Strict 1PI already excludes
+            these insertions.
         tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified tadpole veto; strict 1PI already excludes bridge-attached tadpoles.
+            Veto of tadpoles, loops without external momentum that hang from the rest of the
+            diagram through bridges, by the mass of the lines they hang from (massive if any
+            is massive): ``"massless"`` vetoes those on massless lines, ``"massive"`` those
+            on massive lines, ``"all"`` both and ``"none"`` neither. Strict 1PI already
+            excludes the tadpoles hanging from a bridge.
         snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified snail veto; None keeps snails.
+            Veto of snails, loops without external momentum that touch the rest of the
+            diagram at a single vertex, such as a self-loop at a quartic vertex, by the mass
+            of the lines at that vertex (massive if any is massive): ``"massless"`` vetoes
+            those on massless lines, ``"massive"`` those on massive lines, ``"all"`` both
+            and ``"none"`` neither. None keeps snails.
         fermion_loops : Range | int | tuple[int, int | None] | None
-            Allowed number of closed fermion loops, with the constructor's shorthands; None is
+            Allowed number of closed fermion loops, fermion lines that close on themselves
+            and each contribute a factor of -1 and a spinor trace; ghost loops do not count.
+            An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+            matching Range.between (Range.at_least for a None maximum). None is
             unrestricted.
         factorized_loops : Range | int | tuple[int, int | None] | None
-            Allowed number of factorized loops, with the constructor's shorthands; None is
+            Allowed number of factorized loops, the loop blocks (biconnected components
+            containing a cycle) through which the momentum of at most one external leg
+            flows: vacuum bubbles, snails, tadpoles and self-energy insertions on external
+            legs. An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+            matching Range.between (Range.at_least for a None maximum). None is
             unrestricted.
         """
     @staticmethod
@@ -9860,26 +11414,51 @@ class TopologyRules:
             One QGRAF option keyword or a sequence of them: ``"onepi"``, ``"onshell"``,
             ``"notadpole"`` or ``"nosnail"``.
         self_loops : bool
-            Allow graph edges joining a vertex to itself.
+            Allow propagators that start and end at the same vertex, one-edge loops such as
+            the snail of a quartic vertex.
         zero_flow_edges : bool
-            Allow edges carrying identically zero momentum.
+            Allow bridges with no external leg beyond them, which carry identically zero
+            momentum, such as tadpole stems and the bridges of vacuum diagrams; QGRAF keeps
+            them.
         max_vertices : int | None
-            Optional upper bound on the number of internal vertices.
+            Largest number of internal interaction vertices, None for no bound. Models with
+            one- or two-point vertex rules need a bound to keep the search finite.
         self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified self-energy veto, which no QGRAF option sets; None disables it.
+            Veto of self-energy insertions on external legs, cut off with exactly one leg by
+            an internal bridge and with a loop carrying that leg's momentum, by the mass of
+            the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+            massive legs, ``"all"`` both and ``"none"`` neither. No QGRAF option sets it;
+            None disables it.
         leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified veto of every loop insertion on an external leg; None keeps the veto
+            Veto of every loop insertion on an external leg, as QGRAF's ``onshell``: self-
+            energy insertions and the snails and tadpoles cut off with the leg, by the mass
+            of the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+            massive legs, ``"all"`` both and ``"none"`` neither. None keeps the veto that
             ``"onshell"`` sets.
         tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified tadpole veto; None keeps the veto ``"notadpole"`` or ``"nosnail"``
-            sets.
+            Veto of tadpoles, loops without external momentum that hang from the rest of the
+            diagram through bridges, by the mass of the lines they hang from (massive if any
+            is massive): ``"massless"`` vetoes those on massless lines, ``"massive"`` those
+            on massive lines, ``"all"`` both and ``"none"`` neither. None keeps the veto
+            that ``"notadpole"`` or ``"nosnail"`` sets.
         snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-            Mass-qualified snail veto; None keeps the veto ``"nosnail"`` sets.
+            Veto of snails, loops without external momentum that touch the rest of the
+            diagram at a single vertex, such as a self-loop at a quartic vertex, by the mass
+            of the lines at that vertex (massive if any is massive): ``"massless"`` vetoes
+            those on massless lines, ``"massive"`` those on massive lines, ``"all"`` both
+            and ``"none"`` neither. None keeps the veto that ``"nosnail"`` sets.
         fermion_loops : Range | int | tuple[int, int | None] | None
-            Allowed number of closed fermion loops, with the constructor's shorthands; None is
+            Allowed number of closed fermion loops, fermion lines that close on themselves
+            and each contribute a factor of -1 and a spinor trace; ghost loops do not count.
+            An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+            matching Range.between (Range.at_least for a None maximum). None is
             unrestricted.
         factorized_loops : Range | int | tuple[int, int | None] | None
-            Allowed number of factorized loops, with the constructor's shorthands; None is
+            Allowed number of factorized loops, the loop blocks (biconnected components
+            containing a cycle) through which the momentum of at most one external leg
+            flows: vacuum bubbles, snails, tadpoles and self-energy insertions on external
+            legs. An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+            matching Range.between (Range.at_least for a None maximum). None is
             unrestricted.
 
         Raises

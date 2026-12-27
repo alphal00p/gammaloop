@@ -876,8 +876,11 @@ impl PySquaredAmplitude {
     ///
     /// Parameters
     /// ----------
-    /// include, exclude : list[str], optional
-    ///     MIME types to include or exclude from the returned representations.
+    /// include : list[str], optional
+    ///     MIME types to return, such as ``"text/html"``; None returns every supported
+    ///     representation.
+    /// exclude : list[str], optional
+    ///     MIME types to leave out of the returned representations; None leaves out none.
     #[pyo3(signature = (include=None, exclude=None))]
     fn _repr_mimebundle_(
         &self,

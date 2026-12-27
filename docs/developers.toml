@@ -3147,7 +3147,11 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Reviewed 2026-12-26 (pending owner confirmation): alphal00p-docs-builder runtimeTest roots
 # add crates/linnest/typst/examples/map-style.typ, imported by the upgraded Linnest manual;
 # production and runtime source-tier ownership and producer boundaries are unchanged.
-digest = "398adff1cefacefac0c5d86a2002388f0e73f454"
+# No-impact attestation 2026-12-27 (pending owner confirmation): feynkit-py runtimeTest
+# roots add docs/api/python, whose published HEPKit stubs link to the generated stubs, for
+# the stub documentation guard test; production and runtime source-tier ownership and
+# producer boundaries are unchanged.
+digest = "c5a05237ee56259324ca6bdd11ca347dc442d81e"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

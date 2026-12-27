@@ -669,7 +669,7 @@
   workspacePackageExtraSourceRoots.runtimeTest = {
     spynso3 = ["crates/spynso3/tests/browser_math_font.py" "crates/spynso3/tests/browser_tensor_explorer.py"];
     "linnet-render-py" = ["crates/linnet-render-py/tests"];
-    "feynkit-py" = ["crates/feynkit-py/tests"];
+    "feynkit-py" = ["crates/feynkit-py/tests" "docs/api/python"];
     "feynkit-generator" = ["assets/models/json/sm/restrict_default.json"];
     linnet = [
       "crates/linnet/tests/resources/nauty"
