@@ -618,11 +618,9 @@ fn parametric_broadcast_preserves_implicit_components_through_contraction() {
     let ExecutionResult::Val(actual) = net.result_scalar().unwrap() else {
         panic!("expected a scalar contraction of the broadcast metric");
     };
-    // Grouped Atom contraction sums each component with one `Atom::sum`, which
-    // flattens the identical summands `h(0) + h(1)` instead of factoring them.
     assert_eq!(
         actual.as_ref(),
-        &(Atom::num(2) * function!(h, 1) + Atom::num(2) * function!(h, 0))
+        &(Atom::num(2) * (function!(h, 1) + function!(h, 0)))
     );
 }
 
