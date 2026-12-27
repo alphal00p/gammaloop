@@ -2085,9 +2085,11 @@ fn topology_key_variant(
             let particle = model.particle_by_id(edge.particle)?;
             // Spin remains part of the reduced internal color so massless
             // fermions and vectors cannot be interchanged by canonicalization.
+            // A line of a declared squared mass has the mass `ZERO` and is
+            // told apart by its squared mass.
             let color = if options.differentiate_particle_masses_only {
                 InternalParticleColor::MassAndSpin {
-                    mass: particle.mass,
+                    mass: particle.mass_squared.unwrap_or(particle.mass),
                     spin: particle.spin,
                 }
             } else {
