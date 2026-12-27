@@ -903,11 +903,8 @@ impl VertexRule {
     /// The order in which the Grassmann-odd fields of this rule stand in the
     /// action monomial that defines it, as 0-based leg positions.
     ///
-    /// The declared `grassmann_order` if present. Otherwise: if exactly two
-    /// legs are odd and they are a particle and its distinct antiparticle,
-    /// the antiparticle leg (negative PDG code) first, which is the UFO
-    /// convention for `psibar psi` and `cbar c` bilinears; else the odd legs
-    /// in `particles` order.
+    /// The declared `grassmann_order` if present, else
+    /// [`VertexRule::undeclared_odd_leg_order`].
     ///
     /// # Examples
     ///
@@ -926,9 +923,43 @@ impl VertexRule {
     /// assert_eq!(rule.odd_leg_order(&model), [0, 1]);
     /// ```
     pub fn odd_leg_order(&self, model: &Model) -> Vec<usize> {
-        if let Some(order) = &self.grassmann_order {
-            return order.clone();
+        match &self.grassmann_order {
+            Some(order) => order.clone(),
+            None => self.undeclared_odd_leg_order(model),
         }
+    }
+
+    /// The order of the Grassmann-odd legs of a rule that declares none, as
+    /// 0-based leg positions.
+    ///
+    /// If exactly two legs are odd, they are read in the order antiparticle
+    /// (negative PDG code), self-conjugate, particle. For `psibar psi` and
+    /// `cbar c` bilinears this is the UFO convention. The two need not be
+    /// conjugate to each other: a charged current `ubar d W` and a ghost
+    /// vertex `cbar_a c_b W` are read in the same way, and so are the vertices
+    /// `psibar chi` and `chi psi` of a self-conjugate `chi`. Two legs of the
+    /// same kind, and any other number of odd legs, keep the order of
+    /// `particles`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    ///
+    /// let model = Model::standard_model();
+    /// // Two ghosts that are not conjugate to each other, the particle first
+    /// // in the file.
+    /// let rule = model
+    ///     .vertex_rules()
+    ///     .iter()
+    ///     .find(|rule| {
+    ///         rule.particles.iter().map(|id| model.particle_by_id(*id).unwrap().name.as_str())
+    ///             .eq(["ghA", "ghWm~", "W-"])
+    ///     })
+    ///     .unwrap();
+    /// assert_eq!(rule.undeclared_odd_leg_order(&model), [1, 0]);
+    /// ```
+    pub fn undeclared_odd_leg_order(&self, model: &Model) -> Vec<usize> {
         let particles = self
             .particles
             .iter()
@@ -944,11 +975,17 @@ impl VertexRule {
             .filter(|(_, particle)| particle.is_grassmann_odd())
             .map(|(position, _)| position)
             .collect::<Vec<_>>();
-        if let [first, second] = odd[..]
-            && self.particles[first] != self.particles[second]
-            && particles[first].antiparticle == self.particles[second]
-        {
-            odd.sort_by_key(|position| !particles[*position].is_antiparticle());
+        if odd.len() == 2 {
+            // Stable: two legs of the same kind keep their order.
+            odd.sort_by_key(|position| {
+                if model.particle_is_self_conjugate(self.particles[*position]) {
+                    1
+                } else if particles[*position].is_antiparticle() {
+                    0
+                } else {
+                    2
+                }
+            });
         }
         odd
     }

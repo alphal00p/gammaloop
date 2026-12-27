@@ -373,12 +373,15 @@ The roles:
 of the permutation that brings the odd fields of the vertex monomials, each in
 its monomial order, into propagator pairs and external legs in the requested
 order. The monomial order is `grassmann_order` when declared. Otherwise it is
-the default of `VertexRule::odd_leg_order`: if exactly two legs are odd and
-are a particle and its distinct antiparticle, the antiparticle leg (negative
-PDG code) first, which is the UFO order of `psibar psi` and `cbar c`; else the
-odd legs in `particles` order. Declare it for every rule with more than two
-odd legs, or with two odd legs that are not a conjugate pair, unless the
-particles order is the monomial order.
+that of `VertexRule::undeclared_odd_leg_order`: exactly two odd legs are read
+in the order antiparticle (negative PDG code), self-conjugate, particle, which
+is the UFO order of `psibar psi` and `cbar c`. This holds also for two legs
+that are not conjugate to each other, such as `ubar d` or the antighost and
+the ghost of a `W` vertex. Otherwise it is the order of the odd legs in
+`particles`. Declare it for every rule with more than two odd legs, or with
+two odd legs of the same kind (particles, antiparticles or self-conjugate),
+unless the particles order is the monomial order. A rule of version 1 cannot
+declare it.
 
 *Validation (version 2).*
 - `grassmann_order` is a permutation of the positions of the odd legs.
@@ -671,9 +674,12 @@ it in Rust and Python. Diagram generation uses the declarations as follows.
   vertex (a four-fermion operator) remains an error. The sign of an amplitude
   diagram is the global Wick sign of the Grassmann order above, written as
   `GrassmannSign(±1)` in its overall factor, whenever the chain factors
-  `InternalFermionLoopSign` and `ExternalFermionOrderingSign` are undefined or
-  differ from it; where they agree (every standard model) the chain factors
-  are kept. The generation option `grassmann_signs` (`"auto"`, `"wick"`,
+  `InternalFermionLoopSign` and `ExternalFermionOrderingSign` are undefined;
+  where they are defined they agree with it and are kept. They read the
+  declared orders too: each vertex with two odd legs that declares them in the
+  other order than an undeclared rule has gives one more `-1` in
+  `InternalFermionLoopSign`. The
+  generation option `grassmann_signs` (`"auto"`, `"wick"`,
   `"chain"`) and `grassmann_leg_order` (the order of the external legs, as
   process leg indices: incoming legs first, then outgoing, from 0) select the
   convention explicitly; see the generator's `GrassmannSignMode`. For the
@@ -683,7 +689,8 @@ it in Rust and Python. Diagram generation uses the declarations as follows.
   `(gh, psi) -> psi` the order is `[0, 2, 1]`. A diagram with more than one
   Grassmann-odd vertex (two
   breaking insertions) is rejected, because its sign depends on the order of
-  the insertions. Cross sections keep the chain factors.
+  the insertions. Cross sections have the chain factors, with the declared
+  orders of all vertices of the sewn graph.
 - *External-only particles.* Exactly the declared BRST sources
   (`field_kind: "brst_source"`, version 2) are external-only: such a particle
   never appears on an internal line, its external legs carry no wavefunction

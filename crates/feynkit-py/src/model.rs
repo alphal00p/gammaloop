@@ -1673,8 +1673,8 @@ impl PyVertexRule {
     }
 
     /// Return the order of the Grassmann-odd legs in the defining action
-    /// monomial: the declared order, or the default rule (a conjugate pair
-    /// with the antiparticle first, otherwise the leg order).
+    /// monomial: the declared order, or the default rule (two odd legs in the
+    /// order antiparticle, self-conjugate, particle, otherwise the leg order).
     ///
     /// Examples
     /// --------

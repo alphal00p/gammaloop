@@ -24,6 +24,13 @@
 //! of that permutation, exactly as a graded-symmetric vertex rule changes the
 //! numerator, so their product does not depend on the choice and graph
 //! automorphisms that keep the vertex order act trivially on it.
+//!
+//! The chain factors know no monomial: they are the signs of vertices read in
+//! the order that a rule without a declaration has
+//! (`VertexRule::undeclared_odd_leg_order`), the antiparticle first. A rule
+//! that declares the other order has the opposite coefficient, so each such
+//! vertex multiplies the chain sign by `-1`, in amplitudes and in sewn
+//! forward graphs alike.
 
 use std::collections::HashMap;
 
@@ -114,6 +121,29 @@ impl ResolvedProcess {
 }
 
 impl Generator {
+    /// Whether the declared orders of the odd legs change the chain sign of
+    /// `graph`: an odd number of vertices declare an odd permutation of the
+    /// order in which the chain factors read them. Defined for every graph
+    /// whose chain sign is.
+    pub(super) fn declared_orders_negative(
+        &self,
+        graph: &Graph<ColoredNode, EdgeColor>,
+    ) -> Result<bool, GenerationError> {
+        let mut negative = false;
+        for node in graph.nodes() {
+            let ColoredNode::Interaction(rule) = &node.data else {
+                continue;
+            };
+            let rule = self.model.vertex_rule_by_id(*rule)?;
+            let Some(declared) = &rule.grassmann_order else {
+                continue;
+            };
+            negative ^= permutation_is_odd(declared)
+                != permutation_is_odd(&rule.undeclared_odd_leg_order(&self.model));
+        }
+        Ok(negative)
+    }
+
     /// Choose the Grassmann bookkeeping of one diagram (see
     /// [`GrassmannSignMode`]). `chain` is the chain sign of the graph or why
     /// it is undefined.

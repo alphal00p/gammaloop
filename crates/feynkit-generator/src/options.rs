@@ -77,11 +77,15 @@ pub enum NumeratorGrouping {
 /// How the Grassmann sign of an amplitude diagram enters its overall factor.
 ///
 /// The *chain* convention is the one FeynKit always used: a factor
-/// `InternalFermionLoopSign(-1)` per odd number of closed fermion and ghost
+/// `InternalFermionLoopSign(-1)` for an odd number of closed fermion and ghost
 /// loops, and `ExternalFermionOrderingSign(±1)`, the parity of the external
 /// legs relative to the pairs (antiparticle, particle) of the open chains. It
-/// is defined only when the Grassmann-odd lines form non-branching chains
-/// whose open ends are a particle and an antiparticle.
+/// reads the two odd legs of a vertex in the order antiparticle,
+/// self-conjugate, particle, and so does the Wick sign for a rule that
+/// declares no order; each vertex whose rule declares the other order gives
+/// one more `-1` in the first factor. It is defined only when the
+/// Grassmann-odd lines form non-branching chains whose open ends are a
+/// particle and an antiparticle.
 ///
 /// The *Wick* convention is one global sign `GrassmannSign(±1)` (report
 /// `eq:m-Gamma`): the parity of the permutation that takes the odd fields of
@@ -90,8 +94,7 @@ pub enum NumeratorGrouping {
 /// `(φ, φ̄)` followed by the external odd legs in the order of
 /// [`GenerationOptions::grassmann_leg_order`]. It is defined for any vertex,
 /// including vertices with three odd legs and BRST-source vertices, and
-/// equals the chain sign wherever that is defined and the model keeps the
-/// version-1 conventions.
+/// equals the chain sign wherever that is defined.
 ///
 /// # Examples
 ///

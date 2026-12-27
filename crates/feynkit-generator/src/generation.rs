@@ -2208,11 +2208,18 @@ impl Generator {
             // only cut metadata that needs transport is the source/target
             // endpoint attached to each half-edge.
             let normalized = resolved.normalize_fermion_flows(&topology.graph, &self.model)?;
+            // The declared orders of the odd legs join the loop sign: of the
+            // chain factors it is the one that does not depend on the
+            // external legs.
             let chain_signs = match (grassmann_loop_count, normalized.chain_error) {
-                (Ok(loops), None) => Ok(FermionSigns {
-                    internal_loop_negative: loops % 2 == 1,
-                    ..normalized.signs
-                }),
+                (Ok(loops), None) => {
+                    let declared_orders_negative =
+                        needs_chain_signs && self.declared_orders_negative(&normalized.graph)?;
+                    Ok(FermionSigns {
+                        internal_loop_negative: (loops % 2 == 1) ^ declared_orders_negative,
+                        ..normalized.signs
+                    })
+                }
                 (Err(error), _) | (Ok(_), Some(error)) => Err(error),
             };
             let sign = self.diagram_sign(
