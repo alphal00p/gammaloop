@@ -34,10 +34,11 @@ use linnet::half_edge::NodeIndex;
 use linnet::half_edge::involution::{HedgePair, Orientation};
 
 use super::GenerationError;
+use super::counterterms::OmittedCounterterms;
 use super::graph::{Endpoint, ExternalNode, GeneratedEdge, GeneratedGraph};
 use super::special_topologies::{PlainGraph, SpecialTopologyVetoes};
 use crate::options::ResolvedRestrictions;
-use crate::{Classes, Request, Veto};
+use crate::{Classes, GenerationType, Range, Request, Veto};
 
 /// The label of an external leg during generation. Legs with equal labels and stubs are
 /// interchangeable: symmetrized legs of one state share a label, all others are exact.
@@ -81,25 +82,26 @@ pub(crate) fn incoming_stub(model: &Model, particle: &Particle) -> ParticleStub 
 pub(crate) struct VertexSignatures {
     pub(crate) rules: Vec<VertexRuleId>,
     pub(crate) stubs: Vec<Vec<ParticleStub>>,
+    pub(super) bounds: CouplingBounds,
+    /// The rules that are missing only because the request does not name the order that counts
+    /// their loops.
+    pub(crate) omitted: Option<OmittedCounterterms>,
 }
 
 impl VertexSignatures {
     /// The rules allowed by the vertex selections, the particle vetoes and the coupling-order
-    /// upper bounds: coupling powers are nonnegative, so a vertex exceeding a graph-wide upper
-    /// bound cannot occur in an accepted graph.
+    /// upper bounds, see [`CouplingBounds::exceeded_by`].
     pub(crate) fn new(model: &Model, options: &Request) -> Result<Self, GenerationError> {
         let restrictions = options.restrictions.resolve(model)?;
-        let bounds = CouplingBounds::new(options);
         let mut signatures = Self {
             rules: vec![],
             stubs: vec![],
+            bounds: CouplingBounds::new(model, options),
+            omitted: None,
         };
         for (rule_index, rule) in model.vertex_rules().iter().enumerate() {
             let rule_id = model.vertex_rule_id_at(rule_index)?;
             if !restrictions.vertex(rule_id) {
-                continue;
-            }
-            if bounds.exceeded_by(&rule.coupling_orders(model)) {
                 continue;
             }
             let particles = rule
@@ -112,6 +114,18 @@ impl VertexSignatures {
                 .iter()
                 .any(|&particle| !restrictions.particle(particle))
             {
+                continue;
+            }
+            let orders = rule.coupling_orders(model);
+            if let Some(bound) = signatures.bounds.exceeded_by(&orders).next() {
+                if signatures.bounds.only_default_excludes(&orders) {
+                    let omitted = || OmittedCounterterms {
+                        order: bound.name.clone(),
+                        rules: Vec::new(),
+                    };
+                    let omitted = signatures.omitted.get_or_insert_with(omitted);
+                    omitted.rules.push(rule.name.clone());
+                }
                 continue;
             }
             signatures.rules.push(rule_id);
@@ -132,7 +146,7 @@ impl VertexSignatures {
         model: &Model,
         options: &Request,
     ) -> Result<ClassDistinctions, GenerationError> {
-        let cross_section = options.kind == crate::GenerationType::CrossSection;
+        let cross_section = options.kind == GenerationType::CrossSection;
         let cut_states = if cross_section {
             options.process.covariant_cut_states(model, options.kind)?
         } else {
@@ -268,9 +282,8 @@ impl VertexSignatures {
         skeletons: impl Fn(&GenerationSkeletonView<'_>) -> bool + Send + Sync + 'static,
         dressings: Option<impl Fn(&GenerationDressingView<'_>) -> bool + Send + Sync + 'static>,
     ) -> Result<Plan<ParticleId, ExternalLabel>, GenerationError> {
-        let bounds = CouplingBounds::new(options);
         let mut columns = Vec::new();
-        for (name, ..) in &bounds.0 {
+        for CouplingBound { name, .. } in self.bounds.iter() {
             if !columns.contains(name) {
                 columns.push(name.clone());
             }
@@ -318,12 +331,15 @@ impl VertexSignatures {
             i32::try_from(order)
                 .map_err(|_| GenerationError::ArithmeticOverflow("a coupling-order bound"))
         };
-        for (name, minimum, maximum) in &bounds.0 {
-            let maximum = maximum
+        for order in self.bounds.iter() {
+            let maximum = (order.maximum)
                 .map(|maximum| bound(maximum).map(Bound::Included))
                 .transpose()?
                 .unwrap_or(Bound::Unbounded);
-            query = query.weight(name, (Bound::Included(bound(*minimum)?), maximum));
+            query = query.weight(
+                &order.name,
+                (Bound::Included(bound(order.minimum)?), maximum),
+            );
         }
         // Fermion loops are closed lines of fermions; ghost loops do not count.
         let fermions = || {
@@ -356,46 +372,117 @@ impl VertexSignatures {
     }
 }
 
-/// The graph-wide coupling-order bounds `(name, minimum, maximum)`.
-pub(super) struct CouplingBounds(Vec<(String, usize, Option<usize>)>);
+/// The bounds on the power of one coupling order in a whole graph.
+pub(super) struct CouplingBound {
+    pub(super) name: String,
+    pub(super) minimum: usize,
+    pub(super) maximum: Option<usize>,
+    /// The maximum for a single vertex, which lies on one side of a cut.
+    vertex_maximum: Option<usize>,
+    /// The request does not name this order. It counts the loops of counterterms, so its power
+    /// is 0 unless a request asks for more.
+    by_default: bool,
+}
+
+/// The coupling-order bounds of a request.
+pub(super) struct CouplingBounds {
+    /// The bounds of a whole graph, one per order.
+    graph: Vec<CouplingBound>,
+    /// The maxima of each side of a cut, or of the sum of two amplitudes. A rule above one of
+    /// them is in no diagram either.
+    others: Vec<(String, usize)>,
+}
 
 impl CouplingBounds {
-    pub(super) fn new(options: &Request) -> Self {
+    pub(super) fn new(model: &Model, options: &Request) -> Self {
         let mut bounds = options.orders.plain.clone();
+        let mut add = |name: &str, range: Range| {
+            bounds
+                .entry(name.to_owned())
+                .and_modify(|old| *old = old.intersect(range))
+                .or_insert(range);
+        };
         // Squared constraints on a forward graph apply directly to its summed order.
-        if options.kind == crate::GenerationType::CrossSection {
+        let cross_section = options.kind == GenerationType::CrossSection;
+        if cross_section {
             for (name, range) in &options.orders.squared {
-                bounds
-                    .entry(name.clone())
-                    .and_modify(|old| *old = old.intersect(*range))
-                    .or_insert(*range);
+                add(name, *range);
             }
         }
-        Self(
-            bounds
-                .into_iter()
-                .map(|(name, range)| {
-                    let (min, max) = range.bounds();
-                    (name, min, max)
-                })
-                .collect(),
-        )
+        // The other table bounds each side of a cut, or the sum of two amplitudes. Its maximum
+        // limits the loop order of one counterterm, and their number in a graph, so that those
+        // with two legs need no bound on the vertices. A minimum cannot be used: the other
+        // amplitude may meet it alone.
+        let counterterms = model.loop_counterterm_order().map(|order| &order.name);
+        let (others, amplitudes) = if cross_section {
+            (&options.cuts.amplitude.orders.plain, 2)
+        } else {
+            (&options.orders.squared, 1)
+        };
+        let other = counterterms.and_then(|name| others.get_key_value(name));
+        let largest = other.and_then(|(_, range)| range.bounds().1);
+        if let Some((name, _)) = other {
+            let maximum = largest.map(|largest| largest.saturating_mul(amplitudes));
+            add(name, maximum.map_or(Range::Unrestricted, Range::at_most));
+        }
+        let default = counterterms.filter(|name| !bounds.contains_key(*name));
+        let default = default.cloned().map(|name| (name, Range::exact(0), true));
+        let requested = (bounds.into_iter()).map(|(name, range)| (name, range, false));
+        let graph = (requested.chain(default))
+            .map(|(name, range, by_default)| {
+                let (minimum, maximum) = range.bounds();
+                let largest = largest.filter(|_| Some(&name) == counterterms);
+                CouplingBound {
+                    name,
+                    minimum,
+                    maximum,
+                    vertex_maximum: maximum.into_iter().chain(largest).min(),
+                    by_default,
+                }
+            })
+            .collect();
+        let others = (others.iter())
+            .filter_map(|(name, range)| Some((name.clone(), range.bounds().1?)))
+            .collect();
+        Self { graph, others }
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    /// The bounds that a search has to follow. The default is not among them: the rules that it
+    /// allows have the power 0, like all rules of a model without counterterms.
+    pub(super) fn iter(&self) -> impl Iterator<Item = &CouplingBound> {
+        self.graph.iter().filter(|bound| !bound.by_default)
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = (&str, usize, Option<usize>)> {
-        self.0
-            .iter()
-            .map(|(name, minimum, maximum)| (name.as_str(), *minimum, *maximum))
-    }
-
-    fn exceeded_by(&self, orders: &BTreeMap<String, usize>) -> bool {
-        self.0.iter().any(|(name, _, maximum)| {
-            maximum.is_some_and(|maximum| orders.get(name).copied().unwrap_or(0) > maximum)
+    /// The bounds that a vertex rule with these largest powers exceeds by itself. Powers are
+    /// nonnegative, so the rule is in no graph of the request if there is one.
+    fn exceeded_by(
+        &self,
+        orders: &BTreeMap<String, usize>,
+    ) -> impl Iterator<Item = &CouplingBound> {
+        self.graph.iter().filter(|bound| {
+            let power = orders.get(&bound.name).copied().unwrap_or(0);
+            (bound.vertex_maximum).is_some_and(|maximum| power > maximum)
         })
+    }
+
+    /// The request does not name the order that counts the loops of counterterms, and a rule with
+    /// these largest powers has one of them.
+    pub(super) fn needs_default(&self, orders: &BTreeMap<String, usize>) -> bool {
+        self.exceeded_by(orders).any(|bound| bound.by_default)
+    }
+
+    /// A rule with these largest powers is missing only because of [`Self::needs_default`]: no
+    /// other bound of the request, in either table, excludes it by itself.
+    fn only_default_excludes(&self, orders: &BTreeMap<String, usize>) -> bool {
+        self.needs_default(orders)
+            && self.exceeded_by(orders).all(|bound| bound.by_default)
+            && !self.exceeds_other(orders)
+    }
+
+    /// The maximum of one side of a cut, or of the sum of two amplitudes, is below these powers.
+    fn exceeds_other(&self, orders: &BTreeMap<String, usize>) -> bool {
+        (self.others.iter())
+            .any(|(name, maximum)| orders.get(name).is_some_and(|power| power > maximum))
     }
 }
 

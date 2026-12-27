@@ -341,7 +341,7 @@ const MODEL_KEYS: [&str; 13] = [
     "schema_version",
 ];
 const ENTRY_KEYS: [(&str, &[&str]); 9] = [
-    ("orders", &["name", "expansion_order", "hierarchy"]),
+    ("orders", &["name", "expansion_order", "hierarchy", "kind"]),
     (
         "parameters",
         &[
@@ -392,13 +392,15 @@ const ENTRY_KEYS: [(&str, &[&str]); 9] = [
     ("functions", &["name", "arguments", "expression"]),
     ("form_factors", &["name", "type", "value"]),
 ];
-const RULE_KEYS: [&str; 6] = [
+const RULE_KEYS: [&str; 8] = [
     "name",
     "particles",
     "color_structures",
     "lorentz_structures",
     "couplings",
     "grassmann_order",
+    "role",
+    "loop_order",
 ];
 
 /// `object` as an array of its values, which ends with the last key that it has.
@@ -494,6 +496,90 @@ fn a_later_key_is_found_by_its_name_and_by_its_position() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The keys of a counterterm, in the same ways to write them.
+#[test]
+fn the_keys_of_a_counterterm_are_found_by_name_and_by_position() {
+    let mut definition = definition();
+    let mut coupling = definition["couplings"][0].clone();
+    coupling["name"] = json!("GC_CT");
+    let orders = coupling["orders"].as_array_mut().unwrap();
+    orders.push(json!(["CT", 1]));
+    let mut rule = definition["vertex_rules"][0].clone();
+    rule["name"] = json!("V_CT");
+    rule["couplings"] = json!([["GC_CT"]]);
+    let order = json!({"name": "CT", "expansion_order": 99, "hierarchy": 1});
+    for (list, entry) in [
+        ("orders", order),
+        ("couplings", coupling),
+        ("vertex_rules", rule),
+    ] {
+        let entries = definition[list].as_array_mut().unwrap();
+        assert_eq!(entries.len(), 1, "{list}");
+        entries.push(entry);
+    }
+    // By names, with the order and the rule as arrays, the model as an array, and both.
+    let written = |file: &Value| {
+        let mut arrays = file.clone();
+        for (list, keys) in ENTRY_KEYS {
+            if ["orders", "vertex_rules"].contains(&list) {
+                arrays[list][1] = as_array(&file[list][1], keys);
+            }
+        }
+        let models = [file, &arrays].map(|file| as_array(file, &MODEL_KEYS).to_string());
+        let [names, both] = models;
+        [
+            (false, file.to_string()),
+            (true, arrays.to_string()),
+            (false, names),
+            (true, both),
+        ]
+    };
+    let keys = [
+        ("orders", "kind", json!("loop_counterterm")),
+        ("vertex_rules", "role", json!("ct_finite")),
+        ("vertex_rules", "loop_order", json!(1)),
+    ];
+    for (list, key, value) in keys.clone() {
+        for value in [value, Value::Null] {
+            let mut file = definition.clone();
+            file[list][1][key] = value;
+            for (arrays, json) in written(&file) {
+                // An array has a value for every key before the last one.
+                let first = if arrays && list == "vertex_rules" {
+                    "grassmann_order"
+                } else {
+                    key
+                };
+                let expected = format!(r#"the key `{first}` needs "schema_version": 2"#);
+                for error in refusals(&json)
+                    .into_iter()
+                    .chain([refused_by_deserialize(&json)])
+                {
+                    assert!(error.contains(&expected), "{key}: {error}");
+                }
+            }
+        }
+    }
+
+    definition["schema_version"] = json!(2);
+    for (list, key, value) in keys {
+        definition[list][1][key] = value;
+    }
+    let expected = Model::from_json(&definition.to_string()).unwrap();
+    assert_eq!(expected.vertex_rules()[1].loop_order, 1);
+    assert!(expected.loop_counterterm_order().is_some());
+    for (_, json) in written(&definition) {
+        assert_eq!(Model::check_json_keys(&json).unwrap(), 2);
+        for read in [
+            Model::from_json(&json).unwrap(),
+            from_binary(&json).unwrap(),
+            serde_json::from_str(&json).unwrap(),
+        ] {
+            assert_eq!(read.to_json().unwrap(), expected.to_json().unwrap());
+        }
+    }
 }
 
 #[test]

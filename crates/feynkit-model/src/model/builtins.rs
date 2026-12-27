@@ -6,8 +6,8 @@ use serde::de::IgnoredAny;
 use super::format::FIRST_VERSION;
 use super::{
     CouplingDefinition as Coupling, LorentzStructureDefinition as LorentzStructure, Model,
-    ModelDefinition, Order, ParameterDefinition as Parameter, ParameterNature, ParameterType,
-    ParticleDefinition as Particle, PropagatorDefinition as Propagator,
+    ModelDefinition, OrderDefinition as Order, ParameterDefinition as Parameter, ParameterNature,
+    ParameterType, ParticleDefinition as Particle, PropagatorDefinition as Propagator,
     VertexRuleDefinition as VertexRule,
 };
 use crate::{ComplexValue, ModelError, Particle as ModelParticle, ParticleId};
@@ -327,6 +327,7 @@ impl Model {
                 name: "SCALAR".to_owned(),
                 expansion_order: 99,
                 hierarchy: 1,
+                kind: None,
             }],
             parameters,
             particles: vec![Particle {
@@ -375,6 +376,8 @@ impl Model {
                 lorentz_structures: vec!["SCALAR".to_owned()],
                 couplings: vec![vec![Some("SCALAR_COUPLING".to_owned())]],
                 grassmann_order: None,
+                role: None,
+                loop_order: None,
             }],
             functions: vec![],
             form_factors: vec![],
@@ -450,6 +453,7 @@ impl Model {
             name: "QED".to_owned(),
             expansion_order: 99,
             hierarchy: 1,
+            kind: None,
         });
         // All momenta are incoming. Match the SM's a G- G+ convention: the
         // cubic rule is -i e (p_- - p_+) and the seagull is 2 i e^2 g(mu,nu).
@@ -492,6 +496,8 @@ impl Model {
                 lorentz_structures: vec![name.to_owned()],
                 couplings: vec![vec![Some(name.to_owned())]],
                 grassmann_order: None,
+                role: None,
+                loop_order: None,
             });
         }
         Self::new(definition).expect("built-in scalar QED model must be valid")

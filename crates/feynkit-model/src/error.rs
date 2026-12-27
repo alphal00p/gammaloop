@@ -3,6 +3,8 @@ use std::{io, path::PathBuf};
 use symbolica_notation::MathMlSubsetError;
 use thiserror::Error;
 
+use crate::VertexRole;
+
 /// A named collection in a physics model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntityKind {
@@ -134,6 +136,40 @@ pub enum ModelValidationError {
     )]
     MissingGrassmannOrders {
         rules: Vec<(String, Option<Vec<usize>>)>,
+    },
+    #[error(
+        "the orders '{first}' and '{second}' both have `kind` \"loop_counterterm\", but a model has at most one order that counts the loops of counterterms"
+    )]
+    SeveralLoopCountertermOrders { first: String, second: String },
+    #[error(
+        "the name of the order '{counterterms}', which counts the loops of counterterms, differs from that of the order '{other}' only in case, which the text of a request does not distinguish: rename one of them"
+    )]
+    CountertermOrderCase { counterterms: String, other: String },
+    #[error(
+        "vertex rule '{rule}' has `role` \"{role}\" and `loop_order` {loop_order}, but `loop_order` is 0 for a rule of role \"tree\" and at least 1 for a counterterm"
+    )]
+    LoopOrderOfRole {
+        rule: String,
+        role: VertexRole,
+        loop_order: usize,
+    },
+    #[error(
+        "vertex rule '{rule}' has `role` \"{role}\" but no coupling, so that no power states its `loop_order`"
+    )]
+    CountertermWithoutCoupling { rule: String, role: VertexRole },
+    #[error(
+        "vertex rule '{rule}' has `loop_order` {loop_order}, but no order counts the loops of counterterms: declare one with `kind` \"loop_counterterm\", and give every coupling of the rule the power {loop_order} of it"
+    )]
+    NoLoopCountertermOrder { rule: String, loop_order: usize },
+    #[error(
+        "vertex rule '{rule}' has `loop_order` {loop_order}, but its coupling '{coupling}' has the power {power} of the order '{order}' of kind \"loop_counterterm\""
+    )]
+    CountertermPower {
+        rule: String,
+        coupling: String,
+        order: String,
+        loop_order: usize,
+        power: usize,
     },
 }
 

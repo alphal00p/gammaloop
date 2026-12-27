@@ -532,6 +532,12 @@ pub struct TopologyRules {
     /// momentum. With two legs, the legs on both sides must have a vetoed mass. Snails and
     /// tadpoles on an external leg carry no leg momentum and are left to [`Self::snails`] and
     /// [`Self::tadpoles`]; [`Self::leg_insertions`] vetoes all three, as QGRAF's `onshell` does.
+    ///
+    /// Both keep a counterterm with two legs on an external leg, because it has no loop; the
+    /// propagator next to it carries the momentum of the leg, so it diverges on shell if the
+    /// masses agree. To leave out such a rule, name it in [`Restrict::exclude_vertices`], which
+    /// removes it from internal lines as well, or drop only these diagrams with
+    /// [`Request::select`].
     pub self_energies: Veto,
     /// Veto every loop insertion on an external leg, as QGRAF's `onshell` option does: an
     /// internal bridge that cuts off one external leg with at least one cycle of any kind. This
@@ -539,6 +545,7 @@ pub struct TopologyRules {
     /// tadpoles cut off with that leg, but not a snail or tadpole that no such bridge cuts off,
     /// such as a snail at a vertex holding two legs or a tadpole on a propagator between legs.
     /// The insertion has the mass of its leg; with two legs, both legs must have a vetoed mass.
+    /// For counterterms with two legs see [`Self::self_energies`].
     ///
     /// ```
     /// use feynkit_generator::{TopologyRules, Veto};
@@ -581,7 +588,8 @@ impl TopologyRules {
     /// `self_loops = true`, `zero_flow_edges = false`, `max_vertices = None`, no
     /// [`Self::leg_insertions`] veto, and unrestricted `fermion_loops` and `factorized_loops`
     /// ranges). [`Default`] itself leaves the three vetoes disabled; this preset is an explicit
-    /// opt-in shared by Rust and Python.
+    /// opt-in shared by Rust and Python. It keeps counterterms on external legs, see
+    /// [`Self::self_energies`].
     ///
     /// ```
     /// use feynkit_generator::{TopologyRules, Veto};
@@ -1196,6 +1204,13 @@ impl Request {
             .chain(self.cuts.amplitude.orders.plain.keys())
         {
             model.order(name)?;
+        }
+        if let Some(order) = model.loop_counterterm_order()
+            && self.orders.perturbative.contains_key(&order.name)
+        {
+            return Err(GenerationError::PerturbativeCountertermOrder {
+                order: order.name.clone(),
+            });
         }
         if !self.cuts.amplitude.orders.squared.is_empty()
             || !self.cuts.amplitude.orders.perturbative.is_empty()

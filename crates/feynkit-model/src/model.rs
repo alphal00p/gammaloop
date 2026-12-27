@@ -25,13 +25,15 @@ use crate::{
 };
 
 mod builtins;
+mod counterterm;
 mod format;
 mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
 mod tex_label;
 
-use format::{FIRST_VERSION, Written};
+pub use counterterm::{OrderKind, VertexRole};
+use format::{FIRST_VERSION, Written, unless_default};
 pub use parameter_print::ParameterMathMl;
 use tex_label::TexLabel;
 
@@ -204,10 +206,16 @@ pub(crate) struct ParameterDefinition {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Order {
+pub(crate) struct OrderDefinition {
     pub name: String,
     pub expansion_order: i64,
     pub hierarchy: i64,
+    #[serde(
+        default,
+        deserialize_with = "format::key_of_version_2",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kind: Option<Option<OrderKind>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +232,18 @@ pub(crate) struct VertexRuleDefinition {
         skip_serializing_if = "Option::is_none"
     )]
     pub grassmann_order: Option<Option<Vec<usize>>>,
+    #[serde(
+        default,
+        deserialize_with = "format::key_of_version_2",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub role: Option<Option<VertexRole>>,
+    #[serde(
+        default,
+        deserialize_with = "format::key_of_version_2",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub loop_order: Option<Option<usize>>,
 }
 
 /// A callable function declared by a UFO model.
@@ -254,7 +274,7 @@ pub(crate) struct ModelDefinition {
     pub restriction: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub covariant_cut_multiplets: BTreeMap<i64, [i64; 4]>,
-    pub orders: Vec<Order>,
+    pub orders: Vec<OrderDefinition>,
     pub parameters: Vec<ParameterDefinition>,
     pub particles: Vec<ParticleDefinition>,
     pub propagators: Vec<PropagatorDefinition>,
@@ -377,6 +397,16 @@ pub struct LineStyle {
     pub charged: bool,
     pub massive: bool,
     pub fermion_flow: bool,
+}
+
+/// A coupling order, whose powers the couplings state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub name: String,
+    pub expansion_order: i64,
+    pub hierarchy: i64,
+    /// What this order counts. A model file of version 1 cannot state it.
+    pub kind: OrderKind,
 }
 
 /// A particle whose links into the model are stable typed identifiers.
@@ -849,6 +879,12 @@ pub struct VertexRule {
     /// [`Particle::is_anticommutating`]) in the order of the monomial whose coefficient this
     /// rule states. A model file of version 1 cannot state it.
     pub grassmann_order: Option<Vec<usize>>,
+    /// What this rule is a part of. A model file of version 1 cannot state it.
+    pub role: VertexRole,
+    /// The number of loops of the diagrams to which this rule is a counterterm: 0 for
+    /// [`VertexRole::Tree`], and at least 1 for a counterterm. It is never added to the number of
+    /// loops of a graph. A model file of version 1 cannot state it.
+    pub loop_order: usize,
 }
 
 impl VertexRule {
@@ -976,11 +1012,16 @@ impl VertexRule {
     }
 
     /// Return the largest power of every coupling order represented by an
-    /// entry in this vertex's color/Lorentz coupling matrix.
+    /// entry in this vertex's color/Lorentz coupling matrix. The power 0 of the order that counts
+    /// the loops of counterterms is left out, because a tree rule need not state it.
     pub fn coupling_orders(&self, model: &Model) -> BTreeMap<String, usize> {
+        let counterterms = model.loop_counterterm_order().map(|order| &order.name);
         let mut orders: BTreeMap<String, usize> = BTreeMap::new();
         for coupling in self.couplings.iter().flatten().flatten() {
             for (name, power) in &model.coupling_by_id(*coupling).unwrap().orders {
+                if *power == 0 && Some(name) == counterterms {
+                    continue;
+                }
                 orders
                     .entry(name.clone())
                     .and_modify(|current| *current = (*current).max(*power))
@@ -1167,6 +1208,16 @@ impl Model {
                     }
                 }))
             };
+        let orders = definition
+            .orders
+            .into_iter()
+            .map(|order| Order {
+                name: order.name,
+                expansion_order: order.expansion_order,
+                hierarchy: order.hierarchy,
+                kind: order.kind.flatten().unwrap_or_default(),
+            })
+            .collect();
         let mut parameters = definition
             .parameters
             .iter()
@@ -1398,6 +1449,8 @@ impl Model {
                         })
                         .collect(),
                     grassmann_order: vertex.grassmann_order.clone().flatten(),
+                    role: vertex.role.flatten().unwrap_or_default(),
+                    loop_order: vertex.loop_order.flatten().unwrap_or_default(),
                 })
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
@@ -1450,7 +1503,7 @@ impl Model {
             covariant_cut_multiplets: definition.covariant_cut_multiplets,
             name: definition.name,
             restriction: definition.restriction,
-            orders: definition.orders,
+            orders,
             parameters,
             particles,
             propagators,
@@ -1466,6 +1519,7 @@ impl Model {
         };
         model.validate_covariant_cut_multiplets()?;
         model.validate_grassmann_orders()?;
+        model.validate_counterterms()?;
         model.validate_split_indices()?;
         Ok(model)
     }
@@ -1701,11 +1755,16 @@ impl Model {
     /// `raw_ufo_error`, which the Python package `ufo_model_loader` may add, are accepted and
     /// not kept.
     ///
-    /// Version 2 has one more key, `grassmann_order` of a vertex rule: the order of the
-    /// anticommuting legs for which the rule states its coefficient. See
-    /// [`VertexRule::grassmann_order`] and [`VertexRule::coupling_sign`]. It is
-    /// compulsory for every rule with two or more anticommuting legs, because a missing order
-    /// would be a silent sign. A file of version 1 cannot have it.
+    /// Version 2 has four more keys, which a file of version 1 cannot have:
+    ///
+    /// - `grassmann_order` of a vertex rule: the order of the anticommuting legs for which the
+    ///   rule states its coefficient. See [`VertexRule::grassmann_order`] and
+    ///   [`VertexRule::coupling_sign`]. It is compulsory for every rule with two or more
+    ///   anticommuting legs, because a missing order would be a silent sign.
+    /// - `role` of a vertex rule, `"tree"` (default) or `"ct_finite"`: see [`VertexRole`].
+    /// - `loop_order` of a vertex rule, by default 0: the loop order of a counterterm.
+    /// - `kind` of a coupling order, `"coupling"` (default) or `"loop_counterterm"`: see
+    ///   [`OrderKind`].
     ///
     /// ```
     /// use feynkit_model::{Model, ModelError};
@@ -1728,8 +1787,8 @@ impl Model {
     /// [`ModelError::Json`] for text that is not JSON, for a value of another type, for a
     /// missing, unknown or repeated key on the model object or on one of its entries, and for a
     /// key of version 2 in a file of version 1. Returns [`ModelError::Validation`] for a missing
-    /// or wrong `grassmann_order`. Other errors report inconsistent definitions and expressions
-    /// that cannot be parsed.
+    /// or wrong `grassmann_order`, and for a rule whose `role`, `loop_order` and couplings do not
+    /// agree. Other errors report inconsistent definitions and expressions that cannot be parsed.
     ///
     /// In a model that is a JSON object, the version is checked first, then the keys, then the
     /// values. A missing key is found with the values, and so is a key of version 2 in an entry
@@ -1827,7 +1886,14 @@ impl Model {
             name: self.name.clone(),
             restriction: self.restriction.clone(),
             covariant_cut_multiplets: self.covariant_cut_multiplets.clone(),
-            orders: self.orders.clone(),
+            orders: (self.orders.iter())
+                .map(|order| OrderDefinition {
+                    name: order.name.clone(),
+                    expansion_order: order.expansion_order,
+                    hierarchy: order.hierarchy,
+                    kind: unless_default(order.kind),
+                })
+                .collect(),
             parameters: self
                 .parameters
                 .iter()
@@ -1932,6 +1998,8 @@ impl Model {
                         })
                         .collect(),
                     grassmann_order: vertex.grassmann_order.clone().map(Some),
+                    role: unless_default(vertex.role),
+                    loop_order: unless_default(vertex.loop_order),
                 })
                 .collect(),
             functions: self
@@ -2203,12 +2271,12 @@ impl Model {
         &self.form_factors
     }
 
-    /// Extract e from minimally coupled photon–matter vertices. No parameter or
+    /// Extract e from minimally coupled photon–matter vertices without counterterms. No parameter or
     /// vertex names are assumed: normalize the full Lorentz coefficient by i Q.
     fn unit_electric_charge(&self) -> Result<Atom, ModelError> {
         let mut result: Option<Atom> = None;
         for vertex in &self.vertex_rules {
-            if vertex.particles.len() != 3 {
+            if vertex.role != VertexRole::Tree || vertex.particles.len() != 3 {
                 continue;
             }
             let particles: Vec<_> = vertex
@@ -4512,6 +4580,30 @@ mod tests {
         parameter.name = "g_eff".to_owned();
         definition.parameters.push(parameter);
         assert!(Model::new(definition).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_counterterm_order_that_differs_from_another_only_in_case() {
+        let mut definition = Model::phi4().into_definition();
+        let mut order = definition.orders[0].clone();
+        order.name = order.name.to_ascii_lowercase();
+        order.kind = Some(Some(OrderKind::LoopCounterterm));
+        definition.schema_version = 2;
+        for index in [0, 1] {
+            let mut definition = definition.clone();
+            definition.orders.insert(index, order.clone());
+            let Err(ModelError::Validation(ModelValidationError::CountertermOrderCase {
+                counterterms,
+                other,
+            })) = Model::new(definition)
+            else {
+                panic!("the two orders must be refused");
+            };
+            assert_eq!(
+                (counterterms, other.to_ascii_lowercase()),
+                (order.name.clone(), order.name.clone())
+            );
+        }
     }
 
     #[test]
