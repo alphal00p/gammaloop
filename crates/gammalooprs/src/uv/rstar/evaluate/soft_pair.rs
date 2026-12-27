@@ -927,7 +927,7 @@ mod tests {
         // Positive: both corrections are marked; the plan keeps them and the
         // UV children of their hard parts.
         assert_eq!(plan.ir.len(), 2);
-        assert_eq!(plan.ir_soft_line, [0, 1].into_iter().collect());
+        assert_eq!(plan.ir_soft_line, BTreeSet::from([0, 1]));
         let mut soft = plan
             .ir
             .iter()
