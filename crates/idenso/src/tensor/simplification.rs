@@ -33,6 +33,8 @@ use observation::{DomainObservations, SettledRegions};
 #[cfg(test)]
 thread_local! {
     static IDENTITY_KERNEL_CALLS: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+    /// Every operation a planner round has selected, including tensor passes.
+    static SCHEDULED_OPERATIONS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
 /// Completion is relative to the requested capabilities and output forms.
@@ -310,7 +312,7 @@ impl DomainPlan {
         }
     }
 
-    fn local_candidates(&self) -> u8 {
+    fn local_candidates(&self, colour: Option<ColorSimplifySettings>) -> u8 {
         // All scheme rules need a Minkowski port. A kernel can publish an
         // incomplete inventory, in which case the BMHV pass must inspect it.
         let bmhv = self.pending & BMHV != 0
@@ -319,7 +321,13 @@ impl DomainPlan {
                     .observed
                     .representations
                     .contains(&LibraryRep::from(Minkowski {})));
-        self.observed.identity_candidates()
+        // A settled colour result leaves scalar invariants. They are colour
+        // work only for a policy that evaluates them, which needs a scan.
+        let settled_colour = (self.pending | self.deferred) & COLOR != 0
+            && self.observed.has_only_colour_invariants()
+            && !colour
+                .is_some_and(|colour| colour.evaluates_invariants(self.value.expression.as_view()));
+        (self.observed.identity_candidates() & !(u8::from(settled_colour) * COLOR))
             | (u8::from(bmhv) * BMHV)
             | (u8::from(
                 self.observed.candidates.brackets
@@ -550,9 +558,12 @@ impl SymbolicTensor<PartialStructure> {
                 }
             },
         };
+        let colour = match request {
+            ReductionRequest::Algebra(settings) => settings.color,
+            ReductionRequest::Contract(_) => None,
+        };
         // Whether colour rounds certify their fixed points.
-        let one_shot_colour = matches!(request, ReductionRequest::Algebra(settings)
-            if settings.color.is_some_and(|color| color.one_shot_traces));
+        let one_shot_colour = colour.is_some_and(|color| color.one_shot_traces);
         let initial_contracted = source.work.contracted();
         let initial_completed = source
             .work
@@ -560,7 +571,7 @@ impl SymbolicTensor<PartialStructure> {
             .map_or_else(Vec::new, |record| record.completed.clone());
         let mut plan = DomainPlan::new(source.into_owned(), enabled);
         while plan.pending != 0 {
-            let candidates = plan.local_candidates();
+            let candidates = plan.local_candidates(colour);
             plan.pending &= candidates;
             // Another identity can remove the region whose work was deferred.
             // Completion follows the current expression, not a vanished head.
@@ -623,27 +634,36 @@ impl SymbolicTensor<PartialStructure> {
                 plan.status = ReductionStatus::Capped;
                 break;
             }
-            // Prefer an eligible identity before optional notation can hide it.
-            // Recompute costs only when the region's observations have changed.
-            let operation = [BMHV, LARIN_POWER, STRUCTURE, GAMMA, COLOR, EPSILON, DOTS]
-                .into_iter()
-                .filter(|operation| eligible & operation != 0)
-                .min_by_key(|operation| {
-                    let counts = &plan.observed.candidates.counts;
-                    match *operation {
-                        // Split full words before a generic trace or contraction
-                        // can eliminate their evanescent dimension.
-                        BMHV | LARIN_POWER => 0,
-                        STRUCTURE => usize::MAX - 1,
-                        GAMMA => (1 + counts[8..17].iter().sum::<usize>())
-                            .saturating_mul(plan.observed.identity_branch_cost(GAMMA)),
-                        COLOR => (2 + counts[1..4].iter().sum::<usize>())
-                            .saturating_mul(plan.observed.identity_branch_cost(COLOR)),
-                        DOTS => usize::MAX,
-                        _ => 8 + counts[4].saturating_mul(counts[4]),
-                    }
-                })
-                .unwrap();
+            // Colour indices form their own space, disjoint from the Dirac,
+            // Lorentz and epsilon ones, and colour work only leaves scalar
+            // invariants (often zero) where the other families expand sums.
+            // Reducing it first short-circuits colour-zero terms and lets them
+            // carry one compact factor. Otherwise prefer an eligible identity
+            // before optional notation can hide it, recomputing costs only
+            // when the region's observations have changed.
+            let operation = if eligible & COLOR != 0 {
+                COLOR
+            } else {
+                [BMHV, LARIN_POWER, STRUCTURE, GAMMA, EPSILON, DOTS]
+                    .into_iter()
+                    .filter(|operation| eligible & operation != 0)
+                    .min_by_key(|operation| {
+                        let counts = &plan.observed.candidates.counts;
+                        match *operation {
+                            // Split full words before a generic trace or contraction
+                            // can eliminate their evanescent dimension.
+                            BMHV | LARIN_POWER => 0,
+                            STRUCTURE => usize::MAX - 1,
+                            GAMMA => (1 + counts[8..17].iter().sum::<usize>())
+                                .saturating_mul(plan.observed.identity_branch_cost(GAMMA)),
+                            DOTS => usize::MAX,
+                            _ => 8 + counts[4].saturating_mul(counts[4]),
+                        }
+                    })
+                    .unwrap()
+            };
+            #[cfg(test)]
+            SCHEDULED_OPERATIONS.with(|scheduled| scheduled.set(scheduled.get() | operation));
             plan.pending &= !operation;
             // Set when the colour kernel certifies its result as a fixed point.
             let mut certified = false;
@@ -942,11 +962,12 @@ mod tests {
     use crate::dirac::GammaOutput;
     use crate::shorthands::chain::Chain;
     use crate::test_support;
-    use crate::{gamma, gamma5};
+    use crate::{color_t, epsilon, gamma, gamma5};
+    use spenso::network::tags::SPENSO_TAG;
     use spenso::structure::representation::LibraryRep;
-    use spenso::{g, mink, p, trace};
+    use spenso::{cyclic, g, mink, p, trace};
     use symbolica::atom::{Atom, AtomCore, Symbol};
-    use symbolica::{parse, symbol};
+    use symbolica::{function, parse, symbol};
 
     #[test]
     fn gamma_reduction_finishes_new_lorentz_sum_connections() {
@@ -1634,6 +1655,23 @@ mod tests {
         }
     }
 
+    /// Four generators on fundamental lines with explicit indices: the
+    /// colour-zero product Tr(T^a) Tr(T^a T^b T^b), or the Fierz word
+    /// Tr(T^a T^b T^a T^b), which leaves a sum of scalar colour invariants.
+    fn colour_word(zero: bool) -> Atom {
+        if zero {
+            color_t!([8, 98601], [3, 98611], [3, 98611])
+                * color_t!([8, 98601], [3, 98612], [3, 98613])
+                * color_t!([8, 98602], [3, 98613], [3, 98614])
+                * color_t!([8, 98602], [3, 98614], [3, 98612])
+        } else {
+            color_t!([8, 98601], [3, 98611], [3, 98612])
+                * color_t!([8, 98602], [3, 98612], [3, 98613])
+                * color_t!([8, 98601], [3, 98613], [3, 98614])
+                * color_t!([8, 98602], [3, 98614], [3, 98611])
+        }
+    }
+
     /// A closed Dirac word of `length` gammas, led by gamma5 when `axial`,
     /// with every Lorentz index contracted into one of four momenta.
     fn momentum_trace(dimension: Symbol, length: usize, axial: bool) -> Atom {
@@ -1652,6 +1690,32 @@ mod tests {
         )
     }
 
+    /// The reciprocal square of a closed six-dimensional axial trace, which
+    /// admission brackets as a scalar power: Larin power work, invisible to
+    /// the ordinary trace kernels.
+    fn larin_inverse_square() -> Atom {
+        let reps = test_support::test_initialize();
+        let lorentz = Minkowski {}.new_rep(6);
+        let slots = (0..4)
+            .map(|index| lorentz.to_symbolic([Atom::num(98670 + index)]))
+            .collect::<Vec<_>>();
+        let word = [gamma5!()]
+            .into_iter()
+            .chain(slots.iter().map(|slot| gamma!(slot)))
+            .collect::<Vec<_>>();
+        trace!(reps.bis4.to_symbolic([]); word).pow(-2)
+    }
+
+    fn larin_settings() -> AlgebraSettings {
+        AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Larin)),
+            color: Some(ColorSimplifySettings::default()),
+            epsilon: true,
+            contract: AlgebraContraction::Dots,
+            ..Default::default()
+        }
+    }
+
     fn bmhv_settings() -> AlgebraSettings {
         let spaces = BmhvSpaces::new(
             symbol!("colour_first_bmhv::d"),
@@ -1663,6 +1727,551 @@ mod tests {
             color: Some(ColorSimplifySettings::default()),
             contract: AlgebraContraction::Dots,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn colour_zero_factor_short_circuits_every_dirac_scheme() {
+        let reps = test_support::test_initialize();
+        let d = symbol!("colour_first_bmhv::d");
+        let lorentz = |index: i64| mink!(4, { Atom::num(98640 + index) });
+        let epsilons = epsilon!(lorentz(0), lorentz(1), lorentz(2), lorentz(3))
+            * epsilon!(lorentz(4), lorentz(5), lorentz(6), lorentz(7));
+        let epsilon_trace = trace!(
+            reps.bis4.to_symbolic([]);
+            (0..8).map(|index| gamma!(lorentz(index))).collect::<Vec<_>>()
+        );
+        let scheme_settings = |scheme| AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default().with_scheme(scheme)),
+            color: Some(ColorSimplifySettings::default()),
+            epsilon: true,
+            contract: AlgebraContraction::Dots,
+            ..Default::default()
+        };
+        for (name, dirac, settings, operation) in [
+            (
+                "gamma",
+                momentum_trace(symbol!("colour_first_gamma::D"), 10, false),
+                scheme_settings(GammaScheme::FourDimensional),
+                GAMMA,
+            ),
+            ("bmhv", momentum_trace(d, 8, true), bmhv_settings(), BMHV),
+            (
+                "larin",
+                larin_inverse_square(),
+                larin_settings(),
+                LARIN_POWER,
+            ),
+            (
+                "epsilon",
+                epsilons * epsilon_trace,
+                scheme_settings(GammaScheme::FourDimensional),
+                EPSILON,
+            ),
+        ] {
+            // Alone, the Dirac factor schedules the operation under test.
+            SCHEDULED_OPERATIONS.with(|scheduled| scheduled.set(0));
+            SymbolicTensor::infer(dirac.clone())
+                .unwrap()
+                .simplify_algebra(&settings)
+                .unwrap();
+            assert_ne!(
+                SCHEDULED_OPERATIONS.with(|scheduled| scheduled.get()) & operation,
+                0,
+                "{name}"
+            );
+            let source = SymbolicTensor::infer(colour_word(true) * dirac).unwrap();
+            IDENTITY_KERNEL_CALLS.with(|calls| calls.set([0; 3]));
+            SCHEDULED_OPERATIONS.with(|scheduled| scheduled.set(0));
+            let result = source.simplify_algebra(&settings).unwrap();
+            assert!(result.expression.is_zero(), "{name}: {}", result.expression);
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            // The colour round removes every Dirac word before any of their
+            // identities or tensor passes runs.
+            assert_eq!(
+                IDENTITY_KERNEL_CALLS.with(|calls| calls.get()),
+                [0, 1, 0],
+                "{name}"
+            );
+            assert_eq!(
+                SCHEDULED_OPERATIONS.with(|scheduled| scheduled.get())
+                    & (GAMMA | BMHV | LARIN_POWER | EPSILON),
+                0,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn settled_colour_invariants_are_not_reduced_again_after_dirac_passes() {
+        test_support::test_initialize();
+        let four_dimensional = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default()),
+            ..bmhv_settings()
+        };
+        for (name, dirac, settings) in [
+            (
+                "bmhv",
+                momentum_trace(symbol!("colour_first_bmhv::d"), 8, true),
+                bmhv_settings(),
+            ),
+            (
+                "gamma",
+                momentum_trace(symbol!("colour_first_gamma::D"), 8, false),
+                four_dimensional,
+            ),
+            ("larin", larin_inverse_square(), larin_settings()),
+        ] {
+            let source = SymbolicTensor::infer(colour_word(false) * &dirac).unwrap();
+            IDENTITY_KERNEL_CALLS.with(|calls| calls.set([0; 3]));
+            SCHEDULED_OPERATIONS.with(|scheduled| scheduled.set(0));
+            let result = source.simplify_algebra(&settings).unwrap();
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            if name == "larin" {
+                // The Fierz spectator leaves the bracketed power to its pass.
+                assert_ne!(
+                    SCHEDULED_OPERATIONS.with(|scheduled| scheduled.get()) & LARIN_POWER,
+                    0
+                );
+            }
+            // Neither the remaining invariants nor the Dirac traces that the
+            // later passes evaluate are colour work.
+            assert_eq!(
+                IDENTITY_KERNEL_CALLS.with(|calls| calls.get()[1]),
+                1,
+                "{name}"
+            );
+            let colour = SymbolicTensor::infer(colour_word(false))
+                .unwrap()
+                .simplify_algebra(&settings)
+                .unwrap();
+            assert!(
+                SymbolicTensor::infer(colour.expression.clone())
+                    .unwrap()
+                    .reduction_observations()
+                    .has_only_colour_invariants()
+            );
+            let dirac = SymbolicTensor::infer(dirac)
+                .unwrap()
+                .simplify_algebra(&settings)
+                .unwrap();
+            assert!(
+                (&result.expression - colour.expression * dirac.expression)
+                    .expand()
+                    .is_zero(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn colour_invariants_reduce_only_when_the_policy_evaluates_them() {
+        let reps = test_support::test_initialize();
+        let invariants = parse!(
+            "cas(2,cof(3))*idx(2,cof(3))*gram(3,cof(3),cof(3))",
+            default_namespace = "spenso"
+        );
+        let mu = mink!(4, 98650);
+        let dirac = trace!(reps.bis4.to_symbolic([]), gamma!(&mu), gamma!(&mu));
+        let source = SymbolicTensor::infer(&invariants * dirac).unwrap();
+        for (color, expected, colour_rounds) in [
+            // Symbolic invariants are finished: no colour round runs.
+            (
+                ColorSimplifySettings::default(),
+                Atom::num(16) * &invariants,
+                0,
+            ),
+            // C_F = 4/3, T_F = 1/2 and (N^2-1)(N^2-4)/(16 N) = 5/6 for N = 3.
+            (
+                ColorSimplifySettings::default().with_cof_dimension_invariants(),
+                Atom::num(80) / Atom::num(9),
+                1,
+            ),
+        ] {
+            let settings = AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default()),
+                color: Some(color),
+                ..Default::default()
+            };
+            IDENTITY_KERNEL_CALLS.with(|calls| calls.set([0; 3]));
+            let result = source.simplify_algebra(&settings).unwrap();
+            assert_eq!(result.expression, expected);
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            assert_eq!(
+                IDENTITY_KERNEL_CALLS.with(|calls| calls.get()[1]),
+                colour_rounds
+            );
+            assert_eq!(result.simplify_algebra(&settings).unwrap(), result);
+        }
+    }
+
+    #[test]
+    fn an_identity_colour_chain_beside_settled_invariants_still_reduces() {
+        test_support::test_initialize();
+        let invariant = parse!("cas(2,cof(3))", default_namespace = "spenso");
+        // An adjoint line without matrices closes to its endpoint metric,
+        // although no trace, generator, structure constant or literal metric
+        // is present.
+        let chain = parse!("chain(coad(8,a),coad(8,a))", default_namespace = "spenso");
+        let settings = AlgebraSettings {
+            color: Some(ColorSimplifySettings::default()),
+            contract: AlgebraContraction::None,
+            ..Default::default()
+        };
+        for (input, expected, colour_rounds) in [
+            (&invariant * &chain, Atom::num(8) * &invariant, 1),
+            (chain.clone(), Atom::num(8), 1),
+            // Settled invariants alone schedule no colour round.
+            (invariant.clone(), invariant.clone(), 0),
+        ] {
+            IDENTITY_KERNEL_CALLS.with(|calls| calls.set([0; 3]));
+            let result = SymbolicTensor::infer(input.clone())
+                .unwrap()
+                .simplify_algebra(&settings)
+                .unwrap();
+            assert_eq!(result.expression, expected, "{input}");
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            assert_eq!(
+                IDENTITY_KERNEL_CALLS.with(|calls| calls.get()[1]),
+                colour_rounds,
+                "{input}"
+            );
+        }
+    }
+
+    /// The opaque matrix `colour_lines::{name}` on a line, registered as a
+    /// tensor head so that `parse!` reads it on a chain.
+    fn opaque_matrix(name: &str) -> Atom {
+        let head = SPENSO_TAG.tensor_symbol(&format!("colour_lines::{name}"));
+        function!(
+            head,
+            Atom::var(SPENSO_TAG.chain_in),
+            Atom::var(SPENSO_TAG.chain_out)
+        )
+    }
+
+    /// Simplify `input` with only the colour family and no contraction,
+    /// returning the result with its colour kernel calls and whether the
+    /// planner scheduled colour at all.
+    fn colour_only(input: &Atom) -> (SymbolicTensor<PartialStructure>, usize, bool) {
+        let settings = AlgebraSettings {
+            color: Some(ColorSimplifySettings::default()),
+            contract: AlgebraContraction::None,
+            ..Default::default()
+        };
+        IDENTITY_KERNEL_CALLS.with(|calls| calls.set([0; 3]));
+        SCHEDULED_OPERATIONS.with(|scheduled| scheduled.set(0));
+        let result = SymbolicTensor::infer(input.clone())
+            .unwrap()
+            .simplify_algebra(&settings)
+            .unwrap();
+        (
+            result,
+            IDENTITY_KERNEL_CALLS.with(|calls| calls.get()[1]),
+            SCHEDULED_OPERATIONS.with(|scheduled| scheduled.get()) & COLOR != 0,
+        )
+    }
+
+    #[test]
+    fn reducible_colour_lines_beside_settled_invariants_still_reduce() {
+        test_support::test_initialize();
+        let _ = [opaque_matrix("x"), opaque_matrix("y")];
+        let spenso = |input: &str| parse!(input, default_namespace = "spenso");
+        let invariant = spenso("cas(2,cof(3))");
+        for (input, expected) in [
+            // The colour kernel drops an identity line beside other matrices.
+            (
+                spenso("chain(coad(8,a),coad(8,b),g(in,out),colour_lines::x(in,out))"),
+                spenso("chain(coad(8,a),coad(8,b),colour_lines::x(in,out))"),
+            ),
+            // And joins two fundamental lines of opaque matrices.
+            (
+                spenso(
+                    "chain(cof(3,i),dind(cof(3,j)),colour_lines::x(in,out))\
+                     *chain(cof(3,j),dind(cof(3,k)),colour_lines::y(in,out))",
+                ),
+                spenso(
+                    "chain(cof(3,i),dind(cof(3,k)),colour_lines::x(in,out),colour_lines::y(in,out))",
+                ),
+            ),
+        ] {
+            for (input, expected) in [
+                (&invariant * &input, &invariant * &expected),
+                (input, expected),
+            ] {
+                let (result, rounds, _) = colour_only(&input);
+                assert_eq!(result.expression, expected, "{input}");
+                assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+                assert!(rounds > 0, "{input}");
+                // The reduced line is a fixed point.
+                assert_eq!(colour_only(&result.expression).0.expression, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn a_settled_adjoint_line_beside_invariants_schedules_no_colour_round() {
+        test_support::test_initialize();
+        let _ = opaque_matrix("x");
+        let input = parse!(
+            "cas(2,cof(3))*chain(coad(8,a),coad(8,b),colour_lines::x(in,out))",
+            default_namespace = "spenso"
+        );
+        let (result, rounds, scheduled) = colour_only(&input);
+        assert_eq!(result.expression, input);
+        assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+        assert_eq!(rounds, 0);
+        assert!(!scheduled);
+        // An opaque tensor with a colour slot keeps the colour kernel's sum
+        // and power rules, so beside invariants it still schedules colour.
+        let vector = function!(
+            SPENSO_TAG.tensor_symbol("colour_lines::v"),
+            parse!("coad(8,a)", default_namespace = "spenso")
+        );
+        let input = parse!("cas(2,cof(3))", default_namespace = "spenso") * vector;
+        let (result, _, scheduled) = colour_only(&input);
+        assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+        assert!(scheduled, "{}", result.expression);
+    }
+
+    #[test]
+    fn a_colour_trace_beside_an_open_bispinor_metric_is_no_gamma_work() {
+        let reps = test_support::test_initialize();
+        let colour_trace = parse!(
+            "trace(cof(3),t(coad(8,a),in,out),t(coad(8,a),in,out))",
+            default_namespace = "spenso"
+        );
+        let spinor_metric = parse!("g(bis(4,i),bis(4,j))", default_namespace = "spenso");
+        let input = &colour_trace * &spinor_metric;
+        for max_passes in [None, Some(0)] {
+            let settings = AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default()),
+                contract: AlgebraContraction::None,
+                max_passes,
+                ..Default::default()
+            };
+            IDENTITY_KERNEL_CALLS.with(|calls| calls.set([0; 3]));
+            SCHEDULED_OPERATIONS.with(|scheduled| scheduled.set(0));
+            let result = SymbolicTensor::infer(input.clone())
+                .unwrap()
+                .simplify_algebra(&settings)
+                .unwrap();
+            assert_eq!(result.expression, input);
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            assert_eq!(IDENTITY_KERNEL_CALLS.with(|calls| calls.get()), [0; 3]);
+            assert_eq!(
+                SCHEDULED_OPERATIONS.with(|scheduled| scheduled.get()) & GAMMA,
+                0
+            );
+        }
+        // A spinor trace beside the colour trace stays gamma work.
+        let mu = mink!(4, 98660);
+        let spinor_trace = trace!(reps.bis4.to_symbolic([]), gamma!(&mu), gamma!(&mu));
+        let settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default()),
+            contract: AlgebraContraction::None,
+            ..Default::default()
+        };
+        let result = SymbolicTensor::infer(&colour_trace * spinor_trace)
+            .unwrap()
+            .simplify_algebra(&settings)
+            .unwrap();
+        assert_eq!(result.expression, Atom::num(16) * &colour_trace);
+    }
+
+    #[test]
+    fn a_lorentz_trace_beside_an_open_bispinor_metric_is_no_gamma_work() {
+        let reps = test_support::test_initialize();
+        let input = trace!(reps.mink4.to_symbolic([]), cyclic!(opaque_matrix("w")))
+            * parse!("g(bis(4,i),bis(4,j))", default_namespace = "spenso");
+        for max_passes in [None, Some(0)] {
+            let settings = AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default()),
+                contract: AlgebraContraction::None,
+                max_passes,
+                ..Default::default()
+            };
+            IDENTITY_KERNEL_CALLS.with(|calls| calls.set([0; 3]));
+            SCHEDULED_OPERATIONS.with(|scheduled| scheduled.set(0));
+            let result = SymbolicTensor::infer(input.clone())
+                .unwrap()
+                .simplify_algebra(&settings)
+                .unwrap();
+            assert_eq!(result.expression, input);
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            assert_eq!(IDENTITY_KERNEL_CALLS.with(|calls| calls.get()), [0; 3]);
+            assert_eq!(
+                SCHEDULED_OPERATIONS.with(|scheduled| scheduled.get()) & GAMMA,
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_bispinor_chain_beside_a_colour_trace_still_normalizes() {
+        test_support::test_initialize();
+        let spenso = |input: &str| parse!(input, default_namespace = "spenso");
+        let colour_trace = spenso("trace(cof(3),t(coad(8,a),in,out),t(coad(8,a),in,out))");
+        let settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default()),
+            contract: AlgebraContraction::None,
+            ..Default::default()
+        };
+        SCHEDULED_OPERATIONS.with(|scheduled| scheduled.set(0));
+        let result = SymbolicTensor::infer(spenso("chain(bis(4,i),bis(4,j))") * &colour_trace)
+            .unwrap()
+            .simplify_algebra(&settings)
+            .unwrap();
+        assert_eq!(
+            result.expression,
+            spenso("g(bis(4,i),bis(4,j))") * &colour_trace
+        );
+        assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+        assert_ne!(
+            SCHEDULED_OPERATIONS.with(|scheduled| scheduled.get()) & GAMMA,
+            0
+        );
+    }
+
+    #[test]
+    fn an_open_colour_sum_in_a_power_beside_invariants_still_distributes() {
+        test_support::test_initialize();
+        let _ = [opaque_matrix("x"), opaque_matrix("y")];
+        let spenso = |input: &str| parse!(input, default_namespace = "spenso");
+        let invariant = spenso("cas(2,cof(3))");
+        let [x, y] = ["x", "y"].map(|matrix| {
+            spenso(&format!(
+                "chain(coad(8,a),coad(8,b),colour_lines::{matrix}(in,out))"
+            ))
+        });
+        // Each opaque adjoint line ends at the ports of the base alone, yet
+        // the colour kernel's power rule distributes the open sum.
+        let input = &invariant * (&x + &y).pow(2);
+        assert!(
+            !SymbolicTensor::infer(input.clone())
+                .unwrap()
+                .reduction_observations()
+                .has_only_colour_invariants()
+        );
+        let (result, rounds, scheduled) = colour_only(&input);
+        assert!(scheduled, "{}", result.expression);
+        assert_eq!(rounds, 1, "{}", result.expression);
+        assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+        let mut powered_sum = false;
+        result.expression.visitor(&mut |node| {
+            powered_sum |= matches!(node, AtomView::Pow(power)
+                if matches!(power.get_base(), AtomView::Add(_)));
+            !powered_sum
+        });
+        assert!(!powered_sum, "{}", result.expression);
+        // The squares and the cross term of the distributed power, each
+        // beside the invariant, are settled: no further colour round runs.
+        let AtomView::Add(terms) = result.expression.as_view() else {
+            panic!("expected the distributed square: {}", result.expression)
+        };
+        assert_eq!(terms.get_nargs(), 3, "{}", result.expression);
+        let (again, rounds, scheduled) = colour_only(&result.expression);
+        assert_eq!(again.expression, result.expression);
+        assert_eq!(again.reduction_status(), ReductionStatus::Complete);
+        assert_eq!(rounds, 0);
+        assert!(!scheduled);
+    }
+
+    #[test]
+    fn an_empty_bispinor_line_between_supplied_vectors_is_no_gamma_work() {
+        let reps = test_support::test_initialize();
+        let vector = |name: &str, representation: &Atom| {
+            function!(
+                SPENSO_TAG.rank_one_tensor_symbol(&format!("spinor_lines::{name}")),
+                representation
+            )
+        };
+        let line = |representation: &Atom| {
+            function!(
+                SPENSO_TAG.chain,
+                vector("u", representation),
+                vector("v", representation)
+            )
+        };
+        // The gamma kernel's collector reads neither supplied endpoint, so
+        // the line is no gamma work.
+        let spinor = line(&reps.bis4.to_symbolic([]));
+        let settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default()),
+            contract: AlgebraContraction::None,
+            ..Default::default()
+        };
+        IDENTITY_KERNEL_CALLS.with(|calls| calls.set([0; 3]));
+        SCHEDULED_OPERATIONS.with(|scheduled| scheduled.set(0));
+        let result = SymbolicTensor::infer(spinor.clone())
+            .unwrap()
+            .simplify_algebra(&settings)
+            .unwrap();
+        assert_eq!(result.expression, spinor);
+        assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+        assert_eq!(IDENTITY_KERNEL_CALLS.with(|calls| calls.get()), [0; 3]);
+        assert_eq!(
+            SCHEDULED_OPERATIONS.with(|scheduled| scheduled.get()) & GAMMA,
+            0
+        );
+        // The colour kernel rewrites every line of its rows, so the colour
+        // line between the same vectors still closes to their metric.
+        let adjoint = parse!("coad(8)", default_namespace = "spenso");
+        let (result, rounds, _) = colour_only(&line(&adjoint));
+        assert_eq!(
+            result.expression,
+            spenso::network::library::symbolic::ETS
+                .metric_literal(vector("u", &adjoint), vector("v", &adjoint))
+        );
+        assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+        assert_eq!(rounds, 1);
+    }
+
+    #[test]
+    fn a_minkowski_slot_in_a_bispinor_word_between_supplied_vectors_is_no_gamma_work() {
+        let reps = test_support::test_initialize();
+        let bispinor = reps.bis4.to_symbolic([]);
+        let vector = |name: &str| {
+            function!(
+                SPENSO_TAG.rank_one_tensor_symbol(&format!("spinor_lines::{name}")),
+                &bispinor
+            )
+        };
+        let identity = function!(
+            spenso::network::library::symbolic::ETS.metric,
+            Atom::var(SPENSO_TAG.chain_in),
+            Atom::var(SPENSO_TAG.chain_out)
+        );
+        let opaque = function!(
+            SPENSO_TAG.tensor_symbol("spinor_lines::x"),
+            Atom::var(SPENSO_TAG.chain_in),
+            Atom::var(SPENSO_TAG.chain_out),
+            mink!(4, mu)
+        );
+        // The gamma kernel's collector reads only bispinor representations,
+        // so neither the supplied endpoints nor the Minkowski slot of the
+        // reducible word make the line gamma work.
+        let line = function!(SPENSO_TAG.chain, vector("u"), vector("v"), identity, opaque);
+        for max_passes in [None, Some(0)] {
+            let settings = AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default()),
+                contract: AlgebraContraction::None,
+                max_passes,
+                ..Default::default()
+            };
+            IDENTITY_KERNEL_CALLS.with(|calls| calls.set([0; 3]));
+            SCHEDULED_OPERATIONS.with(|scheduled| scheduled.set(0));
+            let result = SymbolicTensor::infer(line.clone())
+                .unwrap()
+                .simplify_algebra(&settings)
+                .unwrap();
+            assert_eq!(result.expression, line);
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            assert_eq!(IDENTITY_KERNEL_CALLS.with(|calls| calls.get()), [0; 3]);
+            assert_eq!(
+                SCHEDULED_OPERATIONS.with(|scheduled| scheduled.get()) & GAMMA,
+                0
+            );
         }
     }
 

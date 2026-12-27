@@ -759,9 +759,22 @@ same summed-index guards without distributing sums.
 
 Settings objects are part of the semantics. Gamma ordering and trace evaluation, color Fierz and
 invariant substitutions, contraction budgets, and cooking source/tag filters can all
-change the result form. Reproducible callers record the exact settings; the
-planner chooses eligible work using candidate counts, prerequisites and estimated
-growth. The expression receives one initial candidate scan. Regional replacements
+change the result form. Reproducible callers record the exact settings. Color
+indices are disjoint from the Dirac, Lorentz and epsilon ones, and a closed color
+contraction typically leaves only scalar invariants or zero, so the planner runs
+eligible color work first: a color-zero product vanishes before its Dirac words
+are evaluated. Open color lines, traces retained by the color policy and words
+left unexpanded with Fierz expansion disabled remain color tensors instead. The
+planner chooses other eligible work using candidate counts, prerequisites and
+estimated growth. Scalar `gram`, `cas` and `idx` invariants are color work only
+when the color policy evaluates them for their dimension, and so is a line of
+opaque adjoint or sextet matrices beside them, which no color rule reaches,
+unless the line lies in the base of an integer power of a sum: the color power
+rule distributes that power into products of its terms, which settle again. A
+color trace, a color chain whose word is empty or holds an identity line, a
+fundamental line, which the color kernel's line collection can join or close, a
+literal color metric, and any other color tensor beside them is still color
+work. The expression receives one initial candidate scan. Regional replacements
 update occurrence counts; unchanged regions are not rescanned. Per-family settled
 regions and explicit change flags drive local fixed points.
 Completed identical scope observations share immutable storage even during the
@@ -896,7 +909,16 @@ crossing a callback boundary invalidates unsupported facts. Exact syntax
 observations are shared across regional updates, and changed representations
 conservatively identify identity families that must run again. A certified color
 fixed point survives another intrinsic or notation-only rewrite only when the
-retained head counts prove that it introduces no color work. Each settled-region cache
+retained head counts prove that it introduces no color work. Traces and chains
+are counted by the algebra of their representation, so evaluating a Dirac trace,
+even beside color slots, keeps a color fixed point. Only a bispinor trace or a
+bispinor chain whose word is empty or holds an identity line is gamma work
+without a gamma matrix, so a color or Lorentz trace beside an open bispinor port
+is none. Such a bispinor chain counts only when the gamma collector reads it,
+through an endpoint or word factor that carries a bispinor representation: a
+line between two supplied rank-one vectors reaches no gamma rule while its word
+writes only other representations. The color kernel rewrites
+the lines of its rows whatever their endpoints. Each settled-region cache
 limits retained entries to 64 MiB; that bounds memoization, not reduction or frontier work.
 
 Epsilon simplification uses the same selected collector. It exposes epsilon
