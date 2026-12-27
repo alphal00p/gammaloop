@@ -11,6 +11,7 @@
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-core" = [
       "packages.x86_64-linux.cargoArtifacts"
+      "packages.x86_64-linux.crate-test-binaries-crosscheck"
       "packages.x86_64-linux.crate-test-binaries-gammaloop-api"
       "packages.x86_64-linux.crate-test-binaries-gammaloop-renorm"
       "packages.x86_64-linux.crate-test-binaries-gammaloop-renorm-forest"
@@ -102,6 +103,9 @@
     ];
     "packages.x86_64-linux.crate-test-binaries-clinnet" = [
       "packages.x86_64-linux.crate-test-dependencies-clinnet"
+    ];
+    "packages.x86_64-linux.crate-test-binaries-crosscheck" = [
+      "packages.x86_64-linux.crate-test-dependencies-crosscheck"
     ];
     "packages.x86_64-linux.crate-test-binaries-feynkit" = [
       "packages.x86_64-linux.crate-test-dependencies-feynkit"
@@ -268,6 +272,11 @@
     "packages.x86_64-linux.crate-test-dependencies-clinnet" = [
       "packages.x86_64-linux.cargoArtifacts"
       "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
+    ];
+    "packages.x86_64-linux.crate-test-dependencies-crosscheck" = [
+      "packages.x86_64-linux.cargoArtifacts"
+      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
+      "packages.x86_64-linux.crate-test-dependencies-json-strict"
     ];
     "packages.x86_64-linux.crate-test-dependencies-feynkit" = [
       "packages.x86_64-linux.cargoArtifacts"
@@ -644,6 +653,7 @@
     "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-python-exporter"
     "packages.x86_64-linux.crate-test-binaries-alphal00p-docs-schema"
     "packages.x86_64-linux.crate-test-binaries-clinnet"
+    "packages.x86_64-linux.crate-test-binaries-crosscheck"
     "packages.x86_64-linux.crate-test-binaries-feynkit"
     "packages.x86_64-linux.crate-test-binaries-feynkit-amplitude"
     "packages.x86_64-linux.crate-test-binaries-feynkit-cff"
@@ -687,6 +697,7 @@
     "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-python-exporter"
     "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-schema"
     "packages.x86_64-linux.crate-test-dependencies-clinnet"
+    "packages.x86_64-linux.crate-test-dependencies-crosscheck"
     "packages.x86_64-linux.crate-test-dependencies-feynkit"
     "packages.x86_64-linux.crate-test-dependencies-feynkit-amplitude"
     "packages.x86_64-linux.crate-test-dependencies-feynkit-cff"

@@ -69,6 +69,7 @@ third-party = [
 # archives.
 [final-excludes]
 workspace-members = [
+    "crosscheck",
     "feynkit",
     "feynkit-cff",
     "feynkit-generator",

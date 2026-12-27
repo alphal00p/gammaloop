@@ -10,6 +10,7 @@
     {
       name = "core";
       packages = [
+        "crosscheck"
         "gammaloop-api"
         "gammaloop-renorm"
         "gammaloop-renorm-forest"
