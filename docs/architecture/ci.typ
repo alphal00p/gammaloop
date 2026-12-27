@@ -613,14 +613,14 @@ a read-only secondary cache. The temporary credential file has mode 0600 and
 is removed on success or failure. Compiler products are cached; measurements
 always run afresh.
 
-The single manifest in `benchmarks/performance/suite.toml` defines twenty
+The single manifest in `benchmarks/performance/suite.toml` defines twenty-one
 revision comparisons. Eighteen build CFF integrands: the physical workload,
 twelve scalar route cases (three single-graph probes and one combined
 three-graph scalar corpus across all three routes), two evaluator-layout cases,
 one thermal case, one tensor-reduction case and one threshold-subtracted cross
 section with overlapping E-surfaces. The nineteenth generates and groups
-diagrams only, and the twentieth times `idenso` operations that no CLI card
-reaches. A twenty-first fast comparison runs LTD and CFF on the same
+diagrams only, and the twentieth and twenty-first time `idenso` operations that no
+CLI card reaches. A twenty-second fast comparison runs LTD and CFF on the same
 candidate; the slow Arb comparison requires explicit selection. Scalar route
 cases share their point corpus and settings. The runner renders `scalar.toml`
 with each workload's graph (or combined multi-graph corpus DOT) and route
@@ -644,6 +644,7 @@ revisions receive those same bytes.
   [NNLO e⁺e⁻ → tt̄h GL638], [Threshold-subtracted cross section with overlapping E-surfaces], [SingleParametric],
   [Electroweak diagram grouping], [Exact numerator grouping with symbolic electroweak parameters], [Diagrams only; no evaluator],
   [BMHV sums of settled summands], [Repeated tensor passes in `simplify_algebra` and `physical_projection`], [Native `idenso` producer],
+  [Colour factors beside Dirac traces], [Colour-first scheduling of colour-zero and Fierz words beside four-dimensional traces; colour-invariant spectators of BMHV embedding distribution], [Native `idenso` producer],
 )
 
 The scalar routes are orientation-local 3D with the summed evaluator,
@@ -785,8 +786,8 @@ separate local topology-generation comparison. It enumerates the complete
 ungrouped gg → hhh process with the same explicit projector. Compare fresh CLI
 processes in five alternating baseline/candidate pairs, and verify the exported
 particle/vertex topology multiset with fixed external labels and overall factors
-outside the timed process. This diagnostic is separate from the twenty-one-case
-CI gate (eighteen CFF revision comparisons plus the grouping, `idenso` and
+outside the timed process. This diagnostic is separate from the twenty-two-case
+CI gate (eighteen CFF revision comparisons plus the grouping, two `idenso` and
 LTD/CFF comparisons) and does not certify symbolic numerator equivalence by
 topology alone.
 Numeric metadata retains the native per-graph total and the Spenso, Symbolica
@@ -977,7 +978,7 @@ Both producers receive identical source and fixture bytes. The manifest hashes
 the physical certificate, graph, model, prescriptions and producer source;
 measurement metadata also records the actual executable hashes. Run with the
 usual licensed environment and memory watchdog. `--lane all` includes this
-slow case together with the twenty-one fast comparisons.
+slow case together with the twenty-two fast comparisons.
 
 The comparator exits zero for a clean comparison, one for a confirmed
 regression or changed result, and two for invalid, incomplete or inconclusive
@@ -1009,7 +1010,7 @@ do not trigger this workflow. Manual benchmark dispatch remains available.
 A relevant new commit while `final-review` remains set must rerun the gate.
 Returning to development means removing that label; PR-number concurrency
 cancels superseded work. Compiled CLI packages are reused from Nix caches. When a comparison runs,
-the benchmark measures fresh states. All twenty-one fast cases run sequentially on
+the benchmark measures fresh states. All twenty-two fast cases run sequentially on
 one worker in a single runner invocation and pinned runtime shell, to avoid timing
 interference and reuse the two CLI packages and two `idenso` producers built once
 before measurement.
@@ -1026,10 +1027,10 @@ only numeric evidence and revision/workload metadata.
 
 Each case retains discovery and any confirmation as separate immutable snapshots.
 The five-pair confirmation begins in the opposite order and shares the original
-case budget: 240 seconds for the fast CLI cases and 120 seconds for the native
+case budget: 240 seconds for the fast CLI cases and 120 seconds for each native
 `idenso` case. Numeric evidence includes the complete source commits, fixture
 hashes, output vectors and native metrics. CLI cases also retain their Nix
-package identities and Hyperfine exports. The `idenso` case has neither: its
+package identities and Hyperfine exports. The `idenso` cases have neither: their
 producers report native JSON, from which only the validated numbers are kept.
 Private states and logs are never part of the upload.
 
