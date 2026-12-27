@@ -1,7 +1,6 @@
 use spenso::network::parsing::AtomStructureExt;
-use symbolica::atom::{Atom, AtomView};
-
-use crate::shorthands::bracket::BracketNormalizer;
+use spenso::network::tags::SPENSO_TAG;
+use symbolica::atom::{Atom, AtomCore, AtomView};
 
 use super::{
     DotNormalizer, SimplificationCandidates, settings::SchoonschipSettings,
@@ -50,15 +49,12 @@ impl SchoonschipWithSettings<'_> {
             // no new repeated-index or head scan is needed on its larger result.
             let reusable = candidates.intrinsic && !candidates.brackets;
             let bracketed = if candidates.brackets {
-                BracketNormalizer::with_matcher(
-                    current.as_view(),
-                    contractor.normalization_matcher(),
-                )
+                contractor.normalize_brackets(current.as_view())
             } else {
                 current.clone()
             };
-            let normalized = if candidates.dots || bracketed != current {
-                DotNormalizer::with_matcher(
+            let (normalized, scopes_power) = if candidates.dots || bracketed != current {
+                let dotted = DotNormalizer::normalize_with_matcher(
                     bracketed.as_view(),
                     crate::tensor::ContractSettings {
                         metrics: self.settings.metrics,
@@ -67,10 +63,13 @@ impl SchoonschipWithSettings<'_> {
                         ..Default::default()
                     },
                     contractor.normalization_matcher(),
-                )
+                );
+                (dotted.expression, dotted.scopes_power)
             } else {
-                bracketed
+                (bracketed, false)
             };
+            // A bracket scope added under a power must open after contraction.
+            let reusable = reusable && !scopes_power;
             // Dot normalization stays outside this guard: compact vector
             // rewrites can require no repeated explicit index at all.
             let repeated = if reusable || normalized == current {
@@ -97,13 +96,16 @@ impl SchoonschipWithSettings<'_> {
                         },
                         contractor.normalization_matcher(),
                     );
+                    // A contracted power whose exponent became one keeps the
+                    // bracket scope of its base, which must open here as
+                    // well: a later call would otherwise open it instead.
+                    let reusable = reusable
+                        && !dotted.scopes_power
+                        && !dotted.expression.contains_symbol(SPENSO_TAG.bracket);
                     let next = if reusable {
                         dotted.expression
                     } else {
-                        BracketNormalizer::with_matcher(
-                            dotted.expression.as_view(),
-                            contractor.normalization_matcher(),
-                        )
+                        contractor.normalize_brackets(dotted.expression.as_view())
                     };
                     // The contractor reached its fixed point. Only an odd
                     // power can expose a new tensor factor during intrinsic
@@ -139,6 +141,7 @@ impl SchoonschipWithSettings<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shorthands::bracket::BracketNormalizer;
     use crate::shorthands::schoonschip::Schoonschip;
     use symbolica::{atom::AtomCore, parser::ParseSettings};
 

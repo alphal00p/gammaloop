@@ -51,7 +51,7 @@ mod written;
 
 pub(super) use bindings::{IndexBindings, OuterBindings};
 pub use counts::validate_explicit_index_occurrences;
-pub(crate) use counts::{ExplicitIndexCounts, compare_slot_key};
+pub(crate) use counts::{ExplicitIndexCounts, RenamedLeaf, WrittenIndexUses, compare_slot_key};
 pub(crate) use expansion::rewritten_power;
 pub(super) use expansion::{
     CollectionRenaming, FreshDummies, ScopeRenaming, WrapTarget, separate_expansion_scopes,

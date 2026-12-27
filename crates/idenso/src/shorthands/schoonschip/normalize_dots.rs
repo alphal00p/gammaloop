@@ -18,6 +18,7 @@ use crate::reference_cases::timing;
 #[cfg(feature = "reference-cases")]
 use crate::reference_cases::timing::Phase;
 use crate::rep_symbols::RS;
+use crate::shorthands::bracket::BracketNormalizer;
 use crate::shorthands::metric;
 use crate::shorthands::schoonschip::projection;
 use crate::tensor::ContractSettings;
@@ -63,23 +64,44 @@ enum DotRewrite {
     Descend,
 }
 
+/// How normalization treats a sum which collapses into one term that closes
+/// a dummy, as T(y, y) p(x)^2 + T(y, y) p(z)^2 becomes 2 T(y, y) p.p. The
+/// collapsed term would join the enclosing product, where a sibling such as
+/// k(y) may reuse y.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CollapsedSums {
+    /// Keep the sum as written. A later contraction reduces it in its own
+    /// scope, which also freshens a dummy that a sibling reuses. Admission
+    /// and contraction kernels read no bracket beside such a sibling.
+    Retained,
+    /// Put the collapsed term in a bracket scope, which the bracket pass
+    /// after contraction opens, freshening a dummy that a sibling reuses.
+    Bracketed,
+}
+
 pub(crate) struct DotNormalizer {
     slots: SlotMatcher,
     rank_one: &'static str,
     metric: Symbol,
     proj: Symbol,
     exposes_product: bool,
+    scopes_power: bool,
     metrics: bool,
     rank_one_powers: bool,
     representations: Option<Vec<LibraryRep>>,
     admission_only: bool,
+    collapsed_sums: CollapsedSums,
 }
 
 /// An odd tensor power exposes a factor which a subsequent contraction
 /// can consume. Even powers and nested-vector identities only remove indices.
+/// A power rebuilt from rewritten operands can instead add the bracket scope
+/// of its indexed base, as can a sum collapsing into one term for the dummies
+/// that it closes. Bracket normalization opens that scope after contraction.
 pub(super) struct DotNormalization {
     pub(super) expression: Atom,
     pub(super) exposes_product: bool,
+    pub(super) scopes_power: bool,
 }
 
 impl DotNormalizer {
@@ -107,7 +129,14 @@ impl DotNormalizer {
     /// scalar powers can be read. Preserve every already explicit spelling;
     /// full admission still validates the result and its metadata.
     pub(crate) fn nested_vectors(view: AtomView<'_>) -> Atom {
-        Self::normalize_mode(view, Default::default(), true, SlotMatcher::default()).expression
+        Self::normalize_mode(
+            view,
+            Default::default(),
+            true,
+            CollapsedSums::Retained,
+            SlotMatcher::default(),
+        )
+        .expression
     }
 
     #[cfg(test)]
@@ -120,7 +149,7 @@ impl DotNormalizer {
         settings: ContractSettings<'_>,
         slots: SlotMatcher,
     ) -> Atom {
-        Self::normalize_with_matcher(view, settings, slots).expression
+        Self::normalize_mode(view, settings, false, CollapsedSums::Retained, slots).expression
     }
 
     #[cfg(any(test, feature = "reference-cases"))]
@@ -141,13 +170,14 @@ impl DotNormalizer {
         settings: ContractSettings<'_>,
         slots: SlotMatcher,
     ) -> DotNormalization {
-        Self::normalize_mode(view, settings, false, slots)
+        Self::normalize_mode(view, settings, false, CollapsedSums::Bracketed, slots)
     }
 
     fn normalize_mode(
         view: AtomView<'_>,
         settings: ContractSettings<'_>,
         admission_only: bool,
+        collapsed_sums: CollapsedSums,
         slots: SlotMatcher,
     ) -> DotNormalization {
         #[cfg(feature = "reference-cases")]
@@ -158,38 +188,53 @@ impl DotNormalizer {
             metric: ETS.metric,
             proj: ETS.proj,
             exposes_product: false,
+            scopes_power: false,
             metrics: settings.metrics,
             rank_one_powers: settings.rank_one,
             representations: settings.representations.map(<[_]>::to_vec),
             admission_only,
+            collapsed_sums,
         };
         let expression = normalizer.apply(view);
         DotNormalization {
             expression,
             exposes_product: normalizer.exposes_product,
+            scopes_power: normalizer.scopes_power,
         }
     }
 
     fn apply(&mut self, view: AtomView<'_>) -> Atom {
         match self.normalize_node(view) {
-            DotRewrite::Rewritten(result) => return result,
-            DotRewrite::Opaque => return view.to_owned(),
-            DotRewrite::Descend => {}
+            DotRewrite::Rewritten(result) => result,
+            DotRewrite::Opaque => view.to_owned(),
+            DotRewrite::Descend => self.rewrite_below(view).unwrap_or_else(|| view.to_owned()),
         }
+    }
+
+    /// Rewrite the nodes below `view`, whose own node was already tried, or
+    /// return `None` if none of them rewrites.
+    fn rewrite_below(&mut self, view: AtomView<'_>) -> Option<Atom> {
         // replace_map treats even an unchanged pruning assignment as a change,
         // rebuilding its ancestors. A visitor can skip opaque payloads without
         // that work when no nested-vector or power identity applies.
-        let Some((first_position, first_result)) = self.first_rewrite(view) else {
-            return view.to_owned();
-        };
+        let mut opaque = Vec::new();
+        let (first_position, first_result) = self.first_rewrite(view, &mut opaque)?;
         let mut first_result = Some(first_result);
+        let mut opaque = opaque.into_iter().peekable();
         let mut position = 0;
-        view.replace_map(|atom, context, out| {
+        Some(view.replace_map(|atom, context, out| {
             let current = position;
             position += 1;
             // Both walks use the same top-down order and opaque-node pruning.
             // The ordinal identifies one occurrence, not every equal subtree.
-            if current == first_position {
+            // Nodes before the first rewrite keep the first walk's decision:
+            // normalizing a power or a sum again would repeat the walk of its
+            // operands.
+            if current < first_position {
+                if opaque.next_if_eq(&current).is_some() {
+                    out.set_from_view(&atom);
+                }
+            } else if current == first_position {
                 **out = first_result.take().unwrap();
             } else if context.parent_type.is_some() {
                 match self.normalize_node(atom) {
@@ -198,10 +243,16 @@ impl DotNormalizer {
                     DotRewrite::Descend => {}
                 }
             }
-        })
+        }))
     }
 
-    fn first_rewrite(&mut self, view: AtomView<'_>) -> Option<(usize, Atom)> {
+    /// The position and result of the first rewrite in the walk order, with
+    /// the positions of the opaque nodes before it in `opaque`.
+    fn first_rewrite(
+        &mut self,
+        view: AtomView<'_>,
+        opaque: &mut Vec<usize>,
+    ) -> Option<(usize, Atom)> {
         let mut first = None;
         let mut position = 0;
         view.visitor(&mut |atom| {
@@ -216,7 +267,10 @@ impl DotNormalizer {
             }
             match self.normalize_node(atom) {
                 DotRewrite::Rewritten(result) => first = Some((current, result)),
-                DotRewrite::Opaque => return false,
+                DotRewrite::Opaque => {
+                    opaque.push(current);
+                    return false;
+                }
                 DotRewrite::Descend => {}
             }
             first.is_none()
@@ -249,13 +303,15 @@ impl DotNormalizer {
                     .map_or(DotRewrite::Descend, DotRewrite::Rewritten)
             }
             AtomView::Pow(power) => {
-                if self.admission_only {
-                    return DotRewrite::Descend;
-                }
                 let (base, exponent) = power.get_base_exp();
-                self.normalize_power(base, exponent)
-                    .map_or(DotRewrite::Descend, DotRewrite::Rewritten)
+                if !self.admission_only
+                    && let Some(result) = self.normalize_power(base, exponent)
+                {
+                    return DotRewrite::Rewritten(result);
+                }
+                self.normalize_power_operands(base, exponent)
             }
+            AtomView::Add(_) => self.normalize_summands(atom),
             AtomView::Fun(function) if function.get_symbol().has_tag(self.rank_one) => self
                 .normalize_nested_vector(function)
                 .map_or(DotRewrite::Opaque, DotRewrite::Rewritten),
@@ -376,6 +432,58 @@ impl DotNormalizer {
                 .iter()
                 .any(|candidate| candidate.base() == slot.rep().rep.base())
         })
+    }
+
+    /// Normalize the base and exponent of a power as independent scopes.
+    /// Rebuilding the power from a rewritten operand distributes an integer
+    /// exponent over the factors of its base, as when a metric-square
+    /// exponent becomes a number under `p(i) q(i)`. The base therefore keeps
+    /// the scope that its indexed factors need. Both walks of [`Self::apply`]
+    /// see the whole power as one rewritten or opaque node.
+    fn normalize_power_operands(
+        &mut self,
+        base: AtomView<'_>,
+        exponent: AtomView<'_>,
+    ) -> DotRewrite {
+        let normalized_base = self.apply(base);
+        let normalized_exponent = self.apply(exponent);
+        if normalized_base.as_view() == base && normalized_exponent.as_view() == exponent {
+            DotRewrite::Opaque
+        } else {
+            let power =
+                BracketNormalizer::scoped_power(normalized_base, normalized_exponent.as_view());
+            self.scopes_power |= power.contains_symbol(T.bracket);
+            DotRewrite::Rewritten(power)
+        }
+    }
+
+    /// Normalize each summand of `sum`, which is the dummy scope of its
+    /// summands. Normalized summands can collapse the sum into one term, as
+    /// p(x)^2 and p(z)^2 both become p.p in T(y, y) p(x)^2 + T(y, y) p(z)^2.
+    /// Without its sum, 2 T(y, y) p.p would join the enclosing product, where
+    /// a sibling such as k(y) reuses y. A collapsed term which closes a dummy
+    /// therefore keeps a scope, as [`CollapsedSums`] selects. Both walks of
+    /// [`Self::apply`] see the whole sum as one rewritten or opaque node.
+    fn normalize_summands(&mut self, sum: AtomView<'_>) -> DotRewrite {
+        // The summands are rewritten by the same walk as any other subtree,
+        // so a changed sum rebuilds its unchanged summands as before.
+        let Some(normalized) = self.rewrite_below(sum) else {
+            return DotRewrite::Opaque;
+        };
+        if matches!(normalized.as_view(), AtomView::Add(_)) {
+            return DotRewrite::Rewritten(normalized);
+        }
+        let collapsed = BracketNormalizer::power_base(normalized);
+        if !collapsed.contains_symbol(T.bracket) {
+            return DotRewrite::Rewritten(collapsed);
+        }
+        match self.collapsed_sums {
+            CollapsedSums::Retained => DotRewrite::Opaque,
+            CollapsedSums::Bracketed => {
+                self.scopes_power = true;
+                DotRewrite::Rewritten(collapsed)
+            }
+        }
     }
 
     fn normalize_power(&mut self, base: AtomView<'_>, exponent: AtomView<'_>) -> Option<Atom> {

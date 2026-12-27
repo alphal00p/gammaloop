@@ -17,7 +17,7 @@ use crate::shorthands::bracket::BracketNormalizer;
 use crate::shorthands::schoonschip::{
     DotNormalizer, SchoonschipSettings, SchoonschipWithSettings, SimplificationCandidates,
 };
-use crate::tensor::composition;
+use crate::tensor::composition::{self, WrittenIndexUses};
 use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
 use crate::tensor::planning::{self, PlanningLeaf, PlanningNetwork, PlanningSource};
 use crate::tensor::simplification::observation::DomainObservations;
@@ -37,7 +37,7 @@ use spenso::shadowing::{TermLeaf, TermTape};
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, RepName};
-use spenso::structure::slot::{IsAbstractSlot, SlotMatch, SlotMatcher};
+use spenso::structure::slot::{IsAbstractSlot, Slot, SlotMatch, SlotMatcher};
 use spenso::structure::{OrderedStructure, TensorStructure};
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -1531,6 +1531,115 @@ impl SlotContraction {
         Some((child, power, internal))
     }
 
+    /// The most uses of one index in a term of `value` written out: sums
+    /// contribute their largest term and powers repeat their base. More than
+    /// two uses mean that the tape would let independent dummy scopes meet.
+    fn term_index_uses(value: AtomView<'_>, slots: &mut SlotMatcher) -> usize {
+        WrittenIndexUses::distributed(value, slots).most()
+    }
+
+    /// Whether `value` nests a sum, a power or a bracket, each a dummy scope
+    /// of its own whose reduction can expose a dummy that it closes. Dot
+    /// normalization keeps a collapsed sum in a bracket, as 2 T(y, y) p.p.
+    fn nests_scope(&self, value: AtomView<'_>) -> bool {
+        let mut nests = false;
+        value.visitor(&mut |node| {
+            nests |= match node {
+                AtomView::Add(_) | AtomView::Pow(_) => true,
+                AtomView::Fun(function) => function.get_symbol() == self.tags.bracket,
+                _ => false,
+            };
+            !nests
+        });
+        nests
+    }
+
+    /// Leaves of the subtree at `root` that the tape cannot distribute beside
+    /// their siblings. A product multiplies the terms of its factors on one
+    /// tape, as does a power of an open base for its copies. A dummy that one
+    /// factor closes and another factor writes again would meet in one term,
+    /// where equal monomials from different pairings coalesce or cancel before
+    /// any port is checked. Each such factor is reduced in its own scope first.
+    /// A factor that is not an arithmetic leaf cannot be reduced alone, and
+    /// refuses the whole subtree instead. Each isolated leaf maps to the
+    /// indices that it closes and a sibling writes again.
+    fn isolated_scopes(
+        &self,
+        scope: &ContractionScope<'_>,
+        root: NodeIndex,
+        slots: &mut SlotMatcher,
+    ) -> Option<AHashMap<NodeIndex, Vec<Slot<LibraryRep, AbstractIndex>>>> {
+        let mut isolated = AHashMap::new();
+        self.isolate_factors(scope, root, slots, &mut isolated)?;
+        Some(isolated)
+    }
+
+    /// The index uses that one term of the subtree at `node` can write, for
+    /// [`Self::isolated_scopes`]. One post-order pass computes them once per
+    /// node: each product, and each power of an open base, checks its factors
+    /// against the term that it writes, which is its own uses.
+    fn isolate_factors(
+        &self,
+        scope: &ContractionScope<'_>,
+        node: NodeIndex,
+        slots: &mut SlotMatcher,
+        isolated: &mut AHashMap<NodeIndex, Vec<Slot<LibraryRep, AbstractIndex>>>,
+    ) -> Option<WrittenIndexUses> {
+        let graph = &scope.network.graph.graph;
+        if let Some(literal) = scope.network.literal(node) {
+            return Some(WrittenIndexUses::distributed(literal, slots));
+        }
+        let checked = match graph[node] {
+            NetworkNode::Op(NetworkOp::Product) => true,
+            NetworkNode::Op(NetworkOp::Power(power)) => {
+                power > 1 && self.power_scope(scope, node).is_none()
+            }
+            _ => false,
+        };
+        let mut uses = WrittenIndexUses::default();
+        // The indices that each checked factor writes more than once.
+        let mut repeated = Vec::new();
+        for child in scope.tree.iter_children(node, graph) {
+            let child_uses = self.isolate_factors(scope, child, slots, isolated)?;
+            if checked {
+                repeated.push((child, child_uses.repeated().collect::<Vec<_>>()));
+            }
+            match graph[node] {
+                NetworkNode::Op(NetworkOp::Sum) => uses.branch_max(child_uses),
+                _ => uses.append(child_uses),
+            }
+        }
+        if let NetworkNode::Op(NetworkOp::Power(power)) = graph[node]
+            && power > 1
+        {
+            uses.repeat(usize::from(power.unsigned_abs()));
+        }
+        for (child, indices) in repeated {
+            let colliding = indices
+                .into_iter()
+                .filter(|&index| uses.count(index) > 2)
+                .collect::<Vec<_>>();
+            if colliding.is_empty() {
+                continue;
+            }
+            match graph[child] {
+                // A tensor leaf closes a self-loop only on itself; the
+                // arithmetic factors beside it are reduced instead.
+                NetworkNode::Leaf(_) => {
+                    if !matches!(scope.literal(child)?, AtomView::Fun(function)
+                        if function.get_symbol() != self.tags.bracket)
+                    {
+                        isolated.insert(child, colliding);
+                    }
+                }
+                // A scoped power already reduces its base alone.
+                _ if self.power_scope(scope, child).is_some() => {}
+                _ => return None,
+            }
+        }
+        Some(uses)
+    }
+
     fn scoped_power<'a>(
         &self,
         scope: &'a ContractionScope<'_>,
@@ -1565,7 +1674,7 @@ impl SlotContraction {
                         let opened = scope.open(child)?;
                         let mut result =
                             self.contract_graph(opened, opened.root, None, rank_one)?;
-                        result.root = result.root.pow(power);
+                        result.root = BracketNormalizer::power_base(result.root).pow(power);
                         result.observations = result
                             .observations
                             .filter(FactorizedContraction::scalar_facts);
@@ -1584,7 +1693,7 @@ impl SlotContraction {
                 // exponent. Closed bases keep independent dummy copies; minimal
                 // open sums retain their alternatives and external connections.
                 let mut result = self.contract_graph(scope, child, None, rank_one)?;
-                result.root = result.root.pow(power);
+                result.root = BracketNormalizer::power_base(result.root).pow(power);
                 // A power of an open base connects its ports.
                 result.observations = result
                     .observations
@@ -1727,6 +1836,7 @@ impl SlotContraction {
         positions: &mut AHashMap<(usize, NodeIndex), usize>,
         scoped: &mut AHashMap<(usize, NodeIndex), &'a FactorizedContraction>,
     ) -> Option<(usize, (usize, usize))> {
+        let isolated = self.isolated_scopes(scope, node, sum.slots)?;
         tape.compile_graph(
             &scope.network.graph,
             &scope.tree,
@@ -1791,10 +1901,17 @@ impl SlotContraction {
                     if scope.contains_work(node, self, self.contraction_settings(sum.rank_one)) {
                         let region = self.observations.as_ref()
                             .and_then(|observed| observed.region(literal));
+                        let colliding = isolated.get(&node);
+                        let isolate = colliding.is_some();
+                        // The tape distributes this literal's own products as
+                        // well. A dummy that one of their sums closes and a
+                        // sibling writes again needs the scoped path below.
                         if self.expand
+                            && !isolate
                             && matches!(literal, AtomView::Add(_) | AtomView::Mul(_))
                             && region.as_ref()
                                 .is_some_and(|region| !region.has_indexed_powers() && region.counts[7] == 0)
+                            && Self::term_index_uses(literal, sum.slots) <= 2
                         {
                             let (node, size) = self.compile_arithmetic(literal, tape, sum)?;
                             return Some(TermLeaf::Reference(node, size));
@@ -1809,16 +1926,37 @@ impl SlotContraction {
                             timing::scope_open(reason, region.as_ref().is_some_and(|region| region.has_indexed_powers()));
                         }
                         let opened = scope.open(node)?;
-                        if !self.expand && sum.exposed_sum != Some((scope as *const _ as usize, node)) && self.tensor_alternatives(literal) {
+                        if isolate || (!self.expand && sum.exposed_sum != Some((scope as *const _ as usize, node)) && self.tensor_alternatives(literal)) {
                             // Reduce this existing scope independently; its
-                            // alternatives remain inside one opaque factor of
-                            // the surrounding product. Boundary bindings are
-                            // applied by the same positional emitter below.
+                            // alternatives and dummies remain inside one opaque
+                            // factor of the surrounding product. Boundary
+                            // bindings are applied by the same positional
+                            // emitter below.
                             let result = scope.reductions[&node]
-                                .get_or_init(|| self.contract_graph(opened, opened.root, None, sum.rank_one))
+                                .get_or_init(|| {
+                                    let mut result = self.contract_graph(opened, opened.root, None, sum.rank_one)?;
+                                    // A dummy that the reduced scope still closes
+                                    // joins the surrounding term beside a sibling
+                                    // that writes it again, as 2 T(y, y) beside k(y).
+                                    if let Some(colliding) = colliding {
+                                        result.root = self.freshen_closed(result.root.as_view(), colliding)?;
+                                    }
+                                    Some(result)
+                                })
                                 .as_ref()?;
                             if result.root.as_view() != literal || result.status != ReductionStatus::Complete {
                                 scoped.insert((scope as *const _ as usize, node), result);
+                            }
+                            // Once its own dummies are contracted, an expanded
+                            // scope joins the surrounding terms like any other
+                            // arithmetic. A retained dummy keeps the scope opaque.
+                            if isolate
+                                && self.expand
+                                && result.status == ReductionStatus::Complete
+                                && Self::term_index_uses(result.root.as_view(), sum.slots) <= 1
+                                && let Some((node, size)) = self.compile_arithmetic(result.root.as_view(), tape, sum)
+                            {
+                                return Some(TermLeaf::Reference(node, size));
                             }
                             if let Some(observed) = result.observations.as_ref().filter(|observed| FactorizedContraction::scalar_facts(observed)) {
                                 sum.scalar_forms.insert(result.root.as_view(), observed.needs_dot_normalization());
@@ -1979,6 +2117,8 @@ impl SlotContraction {
         });
         let mut changed = false;
         let mut refused = Vec::new();
+        // Whether a reduced component may expose a dummy of a nested scope.
+        let mut exposes_dummies = false;
         for component in components {
             let mut selected = component
                 .iter()
@@ -2017,6 +2157,16 @@ impl SlotContraction {
                     )
                 }
             };
+            // A sum or power closes its own dummies. Reducing it, here or in
+            // the ordered retry of a refusal, can expose one in the root, as a
+            // sum collapsing to 2 T(y, y) p(i) does beside q(i), even inside a
+            // component of several factors.
+            exposes_dummies |= (component_changed || refused.last() == Some(&roots.len()))
+                && component.iter().any(|&node| {
+                    scope
+                        .literal(node)
+                        .is_some_and(|value| self.nests_scope(value))
+                });
             changed |= component_changed;
             status = status.max(result.status);
             terminal = match (terminal, result.observations.as_ref(), open_slots) {
@@ -2063,12 +2213,19 @@ impl SlotContraction {
             if matches!(source, AtomView::Fun(function)
                 if function.get_symbol() == self.tags.bracket)
             {
-                BracketNormalizer::with_matcher(source, self.normalization_matcher())
+                self.normalize_brackets(source)
             } else {
                 source.to_owned()
             }
         } else {
-            Atom::product(roots)
+            // Components share no slot, but a sum collapsing to 2 T(y, y)
+            // may close a dummy that another component uses, as k(y) does.
+            // Joining freshens such a dummy in the closing root alone.
+            if exposes_dummies {
+                self.join_factors(roots)
+            } else {
+                Atom::product(roots)
+            }
         };
         let observations = if retained_source {
             // Keeping the source's factorization also keeps its syntax facts.
@@ -2603,7 +2760,7 @@ impl<'a> ComponentSum<'a, '_> {
                             InputLeaf::Atom(value) if self.scalar_spectator(value) => {
                                 self.variable(Variable::Scalar(value), exponent);
                             }
-                            InputLeaf::Atom(value) => self.factor(value, exponent)?,
+                            InputLeaf::Atom(value) => self.occurrences(value, exponent)?,
                             InputLeaf::Subtree(position) => {
                                 let ports = &self.opaque_factors[position].1;
                                 if ports.is_empty() {
@@ -4054,6 +4211,45 @@ mod lazy_tests {
         assert_eq!(result.status, ReductionStatus::Complete);
         assert_eq!(result.root.expand(), expected.expand());
         assert!(scope.opened.values().all(|entry| entry.get().is_none()));
+    }
+
+    #[test]
+    fn flattened_sums_count_every_occurrence_of_a_reused_dummy() {
+        let setup = component_tests::setup();
+        let input = component_tests::input;
+        for (source, expected) in [
+            // Both sums close their own a. Flattened together, both p(a) would
+            // join as one leaf of exponent two, so each sum is reduced in its
+            // own scope first instead of pairing p with itself.
+            (
+                "(x+p(mink(4,a))*q(mink(4,a)))*(y+p(mink(4,a))*r(mink(4,a)))+z",
+                Some(
+                    "x*y+x*g(p(mink(4)),r(mink(4)))+y*g(p(mink(4)),q(mink(4)))+g(p(mink(4)),q(mink(4)))*g(p(mink(4)),r(mink(4)))+z",
+                ),
+            ),
+            // Two occurrences of one leaf keep their ends, so those that do
+            // share their open index still pair.
+            (
+                "(p(mink(4,a))+q(mink(4,a)))*(p(mink(4,a))+r(mink(4,a)))+z",
+                Some(
+                    "g(p(mink(4)),p(mink(4)))+g(p(mink(4)),q(mink(4)))+g(p(mink(4)),r(mink(4)))+g(q(mink(4)),r(mink(4)))+z",
+                ),
+            ),
+        ] {
+            let source = input(source);
+            let tensor = SymbolicTensor::infer(source.clone()).unwrap();
+            let contractor = setup.clone().admitted(&tensor);
+            let scope = ContractionScope::parse(source.as_view()).unwrap();
+            let result = contractor.contract_graph(&scope, scope.root, None, true);
+            assert_eq!(
+                result.map(|result| {
+                    assert_eq!(result.status, ReductionStatus::Complete);
+                    result.root.expand()
+                }),
+                expected.map(input),
+                "{source}"
+            );
+        }
     }
 
     #[test]

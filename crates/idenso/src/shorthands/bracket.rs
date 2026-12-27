@@ -1,61 +1,480 @@
+use crate::tensor::SymbolicTensor;
+use crate::tensor::composition::{RenamedLeaf, WrittenIndexUses};
 use spenso::bracket;
-use spenso::network::parsing::StructureFromAtom;
+use spenso::network::parsing::{ParseState, StructureFromAtom};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::OrderedStructure;
 use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::{LibraryRep, Representation};
 use spenso::structure::slot::{Slot, SlotMatcher};
-use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, MulView};
 
 /// Expose a bracket's factors to ordinary product identities without erasing
 /// the scope of an unresolved indexed product (in particular under a power).
+///
+/// A bracket is no dummy scope inside a flat product. A factor that leaves its
+/// bracket or its unit power beside a sibling which uses one of its closed
+/// dummies, as `T(y, y)` beside `k(y)`, has that dummy freshened instead: the
+/// result `T(d, d) k(y)` is an ordinary flat product.
 pub(crate) struct BracketNormalizer;
+
+/// A freshened dummy: one written slot of its source identity, whose base
+/// representation and dimension the fresh name keeps, and that fresh name.
+/// Another representation or dimension writing the same name is untouched.
+pub(crate) type FreshenedDummy = (Slot<LibraryRep, AbstractIndex>, AbstractIndex);
+
+/// A tensor leaf that freshening renamed: its exact source leaf as written,
+/// its renamed form, and each dummy freshened in it. Callers look up facts of
+/// the source leaf by these bytes, never by rebuilding it from its slots,
+/// which would replay index callbacks and respell `label(7, 0)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FreshenedLeaf {
+    pub(crate) source: Atom,
+    pub(crate) renamed: Atom,
+    pub(crate) dummies: Vec<FreshenedDummy>,
+}
+
+impl FreshenedLeaf {
+    /// The renamed tensor leaf as it is written in the result. A symmetry
+    /// normalizer may have permuted its arguments and an antisymmetric one
+    /// factored out a sign, as `A(d, a)` becomes `-A(a, d)`; the leaf is the
+    /// function beside that sign.
+    pub(crate) fn renamed_leaf(&self) -> Option<AtomView<'_>> {
+        match self.renamed.as_view() {
+            leaf @ AtomView::Fun(_) => Some(leaf),
+            AtomView::Mul(product) if product.has_coefficient() && product.get_nargs() == 2 => {
+                product
+                    .iter()
+                    .find(|factor| matches!(factor, AtomView::Fun(_)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Record `leaf`, renamed for `dummy`, continuing the latest record in
+    /// `current` or else in `earlier` whose renamed form it rewrote again.
+    fn record(current: &mut Vec<Self>, earlier: &[Self], leaf: RenamedLeaf, dummy: FreshenedDummy) {
+        let previous = current
+            .iter()
+            .rev()
+            .chain(earlier.iter().rev())
+            .find(|record| record.renamed_leaf() == Some(leaf.source.as_view()));
+        let (source, mut dummies) = match previous {
+            Some(record) => (record.source.clone(), record.dummies.clone()),
+            None => (leaf.source, Vec::new()),
+        };
+        dummies.push(dummy);
+        current.push(Self {
+            source,
+            renamed: leaf.renamed,
+            dummies,
+        });
+    }
+}
+
+/// The slot matcher and the dummy allocator of one normalization.
+struct Scope<'a, 'd> {
+    matcher: SlotMatcher,
+    /// The normalized expression, whose written names fresh dummies avoid.
+    root: AtomView<'a>,
+    /// A domain allocator, whose reserved names fresh dummies avoid as well.
+    shared: Option<&'d ParseState<AbstractIndex>>,
+    /// The allocator created on the first collision without a domain one.
+    local: Option<ParseState<AbstractIndex>>,
+    root_reserved: bool,
+    /// Each leaf that freshening renamed.
+    freshened: Vec<FreshenedLeaf>,
+}
+
+impl Scope<'_, '_> {
+    /// A dummy that the normalized expression does not write and no domain
+    /// allocator reserves. The expression's names are reserved only once a
+    /// collision needs a fresh dummy.
+    fn fresh_index(&mut self) -> AbstractIndex {
+        let dummies = match self.shared {
+            Some(shared) => shared,
+            None => self.local.get_or_insert_with(ParseState::default),
+        };
+        if !self.root_reserved {
+            dummies.reserve_indices(self.root);
+            self.root_reserved = true;
+        }
+        dummies.fresh_index()
+    }
+}
 
 impl BracketNormalizer {
     pub(crate) fn normalize(expression: AtomView<'_>) -> Atom {
         Self::with_matcher(expression, SlotMatcher::default())
     }
 
-    pub(crate) fn with_matcher(expression: AtomView<'_>, mut matcher: SlotMatcher) -> Atom {
+    pub(crate) fn with_matcher(expression: AtomView<'_>, matcher: SlotMatcher) -> Atom {
+        Self::run(expression, matcher, None).0
+    }
+
+    /// Normalize `expression` with fresh dummies drawn from `dummies`, so that
+    /// they also avoid the names which that domain allocator reserves. Also
+    /// returns each leaf that freshening renamed.
+    pub(crate) fn with_matcher_and_dummies(
+        expression: AtomView<'_>,
+        matcher: SlotMatcher,
+        dummies: &ParseState<AbstractIndex>,
+    ) -> (Atom, Vec<FreshenedLeaf>) {
+        Self::run(expression, matcher, Some(dummies))
+    }
+
+    /// Multiply independently contracted `factors`. One whose own scope
+    /// dissolved, as a sum collapsing to `2 T(y, y)`, may close a dummy that
+    /// another factor uses, as `k(y)` does. That dummy is freshened from
+    /// `dummies` in the closing factor alone, see [`Self::freshen`]. Also
+    /// returns each leaf that freshening renamed.
+    pub(crate) fn join_with_dummies(
+        mut factors: Vec<Atom>,
+        mut matcher: SlotMatcher,
+        dummies: &ParseState<AbstractIndex>,
+    ) -> (Atom, Vec<FreshenedLeaf>) {
+        if factors.len() < 2 {
+            return (Atom::product(factors), Vec::new());
+        }
+        let mut uses = factors
+            .iter()
+            .map(|factor| WrittenIndexUses::term(factor.as_view(), &mut matcher))
+            .collect::<Vec<_>>();
+        let collides = |uses: &[WrittenIndexUses], position: usize| {
+            uses[position].repeated().any(|slot| {
+                uses.iter()
+                    .enumerate()
+                    .any(|(sibling, other)| sibling != position && other.count(slot) > 0)
+            })
+        };
+        if !(0..factors.len()).any(|position| collides(&uses, position)) {
+            return (Atom::product(factors), Vec::new());
+        }
+        // Fresh dummies avoid every name that the joined factors write.
+        let joined = Atom::product(factors.iter());
+        let mut scope = Scope {
+            matcher,
+            root: joined.as_view(),
+            shared: Some(dummies),
+            local: None,
+            root_reserved: false,
+            freshened: Vec::new(),
+        };
+        for (position, factor) in factors.iter_mut().enumerate() {
+            if collides(&uses, position) {
+                *factor = Self::freshen(factor.as_view(), position, &mut uses, &mut scope)
+                    .unwrap_or_else(|| Self::enclose(factor.as_view()));
+            }
+        }
+        (Atom::product(factors), scope.freshened)
+    }
+
+    /// Freshen from `dummies` each index of `colliding` that the term `value`
+    /// closes, for an independently reduced factor whose closed dummy a
+    /// sibling writes again. Also returns each leaf that freshening renamed,
+    /// or `None` if a bare reservation writes a colliding index.
+    pub(crate) fn freshen_closed_with_dummies(
+        value: AtomView<'_>,
+        colliding: &[Slot<LibraryRep, AbstractIndex>],
+        mut matcher: SlotMatcher,
+        dummies: &ParseState<AbstractIndex>,
+    ) -> Option<(Atom, Vec<FreshenedLeaf>)> {
+        let uses = WrittenIndexUses::term(value, &mut matcher);
+        let closed = colliding
+            .iter()
+            .copied()
+            .filter(|&slot| uses.count(slot) > 1)
+            .collect::<Vec<_>>();
+        if closed.is_empty() {
+            return Some((value.to_owned(), Vec::new()));
+        }
+        let mut scope = Scope {
+            matcher,
+            root: value,
+            shared: Some(dummies),
+            local: None,
+            root_reserved: false,
+            freshened: Vec::new(),
+        };
+        let renamed = Self::rename_fresh(value, closed, &mut scope)?;
+        Some((renamed, scope.freshened))
+    }
+
+    fn run(
+        expression: AtomView<'_>,
+        matcher: SlotMatcher,
+        dummies: Option<&ParseState<AbstractIndex>>,
+    ) -> (Atom, Vec<FreshenedLeaf>) {
         // Every transformation below opens a bracket at this node or in one
         // of its factors. Ordinary tensor expressions need no rebuilding.
         if !expression.contains_symbol(SPENSO_TAG.bracket) {
-            return expression.to_owned();
+            return (expression.to_owned(), Vec::new());
         }
+        let mut scope = Scope {
+            matcher,
+            root: expression,
+            shared: dummies,
+            local: None,
+            root_reserved: false,
+            freshened: Vec::new(),
+        };
+        let normalized =
+            Self::rewrite(expression, &mut scope).unwrap_or_else(|| expression.to_owned());
+        (normalized, scope.freshened)
+    }
 
-        expression.replace_map_bottom_up(|node, _context, out| {
-            if let AtomView::Mul(factors) = node {
-                if factors
-                    .iter()
-                    .any(|factor| Self::open_payload(factor, &mut matcher).is_some())
+    /// Open the brackets of `node` bottom-up, or return `None` if none opens.
+    ///
+    /// Symbolica normalizes a rebuilt power before a bottom-up replacement
+    /// callback sees it, which distributes an integer power over the factors
+    /// of its base. A power is therefore rebuilt here from its rewritten base
+    /// and exponent, so that even an exponent-only change keeps the scope of
+    /// its indexed base, such as the self-loop of `bracket(T(i, i))^2` or the
+    /// sum in `bracket(p(i) q(i))^2`.
+    fn rewrite(node: AtomView<'_>, scope: &mut Scope<'_, '_>) -> Option<Atom> {
+        let rebuilt = match node {
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let rewritten_base = Self::rewrite(base, scope);
+                let rewritten_exponent = Self::rewrite(exponent, scope);
+                (rewritten_base.is_some() || rewritten_exponent.is_some()).then(|| {
+                    let base = rewritten_base.unwrap_or_else(|| base.to_owned());
+                    let exponent = rewritten_exponent.as_ref().map_or(exponent, Atom::as_view);
+                    // Without a power, the base joins the enclosing product,
+                    // which freshens a dummy that it closes and a sibling
+                    // uses.
+                    if exponent.is_one() {
+                        base
+                    } else {
+                        Self::scoped_power(base, exponent)
+                    }
+                })
+            }
+            AtomView::Fun(function) => Self::rewrite_all(function.iter(), scope).map(|arguments| {
+                FunctionBuilder::new(function.get_symbol())
+                    .add_args(arguments)
+                    .finish()
+            }),
+            AtomView::Mul(product) => Self::rewrite_all(product.iter(), scope)
+                .map(|factors| Atom::product(Self::freshen_exposed(product, factors, scope))),
+            AtomView::Add(sum) => Self::rewrite_all(sum.iter(), scope).map(Atom::sum),
+            AtomView::Num(_) | AtomView::Var(_) => None,
+        };
+        let current = rebuilt.as_ref().map_or(node, Atom::as_view);
+        Self::open_scope(current, scope).or(rebuilt)
+    }
+
+    /// Rewrite every child, or return `None` if none changes.
+    fn rewrite_all<'a>(
+        children: impl Iterator<Item = AtomView<'a>>,
+        scope: &mut Scope<'_, '_>,
+    ) -> Option<Vec<Atom>> {
+        let mut changed = false;
+        let children = children
+            .map(|child| {
+                Self::rewrite(child, scope).map_or_else(
+                    || child.to_owned(),
+                    |rewritten| {
+                        changed = true;
+                        rewritten
+                    },
+                )
+            })
+            .collect();
+        changed.then_some(children)
+    }
+
+    /// Raise a rewritten base to `exponent`, keeping the scope that the
+    /// indexed factors of the base need under the power. A unit exponent
+    /// leaves no power, but the base keeps that scope: rebuilding joins its
+    /// factors to the siblings of the power, one of which may reuse a dummy
+    /// that the base closes, as `k(y)` does beside `T(y, y)`. Bracket
+    /// normalization opens the scope again and freshens such a dummy.
+    pub(crate) fn scoped_power(base: Atom, exponent: AtomView<'_>) -> Atom {
+        let base = Self::power_base(base);
+        if exponent.is_one() {
+            base
+        } else {
+            base.pow(exponent)
+        }
+    }
+
+    /// Freshen the colliding dummies of each rewritten factor of `product`
+    /// which left its unit power or its bracket, see [`Self::freshen`]. The
+    /// self-loop `T(y, y)` beside `k(y)` would otherwise join that sibling to
+    /// its sum. Written slots decide.
+    fn freshen_exposed(
+        product: MulView<'_>,
+        mut factors: Vec<Atom>,
+        scope: &mut Scope<'_, '_>,
+    ) -> Vec<Atom> {
+        let exposed = product
+            .iter()
+            .zip(&factors)
+            .map(|(original, rewritten)| {
+                original != rewritten.as_view() && !Self::is_bracket(rewritten.as_view())
+            })
+            .collect::<Vec<_>>();
+        if !exposed.contains(&true) {
+            return factors;
+        }
+        let mut uses = factors
+            .iter()
+            .map(|factor| WrittenIndexUses::term(factor.as_view(), &mut scope.matcher))
+            .collect::<Vec<_>>();
+        for (position, factor) in factors.iter_mut().enumerate() {
+            if exposed[position] {
+                *factor = Self::freshen(factor.as_view(), position, &mut uses, scope)
+                    .unwrap_or_else(|| Self::enclose(factor.as_view()));
+            }
+        }
+        factors
+    }
+
+    /// Rename every index which the factor `value` at `position` of a product
+    /// closes and another factor uses to a fresh dummy, in that factor alone,
+    /// and record its new uses. Factors are freshened in order, so a later
+    /// factor collides only with the names that earlier ones keep.
+    ///
+    /// Returns `value` itself if it closes no sibling's index, and `None` if a
+    /// bare reservation writes a colliding index, which cannot be renamed.
+    fn freshen(
+        value: AtomView<'_>,
+        position: usize,
+        uses: &mut [WrittenIndexUses],
+        scope: &mut Scope<'_, '_>,
+    ) -> Option<Atom> {
+        let colliding = uses[position]
+            .repeated()
+            .filter(|&slot| {
+                uses.iter()
+                    .enumerate()
+                    .any(|(sibling, other)| sibling != position && other.count(slot) > 0)
+            })
+            .collect::<Vec<_>>();
+        if colliding.is_empty() {
+            return Some(value.to_owned());
+        }
+        let renamed = Self::rename_fresh(value, colliding, scope)?;
+        uses[position] = WrittenIndexUses::term(renamed.as_view(), &mut scope.matcher);
+        Some(renamed)
+    }
+
+    /// Rename each index of `colliding` in the term `value` to a fresh dummy
+    /// and record the renamed leaves, or return `None` if a bare reservation
+    /// writes one of them.
+    fn rename_fresh(
+        value: AtomView<'_>,
+        colliding: Vec<Slot<LibraryRep, AbstractIndex>>,
+        scope: &mut Scope<'_, '_>,
+    ) -> Option<Atom> {
+        let mut renamed = value.to_owned();
+        let mut freshened = Vec::new();
+        for slot in colliding {
+            let fresh = scope.fresh_index();
+            let mut leaves = Vec::new();
+            renamed = WrittenIndexUses::renamed_in_term(
+                renamed.as_view(),
+                slot,
+                fresh,
+                &mut scope.matcher,
+                &mut leaves,
+            )?;
+            for leaf in leaves {
+                FreshenedLeaf::record(&mut freshened, &scope.freshened, leaf, (slot, fresh));
+            }
+        }
+        scope.freshened.extend(freshened);
+        Some(renamed)
+    }
+
+    /// Put the indexed factors of `value` in one bracket scope, leaving its
+    /// scalar coefficients outside.
+    fn enclose(value: AtomView<'_>) -> Atom {
+        let (coefficient, indexed) = Self::split_coefficient(value);
+        if Self::is_bracket(indexed.as_view()) {
+            coefficient * indexed
+        } else {
+            coefficient * bracket!(indexed)
+        }
+    }
+
+    /// Split `value` into its scalar coefficient and its indexed factors.
+    fn split_coefficient(value: AtomView<'_>) -> (Atom, Atom) {
+        let mut coefficient = Atom::one();
+        let mut indexed = Atom::one();
+        let mut split = |factor: AtomView<'_>| {
+            if Self::contains_indices(factor) {
+                indexed *= factor;
+            } else {
+                coefficient *= factor;
+            }
+        };
+        match value {
+            AtomView::Mul(factors) => factors.iter().for_each(&mut split),
+            factor => split(factor),
+        }
+        (coefficient, indexed)
+    }
+
+    fn is_bracket(value: AtomView<'_>) -> bool {
+        matches!(value, AtomView::Fun(function) if function.get_symbol() == SPENSO_TAG.bracket)
+    }
+
+    /// Open the brackets of `node`, or of its factors, into the scopes that
+    /// their unresolved indexed products need.
+    fn open_scope(node: AtomView<'_>, scope: &mut Scope<'_, '_>) -> Option<Atom> {
+        if let AtomView::Mul(factors) = node {
+            let payloads = factors
+                .iter()
+                .map(|factor| Self::open_payload(factor, &mut scope.matcher))
+                .collect::<Vec<_>>();
+            if payloads.iter().all(Option::is_none) {
+                return None;
+            }
+            // A payload that closes an index of a sibling has that dummy
+            // freshened: bracket(T(y, y)) k(y) is the trace times k(y), not
+            // T(k, y).
+            let mut uses = factors
+                .iter()
+                .zip(&payloads)
+                .map(|(factor, payload)| {
+                    WrittenIndexUses::term(payload.unwrap_or(factor), &mut scope.matcher)
+                })
+                .collect::<Vec<_>>();
+            let mut opened = false;
+            let mut product = Atom::one();
+            for (position, (factor, payload)) in factors.iter().zip(payloads).enumerate() {
+                match payload.and_then(|payload| Self::freshen(payload, position, &mut uses, scope))
                 {
-                    let product = factors.iter().fold(Atom::one(), |product, factor| {
-                        product * Self::open_payload(factor, &mut matcher).unwrap_or(factor)
-                    });
-                    **out = Self::scoped_product(product);
+                    Some(payload) => {
+                        opened = true;
+                        product *= payload;
+                    }
+                    None => product *= factor,
                 }
-                return;
             }
-            let AtomView::Fun(function) = node else {
-                return;
-            };
-            if function.get_symbol() != SPENSO_TAG.bracket || function.get_nargs() == 0 {
-                return;
-            }
-            if function.iter().any(|factor| factor.is_zero()) {
-                **out = Atom::Zero;
-                return;
-            }
-            // Unnamed ports still depend on operand order. Only explicitly
-            // wired operands have an equivalent commutative Einstein product.
-            if function.iter().any(Self::has_implicit_ports) {
-                return;
-            }
-            let product = function.iter().fold(Atom::one(), |product, factor| {
-                product * Self::open_payload(factor, &mut matcher).unwrap_or(factor)
-            });
-            **out = Self::scoped_product(product);
-        })
+            return opened.then(|| Self::scoped_product(product));
+        }
+        let AtomView::Fun(function) = node else {
+            return None;
+        };
+        if function.get_symbol() != SPENSO_TAG.bracket || function.get_nargs() == 0 {
+            return None;
+        }
+        if function.iter().any(|factor| factor.is_zero()) {
+            return Some(Atom::Zero);
+        }
+        // Unnamed ports still depend on operand order. Only explicitly
+        // wired operands have an equivalent commutative Einstein product.
+        if function.iter().any(Self::has_implicit_ports) {
+            return None;
+        }
+        let product = function.iter().fold(Atom::one(), |product, factor| {
+            product * Self::open_payload(factor, &mut scope.matcher).unwrap_or(factor)
+        });
+        Some(Self::scoped_product(product))
     }
 
     fn open_payload<'a>(
@@ -77,6 +496,28 @@ impl BracketNormalizer {
         OrderedStructure::<LibraryRep, AbstractIndex>::structure_from_atom(payload, matcher)
             .ok()?;
         Some(payload)
+    }
+
+    /// Prepare a contracted base to carry a power. A power distributes over a
+    /// product's factors and repeats a lone factor, which is exact for scalar
+    /// coefficients but repeats an index that the indexed factors sum: the
+    /// self-loop `T(i, i)`, the product `T(p, i) T(i, q)` or the power
+    /// `T(i, j)^2`. Such indexed factors take one bracket scope, written by the
+    /// scalar power owner, while scalar coefficients stay outside it. Sums own
+    /// their dummies and open vectors pair locally, so both stay unchanged.
+    /// The written slots decide this without inferring an interface: the base
+    /// keeps its admitted metadata.
+    pub(crate) fn power_base(base: Atom) -> Atom {
+        let (coefficient, indexed) = Self::split_coefficient(base.as_view());
+        // A lone sum keeps its scope, without observing its branches.
+        if matches!(indexed.as_view(), AtomView::Add(_)) {
+            return base;
+        }
+        if WrittenIndexUses::term(indexed.as_view(), &mut SlotMatcher::default()).most() < 2 {
+            return base;
+        }
+        coefficient
+            * SymbolicTensor::<PartialStructure>::scalar_power_expression(indexed, Some(true))
     }
 
     fn scoped_product(product: Atom) -> Atom {
@@ -154,6 +595,7 @@ impl BracketNormalizer {
 
 #[cfg(test)]
 mod tests {
+    use super::BracketNormalizer;
     use spenso::{bracket, g, mink, slot, tensor, vector};
     use symbolica::{
         atom::{Atom, AtomCore},
@@ -190,7 +632,7 @@ mod tests {
                 .add_arg(rep.slot::<AbstractIndex, _>(index).to_atom())
                 .finish();
             assert_eq!(
-                super::BracketNormalizer::has_implicit_ports(value.as_view()),
+                BracketNormalizer::has_implicit_ports(value.as_view()),
                 expected
             );
         }
@@ -476,6 +918,44 @@ mod tests {
             expression.schoonschip(),
             left.schoonschip() * right.schoonschip()
         );
+    }
+
+    #[test]
+    fn power_bases_keep_joined_indexed_factors_in_one_scope() {
+        test_initialize();
+        let left = tensor!(
+            bracket_power_t,
+            vector!(bracket_power_p, mink!(4)),
+            mink!(4, a)
+        );
+        let right = tensor!(
+            bracket_power_t,
+            mink!(4, a),
+            vector!(bracket_power_q, mink!(4))
+        );
+        let looped = tensor!(bracket_power_t, mink!(4, a), mink!(4, a));
+        let scalar = parse_lit!(x + y);
+        let coefficient = Atom::num(2) * &scalar;
+        // Indexed factors which sum an index of their own (two factors
+        // joined by a, a self-loop, or an indexed power) take one scope that
+        // carries the power. Only the scalar coefficients leave it.
+        for indexed in [&left * &right, looped.clone(), left.clone().pow(2)] {
+            assert_eq!(
+                BracketNormalizer::power_base(&coefficient * &indexed),
+                &coefficient * bracket!(&indexed),
+                "{indexed}"
+            );
+        }
+        // An open factor pairs locally, a sum owns its dummies, and a bracket
+        // or its power already is one scope: these take the power unchanged.
+        for base in [
+            &coefficient * &left,
+            &scalar + &left * &right,
+            bracket!(&left * &right),
+            &coefficient * bracket!(&looped).pow(2),
+        ] {
+            assert_eq!(BracketNormalizer::power_base(base.clone()), base);
+        }
     }
 
     #[test]

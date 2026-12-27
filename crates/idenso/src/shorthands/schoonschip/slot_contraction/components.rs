@@ -1222,6 +1222,24 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         Some(())
     }
 
+    /// Admit `count` separate occurrences of one leaf in a distributed term.
+    /// [`Self::factor`] pairs a written vector or metric power locally, but a
+    /// term exponent can also join occurrences from independent sums. Each of
+    /// those keeps its own ends, so a dummy that the sums reuse exceeds two
+    /// ends and refuses the term instead of pairing the wrong vectors.
+    fn occurrences(&mut self, value: AtomView<'a>, count: u32) -> Option<()> {
+        match value {
+            AtomView::Fun(function)
+                if count > 1
+                    && (function.get_symbol() == self.contractor.metric
+                        || function.get_symbol().has_tag(&self.contractor.tags.rank1)) =>
+            {
+                (0..count).try_for_each(|_| self.factor(value, 1))
+            }
+            _ => self.factor(value, count),
+        }
+    }
+
     /// The argument of a projection at the other end from `position`, and the
     /// dimension of its space.
     fn projection_end(

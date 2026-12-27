@@ -978,7 +978,7 @@ impl<S, E: AtomCore + From<E::Output>> SymbolicTensor<S, E> {
     /// Protect an implicit scalar contraction when scalar arithmetic repeats it.
     /// Admitted callers provide their index metadata. Only legacy raw network
     /// storage without that metadata needs to discover its written scope.
-    pub(super) fn scalar_power_expression(expression: E, indexed: Option<bool>) -> E {
+    pub(crate) fn scalar_power_expression(expression: E, indexed: Option<bool>) -> E {
         let written_slots = || {
             let mut indexed_product = false;
             expression.visitor(&mut |value| {

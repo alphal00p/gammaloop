@@ -6,6 +6,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView};
 use super::SymbolicTensor;
 use super::inference::{InterfaceInference, TensorInferenceError};
 use super::simplification::observation::DomainObservations;
+use crate::shorthands::bracket::BracketNormalizer;
 use crate::shorthands::schoonschip::{
     DotNormalizer, ReductionStatus, SimplificationCandidates, SlotContraction,
 };
@@ -322,8 +323,7 @@ impl SymbolicTensor<PartialStructure> {
                     )
                 })?;
                 if interface.canonical().is_scalar() {
-                    use symbolica::atom::AtomCore;
-                    visit(base, Some(interface))?.pow(exponent)
+                    BracketNormalizer::power_base(visit(base, Some(interface))?).pow(exponent)
                 } else {
                     self.expression.clone()
                 }
@@ -782,6 +782,8 @@ mod minimal_tests;
 mod network_tests;
 #[cfg(test)]
 mod projection_tests;
+#[cfg(test)]
+mod reused_index_tests;
 
 #[cfg(test)]
 pub mod test {

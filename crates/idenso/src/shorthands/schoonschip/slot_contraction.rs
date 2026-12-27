@@ -5,7 +5,8 @@ use super::SchoonschipWithSettings;
 use super::projection::{self, ProjectionProduct};
 pub(crate) use components::{FactorizedContraction, ReductionStatus};
 
-use crate::tensor::composition;
+use crate::shorthands::bracket::{BracketNormalizer, FreshenedLeaf};
+use crate::tensor::composition::{self, WrittenIndexUses};
 use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
 use crate::tensor::planning::PlanningNetwork;
 use crate::tensor::simplification::observation::DomainObservations;
@@ -18,7 +19,7 @@ use spenso::shadowing;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, RepName};
-use spenso::structure::slot::{IsAbstractSlot, SlotMatch, SlotMatcher};
+use spenso::structure::slot::{IsAbstractSlot, Slot, SlotMatch, SlotMatcher};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::mem;
@@ -197,6 +198,9 @@ pub(crate) struct SlotContraction {
     // these records; input proof owners are never mutated with output syntax.
     generated: RefCell<GeneratedFacts>,
     indices: OnceCell<ParseState<AbstractIndex>>,
+    // The admitted source, whose written spellings reserve observed indices
+    // with normalization callbacks without serializing their identities.
+    reservation_source: Option<Atom>,
     tags: &'static SpensoTags,
     projectors: [Symbol; 3],
 }
@@ -218,6 +222,7 @@ impl SlotContraction {
             interfaces: None,
             source_interfaces: OnceCell::new(),
             indices: Default::default(),
+            reservation_source: None,
             tags: &SPENSO_TAG,
             projectors: [*shadowing::CYCLIC, *shadowing::ORDERED, *shadowing::SYM],
         }
@@ -243,7 +248,13 @@ impl SlotContraction {
         self.interfaces = None;
         self.source_interfaces = OnceCell::new();
         self.proofs = Some(source.proofs.clone());
-        self.observed(source.reduction_observations())
+        let observations = source.reduction_observations();
+        self.reservation_source = observations
+            .reserved_indices
+            .iter()
+            .any(AbstractIndex::has_normalization_callback)
+            .then(|| source.expression.clone());
+        self.observed(observations)
     }
 
     pub(crate) fn normalization_matcher(&self) -> SlotMatcher {
@@ -262,6 +273,124 @@ impl SlotContraction {
             .clone();
         let generated = self.generated.borrow();
         SlotMatcher::with_leaf_interfaces(source.into_iter().chain(generated.leaf_caches()))
+    }
+
+    /// Open the bracket scopes of `expression`, drawing the dummies that
+    /// [`BracketNormalizer`] freshens from this operation's allocator. Each
+    /// tensor with a freshened dummy keeps the port witness of its source
+    /// leaf with that dummy renamed alike, as `T(d, d)` keeps the paired ports
+    /// of `T(y, y)`, so later stages read it as they read its source.
+    pub(super) fn normalize_brackets(&self, expression: AtomView<'_>) -> Atom {
+        let (normalized, freshened) = BracketNormalizer::with_matcher_and_dummies(
+            expression,
+            self.normalization_matcher(),
+            self.dummy_state(),
+        );
+        if !freshened.is_empty() {
+            self.retain_freshened_leaves(normalized.as_view(), &freshened);
+        }
+        normalized
+    }
+
+    /// Multiply independently contracted factors, freshening a dummy that one
+    /// of them closes and another uses with this operation's allocator, see
+    /// [`BracketNormalizer::join_with_dummies`]. Freshened leaves keep their
+    /// port witnesses as in [`Self::normalize_brackets`].
+    pub(super) fn join_factors(&self, factors: Vec<Atom>) -> Atom {
+        let (joined, freshened) = BracketNormalizer::join_with_dummies(
+            factors,
+            self.normalization_matcher(),
+            self.dummy_state(),
+        );
+        if !freshened.is_empty() {
+            self.retain_freshened_leaves(joined.as_view(), &freshened);
+        }
+        joined
+    }
+
+    /// Freshen each dummy of `colliding` that the independently reduced
+    /// factor `value` closes, with this operation's allocator: a sibling
+    /// writes that name again, as `k(y)` beside the reduced sum `2 T(y, y)`.
+    /// Freshened leaves keep their port witnesses as in
+    /// [`Self::normalize_brackets`]. Returns `None` if a bare reservation
+    /// writes a colliding dummy.
+    pub(super) fn freshen_closed(
+        &self,
+        value: AtomView<'_>,
+        colliding: &[Slot<LibraryRep, AbstractIndex>],
+    ) -> Option<Atom> {
+        let (freshened, leaves) = BracketNormalizer::freshen_closed_with_dummies(
+            value,
+            colliding,
+            self.normalization_matcher(),
+            self.dummy_state(),
+        )?;
+        if !leaves.is_empty() {
+            self.retain_freshened_leaves(freshened.as_view(), &leaves);
+        }
+        Some(freshened)
+    }
+
+    /// Retain the port witness of each freshened leaf in `value`: the facts of
+    /// its exact source leaf, as freshening recorded it, with each freshened
+    /// dummy renamed alike. The source is never rebuilt from its slots, which
+    /// would replay index callbacks and respell `label(7, 0)` as `label(7)`.
+    /// Each freshened dummy keeps its base representation and dimension: a
+    /// port of another representation or dimension that writes the same name,
+    /// as the color port `cof(3, i)` beside the Lorentz pair `mink(4, i)`,
+    /// keeps that name in the expression and in the retained witness.
+    /// A symmetry normalizer may permute the renamed arguments and factor
+    /// out a sign, as `T(d, d, a)` becomes `T(a, d, d)`: the witness follows
+    /// that permutation, see [`TensorProofs::raw_ports_after_argument_permutation`].
+    fn retain_freshened_leaves(&self, value: AtomView<'_>, freshened: &[FreshenedLeaf]) {
+        let mut generated = self.generated.borrow_mut();
+        value.visitor(&mut |node| {
+            if !matches!(node, AtomView::Fun(_)) {
+                return true;
+            }
+            // One dummy may have been freshened apart in several factors:
+            // each renamed leaf keeps the renaming of its own source.
+            let Some(leaf) = freshened
+                .iter()
+                .rev()
+                .find(|leaf| leaf.renamed_leaf() == Some(node))
+            else {
+                return true;
+            };
+            if let AtomView::Fun(source) = leaf.source.as_view()
+                && let Some((true, ports)) =
+                    generated.leaf_fact(leaf.source.as_view(), self.proofs.as_ref())
+            {
+                let rename = |value: AtomView<'_>| {
+                    if let Ok(mut slot) = Slot::<LibraryRep, AbstractIndex>::try_from(value)
+                        && let Some(&(_, fresh)) = leaf.dummies.iter().find(|(dummy, _)| {
+                            slot.rep().base() == dummy.rep().base() && slot.aind() == dummy.aind()
+                        })
+                    {
+                        slot.aind = fresh;
+                        slot.to_atom()
+                    } else {
+                        value.to_owned()
+                    }
+                };
+                let ports = ports
+                    .iter()
+                    .map(|port| rename(port.as_view()))
+                    .collect::<Vec<_>>();
+                // The renamed arguments in source order, before normalization.
+                let supplied = source.iter().map(rename).collect::<Vec<_>>();
+                let supplied = supplied.iter().map(Atom::as_view).collect::<Vec<_>>();
+                // A witness that matches no permutation, or that is rejected,
+                // leaves the leaf to ordinary inference.
+                if let Some((target, ports)) =
+                    TensorProofs::raw_ports_after_argument_permutation(&supplied, node, &ports)
+                    && target.get_symbol() == source.get_symbol()
+                {
+                    let _ = generated.retain_leaf_ports(node, ports);
+                }
+            }
+            false
+        });
     }
 
     fn take_generated(
@@ -339,12 +468,29 @@ impl SlotContraction {
         })
     }
 
+    /// The operation's dummy allocator, reserving every observed index.
+    ///
+    /// Serializing an observed index whose head carries a normalization
+    /// callback would replay that callback and could respell its identity,
+    /// as `label(7, 0)` becomes `label(7)`. As in
+    /// [`SymbolicTensor::reserve_indices`](crate::tensor::SymbolicTensor),
+    /// such indices are reserved by their written spellings in the admitted
+    /// source instead. Without an admitted source, as for bare observations,
+    /// the serialized identity remains the only available reservation.
     fn dummy_state(&self) -> &ParseState<AbstractIndex> {
         self.indices.get_or_init(|| {
             let state = ParseState::default();
             if let Some(observed) = &self.observations {
+                let mut written_callback = false;
                 for &index in &observed.reserved_indices {
-                    state.reserve_index(index);
+                    if self.reservation_source.is_some() && index.has_normalization_callback() {
+                        written_callback = true;
+                    } else {
+                        state.reserve_index(index);
+                    }
+                }
+                if written_callback && let Some(source) = &self.reservation_source {
+                    state.reserve_indices(source.as_view());
                 }
             }
             state
@@ -417,24 +563,90 @@ impl SlotContraction {
             if !found {
                 return current;
             }
-            let next = current.replace_map(|atom, _, out| match atom {
-                AtomView::Mul(product) => {
-                    if let Some(contracted) =
-                        contractor.contract_product(product, chain_like, rank_one, &mut slots, None)
-                    {
-                        **out = contracted;
-                    }
-                }
-                AtomView::Fun(_) if !matches!(slots.classify(atom), SlotMatch::Other) => {
-                    out.set_from_view(&atom);
-                }
-                _ => {}
-            });
+            let next =
+                contractor.contract_nested(current.as_view(), chain_like, rank_one, &mut slots);
             if next == current {
                 return next;
             }
             current = next;
         }
+    }
+
+    /// Contract every product nested in `value`. A power contracts its base
+    /// and its exponent as independent scopes. Rebuilding it distributes the
+    /// power over the factors of its base; the base therefore keeps indexed
+    /// factors which sum an index in one bracket scope. A sum contracts its
+    /// summands as well; one that collapses into a single term keeps that
+    /// scope in the same way.
+    fn contract_nested(
+        &self,
+        value: AtomView<'_>,
+        chain_like: bool,
+        rank_one: bool,
+        slots: &mut SlotMatcher,
+    ) -> Atom {
+        value.replace_map(|atom, _, out| match atom {
+            AtomView::Mul(product) => {
+                if let Some(contracted) =
+                    self.contract_product(product, chain_like, rank_one, slots, None)
+                {
+                    **out = contracted;
+                }
+            }
+            AtomView::Add(sum) => {
+                // A sum is the dummy scope of its summands. Contracted
+                // summands can collapse it into one term, as 2 T(y, y) from
+                // g(x, y) T(x, y) + g(w, y) T(w, y), which would otherwise
+                // join the enclosing product: the next pass then absorbs a
+                // sibling such as k(y) into the trace. The collapsed term
+                // keeps its scope, which bracket normalization reopens,
+                // freshening a closed dummy that a sibling reuses.
+                let summands = sum
+                    .iter()
+                    .map(|summand| self.contract_nested(summand, chain_like, rank_one, slots))
+                    .collect::<Vec<_>>();
+                if sum
+                    .iter()
+                    .zip(&summands)
+                    .all(|(summand, contracted)| summand == contracted.as_view())
+                {
+                    out.set_from_view(&atom);
+                    return;
+                }
+                let contracted = Atom::sum(summands);
+                **out = if matches!(contracted.as_view(), AtomView::Add(_)) {
+                    contracted
+                } else {
+                    BracketNormalizer::power_base(contracted)
+                };
+            }
+            AtomView::Pow(power) => {
+                // Setting the output prunes the traversal of both children,
+                // so the exponent is contracted here as well as the base.
+                let (base, exponent) = power.get_base_exp();
+                let contracted_base = self.contract_nested(base, chain_like, rank_one, slots);
+                let contracted_exponent =
+                    self.contract_nested(exponent, chain_like, rank_one, slots);
+                if contracted_base.as_view() == base && contracted_exponent.as_view() == exponent {
+                    out.set_from_view(&atom);
+                } else {
+                    // An exponent that contracts to one, such as
+                    // 1 + p.q - p.q, leaves its base without a power. A base
+                    // that closes a dummy keeps its scope here: the enclosing
+                    // product may reuse that dummy, as k(y) beside T(y, y)
+                    // does. Bracket normalization reopens that scope and
+                    // freshens a dummy which a sibling reuses.
+                    **out = BracketNormalizer::scoped_power(
+                        contracted_base,
+                        contracted_exponent.as_view(),
+                    );
+                }
+            }
+            AtomView::Fun(_) if !matches!(slots.classify(atom), SlotMatch::Other) => {
+                out.set_from_view(&atom);
+            }
+            _ => {}
+        })
     }
 
     /// Finish scalar metadata in its original tensor constructor. The written
@@ -844,6 +1056,9 @@ impl SlotContraction {
                 Some(Atom::sum(terms))
             }
             AtomView::Mul(product) => {
+                if Self::closes_partner_index(expression, partner, slots) {
+                    return None;
+                }
                 for (position, factor) in product.iter().enumerate() {
                     if let Some(replaced) =
                         self.contract_linear_source(factor, partner, chain_like, rank_one, slots)
@@ -863,6 +1078,30 @@ impl SlotContraction {
             }
             _ => None,
         }
+    }
+
+    /// Whether `product` itself closes an index of `partner`: two of its
+    /// factors, or one self-loop factor, use it. That index is then a dummy of
+    /// the product, while the partner's equal name belongs to an outer scope.
+    /// Absorbing the partner moves every one of its indices into the product,
+    /// so even an index other than the contracted one would be captured, as
+    /// [`Self::replace_linear`] refuses for a metric. An index that a nested sum
+    /// or power closes stays in that scope and does not block the partner.
+    /// The written slots of both decide this; no interface is inferred. Scalar
+    /// metadata of the partner, such as `meta(mink(4, x))`, writes no port.
+    fn closes_partner_index(
+        product: AtomView<'_>,
+        partner: AtomView<'_>,
+        slots: &mut SlotMatcher,
+    ) -> bool {
+        WrittenIndexUses::term(product, slots).closes_any(&WrittenIndexUses::term(partner, slots))
+    }
+
+    /// Whether a metric substitution captured its replacement index: the
+    /// rewritten scope uses one index a third time, as `p(x) q(x) p(y)` does
+    /// when `y` becomes `x`. Its own `x` was a dummy that the scope closed.
+    fn captures(value: AtomView<'_>, slots: &mut SlotMatcher) -> bool {
+        WrittenIndexUses::term(value, slots).most() > 2
     }
 
     fn is_projection(&self, value: AtomView<'_>) -> bool {
@@ -1074,6 +1313,7 @@ impl SlotContraction {
     /// Products pass it through one factor; all other factors remain borrowed.
     /// Powers and function metadata retain their independent scopes. Construct
     /// replacements inside this linear syntax without distributing products.
+    /// A metric's replacement index must not name a dummy that a term closes.
     fn replace_linear(
         &self,
         expression: AtomView<'_>,
@@ -1084,7 +1324,15 @@ impl SlotContraction {
     ) -> SlotReplacement {
         match expression {
             AtomView::Fun(function) => {
-                self.replace_function(function, source, replacement, chain_like, true, slots)
+                match self.replace_function(function, source, replacement, chain_like, true, slots)
+                {
+                    SlotReplacement::Replaced(value)
+                        if source.metric_source && Self::captures(value.as_view(), slots) =>
+                    {
+                        SlotReplacement::Ambiguous
+                    }
+                    result => result,
+                }
             }
             AtomView::Add(sum) => {
                 let mut replaced = Vec::new();
@@ -1118,15 +1366,17 @@ impl SlotContraction {
                 let Some((position, replacement)) = changed else {
                     return SlotReplacement::Absent;
                 };
-                SlotReplacement::Replaced(Atom::product(product.iter().enumerate().map(
-                    |(i, factor)| {
-                        if i == position {
-                            replacement.as_view()
-                        } else {
-                            factor
-                        }
-                    },
-                )))
+                let replaced = Atom::product(product.iter().enumerate().map(|(i, factor)| {
+                    if i == position {
+                        replacement.as_view()
+                    } else {
+                        factor
+                    }
+                }));
+                if source.metric_source && Self::captures(replaced.as_view(), slots) {
+                    return SlotReplacement::Ambiguous;
+                }
+                SlotReplacement::Replaced(replaced)
             }
             AtomView::Pow(power) => {
                 // A tensor power can expose a nonlinear occurrence. It cannot
@@ -1390,8 +1640,8 @@ mod tests {
     use super::*;
     use crate::shorthands::schoonschip::{Schoonschip, SchoonschipSettings};
     use crate::test_support;
-    use spenso::mink;
     use spenso::structure::representation::Minkowski;
+    use spenso::{mink, tensor_symbol};
     use symbolica::{function, symbol};
 
     fn initialize_vectors() {
@@ -2409,6 +2659,68 @@ mod tests {
         let finished = contractor.finish_tensor(&sum, rewritten).unwrap();
         assert!(finished.is_scalar());
         assert!(finished.to_dots().unwrap().is_scalar());
+    }
+
+    #[test]
+    fn a_freshened_leaf_permuted_by_its_symmetry_retains_its_permuted_witness() {
+        initialize_vectors();
+        tensor_symbol!("spenso::slot_contraction_sym"; Symmetric);
+        tensor_symbol!("spenso::slot_contraction_asym"; Antisymmetric);
+        SPENSO_TAG.tensor_symbol("spenso::slot_contraction_x");
+        // The dummy y sorts before the open index a, which sorts before any
+        // fresh dummy: the symmetry normalizer moves a in front of it.
+        let _ = parse("slot_contraction_fy*slot_contraction_fa*slot_contraction_fb");
+        let [y, a, b] = ["fy", "fa", "fb"].map(|name| format!("mink(4,slot_contraction_{name})"));
+        for (closing, head) in [
+            // T(y, y, a) freshens to T(d, d, a), which sorts to T(a, d, d).
+            (
+                format!("slot_contraction_sym({y},{y},{a})"),
+                "spenso::slot_contraction_sym",
+            ),
+            // A(y, a) freshens to A(d, a), which sorts to -A(a, d).
+            (
+                format!("slot_contraction_asym({y},{a})*slot_contraction_x({y},{b})"),
+                "spenso::slot_contraction_asym",
+            ),
+        ] {
+            // A sibling writes the closed dummy y again, which freshens it.
+            let source = parse(&closing);
+            let admitted = SymbolicTensor::infer(source.clone()).unwrap();
+            let contractor = SlotContraction::new().admitted(&admitted);
+            let colliding =
+                Slot::<LibraryRep, AbstractIndex>::try_from(parse(&y).as_view()).unwrap();
+            let normalized = contractor
+                .freshen_closed(source.as_view(), &[colliding])
+                .unwrap();
+            let a = parse(&a);
+            let generated = contractor.generated.borrow();
+            let mut retained = false;
+            normalized.visitor(&mut |node| {
+                if let AtomView::Fun(function) = node
+                    && function.get_symbol() == symbol!(head)
+                {
+                    assert_eq!(
+                        function.iter().next(),
+                        Some(a.as_view()),
+                        "{source} -> {normalized}: {node} is not permuted"
+                    );
+                    let (positive, ports) = generated
+                        .leaves
+                        .leaf_interfaces
+                        .fact(node)
+                        .unwrap_or_else(|| panic!("{source} -> {normalized}: {node} unretained"));
+                    assert!(positive, "{source} -> {normalized}: {node}");
+                    assert!(
+                        function.iter().eq(ports.iter().map(Atom::as_view)),
+                        "{source} -> {normalized}: {node} -> {ports:?}"
+                    );
+                    retained = true;
+                    return false;
+                }
+                true
+            });
+            assert!(retained, "{source} -> {normalized}");
+        }
     }
 
     #[test]
