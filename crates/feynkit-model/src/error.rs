@@ -113,6 +113,10 @@ pub enum ModelValidationError {
         "model format version {found} is not supported; this reader supports up to {supported}"
     )]
     UnsupportedSchemaVersion { found: u32, supported: u32 },
+    #[error(
+        "unknown key '{key}' in {path}: version 2 of the model format has no such key (the data of a tool belong in 'extensions')"
+    )]
+    UnknownKey { path: String, key: String },
     #[error("particle '{particle}' and its antiparticle '{antiparticle}' disagree in {property}")]
     ConjugationMismatch {
         particle: String,

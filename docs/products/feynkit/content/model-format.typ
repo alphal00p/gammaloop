@@ -17,6 +17,8 @@ the validation applied when a file is read, and how the counterterms of each
 loop order, evanescent operators and finite symmetry-restoring counterterms
 are encoded. Field names are the JSON keys. "Absent" means the key is missing;
 every version-2 field may be absent and then holds the default given here.
+A version-2 file has only the keys of this page: any other key is an error (see
+below).
 
 == Versions and compatibility
 
@@ -38,6 +40,20 @@ with `UnsupportedSchemaVersion`, before reading the rest of the file.
   fingerprints recorded before the change, for every shipped model.
 - A version-2 model keeps `schema_version: 2` on output, even when it declares
   nothing.
+- A version-2 file with a key that this page does not list is refused with
+  `UnknownKey`, which names the key and the object that holds it. A misspelt
+  key, such as `grassman_order`, is not lost. The rule holds for every object of
+  the file except the content of `extensions`, where the data of tools belong.
+  The keys of the maps `covariant_cut_multiplets`, `representations`,
+  `components`, and of the Laurent `terms` and `values`, are data. Version-1
+  files keep their rule: unknown keys are ignored.
+- The reader of the group graphs in `feynkit-renorm` checks the annotations of
+  the operators too, `extensions.hepkit_renorm.operators`. The annotation of an
+  operator may hold `bookkeeping`, `laurent_powers`, `laurent_keys`,
+  `insertion_only`, `units`, `coefficients`, `singular_coefficients`,
+  `evanescent_coefficients` and `renormalisation_constants`. It refuses any
+  other name with `UnknownName`, also one that a writer passes on from the
+  metadata of an operator; FeynKit itself reads such a file.
 - Readers older than version 2 ignore `schema_version` and every version-2
   field, and treat the index wrappers `Bar` and `Hat` as unknown functions, so
   that a wrapped vertex index is not contracted with its propagator. Read
@@ -653,7 +669,7 @@ A one-loop self-energy of the gluon then combines the one-loop diagrams
 == Validation errors
 
 Every violation is a `ModelValidationError` with the entity and the reason:
-`UnsupportedSchemaVersion`, `ConjugationMismatch`, `FieldKindGhostNumber`,
+`UnsupportedSchemaVersion`, `UnknownKey`, `ConjugationMismatch`, `FieldKindGhostNumber`,
 `InvalidSource`, `MassSquared`, `GrassmannOrder`, `RoleLoopOrder`, `RoleSourceLegs`,
 `RoleGhostNumber`,
 `MixedCouplingOrders`, `OrderKindPower`, `OrderDeclaration`,

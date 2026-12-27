@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use feynkit_graph::FeynmanDiagram;
 use feynkit_model::Model;
 use feynkit_renorm::group_graphs::{
-    GraphContent, GraphHead, GroupError, GroupRequest, Legs, Prepare, Role, Scheme, canonical_dot,
+    Bookkeeping, GraphContent, GraphHead, GroupError, GroupRequest, Legs, Prepare, Role, Scheme, canonical_dot,
     content_key, count_group_diagrams, dot, for_each_graph, for_each_graph_prepared,
     for_each_graph_streamed, generate_group, graph_content, graph_content_of_dot, grassmann_sign,
     multiplet_key, sha256_hex, split_class,
@@ -192,6 +192,90 @@ fn ghost_one_exactly_one_breaking_and_never_bookkeeping_a() {
             .any(|x| rules_of(&x.dot).contains(&"BD1_GHG_QQ".to_owned())),
         "the veto is what removes the bookkeeping-A vertex"
     );
+}
+
+fn annotations(v: &mut Value) -> &mut Value {
+    &mut v["extensions"]["hepkit_renorm"]["operators"]
+}
+
+fn refusal(v: &Value) -> GroupError {
+    Scheme::from_text(&v.to_string()).unwrap_err()
+}
+
+/// The two breaking operators of the model are `Delta_1` and `bd_1`. `None` leaves the bookkeeping out.
+fn with_marks(delta_1: Option<&str>, bd_1: Option<&str>) -> Value {
+    let mut v = model_value(bd_1);
+    if let Some(mark) = delta_1 {
+        annotations(&mut v)["Delta_1"]["bookkeeping"] = json!(mark);
+    }
+    v
+}
+
+#[test]
+fn the_bookkeeping_of_ordinary_breaking_rules_is_stated_for_all_or_for_none() {
+    // stated for one of the two: refused, whichever it is, and the message names the other one
+    for (marks, silent, stated) in [
+        ((Some("ordinary"), None), ["BD1_GHG_QQ", "bd_1"], "V_DELTA_GHG_QQ"),
+        ((None, Some("ordinary")), ["V_DELTA_GHG_QQ", "Delta_1"], "BD1_GHG_QQ"),
+    ] {
+        let error = refusal(&with_marks(marks.0, marks.1));
+        assert!(
+            matches!(&error, GroupError::BookkeepingNotStated { rule, operator, stated: s }
+                if [rule.as_str(), operator.as_str()] == silent && s == stated),
+            "{error}"
+        );
+    }
+    // stated for all, and stated for none: the same reading and the same graphs
+    let legs = Legs::Particles(vec!["ghG".into(), "Q".into(), "Q~".into()]);
+    let graphs = |v: &Value| {
+        let (scheme, model) = load(v);
+        let books: Vec<Bookkeeping> = scheme.rules.values().map(|r| r.bookkeeping).collect();
+        let group = generate_group(&model, &scheme, &request(2, legs.clone())).unwrap();
+        (books, group.graphs.iter().map(|g| rules_of(&g.dot)).collect::<Vec<_>>())
+    };
+    let none = graphs(&with_marks(None, None));
+    assert!(none.0.iter().all(|b| *b == Bookkeeping::Plain));
+    assert_eq!(graphs(&with_marks(Some("ordinary"), Some("ordinary"))), none);
+    // a rule of bookkeeping A is not an ordinary one: the other rule may state its bookkeeping or not
+    let vetoed = graphs(&with_marks(None, Some("A")));
+    assert_eq!(graphs(&with_marks(Some("ordinary"), Some("A"))), vetoed);
+    // what no reader can see: without its mark the rule of `bd_1` enters, and only the number of graphs tells
+    assert!(vetoed.1.len() < none.1.len(), "{} and {} graphs", vetoed.1.len(), none.1.len());
+    // the mark of an operator that is no breaking one asks for nothing
+    let mut v = with_marks(None, None);
+    annotations(&mut v)["S0"]["bookkeeping"] = json!("ordinary");
+    load(&v);
+}
+
+#[test]
+fn unknown_names_beside_the_bookkeeping_are_refused() {
+    let unknown = |v: &Value, place: &str, name: &str| {
+        let error = refusal(v);
+        assert!(
+            matches!(&error, GroupError::UnknownName { place: p, name: n, .. } if p.contains(place) && n == name),
+            "{error}"
+        );
+    };
+    // a misspelt mark: read as an ordinary rule until now, so that the rule entered the graphs
+    let mut v = model_value(None);
+    annotations(&mut v)["bd_1"]["bookeeping"] = json!("A");
+    unknown(&v, "operator bd_1", "bookeeping");
+    // the same of an operator without rules
+    let mut v = model_value(Some("A"));
+    annotations(&mut v)["not_used"] = json!({"laurent_power": [0]});
+    unknown(&v, "operator not_used", "laurent_power");
+    // a misspelt block: the model was read as one without the block
+    let mut v = model_value(Some("A"));
+    v["extensions"]["hepkit_renorm"]["index_modell"] = json!({});
+    unknown(&v, "extensions.hepkit_renorm", "index_modell");
+    // an annotation that is no object
+    let mut v = model_value(Some("A"));
+    annotations(&mut v)["bd_1"] = json!("A");
+    assert!(matches!(refusal(&v), GroupError::Model(m) if m.contains("bd_1 is not an object")));
+    // the data of another tool stand under its own name and are not read
+    let mut v = model_value(Some("A"));
+    v["extensions"]["another_tool"] = json!({"bookeeping": "A"});
+    load(&v);
 }
 
 #[test]

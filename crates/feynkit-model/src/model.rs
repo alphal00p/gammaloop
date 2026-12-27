@@ -31,6 +31,7 @@ mod builtins;
 mod declarations;
 mod declared_semantics;
 mod index_space;
+mod known_keys;
 mod laurent;
 mod parameter_print;
 mod quantum_number;
@@ -333,6 +334,11 @@ impl ModelDefinition {
 
     /// Read a definition from JSON according to its declared format version.
     ///
+    /// A version-2 file with a key that version 2 does not have is refused, at
+    /// every level except inside `extensions`
+    /// ([`ModelValidationError::UnknownKey`]). A misspelt key, such as
+    /// `grassman_order`, would otherwise be lost without a message.
+    ///
     /// Version-1 readers ignored unknown keys, so version-1 files may carry
     /// keys spelled like version-2 declarations, in any shape (for example
     /// annotations written by an older tool). They keep their version-1
@@ -349,9 +355,9 @@ impl ModelDefinition {
             }
             .into());
         }
-        if !version.declares_semantics()
-            && let Value::Object(model) = &mut value
-        {
+        if version.declares_semantics() {
+            known_keys::check(&value)?;
+        } else if let Value::Object(model) = &mut value {
             for key in Self::DECLARED_MODEL_KEYS {
                 model.remove(key);
             }

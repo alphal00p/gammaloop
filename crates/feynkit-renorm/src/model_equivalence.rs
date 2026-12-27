@@ -1495,8 +1495,9 @@ struct Compared {
     statement: Option<&'static str>,
 }
 
-/// A model file's operators (`extensions.hepkit_renorm.operators`) with their `bookkeeping` AS WRITTEN: `None` when
-/// absent, else `"A"` or `"B"`, the closed set of the generation's reader (`crate::group_graphs`); any other present
+/// A model file's operators (`extensions.hepkit_renorm.operators`) with their `bookkeeping`: `None` when absent or
+/// `"ordinary"`, which mean the same, else `"A"` or `"B"`, the closed set of the generation's reader
+/// (`crate::group_graphs`); any other present
 /// value (a non-string, `null`, `"plain"`, any other string) is refused by name
 /// ([`ReaderRefusalKind::UnknownBookkeeping`], naming `"operator <op>: bookkeeping"`), and an `operators` member or
 /// an operator that is not an object by [`ReaderRefusalKind::MissingField`]. A file without `operators` has none.
@@ -1531,13 +1532,14 @@ fn bookkeeping<'a>(
         })?;
         let b = match o.get("bookkeeping") {
             None => None,
+            Some(serde_json::Value::String(s)) if s == "ordinary" => None,
             Some(serde_json::Value::String(s)) if s == "A" || s == "B" => Some(s.as_str()),
             Some(other) => {
                 return Err(refused(
                     ReaderRefusalKind::UnknownBookkeeping,
                     format!("operator {op}: bookkeeping"),
                     format!(
-                        "{}: {what}: operator {op}: bookkeeping {other} (known: absent, \"A\", \"B\"; the generation's reader refuses it by the same name)",
+                        "{}: {what}: operator {op}: bookkeeping {other} (known: absent, \"ordinary\", \"A\", \"B\"; the generation's reader refuses it by the same name)",
                         crate::closed_list::UNKNOWN_BOOKKEEPING
                     ),
                 ));

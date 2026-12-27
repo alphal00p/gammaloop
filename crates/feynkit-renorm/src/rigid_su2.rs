@@ -36,6 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use symbolica::atom::{Atom, AtomCore};
 
+use crate::group_graphs::Bookkeeping;
 use crate::model_equivalence::{coupling_text, laurent_value, relabelled_rule_terms};
 
 /// The format name of the check's output document.
@@ -1185,11 +1186,12 @@ pub fn premise(doc: &Value, table: &Su2Table) -> Result<Premise> {
     }
     out.groups = groups.len();
     for ((op, fields), members) in &groups {
-        let book_a = annotations
-            .get(op)
-            .and_then(|a| a.get("bookkeeping"))
-            .and_then(Value::as_str)
-            == Some("A");
+        let book_a = match annotations.get(op) {
+            Some(a) => {
+                Bookkeeping::stated(op, a).map_err(|e| model_err(e.to_string()))? == Some(Bookkeeping::A)
+            }
+            None => false,
+        };
         let breaking = members
             .iter()
             .any(|r| r["role"].as_str() == Some("breaking"));

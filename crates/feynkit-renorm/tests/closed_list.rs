@@ -2716,6 +2716,16 @@ fn bookkeeping_a_against_absent_differs() {
     bookkeeping_plant(&a, &b, "op_0", "Differ", "B2b \"A\" vs absent");
 }
 
+/// The bookkeeping `"ordinary"` against absent, which mean the same: equal. Against `"A"`: a difference.
+#[test]
+fn bookkeeping_ordinary_is_the_absent_one() {
+    let stated = with_operators(&[("op_0", Some(json!("ordinary")))]);
+    let absent = with_operators(&[("op_0", None)]);
+    bookkeeping_plant(&stated, &absent, "op_0", "Equal", "B2d \"ordinary\" vs absent");
+    let a = with_operators(&[("op_0", Some(json!("A")))]);
+    bookkeeping_plant(&stated, &a, "op_0", "Differ", "B2d \"ordinary\" vs \"A\"");
+}
+
 /// An operator in one file only (its bookkeeping absent): a difference.
 #[test]
 fn an_operator_in_one_file_only_differs() {

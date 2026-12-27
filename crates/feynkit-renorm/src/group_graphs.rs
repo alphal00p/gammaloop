@@ -50,13 +50,21 @@
 //! written and holds none; [`for_each_graph_prepared`] holds them for its sink).
 //!
 //! FAIL CLOSED: a role, bookkeeping value or field the reader does not know, a
-//! rule without operator, an operator without annotation, a particle without
+//! name it does not know among the blocks of `extensions.hepkit_renorm`
+//! ([`BLOCK_NAMES`]) or in an operator's annotation ([`ANNOTATION_NAMES`]), a
+//! file that states the bookkeeping of only some of its ordinary breaking
+//! rules, a rule without operator, an operator without annotation, a particle without
 //! ghost number, a ghost number outside `{0, 1}`, a generator error, an
 //! incomplete generation, a diagram of the wrong loop count, two diagrams with
 //! the same DOT: refused by name ([`GroupError`]). A group for which the
 //! generator returns NO graph is refused ([`GroupError::NoGraphs`]) unless the
 //! caller names the reason explicitly ([`GroupRequest::empty_reason`]): a graph
 //! without a generated diagram is never assumed zero.
+//!
+//! What the reader cannot see: an operator without a bookkeeping is an ordinary
+//! one, so an operator of bookkeeping A whose mark is missing altogether is read
+//! as ordinary and its rules enter the graphs. The number of graphs of each
+//! class shows it.
 //!
 //! [`dot`] reads the DOT files (ours and those of older runs with the SAME
 //! reader) and [`content_key`] gives a canonical key of a graph's content
@@ -87,8 +95,23 @@ pub enum GroupError {
         "unknown vertex role {role:?} of rule {rule} (known: tree, source, breaking, ct_finite, ct_singular)"
     )]
     UnknownRole { rule: String, role: String },
-    #[error("unknown bookkeeping {value:?} of operator {operator} (known: absent, \"B\", \"A\")")]
+    #[error("unknown bookkeeping {value:?} of operator {operator} (known: absent, \"ordinary\", \"B\", \"A\")")]
     UnknownBookkeeping { operator: String, value: String },
+    #[error(
+        "breaking rule {rule} (operator {operator}) has no bookkeeping, but the file states \"ordinary\" for the breaking \
+         rule {stated}: a file states it for all of its ordinary breaking rules or for none"
+    )]
+    BookkeepingNotStated {
+        rule: String,
+        operator: String,
+        stated: String,
+    },
+    #[error("unknown name {name:?} in {place} (known: {})", known.join(", "))]
+    UnknownName {
+        place: String,
+        name: String,
+        known: &'static [&'static str],
+    },
     #[error("unknown field {0:?}: no written particle of the reverse map has it")]
     UnknownField(String),
     #[error("unknown particle {0:?}")]
@@ -195,12 +218,93 @@ impl Role {
 /// The bookkeeping of an operator (`extensions.hepkit_renorm.operators`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bookkeeping {
-    /// No bookkeeping field: an entry of the action and its counterterms.
+    /// An ordinary entry of the action and its counterterms: no bookkeeping field, or `"ordinary"`.
     Plain,
     /// A remainder of bookkeeping B* (inserted).
     B,
     /// A bookkeeping-A entry (`b_d deltaS`, `b_d DeltaS`, `S_q`): never inserted.
     A,
+}
+
+/// The names that an operator's annotation (`extensions.hepkit_renorm.operators.<operator>`) can have: its
+/// bookkeeping, its Laurent window, the mark of a remainder, and its coefficients as the writer states them.
+pub const ANNOTATION_NAMES: [&str; 9] = [
+    "bookkeeping",
+    "laurent_powers",
+    "laurent_keys",
+    "insertion_only",
+    "units",
+    "coefficients",
+    "singular_coefficients",
+    "evanescent_coefficients",
+    "renormalisation_constants",
+];
+
+/// The blocks that `extensions.hepkit_renorm` can have. A tool with data of its own writes them under its own name
+/// beside `hepkit_renorm`; what stands there is not read and not checked.
+pub const BLOCK_NAMES: [&str; 18] = [
+    "writer",
+    "schema",
+    "header",
+    "provenance",
+    "conventions",
+    "regularization",
+    "operators",
+    "reverse_map",
+    "index_model",
+    "insertion_model",
+    "auxiliary",
+    "flavour",
+    "basis",
+    "lagrangian",
+    "parameters",
+    "monomials",
+    "renormalisation_constants",
+    "zero_rules",
+];
+
+/// Refuses the first name of `object` that is not one of `known`.
+fn known_names(
+    object: &serde_json::Map<String, Value>,
+    known: &'static [&'static str],
+    place: impl FnOnce() -> String,
+) -> Result<(), GroupError> {
+    match object.keys().find(|k| !known.contains(&k.as_str())) {
+        None => Ok(()),
+        Some(name) => Err(GroupError::UnknownName {
+            place: place(),
+            name: name.clone(),
+            known,
+        }),
+    }
+}
+
+impl Bookkeeping {
+    /// The bookkeeping that an operator's annotation states, `None` when it states none (the operator is then an
+    /// ordinary one, [`Self::Plain`]).
+    ///
+    /// # Errors
+    ///
+    /// An annotation that is not an object, a name outside [`ANNOTATION_NAMES`], and a value other than
+    /// `"ordinary"`, `"B"` and `"A"`.
+    pub fn stated(operator: &str, annotation: &Value) -> Result<Option<Self>, GroupError> {
+        let annotation = annotation
+            .as_object()
+            .ok_or_else(|| GroupError::Model(format!("the annotation of operator {operator} is not an object")))?;
+        known_names(annotation, &ANNOTATION_NAMES, || {
+            format!("the annotation of operator {operator}")
+        })?;
+        match annotation.get("bookkeeping") {
+            None => Ok(None),
+            Some(Value::String(s)) if s == "ordinary" => Ok(Some(Self::Plain)),
+            Some(Value::String(s)) if s == "A" => Ok(Some(Self::A)),
+            Some(Value::String(s)) if s == "B" => Ok(Some(Self::B)),
+            Some(other) => Err(GroupError::UnknownBookkeeping {
+                operator: operator.to_owned(),
+                value: other.to_string(),
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -335,6 +439,9 @@ impl Scheme {
         if data.get("schema_version").and_then(Value::as_i64) != Some(2) {
             return Err(GroupError::Model("schema_version is not 2".into()));
         }
+        if let Some(blocks) = data.pointer("/extensions/hepkit_renorm").and_then(Value::as_object) {
+            known_names(blocks, &BLOCK_NAMES, || "extensions.hepkit_renorm".into())?;
+        }
         // a model with an index block is admitted for a run before any graph is generated (the index
         // model's `admit_for_run`, called here); a model without the block keeps today's path
         if data.pointer(crate::index_model::BLOCK_POINTER).is_some() {
@@ -390,18 +497,7 @@ impl Scheme {
             })?;
         let mut bookkeeping = BTreeMap::new();
         for (op, annotation) in annotations {
-            let value = match annotation.get("bookkeeping") {
-                None => Bookkeeping::Plain,
-                Some(Value::String(s)) if s == "A" => Bookkeeping::A,
-                Some(Value::String(s)) if s == "B" => Bookkeeping::B,
-                Some(other) => {
-                    return Err(GroupError::UnknownBookkeeping {
-                        operator: op.clone(),
-                        value: other.to_string(),
-                    });
-                }
-            };
-            bookkeeping.insert(op.clone(), value);
+            bookkeeping.insert(op.clone(), Bookkeeping::stated(op, annotation)?);
         }
         // the operators' own rule lists, when the file gives them, must agree
         // with the rules' `operator` fields
@@ -425,6 +521,8 @@ impl Scheme {
                 }
             }
         }
+        // the first ordinary breaking rule with a stated bookkeeping, and the first one without
+        let (mut stated, mut not_stated) = (None, None);
         let mut rules = BTreeMap::new();
         for r in need(&data, "vertex_rules", "model")?
             .as_array()
@@ -442,6 +540,13 @@ impl Scheme {
                     "{what}: operator {operator} has no annotation in extensions.hepkit_renorm.operators"
                 ))
             })?;
+            if role == Role::Breaking {
+                match book {
+                    Some(Bookkeeping::Plain) => _ = stated.get_or_insert_with(|| name.clone()),
+                    None => _ = not_stated.get_or_insert_with(|| (name.clone(), operator.clone())),
+                    Some(Bookkeeping::A | Bookkeeping::B) => {}
+                }
+            }
             if let Some(op) = listed.get(&name)
                 && op != &operator
             {
@@ -465,13 +570,16 @@ impl Scheme {
                         role,
                         loop_order,
                         operator,
-                        bookkeeping: book,
+                        bookkeeping: book.unwrap_or(Bookkeeping::Plain),
                     },
                 )
                 .is_some()
             {
                 return Err(GroupError::Model(format!("{what}: two rules of that name")));
             }
+        }
+        if let (Some(stated), Some((rule, operator))) = (stated, not_stated) {
+            return Err(GroupError::BookkeepingNotStated { rule, operator, stated });
         }
         let labels =
             crate::label_probe::label_table(&data).map_err(|e| GroupError::Labels(e.to_string()))?;

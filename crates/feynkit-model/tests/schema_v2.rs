@@ -1039,3 +1039,85 @@ fn declared_squared_masses_fix_the_line_and_must_agree_with_the_propagator() {
     let gluon = model.particle("G").unwrap();
     assert!(gluon.mass_squared.is_none() && gluon.is_massless(&model));
 }
+
+/// Version 2 rejects every key it does not define, at every level, except
+/// inside `extensions`; version 1 keeps ignoring them.
+#[test]
+fn version_two_rejects_unknown_keys_at_every_level() {
+    let mut base = example();
+    // Objects the example does not have yet, so that every level is reached.
+    base["functions"] = json!([{"name": "f1", "arguments": ["x"], "expression": "x"}]);
+    base["form_factors"] = json!([{"name": "ff1", "type": null, "value": null}]);
+    base["regularization"]["counterterm_convention"] =
+        json!({"vertex": "i_vertex_function", "loop_factor": "explicit"});
+    base["flavour"]["matrices"] = json!([{"name": "Y", "rows": 1, "cols": 1, "entries": [["gs"]]}]);
+    load(&base).expect("the extended example is valid");
+    let multiplet = format!("/particles/{}/multiplet", position(&base, "particles", "Q"));
+    let laurent = format!(
+        "/couplings/{}/laurent",
+        position(&base, "couplings", "GC_CT1_GG_T")
+    );
+    let pointers = [
+        "",
+        "/orders/0",
+        "/parameters/0",
+        "/particles/0",
+        multiplet.as_str(),
+        "/propagators/0",
+        "/lorentz_structures/0",
+        "/couplings/0",
+        laurent.as_str(),
+        "/vertex_rules/0",
+        "/functions/0",
+        "/form_factors/0",
+        "/regularization",
+        "/regularization/counterterm_convention",
+        "/gauge_groups/0",
+        "/flavour",
+        "/flavour/matrices/0",
+        "/operators/0",
+    ];
+    for pointer in pointers {
+        let mut value = base.clone();
+        value
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("no object at '{pointer}'"))
+            .as_object_mut()
+            .unwrap()
+            .insert("unknown_key".to_owned(), json!(1));
+        match validation_error(&value) {
+            ModelValidationError::UnknownKey { key, path } => {
+                assert_eq!(key, "unknown_key", "{pointer}: {path}");
+            }
+            other => panic!("{pointer}: {other}"),
+        }
+    }
+    // The misspelt Grassmann order is refused, not dropped.
+    let mut value = base.clone();
+    let rule = entry(&mut value, "vertex_rules", "V_DELTA_GHG_QQ");
+    let order = rule
+        .as_object_mut()
+        .unwrap()
+        .remove("grassmann_order")
+        .unwrap();
+    rule["grassman_order"] = order;
+    match validation_error(&value) {
+        ModelValidationError::UnknownKey { key, path } => {
+            assert_eq!(key, "grassman_order");
+            assert!(path.contains("V_DELTA_GHG_QQ"), "{path}");
+        }
+        other => panic!("{other}"),
+    }
+    // Tool data in `extensions` is free, at any depth.
+    let mut value = base.clone();
+    value["extensions"]["some_tool"] = json!({"any": {"nested": ["keys", {"x": 1}]}});
+    load(&value).unwrap();
+    // A version-1 file keeps ignoring unknown keys (its bytes are unchanged).
+    let mut value: Value = serde_json::from_str(&Model::phi4().to_json().unwrap()).unwrap();
+    value["unknown_key"] = json!(1);
+    value["particles"][0]["grassman_order"] = json!([0]);
+    assert_eq!(
+        load(&value).unwrap().fingerprint(),
+        Model::phi4().fingerprint()
+    );
+}

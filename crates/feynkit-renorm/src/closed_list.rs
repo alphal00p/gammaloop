@@ -109,7 +109,7 @@ pub enum ReaderRefusalKind {
     /// ([`crate::multiplet_check::COLOUR_ARGUMENT`]): an argument naming a leg without colour or no leg, the
     /// argument `0`, a wrong number of arguments, a dummy without a dimension.
     ColourArgument,
-    /// An operator's `bookkeeping` outside the generation's closed set (absent, `"A"`, `"B"`; `crate::group_graphs`
+    /// An operator's `bookkeeping` outside the generation's closed set (absent, `"ordinary"`, `"A"`, `"B"`; `crate::group_graphs`
     /// refuses it by the same name): a non-string, `null`, `"plain"` or any other string ([`UNKNOWN_BOOKKEEPING`]).
     /// Model equivalence refuses it by name, never reads it as a value.
     UnknownBookkeeping,

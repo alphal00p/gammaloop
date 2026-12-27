@@ -86,7 +86,17 @@ fn a_rule_removed_from_a_copy_of_the_model_empties_a_class_and_the_refusals_are_
         CycleRules::from_text(&text).unwrap().model_sha256
     );
     // refusals by name
+    let mark = |mark: &str| {
+        let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        doc["extensions"]["hepkit_renorm"]["operators"]["S0"]["bookkeeping"] = mark.into();
+        CycleRules::from_text(&doc.to_string())
+    };
+    let e = mark("a").unwrap_err();
+    assert!(e.contains("operator S0: unknown bookkeeping"), "{e}");
+    let vetoed = |rules: &CycleRules| rules.rules.iter().filter(|r| r.bookkeeping_a).count();
     let rules = CycleRules::from_text(&text).unwrap();
+    assert_eq!(vetoed(&mark("ordinary").unwrap()), vetoed(&rules));
+    assert!(vetoed(&mark("A").unwrap()) > vetoed(&rules));
     let e = search(&rules, &legs(&["B", "B"]), 2, 0).unwrap_err();
     assert!(e.starts_with("OrderNotOne"), "{e}");
     let e = search(&rules, &legs(&["B", "X_unknown"]), 1, 0).unwrap_err();

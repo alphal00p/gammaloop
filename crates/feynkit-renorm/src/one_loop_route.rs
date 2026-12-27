@@ -105,7 +105,8 @@ impl CycleRules {
     ///
     /// # Errors
     ///
-    /// Not JSON; a particle or rule without the fields read.
+    /// Not JSON; a particle or rule without the fields read; an operator with a bookkeeping other than `"ordinary"`,
+    /// `"B"` and `"A"`.
     pub fn from_text(text: &str) -> Result<Self, String> {
         let doc: Value = serde_json::from_str(text).map_err(|e| format!("model: {e}"))?;
         let mut with_propagator = BTreeSet::new();
@@ -194,14 +195,19 @@ impl CycleRules {
                 bookkeeping_a: false,
             });
         }
-        let bookkeeping_a: BTreeSet<String> = doc
+        let mut bookkeeping_a = BTreeSet::new();
+        for (op, a) in doc
             .pointer("/extensions/hepkit_renorm/operators")
             .and_then(Value::as_object)
             .into_iter()
             .flatten()
-            .filter(|(_, a)| a.get("bookkeeping").and_then(Value::as_str) == Some("A"))
-            .map(|(op, _)| op.clone())
-            .collect();
+        {
+            match a.get("bookkeeping").map(Value::as_str) {
+                None | Some(Some("ordinary" | "B")) => {}
+                Some(Some("A")) => _ = bookkeeping_a.insert(op.clone()),
+                Some(_) => return Err(format!("operator {op}: unknown bookkeeping {}", a["bookkeeping"])),
+            }
+        }
         let mut operator_of: BTreeMap<String, String> = BTreeMap::new();
         for r in doc["vertex_rules"].as_array().into_iter().flatten() {
             if let (Some(n), Some(o)) = (r["name"].as_str(), r["operator"].as_str()) {
