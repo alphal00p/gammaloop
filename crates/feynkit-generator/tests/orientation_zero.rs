@@ -647,3 +647,163 @@ fn asymmetric_four_point_rule_fails_closed() {
     assert!(expected_skips > 0);
     assert_eq!(on.report.orientation_test_skipped, expected_skips);
 }
+
+/// Three fermions `f`, `h`, `k` with one coupling to a vector `A` that keeps or
+/// changes the flavour, and a ghost `c` with `c hbar h`. A reversed loop has
+/// the conjugate rule at each vertex where the flavour changes, so a loop
+/// through all three flavours has rules that its reversal does not have.
+/// `rules` are `(name, legs, declared order, coupling)`; they replace the plain
+/// rules of the same name.
+fn flavour_changing_model(rules: &[(&str, [&str; 3], Option<&[usize]>, &str)]) -> Model {
+    use serde_json::json;
+
+    let mut particles = vec![json!({"pdg_code": 22, "name": "A", "antiname": "A", "spin": 3})];
+    let mut propagators = vec![json!({"name": "A_prop", "particle": "A",
+        "numerator": "-1𝑖*Metric(idx(1,1),idx(1,2))", "denominator": "P(idx(1,1))^2"})];
+    for (name, pdg, spin, ghost_number) in
+        [("f", 11, 2, 0), ("h", 13, 2, 0), ("k", 15, 2, 0), ("c", 9001, -1, 1)]
+    {
+        let anti = format!("{name}~");
+        for (name, anti, sign) in [(name, anti.as_str(), 1), (anti.as_str(), name, -1)] {
+            particles.push(json!({"pdg_code": sign * pdg, "name": name, "antiname": anti,
+                "spin": spin, "ghost_number": sign * ghost_number}));
+        }
+        let numerator = if spin == 2 { "1𝑖*PSlash(idx(1,2),idx(1,1))" } else { "1𝑖" };
+        propagators.push(json!({"name": format!("{name}_prop"), "particle": name,
+            "numerator": numerator, "denominator": "P(idx(1,1))^2"}));
+    }
+    for particle in &mut particles {
+        for (key, value) in [("color", json!(1)), ("mass", json!("ZERO")), ("width", json!("ZERO")),
+            ("charge", json!(0.0)), ("lepton_number", json!(0)), ("y_charge", json!(0)),
+            ("ghost_number", json!(0)), ("propagating", json!(true))]
+        {
+            if particle.get(key).is_none() {
+                particle[key] = value;
+            }
+        }
+        particle["texname"] = particle["name"].clone();
+        particle["antitexname"] = particle["antiname"].clone();
+    }
+    let plain: [(&str, [&str; 3], Option<&[usize]>, &str); 8] = [
+        ("V_ff", ["f~", "f", "A"], None, "GC_g"),
+        ("V_hf", ["h~", "f", "A"], None, "GC_g"),
+        ("V_fh", ["f~", "h", "A"], None, "GC_g"),
+        ("V_kh", ["k~", "h", "A"], None, "GC_g"),
+        ("V_hk", ["h~", "k", "A"], None, "GC_g"),
+        ("V_fk", ["f~", "k", "A"], None, "GC_g"),
+        ("V_kf", ["k~", "f", "A"], None, "GC_g"),
+        ("D_hh", ["c", "h~", "h"], Some(&[0, 1, 2]), "GC_g"),
+    ];
+    let mut structures = BTreeMap::new();
+    let mut vertex_rules = Vec::new();
+    for rule in plain {
+        let (name, legs, declared, coupling) =
+            *rules.iter().find(|other| other.0 == rule.0).unwrap_or(&rule);
+        let slot = |found: &dyn Fn(&str) -> bool| legs.iter().position(|leg| found(leg)).unwrap() + 1;
+        let row = slot(&|leg| leg.ends_with('~'));
+        let column = slot(&|leg| matches!(leg, "f" | "h" | "k"));
+        let boson = slot(&|leg| matches!(leg, "A" | "c"));
+        let (kind, spin, structure) = if name.starts_with('V') {
+            ("V", 3, format!("Gamma(idx(1,{boson}),idx(1,{row}),idx(1,{column}))"))
+        } else {
+            ("U", -1, format!("Identity(idx(1,{row}),idx(1,{column}))"))
+        };
+        let mut spins = [2; 3];
+        spins[boson - 1] = spin;
+        let structure_name = format!("{kind}_{row}{column}{boson}");
+        structures.insert(
+            structure_name.clone(),
+            json!({"name": structure_name, "spins": spins, "structure": structure}),
+        );
+        let mut definition = json!({"name": name, "particles": legs, "color_structures": ["1"],
+            "lorentz_structures": [structure_name], "couplings": [[coupling]]});
+        if kind == "U" {
+            definition["role"] = json!("breaking");
+        }
+        if let Some(declared) = declared {
+            definition["grassmann_order"] = json!(declared);
+        }
+        vertex_rules.push(definition);
+    }
+    let coupling = |name: &str, expression: &str| {
+        json!({"name": name, "expression": expression, "orders": [["TOY", 1]], "value": null})
+    };
+    let definition = json!({
+        "schema_version": 2,
+        "name": "flavour_changing",
+        "restriction": null,
+        "orders": [{"name": "TOY", "expansion_order": 99, "hierarchy": 1}],
+        "parameters": [
+            {"name": "ZERO", "lhablock": null, "lhacode": null, "nature": "internal",
+             "parameter_type": "real", "value": [0.0, 0.0], "expression": null},
+            {"name": "g", "lhablock": "TOY", "lhacode": [1], "nature": "external",
+             "parameter_type": "real", "value": [0.5, 0.0], "expression": null}
+        ],
+        "particles": particles,
+        "propagators": propagators,
+        "lorentz_structures": structures.into_values().collect::<Vec<_>>(),
+        "couplings": [coupling("GC_g", "1𝑖*g"), coupling("GC_minus_g", "-1𝑖*g")],
+        "vertex_rules": vertex_rules
+    });
+    Model::from_json(&definition.to_string()).unwrap()
+}
+
+/// The relative sign of a loop and its reversal does not depend on how a rule
+/// is written: a rule that declares the field before the conjugate field has
+/// the coupling `-g`.
+///
+/// By hand: the reversal of a loop gives `-1` for each `gamma` and `+1` for
+/// each unit matrix and each propagator. So the sum over the two orientations
+/// vanishes with an odd number of `A` on the loop and doubles with an even one.
+#[test]
+fn the_reversed_loop_has_the_sign_of_the_declared_orders() {
+    type Rule = (&'static str, [&'static str; 3], Option<&'static [usize]>, &'static str);
+    let writings: [&[Rule]; 8] = [
+        &[],
+        &[("V_hf", ["h~", "f", "A"], Some(&[0, 1]), "GC_g")],
+        &[("V_hf", ["h~", "f", "A"], Some(&[1, 0]), "GC_minus_g")],
+        &[("V_hf", ["f", "h~", "A"], None, "GC_g")],
+        &[("V_hf", ["f", "h~", "A"], Some(&[1, 0]), "GC_g")],
+        &[("V_hf", ["f", "h~", "A"], Some(&[0, 1]), "GC_minus_g")],
+        &[("D_hh", ["c", "h~", "h"], Some(&[0, 2, 1]), "GC_minus_g")],
+        &[
+            ("D_hh", ["h", "c", "h~"], Some(&[1, 2, 0]), "GC_g"),
+            ("V_kh", ["k~", "h", "A"], Some(&[1, 0]), "GC_minus_g"),
+        ],
+    ];
+    let processes: [(&[&str], &[&str], bool); 4] = [
+        (&["A", "A"], &["A"], true),
+        (&["A", "A"], &["A", "A"], false),
+        (&["c"], &["A", "A"], false),
+        (&["c", "A"], &["A", "A"], true),
+    ];
+    let mut different = Vec::new();
+    for writing in writings {
+        let model = flavour_changing_model(writing);
+        for (incoming, outgoing, vanishes) in processes {
+            let result = Process::new(incoming.iter().copied(), outgoing.iter().copied())
+                .generate_diagrams(
+                    model.clone(),
+                    &GenerationOptions::default().with_loop_count(1, 1).unwrap(),
+                )
+                .unwrap();
+            let expected = if vanishes {
+                OrientationSumVerdict::Zero
+            } else {
+                OrientationSumVerdict::NonZero
+            };
+            let verdicts = verdicts(&result);
+            let others = verdicts.iter().filter(|verdict| **verdict != expected).collect::<Vec<_>>();
+            println!("{incoming:?} -> {outgoing:?}: {} diagrams", verdicts.len());
+            assert!(!verdicts.is_empty());
+            if let Some(first) = others.first() {
+                different.push(format!(
+                    "{writing:?}, {incoming:?} -> {outgoing:?}: {} of {} are not {expected:?}, the first is {first:?}",
+                    others.len(),
+                    verdicts.len()
+                ));
+            }
+        }
+    }
+    assert!(different.is_empty(), "{}", different.join("\n"));
+}

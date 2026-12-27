@@ -10,6 +10,11 @@
 //! `sum_S N(D_S)` vanishes. Every member of a family gets the same verdict, so
 //! each diagram is tested on its own.
 //!
+//! Reversing a loop puts the conjugate rule at each vertex where the flavour
+//! changes, and the two rules may declare their odd fields in different
+//! orders. Each variant therefore has its sign relative to the others
+//! (`Generator::oriented_sign_negative`).
+//!
 //! Reversing a closed loop transposes every spinor factor of the loop. The
 //! loop is closed, so charge conjugation turns the transposed factors back
 //! into the original ones exactly: `C gamma^T C^-1 = -gamma` and the spinor
@@ -162,10 +167,11 @@ impl Generator {
             .with_representation_payloads(true, true);
         let mut terms = Vec::with_capacity(1 << loops.len());
         for mask in 0usize..(1 << loops.len()) {
-            let variant = match self.oriented_variant(diagram, &topology, &loops, mask, options)? {
-                Ok(variant) => variant,
-                Err(reason) => return skip(&reason),
-            };
+            let (variant, negative) =
+                match self.oriented_variant(diagram, &topology, &loops, mask, options)? {
+                    Ok(variant) => variant,
+                    Err(reason) => return skip(&reason),
+                };
             if mask == 0 {
                 // N(D_0) stands for N(D): see `input_frame_mismatch`.
                 if let Some(reason) = self.input_frame_mismatch(&variant, diagram)? {
@@ -197,7 +203,7 @@ impl Generator {
                 .flat_map(|(_, hedges)| hedges.iter().copied())
                 .collect::<BTreeSet<_>>();
             match symbols.untranspose(&relabeled, &reversed) {
-                Some(term) => terms.push(term),
+                Some(term) => terms.push(if negative { -term } else { term }),
                 None => {
                     return skip(
                         "a reversed loop carries a spinor structure without a known charge-conjugation parity",
@@ -223,8 +229,36 @@ impl Generator {
         )
     }
 
+    /// Whether the Grassmann sign of `graph` is negative, up to a sign that all
+    /// orientations of its closed loops share; `None` if it is not defined.
+    ///
+    /// The number of closed loops and the pairs of the open chains do not
+    /// depend on the orientation. With at most two odd legs at every vertex
+    /// the declared orders are all that is left. A vertex with more odd legs
+    /// has no order along a line, and the Wick sign is taken.
+    fn oriented_sign_negative(
+        &self,
+        graph: &Graph<ColoredNode, EdgeColor>,
+    ) -> Result<Option<bool>, GenerationError> {
+        if self.closed_fermion_loops(graph, true).is_ok() {
+            return Ok(Some(self.declared_orders_negative(graph)?));
+        }
+        let mut legs = graph
+            .nodes()
+            .iter()
+            .filter_map(|node| match &node.data {
+                ColoredNode::External(external) => Some(external.index),
+                ColoredNode::Interaction(_) => None,
+            })
+            .collect::<Vec<_>>();
+        legs.sort_unstable();
+        Ok(self.wick_sign_negative(graph, &legs).ok())
+    }
+
     /// Rebuild `topology` with the loops selected by `mask` reversed by
-    /// particle/antiparticle exchange in place. `Err` carries a skip reason.
+    /// particle/antiparticle exchange in place, and whether its sign
+    /// ([`Self::oriented_sign_negative`]) is negative. `Err` carries a skip
+    /// reason.
     fn oriented_variant(
         &self,
         diagram: &FeynmanDiagram,
@@ -232,7 +266,7 @@ impl Generator {
         loops: &[Vec<usize>],
         mask: usize,
         options: &GenerationOptions,
-    ) -> Result<Result<FeynmanDiagram, String>, GenerationError> {
+    ) -> Result<Result<(FeynmanDiagram, bool), String>, GenerationError> {
         let toggled = loops
             .iter()
             .enumerate()
@@ -261,6 +295,11 @@ impl Generator {
             }
             Err(error) => return Err(error),
         };
+        let Some(negative) = self.oriented_sign_negative(&graph)? else {
+            return Ok(Err(
+                "the relative sign of the reversed loops is not defined".to_owned()
+            ));
+        };
         let variant = ColoredTopology {
             graph,
             symmetry: topology.symmetry,
@@ -269,7 +308,8 @@ impl Generator {
             topology_threshold_candidates: Vec::new(),
         };
         // Every variant carries the same (empty) sign bookkeeping, whatever
-        // the requested Grassmann signs: only the numerators are compared.
+        // the requested Grassmann signs: the numerators are compared, with
+        // their relative sign.
         let variant = match self.build_diagram(
             diagram.name().to_owned(),
             GenerationType::Amplitude,
@@ -285,7 +325,7 @@ impl Generator {
             }
             Err(error) => return Err(error),
         };
-        Ok(Ok(variant))
+        Ok(Ok((variant, negative)))
     }
 }
 
