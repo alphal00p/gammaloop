@@ -1361,7 +1361,7 @@ impl PyDiagramCut {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyDiagramCut {
     #[gen_stub(skip)]
@@ -5940,7 +5940,7 @@ impl From<linnest::svg::HtmlGallery> for PyDiagramGallery {
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[spenso_macros::track_usage(crate::record_usage)]
+#[spenso_macros::track_usage(crate::citations::record_diagram)]
 #[pymethods]
 impl PyDiagramGallery {
     /// Build an interactive :class:`DiagramGallery` from any sequence of :class:`FeynmanDiagram`
