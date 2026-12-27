@@ -713,7 +713,10 @@ anchor = "pub struct Model {"
 # invalidated on zeroing. Model ownership, serialization and fingerprints are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration adds display-only particle/parameter Typst and MathML labels and symbolic widths, and keeps UFO conjugation helpers with a static display; canonical model ownership is unchanged.
 # No-impact attestation 2026-12-20 (pending owner confirmation): model validation rejects trailing-underscore UFO symbolic names; canonical model ownership, serialization, and fingerprints are unchanged.
-digest = "89f3b18afba1d153494a43561ed64384a8f9f358"
+# Reviewed 2026-12-27: the reader refuses an unknown schema_version and unknown or repeated keys, and
+# check_json_keys makes the same check on text for the UFO adapter. The architecture records the rule;
+# model ownership, serialization and fingerprints are unchanged.
+digest = "a5eefd0208f73bd0072d35794c4c0aacfe6f4813"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

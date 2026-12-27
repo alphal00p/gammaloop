@@ -321,6 +321,16 @@ symbol names and function attributes. Model edits invalidate that cache; interch
 printing remains a separate concern. Native Typst labels and shared particle line styles
 are also model metadata.
 
+The model file format has a version, `schema_version`, which is 1 when the file does not
+name it. The canonical reader refuses another version, and an unknown or repeated key on
+the model object or on one of its entries: a dropped key could describe a different model.
+It accepts and drops the source records `raw_ufo` and `raw_ufo_error` of the Python UFO
+loader. Export writes none of these three keys, so fingerprints and saved states do not
+depend on them. For a JSON input, the UFO adapter checks the version and the keys of the
+original text with `Model::check_json_keys` before the Python loader rewrites it; values
+are left to that loader. A new key is therefore an incompatible change of the format for
+every build that does not know it.
+
 Chemical potentials are optional validated parameter identifiers in that same
 model and survive JSON and binary round trips. Exact internal zero expressions
 are propagated through dependent masses and chemical potentials when the model

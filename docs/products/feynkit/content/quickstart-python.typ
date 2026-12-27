@@ -415,6 +415,45 @@ identity. These are parameter-card choices; the complete particle and vertex
 content is retained. The disk JSON, fixture, and embedded model share the
 same Feynman-gauge propagators, Goldstone flags, and Lorentz structures.
 
+== Version and keys of a model file
+
+A model file is one JSON object. It may name the version of its format with
+`"schema_version": 1`; a file without this key has that version. `Model(path)`,
+`Model.from_json`, and `UfoLoader.load` refuse any other version. They also refuse
+an unknown or repeated key on the model object or on one of its entries, so a
+misspelled optional key cannot silently leave its default in place:
+
+// docs-example: compile
+```python
+import symbolica.community.hepkit as hep
+
+text = hep.Model.standard_model().to_json()
+misspelled = text.replace('"y_charge_right"', '"y_charge_rigth"', 1)
+try:
+    hep.Model.from_json(misspelled)
+except hep.model.ModelError as error:
+    assert "unknown field `y_charge_rigth`" in str(error)
+else:
+    raise AssertionError("the misspelled key was accepted")
+```
+
+Correct a misspelled key, keep private notes outside the file, and read a file of a
+later version with a build that knows it. The keys `raw_ufo` and `raw_ufo_error`,
+which `ufo_model_loader` may add, are accepted and not kept, and `to_json` writes
+neither them nor `schema_version`. FeynKit does not check what they contain. The Python
+loader does when `UfoLoader.load` reads a JSON file, and it refuses a `raw_ufo` of another
+version or layout.
+
+`UfoLoader.load` checks a JSON file before the Python loader rewrites it, and leaves
+its values to that loader. The loader does not keep every accepted key of such a file: it
+drops `covariant_cut_multiplets`, a Goldstone flag spelled `goldstone` or `GoldstoneBoson`
+instead of `goldstoneboson`, and the particle labels `typstname` and `antitypstname`.
+`Model(path)` keeps them all.
+
+The output of the Python loader follows the same rule as a file: if an installed loader
+writes a key that this build does not know, the error names the key and, if it can be
+found, the version of the loader.
+
 Try the #link("guides/showcases/first-diagram/")[interactive first-diagram showcase] or choose
 a component from the #link("guides/showcases/")[notebook gallery].
 
