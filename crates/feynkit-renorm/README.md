@@ -30,8 +30,8 @@ write rules or tensors by hand.
 
 No test of this repository covers the insertion step of order two from the
 records of a whole order, and none sums a complete class with more than one loop
-with the program's own class sum: the tests of the contraction and of that sum
-take single graphs.
+with the program's own class sum. At higher loop orders these tests use
+individual graphs or copies of their records.
 
 ## Tests that need a commit
 
