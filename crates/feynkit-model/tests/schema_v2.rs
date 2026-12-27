@@ -1121,3 +1121,45 @@ fn version_two_rejects_unknown_keys_at_every_level() {
         Model::phi4().fingerprint()
     );
 }
+
+/// `Model::beyond_version_one` names every version-2 declaration, and finds
+/// nothing in a version-1 model.
+#[test]
+fn a_model_beyond_version_one_is_recognized_by_each_declaration() {
+    for (name, model) in version_one_models() {
+        let json: Value = serde_json::from_str(&model.to_json().unwrap()).unwrap();
+        assert_eq!(Model::beyond_version_one(&json), None, "{name}");
+    }
+    let plain: Value = serde_json::from_str(&Model::standard_model().to_json().unwrap()).unwrap();
+    let top = ["regularization", "gauge_groups", "flavour", "operators", "extensions"];
+    for key in top {
+        let mut json = plain.clone();
+        json[key] = json!([]);
+        assert_eq!(
+            Model::beyond_version_one(&json),
+            Some(format!("the key '{key}'"))
+        );
+    }
+    for (list, keys) in [
+        (
+            "particles",
+            &["mass_squared", "statistics", "field_kind", "source_of", "representations", "multiplet"][..],
+        ),
+        ("orders", &["kind", "role"]),
+        ("couplings", &["laurent"]),
+        ("vertex_rules", &["loop_order", "role", "operator", "grassmann_order"]),
+    ] {
+        for key in keys {
+            let mut json = plain.clone();
+            json[list].as_array_mut().unwrap().last_mut().unwrap()[*key] = json!(0);
+            assert_eq!(
+                Model::beyond_version_one(&json),
+                Some(format!("the key '{key}' in '{list}'"))
+            );
+        }
+    }
+    assert_eq!(
+        Model::beyond_version_one(&example()).as_deref(),
+        Some("'schema_version' 2")
+    );
+}

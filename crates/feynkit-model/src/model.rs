@@ -320,17 +320,26 @@ impl ModelDefinition {
         "operators",
         "extensions",
     ];
-    const DECLARED_PARTICLE_KEYS: [&str; 6] = [
-        "mass_squared",
-        "statistics",
-        "field_kind",
-        "source_of",
-        "representations",
-        "multiplet",
+    /// The same in the entries of a list.
+    const DECLARED_ENTRY_KEYS: [(&str, &[&str]); 4] = [
+        (
+            "particles",
+            &[
+                "mass_squared",
+                "statistics",
+                "field_kind",
+                "source_of",
+                "representations",
+                "multiplet",
+            ],
+        ),
+        ("orders", &["kind", "role"]),
+        ("couplings", &["laurent"]),
+        (
+            "vertex_rules",
+            &["loop_order", "role", "operator", "grassmann_order"],
+        ),
     ];
-    const DECLARED_ORDER_KEYS: [&str; 2] = ["kind", "role"];
-    const DECLARED_COUPLING_KEYS: [&str; 1] = ["laurent"];
-    const DECLARED_VERTEX_KEYS: [&str; 4] = ["loop_order", "role", "operator", "grassmann_order"];
 
     /// Read a definition from JSON according to its declared format version.
     ///
@@ -361,12 +370,7 @@ impl ModelDefinition {
             for key in Self::DECLARED_MODEL_KEYS {
                 model.remove(key);
             }
-            for (list, keys) in [
-                ("particles", &Self::DECLARED_PARTICLE_KEYS[..]),
-                ("orders", &Self::DECLARED_ORDER_KEYS[..]),
-                ("couplings", &Self::DECLARED_COUPLING_KEYS[..]),
-                ("vertex_rules", &Self::DECLARED_VERTEX_KEYS[..]),
-            ] {
+            for (list, keys) in Self::DECLARED_ENTRY_KEYS {
                 if let Some(Value::Array(entries)) = model.get_mut(list) {
                     for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
                         for key in keys {
@@ -1652,6 +1656,54 @@ impl Model {
             }
         }
         Ok(expanded.into_iter().collect())
+    }
+
+    /// What a JSON model has beyond version 1 of the model format: a
+    /// `schema_version` other than 1, or else the first key of a version-2
+    /// declaration. `None` for a model of version 1.
+    ///
+    /// A tool that knows only version 1 loses these parts without a message;
+    /// it can ask here first.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// use serde_json::{Value, json};
+    ///
+    /// let mut model: Value = serde_json::from_str(&Model::phi4().to_json()?).unwrap();
+    /// assert_eq!(Model::beyond_version_one(&model), None);
+    /// model["vertex_rules"][0]["loop_order"] = json!(1);
+    /// assert_eq!(
+    ///     Model::beyond_version_one(&model).unwrap(),
+    ///     "the key 'loop_order' in 'vertex_rules'"
+    /// );
+    /// model["schema_version"] = json!(2);
+    /// assert_eq!(Model::beyond_version_one(&model).unwrap(), "'schema_version' 2");
+    /// # Ok::<(), feynkit_model::ModelError>(())
+    /// ```
+    pub fn beyond_version_one(model: &Value) -> Option<String> {
+        match model.get("schema_version") {
+            Some(version) if version.as_i64() != Some(1) => {
+                return Some(format!("'schema_version' {version}"));
+            }
+            _ => {}
+        }
+        if let Some(key) = ModelDefinition::DECLARED_MODEL_KEYS
+            .iter()
+            .find(|key| model.get(**key).is_some())
+        {
+            return Some(format!("the key '{key}'"));
+        }
+        ModelDefinition::DECLARED_ENTRY_KEYS
+            .iter()
+            .find_map(|(list, keys)| {
+                let entries = model.get(*list)?.as_array()?;
+                let key = keys
+                    .iter()
+                    .find(|key| entries.iter().any(|entry| entry.get(**key).is_some()))?;
+                Some(format!("the key '{key}' in '{list}'"))
+            })
     }
 
     pub fn from_json(json: &str) -> Result<Self, ModelError> {

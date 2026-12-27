@@ -111,6 +111,11 @@ pub struct UfoLoadDiagnostics {
 pub enum UfoLoadError {
     #[error("UFO model path '{}' is not valid UTF-8", path.display())]
     NonUtf8Path { path: PathBuf },
+    #[error(
+        "'{}' is a JSON model beyond version 1 of the model format: it has {found}, which the UFO loader would lose; read it with 'Model::from_path' (in Python 'Model(path)')",
+        path.display()
+    )]
+    JsonModelBeyondVersionOne { path: PathBuf, found: String },
     #[error("could not import 'ufo_model_loader.commands': {source}")]
     Import {
         #[source]
@@ -161,7 +166,7 @@ fn load_model(
     // The Python loader creates symbols while parsing parameter expressions.
     // Declare their printers first, before even a forward reference can do so.
     let metadata_source = CString::new(include_str!("model_metadata.py")).unwrap();
-    let (labels, source_model) = (|| {
+    let (labels, source_model, json_model) = (|| {
         PyModule::from_code(
             py,
             &metadata_source,
@@ -170,9 +175,16 @@ fn load_model(
         )?
         .getattr("model_metadata")?
         .call1((input_model_path,))?
-        .extract::<(Vec<(String, DisplayNames)>, Option<Py<PyAny>>)>()
+        .extract::<(
+            Vec<(String, DisplayNames)>,
+            Option<Py<PyAny>>,
+            Option<String>,
+        )>()
     })()
     .map_err(|source| UfoLoadError::Load { source })?;
+    if let Some(json_model) = json_model {
+        refuse_beyond_version_one(path, &json_model)?;
+    }
     let labels: BTreeMap<_, _> = labels.into_iter().collect();
     for (name, (texname, typstname)) in &labels {
         Model::register_parameter_symbol(name, texname.as_deref(), typstname.as_deref())
@@ -351,6 +363,21 @@ fn load_model(
     })
 }
 
+/// `ufo_model_loader` reads a JSON model too, and writes the keys that it knows,
+/// those of version 1.
+fn refuse_beyond_version_one(path: &Path, json_model: &str) -> Result<(), UfoLoadError> {
+    let model = serde_json::from_str(json_model).map_err(|source| UfoLoadError::ModelJson {
+        source: source.into(),
+    })?;
+    match Model::beyond_version_one(&model) {
+        None => Ok(()),
+        Some(found) => Err(UfoLoadError::JsonModelBeyondVersionOne {
+            path: path.to_path_buf(),
+            found,
+        }),
+    }
+}
+
 fn to_json(py: Python<'_>, value: &Py<PyAny>) -> Result<String, UfoLoadError> {
     value
         .call_method0(py, "to_json")
@@ -388,6 +415,43 @@ mod tests {
                 wrap_indices_in_lorentz_structures: true,
             }
         );
+    }
+
+    /// `MODEL_JSON` with one change, and what the refusal names.
+    fn models_beyond_version_one() -> [(serde_json::Value, &'static str); 4] {
+        let with = |change: fn(&mut serde_json::Value)| {
+            let mut model = serde_json::from_str(MODEL_JSON).unwrap();
+            change(&mut model);
+            model
+        };
+        [
+            (with(|m| m["schema_version"] = 2.into()), "'schema_version' 2"),
+            (with(|m| m["schema_version"] = 3.into()), "'schema_version' 3"),
+            (
+                with(|m| m["extensions"] = serde_json::json!({"tool": {}})),
+                "the key 'extensions'",
+            ),
+            (
+                with(|m| m["particles"][0]["statistics"] = "fermionic".into()),
+                "the key 'statistics' in 'particles'",
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_json_model_beyond_version_one_is_refused() {
+        let path = Path::new("model.json");
+        for (model, found) in models_beyond_version_one() {
+            let error = refuse_beyond_version_one(path, &model.to_string()).unwrap_err();
+            assert!(
+                matches!(&error, UfoLoadError::JsonModelBeyondVersionOne { path: p, found: f }
+                    if p == path && f == found),
+                "{error}"
+            );
+        }
+        refuse_beyond_version_one(path, MODEL_JSON).unwrap();
+        let stated = MODEL_JSON.replacen('{', r#"{"schema_version":1,"#, 1);
+        refuse_beyond_version_one(path, &stated).unwrap();
     }
 
     #[test]
@@ -493,6 +557,14 @@ sys.modules["ufo_model_loader.raw"] = raw
                 .unwrap()
                 .cast_into::<PyDict>()
                 .unwrap();
+            // Such a model is refused before the UFO loader sees it.
+            for (k, (model, found)) in models_beyond_version_one().into_iter().enumerate() {
+                let path = directory.join(format!("beyond_{k}.json"));
+                std::fs::write(&path, model.to_string()).unwrap();
+                let error = loader.load(py, &path).unwrap_err();
+                assert!(error.to_string().contains(found), "{error}");
+                assert!(matches!(error, UfoLoadError::JsonModelBeyondVersionOne { .. }));
+            }
             assert_eq!(
                 seen.get_item("input_model_path")
                     .unwrap()

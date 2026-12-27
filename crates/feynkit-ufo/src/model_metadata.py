@@ -1,4 +1,4 @@
-"""Read parameter labels and retain the requested UFO source metadata."""
+"""Read parameter labels and retain the requested UFO source metadata, or the text of a JSON model."""
 
 import json
 from pathlib import Path
@@ -15,18 +15,18 @@ def model_metadata(input_model_path):
     if not path.exists():
         raise FileNotFoundError(path)
     if path.suffix.lower() == ".json":
-        with path.open(encoding="utf-8") as source:
-            definition = json.load(source)
-            return (
-                [
-                    (
-                        parameter["name"],
-                        (parameter.get("texname"), parameter.get("typstname")),
-                    )
-                    for parameter in definition["parameters"]
-                ],
-                None,
-            )
+        text = path.read_text(encoding="utf-8")
+        return (
+            [
+                (
+                    parameter["name"],
+                    (parameter.get("texname"), parameter.get("typstname")),
+                )
+                for parameter in json.loads(text)["parameters"]
+            ],
+            None,
+            text,
+        )
 
     from ufo_model_loader.raw import imported_ufo_module
 
@@ -49,4 +49,5 @@ def model_metadata(input_model_path):
                 ]
             ],
             model,
+            None,
         )

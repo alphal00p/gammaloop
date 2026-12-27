@@ -58,11 +58,12 @@ with `UnsupportedSchemaVersion`, before reading the rest of the file.
   field, and treat the index wrappers `Bar` and `Hat` as unknown functions, so
   that a wrapped vertex index is not contracted with its propagator. Read
   version-2 files only with a version-2 reader.
-- In Python, `UfoLoader` is for UFO models only. A `.json` file given to it passes
-  through `ufo_model_loader`, which writes the keys that it knows: `schema_version`
-  and every version-2 field are lost without a message. Read a JSON model with
-  `hep.Model(path)` or `hep.Model.from_json(text)`; GammaLoop's
-  `import model FILE.json` reads it directly as well.
+- In Python, `UfoLoader` is for UFO models. A `.json` file given to it passes
+  through `ufo_model_loader`, which writes only the keys of version 1. A JSON
+  model with a `schema_version` other than `1`, or with a key of a version-2
+  declaration, is therefore refused. Read a JSON model with `hep.Model(path)` or
+  `hep.Model.from_json(text)`; GammaLoop's `import model FILE.json` reads it
+  directly as well.
 
 == Expressions and indices
 
