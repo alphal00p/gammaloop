@@ -259,9 +259,19 @@ pub(crate) fn shared_definition_index(value: AtomView<'_>) -> Option<(u64, usize
         return None;
     }
     let mut args = fun.iter();
-    let run = u64::try_from(natural_index(args.next()?)?).ok()?;
+    let run = natural_u64(args.next()?)?;
     let definition = natural_index(args.next()?)?;
     Some((run, definition))
+}
+
+fn natural_u64(index: AtomView<'_>) -> Option<u64> {
+    let AtomView::Num(index) = index else {
+        return None;
+    };
+    match index.get_coeff_view() {
+        CoefficientView::Natural(index, 1, 0, 1) => u64::try_from(index).ok(),
+        _ => None,
+    }
 }
 
 fn natural_index(index: AtomView<'_>) -> Option<usize> {

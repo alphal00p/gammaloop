@@ -30,10 +30,11 @@ use crate::structure::{Canonicalized, HasStructure, StructureContract, TensorStr
 use super::graph::NetworkGraph;
 use super::library::{Library, LibraryTensor};
 use super::plan::{OperandId, ProductPairs};
-use super::store::NetworkStoreAccess;
+use super::store::{NetworkStoreAccess, SharedComponentCounts, SharingCostProfile};
 use super::{
     AtomComponentOptimizable, FastTensorSum, FastTensorSumContract, FastTensorSumContractible, Ref,
-    TensorCommonFactor, TensorContractionProfile, TensorNetworkError, profile,
+    TensorCommonFactor, TensorContractionPairEstimate, TensorContractionProfile,
+    TensorNetworkError, profile,
 };
 
 const MAX_LAZY_TENSOR_SUM_DISTRIBUTED_TERMS: usize = 96;
@@ -73,6 +74,15 @@ pub const PAIR_SCORE_ENTRY_WORK: u8 = 8;
 pub const PAIR_SCORE_INVERSE_DEGREE: u8 = 9;
 pub const PAIR_SCORE_ESTIMATED_OUTPUT_BYTES: u8 = 10;
 pub const PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK: u8 = 11;
+/// Score component: estimated entry products plus the shared definitions the
+/// pair is expected to introduce.
+///
+/// Definitions are estimated only while the executing store reports a
+/// [`SharingCostProfile`], as the store of
+/// `Network::execute_with_sharing` does until a finite-field coefficient
+/// disables sharing. Otherwise, and for concrete or fully protected operands,
+/// the component equals the estimated product count. See [`MinDagWork`].
+pub const PAIR_SCORE_DAG_WORK: u8 = 12;
 
 /// Default upper bound for exact sparse-join estimation during pair scoring.
 pub const DEFAULT_EXACT_JOIN_LIMIT: usize = 20_000;
@@ -112,6 +122,16 @@ const fn pair_score_order_needs_sparse_estimate(score_order: u128) -> bool {
         || pair_score_order_contains(score_order, PAIR_SCORE_MAX_OUTPUT_ENTRY_PRODUCTS)
         || pair_score_order_contains(score_order, PAIR_SCORE_ESTIMATED_OUTPUT_BYTES)
         || pair_score_order_contains(score_order, PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK)
+        || pair_score_order_contains(score_order, PAIR_SCORE_DAG_WORK)
+}
+
+/// Whether the score reads the estimated product count, which pair scoring
+/// caps at the output size times the contracted size for operands with
+/// unique coordinates.
+const fn pair_score_order_needs_capped_products(score_order: u128) -> bool {
+    pair_score_order_contains(score_order, PAIR_SCORE_ESTIMATED_OUTPUT_BYTES)
+        || pair_score_order_contains(score_order, PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK)
+        || pair_score_order_contains(score_order, PAIR_SCORE_DAG_WORK)
 }
 
 const fn pair_score_order_needs_output_dense_size(score_order: u128) -> bool {
@@ -153,6 +173,27 @@ pub const PAIR_SCORE_INTERMEDIATE_COST: u128 = pack_pair_score_order([
     PAIR_SCORE_ATOM_WORK,
     PAIR_SCORE_ENTRY_WORK,
     PAIR_SCORE_RESULT_RANK,
+    PAIR_SCORE_INVERSE_DEGREE,
+]);
+
+/// Prefer pairs whose contraction adds the least work to the shared
+/// expression DAG: entry products plus the definitions that component sharing
+/// is expected to introduce for them. Symbolic intermediate size and the
+/// remaining structural estimates break ties, so without active sharing the
+/// order is a deterministic product-count-first variant of
+/// [`PAIR_SCORE_INTERMEDIATE_COST`]. See [`MinDagWork`].
+pub const PAIR_SCORE_DAG_AWARE: u128 = pack_pair_score_order([
+    PAIR_SCORE_DAG_WORK,
+    PAIR_SCORE_ESTIMATED_OUTPUT_BYTES,
+    PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK,
+    PAIR_SCORE_ESTIMATED_OUTPUT_ENTRIES,
+    PAIR_SCORE_RESULT_RANK,
+    PAIR_SCORE_OUTPUT_DENSE_SIZE,
+    PAIR_SCORE_MAX_OUTPUT_ENTRY_PRODUCTS,
+    PAIR_SCORE_SIMPLE_TENSOR_PENALTY,
+    PAIR_SCORE_COMMON_FACTOR_PENALTY,
+    PAIR_SCORE_ATOM_WORK,
+    PAIR_SCORE_ENTRY_WORK,
     PAIR_SCORE_INVERSE_DEGREE,
 ]);
 
@@ -218,6 +259,295 @@ struct ResultRankPairScore {
     max_entry_growth: u128,
     entry_work: u128,
     inverse_degree: u128,
+    dag_work: u128,
+}
+
+/// Scoring inputs of one product operand: its storage profile, its number of
+/// lazy-sum terms and, while the executing store shares components, how its
+/// symbolic components classify under the sharing policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OperandCost {
+    pub(super) profile: TensorContractionProfile,
+    pub(super) shared: SharedComponentCounts,
+    /// Terms of the lazy tensor sum the operand stands for; one for a single
+    /// tensor.
+    pub(super) terms: usize,
+}
+
+impl OperandCost {
+    /// Mean encoded size, in bytes, of one stored component.
+    fn mean_component_bytes(&self) -> u128 {
+        (self.profile.total_bytes.max(1) as u128).div_ceil(self.profile.entries.max(1) as u128)
+    }
+
+    /// Definitions introduced when execution sums this lazy tensor sum into
+    /// one tensor before contracting it: one per summed component whose terms
+    /// together reach `min_bytes`, estimated from the mean component size.
+    fn materialized_sum_definitions(&self, shares: &ComponentShares, min_bytes: u128) -> u128 {
+        if self.terms <= 1 || shares.numeric_only() {
+            return 0;
+        }
+        let terms = self.terms as u128;
+        if terms.saturating_mul(self.mean_component_bytes()) < min_bytes {
+            return 0;
+        }
+        let components = (self.profile.entries.max(1) as u128).div_ceil(terms);
+        scale_by_fraction(components, shares.unprotected, shares.nonzero)
+    }
+}
+
+/// Scoring inputs of the product operand made of `terms`, a lazy tensor sum
+/// when it holds several, gathered in one pass over the terms.
+///
+/// While `sharing` is active the store also classifies each term's
+/// components, and the operand profile counts every internal handle in them
+/// at [`SharingCostProfile::handle_bytes`]. The encoded size of a handle
+/// depends on its definition index, so the scores then depend neither on the
+/// run identifier of the execution nor on the numbering of its definitions.
+pub(super) fn operand_cost<Sc, Store>(
+    executor: &Store,
+    terms: &[ScaledTensorRef],
+    sharing: Option<SharingCostProfile>,
+) -> OperandCost
+where
+    Store: NetworkStoreAccess,
+    Store::Tensor: FastTensorSumContractible<Sc>,
+{
+    let mut profile = TensorContractionProfile {
+        entries: 0,
+        total_terms: 0,
+        max_terms: 0,
+        total_bytes: 0,
+        max_bytes: 0,
+        common_factor_count: 0,
+        simple_tensor: true,
+    };
+    let mut shared = SharedComponentCounts::default();
+
+    for term in terms {
+        let mut term_profile = executor.tensor(term.tensor).contraction_profile();
+        if sharing.is_some() {
+            let counts = executor.shared_component_counts(term);
+            if counts.symbolic > 0 {
+                term_profile.total_bytes = counts.bytes.max(1);
+                term_profile.max_bytes = counts.max_bytes.max(1);
+            }
+            shared += counts;
+        }
+        profile.entries = profile.entries.saturating_add(term_profile.entries);
+        profile.total_terms = profile.total_terms.saturating_add(term_profile.total_terms);
+        profile.max_terms = profile.max_terms.max(term_profile.max_terms);
+        profile.total_bytes = profile.total_bytes.saturating_add(term_profile.total_bytes);
+        profile.max_bytes = profile.max_bytes.max(term_profile.max_bytes);
+        profile.common_factor_count = profile
+            .common_factor_count
+            .saturating_add(term_profile.common_factor_count);
+        profile.simple_tensor &= term_profile.simple_tensor && term.scale.is_none();
+    }
+
+    profile.entries = profile.entries.max(1);
+    profile.total_terms = profile.total_terms.max(1);
+    profile.max_terms = profile.max_terms.max(1);
+    profile.total_bytes = profile.total_bytes.max(1);
+    profile.max_bytes = profile.max_bytes.max(1);
+
+    OperandCost {
+        profile,
+        shared,
+        terms: terms.len(),
+    }
+}
+
+/// How the explicitly stored components of one operand take part in
+/// sharing, derived from its [`SharedComponentCounts`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ComponentShares {
+    /// Nonzero components; zero components form no products.
+    nonzero: usize,
+    /// Nonzero components that mention no protected symbol, which may enter
+    /// a shared sum.
+    unprotected: usize,
+    /// Unprotected components that are not numbers, the only ones whose
+    /// products can become definitions.
+    symbolic: usize,
+}
+
+impl ComponentShares {
+    /// The shares of `counts`, or `None` when the operand forms no product
+    /// that sharing rewrites: it stores no classified symbolic component (a
+    /// concrete tensor, or components the store cannot visit), every
+    /// component is zero, or every nonzero component is protected.
+    fn of(counts: &SharedComponentCounts) -> Option<Self> {
+        let nonzero = counts.symbolic.saturating_sub(counts.zero);
+        let unprotected = nonzero.saturating_sub(counts.protected);
+        (unprotected > 0).then(|| Self {
+            nonzero,
+            unprotected,
+            symbolic: counts
+                .symbolic
+                .saturating_sub(counts.numeric)
+                .saturating_sub(counts.protected),
+        })
+    }
+
+    /// Whether every unprotected nonzero component is a number, so products
+    /// with it are rational multiples of the other operand's components.
+    fn numeric_only(&self) -> bool {
+        self.symbolic == 0
+    }
+}
+
+/// Scales `value` by `numerator / denominator`, rounding down; a fraction of
+/// at least one leaves `value` unchanged.
+///
+/// Writing `value = q * denominator + r`, the result is exactly
+/// `q * numerator + r * numerator / denominator`. Since
+/// `numerator < denominator`, `q * numerator <= value`, and since both are
+/// `usize`, `r * numerator < denominator^2 < 2^128` on targets whose `usize`
+/// has at most 64 bits, so no step overflows there; the saturating steps only
+/// keep wider targets panic-free. The result is therefore nondecreasing in
+/// `value` and in `numerator`.
+fn scale_by_fraction(value: u128, numerator: usize, denominator: usize) -> u128 {
+    if numerator >= denominator {
+        return value;
+    }
+    let numerator = numerator as u128;
+    let denominator = denominator as u128;
+    (value / denominator)
+        .saturating_mul(numerator)
+        .saturating_add((value % denominator).saturating_mul(numerator) / denominator)
+}
+
+/// Estimates how many shared definitions contracting `left` with `right`
+/// introduces under `sharing`, following the rewriting rules of
+/// `Network::execute_with_sharing`.
+///
+/// Products with a zero component vanish, so the estimated products are
+/// first scaled to the fraction of nonzero components of each operand. A
+/// product of two symbolic components whose mean encoded sizes reach
+/// `min_bytes` becomes one definition and appears in its output sum as a
+/// handle of [`SharingCostProfile::handle_bytes`] bytes. A product with a
+/// numeric component is a rational multiple of a component that is already
+/// shared or small, and sharing strips that coefficient, so it introduces no
+/// product definition. An output component summing several terms that
+/// together reach `min_bytes` becomes another definition. Only the fraction
+/// of products and output components whose operands mention no protected
+/// symbol can be shared.
+///
+/// Lazy tensor sums are contracted term pair by term pair while there are at
+/// most `max_lazy_tensor_sum_distributed_terms()` term pairs, and every term
+/// pair keeps its own output components, so the output components number
+/// `estimated_output_entries` per term pair. With more term pairs, execution
+/// first sums each multi-term operand into one tensor, which introduces the
+/// definitions of [`OperandCost::materialized_sum_definitions`] and leaves
+/// one term pair with a corresponding share of the products. The fused
+/// numeric fast path for sparse lazy sums is estimated like distributed
+/// execution.
+///
+/// Without `sharing`, when an operand has no unprotected nonzero symbolic
+/// component, or when both operands are numeric, the estimate is zero.
+///
+/// Every input is an aggregate profile and all arithmetic saturates, so the
+/// estimate is deterministic, independent of hashing, and nondecreasing in the
+/// product count. It is not globally monotone in `min_bytes` or the
+/// output-component count: raising `min_bytes` above the product size can keep
+/// products from shrinking to handles and push enclosing sums over `min_bytes`,
+/// and spreading a fixed product count over more output components leaves fewer
+/// terms per sum so fewer sums reach `min_bytes`. It ignores deduplication
+/// against existing definitions.
+pub(super) fn estimated_definitions_created(
+    sharing: Option<SharingCostProfile>,
+    left: &OperandCost,
+    right: &OperandCost,
+    pair: &TensorContractionPairEstimate,
+) -> u128 {
+    let Some(sharing) = sharing else {
+        return 0;
+    };
+    let (Some(left_shares), Some(right_shares)) = (
+        ComponentShares::of(&left.shared),
+        ComponentShares::of(&right.shared),
+    ) else {
+        return 0;
+    };
+    if left_shares.numeric_only() && right_shares.numeric_only() {
+        return 0;
+    }
+    let products = scale_by_fraction(
+        pair.estimated_products,
+        left_shares.nonzero,
+        left.shared.symbolic,
+    );
+    let products = scale_by_fraction(products, right_shares.nonzero, right.shared.symbolic);
+    if products == 0 {
+        return 0;
+    }
+    let min_bytes = sharing.min_bytes as u128;
+
+    let term_pairs = (left.terms.max(1) as u128).saturating_mul(right.terms.max(1) as u128);
+    let distributed =
+        term_pairs == 1 || term_pairs <= max_lazy_tensor_sum_distributed_terms() as u128;
+    let (products, output_copies, materialized_definitions) = if distributed {
+        (products, term_pairs, 0)
+    } else {
+        (
+            products.div_ceil(term_pairs),
+            1,
+            left.materialized_sum_definitions(&left_shares, min_bytes)
+                .saturating_add(right.materialized_sum_definitions(&right_shares, min_bytes)),
+        )
+    };
+    let outputs = pair
+        .estimated_output_entries
+        .max(1)
+        .saturating_mul(output_copies)
+        .min(products);
+
+    let left_bytes = left.mean_component_bytes();
+    let right_bytes = right.mean_component_bytes();
+    let (product_definitions, term_bytes) = if left_shares.numeric_only() {
+        (0, right_bytes)
+    } else if right_shares.numeric_only() {
+        (0, left_bytes)
+    } else {
+        let product_bytes = left_bytes.saturating_add(right_bytes);
+        if product_bytes >= min_bytes {
+            let shared = scale_by_fraction(products, left_shares.symbolic, left_shares.nonzero);
+            (
+                scale_by_fraction(shared, right_shares.symbolic, right_shares.nonzero),
+                sharing.handle_bytes.max(1) as u128,
+            )
+        } else {
+            (0, product_bytes)
+        }
+    };
+    let terms_per_output = products.div_ceil(outputs);
+    let sum_definitions =
+        if terms_per_output > 1 && terms_per_output.saturating_mul(term_bytes) >= min_bytes {
+            let shared = scale_by_fraction(outputs, left_shares.unprotected, left_shares.nonzero);
+            scale_by_fraction(shared, right_shares.unprotected, right_shares.nonzero)
+        } else {
+            0
+        };
+    product_definitions
+        .saturating_add(sum_definitions)
+        .saturating_add(materialized_definitions)
+}
+
+/// The sharing profile that DAG-aware scoring reads, queried only when
+/// `SCORE_ORDER` uses [`PAIR_SCORE_DAG_WORK`], so other score orders never
+/// inspect the store's sharing state.
+fn dag_sharing_profile<Store, const SCORE_ORDER: u128>(
+    executor: &Store,
+) -> Option<SharingCostProfile>
+where
+    Store: NetworkStoreAccess,
+{
+    if pair_score_order_contains(SCORE_ORDER, PAIR_SCORE_DAG_WORK) {
+        executor.sharing_cost_profile()
+    } else {
+        None
+    }
 }
 
 impl ResultRankPairScore {
@@ -227,6 +557,7 @@ impl ResultRankPairScore {
         left: TensorContractionProfile,
         right: TensorContractionProfile,
         pair: super::TensorContractionPairEstimate,
+        estimated_definitions: u128,
     ) -> Self {
         let left_entries = left.entries.max(1) as u128;
         let right_entries = right.entries.max(1) as u128;
@@ -266,6 +597,9 @@ impl ResultRankPairScore {
                 .saturating_add(right_max_bytes.saturating_mul(left_max_terms)),
             entry_work: left_entries.saturating_mul(right_entries),
             inverse_degree: (u32::MAX - degree) as u128,
+            dag_work: pair
+                .estimated_products
+                .saturating_add(estimated_definitions),
         }
     }
 
@@ -300,6 +634,7 @@ impl ResultRankPairScore {
             PAIR_SCORE_MAX_ENTRY_GROWTH => self.max_entry_growth,
             PAIR_SCORE_ENTRY_WORK => self.entry_work,
             PAIR_SCORE_INVERSE_DEGREE => self.inverse_degree,
+            PAIR_SCORE_DAG_WORK => self.dag_work,
             _ => u128::MAX,
         }
     }
@@ -369,6 +704,116 @@ pub type MinResultRank<COpt = ()> =
 /// with the same scalar, trace, library and exterior-product rules as MinResultRank.
 pub type MinIntermediateCost<COpt = ()> =
     MinResultRankWith<PAIR_SCORE_INTERMEDIATE_COST, DEFAULT_EXACT_JOIN_LIMIT, (), COpt>;
+
+/// Contract the pair that adds the least work to the shared expression DAG,
+/// with the same scalar, trace, library and exterior-product rules as
+/// [`MinResultRank`].
+///
+/// Each candidate pair is scored by [`PAIR_SCORE_DAG_WORK`]: its estimated
+/// entry products plus, under `Network::execute_with_sharing`, the shared
+/// definitions its result is expected to introduce, so pairs whose many
+/// large output sums would each become a definition lose to pairs with
+/// smaller or numeric operands. Ties fall back to the symbolic intermediate
+/// size and the structural estimates of [`PAIR_SCORE_DAG_AWARE`]. Without
+/// active sharing ([`Network::execute`], factorized execution, concrete
+/// tensors, or after sharing has disabled itself for a finite-field
+/// coefficient) no definitions are estimated and the score is the product
+/// count, so the choice stays deterministic. Pair selection stays greedy: no
+/// subset of operands is optimized jointly.
+///
+/// Here `A[i,j] B[j,k]` has more products than `B[j,k] w[k,p,q]` with
+/// two-dimensional `p` and `q`, although `B w` has the higher result rank, so
+/// this strategy contracts `B w` first, where [`MinResultRank`] contracts
+/// `A B` and introduces more definitions:
+///
+#[cfg_attr(feature = "symbolica", doc = "```rust")]
+#[cfg_attr(not(feature = "symbolica"), doc = "```rust,ignore")]
+/// # use std::error::Error;
+/// use spenso::network::library::panicing::ErroringLibrary;
+/// use spenso::network::library::{DummyKey, DummyLibrary};
+/// use spenso::network::store::NetworkStore;
+/// use spenso::network::{
+///     ComponentSharingPolicy, ExecutionResult, MinDagWork, MinResultRank, Network, ScalarAliases,
+///     Sequential,
+/// };
+/// use spenso::structure::representation::{Euclidean, RepName};
+/// use spenso::structure::{OrderedStructure, TensorStructure};
+/// use spenso::tensors::data::{DataTensor, DenseTensor};
+/// use spenso::tensors::parametric::ParamTensor;
+/// use symbolica::atom::{Atom, AtomCore};
+/// use symbolica::parse;
+///
+/// type Tensor = ParamTensor<OrderedStructure<Euclidean>>;
+/// type Net = Network<NetworkStore<Tensor, Atom>, DummyKey, DummyKey>;
+///
+/// // A tensor with components `name_n + x name_{n+1}` over the given slots.
+/// let tensor = |name: &str, slots: &[(usize, usize)]| {
+///     let rep = Euclidean {};
+///     let slots = slots.iter().map(|&(dim, id)| rep.new_slot(dim, id)).collect();
+///     let structure = OrderedStructure::new(slots).into_canonical();
+///     let data = (0..structure.size().unwrap())
+///         .map(|n| parse!(format!("{name}{n} + x * {name}{}", n + 1)))
+///         .collect();
+///     Net::from_tensor(ParamTensor::composite(DataTensor::Dense(DenseTensor {
+///         data,
+///         structure,
+///     })))
+/// };
+/// let build = || {
+///     tensor("a", &[(6, 0), (6, 1)])
+///         * tensor("b", &[(6, 1), (6, 2)])
+///         * tensor("w", &[(6, 2), (2, 3), (2, 4)])
+/// };
+/// let tensors = DummyLibrary::<Tensor, DummyKey>::new();
+/// let functions = ErroringLibrary::<DummyKey>::new();
+/// let policy = ComponentSharingPolicy::new(64);
+///
+/// let mut by_dag = build();
+/// let mut dag_aliases = ScalarAliases::default();
+/// let dag = by_dag
+///     .execute_with_sharing::<MinDagWork, _, _>(
+///         &tensors,
+///         &functions,
+///         &policy,
+///         &mut dag_aliases,
+///     )?;
+/// let mut by_rank = build();
+/// let mut rank_aliases = ScalarAliases::default();
+/// let rank = by_rank
+///     .execute_with_sharing::<MinResultRank, _, _>(
+///         &tensors,
+///         &functions,
+///         &policy,
+///         &mut rank_aliases,
+///     )?;
+/// assert!(dag.definitions < rank.definitions);
+///
+/// // The shared components resolve to the value of ordinary execution, which
+/// // contracts in the same order.
+/// let mut eager = build();
+/// eager.execute::<Sequential, MinDagWork, _, _, _>(&tensors, &functions)?;
+/// let ExecutionResult::Val(expected) = eager.result_tensor(&tensors)? else {
+///     panic!("the product has open slots");
+/// };
+/// let ExecutionResult::Val(shared) = by_dag.result_tensor(&tensors)? else {
+///     panic!("the product has open slots");
+/// };
+/// let (DataTensor::Dense(expected), DataTensor::Dense(shared)) =
+///     (&expected.tensor, &shared.tensor)
+/// else {
+///     panic!("dense operands give a dense result");
+/// };
+/// assert_eq!(expected.structure, shared.structure);
+/// for (expected, shared) in expected.data.iter().zip(&shared.data) {
+///     let resolved = by_dag.resolve_scalar_aliases(&dag_aliases, shared.clone());
+///     assert_eq!((resolved - expected).expand(), Atom::Zero);
+/// }
+/// # Ok::<(), Box<dyn Error>>(())
+/// ```
+///
+/// [`Network::execute`]: super::Network::execute
+pub type MinDagWork<COpt = ()> =
+    MinResultRankWith<PAIR_SCORE_DAG_AWARE, DEFAULT_EXACT_JOIN_LIMIT, (), COpt>;
 
 impl<const SCORE_ORDER: u128, const EXACT_JOIN_LIMIT: usize, CStrat, COpt> Default
     for MinResultRankWith<SCORE_ORDER, EXACT_JOIN_LIMIT, CStrat, COpt>
@@ -1572,38 +2017,31 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Store: NetworkStoreAccess,
         Store::Tensor: FastTensorSumContractible<Sc>,
     {
+        let (single_tensor, cost) =
+            self.tensor_operand_cost::<Sc, Store>(executor, operand, None)?;
+        Some((single_tensor, cost.profile))
+    }
+
+    /// Scoring inputs of `operand` and its tensor when it is a single term,
+    /// from one pass over its terms; see [`operand_cost`]. Shared-component
+    /// counts are queried only when `sharing` is active and stay zero
+    /// otherwise.
+    fn tensor_operand_cost<Sc, Store>(
+        &self,
+        executor: &Store,
+        operand: usize,
+        sharing: Option<SharingCostProfile>,
+    ) -> Option<(Option<usize>, OperandCost)>
+    where
+        Store: NetworkStoreAccess,
+        Store::Tensor: FastTensorSumContractible<Sc>,
+    {
         let terms = self.scaled_tensors(operand)?;
         let single_tensor = (terms.len() == 1).then_some(terms[0].tensor);
-        let mut profile = TensorContractionProfile {
-            entries: 0,
-            total_terms: 0,
-            max_terms: 0,
-            total_bytes: 0,
-            max_bytes: 0,
-            common_factor_count: 0,
-            simple_tensor: true,
-        };
-
-        for term in terms {
-            let term_profile = executor.tensor(term.tensor).contraction_profile();
-            profile.entries = profile.entries.saturating_add(term_profile.entries);
-            profile.total_terms = profile.total_terms.saturating_add(term_profile.total_terms);
-            profile.max_terms = profile.max_terms.max(term_profile.max_terms);
-            profile.total_bytes = profile.total_bytes.saturating_add(term_profile.total_bytes);
-            profile.max_bytes = profile.max_bytes.max(term_profile.max_bytes);
-            profile.common_factor_count = profile
-                .common_factor_count
-                .saturating_add(term_profile.common_factor_count);
-            profile.simple_tensor &= term_profile.simple_tensor && term.scale.is_none();
-        }
-
-        profile.entries = profile.entries.max(1);
-        profile.total_terms = profile.total_terms.max(1);
-        profile.max_terms = profile.max_terms.max(1);
-        profile.total_bytes = profile.total_bytes.max(1);
-        profile.max_bytes = profile.max_bytes.max(1);
-
-        Some((single_tensor, profile))
+        Some((
+            single_tensor,
+            operand_cost::<Sc, Store>(executor, &terms, sharing),
+        ))
     }
 
     #[allow(clippy::result_large_err)]
@@ -3174,15 +3612,16 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Store: NetworkStoreAccess,
         Store::Tensor: HasStructure + FastTensorSumContractible<Sc>,
     {
+        let sharing = dag_sharing_profile::<Store, SCORE_ORDER>(executor);
         let tensors = self
             .operands
             .iter()
             .enumerate()
             .filter_map(|(operand, _)| {
                 let structure = self.tensor_structure(executor, operand)?;
-                let (single_tensor, profile) =
-                    self.tensor_operand_profile::<Sc, Store>(executor, operand)?;
-                Some((operand, single_tensor, structure, profile))
+                let (single_tensor, cost) =
+                    self.tensor_operand_cost::<Sc, Store>(executor, operand, sharing)?;
+                Some((operand, single_tensor, structure, cost))
             })
             .collect::<Vec<_>>();
         let duplicated_keys = graph
@@ -3193,12 +3632,14 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             .map(|graph| AbstractSlotGraph::from_product(self, executor, graph));
 
         let mut best: Option<(usize, usize, u32, DuplicatePriority, ResultRankPairScore)> = None;
-        for (left_position, (left_operand, left_tensor, left_structure, left_profile)) in
+        for (left_position, (left_operand, left_tensor, left_structure, left_cost)) in
             tensors.iter().enumerate()
         {
-            for (right_operand, right_tensor, right_structure, right_profile) in
+            for (right_operand, right_tensor, right_structure, right_cost) in
                 &tensors[left_position + 1..]
             {
+                let left_profile = &left_cost.profile;
+                let right_profile = &right_cost.profile;
                 if structures_merge_unsoundly(*left_structure, *right_structure) {
                     continue;
                 }
@@ -3285,8 +3726,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                         output_dense_size,
                     )
                 };
-                if (pair_score_order_contains(SCORE_ORDER, PAIR_SCORE_ESTIMATED_OUTPUT_BYTES)
-                    || pair_score_order_contains(SCORE_ORDER, PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK))
+                if pair_score_order_needs_capped_products(SCORE_ORDER)
                     && left_tensor.is_some()
                     && right_tensor.is_some()
                 {
@@ -3310,12 +3750,15 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                         .estimated_products
                         .min(output_dense_size.saturating_mul(contracted_size));
                 }
+                let estimated_definitions =
+                    estimated_definitions_created(sharing, left_cost, right_cost, &pair_estimate);
                 let score = ResultRankPairScore::new(
                     result_rank as u32,
                     degree,
                     *left_profile,
                     *right_profile,
                     pair_estimate,
+                    estimated_definitions,
                 );
 
                 let replace = match &best {
@@ -3399,22 +3842,25 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Store::Tensor: HasStructure + FastTensorSumContractible<Sc>,
         <Store::Tensor as HasStructure>::Structure: StructureContract,
     {
+        let sharing = dag_sharing_profile::<Store, SCORE_ORDER>(executor);
         let tensors = self
             .operands
             .iter()
             .enumerate()
             .filter_map(|(operand, _)| {
                 let structure = self.tensor_structure(executor, operand)?;
-                let (_, profile) = self.tensor_operand_profile::<Sc, Store>(executor, operand)?;
-                Some((operand, structure, profile))
+                let (_, cost) =
+                    self.tensor_operand_cost::<Sc, Store>(executor, operand, sharing)?;
+                Some((operand, structure, cost))
             })
             .collect::<Vec<_>>();
 
         let mut best = None;
-        for (left_position, (left_operand, left_structure, left_profile)) in
-            tensors.iter().enumerate()
+        for (left_position, (left_operand, left_structure, left_cost)) in tensors.iter().enumerate()
         {
-            for (right_operand, right_structure, right_profile) in &tensors[left_position + 1..] {
+            for (right_operand, right_structure, right_cost) in &tensors[left_position + 1..] {
+                let left_profile = &left_cost.profile;
+                let right_profile = &right_cost.profile;
                 if structures_merge_unsoundly(*left_structure, *right_structure) {
                     continue;
                 }
@@ -3433,12 +3879,11 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                     continue;
                 }
 
+                // With no matched slots this is the saturating product of every
+                // slot dimension of both operands; `TensorStructure::size`
+                // would overflow `usize` for large sparse dimensions.
                 let output_dense_size = if pair_score_order_needs_output_dense_size(SCORE_ORDER) {
-                    result_structure
-                        .size()
-                        .map(|size| size as u128)
-                        .unwrap_or(u128::MAX)
-                        .max(1)
+                    output_dense_size(*left_structure, *right_structure, &[], &[])
                 } else {
                     1
                 };
@@ -3447,12 +3892,15 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                     *right_profile,
                     output_dense_size,
                 );
+                let estimated_definitions =
+                    estimated_definitions_created(sharing, left_cost, right_cost, &pair_estimate);
                 let score = ResultRankPairScore::new(
                     result_structure.order() as u32,
                     degree,
                     *left_profile,
                     *right_profile,
                     pair_estimate,
+                    estimated_definitions,
                 );
 
                 let replace = match &best {
@@ -4986,5 +5434,610 @@ where
                 executor, graph, operation, lib, ignored,
             )
             .map(|progress| paired || progress.made_progress())
+    }
+}
+
+#[cfg(test)]
+mod dag_work_tests {
+    use super::*;
+
+    use crate::network::library::panicing::ErroringLibrary;
+    use crate::network::library::{DummyKey, DummyLibrary};
+    use crate::network::store::{NetworkStore, TensorScalarStore};
+    use crate::network::{ExecutionResult, Network, Sequential, TensorContractionPairEstimate};
+    use crate::structure::OrderedStructure;
+    use crate::structure::abstract_index::AbstractIndex;
+    #[cfg(target_pointer_width = "64")]
+    use crate::structure::concrete_index::FlatIndex;
+    use crate::structure::representation::{Euclidean, RepName};
+    use crate::tensors::data::DenseTensor;
+    #[cfg(target_pointer_width = "64")]
+    use crate::tensors::data::SparseTensor;
+
+    const HANDLE_BYTES: usize = 16;
+
+    fn profile(entries: usize, mean_bytes: usize, simple_tensor: bool) -> TensorContractionProfile {
+        TensorContractionProfile {
+            entries,
+            total_terms: entries.saturating_mul(2),
+            max_terms: 2,
+            total_bytes: entries.saturating_mul(mean_bytes),
+            max_bytes: mean_bytes,
+            common_factor_count: 0,
+            simple_tensor,
+        }
+    }
+
+    /// Shared-component counts of `symbolic` components of `mean_bytes`
+    /// bytes each.
+    fn counts(symbolic: usize, mean_bytes: usize) -> SharedComponentCounts {
+        SharedComponentCounts {
+            symbolic,
+            bytes: symbolic.saturating_mul(mean_bytes),
+            max_bytes: mean_bytes,
+            ..SharedComponentCounts::default()
+        }
+    }
+
+    /// A single-term operand with the given profile and counts.
+    fn operand(profile: TensorContractionProfile, shared: SharedComponentCounts) -> OperandCost {
+        OperandCost {
+            profile,
+            shared,
+            terms: 1,
+        }
+    }
+
+    /// A symbolic operand whose `entries` components have `mean_bytes`
+    /// bytes each, `protected` of them mentioning a protected symbol.
+    fn symbolic(entries: usize, mean_bytes: usize, protected: usize) -> OperandCost {
+        operand(
+            profile(entries, mean_bytes, false),
+            SharedComponentCounts {
+                protected,
+                ..counts(entries, mean_bytes)
+            },
+        )
+    }
+
+    /// A symbolic operand whose components are all nonzero numbers.
+    fn numeric(entries: usize) -> OperandCost {
+        operand(
+            profile(entries, 8, true),
+            SharedComponentCounts {
+                numeric: entries,
+                ..counts(entries, 8)
+            },
+        )
+    }
+
+    /// A symbolic operand whose components are all zero.
+    fn all_zero(entries: usize) -> OperandCost {
+        operand(
+            profile(entries, 2, false),
+            SharedComponentCounts {
+                numeric: entries,
+                zero: entries,
+                ..counts(entries, 2)
+            },
+        )
+    }
+
+    /// A concrete operand, which stores no symbolic components.
+    fn concrete(entries: usize) -> OperandCost {
+        operand(profile(entries, 8, false), SharedComponentCounts::default())
+    }
+
+    fn pair(products: u128, output_entries: u128) -> TensorContractionPairEstimate {
+        TensorContractionPairEstimate {
+            estimated_products: products,
+            estimated_output_entries: output_entries,
+            output_dense_size: output_entries,
+            max_output_entry_products: products.div_ceil(output_entries.max(1)).max(1),
+            simple_tensor_penalty: 1,
+            common_factor_penalty: 1,
+        }
+    }
+
+    fn sharing(min_bytes: usize) -> Option<SharingCostProfile> {
+        Some(SharingCostProfile {
+            min_bytes,
+            handle_bytes: HANDLE_BYTES,
+        })
+    }
+
+    fn dag_work(
+        sharing: Option<SharingCostProfile>,
+        left: &OperandCost,
+        right: &OperandCost,
+        pair: TensorContractionPairEstimate,
+    ) -> u128 {
+        let definitions = estimated_definitions_created(sharing, left, right, &pair);
+        ResultRankPairScore::new(2, 1, left.profile, right.profile, pair, definitions)
+            .component(PAIR_SCORE_DAG_WORK)
+    }
+
+    #[test]
+    fn dag_work_is_a_first_class_score_component() {
+        assert_eq!(PAIR_SCORE_DAG_WORK, 12);
+        assert!(pair_score_order_contains(
+            PAIR_SCORE_DAG_AWARE,
+            PAIR_SCORE_DAG_WORK
+        ));
+        for order in [
+            PAIR_SCORE_SPARSE_ATOM_AWARE,
+            PAIR_SCORE_INTERMEDIATE_COST,
+            PAIR_SCORE_ATOM_AWARE,
+            PAIR_SCORE_RESULT_RANK_ONLY,
+            PAIR_SCORE_ENTRY_AWARE,
+        ] {
+            assert!(!pair_score_order_contains(order, PAIR_SCORE_DAG_WORK));
+        }
+        assert!(pair_score_order_needs_sparse_estimate(PAIR_SCORE_DAG_AWARE));
+        assert!(pair_score_order_needs_output_dense_size(
+            PAIR_SCORE_DAG_AWARE
+        ));
+        assert!(pair_score_order_needs_capped_products(PAIR_SCORE_DAG_AWARE));
+        let mut only_dag = [PAIR_SCORE_ORDER_END; PAIR_SCORE_ORDER_LEN];
+        only_dag[0] = PAIR_SCORE_DAG_WORK;
+        let only_dag = pack_pair_score_order(only_dag);
+        assert!(pair_score_order_contains(only_dag, PAIR_SCORE_DAG_WORK));
+        assert!(pair_score_order_needs_sparse_estimate(only_dag));
+
+        let left = symbolic(9, 40, 0);
+        let right = symbolic(9, 40, 0);
+        let estimate = pair(27, 9);
+        let score = ResultRankPairScore::new(2, 1, left.profile, right.profile, estimate, 5);
+        assert_eq!(score.component(PAIR_SCORE_DAG_WORK), 32);
+        // A lower DAG work wins under the DAG-aware order although its result
+        // rank is higher, which the result-rank order prefers instead.
+        let low_rank = ResultRankPairScore::new(1, 1, left.profile, right.profile, pair(64, 8), 0);
+        let low_work = ResultRankPairScore::new(3, 1, left.profile, right.profile, pair(16, 16), 0);
+        assert!(low_work.less_by::<PAIR_SCORE_DAG_AWARE>(&low_rank));
+        assert!(low_rank.less_by::<PAIR_SCORE_SPARSE_ATOM_AWARE>(&low_work));
+    }
+
+    #[test]
+    fn inactive_sharing_and_unshareable_operands_count_only_products() {
+        let symbolic_operand = symbolic(9, 400, 0);
+        let estimate = pair(27, 9);
+        assert_eq!(
+            dag_work(None, &symbolic_operand, &symbolic_operand, estimate),
+            27
+        );
+        for (left, right) in [
+            (concrete(9), symbolic_operand),
+            (symbolic_operand, concrete(9)),
+            (numeric(9), numeric(9)),
+            (symbolic(9, 400, 9), symbolic_operand),
+            (symbolic_operand, symbolic(9, 400, 9)),
+        ] {
+            assert_eq!(dag_work(sharing(0), &left, &right, estimate), 27);
+        }
+        assert_eq!(
+            dag_work(sharing(0), &symbolic_operand, &symbolic_operand, pair(0, 1)),
+            0
+        );
+    }
+
+    #[test]
+    fn thresholds_decide_which_products_and_sums_become_definitions() {
+        let operand = symbolic(9, 40, 0);
+        let estimate = pair(27, 9);
+        // Every product and every three-term sum is shared.
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &operand, &operand, &estimate),
+            27 + 9
+        );
+        // Shared 80-byte products enter their sums as 16-byte handles, so the
+        // 48-byte sums stay inline.
+        assert_eq!(
+            estimated_definitions_created(sharing(80), &operand, &operand, &estimate),
+            27
+        );
+        // Products of 80 bytes stay inline, but their 240-byte sums are shared.
+        assert_eq!(
+            estimated_definitions_created(sharing(81), &operand, &operand, &estimate),
+            9
+        );
+        assert_eq!(
+            estimated_definitions_created(sharing(241), &operand, &operand, &estimate),
+            0
+        );
+        assert_eq!(
+            estimated_definitions_created(sharing(usize::MAX), &operand, &operand, &estimate),
+            0
+        );
+        // Shared products enter their sums as handles.
+        assert_eq!(
+            estimated_definitions_created(
+                sharing(3 * HANDLE_BYTES + 1),
+                &symbolic(9, 400, 0),
+                &operand,
+                &estimate
+            ),
+            27
+        );
+        // A single product per output component is no separate sum.
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &operand, &operand, &pair(9, 9)),
+            9
+        );
+    }
+
+    #[test]
+    fn numeric_operands_introduce_only_sum_definitions() {
+        let operand = symbolic(9, 100, 0);
+        let estimate = pair(27, 9);
+        for (left, right) in [(numeric(9), operand), (operand, numeric(9))] {
+            assert_eq!(
+                estimated_definitions_created(sharing(0), &left, &right, &estimate),
+                9
+            );
+            assert_eq!(
+                estimated_definitions_created(sharing(301), &left, &right, &estimate),
+                0
+            );
+            assert_eq!(
+                estimated_definitions_created(sharing(0), &left, &right, &pair(9, 9)),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn protected_components_scale_down_definitions() {
+        let estimate = pair(16, 4);
+        let free = symbolic(4, 40, 0);
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &free, &free, &estimate),
+            16 + 4
+        );
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &symbolic(4, 40, 2), &free, &estimate),
+            8 + 2
+        );
+        assert_eq!(
+            estimated_definitions_created(
+                sharing(0),
+                &symbolic(4, 40, 2),
+                &symbolic(4, 40, 2),
+                &estimate
+            ),
+            4 + 1
+        );
+    }
+
+    #[test]
+    fn definition_estimate_is_monotone_and_saturating() {
+        let operand = symbolic(16, 48, 3);
+        let mut previous = 0;
+        for products in [0, 1, 4, 16, 64, 256, 1 << 40, u128::MAX] {
+            let estimate = estimated_definitions_created(
+                sharing(128),
+                &operand,
+                &operand,
+                &pair(products, 16),
+            );
+            assert!(estimate >= previous, "{products}: {estimate} < {previous}");
+            previous = estimate;
+        }
+        let mut previous = u128::MAX;
+        for min_bytes in [0, 1, 64, 96, 97, 1024, usize::MAX] {
+            let estimate = estimated_definitions_created(
+                sharing(min_bytes),
+                &operand,
+                &operand,
+                &pair(64, 16),
+            );
+            assert!(estimate <= previous, "{min_bytes}: {estimate} > {previous}");
+            previous = estimate;
+        }
+        let huge = symbolic(usize::MAX, usize::MAX, 1);
+        let estimate = pair(u128::MAX, u128::MAX);
+        assert_eq!(
+            dag_work(sharing(0), &huge, &huge, estimate),
+            u128::MAX,
+            "saturates instead of overflowing"
+        );
+        assert_eq!(scale_by_fraction(u128::MAX, 1, 3), u128::MAX / 3);
+        assert_eq!(scale_by_fraction(u128::MAX, 3, 3), u128::MAX);
+        assert_eq!(scale_by_fraction(10, 0, 3), 0);
+        assert_eq!(scale_by_fraction(10, 0, 0), 10);
+    }
+
+    #[test]
+    fn fraction_scaling_is_exact_and_monotone_where_products_overflow() {
+        // `value * 4` overflows `u128` from `2^126` on. Since `2^128 - 1` is a
+        // multiple of 5, `floor(4 * 2^126 / 5) = (2^128 - 1) / 5`.
+        let boundary = 1u128 << 126;
+        assert_eq!(scale_by_fraction(boundary, 4, 5), u128::MAX / 5);
+        assert_eq!(scale_by_fraction(boundary - 1, 4, 5), u128::MAX / 5 - 1);
+        assert_eq!(scale_by_fraction(u128::MAX, 4, 5), u128::MAX / 5 * 4);
+        for (start, end) in [(boundary - 64, boundary + 64), (u128::MAX - 64, u128::MAX)] {
+            let mut previous = scale_by_fraction(start, 4, 5);
+            for value in start + 1..=end {
+                let scaled = scale_by_fraction(value, 4, 5);
+                assert!(scaled >= previous, "{value}: {scaled} < {previous}");
+                assert_eq!(scaled, value / 5 * 4 + value % 5 * 4 / 5, "{value}");
+                previous = scaled;
+            }
+        }
+        // Exact for the widest fractions as well.
+        let denominator = usize::MAX;
+        let mut previous = 0;
+        for numerator in [0, 1, denominator / 2, denominator - 2, denominator - 1] {
+            let scaled = scale_by_fraction(u128::MAX, numerator, denominator);
+            assert!(scaled >= previous, "{numerator}: {scaled} < {previous}");
+            previous = scaled;
+        }
+        assert_eq!(
+            scale_by_fraction(u128::MAX, denominator - 1, denominator),
+            u128::MAX - u128::MAX / denominator as u128,
+        );
+    }
+
+    #[test]
+    fn numeric_and_zero_operands_are_recognized_from_their_counts() {
+        let estimate = pair(8, 4);
+        let operand_2x2 = symbolic(4, 100, 0);
+        // Products of two all-zero 2x2 matrices, or with one, vanish.
+        for (left, right) in [
+            (all_zero(4), all_zero(4)),
+            (all_zero(4), operand_2x2),
+            (operand_2x2, all_zero(4)),
+        ] {
+            assert_eq!(
+                estimated_definitions_created(sharing(0), &left, &right, &estimate),
+                0
+            );
+        }
+        // A numeric tensor whose profile is not simple, as after scaling by a
+        // number, still introduces only sum definitions.
+        let scaled_numeric = operand(profile(4, 8, false), numeric(4).shared);
+        assert!(!scaled_numeric.profile.simple_tensor);
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &scaled_numeric, &operand_2x2, &estimate),
+            4
+        );
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &scaled_numeric, &numeric(4), &estimate),
+            0
+        );
+        // Zero components form no products: half of them halve the products,
+        // leaving one product per output component.
+        let half_zero = operand(
+            profile(4, 100, false),
+            SharedComponentCounts {
+                numeric: 2,
+                zero: 2,
+                ..counts(4, 100)
+            },
+        );
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &operand_2x2, &operand_2x2, &estimate),
+            8 + 4
+        );
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &half_zero, &operand_2x2, &estimate),
+            4
+        );
+    }
+
+    #[test]
+    fn lazy_sum_terms_keep_their_output_components_apart() {
+        // An exterior product of a two-term lazy sum of 3-vectors with a
+        // 3-vector has 18 products over 9 dense components, but every term
+        // pair keeps its own 9 components, so no output sums two products.
+        let vector = symbolic(3, 40, 0);
+        let lazy = OperandCost {
+            terms: 2,
+            ..symbolic(6, 40, 0)
+        };
+        let exterior =
+            TensorContractionPairEstimate::from_profiles(lazy.profile, vector.profile, 9);
+        assert_eq!(exterior.estimated_products, 18);
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &lazy, &vector, &exterior),
+            18
+        );
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &vector, &lazy, &exterior),
+            18
+        );
+        // Summed into one tensor, the same entries would form 9 two-term sums.
+        let summed = OperandCost { terms: 1, ..lazy };
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &summed, &vector, &exterior),
+            18 + 9
+        );
+        // Beyond the distribution limit, execution first sums the lazy sum
+        // into one 3-vector, whose components become definitions, and then
+        // forms one product per output component.
+        let limit = max_lazy_tensor_sum_distributed_terms();
+        let wide = OperandCost {
+            terms: limit + 1,
+            ..symbolic(3 * (limit + 1), 40, 0)
+        };
+        let exterior =
+            TensorContractionPairEstimate::from_profiles(wide.profile, vector.profile, 9);
+        assert_eq!(
+            estimated_definitions_created(sharing(0), &wide, &vector, &exterior),
+            9 + 3
+        );
+        assert_eq!(
+            estimated_definitions_created(sharing(usize::MAX), &wide, &vector, &exterior),
+            0
+        );
+    }
+
+    fn structure(slots: &[(usize, usize)]) -> Structure {
+        let rep = Euclidean {};
+        OrderedStructure::new(
+            slots
+                .iter()
+                .map(|&(dim, id)| rep.new_slot(dim, id))
+                .collect(),
+        )
+        .into_canonical()
+    }
+
+    /// A product of the stored tensors at `indices`, in that operand order.
+    fn product_of(indices: &[usize]) -> ProductContraction<DummyKey, AbstractIndex> {
+        let operands = (0..)
+            .zip(indices)
+            .map(|(id, &index)| {
+                ProductOperand::replaced(NetworkLeaf::LocalTensor(index), None, OperandId(id))
+            })
+            .collect::<Vec<_>>();
+        ProductContraction {
+            next_id: u32::try_from(operands.len()).expect("test products have few operands"),
+            operands,
+            pairs: None,
+        }
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn exterior_output_volume_saturates_instead_of_overflowing() {
+        const HUGE: usize = 1 << 40;
+        // `2^80` exceeds `usize::MAX`, and `2^160` exceeds `u128::MAX`.
+        assert_eq!(
+            output_dense_size(&structure(&[(HUGE, 0)]), &structure(&[(HUGE, 1)]), &[], &[]),
+            1 << 80
+        );
+        assert_eq!(
+            output_dense_size(
+                &structure(&[(HUGE, 0), (HUGE, 1)]),
+                &structure(&[(HUGE, 2), (HUGE, 3)]),
+                &[],
+                &[]
+            ),
+            u128::MAX
+        );
+
+        // Scoring the exterior pairs of such sparse tensors neither panics
+        // nor wraps around.
+        let mut store = NetworkStore::<SparseTensor<f64, Structure>, f64>::default();
+        let mut sparse = |slots: &[(usize, usize)]| {
+            let mut tensor = SparseTensor::empty(structure(slots), 0.0);
+            tensor.elements.insert(FlatIndex::from(1), 2.0);
+            store.add_tensor(tensor)
+        };
+        let tensors = [
+            sparse(&[(HUGE, 0), (HUGE, 1)]),
+            sparse(&[(HUGE, 2), (HUGE, 3)]),
+            sparse(&[(2, 4)]),
+        ];
+        let product = product_of(&tensors);
+        let best = product
+            .best_exterior_result_rank_pair::<f64, _, PAIR_SCORE_DAG_AWARE, DEFAULT_EXACT_JOIN_LIMIT>(
+                &store,
+            );
+        // The pairs with the small vector have the smaller, unsaturated volume.
+        assert_eq!(best, Some((0, 2, 0)));
+    }
+
+    fn numeric_payload(slots: &[(usize, usize)], seed: f64) -> Numeric {
+        let structure = structure(slots);
+        let size = structure.size().unwrap();
+        let data = (0..size).map(|index| seed + index as f64 / 8.0).collect();
+        Numeric::from_storage_data(data, structure).unwrap()
+    }
+
+    #[test]
+    fn concrete_pair_selection_is_deterministic() {
+        let mut store = NetworkStore::<Numeric, f64>::default();
+        let chain = [
+            store.add_tensor(numeric_payload(&[(6, 0), (6, 1)], 0.5)),
+            store.add_tensor(numeric_payload(&[(6, 1), (6, 2)], 1.0)),
+            store.add_tensor(numeric_payload(&[(6, 2), (2, 3), (2, 4)], -0.25)),
+        ];
+        let vectors = [
+            store.add_tensor(numeric_payload(&[(3, 5)], 1.0)),
+            store.add_tensor(numeric_payload(&[(3, 5)], 2.0)),
+            store.add_tensor(numeric_payload(&[(3, 6)], 3.0)),
+            store.add_tensor(numeric_payload(&[(3, 6)], 4.0)),
+        ];
+        let best = |product: &ProductContraction<DummyKey, AbstractIndex>| {
+            product.best_result_rank_pair::<f64, _, PAIR_SCORE_DAG_AWARE, DEFAULT_EXACT_JOIN_LIMIT>(
+                &store,
+            )
+        };
+        // Concrete tensors report unit profiles and no shareable components,
+        // so every pair has the same DAG work and size estimates, and the
+        // lower result rank of `A B` decides, as for the result-rank order.
+        let product = product_of(&chain);
+        assert_eq!(best(&product), Some((0, 1, 1)));
+        assert_eq!(
+            product.best_result_rank_pair::<f64, _, PAIR_SCORE_SPARSE_ATOM_AWARE, DEFAULT_EXACT_JOIN_LIMIT>(
+                &store
+            ),
+            best(&product)
+        );
+
+        // Fully tied pairs keep the first pair in operand order on every call.
+        for order in [[0, 1, 2, 3], [2, 3, 0, 1], [1, 0, 3, 2]] {
+            let product = product_of(&order.map(|position| vectors[position]));
+            for _ in 0..3 {
+                assert_eq!(best(&product), Some((0, 1, 1)), "{order:?}");
+            }
+        }
+    }
+
+    type Structure = OrderedStructure<Euclidean>;
+    type Numeric = DenseTensor<f64, Structure>;
+    type NumericNet = Network<NetworkStore<Numeric, f64>, DummyKey, DummyKey>;
+
+    fn numeric_tensor(slots: &[(usize, usize)], seed: f64) -> NumericNet {
+        NumericNet::from_tensor(numeric_payload(slots, seed))
+    }
+
+    fn scalar_result<C>(mut network: NumericNet) -> f64
+    where
+        C: ContractionStrategy<
+                NetworkStore<Numeric, f64>,
+                DummyLibrary<Numeric, DummyKey>,
+                DummyKey,
+                DummyKey,
+                AbstractIndex,
+            >,
+    {
+        let lib = DummyLibrary::new();
+        network
+            .execute::<Sequential, C, _, _, _>(&lib, &ErroringLibrary::new())
+            .unwrap();
+        let ExecutionResult::Val(result) = network.result_tensor(&lib).unwrap() else {
+            panic!("a nonempty product has a value");
+        };
+        assert_eq!(result.structure.order(), 0);
+        result.data[0]
+    }
+
+    #[test]
+    fn concrete_networks_use_the_product_count_fallback() {
+        let build = || {
+            numeric_tensor(&[(5, 0)], 0.5)
+                * numeric_tensor(&[(5, 0), (5, 1)], 1.0)
+                * numeric_tensor(&[(5, 1), (2, 2), (2, 3)], -0.25)
+                * numeric_tensor(&[(2, 2)], 2.0)
+                * numeric_tensor(&[(2, 3)], 1.5)
+        };
+        let expected = scalar_result::<MinResultRank>(build());
+        let by_dag = scalar_result::<MinDagWork>(build());
+        for actual in [by_dag, scalar_result::<MinIntermediateCost>(build())] {
+            assert!(
+                (actual - expected).abs() <= 1e-9 * expected.abs().max(1.0),
+                "{actual} != {expected}"
+            );
+        }
+        // Repeated executions contract in the same order, so even the
+        // floating-point rounding agrees.
+        for _ in 0..3 {
+            assert_eq!(
+                scalar_result::<MinDagWork>(build()).to_bits(),
+                by_dag.to_bits()
+            );
+        }
     }
 }

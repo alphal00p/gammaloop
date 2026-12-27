@@ -2523,10 +2523,10 @@ mod reindex_after_contraction {
 
     use crate::{
         network::{
-            ContractionStrategy, ExecutionResult, MinIntermediateCost, MinResultRank, Network,
-            NetworkLeaf, NetworkNode, OperandId, ProductContraction, ProductPairs, Sequential,
-            SequentialExtract, SequentialRef, SingleSmallestDegree, SmallestDegree, Steps,
-            TensorNetworkError,
+            ContractionStrategy, ExecutionResult, MinDagWork, MinIntermediateCost, MinResultRank,
+            Network, NetworkLeaf, NetworkNode, OperandId, ProductContraction, ProductPairs,
+            Sequential, SequentialExtract, SequentialRef, SingleSmallestDegree, SmallestDegree,
+            Steps, TensorNetworkError,
             contract::structures_violate_merge_slot_invariants,
             graph::{NMul, NetworkGraph, NetworkGraphError, NetworkOperation},
             library::{
@@ -3701,6 +3701,12 @@ mod reindex_after_contraction {
                     ),
             ),
             (
+                "MinDagWork",
+                relabelled().execute::<Sequential, MinDagWork, DummyLibraryTensor<Tensor>, _, _>(
+                    &lib, &functions,
+                ),
+            ),
+            (
                 "SmallestDegree",
                 relabelled()
                     .execute::<Sequential, SmallestDegree, DummyLibraryTensor<Tensor>, _, _>(
@@ -3738,6 +3744,14 @@ mod reindex_after_contraction {
                 "factorized MinIntermediateCost",
                 relabelled()
                     .execute_factorized::<MinIntermediateCost, DummyLibraryTensor<Tensor>, _, _>(
+                        &lib, &functions,
+                    )
+                    .map(|_| ()),
+            ),
+            (
+                "factorized MinDagWork",
+                relabelled()
+                    .execute_factorized::<MinDagWork, DummyLibraryTensor<Tensor>, _, _>(
                         &lib, &functions,
                     )
                     .map(|_| ()),

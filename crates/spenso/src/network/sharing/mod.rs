@@ -13,6 +13,8 @@
 //! mentions. The result is a DAG: the surviving components together with the
 //! [`ScalarAliases`] definitions they reach.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::fmt::{Debug, Display};
 use std::mem;
 use std::ops::AddAssign;
@@ -29,8 +31,8 @@ use crate::structure::slot::AbsInd;
 use crate::tensors::data::DataTensor;
 use crate::tensors::parametric::{ParamOrConcrete, ParamTensor};
 
-use super::graph::{NetworkGraph, ScalarRef};
-use super::store::{NetworkStore, NetworkStoreAccess};
+use super::graph::{NetworkGraph, ScalarRef, ScaledTensorRef};
+use super::store::{NetworkStore, NetworkStoreAccess, SharedComponentCounts, SharingCostProfile};
 use super::tags;
 use super::{
     AliasOrigin, ContractionStrategy, ExecuteOp, FastTensorSum, Network, Ref, ScalarAliases,
@@ -44,6 +46,23 @@ mod tests;
 /// executions apart.
 static RUNS: AtomicU64 = AtomicU64::new(0);
 
+/// Smallest run identifier. Runs lie in `[FIRST_RUN, 2 * FIRST_RUN)`, whose
+/// integers all have the same bit length, so the encoded size of an internal
+/// handle never depends on the randomly chosen run of its execution.
+const FIRST_RUN: u64 = 1 << 61;
+
+#[cfg(test)]
+thread_local! {
+    /// Offset into the run range that tests force on the interners created
+    /// on this thread instead of a random one.
+    static FORCED_RUN_OFFSET: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// The run identifier `offset` steps into the run range, wrapping around.
+fn run_at(offset: u64) -> u64 {
+    FIRST_RUN | (offset & (FIRST_RUN - 1))
+}
+
 /// Tensors whose stored components are symbolic expressions.
 ///
 /// [`Network::execute_with_sharing`] rewrites these components in terms of
@@ -52,7 +71,10 @@ pub trait SymbolicComponents {
     /// Visits every explicitly stored symbolic component in place.
     ///
     /// Sparse defaults and concrete payloads are never visited, so rewriting
-    /// a visited component never changes an implicit entry.
+    /// a visited component never changes an implicit entry. Shared
+    /// definitions are numbered in visiting order, so implementations should
+    /// visit components in an order that does not depend on hashing; the
+    /// sparse tensors of this crate are visited by ascending flat index.
     fn for_each_symbolic_component_mut(&mut self, f: impl FnMut(&mut Atom));
 
     /// Visits every explicitly stored symbolic component and, when it is
@@ -60,14 +82,49 @@ pub trait SymbolicComponents {
     ///
     /// Concrete payloads are never visited.
     fn for_each_symbolic_atom_mut(&mut self, f: impl FnMut(&mut Atom));
+
+    /// Visits every explicitly stored symbolic component without changing
+    /// it, in an unspecified order, and reports whether it did.
+    ///
+    /// Sparse defaults and concrete payloads are never visited, so a tensor
+    /// without symbolic components visits nothing and returns `true`.
+    ///
+    /// Pair scoring of [`MinDagWork`] reads components through this method
+    /// only to classify and measure them. The default visits nothing and
+    /// returns `false`, reporting the components as unknown. The executor of
+    /// [`Network::execute_with_sharing`] then conservatively reports no
+    /// shareable components for the tensor
+    /// ([`SharedComponentCounts::default`]), so DAG-aware scoring estimates
+    /// no definitions for pairs with it and ranks them by their product
+    /// count alone. Implement this method to let that scoring see the
+    /// definitions such pairs introduce.
+    ///
+    /// [`MinDagWork`]: super::MinDagWork
+    fn try_for_each_symbolic_component(&self, _f: impl FnMut(AtomView<'_>)) -> bool {
+        false
+    }
 }
 
 impl<S> SymbolicComponents for DataTensor<Atom, S> {
-    fn for_each_symbolic_component_mut(&mut self, f: impl FnMut(&mut Atom)) {
+    fn for_each_symbolic_component_mut(&mut self, mut f: impl FnMut(&mut Atom)) {
         match self {
             DataTensor::Dense(dense) => dense.data.iter_mut().for_each(f),
-            DataTensor::Sparse(sparse) => sparse.elements.values_mut().for_each(f),
+            DataTensor::Sparse(sparse) => {
+                let mut entries = sparse.elements.iter_mut().collect::<Vec<_>>();
+                entries.sort_unstable_by_key(|(index, _)| **index);
+                entries.into_iter().for_each(|(_, atom)| f(atom));
+            }
         }
+    }
+
+    fn try_for_each_symbolic_component(&self, mut f: impl FnMut(AtomView<'_>)) -> bool {
+        match self {
+            DataTensor::Dense(dense) => dense.data.iter().for_each(|atom| f(atom.as_view())),
+            DataTensor::Sparse(sparse) => {
+                sparse.elements.values().for_each(|atom| f(atom.as_view()))
+            }
+        }
+        true
     }
 
     fn for_each_symbolic_atom_mut(&mut self, mut f: impl FnMut(&mut Atom)) {
@@ -91,6 +148,10 @@ impl<S> SymbolicComponents for ParamTensor<S> {
     fn for_each_symbolic_atom_mut(&mut self, f: impl FnMut(&mut Atom)) {
         self.tensor.for_each_symbolic_atom_mut(f);
     }
+
+    fn try_for_each_symbolic_component(&self, f: impl FnMut(AtomView<'_>)) -> bool {
+        self.tensor.try_for_each_symbolic_component(f)
+    }
 }
 
 impl<C, S> SymbolicComponents for ParamOrConcrete<C, S> {
@@ -105,6 +166,13 @@ impl<C, S> SymbolicComponents for ParamOrConcrete<C, S> {
         match self {
             ParamOrConcrete::Param(tensor) => tensor.for_each_symbolic_atom_mut(f),
             ParamOrConcrete::Concrete(_) => {}
+        }
+    }
+
+    fn try_for_each_symbolic_component(&self, f: impl FnMut(AtomView<'_>)) -> bool {
+        match self {
+            ParamOrConcrete::Param(tensor) => tensor.try_for_each_symbolic_component(f),
+            ParamOrConcrete::Concrete(_) => true,
         }
     }
 }
@@ -229,6 +297,9 @@ struct ComponentInterner<'a> {
     policy: &'a ComponentSharingPolicy,
     /// Identifies the internal handles of this execution.
     run: u64,
+    /// Encoded size of the first handle of any execution, at which pair
+    /// scoring counts every internal handle.
+    handle_bytes: usize,
     hasher: RandomState,
     /// Hashes of kinds and bodies mapped to the definitions with that hash.
     buckets: AHashMap<u64, Vec<DefinitionRef>>,
@@ -263,13 +334,19 @@ impl<'a> ComponentInterner<'a> {
     ) -> Self {
         let hasher = RandomState::new();
         let counter = RUNS.fetch_add(1, Ordering::Relaxed);
-        let mut run = (hasher.hash_one(counter) & ((1u64 << 62) - 1)).max(1);
+        let offset = hasher.hash_one(counter);
+        #[cfg(test)]
+        let offset = FORCED_RUN_OFFSET.with(Cell::get).unwrap_or(offset);
+        let mut run = run_at(offset);
         while used_runs.contains(&run) {
-            run = ((run + 1) & ((1u64 << 62) - 1)).max(1);
+            run = run_at(run + 1);
         }
         let mut interner = Self {
             policy,
             run,
+            handle_bytes: tags::shared_definition(FIRST_RUN, 0)
+                .as_view()
+                .get_byte_size(),
             hasher,
             buckets: AHashMap::new(),
             store_aliases: Vec::new(),
@@ -345,44 +422,101 @@ impl<'a> ComponentInterner<'a> {
     /// Whether `view` mentions a protected symbol, directly or through the
     /// definition of a caller alias or earlier shared definition.
     fn mentions_protected(&mut self, scalars: &[Atom], view: AtomView<'_>) -> bool {
-        if self.policy.protected.is_empty() {
-            return false;
+        ProtectionScan {
+            protected: &self.policy.protected,
+            store_aliases: &self.store_aliases,
+            scalars,
+            memo: &mut self.protected_aliases,
         }
-        let mut found = false;
-        view.visitor(&mut |node| {
-            if found {
-                return false;
-            }
-            found = match node {
-                AtomView::Var(var) => self.policy.protected.contains(&var.get_symbol()),
-                AtomView::Fun(fun) => {
-                    self.policy.protected.contains(&fun.get_symbol())
-                        || tags::scalar_store_alias_index(node)
-                            .is_some_and(|index| self.alias_protected(scalars, index))
-                }
-                _ => false,
-            };
-            !found
-        });
-        found
+        .mentions(view)
     }
 
-    /// Whether the definition of the store alias at `index` mentions a
-    /// protected symbol. Introduced definitions are protected-free by
-    /// construction.
-    fn alias_protected(&mut self, scalars: &[Atom], index: usize) -> bool {
-        if self.store_alias(index).is_none() {
-            return false;
+    /// Like [`Self::mentions_protected`], but memoizes the verdicts on alias
+    /// definitions in `memo` instead of this interner, so read-only queries
+    /// leave the interner unchanged.
+    fn mentions_protected_with(
+        &self,
+        scalars: &[Atom],
+        view: AtomView<'_>,
+        memo: &mut AHashMap<usize, bool>,
+    ) -> bool {
+        ProtectionScan {
+            protected: &self.policy.protected,
+            store_aliases: &self.store_aliases,
+            scalars,
+            memo,
         }
-        if let Some(&protected) = self.protected_aliases.get(&index) {
-            return protected;
+        .mentions(view)
+    }
+
+    /// Classifies `view` as a single symbolic component for pair scoring,
+    /// memoizing the verdicts on alias definitions in `memo` so the interner
+    /// stays unchanged.
+    fn classify_component(
+        &self,
+        scalars: &[Atom],
+        view: AtomView<'_>,
+        memo: &mut AHashMap<usize, bool>,
+    ) -> SharedComponentCounts {
+        let bytes = self.scoring_bytes(view);
+        SharedComponentCounts {
+            symbolic: 1,
+            protected: usize::from(self.mentions_protected_with(scalars, view, memo)),
+            numeric: usize::from(matches!(view, AtomView::Num(_))),
+            zero: usize::from(view.is_zero()),
+            bytes,
+            max_bytes: bytes,
         }
-        // Validated aliases are acyclic; this entry only guarantees
-        // termination.
-        self.protected_aliases.insert(index, false);
-        let protected = self.mentions_protected(scalars, scalars[index].as_view());
-        self.protected_aliases.insert(index, protected);
-        protected
+    }
+
+    /// Normalized byte size of `view` with every internal handle of this
+    /// execution counted at [`Self::handle_bytes`] and enclosing composite
+    /// headers counted at fixed deterministic overheads.
+    ///
+    /// Expressions free of current-run handles keep their exact
+    /// [`AtomView::get_byte_size`]. Expressions containing current-run handles
+    /// walk the AST iteratively in O(nodes) time so neither the randomized run
+    /// identifier, nor definition index width, nor Symbolica's variable-width
+    /// enclosing payload-length headers can change the score.
+    fn scoring_bytes(&self, view: AtomView<'_>) -> usize {
+        if current_index(self.run, view).is_some() {
+            return self.handle_bytes;
+        }
+        if !mentions_current(self.run, view) {
+            return view.get_byte_size();
+        }
+        let mut total = 0usize;
+        let mut stack = vec![view];
+        while let Some(node) = stack.pop() {
+            if current_index(self.run, node).is_some() {
+                total = total.saturating_add(self.handle_bytes);
+                continue;
+            }
+            match node {
+                AtomView::Num(_) | AtomView::Var(_) => {
+                    total = total.saturating_add(node.get_byte_size());
+                }
+                AtomView::Pow(pow) => {
+                    total = total.saturating_add(1);
+                    let (base, exp) = pow.get_base_exp();
+                    stack.push(base);
+                    stack.push(exp);
+                }
+                AtomView::Mul(mul) => {
+                    total = total.saturating_add(4);
+                    stack.extend(mul.iter());
+                }
+                AtomView::Add(add) => {
+                    total = total.saturating_add(4);
+                    stack.extend(add.iter());
+                }
+                AtomView::Fun(fun) => {
+                    total = total.saturating_add(4);
+                    stack.extend(fun.iter());
+                }
+            }
+        }
+        total
     }
 
     /// Shares the explicit components of `tensor`. Sparse defaults stay
@@ -562,6 +696,144 @@ impl<'a> ComponentInterner<'a> {
             !found
         });
         found
+    }
+}
+
+/// Looks for protected symbols in an atom and in the definitions of the
+/// caller aliases and earlier shared definitions it mentions, memoizing the
+/// verdict on each alias definition in `memo`.
+///
+/// Alias definitions are followed with an explicit stack, so arbitrarily
+/// long alias chains never exhaust the call stack.
+struct ProtectionScan<'s> {
+    protected: &'s AHashSet<Symbol>,
+    store_aliases: &'s [Option<StoreAlias>],
+    scalars: &'s [Atom],
+    memo: &'s mut AHashMap<usize, bool>,
+}
+
+/// The symbols an atom mentions, as far as protection is concerned.
+enum Mentions {
+    /// The atom mentions a protected symbol directly.
+    Protected,
+    /// The atom mentions no protected symbol directly, only possibly through
+    /// the definitions of the registered store aliases at these indices.
+    Aliases(Vec<usize>),
+}
+
+/// An alias definition on the path of a [`ProtectionScan`] whose verdict
+/// waits on the aliases it mentions.
+struct PendingAlias {
+    index: usize,
+    aliases: Vec<usize>,
+    next: usize,
+}
+
+impl ProtectionScan<'_> {
+    /// Whether `view` mentions a protected symbol, directly or through the
+    /// definition of a caller alias or earlier shared definition.
+    fn mentions(&mut self, view: AtomView<'_>) -> bool {
+        if self.protected.is_empty() {
+            return false;
+        }
+        match self.direct(view) {
+            Mentions::Protected => true,
+            Mentions::Aliases(aliases) => aliases.into_iter().any(|index| self.alias(index)),
+        }
+    }
+
+    /// What `view` itself mentions, without following alias definitions.
+    fn direct(&self, view: AtomView<'_>) -> Mentions {
+        let mut protected = false;
+        let mut aliases = Vec::new();
+        view.visitor(&mut |node| {
+            if protected {
+                return false;
+            }
+            match node {
+                AtomView::Var(var) => protected = self.protected.contains(&var.get_symbol()),
+                AtomView::Fun(fun) => {
+                    protected = self.protected.contains(&fun.get_symbol());
+                    aliases.extend(
+                        tags::scalar_store_alias_index(node)
+                            .filter(|&index| self.registered(index)),
+                    );
+                }
+                _ => {}
+            }
+            !protected
+        });
+        if protected {
+            Mentions::Protected
+        } else {
+            Mentions::Aliases(aliases)
+        }
+    }
+
+    /// Whether a caller alias or earlier shared definition is registered at
+    /// `index`. Introduced definitions are protected-free by construction.
+    fn registered(&self, index: usize) -> bool {
+        self.store_aliases.get(index).copied().flatten().is_some()
+    }
+
+    /// Whether the definition of the registered store alias at `index`
+    /// mentions a protected symbol, directly or through further aliases.
+    ///
+    /// The scan walks the alias definitions depth first. Once it finds a
+    /// protected symbol, every alias on the current path mentions it.
+    fn alias(&mut self, index: usize) -> bool {
+        let mut path = Vec::new();
+        match self.enter(index) {
+            Some(pending) => path.push(pending),
+            None => return self.memo[&index],
+        }
+        while let Some(pending) = path.last_mut() {
+            let Some(&next) = pending.aliases.get(pending.next) else {
+                self.memo.insert(pending.index, false);
+                path.pop();
+                continue;
+            };
+            pending.next += 1;
+            let protected = match self.memo.get(&next) {
+                Some(&protected) => protected,
+                None => match self.enter(next) {
+                    Some(pending) => {
+                        path.push(pending);
+                        continue;
+                    }
+                    None => self.memo[&next],
+                },
+            };
+            if protected {
+                for pending in path {
+                    self.memo.insert(pending.index, true);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Starts the scan of the definition of the store alias at `index`, or
+    /// returns `None` once its verdict is in `memo`.
+    fn enter(&mut self, index: usize) -> Option<PendingAlias> {
+        if self.memo.contains_key(&index) {
+            return None;
+        }
+        // Validated aliases are acyclic; this entry only guarantees
+        // termination.
+        self.memo.insert(index, false);
+        match self.direct(self.scalars[index].as_view()) {
+            Mentions::Protected => {
+                self.memo.insert(index, true);
+                None
+            }
+            Mentions::Aliases(aliases) => Some(PendingAlias {
+                index,
+                aliases,
+                next: 0,
+            }),
+        }
     }
 }
 
@@ -1217,7 +1489,7 @@ impl<'a, T: SymbolicComponents> SharingStore<'a, T> {
     /// shares the stored tensors before any operation reads them.
     fn prepare_initial_tensors(&mut self) {
         while self.used_runs.contains(&self.interner.run) {
-            self.interner.run = ((self.interner.run + 1) & ((1u64 << 62) - 1)).max(1);
+            self.interner.run = run_at(self.interner.run + 1);
         }
         if self.initial_finite_field {
             self.disable_interning();
@@ -1584,6 +1856,47 @@ impl<T: SymbolicComponents> NetworkStoreAccess for SharingStore<'_, T> {
                 true
             });
         });
+    }
+
+    /// Reports the policy threshold and the fixed reference handle size
+    /// while this execution still introduces definitions, and `None` once a
+    /// finite-field coefficient has disabled interning.
+    fn sharing_cost_profile(&self) -> Option<SharingCostProfile> {
+        self.interner
+            .interning_enabled
+            .then_some(SharingCostProfile {
+                min_bytes: self.interner.policy.min_bytes,
+                handle_bytes: self.interner.handle_bytes,
+            })
+    }
+
+    /// Classifies the components of `term`, multiplied by its scale.
+    ///
+    /// A tensor whose components [`SymbolicComponents::try_for_each_symbolic_component`]
+    /// cannot visit reports zero counts, as if it had no shareable component.
+    fn shared_component_counts(&self, term: &ScaledTensorRef) -> SharedComponentCounts {
+        if !self.interner.interning_enabled {
+            return SharedComponentCounts::default();
+        }
+        let scalars = &self.store.scalar;
+        let mut memo = AHashMap::new();
+        let mut counts = SharedComponentCounts::default();
+        let visited = self
+            .store
+            .tensor(term.tensor)
+            .try_for_each_symbolic_component(|view| {
+                counts += self.interner.classify_component(scalars, view, &mut memo);
+            });
+        if !visited {
+            return SharedComponentCounts::default();
+        }
+        match term.scale {
+            Some(scale) => {
+                let scale = self.store.scalar_ref(scale).as_view();
+                counts.scaled_by(self.interner.classify_component(scalars, scale, &mut memo))
+            }
+            None => counts,
+        }
     }
 
     fn function_argument(&self, mut tensor: T) -> T {

@@ -16,7 +16,8 @@ use crate::network::library::{DummyKey, DummyLibrary, DummyLibraryTensor, Functi
 use crate::network::parsing::ShadowedStructure;
 use crate::network::store::NetworkStore;
 use crate::network::{
-    MinIntermediateCost, MinResultRank, SmallestDegree, SmallestDegreeIter, TensorNetworkError,
+    MinDagWork, MinIntermediateCost, MinResultRank, SmallestDegree, SmallestDegreeIter,
+    TensorNetworkError,
 };
 use crate::structure::abstract_index::AbstractIndex;
 use crate::structure::concrete_index::FlatIndex;
@@ -343,9 +344,11 @@ fn assert_matches_eager(build: impl Fn() -> Net) -> Factorized {
     let rank = assert_matches_eager_with::<MinResultRank>(&build);
     let cost = assert_matches_eager_with::<MinIntermediateCost>(&build);
     let degree = assert_matches_eager_with::<SmallestDegree>(&build);
+    let dag = assert_matches_eager_with::<MinDagWork>(&build);
     let factors = |result: &Factorized| result.product().map(|product| product.factors().len());
     assert_eq!(factors(&rank), factors(&cost));
     assert_eq!(factors(&rank), factors(&degree));
+    assert_eq!(factors(&rank), factors(&dag));
     rank
 }
 
@@ -760,6 +763,7 @@ where
 fn separately_sewn_products_reusing_a_dummy_stay_apart() {
     assert_separately_sewn_products_stay_apart::<MinResultRank>();
     assert_separately_sewn_products_stay_apart::<MinIntermediateCost>();
+    assert_separately_sewn_products_stay_apart::<MinDagWork>();
     assert_separately_sewn_products_stay_apart::<SmallestDegree>();
 }
 
@@ -817,6 +821,7 @@ fn repeated_dummy_slot_executes_and_factorizes() {
     }
     check::<MinResultRank>(build, &expected);
     check::<MinIntermediateCost>(build, &expected);
+    check::<MinDagWork>(build, &expected);
     check::<SmallestDegree>(build, &expected);
 
     for factors in [[repeated(), vector()], [vector(), repeated()]] {
@@ -1063,6 +1068,7 @@ fn reused_dummy_indices_within_a_connected_component_respect_graph_edges() {
 
     check::<MinResultRank>(build);
     check::<MinIntermediateCost>(build);
+    check::<MinDagWork>(build);
     check::<SmallestDegree>(build);
 
     // `(A[i, a] B[i, j, b]) * (C[j, a] D[j, i, b]) * E[i, j]` with all dim-2
@@ -1097,6 +1103,7 @@ fn reused_dummy_indices_within_a_connected_component_respect_graph_edges() {
 
     check_64::<MinResultRank>(build_nested);
     check_64::<MinIntermediateCost>(build_nested);
+    check_64::<MinDagWork>(build_nested);
     check_64::<SmallestDegree>(build_nested);
 
     // Flat `n_mul` reusing dummy labels `i = 0` and `j = 1`:
@@ -1137,6 +1144,7 @@ fn reused_dummy_indices_within_a_connected_component_respect_graph_edges() {
 
     check_nmul::<MinResultRank>(build_nmul);
     check_nmul::<MinIntermediateCost>(build_nmul);
+    check_nmul::<MinDagWork>(build_nmul);
     check_nmul::<SmallestDegree>(build_nmul);
 
     // Flat `n_mul` where an external port (`x` on `E`) also duplicates `x`:
@@ -1177,6 +1185,7 @@ fn reused_dummy_indices_within_a_connected_component_respect_graph_edges() {
 
     check_nmul_ext_dup::<MinResultRank>(build_nmul_ext_dup);
     check_nmul_ext_dup::<MinIntermediateCost>(build_nmul_ext_dup);
+    check_nmul_ext_dup::<MinDagWork>(build_nmul_ext_dup);
     check_nmul_ext_dup::<SmallestDegree>(build_nmul_ext_dup);
 
     // Non-self-dual (Lorentz) dual-slot chain reusing `i` and `j`:
@@ -1218,6 +1227,7 @@ fn reused_dummy_indices_within_a_connected_component_respect_graph_edges() {
     }
     check_scalar::<MinResultRank>(build_lorentz_chain, 16.0);
     check_scalar::<MinIntermediateCost>(build_lorentz_chain, 16.0);
+    check_scalar::<MinDagWork>(build_lorentz_chain, 16.0);
     check_scalar::<SmallestDegree>(build_lorentz_chain, 16.0);
 
     // Long 261-tensor flat `n_mul` chain (`A[i]`, 259 copies of `[i, j]`, `Z[j]`):

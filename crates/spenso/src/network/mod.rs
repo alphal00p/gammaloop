@@ -3599,11 +3599,11 @@ pub mod parsing;
 // use log::trace;
 pub mod contract;
 pub use contract::{
-    ContractScalars, ContractionStrategy, DEFAULT_EXACT_JOIN_LIMIT, MinIntermediateCost,
-    MinResultRank, MinResultRankWith, PAIR_SCORE_ATOM_AWARE, PAIR_SCORE_ENTRY_AWARE,
-    PAIR_SCORE_INTERMEDIATE_COST, PAIR_SCORE_RESULT_RANK_ONLY, PAIR_SCORE_SPARSE_ATOM_AWARE,
-    ProductComponents, ProductContraction, ProductFactors, SingleSmallestDegree, SmallestDegree,
-    SmallestDegreeIter,
+    ContractScalars, ContractionStrategy, DEFAULT_EXACT_JOIN_LIMIT, MinDagWork,
+    MinIntermediateCost, MinResultRank, MinResultRankWith, PAIR_SCORE_ATOM_AWARE,
+    PAIR_SCORE_DAG_AWARE, PAIR_SCORE_ENTRY_AWARE, PAIR_SCORE_INTERMEDIATE_COST,
+    PAIR_SCORE_RESULT_RANK_ONLY, PAIR_SCORE_SPARSE_ATOM_AWARE, ProductComponents,
+    ProductContraction, ProductFactors, SingleSmallestDegree, SmallestDegree, SmallestDegreeIter,
 };
 mod factorized;
 pub use factorized::{

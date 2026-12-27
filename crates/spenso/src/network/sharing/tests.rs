@@ -10,6 +10,7 @@ use symbolica::domains::finite_field::{FiniteFieldCore, Zp64};
 use symbolica::id::AliasedAtom;
 use symbolica::{function, parse, symbol};
 
+use crate::network::contract::{OperandCost, estimated_definitions_created, operand_cost};
 use crate::network::graph::{NetworkLeaf, NetworkNode};
 use crate::network::library::panicing::ErroringLibrary;
 use crate::network::library::symbolic::{ExplicitKey, TensorLibrary};
@@ -17,7 +18,10 @@ use crate::network::library::{DummyKey, DummyLibrary, FunctionLibrary, FunctionL
 use crate::network::parsing::ShadowedStructure;
 use crate::network::store::TensorScalarStore;
 use crate::network::tags::SPENSO_TAG;
-use crate::network::{ExecutionResult, MinResultRank, SmallestDegree};
+use crate::network::{
+    ExecutionResult, FastTensorSumContractible, MinDagWork, MinIntermediateCost, MinResultRank,
+    SmallestDegree, TensorContractionPairEstimate, TensorContractionProfile,
+};
 use crate::structure::abstract_index::AbstractIndex;
 use crate::structure::concrete_index::FlatIndex;
 use crate::structure::representation::{Euclidean, LibraryRep, LibrarySlot, Minkowski, RepName};
@@ -2073,5 +2077,904 @@ fn measure_shared_execution_against_eager_execution() {
             eager_bytes as f64 / shared_bytes as f64,
             shared.stats,
         );
+    }
+}
+
+/// Slots and components of `output` with the slots sorted, components
+/// row-major over the sorted slots, so results whose slot order depends on
+/// the contraction order compare position by position.
+fn canonical(output: &Output) -> Output {
+    let dims = output
+        .slots
+        .iter()
+        .map(|slot| usize::try_from(slot.dim()).unwrap())
+        .collect::<Vec<_>>();
+    let mut strides = vec![1; dims.len()];
+    for axis in (1..dims.len()).rev() {
+        strides[axis - 1] = strides[axis] * dims[axis];
+    }
+    let mut order = (0..dims.len()).collect::<Vec<_>>();
+    order.sort_by_key(|&axis| output.slots[axis]);
+    let components = (0..dims.iter().product::<usize>())
+        .map(|position| {
+            let mut rest = position;
+            let mut flat = 0;
+            for &axis in order.iter().rev() {
+                flat += (rest % dims[axis]) * strides[axis];
+                rest /= dims[axis];
+            }
+            output.components[flat].clone()
+        })
+        .collect();
+    Output {
+        slots: order.iter().map(|&axis| output.slots[axis]).collect(),
+        components,
+    }
+}
+
+/// The components of a shared run with every alias resolved.
+fn resolved(shared: &SharedRun) -> Output {
+    Output {
+        slots: shared.output.slots.clone(),
+        components: shared
+            .output
+            .components
+            .iter()
+            .map(|component| {
+                shared
+                    .net
+                    .resolve_scalar_aliases(&shared.aliases, component.clone())
+            })
+            .collect(),
+    }
+}
+
+/// `actual` and `expected` have the same slots and values, in any slot order.
+fn assert_same_values(name: &str, actual: &Output, expected: &Output) {
+    let actual = canonical(actual);
+    let expected = canonical(expected);
+    assert_eq!(actual.slots, expected.slots, "{name}: result slots");
+    assert_eq!(
+        actual.components.len(),
+        expected.components.len(),
+        "{name}: component count"
+    );
+    for (index, (actual, expected)) in actual
+        .components
+        .iter()
+        .zip(&expected.components)
+        .enumerate()
+    {
+        assert!(
+            !actual.contains_symbol(SPENSO_TAG.scalar),
+            "{name}[{index}]"
+        );
+        assert_equal_values(actual, expected, &format!("{name}[{index}]"));
+    }
+}
+
+/// `A[i,j] B[j,k] w[k,p,q]`: `A B` has the lowest result rank, but
+/// contracting `B w` first needs fewer products and output sums.
+fn rank_misled_chain(dim: usize, small: usize) -> Net {
+    let [i, j, k] = [1, 2, 3].map(|index| euc(dim, index));
+    let [p, q] = [4, 5].map(|index| euc(small, index));
+    dense(&[i, j], "A")
+        * dense(&[j, k], "B")
+        * Net::from_tensor(dense_tensor(&[k, p, q], entry("w")))
+}
+
+/// Network shapes beyond [`cases`] for the DAG-aware differential tests.
+fn dag_cases() -> Vec<Case> {
+    let theta = symbol!("theta");
+    let [a, b, c, d] = [1, 2, 3, 4].map(|index| euc(3, index));
+    vec![
+        Case::new("rank-misled chain", || rank_misled_chain(3, 2)),
+        Case::new("tree", move || {
+            Net::from_tensor(dense_tensor(&[a, b, c], entry("T")))
+                * dense(&[a], "u")
+                * dense(&[b], "v")
+                * dense(&[c, d], "W")
+        }),
+        Case::new("disconnected components", move || {
+            dense(&[a, b], "A") * dense(&[b], "v") * dense(&[c, d], "C") * dense(&[d], "w")
+        }),
+        Case::new("reused dummy indices", move || {
+            (dense(&[a, b], "A") * dense(&[a], "u")) * (dense(&[a, c], "C") * dense(&[a], "w"))
+        }),
+        Case::new("numeric sparse operand", move || {
+            dense(&[a, b], "A")
+                * dense(&[b, c], "B")
+                * Net::from_tensor(sparse_tensor(&[c, d], [0, 4, 8], |index| {
+                    Atom::num(index as i64 + 2)
+                }))
+                * dense(&[d], "v")
+        }),
+        Case::new("all-zero operands", move || {
+            Net::from_tensor(dense_tensor(&[a, b], |_| Atom::Zero))
+                * Net::from_tensor(dense_tensor(&[b, c], |_| Atom::Zero))
+                * dense(&[c, d], "C")
+                * dense(&[d], "v")
+        }),
+        Case::new("scaled numeric operand", move || {
+            dense(&[a, b], "A")
+                * (Net::from_scalar(Atom::num(3))
+                    * Net::from_tensor(dense_tensor(&[b, c], |index| Atom::num(index as i64 - 4))))
+                * dense(&[c], "v")
+        }),
+        Case::new("lazy sum of products", move || {
+            (dense(&[a, b], "A") * dense(&[b, c], "B") + dense(&[a, d], "C") * dense(&[d, c], "D"))
+                * dense(&[c], "v")
+        }),
+        Case::new("protected operand", move || {
+            let guarded = |index: usize| {
+                function!(theta, function!(symbol!("G"), index as i64)) + parse!("x")
+            };
+            Net::from_tensor(dense_tensor(&[a, b], guarded))
+                * dense(&[b, c], "B")
+                * dense(&[c, d], "C")
+                * dense(&[d], "v")
+        }),
+    ]
+}
+
+#[test]
+fn dag_work_execution_resolves_to_eager_execution() {
+    let theta = symbol!("theta");
+    for policy in [
+        ComponentSharingPolicy::new(0),
+        ComponentSharingPolicy::new(48),
+        ComponentSharingPolicy::default(),
+        ComponentSharingPolicy::new(usize::MAX),
+        ComponentSharingPolicy::new(16).with_protected([theta]),
+    ] {
+        for Case { name, build } in cases().into_iter().chain(dag_cases()) {
+            let context = format!("{name} (min_bytes {})", policy.min_bytes);
+            let expected = run_eager::<MinResultRank>(&build);
+            let eager = run_eager::<MinDagWork>(&build);
+            assert_same_values(&format!("{context} eager"), &eager, &expected);
+
+            let dag = run_shared::<MinDagWork>(&build, &policy);
+            assert_parity(&format!("{context} by DAG work"), &eager, &dag);
+            let rank = run_shared::<MinResultRank>(&build, &policy);
+            let cost = run_shared::<MinIntermediateCost>(&build, &policy);
+            for (strategy, shared) in [("DAG work", &dag), ("rank", &rank), ("cost", &cost)] {
+                assert_same_values(
+                    &format!("{context} shared by {strategy}"),
+                    &resolved(shared),
+                    &expected,
+                );
+            }
+            if policy.min_bytes == usize::MAX {
+                assert_eq!(dag.stats.definitions, 0, "{context}");
+            }
+        }
+    }
+}
+
+#[test]
+fn dag_work_execution_is_deterministic() {
+    let policy = ComponentSharingPolicy::new(32);
+    for Case { name, build } in cases().into_iter().chain(dag_cases()) {
+        let first = run_shared::<MinDagWork>(&build, &policy);
+        let second = run_shared::<MinDagWork>(&build, &policy);
+        assert_eq!(first.stats, second.stats, "{name}");
+        assert_eq!(first.output.slots, second.output.slots, "{name}");
+        assert_eq!(first.output.components, second.output.components, "{name}");
+        // The alias map has no defined iteration order.
+        let sorted = |run: &SharedRun| {
+            let mut definitions = run.definitions();
+            definitions.sort();
+            definitions
+        };
+        assert_eq!(sorted(&first), sorted(&second), "{name}");
+    }
+}
+
+/// Shared runs of `build` by DAG work, result rank and intermediate cost,
+/// after checking that each resolves to the eager value.
+fn shared_by_each_strategy(
+    build: &impl Fn() -> Net,
+    policy: &ComponentSharingPolicy,
+) -> [SharedRun; 3] {
+    let eager = run_eager::<MinResultRank>(build);
+    let runs = [
+        run_shared::<MinDagWork>(build, policy),
+        run_shared::<MinResultRank>(build, policy),
+        run_shared::<MinIntermediateCost>(build, policy),
+    ];
+    for (strategy, shared) in ["DAG work", "rank", "cost"].into_iter().zip(&runs) {
+        assert_same_values(strategy, &resolved(shared), &eager);
+    }
+    runs
+}
+
+#[test]
+fn dag_work_avoids_definition_heavy_contractions() {
+    // `A B` has the lower result rank, but `B w` needs fewer products and
+    // its output sums introduce fewer definitions.
+    let [dag, rank, cost] = shared_by_each_strategy(
+        &|| rank_misled_chain(6, 2),
+        &ComponentSharingPolicy::new(64),
+    );
+    assert!(
+        dag.stats.definitions < rank.stats.definitions,
+        "DAG work {:?} against result rank {:?}",
+        dag.stats,
+        rank.stats
+    );
+    assert!(dag.stats.retained < rank.stats.retained);
+    assert!(dag.shared_bytes() < rank.shared_bytes());
+    assert!(dag.stats.definitions <= cost.stats.definitions);
+
+    // Matrix-vector products keep every intermediate a vector. Once the
+    // vector holds large shared sums, the symbolic-size order prefers
+    // multiplying the small input matrices instead, whose output sums each
+    // become a definition.
+    let [dag, rank, cost] =
+        shared_by_each_strategy(&|| matrix_chain(3, 5), &ComponentSharingPolicy::default());
+    assert!(
+        dag.stats.definitions < cost.stats.definitions,
+        "DAG work {:?} against intermediate cost {:?}",
+        dag.stats,
+        cost.stats
+    );
+    assert!(dag.shared_bytes() < cost.shared_bytes());
+    assert!(dag.stats.definitions <= rank.stats.definitions);
+}
+
+/// The shared-component counts of the unscaled tensor at `index`.
+fn component_counts<T: SymbolicComponents>(
+    sharing: &SharingStore<'_, T>,
+    index: usize,
+) -> SharedComponentCounts {
+    sharing.shared_component_counts(&ScaledTensorRef::tensor(index))
+}
+
+/// The counts of `components`, none of which mentions an internal handle,
+/// with `protected` of them protected.
+fn expected_counts(components: &[Atom], protected: usize) -> SharedComponentCounts {
+    SharedComponentCounts {
+        symbolic: components.len(),
+        protected,
+        numeric: components
+            .iter()
+            .filter(|component| matches!(component.as_view(), AtomView::Num(_)))
+            .count(),
+        zero: components
+            .iter()
+            .filter(|component| component.is_zero())
+            .count(),
+        bytes: encoded_bytes(components.iter().cloned()),
+        max_bytes: components
+            .iter()
+            .map(|component| component.as_view().get_byte_size())
+            .max()
+            .unwrap_or(0),
+    }
+}
+
+#[test]
+fn sharing_queries_classify_components_without_mutating_the_interner() {
+    let theta = symbol!("theta");
+    let mut store = NetworkStore::<Tensor, Atom>::default();
+    let caller = store.add_scalar(parse!("theta + k"));
+    let mut aliases = ScalarAliases::new(store.scalar.len());
+    aliases.observe_alias(caller, &store.scalar[caller]);
+    let components = [
+        parse!("theta * y + z"),
+        tags::scalar_store_alias(caller) * parse!("y + z"),
+        Atom::num(3),
+        parse!("y + z"),
+    ];
+    let dense_index = store.add_tensor(dense_tensor(&[euc(4, 1)], |index| {
+        components[index].clone()
+    }));
+    let sparse_index = store.add_tensor(sparse_tensor(&[euc(4, 1)], [1, 3], |index| {
+        components[index].clone()
+    }));
+    // No component reaches the threshold, so preparation shares nothing.
+    let policy = ComponentSharingPolicy::new(4096).with_protected([theta]);
+    let sharing = SharingStore::new(&mut store, &policy, &aliases);
+    let definitions = sharing.interner.definitions.len();
+    let stats = sharing.interner.stats;
+
+    let profile = sharing.sharing_cost_profile().expect("sharing is active");
+    assert_eq!(profile.min_bytes, 4096);
+    assert_eq!(
+        profile.handle_bytes,
+        tags::shared_definition(FIRST_RUN, 0)
+            .as_view()
+            .get_byte_size()
+    );
+    // The protected caller alias protects the component that mentions it.
+    assert_eq!(
+        component_counts(&sharing, dense_index),
+        expected_counts(&components, 2)
+    );
+    assert_eq!(
+        component_counts(&sharing, sparse_index),
+        expected_counts(&[components[1].clone(), components[3].clone()], 1)
+    );
+    assert_eq!(sharing.interner.definitions.len(), definitions);
+    assert_eq!(sharing.interner.stats, stats);
+    assert!(sharing.interner.protected_aliases.is_empty());
+}
+
+#[test]
+fn sharing_queries_stop_once_a_finite_field_disables_sharing() {
+    let mut store = NetworkStore::<Tensor, Atom>::default();
+    let index = store.add_tensor(dense_tensor(&[euc(2, 1)], entry("v")));
+    let policy = ComponentSharingPolicy::new(0);
+    let aliases = ScalarAliases::default();
+    let mut sharing = SharingStore::new(&mut store, &policy, &aliases);
+    assert!(sharing.sharing_cost_profile().is_some());
+    // A float stops sum splitting but keeps introducing definitions.
+    sharing.push_scalar(Atom::num(2.5) * parse!("x + y"));
+    assert!(sharing.sharing_cost_profile().is_some());
+    assert_eq!(component_counts(&sharing, index).symbolic, 2);
+    sharing.push_scalar(finite(3) * parse!("x + y"));
+    assert_eq!(sharing.sharing_cost_profile(), None);
+    assert_eq!(
+        component_counts(&sharing, index),
+        SharedComponentCounts::default()
+    );
+}
+
+type Numeric = DenseTensor<f64, OrderedStructure<LibraryRep>>;
+type Mixed = ParamOrConcrete<Numeric, OrderedStructure<LibraryRep>>;
+
+#[test]
+fn concrete_tensors_have_no_shareable_components() {
+    let mut store = NetworkStore::<Mixed, Atom>::default();
+    let structure = OrderedStructure::new(vec![euc(2, 1)]).into_canonical();
+    let concrete = store.add_tensor(ParamOrConcrete::Concrete(
+        Numeric::from_storage_data(vec![1.0, 2.0], structure).unwrap(),
+    ));
+    let symbolic = store.add_tensor(ParamOrConcrete::Param(dense_tensor(
+        &[euc(2, 1)],
+        entry("v"),
+    )));
+    let policy = ComponentSharingPolicy::new(4096);
+    let aliases = ScalarAliases::default();
+    let sharing = SharingStore::new(&mut store, &policy, &aliases);
+    assert_eq!(
+        component_counts(&sharing, concrete),
+        SharedComponentCounts::default()
+    );
+    assert_eq!(
+        component_counts(&sharing, symbolic),
+        expected_counts(&[entry("v")(0), entry("v")(1)], 0)
+    );
+}
+
+/// A tensor type of a downstream crate that implements only the methods
+/// `SymbolicComponents` required before pair scoring classified components.
+struct LegacyComponents(Vec<Atom>);
+
+impl SymbolicComponents for LegacyComponents {
+    fn for_each_symbolic_component_mut(&mut self, f: impl FnMut(&mut Atom)) {
+        self.0.iter_mut().for_each(f);
+    }
+
+    fn for_each_symbolic_atom_mut(&mut self, f: impl FnMut(&mut Atom)) {
+        self.0.iter_mut().for_each(f);
+    }
+}
+
+impl FastTensorSumContractible<Atom> for LegacyComponents {}
+
+#[test]
+fn components_only_mutable_traversal_reaches_fall_back_conservatively() {
+    let legacy = LegacyComponents(vec![parse!("x + y"), parse!("x - y")]);
+    assert!(!legacy.try_for_each_symbolic_component(|_| panic!("the default visits nothing")));
+
+    let mut store = NetworkStore::<LegacyComponents, Atom>::default();
+    let left = store.add_tensor(legacy);
+    let right = store.add_tensor(LegacyComponents(vec![parse!("z + w")]));
+    let policy = ComponentSharingPolicy::new(0);
+    let aliases = ScalarAliases::default();
+    let sharing = SharingStore::new(&mut store, &policy, &aliases);
+    let profile = sharing.sharing_cost_profile();
+    assert!(profile.is_some(), "sharing stays active");
+    // The components cannot be classified, so they count as unshareable
+    // and pairs with them estimate no definitions.
+    assert_eq!(
+        component_counts(&sharing, left),
+        SharedComponentCounts::default()
+    );
+    let cost =
+        |index| operand_cost::<Atom, _>(&sharing, &[ScaledTensorRef::tensor(index)], profile);
+    let (left, right) = (cost(left), cost(right));
+    assert_eq!(left.shared, SharedComponentCounts::default());
+    let pair = TensorContractionPairEstimate::from_profiles(left.profile, right.profile, 1);
+    assert_eq!(
+        estimated_definitions_created(profile, &left, &right, &pair),
+        0
+    );
+}
+
+#[test]
+fn zero_and_numeric_operands_are_classified_from_their_components() {
+    let [i, j, k] = [1, 2, 3].map(|index| euc(2, index));
+    let mut store = NetworkStore::<Tensor, Atom>::default();
+    let zero_left = store.add_tensor(dense_tensor(&[i, j], |_| Atom::Zero));
+    let zero_right = store.add_tensor(dense_tensor(&[j, k], |_| Atom::Zero));
+    let numeric = store.add_tensor(dense_tensor(&[j, k], |index| Atom::num(index as i64 + 2)));
+    let symbolic_left = store.add_tensor(dense_tensor(&[i, j], entry("A")));
+    let symbolic_right = store.add_tensor(dense_tensor(&[j, k], entry("B")));
+    let two = store.add_scalar(Atom::num(2));
+    let zero = store.add_scalar(Atom::Zero);
+    let x = store.add_scalar(parse!("x"));
+    let policy = ComponentSharingPolicy::new(0);
+    let aliases = ScalarAliases::default();
+    let sharing = SharingStore::new(&mut store, &policy, &aliases);
+    let profile = sharing.sharing_cost_profile();
+    let cost = |term: ScaledTensorRef| operand_cost::<Atom, _>(&sharing, &[term], profile);
+    // Products of two 2x2 matrices: two per output component.
+    let definitions = |left: &OperandCost, right: &OperandCost| {
+        let mut pair = TensorContractionPairEstimate::from_profiles(left.profile, right.profile, 4);
+        pair.estimated_products = pair.estimated_products.min(4 * 2);
+        estimated_definitions_created(profile, left, right, &pair)
+    };
+
+    let zero_matrix = cost(ScaledTensorRef::tensor(zero_left));
+    assert_eq!(
+        (
+            zero_matrix.shared.symbolic,
+            zero_matrix.shared.numeric,
+            zero_matrix.shared.zero
+        ),
+        (4, 4, 4)
+    );
+    assert!(
+        !zero_matrix.profile.simple_tensor,
+        "profiles do not mark all-zero tensors as numeric"
+    );
+    let symbolic = cost(ScaledTensorRef::tensor(symbolic_left));
+    assert_eq!((symbolic.shared.numeric, symbolic.shared.zero), (0, 0));
+    assert_eq!(
+        definitions(&zero_matrix, &cost(ScaledTensorRef::tensor(zero_right))),
+        0
+    );
+    assert_eq!(
+        definitions(&symbolic, &cost(ScaledTensorRef::tensor(zero_right))),
+        0
+    );
+    // Both product and output sum are shared for symbolic operands.
+    assert_eq!(
+        definitions(&symbolic, &cost(ScaledTensorRef::tensor(symbolic_right))),
+        8 + 4
+    );
+
+    // A numeric tensor introduces only output sums, also when scaled by a
+    // number, which clears its profile's simple-tensor flag.
+    let plain = cost(ScaledTensorRef::tensor(numeric));
+    let doubled = cost(ScaledTensorRef::scaled(numeric, two));
+    assert!(plain.profile.simple_tensor);
+    assert!(!doubled.profile.simple_tensor);
+    assert_eq!(doubled.shared, plain.shared);
+    assert_eq!(plain.shared.numeric, plain.shared.symbolic);
+    assert_eq!(definitions(&symbolic, &plain), 4);
+    assert_eq!(definitions(&symbolic, &doubled), 4);
+    // A zero scale makes every component zero, and a symbolic scale makes
+    // every component symbolic.
+    let vanishing = cost(ScaledTensorRef::scaled(numeric, zero));
+    assert_eq!(vanishing.shared.zero, 4);
+    assert_eq!(definitions(&symbolic, &vanishing), 0);
+    let symbolic_scale = cost(ScaledTensorRef::scaled(numeric, x));
+    assert_eq!(symbolic_scale.shared.numeric, 0);
+    assert_eq!(definitions(&symbolic, &symbolic_scale), 8 + 4);
+    let zero_scaled = cost(ScaledTensorRef::scaled(zero_right, x));
+    assert_eq!(zero_scaled.shared.zero, 4);
+    assert_eq!(definitions(&symbolic, &zero_scaled), 0);
+}
+
+#[test]
+fn protection_follows_deep_alias_chains_without_recursion() {
+    const DEPTH: usize = 100_000;
+    let theta = symbol!("theta");
+    let mut store = NetworkStore::<Tensor, Atom>::default();
+    store.add_scalar(parse!("theta + k"));
+    for index in 1..DEPTH {
+        store.add_scalar(tags::scalar_store_alias(index - 1) * parse!("k"));
+    }
+    let mut aliases = ScalarAliases::new(store.scalar.len());
+    for index in 0..DEPTH {
+        aliases.observe_alias(index, &store.scalar[index]);
+    }
+    let head = tags::scalar_store_alias(DEPTH - 1);
+    let guarded = store.add_tensor(dense_tensor(&[euc(2, 1)], |index| {
+        head.clone() * (parse!("y") + Atom::num(index as i64 + 1))
+    }));
+    let free = store.add_tensor(dense_tensor(&[euc(2, 1)], entry("v")));
+
+    for (protected, expected) in [(theta, 2), (symbol!("unused"), 0)] {
+        let policy = ComponentSharingPolicy::new(usize::MAX).with_protected([protected]);
+        let sharing = SharingStore::new(&mut store, &policy, &aliases);
+        assert_eq!(component_counts(&sharing, guarded).protected, expected);
+        assert_eq!(component_counts(&sharing, free).protected, 0);
+    }
+}
+
+#[test]
+fn handle_sizes_depend_on_definition_indices_but_scoring_sizes_do_not() {
+    let last = run_at(u64::MAX);
+    assert_eq!(run_at(0), FIRST_RUN);
+    assert_eq!(last, 2 * FIRST_RUN - 1);
+    assert_eq!(run_at(last + 1), FIRST_RUN);
+    let size = |run: u64, index: usize| {
+        tags::shared_definition(run, index)
+            .as_view()
+            .get_byte_size()
+    };
+    // Outside the run range, the run would change handle sizes.
+    assert_ne!(size(1, 0), size(1 << 60, 0));
+    for index in [0, 15, 16, 255, 256, 1 << 20] {
+        for run in [last, run_at(0x5eed_1234_5678)] {
+            assert_eq!(size(FIRST_RUN, index), size(run, index), "{index}");
+        }
+    }
+    assert!(size(FIRST_RUN, 0) < size(FIRST_RUN, 1 << 20));
+
+    // Scoring counts every handle at the size of the first one.
+    let mut store = NetworkStore::<Tensor, Atom>::default();
+    let policy = ComponentSharingPolicy::new(0);
+    let aliases = ScalarAliases::default();
+    let mut sharing = SharingStore::new(&mut store, &policy, &aliases);
+    let component = |run: u64, first: usize, second: usize| {
+        tags::shared_definition(run, first) * parse!("x")
+            + tags::shared_definition(run, second) * parse!("y")
+    };
+    let mut sizes = Vec::new();
+    for run in [FIRST_RUN, last] {
+        sharing.interner.run = run;
+        for (first, second) in [(0, 1), (3, 20), (300, 70_000)] {
+            let view = component(run, first, second);
+            sizes.push(sharing.interner.scoring_bytes(view.as_view()));
+        }
+        // Handles of other executions are ordinary symbolic content.
+        let foreign = component(run ^ 1, 3, 20);
+        assert_eq!(
+            sharing.interner.scoring_bytes(foreign.as_view()),
+            foreign.as_view().get_byte_size()
+        );
+    }
+    assert!(sizes.iter().all(|&size| size == sizes[0]), "{sizes:?}");
+
+    // Round-trip `shared_definition_index` for 64-bit run IDs (including
+    // values above `u32::MAX` and both ends of `[FIRST_RUN, 2 * FIRST_RUN)`),
+    // ensuring decoding never narrows the run ID through `usize`.
+    for run in [0u64, u64::from(u32::MAX) + 1, FIRST_RUN, last] {
+        for index in [0usize, 15, 16, 1024] {
+            let handle = tags::shared_definition(run, index);
+            assert_eq!(
+                tags::shared_definition_index(handle.as_view()),
+                Some((run, index))
+            );
+        }
+    }
+    let negative_run = FunctionBuilder::new(SPENSO_TAG.shared_definition)
+        .add_arg(Atom::num(-1))
+        .add_arg(Atom::num(0))
+        .finish();
+    assert_eq!(tags::shared_definition_index(negative_run.as_view()), None);
+
+    // Enclosing `Add` and `Mul` header boundary regression: pick a term count
+    // where small definition indices keep the encoded payload below Symbolica's
+    // 255-byte header threshold while large indices cross it, growing the
+    // enclosing container header itself. `scoring_bytes` must still match.
+    sharing.interner.run = FIRST_RUN;
+    let sum_of_handles = |offset: usize, count: usize| {
+        let terms: Vec<Atom> = (0..count)
+            .map(|k| tags::shared_definition(FIRST_RUN, offset + k) * parse!("x"))
+            .collect();
+        Atom::sum(&terms)
+    };
+    let prod_of_handles = |offset: usize, count: usize| {
+        let factors: Vec<Atom> = (0..count)
+            .map(|k| tags::shared_definition(FIRST_RUN, offset + k))
+            .collect();
+        Atom::product(&factors)
+    };
+    let handle_delta = |offset: usize, count: usize| -> usize {
+        (0..count)
+            .map(|k| size(FIRST_RUN, offset + k).saturating_sub(size(FIRST_RUN, k)))
+            .sum()
+    };
+
+    let sum_boundary_count = (4..40)
+        .find(|&count| {
+            let small = sum_of_handles(0, count);
+            let big = sum_of_handles(100_000, count);
+            big.as_view().get_byte_size() - small.as_view().get_byte_size()
+                > handle_delta(100_000, count)
+        })
+        .expect("a sum crossing Symbolica's payload-length header boundary");
+    assert_eq!(
+        sharing
+            .interner
+            .scoring_bytes(sum_of_handles(0, sum_boundary_count).as_view()),
+        sharing
+            .interner
+            .scoring_bytes(sum_of_handles(100_000, sum_boundary_count).as_view()),
+    );
+
+    let prod_boundary_count = (4..40)
+        .find(|&count| {
+            let small = prod_of_handles(0, count);
+            let big = prod_of_handles(100_000, count);
+            big.as_view().get_byte_size() - small.as_view().get_byte_size()
+                > handle_delta(100_000, count)
+        })
+        .expect("a product crossing Symbolica's payload-length header boundary");
+    assert_eq!(
+        sharing
+            .interner
+            .scoring_bytes(prod_of_handles(0, prod_boundary_count).as_view()),
+        sharing
+            .interner
+            .scoring_bytes(prod_of_handles(100_000, prod_boundary_count).as_view()),
+    );
+}
+
+/// A sparse tensor storing, at each position of `stored` in that insertion
+/// order, a distinct sum whose subexpressions become shared definitions.
+fn sparse_sums(slots: &[LibrarySlot<AbstractIndex>], stored: &[usize], name: &str) -> Tensor {
+    let tensor = symbol!(name);
+    sparse_tensor(slots, stored.iter().copied(), |index| {
+        let index = index as i64;
+        (parse!("x") + function!(tensor, index)).pow(Atom::num(2)) * parse!("y")
+            + parse!("z") * function!(tensor, index + 1)
+    })
+}
+
+/// `S[a,b] T[b,c] u[a] v[c]` with sparse `S` and `T` whose components are
+/// inserted in the order of `stored`.
+fn sparse_sum_chain(stored: &[usize]) -> Net {
+    let [a, b, c] = [1, 2, 3].map(|index| euc(5, index));
+    Net::from_tensor(sparse_sums(&[a, b], stored, "S"))
+        * Net::from_tensor(sparse_sums(&[b, c], stored, "T"))
+        * dense(&[a], "u")
+        * dense(&[c], "v")
+}
+
+/// Pair-scoring inputs of every stored tensor after preparation, with the
+/// handles of the execution's run written as `RUN`.
+#[derive(Debug, PartialEq)]
+struct ScoringSnapshot {
+    definitions: Vec<String>,
+    profile: Option<SharingCostProfile>,
+    raw_profiles: Vec<TensorContractionProfile>,
+    costs: Vec<OperandCost>,
+    estimated_definitions: Vec<u128>,
+}
+
+fn scoring_snapshot(build: &impl Fn() -> Net, policy: &ComponentSharingPolicy) -> ScoringSnapshot {
+    let mut store = build().store;
+    let aliases = ScalarAliases::default();
+    let sharing = SharingStore::new(&mut store, policy, &aliases);
+    let run = sharing.interner.run.to_string();
+    let profile = sharing.sharing_cost_profile();
+    let tensors = 0..sharing.store.tensors.len();
+    let costs = tensors
+        .clone()
+        .map(|index| operand_cost::<Atom, _>(&sharing, &[ScaledTensorRef::tensor(index)], profile))
+        .collect::<Vec<_>>();
+    let estimated_definitions = costs
+        .iter()
+        .enumerate()
+        .flat_map(|(position, left)| {
+            costs[position + 1..].iter().map(move |right| {
+                let pair =
+                    TensorContractionPairEstimate::from_profiles(left.profile, right.profile, 25);
+                estimated_definitions_created(profile, left, right, &pair)
+            })
+        })
+        .collect();
+    ScoringSnapshot {
+        definitions: sharing
+            .interner
+            .definitions
+            .iter()
+            .map(|definition| definition.body.to_string().replace(&run, "RUN"))
+            .collect(),
+        profile,
+        raw_profiles: tensors
+            .map(|index| sharing.tensor(index).contraction_profile())
+            .collect(),
+        costs,
+        estimated_definitions,
+    }
+}
+
+/// Runs `body` with every interner created on this thread using the run
+/// `offset` steps into the run range.
+fn with_run_offset<R>(offset: u64, body: impl FnOnce() -> R) -> R {
+    FORCED_RUN_OFFSET.with(|forced| forced.set(Some(offset)));
+    let result = body();
+    FORCED_RUN_OFFSET.with(|forced| forced.set(None));
+    result
+}
+
+#[test]
+fn dag_scoring_ignores_run_identifiers_and_hash_order() {
+    let stored = (0..25)
+        .filter(|position| position % 12 != 0)
+        .collect::<Vec<_>>();
+    let reversed = stored.iter().rev().copied().collect::<Vec<_>>();
+    let interleaved = stored
+        .iter()
+        .filter(|position| *position % 2 == 0)
+        .chain(stored.iter().filter(|position| *position % 2 == 1))
+        .copied()
+        .collect::<Vec<_>>();
+    let policy = ComponentSharingPolicy::new(24);
+
+    let mut first: Option<(ScoringSnapshot, SharedRun)> = None;
+    for order in [&stored, &reversed, &interleaved] {
+        let build = || sparse_sum_chain(order);
+        for offset in [0, u64::MAX, 0x5eed, 1 << 40] {
+            let snapshot = with_run_offset(offset, || scoring_snapshot(&build, &policy));
+            assert!(
+                snapshot.definitions.len() > 20,
+                "{} definitions do not reach two-digit handle indices",
+                snapshot.definitions.len()
+            );
+            let shared = with_run_offset(offset, || run_shared::<MinDagWork>(&build, &policy));
+            match &first {
+                None => {
+                    assert_parity("sparse sums", &run_eager::<MinDagWork>(&build), &shared);
+                    first = Some((snapshot, shared));
+                }
+                Some((expected, expected_run)) => {
+                    let context = format!("offset {offset}, order {order:?}");
+                    assert_eq!(&snapshot, expected, "{context}");
+                    assert_eq!(shared.stats, expected_run.stats, "{context}");
+                    assert_eq!(shared.output.slots, expected_run.output.slots, "{context}");
+                    assert_eq!(
+                        shared.output.components, expected_run.output.components,
+                        "{context}"
+                    );
+                    let sorted = |run: &SharedRun| {
+                        let mut definitions = run.definitions();
+                        definitions.sort();
+                        definitions
+                    };
+                    assert_eq!(sorted(&shared), sorted(expected_run), "{context}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dag_work_falls_back_to_products_after_finite_field_bailout() {
+    let [a, b, c] = [1, 2, 3].map(|index| euc(3, index));
+    let build = move || {
+        Net::from_scalar(finite(3)) * dense(&[a, b], "A") * dense(&[b, c], "B") * dense(&[c], "w")
+    };
+    let shared = run_shared::<MinDagWork>(&build, &ComponentSharingPolicy::new(0));
+    assert_eq!(shared.stats.definitions, 0, "{:?}", shared.stats);
+    let eager = run_eager::<MinDagWork>(&build);
+    assert_eq!(shared.output.slots, eager.slots);
+    assert_eq!(resolved(&shared).components, eager.components);
+}
+
+/// Current resident set size of this process in KiB.
+fn rss_kib() -> Option<usize> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// One strategy's shared execution of a benchmark workload.
+struct DagMeasurement {
+    strategy: &'static str,
+    time: Duration,
+    stats: ComponentSharingStats,
+    shared_bytes: usize,
+    peak_rss_growth_kib: Option<usize>,
+}
+
+fn measure_shared<C>(
+    strategy: &'static str,
+    build: &impl Fn() -> Net,
+    policy: &ComponentSharingPolicy,
+    repetitions: usize,
+) -> DagMeasurement
+where
+    C: for<'a> ContractionStrategy<
+            SharingStore<'a, Tensor>,
+            Lib,
+            DummyKey,
+            DummyKey,
+            AbstractIndex,
+        >,
+{
+    let baseline = rss_kib();
+    reset_peak_rss();
+    let mut shared = run_shared::<C>(build, policy);
+    let peak_rss_growth_kib = peak_rss_kib()
+        .zip(baseline)
+        .map(|(peak, baseline)| peak.saturating_sub(baseline));
+    let mut time = Duration::MAX;
+    for _ in 0..repetitions {
+        let started = Instant::now();
+        shared = run_shared::<C>(build, policy);
+        time = time.min(started.elapsed());
+    }
+    DagMeasurement {
+        strategy,
+        time,
+        stats: shared.stats,
+        shared_bytes: shared.shared_bytes(),
+        peak_rss_growth_kib,
+    }
+}
+
+/// Compares the DAG-aware strategy with the result-rank and
+/// intermediate-cost strategies under component sharing. Parity of these
+/// shapes is asserted on smaller instances by
+/// `dag_work_execution_resolves_to_eager_execution`.
+#[test]
+#[ignore = "micro-benchmark; run with --run-ignored only --no-capture"]
+fn measure_dag_work_against_result_rank_and_intermediate_cost() {
+    let policy = ComponentSharingPolicy::default();
+    let repetitions = 3;
+    let workloads = [
+        Case::new("rank-misled chain dim=12", || rank_misled_chain(12, 2)),
+        Case::new("rank-misled chain dim=16", || rank_misled_chain(16, 2)),
+        Case::new("matrix chain dim=3 steps=5", || matrix_chain(3, 5)),
+        Case::new("matrix chain dim=4 steps=7", || matrix_chain(4, 7)),
+        Case::new("numeric sparse operand dim=8", || {
+            let [a, b, c, d] = [1, 2, 3, 4].map(|index| euc(8, index));
+            dense(&[a, b], "A")
+                * dense(&[b, c], "B")
+                * Net::from_tensor(sparse_tensor(&[c, d], (0..8).map(|i| 9 * i), |index| {
+                    Atom::num(index as i64 + 2)
+                }))
+                * dense(&[d], "v")
+        }),
+        Case::new("tree dim=6", || {
+            let [a, b, c, d] = [1, 2, 3, 4].map(|index| euc(6, index));
+            Net::from_tensor(dense_tensor(&[a, b, c], entry("T")))
+                * dense(&[a], "u")
+                * dense(&[b], "v")
+                * dense(&[c, d], "W")
+        }),
+    ];
+    // Register the workload symbols and warm the allocator before timing.
+    for Case { build, .. } in &workloads {
+        run_shared::<MinDagWork>(build, &policy);
+    }
+    for Case {
+        name: workload,
+        build,
+    } in &workloads
+    {
+        let measurements = [
+            measure_shared::<MinResultRank>("MinResultRank", build, &policy, repetitions),
+            measure_shared::<MinIntermediateCost>(
+                "MinIntermediateCost",
+                build,
+                &policy,
+                repetitions,
+            ),
+            measure_shared::<MinDagWork>("MinDagWork", build, &policy, repetitions),
+        ];
+        for measurement in measurements {
+            println!(
+                "dag work: workload=\"{workload}\" min_bytes={} strategy={} ms={:.3} \
+                 definitions={} retained_aliases={} result_and_alias_bytes={} \
+                 peak_rss_growth_kib={:?}",
+                policy.min_bytes,
+                measurement.strategy,
+                measurement.time.as_secs_f64() * 1e3,
+                measurement.stats.definitions,
+                measurement.stats.retained,
+                measurement.shared_bytes,
+                measurement.peak_rss_growth_kib,
+            );
+        }
     }
 }
