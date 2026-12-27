@@ -1393,32 +1393,40 @@ fn records_after_a_kill_and_over_two_halves() {
     let whole = workspace.root.join("whole.jsonl");
     workspace.records(&dots, &whole, "");
 
-    let killed = workspace.root.join("killed.jsonl");
-    let mut child = workspace
-        .command(
-            "state_killed",
-            &workspace.records_commands(&dots, &killed, ""),
-        )
-        // Nobody reads the output of a spawned run: a full pipe would stop it (the toy's two-loop graph alone
-        // writes about 40 kB of log lines before its record).
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let start = Instant::now();
-    while lines(&killed).is_empty() {
-        assert!(
-            start.elapsed() < Duration::from_secs(600),
-            "no record after 600 s"
-        );
-        assert!(child.try_wait().unwrap().is_none(), "the run ended early");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    child.kill().unwrap();
-    child.wait().unwrap();
-    assert!(!finished(&killed), "the run finished before the kill");
-    let recorded_before = lines(&killed).len();
-    assert!(recorded_before < graphs.len());
+    // On a quick machine the run can finish before the kill: then once more, with files of its own.
+    let (killed, recorded_before) = (0..50)
+        .find_map(|attempt| {
+            let killed = workspace.root.join(format!("killed_{attempt}.jsonl"));
+            let mut child = workspace
+                .command(
+                    &format!("state_killed_{attempt}"),
+                    &workspace.records_commands(&dots, &killed, ""),
+                )
+                // Nobody reads the output of a spawned run: a full pipe would stop it (the toy's two-loop graph alone
+                // writes about 40 kB of log lines before its record).
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            while lines(&killed).is_empty() {
+                assert!(
+                    start.elapsed() < Duration::from_secs(600),
+                    "no record after 600 s"
+                );
+                if let Some(status) = child.try_wait().unwrap() {
+                    assert!(finished(&killed), "the run ended early: {status}");
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // An error here only says that the process has ended.
+            let _ = child.kill();
+            child.wait().unwrap();
+            let recorded = lines(&killed).len();
+            (!finished(&killed) && recorded < graphs.len()).then_some((killed, recorded))
+        })
+        .expect("in 50 runs none was killed before it had finished");
     workspace.records(&dots, &killed, "--resume");
     assert_eq!(
         fs::read(&killed).unwrap(),
