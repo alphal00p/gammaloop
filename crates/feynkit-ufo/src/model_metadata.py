@@ -1,6 +1,7 @@
-"""Read parameter labels and retain the requested UFO source metadata."""
+"""Find a model, read parameter labels and retain the requested UFO source metadata."""
 
 import json
+import os
 from fractions import Fraction
 from pathlib import Path
 
@@ -20,45 +21,53 @@ def quantum_token(particle, field):
     return json.dumps(value)
 
 
-def model_metadata(input_model_path):
-    # Match the loader's local-path and bundled-model lookup order.
-    path = Path(input_model_path)
-    if not path.exists() and not path.is_absolute():
-        path = Path(DATA_PATH) / "models" / path
-    path = path.absolute()
-    if not path.exists():
+def resolve_model_path(input_model_path):
+    """Return the path to hand to the loader and, for a model file, its text."""
+    # Match the loader's lookup order and its choice between a file and a UFO directory.
+    path = input_model_path
+    if not os.path.isabs(path):
+        path = os.path.abspath(path)
+        if not os.path.exists(path):
+            path = os.path.abspath(os.path.join(DATA_PATH, "models", input_model_path))
+    if not os.path.exists(path):
         raise FileNotFoundError(path)
-    if path.suffix.lower() == ".json":
-        with path.open(encoding="utf-8") as source:
-            definition = json.load(source)
-            return (
-                [
+    if not path.upper().endswith(".JSON"):
+        return path, None
+    with open(path, encoding="utf-8") as source:
+        return path, source.read()
+
+
+def model_metadata(model_path, json_text):
+    if json_text is not None:
+        definition = json.loads(json_text)
+        return (
+            [
+                (
+                    parameter["name"],
                     (
-                        parameter["name"],
-                        (
-                            parameter.get("texname"),
-                            parameter.get("typstname"),
-                            parameter.get("mathmlname"),
-                        ),
-                    )
-                    for parameter in definition["parameters"]
-                ],
-                None,
-                {
-                    particle["name"]: tuple(
-                        quantum_token(particle, field)
-                        for field in ("charge", "y_charge", "y_charge_right")
-                    )
-                    for particle in definition["particles"]
-                },
-            )
+                        parameter.get("texname"),
+                        parameter.get("typstname"),
+                        parameter.get("mathmlname"),
+                    ),
+                )
+                for parameter in definition["parameters"]
+            ],
+            None,
+            {
+                particle["name"]: tuple(
+                    quantum_token(particle, field)
+                    for field in ("charge", "y_charge", "y_charge_right")
+                )
+                for particle in definition["particles"]
+            },
+        )
 
     from ufo_model_loader.raw import imported_ufo_module
 
     # The loader isolates same-name UFO imports. Retain this source module so
     # metadata never comes from a different module restored in sys.modules.
     # Context cleanup runs before the Rust caller registers symbolic printers.
-    with imported_ufo_module(path) as model:
+    with imported_ufo_module(Path(model_path)) as model:
         return (
             [
                 (
