@@ -2343,6 +2343,12 @@ impl Model {
                     }
                 }
             }
+            // `psibar gamma psi` has the antiparticle first. The coupling of a
+            // rule that declares the particle first belongs to the monomial of
+            // the other sign.
+            if vertex.odd_leg_order(self) == [matter, anti] {
+                interaction = -interaction;
+            }
             let interaction = interaction.expand();
             let coefficient = interaction.coefficient(&reference);
             if coefficient.is_zero() || !(interaction - &coefficient * structure).expand().is_zero()

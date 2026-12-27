@@ -1163,3 +1163,103 @@ fn a_model_beyond_version_one_is_recognized_by_each_declaration() {
         Some("'schema_version' 2")
     );
 }
+
+/// `psibar gamma psi A` written in all ways: which odd leg stands first in the
+/// file, and which one is declared first in the monomial. With the particle
+/// first in the monomial the coupling has the other sign, and the charge is
+/// the same.
+#[test]
+fn the_electric_charge_does_not_depend_on_the_writing_of_a_rule() {
+    // Two fermions of the charges -1 and 2/3; the rule of the first one is
+    // rewritten.
+    let model = |particle_leg_first: bool, declared: Option<bool>, coupling: &str| {
+        let particle = |name: &str, antiname: &str, pdg: i64, spin: i64, charge: &str| {
+            json!({
+                "pdg_code": pdg, "name": name, "antiname": antiname, "spin": spin, "color": 1,
+                "mass": "ZERO", "width": "ZERO", "texname": name, "antitexname": antiname,
+                "charge": charge, "ghost_number": 0, "lepton_number": 0, "y_charge": 0,
+                "propagating": true
+            })
+        };
+        let (legs, structure) = if particle_leg_first {
+            (["f", "f~", "A"], "FFV_particle_first")
+        } else {
+            (["f~", "f", "A"], "FFV_antiparticle_first")
+        };
+        let mut rule = json!({"name": "V_ffA", "particles": legs, "color_structures": ["1"],
+            "lorentz_structures": [structure], "couplings": [["GC_f"]]});
+        if let Some(particle_first) = declared {
+            rule["grassmann_order"] =
+                if particle_first == particle_leg_first { json!([0, 1]) } else { json!([1, 0]) };
+        }
+        let value = json!({
+            "schema_version": 2,
+            "name": "two_charges",
+            "restriction": null,
+            "orders": [{"name": "TOY", "expansion_order": 99, "hierarchy": 1}],
+            "parameters": [
+                {"name": "ZERO", "lhablock": null, "lhacode": null, "nature": "internal",
+                 "parameter_type": "real", "value": [0.0, 0.0], "expression": null},
+                {"name": "e0", "lhablock": "TOY", "lhacode": [1], "nature": "external",
+                 "parameter_type": "real", "value": [0.5, 0.0], "expression": null}
+            ],
+            "particles": [
+                particle("f", "f~", 11, 2, "-1"),
+                particle("f~", "f", -11, 2, "1"),
+                particle("h", "h~", 13, 2, "2/3"),
+                particle("h~", "h", -13, 2, "-2/3"),
+                particle("A", "A", 22, 3, "0")
+            ],
+            "propagators": [],
+            "lorentz_structures": [
+                {"name": "FFV_antiparticle_first", "spins": [2, 2, 3],
+                 "structure": "Gamma(idx(1,3),idx(1,1),idx(1,2))"},
+                {"name": "FFV_particle_first", "spins": [2, 2, 3],
+                 "structure": "Gamma(idx(1,3),idx(1,2),idx(1,1))"}
+            ],
+            "couplings": [
+                {"name": "GC_f", "expression": coupling, "orders": [["TOY", 1]], "value": null},
+                {"name": "GC_h", "expression": "2/3*1𝑖*e0", "orders": [["TOY", 1]],
+                 "value": null}
+            ],
+            "vertex_rules": [
+                rule,
+                {"name": "V_hhA", "particles": ["h~", "h", "A"], "color_structures": ["1"],
+                 "lorentz_structures": ["FFV_antiparticle_first"], "couplings": [["GC_h"]]}
+            ]
+        });
+        load(&value).unwrap()
+    };
+    let e0 = Atom::var(symbol!("UFO::e0"));
+    for particle_leg_first in [false, true] {
+        for declared in [None, Some(false), Some(true)] {
+            let (right, wrong) = if declared == Some(true) {
+                ("1𝑖*e0", "-1𝑖*e0")
+            } else {
+                ("-1𝑖*e0", "1𝑖*e0")
+            };
+            let writing = format!("particle leg first {particle_leg_first}, declared {declared:?}");
+            let model_of_the_term = model(particle_leg_first, declared, right);
+            for (name, charge) in [
+                ("f", -e0.clone()),
+                ("f~", e0.clone()),
+                ("h", &e0 * Atom::num((2, 3))),
+                ("A", Atom::Zero),
+            ] {
+                let particle = model_of_the_term.particle(name).unwrap();
+                let read = particle.electric_charge(&model_of_the_term);
+                assert_eq!(read.unwrap(), charge, "{writing}: {name}");
+            }
+            // The other sign of the coupling is the charge +1 of `f`, which
+            // disagrees with the rule of `h`.
+            let other = model(particle_leg_first, declared, wrong);
+            assert!(
+                matches!(
+                    other.particle("f").unwrap().electric_charge(&other),
+                    Err(ModelError::InconsistentElectricCharge { .. })
+                ),
+                "{writing}"
+            );
+        }
+    }
+}
