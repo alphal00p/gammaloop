@@ -6,7 +6,7 @@ use gammaloop_api::commands::integrate::RendererOption;
 use gammalooprs::graph::FeynmanGraph;
 use gammalooprs::processes::ProcessCollection;
 use gammalooprs::settings::global::OrientationPattern;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::f64::consts::PI;
 use std::fs;
 use symbolica::atom::Atom;
@@ -88,6 +88,68 @@ helicities = [0,0,0,0]
     Ok(())
 }
 
+/// Generate muon pair production from the command line, with orders, loops and options from
+/// `request`, and evaluate each of its `graphs` diagrams for one point and one set of helicities.
+/// The first entry is the version of the imported model.
+fn pair_production(
+    name: &str,
+    model: &str,
+    request: &str,
+    graphs: usize,
+) -> Result<(u32, Vec<Complex<f64>>)> {
+    let root = get_tests_workspace_path().join(name);
+    clean_test(&root);
+    fs::create_dir_all(&root)?;
+    let file = root.join("leptons.json");
+    fs::write(&file, model)?;
+    let mut cli = get_test_cli(None, root.join("state"), Some(name.to_owned()), true)?;
+    run_commands(
+        &mut cli,
+        &[
+            &format!("import model {}", file.display()),
+            "set global kv global.generation.evaluator.compile=false global.generation.evaluator.summed=false global.generation.evaluator.iterative_orientation_optimization=false global.generation.uv.subtract_uv=false global.generation.uv.generate_integrated=false global.generation.threshold_subtraction.enable_thresholds=false",
+            r#"set default-runtime string '
+[general]
+evaluator_method = "SingleParametric"
+integral_unit = "none"
+disable_flux_factor = true
+[subtraction]
+disable_threshold_subtraction = true
+[sampling]
+graphs = "summed"
+orientations = "summed"
+lmb_multichanneling = false
+lmb_channels = "summed"
+[kinematics]
+e_cm = 1.0
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[0.5,0.0,0.0,0.5],[0.5,0.0,0.0,-0.5],[0.5,0.3,0.0,0.4],"dependent"]
+helicities = [1,-1,1,-1]
+'"#,
+            &format!("generate amp e- e+ > mu- mu+ {request} -p tree -i leptons"),
+        ],
+    )?;
+    let values = (0..graphs)
+        .map(|graph| {
+            let (_, value) = Inspect {
+                process: Some(ProcessRef::Unqualified("tree".to_string())),
+                integrand_name: Some("leptons".to_string()),
+                point: vec![],
+                momentum_space: true,
+                graph_id: Some(graph),
+                ..Default::default()
+            }
+            .run(&mut cli.state)?;
+            Ok(value)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let version = cli.state.model.schema_version();
+    clean_test(&root);
+    Ok((version, values))
+}
+
 #[test]
 fn a_vertex_rule_gives_one_amplitude_for_both_orders_of_its_fermions() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
@@ -122,13 +184,184 @@ fn a_vertex_rule_gives_one_amplitude_for_both_orders_of_its_fermions() -> Result
 
     let mut values = Vec::new();
     for (version, model) in [(1, version_1.to_json()?), (2, version_2.to_string())] {
-        let test_name = format!("fermion_order_version_{version}");
-        let root = get_tests_workspace_path().join(&test_name);
+        let name = format!("fermion_order_version_{version}");
+        let (schema_version, value) = pair_production(&name, &model, "[{0}]", 1)?;
+        assert_eq!(schema_version, version);
+        values.extend(value);
+    }
+    let [expected, found] = values.as_slice() else {
+        panic!("two versions were evaluated")
+    };
+    assert!(expected.norm_squared() > 1.0e-6, "{expected:e}");
+    assert!(
+        (*found - *expected).norm_squared() < 1.0e-24 * expected.norm_squared(),
+        "{found:e} and {expected:e}"
+    );
+    Ok(())
+}
+
+/// Two counterterms that multiply the tree amplitude by the squared charge: one of the electron
+/// vertex, and one of the photon line, whose insertion cancels a propagator.
+#[test]
+fn a_counterterm_gives_the_amplitude_of_the_same_rule_in_version_1() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    let sm = Model::standard_model();
+    let trees = sm.qed_sector([sm.particle_id("e-")?, sm.particle_id("mu-")?])?;
+    let charge = trees
+        .parameter("ee")?
+        .value
+        .expect("the charge has a value")
+        .re;
+    let mut version_1 = serde_json::to_value(&trees)?;
+    let rules = version_1["vertex_rules"].as_array_mut().unwrap();
+    let electron = (rules.iter())
+        .find(|rule| rule["particles"] == json!(["e+", "e-", "a"]))
+        .unwrap();
+    let mut vertex = electron.clone();
+    vertex["name"] = json!("VERTEX_CT");
+    vertex["couplings"] = json!([["GC_VERTEX_CT"]]);
+    let photon = json!({
+        "name": "PHOTON_CT", "particles": ["a", "a"], "color_structures": ["1"],
+        "lorentz_structures": ["VV"], "couplings": [["GC_PHOTON_CT"]]
+    });
+    rules.extend([vertex, photon]);
+    for (list, entry) in [
+        (
+            "orders",
+            json!({"name": "CT", "expansion_order": 99, "hierarchy": 1}),
+        ),
+        (
+            "lorentz_structures",
+            json!({"name": "VV", "spins": [3, 3], "structure": "P(-1,1)*P(-1,1)*Metric(1,2)"}),
+        ),
+        (
+            "couplings",
+            json!({"name": "GC_VERTEX_CT", "expression": "-1𝑖*ee^3", "orders": [["QED", 3], ["CT", 1]],
+                   "value": [0.0, -charge.powi(3)]}),
+        ),
+        (
+            "couplings",
+            json!({"name": "GC_PHOTON_CT", "expression": "1𝑖*ee^2", "orders": [["QED", 2], ["CT", 1]],
+                   "value": [0.0, charge.powi(2)]}),
+        ),
+    ] {
+        version_1[list].as_array_mut().unwrap().push(entry);
+    }
+    let mut version_2 = version_1.clone();
+    version_2["schema_version"] = json!(2);
+    for order in version_2["orders"].as_array_mut().unwrap() {
+        if order["name"] == "CT" {
+            order["kind"] = json!("loop_counterterm");
+        }
+    }
+    for rule in version_2["vertex_rules"].as_array_mut().unwrap() {
+        if rule["particles"] != json!(["a", "a"]) {
+            rule["grassmann_order"] = json!([0, 1]);
+        }
+        if rule["name"].as_str().unwrap().ends_with("_CT") {
+            rule["role"] = json!("ct_finite");
+            rule["loop_order"] = json!(1);
+        }
+    }
+    let [trees, version_1, version_2] = [
+        trees.to_json()?,
+        version_1.to_string(),
+        version_2.to_string(),
+    ];
+    let evaluate = |name: &str, model: &str, request: &str, graphs: usize| {
+        pair_production(&format!("counterterms_{name}"), model, request, graphs)
+    };
+
+    // A request that does not name the order has the tree diagram alone.
+    let (_, tree) = evaluate("tree", &trees, "[{0}]", 1)?;
+    for (name, request) in [("default", "[{0}]"), ("zero", "CT==0 [{0}]")] {
+        assert_eq!(evaluate(name, &version_2, request, 1)?, (2, tree.clone()));
+    }
+    // The rule with two legs needs no bound on the vertices.
+    let (_, expected) = evaluate("version_1", &version_1, "CT==1 [{0}]", 2)?;
+    let (_, found) = evaluate("version_2", &version_2, "CT==1 [{0}]", 2)?;
+    assert_eq!(found, expected);
+    for value in found {
+        let product = tree[0] * Complex::new(charge.powi(2), 0.0);
+        assert!(
+            (value - product).norm_squared() < 1.0e-20 * product.norm_squared(),
+            "{value:e} and {product:e}"
+        );
+    }
+
+    let selected = "[{0}] --allowed-vertex-interactions VERTEX_CT";
+    let error = evaluate("refused", &version_2, selected, 1).unwrap_err();
+    let error = format!("{error:?}");
+    assert!(error.contains("Ask for a power of 'CT'"), "{error}");
+    Ok(())
+}
+
+/// The process of an imported graph is inferred from its legs and loops, and does not name the
+/// order of a counterterm in it. The counterterm here is twice the vertex of the same particles.
+#[test]
+fn an_imported_forward_graph_keeps_its_counterterm() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    let scalars = gammaloop_integration_tests::workspace_root()
+        .join("assets/models/json/scalars/scalars.json");
+    let mut version_1: Value = serde_json::from_str(&fs::read_to_string(scalars)?)?;
+    let mut rule = (version_1["vertex_rules"].as_array().unwrap().iter())
+        .find(|rule| rule["name"] == "V_3_SCALAR_002")
+        .unwrap()
+        .clone();
+    rule["name"] = json!("V_CT");
+    rule["couplings"] = json!([["CT_COUPLING"]]);
+    for (list, entry) in [
+        ("vertex_rules", rule),
+        (
+            "orders",
+            json!({"name": "CT", "expansion_order": 99, "hierarchy": 1}),
+        ),
+        (
+            "couplings",
+            json!({"name": "CT_COUPLING", "expression": "-2𝑖*lam", "value": [0.0, -2.0],
+                   "orders": [["QCD", 1], ["CT", 1]]}),
+        ),
+    ] {
+        version_1[list].as_array_mut().unwrap().push(entry);
+    }
+    let mut version_2 = version_1.clone();
+    version_2["schema_version"] = json!(2);
+    for (list, name, entries) in [
+        ("orders", "CT", json!({"kind": "loop_counterterm"})),
+        (
+            "vertex_rules",
+            "V_CT",
+            json!({"role": "ct_finite", "loop_order": 1}),
+        ),
+    ] {
+        let entry = (version_2[list].as_array_mut().unwrap().iter_mut())
+            .find(|entry| entry["name"] == name)
+            .unwrap();
+        for (key, value) in entries.as_object().unwrap() {
+            entry[key] = value.clone();
+        }
+    }
+
+    let evaluate = |version: u32, model: &Value, rule: &str| -> Result<Complex<f64>> {
+        let name = format!("imported_{rule}_version_{version}");
+        let root = get_tests_workspace_path().join(&name);
         clean_test(&root);
         fs::create_dir_all(&root)?;
-        let file = root.join("leptons.json");
-        fs::write(&file, model)?;
-        let mut cli = get_test_cli(None, root.join("state"), Some(test_name), true)?;
+        let file = root.join("scalars.json");
+        fs::write(&file, model.to_string())?;
+        let mut cli = get_test_cli(None, root.join("state"), Some(name), true)?;
+        let dot = format!(
+            r#"digraph bubble {{
+                final_state="scalar_0,scalar_0";
+                ext0 [style=invis is_cut=0];
+                a [int_id="V_3_SCALAR_002"];
+                b [int_id="{rule}"];
+                ext0 -> a [particle=scalar_2];
+                b -> ext0 [particle=scalar_2];
+                a -> b [particle=scalar_0];
+                a -> b [particle=scalar_0];
+            }}"#
+        );
         run_commands(
             &mut cli,
             &[
@@ -138,7 +371,6 @@ fn a_vertex_rule_gives_one_amplitude_for_both_orders_of_its_fermions() -> Result
 [general]
 evaluator_method = "SingleParametric"
 integral_unit = "none"
-disable_flux_factor = true
 [subtraction]
 disable_threshold_subtraction = true
 [sampling]
@@ -147,36 +379,39 @@ orientations = "summed"
 lmb_multichanneling = false
 lmb_channels = "summed"
 [kinematics]
-e_cm = 1.0
+e_cm = 2.0
 [kinematics.externals]
 type = "constant"
 [kinematics.externals.data]
-momenta = [[0.5,0.0,0.0,0.5],[0.5,0.0,0.0,-0.5],[0.5,0.3,0.0,0.4],"dependent"]
-helicities = [1,-1,1,-1]
+momenta = [[2.0,0.0,0.0,0.0]]
+helicities = [0]
 '"#,
-                "generate amp e- e+ > mu- mu+ [{0}] -p tree -i leptons",
+                &format!("import graphs --inline-dot \"\"\"{dot}\"\"\" -p decay -i forward"),
+                "generate existing -p decay -i forward",
             ],
         )?;
         assert_eq!(cli.state.model.schema_version(), version);
         let (_, value) = Inspect {
-            process: Some(ProcessRef::Unqualified("tree".to_string())),
-            integrand_name: Some("leptons".to_string()),
-            point: vec![],
+            process: Some(ProcessRef::Unqualified("decay".to_string())),
+            integrand_name: Some("forward".to_string()),
+            point: vec![0.17, -0.09, 0.13],
             momentum_space: true,
             graph_id: Some(0),
             ..Default::default()
         }
         .run(&mut cli.state)?;
         clean_test(&root);
-        values.push(value);
-    }
-    let [expected, found] = values.as_slice() else {
-        panic!("two versions were evaluated")
+        Ok(value)
     };
-    assert!(expected.norm_squared() > 1.0e-6, "{expected:e}");
+    let tree = evaluate(2, &version_2, "V_3_SCALAR_002")?;
+    let expected = evaluate(1, &version_1, "V_CT")?;
+    let found = evaluate(2, &version_2, "V_CT")?;
+    assert_eq!(found, expected);
+    assert!(tree.norm_squared() > 0.0);
+    let twice = tree * Complex::new(2.0, 0.0);
     assert!(
-        (*found - *expected).norm_squared() < 1.0e-24 * expected.norm_squared(),
-        "{found:e} and {expected:e}"
+        (found - twice).norm_squared() < 1.0e-20 * twice.norm_squared(),
+        "{found:e} and {twice:e}"
     );
     Ok(())
 }
