@@ -1517,9 +1517,10 @@ html:not(.js) :is(.hero-slice-svg, .hero-slice-hud) { display: none; }
 html:not(.js) .contract-controls { display: none; }
 html:not(.js) .tensor-stage .mu-hit { cursor: default; }
 
-:is(.portal-landing, #overview) { position: relative; }
-.portal-landing { overflow-x: clip; }
-:is(.portal-landing, #overview) > :not(.hero-slice-stage) { position: relative; z-index: 1; }
+.portal-landing { position: relative; overflow-x: clip; }
+/* Landing sections stack above the hero pile's stage. Inside the hero, the copy
+   keeps its own higher z-index so its buttons win hit testing over the stage. */
+.portal-landing > * { position: relative; z-index: 1; }
 
 /* Six-package strip. Library cards keep their inline crate list. */
 .portal-packages:not(.portal-project-card .portal-packages) {
