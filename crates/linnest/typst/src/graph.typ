@@ -328,8 +328,10 @@
 ///   are parsed into edge geometry fields; except for `pin`, they also remain
 ///   available as statements. The `pos-x-set` and `pos-y-set` record fields
 ///   identify explicitly supplied axes, including partial placements; @dot
-///   preserves them as canonical Linnest DOT extension attributes. Other edge
-///   attributes are preserved as edge statements.
+///   preserves them as canonical Linnest DOT extension attributes. The
+///   `label-pos-set` record field is `true` when `label-pos` was authored and
+///   `false` when layout computed it; @dot preserves it the same way. Other
+///   edge attributes are preserved as edge statements.
 ///
 /// ````example
 /// #let src = ```dot
@@ -918,6 +920,15 @@
   /// CeTZ content style for edge labels. Its padding contributes to measured
   /// edge-label size. -> dictionary | function
   edge-label-style: (:),
+  /// Half-edge label content or callback used as the `draw` default. A callback
+  /// receives the half-edge record extended with `side` and `edge`. Half-edge
+  /// labels are not measured for layout.
+  /// -> none | content | string | function
+  half-edge-label: none,
+  /// Half-edge label style or callback used as the `draw` default; see
+  /// `draw(half-edge-label-style:)` for its placement keys.
+  /// -> dictionary | function | none
+  half-edge-label-style: (:),
 ) = {
   _impl.style(graph_, (
     scope: scope,
@@ -930,6 +941,8 @@
     sink-style: sink-style,
     edge-label: edge-label,
     edge-label-style: edge-label-style,
+    half-edge-label: half-edge-label,
+    half-edge-label-style: half-edge-label-style,
   ))
 }
 

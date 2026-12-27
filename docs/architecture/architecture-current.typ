@@ -511,6 +511,11 @@ including portable render trees.
 FeynKit graph figures and GammaLoop drawings share the canonical particle-to-style
 mapping and Typst physics callbacks. Line patterns and labels derive from model
 metadata; the Python host embeds those same styles for standalone notebook rendering.
+Optional half-edge labels show the native half-edge ID, the tensor indices the numerator
+attaches to that half-edge, or both. `Particle::half_edge_tensor_indices` derives the
+indices from the UFO spin and color codes, and `feynkit-graph` prints them with
+`idenso::display`; the
+#link("gammaloop-drawing-architecture.typ")[drawing architecture] specifies both modes.
 The Python graph APIs share `linnet-render-py`, which renders native SVG through
 Linnest and loads verified font resources supplied by the host. The application
 retains its separate Typst drawing workflow.

@@ -3247,6 +3247,7 @@ mod tests {
     use pyo3::{Bound, Python};
 
     use crate::amplitude::PyAmplitude;
+    use crate::display;
 
     use super::{
         Collection, Comparison, Event, Link, Request, Source, Topology, range, shortened,
@@ -3689,7 +3690,10 @@ assert built._repr_mimebundle_(include=["text/plain"]) == plain
 grouped = built.group(fk.diagram.Grouping("identical"))
 browser = Browser(grouped)
 assert browser.view["drawer"]["wireframe"] is None
-assert browser.view["list"]["rows"][0]["thumbnail"].startswith("<svg")
+thumbnail = browser.view["list"]["rows"][0]["thumbnail"]
+assert thumbnail.startswith("<svg")
+# Thumbnails inline beside other diagrams, so they carry no theme rules.
+assert "<style" not in thumbnail and "feynkit-diagram-svg" not in thumbnail, thumbnail
 assert sum(int(count) for _, count in browser.walk()) == len(grouped)
 assert browser.view["list"]["noun"] == "shapes"
 
@@ -3989,6 +3993,29 @@ with Unavailable("typst"):
                 "a"
             ),
             "<animate/><b/>"
+        );
+    }
+
+    /// The browser sanitizer keeps half-edge leaders pointer-transparent: it
+    /// allows their `pointer-events` attribute, and `themed_svg`'s scoped rule
+    /// restating it passes its stylesheet scoping.
+    #[test]
+    fn sanitized_half_edge_leaders_stay_pointer_transparent() {
+        let script = include_str!("explorer.js");
+        let start = script.find("const ALLOWED_ATTRS = new Set([").unwrap();
+        let allowed = &script[start..start + script[start..].find("]);").unwrap()];
+        assert!(allowed.contains("'pointer-events'"));
+        // `SCOPED_SELECTOR` accepts selectors opening with the themed class.
+        assert!(script.contains(
+            r"const SCOPED_SELECTOR =
+  /^(?:\.feynkit-diagram-svg(?=$|[\s.:\[>~+])"
+        ));
+        let themed = display::themed_svg(
+            r#"<svg viewBox="0 0 1 1"><g class="linnet-half-edge-leader" pointer-events="none"/></svg>"#
+                .to_owned(),
+        );
+        assert!(
+            themed.contains(".feynkit-diagram-svg .linnet-half-edge-leader{pointer-events:none}")
         );
     }
 
