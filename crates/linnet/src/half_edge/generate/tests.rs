@@ -856,6 +856,123 @@ fn loop_ranges_and_low_degree_vertices() {
     check_canonical(&diagrams);
 }
 
+/// The graphs of `fixture` with their symmetry factors, with at most `max_vertices` vertices or with
+/// the bound that follows from its weights, and the most vertices of a graph.
+fn factors_and_size(fixture: Fixture, max_vertices: Option<usize>) -> (SymmetryFactors, usize) {
+    let diagrams = run(configure(fixture, |query| {
+        let structure = Structure {
+            max_vertices,
+            ..query.structure.clone()
+        };
+        query.structure(structure)
+    }));
+    let size = diagrams.iter().map(|d| d.graph().n_live()).max();
+    (symmetry_factors(&diagrams), size.unwrap_or(0))
+}
+
+#[test]
+fn a_weight_maximum_bounds_the_vertices_of_low_degree() {
+    // Degrees, one weight per degree, its maximum, the labels of the legs, the loops, and the
+    // most vertices that `2 L - 2 + legs = sum (degree - 2)` leaves: some graph has as many.
+    type Case<'a> = (&'a [usize], &'a [i32], i32, &'a [u8], usize, usize);
+    let cases: [Case; 10] = [
+        // two cubic vertices and two mass insertions
+        (&[3, 2], &[0, 1], 2, &[1, 2], 1, 4),
+        (&[3, 2], &[1, 2], 6, &[1, 2], 1, 4),
+        (&[3, 2], &[0, 1], 0, &[1, 2], 1, 2),
+        // two cubic rules: the search lists these graphs in another order with a wider bound
+        (&[2, 3, 3], &[1, 0, 0], 2, &[1, 2], 1, 4),
+        // a chain of insertions, and a ring of them
+        (&[2], &[1], 3, &[1, 2], 0, 3),
+        (&[2], &[2], 7, &[], 1, 3),
+        // every vertex of degree one needs a further cubic vertex
+        (&[3, 1], &[0, 1], 2, &[1, 2], 0, 4),
+        (&[3, 1, 2], &[0, 1, 1], 2, &[1, 2], 0, 4),
+        // quartic vertices are half as many, and two of degree one need one of them
+        (&[4, 1], &[0, 1], 2, &[1, 2], 0, 3),
+        (&[4, 2], &[0, 1], 1, &[1, 2], 2, 3),
+    ];
+    for (degrees, weights, maximum, labels, loops, size) in cases {
+        let fixture = || {
+            let fixture = weighted(phi(degrees, labels), weights.iter().copied(), ..=maximum);
+            configure(fixture, |query| query.loops(loops..=loops))
+        };
+        let derived = factors_and_size(fixture(), None);
+        assert_eq!(derived.1, size, "{degrees:?} {weights:?} <= {maximum}");
+        assert_eq!(derived, factors_and_size(fixture(), Some(size + 3)));
+    }
+    // two weights that each limit one of the two rules
+    let two = || {
+        let fixture = weighted(phi(&[3, 2, 1], &[1, 2]), [0, 1, 0], ..=1);
+        configure(weighted(fixture, [0, 0, 1], ..=1), |query| {
+            query.loops(0..=1)
+        })
+    };
+    let derived = factors_and_size(two(), None);
+    assert_eq!(derived.1, 2 + 1 + 2);
+    assert_eq!(derived, factors_and_size(two(), Some(8)));
+    // a number of vertices is a weight too
+    let counted = || {
+        configure(phi(&[3, 2], &[1, 2]), |query| {
+            query.loops(1..=1).count(Countable::Vertices(vec![1]), ..=2)
+        })
+    };
+    let derived = factors_and_size(counted(), None);
+    assert_eq!(derived.1, 4);
+    assert_eq!(derived, factors_and_size(counted(), Some(7)));
+}
+
+#[test]
+fn a_stated_vertex_bound_is_not_replaced_by_a_smaller_one() {
+    // The search completes a graph with all its pendants at once if the bound leaves room for no
+    // more vertices than these, so the bound decides how the vertices are numbered. The weights do
+    // not: with the same bound, they select from the graphs of a run without them.
+    let trees = |max_vertices| {
+        configure(phi(&[2, 3], &[1, 2, 3, 4]), |query| {
+            let structure = Structure {
+                max_vertices,
+                ..query.structure.clone()
+            };
+            query.structure(structure).loops(0..=0)
+        })
+    };
+    let numbered = |fixture: Fixture| -> Vec<_> {
+        (run(fixture).iter())
+            .map(|d| (d.rules().to_vec(), edges_and_legs(d.graph())))
+            .collect()
+    };
+    let two_insertions = |max_vertices| weighted(trees(max_vertices), [1, 0], 2..=2);
+    let mut selected = numbered(trees(Some(5)));
+    selected.retain(|(rules, _)| rules.iter().filter(|&&rule| rule == 0).count() == 2);
+    // three trees with five lines each, which take two insertions in 15 ways
+    assert_eq!(selected.len(), 3 * 15);
+    let stated = numbered(two_insertions(Some(5)));
+    assert_eq!(stated, selected);
+    // without a stated bound, two cubic vertices and two insertions are the most
+    let derived = numbered(two_insertions(None));
+    assert_eq!(derived, numbered(two_insertions(Some(4))));
+    assert_eq!(derived.len(), stated.len());
+    assert_ne!(derived, stated);
+}
+
+#[test]
+fn low_degree_vertices_without_a_weight_maximum_need_a_vertex_bound() {
+    let mixed = || configure(phi(&[3, 2, 2], &[1, 2]), |query| query.loops(1..=1));
+    let phi32 = || configure(phi(&[3, 2], &[1, 2]), |query| query.loops(1..=1));
+    for fixture in [
+        // one of the two insertions carries no weight
+        weighted(mixed(), [0, 1, 0], ..=1),
+        // no maximum
+        weighted(phi32(), [0, 1], 1..),
+        // a cubic vertex makes room for one more insertion
+        weighted(phi32(), [-1, 1], ..=1),
+        // a finite weight, but no loop order
+        weighted(phi(&[3, 2], &[1, 2]), [0, 1], ..=1),
+    ] {
+        assert_eq!(plan_error(fixture), Some(GenerationError::Unbounded));
+    }
+}
+
 #[test]
 fn trees_of_every_degree() {
     // one signature per degree: the free trees, OEIS A000055 by number of vertices
@@ -1232,6 +1349,23 @@ fn canonical_forms(diagrams: &[Diagram<u8, u8>]) -> Vec<CanonicalForm<usize, u8,
         .iter()
         .map(|d| d.canonical_form().clone())
         .collect()
+}
+
+/// The symmetry factor of each graph by its canonical form, without the order of the graphs.
+type SymmetryFactors = BTreeMap<CanonicalForm<usize, u8, Option<u8>>, u128>;
+
+/// The [`SymmetryFactors`] of `diagrams`, in which every graph occurs once.
+fn symmetry_factors(diagrams: &[Diagram<u8, u8>]) -> SymmetryFactors {
+    let mut factors = BTreeMap::new();
+    for diagram in diagrams {
+        let form = diagram.canonical_form().clone();
+        let factor = diagram.symmetry_factor().unwrap();
+        assert!(
+            factors.insert(form, factor).is_none(),
+            "duplicate canonical representative"
+        );
+    }
+    factors
 }
 
 type View<'a> = super::view::View<'a, u8, u8>;
@@ -1812,28 +1946,13 @@ fn assert_filtered_budgets_prune_like_post_filter(
         .into_iter()
         .filter(|d| budgets.iter().all(|b| b.admits(d)))
         .collect();
-    let exact = |diagrams: &[Diagram<u8, u8>]| {
-        let mut entries = BTreeMap::new();
-        for diagram in diagrams {
-            assert!(
-                entries
-                    .insert(
-                        diagram.canonical_form().clone(),
-                        diagram.symmetry_factor().unwrap(),
-                    )
-                    .is_none(),
-                "duplicate canonical representative: {budgets:?}"
-            );
-        }
-        entries
-    };
-    let expected = exact(&post);
-    assert_eq!(exact(&pruned), expected, "{budgets:?}");
+    let expected = symmetry_factors(&post);
+    assert_eq!(symmetry_factors(&pruned), expected, "{budgets:?}");
     let parallel = budgeted_run(
         &with_pruning(budgeted(), filter),
         &Run::default().parallel(true),
     );
-    assert_eq!(exact(&parallel), expected, "{budgets:?}");
+    assert_eq!(symmetry_factors(&parallel), expected, "{budgets:?}");
     assert_eq!(
         canonical_forms(&parallel),
         canonical_forms(&pruned),
@@ -2053,6 +2172,63 @@ proptest! {
             Budget::Count(count, [min, min + width])
         }));
         assert_budgets_prune_like_post_filter(generator, &budgets);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    /// The bound that follows from the maxima of random weights loses no graph: the graphs and
+    /// their symmetry factors are those of a run without weights, with an explicit bound that no
+    /// graph within the maxima exceeds, of which the sums of the weights are taken afterwards. The
+    /// order of the graphs depends on the bound and is not compared. Most rules carry one weight or
+    /// none, so that in part of the cases a graph has as many vertices as the bound allows, among
+    /// them graphs in which vertices with one leg make room for one of higher degree.
+    #[test]
+    fn weight_maxima_lose_no_graph_with_low_degree_vertices(
+        low in proptest::collection::vec(
+            (1usize..=2, prop_oneof![
+                Just([0, 0]), Just([1, 0]), Just([2, 0]), Just([0, 1]), Just([0, 2]), Just([1, 1]),
+            ]),
+            1..=2),
+        high in proptest::collection::vec(
+            (3usize..=4, prop_oneof![4 => Just([0, 0]), 1 => Just([1, 0]), 1 => Just([0, 1])]),
+            0..=2),
+        maxima in (0i32..=2, 0i32..=1),
+        n_legs in 0u8..=2,
+        loops in 0usize..=1,
+    ) {
+        let rules: Vec<_> = low.iter().chain(&high).copied().collect();
+        let degrees: Vec<_> = rules.iter().map(|rule| rule.0).collect();
+        let labels: Vec<_> = (1..=n_legs).collect();
+        let budgets = [(0, maxima.0), (1, maxima.1)].map(|(weight, maximum)| {
+            Budget::Weight(rules.iter().map(|rule| rule.1[weight]).collect(), [0, maximum])
+        });
+        let unweighted = |max_vertices| {
+            configure(phi(&degrees, &labels), |query| {
+                let structure = Structure { max_vertices, ..query.structure.clone() };
+                query.structure(structure).loops(loops..=loops)
+            })
+        };
+        let derived = || budgets.iter().fold(unweighted(None), |g, budget| budget.apply(g));
+        let unbounded = low.iter().any(|rule| rule.1 == [0, 0]);
+        if plan_error(derived()) == Some(GenerationError::Unbounded) {
+            assert!(unbounded);
+            return Ok(());
+        }
+        assert!(!unbounded);
+        // Each vertex of low degree adds one or more to a sum. One with a single leg makes room for
+        // at most one more vertex of a higher degree.
+        let most_low = (maxima.0 + maxima.1) as usize;
+        let leaves = if low.iter().any(|rule| rule.0 == 1) { most_low } else { 0 };
+        let most_high = (leaves + 2 * loops + n_legs as usize).saturating_sub(2);
+        let explicit = (most_low + most_high).max(1);
+        assert_budgets_prune_like_post_filter(|| unweighted(Some(explicit)), &budgets);
+        let stated = budgets.iter().fold(unweighted(Some(explicit)), |g, budget| budget.apply(g));
+        assert_eq!(
+            symmetry_factors(&budgeted_run(&derived(), &Run::default())),
+            symmetry_factors(&budgeted_run(&stated, &Run::default())),
+        );
     }
 }
 

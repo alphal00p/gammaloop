@@ -220,7 +220,9 @@ pub struct Structure {
     pub self_loops: bool,
     /// Allow bridges with no external leg on one side, including vacuum bridges.
     pub zero_flow_edges: bool,
-    /// Required when a rule has degree at most two; otherwise a finite loop bound also suffices.
+    /// A finite loop bound also suffices if every rule of degree at most two carries a weight
+    /// with a maximum, see [`Query::weight`], that no rule carries with a negative value. The
+    /// bound that follows from these maxima does not replace a wider one that is stated here.
     pub max_vertices: Option<usize>,
 }
 

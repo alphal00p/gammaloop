@@ -265,6 +265,31 @@ impl Budgets {
         })
     }
 
+    /// An upper bound on the number of vertices of degree two or less in a graph within the
+    /// ranges. Such a vertex does not use up the loop order, so only a weight can bound their
+    /// number: one that is negative for no signature, and whose sum has a maximum. `None` if some
+    /// signature of that degree carries no such weight.
+    pub(crate) fn most_low_degree_vertices(&self) -> Option<usize> {
+        if self.n_weights == 0 {
+            return None;
+        }
+        // Per weight, the least one among the signatures whose number it bounds.
+        let mut least = vec![None; self.n_weights];
+        for class in self.classes.iter().filter(|class| class[0] <= 0) {
+            let weights = &class[1..];
+            let (_, w) = (0..self.n_weights)
+                .filter(|&w| weights[w] > 0 && self.ranges[w][1] < i64::MAX)
+                .filter(|&w| self.classes.iter().all(|class| class[1 + w] >= 0))
+                .map(|w| (self.ranges[w][1] / i64::from(weights[w]), w))
+                .min()?;
+            least[w] = Some(least[w].map_or(weights[w], |least: i32| least.min(weights[w])));
+        }
+        let most = (least.iter().zip(&self.ranges))
+            .filter_map(|(least, range)| Some(range[1].max(0) / i64::from((*least)?)))
+            .fold(0, i64::saturating_add);
+        Some(usize::try_from(most).unwrap_or(usize::MAX))
+    }
+
     /// Some multiset of between one and `max_vertices` signatures has `sum (degree - 2) =
     /// excess` and weights summing into their ranges: a necessary condition for a graph of the
     /// loop order with that `excess`. Sums that only grow (or only shrink) are dropped once past
