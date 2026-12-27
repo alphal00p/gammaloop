@@ -14408,6 +14408,257 @@ mod tests {
         }
     }
 
+    /// Innermost `selectors { declarations }` blocks of a stylesheet in source order,
+    /// including those nested in at-rules.
+    fn css_rule_blocks(stylesheet: &str) -> Vec<(String, String)> {
+        let comment = Regex::new(r"(?s)/\*.*?\*/").unwrap();
+        let block = Regex::new(r"([^{}]*)\{([^{}]*)\}").unwrap();
+        let stylesheet = comment.replace_all(stylesheet, "");
+        block
+            .captures_iter(&stylesheet)
+            .map(|rule| {
+                let prelude = &rule[1];
+                let selectors = prelude.rsplit_once(';').map_or(prelude, |(_, last)| last);
+                (selectors.trim().to_owned(), rule[2].to_owned())
+            })
+            .collect()
+    }
+
+    /// Pieces of `text` between separator characters outside parentheses and attribute
+    /// brackets, trimmed, without empty pieces.
+    fn split_top_level(text: &str, is_separator: impl Fn(char) -> bool) -> Vec<&str> {
+        let mut depth = 0usize;
+        let mut start = 0;
+        let mut pieces = Vec::new();
+        for (index, character) in text.char_indices() {
+            match character {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth = depth.saturating_sub(1),
+                _ if depth == 0 && is_separator(character) => {
+                    pieces.push(&text[start..index]);
+                    start = index + character.len_utf8();
+                }
+                _ => {}
+            }
+        }
+        pieces.push(&text[start..]);
+        pieces
+            .into_iter()
+            .map(str::trim)
+            .filter(|piece| !piece.is_empty())
+            .collect()
+    }
+
+    /// A compound selector without its parenthesised arguments and attribute selectors,
+    /// so `:not(.a)` and `[data-x=".b"]` contribute no classes.
+    fn outside_brackets(compound: &str) -> String {
+        let mut depth = 0usize;
+        compound
+            .chars()
+            .filter(|&character| {
+                let outside = depth == 0;
+                match character {
+                    '(' | '[' => depth += 1,
+                    ')' | ']' => depth = depth.saturating_sub(1),
+                    _ => return outside,
+                }
+                false
+            })
+            .collect()
+    }
+
+    /// A compound selector without its parenthesised arguments but with its attribute
+    /// selectors, so `:not([data-x])` contributes nothing while `[data-x]` stays.
+    fn outside_parens(compound: &str) -> String {
+        let mut depth = 0usize;
+        compound
+            .chars()
+            .filter(|&character| {
+                let outside = depth == 0;
+                match character {
+                    '(' => depth += 1,
+                    ')' => depth = depth.saturating_sub(1),
+                    _ => return outside,
+                }
+                false
+            })
+            .collect()
+    }
+
+    /// Checks that the landing hero copy stacks above every layer of the slice stage and
+    /// that no rule takes pointers away from the hero buttons.
+    fn check_landing_hero_precedence(css: &str) -> Result<(), String> {
+        const STAGE: &str = ".hero-slice-stage";
+        const COPY: &str = ".portal-hero-copy";
+        const BUTTON: &str = ".portal-hero-actions .portal-button";
+        let z_index = Regex::new(r"(?:^|;)\s*z-index\s*:\s*(-?\d+)").unwrap();
+        let pointer_events = Regex::new(r"(?:^|;)\s*pointer-events\s*:\s*([a-z-]+)").unwrap();
+        let token = Regex::new(r"[.#][\w-]+").unwrap();
+        let generic_subject = Regex::new(r"^(?:a|\*)?(?::.*)?$").unwrap();
+        // `[data-hero-slice]` and its value matches, but not `[data-hero-slice-mode]`.
+        const STAGE_ATTRIBUTE: &str = r"\[\s*data-hero-slice\s*(?:\]|[~|^$*]?=)";
+        let stage_attribute = Regex::new(STAGE_ATTRIBUTE).unwrap();
+        let universal_subject = Regex::new(r"^\*?(?::.*)?$").unwrap();
+        // The copy comes before the stage, so these pick the copy alone.
+        let first_child = Regex::new(r":first-(?:child|of-type)(?:[^\w-]|$)").unwrap();
+        let stage_negation = Regex::new(&format!(
+            r":not\([^)]*(?:\.hero-slice-stage(?:[^\w-]|$)|{STAGE_ATTRIBUTE})"
+        ))
+        .unwrap();
+        let has = |text: &str, wanted: &[&str]| {
+            token
+                .find_iter(text)
+                .any(|found| wanted.contains(&found.as_str()))
+        };
+        // The stage is reached through its class or its `data-hero-slice` attribute,
+        // but not through a negation such as `:not(.hero-slice-stage)`.
+        let is_stage = |compound: &str| {
+            has(&outside_brackets(compound), &[STAGE])
+                || stage_attribute.is_match(&outside_parens(compound))
+        };
+
+        let (mut copy_z, mut copy_pointer, mut button_pointer) = (None, None, None);
+        let mut stage_z: Option<i32> = None;
+        let mut copy_layers = Vec::new();
+        for (selectors, body) in css_rule_blocks(css) {
+            let last = |property: &Regex| {
+                property
+                    .captures_iter(&body)
+                    .last()
+                    .map(|value| value[1].to_owned())
+            };
+            let layer = last(&z_index).map(|value| value.parse::<i32>().unwrap());
+            let pointer = last(&pointer_events);
+            for selector in split_top_level(&selectors, |character| character == ',') {
+                match selector {
+                    COPY => {
+                        copy_z = layer.or(copy_z);
+                        copy_pointer = pointer.clone().or(copy_pointer);
+                        continue;
+                    }
+                    BUTTON => {
+                        button_pointer = pointer.clone().or(button_pointer);
+                        continue;
+                    }
+                    _ => {}
+                }
+                let compounds = split_top_level(selector, |character| {
+                    character.is_whitespace() || matches!(character, '>' | '+' | '~')
+                });
+                let Some((subject, ancestors)) = compounds.split_last() else {
+                    continue;
+                };
+                // Descendants of the stage stack inside it and never compete with the copy.
+                if ancestors.iter().any(|ancestor| is_stage(ancestor)) {
+                    continue;
+                }
+                let targets_stage = is_stage(subject);
+                let negates_stage = stage_negation.is_match(subject);
+                let subject = outside_brackets(subject);
+                let scoped =
+                    |scopes: &[&str]| ancestors.iter().any(|ancestor| has(ancestor, scopes));
+                // A universal subject in the hero, such as `#overview > *`, raises the
+                // stage along with the copy unless it leaves the stage out or picks
+                // the copy alone.
+                let reaches_stage = targets_stage
+                    || (universal_subject.is_match(&subject)
+                        && !negates_stage
+                        && !first_child.is_match(&subject)
+                        && scoped(&["#overview", ".portal-hero"]));
+                if reaches_stage {
+                    stage_z = stage_z.max(layer);
+                }
+                if let Some(layer) = layer
+                    && !targets_stage
+                    && (has(&subject, &[COPY]) || scoped(&["#overview", ".portal-hero"]))
+                {
+                    copy_layers.push((selector.to_owned(), layer));
+                }
+                let reaches_button = token
+                    .find_iter(&subject)
+                    .any(|found| found.as_str().starts_with(".portal-button"))
+                    || (generic_subject.is_match(&subject)
+                        && scoped(&["#overview", ".portal-hero", COPY, ".portal-hero-actions"]));
+                // Any value but `auto`, `inherit` included, can hand the buttons the
+                // `none` of `.portal-hero-actions`.
+                if reaches_button && pointer.as_deref().is_some_and(|value| value != "auto") {
+                    return Err(format!(
+                        "`{selector}` disables pointers on the hero buttons"
+                    ));
+                }
+            }
+        }
+
+        let copy_z = copy_z.ok_or("site.css declares no z-index for the hero copy")?;
+        let stage_z = stage_z.ok_or("site.css declares no z-index for the slice stage")?;
+        if copy_z <= stage_z {
+            return Err(format!(
+                "the hero copy (z-index {copy_z}) must stack above the slice stage ({stage_z})"
+            ));
+        }
+        // Any other rule that can reach the hero's children, such as one through the
+        // section id, may outrank `.portal-hero-copy` and must not drop it to the stage.
+        if let Some((selector, layer)) = copy_layers.iter().find(|(_, layer)| *layer <= stage_z) {
+            return Err(format!(
+                "`{selector}` stacks hero children at z-index {layer}, \
+                 not above the slice stage ({stage_z})"
+            ));
+        }
+        // Only the copy's buttons take pointers; the rest of the copy passes them
+        // through to the pile so diagrams around the text stay cuttable.
+        if copy_pointer.as_deref() != Some("none") {
+            return Err(format!(
+                "the hero copy must pass pointers through, not {copy_pointer:?}"
+            ));
+        }
+        if button_pointer.as_deref() != Some("auto") {
+            return Err(format!(
+                "the hero buttons must take pointers, not {button_pointer:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn landing_hero_copy_takes_precedence_over_the_slice_stage() {
+        let builder = SiteBuilder::discover().unwrap();
+        let css = fs::read_to_string(builder.root.join("docs/assets/site.css")).unwrap();
+        assert_eq!(check_landing_hero_precedence(&css), Ok(()));
+
+        let with = |rule: &str| check_landing_hero_precedence(&format!("{css}\n{rule}\n"));
+        for broken in [
+            ":is(.portal-landing, #overview) > :not(.hero-slice-stage) \
+             { position: relative; z-index: 1; }",
+            "#overview > .hero-slice-stage { z-index: 3; }",
+            "#overview > [data-hero-slice] { z-index: 3; }",
+            "#overview > * { z-index: 3; }",
+            "#overview > :not([data-hero-slice-mode]) { z-index: 3; }",
+            "#overview > :not(.hero-slice-stage-copy) { z-index: 3; }",
+            "#overview .portal-button { pointer-events: none; }",
+            "#overview .portal-button { pointer-events: inherit; }",
+            "#overview a { pointer-events: none; }",
+        ] {
+            assert!(
+                with(broken).is_err(),
+                "`{broken}` should break the hero precedence"
+            );
+        }
+        for harmless in [
+            "#overview > .hero-slice-stage { z-index: 1; }",
+            "#overview > [data-hero-slice] { z-index: 1; }",
+            "#overview > :not(.hero-slice-stage) { z-index: 3; }",
+            "#overview > :not([data-hero-slice]) { z-index: 3; }",
+            "#overview > :first-child { z-index: 3; }",
+            "#overview > :first-of-type { z-index: 3; }",
+        ] {
+            assert_eq!(
+                with(harmless),
+                Ok(()),
+                "`{harmless}` should keep the precedence"
+            );
+        }
+    }
+
     #[test]
     fn portal_topics_reject_unknown_destinations_and_duplicate_ids() {
         let mut builder = SiteBuilder::discover().unwrap();
