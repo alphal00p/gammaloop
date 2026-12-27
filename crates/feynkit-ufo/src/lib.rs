@@ -161,6 +161,17 @@ pub enum UfoLoadError {
         #[source]
         source: Box<ModelError>,
     },
+    /// A model that the Python loader returned and that [`Model::from_json`] refuses. The
+    /// installed loader may be newer than this reader and write keys that it does not know.
+    #[error(
+        "could not read the model returned by ufo_model_loader {}: {source}",
+        loader_version.as_deref().unwrap_or("of unknown version")
+    )]
+    LoaderOutput {
+        loader_version: Option<String>,
+        #[source]
+        source: Box<ModelError>,
+    },
     #[error("could not deserialize the loaded model: {source}")]
     ModelJson {
         #[source]
@@ -438,7 +449,10 @@ fn load_model(
     let model = enrich()
         .map_err(ModelError::from)
         .and_then(|model_json| Model::from_json(&model_json))
-        .map_err(|source| UfoLoadError::ModelJson { source })?;
+        .map_err(|source| UfoLoadError::LoaderOutput {
+            loader_version: loader_version(py),
+            source: Box::new(source),
+        })?;
     let parameters = ParameterCard::from_json(&card_json)
         .map_err(|source| UfoLoadError::ParameterCardJson { source })?;
 
@@ -462,6 +476,14 @@ fn load_model(
         parameters,
         diagnostics,
     })
+}
+
+/// The version of the installed loader package, if its metadata can be found.
+fn loader_version(py: Python<'_>) -> Option<String> {
+    PyModule::import(py, "importlib.metadata")
+        .and_then(|metadata| metadata.call_method1("version", ("ufo-model-loader",)))
+        .and_then(|version| version.extract())
+        .ok()
 }
 
 fn to_json(py: Python<'_>, value: &Py<PyAny>) -> Result<String, UfoLoadError> {
@@ -952,6 +974,45 @@ sys.modules["ufo_model_loader.raw"] = raw
                     .unwrap();
                 assert_eq!(&input, resolved);
             }
+        });
+    }
+
+    #[test]
+    fn a_refused_loader_output_names_the_key_and_the_loader_version() {
+        with_fake_loader(|py, directory, commands| {
+            let path = directory.join("scalar.json");
+            fs::write(&path, MODEL_JSON).unwrap();
+            let mut output: Value = serde_json::from_str(MODEL_JSON).unwrap();
+            output["particles"][0]["display_hint"] = json!("wavy");
+            commands.setattr("output", output.to_string()).unwrap();
+
+            // The installed package, if there is one, must not decide the result.
+            let metadata = PyModule::import(py, "importlib.metadata").unwrap();
+            let version = metadata.getattr("version").unwrap();
+            let lookups = PyModule::from_code(
+                py,
+                c"
+from importlib.metadata import PackageNotFoundError
+
+def missing(name):
+    raise PackageNotFoundError(name)
+
+def installed(name):
+    return {'ufo-model-loader': '1.2.3'}[name]
+",
+                c"lookups.py",
+                c"lookups",
+            )
+            .unwrap();
+            for (lookup, expected) in [("missing", "unknown version"), ("installed", "1.2.3")] {
+                metadata
+                    .setattr("version", lookups.getattr(lookup).unwrap())
+                    .unwrap();
+                let error = refusal(py, &path);
+                assert!(error.contains("unknown field `display_hint`"), "{error}");
+                assert!(error.contains(expected), "{error}");
+            }
+            metadata.setattr("version", version).unwrap();
         });
     }
 }
