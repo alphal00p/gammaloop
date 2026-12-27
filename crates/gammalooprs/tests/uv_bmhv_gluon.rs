@@ -13,7 +13,9 @@
 //! `feynkit-generator` with gluon, ghost and quark vertices only:
 //! - four-dimensional slots (`LorentzSpaces::FourDimensional`), read by the
 //!   scheme as barred: every loop momentum contracted with a vertex is split,
-//!   so the embedding runs on every graph (the form of the refused case);
+//!   so the embedding runs on every graph (the form of the refused case). The
+//!   indices of the lines stand in dimension 4 as well: refused by name
+//!   (`LorentzError::BarredLineIndex`) unless `barred_line_indices` is set;
 //! - split spaces (`LorentzSpaces::Split`, the model given a `regularization`
 //!   block in process): full slots in `d`, the d-dimensional theory.
 //!
@@ -41,8 +43,8 @@ use gammalooprs::{
     model::Model,
     utils::{GS, W_},
     uv::{
-        ApproximationType, BmhvSchemeSettings, BmhvSymbols, RenormalizationPrescriptionSettings,
-        UVgenerationSettings, UvLorentzScheme,
+        ApproximationType, BmhvSchemeSettings, BmhvSymbols, LorentzError,
+        RenormalizationPrescriptionSettings, UVgenerationSettings, UvLorentzScheme,
         evaluation::{ForestEvaluation, ForestRequest, LaurentKeys, evaluate_forest},
         settings::VakintSettings,
     },
@@ -52,6 +54,7 @@ use idenso::{
     dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings},
     tensor::{AlgebraSettings, SymbolicTensor},
 };
+use linnet::half_edge::involution::EdgeIndex;
 use spenso::{
     network::library::symbolic::ETS,
     structure::representation::{BaseRepName, Minkowski, RepName},
@@ -134,8 +137,9 @@ fn rustred() -> VakintSettings {
     }
 }
 
-/// The BMHV scheme; the symbols are named when the model has no
-/// `regularization` block.
+/// The BMHV scheme; for the model without a `regularization` block (`named`)
+/// the symbols are named and the barred lines of its four-dimensional slots
+/// are admitted.
 fn bmhv(named: bool) -> UVgenerationSettings {
     UVgenerationSettings {
         lorentz_scheme: UvLorentzScheme::Bmhv(BmhvSchemeSettings {
@@ -145,6 +149,7 @@ fn bmhv(named: bool) -> UVgenerationSettings {
                 hat_dimension: "dh".into(),
                 evanescent_tag: "eta".into(),
             }),
+            barred_line_indices: named,
             ..Default::default()
         }),
         renormalization_prescription: pole_part(),
@@ -453,6 +458,89 @@ fn bmhv_one_loop_gluon_self_energies_in_barred_slots() {
         (&b + &expected).expand().is_zero(),
         "one-loop Z_3, p^a p^b: {b}"
     );
+}
+
+/// The one-loop Yang-Mills graphs in split spaces are admitted without
+/// `barred_line_indices`; every BMHV key equals the conventional key of the
+/// same graph.
+#[test]
+fn bmhv_one_loop_gluon_self_energies_in_split_spaces() {
+    test_initialise().unwrap();
+    let model = sm(true);
+    let graphs = gluon_self_energies(&model, LorentzSpaces::Split, &YANG_MILLS, 1, true);
+    assert_eq!(graphs.len(), 3, "ghost loop, gluon loop, gluon tadpole");
+    for (index, graph) in graphs.iter().enumerate() {
+        assert_keys_equal(
+            &model,
+            &bmhv(false),
+            &evaluate(graph, &model, &bmhv(false)).keys,
+            &evaluate(graph, &model, &conventional()).keys,
+            false,
+            &format!("graph {index}"),
+        );
+    }
+}
+
+/// The refusal of `graph`, which must be a [`LorentzError`].
+fn refusal(graph: &Graph, model: &Model, settings: &UVgenerationSettings) -> LorentzError {
+    let mut graph = graph.clone();
+    match evaluate_forest(&mut graph, model, settings, &ForestRequest::default()) {
+        Ok(evaluation) => panic!("admitted with keys {:?}", evaluation.keys),
+        Err(error) => error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<LorentzError>())
+            .unwrap_or_else(|| panic!("not a LorentzError: {error:?}"))
+            .clone(),
+    }
+}
+
+/// The one-loop Yang-Mills graphs in split spaces, every line index in the full
+/// dimension, with one index of the propagator of line 2 (half-edges 2 and 3;
+/// the lines 0 and 1 are the external legs) moved to dimension 4: the refusal
+/// names the line and the slot. The ghost loop has no Lorentz index on its
+/// lines. The graphs in four-dimensional slots are refused at their first
+/// vertex.
+#[test]
+fn bmhv_refuses_a_line_index_in_dimension_four_by_name() {
+    test_initialise().unwrap();
+    let model = sm(true);
+    let slot = |dimension: Atom| {
+        Minkowski {}.to_symbolic([dimension, function!(GS.hedgeaind, 2, 1)])
+    };
+    let (full, barred) = (slot(Atom::var(ufo("d"))), slot(Atom::num(4)));
+    let expected = LorentzError::BarredLineIndex {
+        site: "edge 2".into(),
+        slot: barred.to_canonical_string(),
+    };
+    let mut planted = 0;
+    for mut graph in gluon_self_energies(&model, LorentzSpaces::Split, &YANG_MILLS, 1, true) {
+        let numerator = &mut graph.underlying[EdgeIndex::from(2)].num.value;
+        if !numerator.contains(full.as_view()) {
+            continue;
+        }
+        *numerator = numerator.replace(full.clone()).with(barred.clone());
+        assert_eq!(refusal(&graph, &model, &bmhv(false)), expected);
+        planted += 1;
+    }
+    assert_eq!(planted, 2, "gluon loop and gluon tadpole");
+
+    let model = sm(false);
+    let mut settings = bmhv(true);
+    settings
+        .lorentz_scheme
+        .bmhv_settings_mut()
+        .expect("the BMHV scheme")
+        .barred_line_indices = false;
+    let graphs = gluon_self_energies(&model, LorentzSpaces::FourDimensional, &YANG_MILLS, 1, true);
+    let mut sites: Vec<String> = graphs
+        .iter()
+        .map(|graph| match refusal(graph, &model, &settings) {
+            LorentzError::BarredLineIndex { site, .. } => site,
+            other => panic!("refused for another reason: {other}"),
+        })
+        .collect();
+    sites.sort();
+    assert_eq!(sites, ["vertex V_35", "vertex V_36", "vertex V_37"]);
 }
 
 /// The recorded case: the two-loop gluon self-energies with four three-gluon

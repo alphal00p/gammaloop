@@ -16,6 +16,10 @@
 
 use std::collections::BTreeSet;
 
+#[path = "helpers/barred_lines.rs"]
+mod barred_lines;
+
+use barred_lines::with_barred_lines;
 use gammalooprs::{
     graph::{Graph, parse::IntoFinalizedRuntimeGraph},
     initialisation::test_initialise,
@@ -233,15 +237,21 @@ fn rule_chords(dot: &str, model: &Model, settings: &UVgenerationSettings) -> Opt
 }
 
 /// One graph, two hand assignments and the rule: equal keys.
-fn check_graph(dot: &str, model: &Model, other: &[usize], what: &str) {
-    let given = keys(dot, model, &bmhv(false));
-    let moved = keys(&with_loop_edges(dot, other), model, &bmhv(false));
+fn check_graph(
+    dot: &str,
+    model: &Model,
+    scheme: fn(bool) -> UVgenerationSettings,
+    other: &[usize],
+    what: &str,
+) {
+    let given = keys(dot, model, &scheme(false));
+    let moved = keys(&with_loop_edges(dot, other), model, &scheme(false));
     assert_same_values(
         &given,
         &moved,
         &format!("{what}: loop momenta on {other:?}"),
     );
-    let rule = keys(dot, model, &bmhv(true));
+    let rule = keys(dot, model, &scheme(true));
     assert_same_values(&given, &rule, &format!("{what}: the rule"));
 }
 
@@ -257,10 +267,10 @@ fn check_graph(dot: &str, model: &Model, other: &[usize], what: &str) {
 fn loop_momentum_assignments_give_equal_toy_values() {
     test_initialise().unwrap();
     let model = Model::from_json(TOY_MODEL).unwrap();
-    check_graph(GRAPH_A, &model, &[2, 4], "toy graph (a)");
-    check_graph(GRAPH_C_PRIME, &model, &[2], "toy graph (c')");
-    check_graph(ETA_SQUARED, &model, &[4, 8], "eta^2 graph");
-    check_graph(KHAT_SUNSET, &model, &[2, 5], "hatted sunset");
+    check_graph(GRAPH_A, &model, bmhv, &[2, 4], "toy graph (a)");
+    check_graph(GRAPH_C_PRIME, &model, bmhv, &[2], "toy graph (c')");
+    check_graph(ETA_SQUARED, &model, bmhv, &[4, 8], "eta^2 graph");
+    check_graph(KHAT_SUNSET, &model, bmhv, &[2, 5], "hatted sunset");
 }
 
 /// Negative control of the comparison: the keys of graph (a) against the
@@ -289,12 +299,19 @@ fn the_comparison_sees_changed_keys() {
 
 /// Chiral QED `G_SE2` (the chiral-QED tests' routing with the external momentum on the
 /// line next to the Delta vertex, and the basis with both loop momenta on
-/// fermion lines of the self-energy) and the rule's basis.
+/// fermion lines of the self-energy) and the rule's basis. The graph has its
+/// open photon index in dimension 4.
 #[test]
 fn loop_momentum_assignments_give_equal_chiral_qed_values() {
     test_initialise().unwrap();
     let model = Model::from_json(CQED_MODEL).unwrap();
-    check_graph(G_SE2, &model, &[2, 3], "chiral QED G_SE2");
+    check_graph(
+        G_SE2,
+        &model,
+        |rule| with_barred_lines(bmhv(rule)),
+        &[2, 3],
+        "chiral QED G_SE2",
+    );
 }
 
 /// The rule's choice on the chiral-QED graphs whose routing was changed

@@ -408,6 +408,7 @@ pub fn canonical_keys_of(
 /// assert!(settings.separate_term_calls_above_bytes.is_none());
 /// assert!(!settings.alias_loop_coefficients);
 /// assert_eq!(settings.open_slot_threshold, 5);
+/// assert!(!settings.barred_line_indices);
 /// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Encode, Decode, JsonSchema)]
 #[cfg_attr(
@@ -437,6 +438,9 @@ pub struct BmhvSchemeSettings {
     /// The space of the TRUE external momenta and of the open Lorentz indices of the external legs: `d_dimensional` (default; not written), or `four_dimensional` (their hatted parts zero from the Feynman rules on; the keys are `P_ext` of the full keys; only for the ghost-number-one classes of an order whose hatted external dependence nothing reads; the records name the space). See [`crate::uv::external_space`].
     #[serde(skip_serializing_if = "crate::uv::external_space::ExternalSpace::is_default")]
     pub external_space: crate::uv::external_space::ExternalSpace,
+    /// Admit a graph with an index of a line or of an external leg in dimension 4 (`mink(4, hedge(n))`): the line or the leg is read as barred, only its four-dimensional part is kept; `false`: such a graph is refused by name. The check is on an index: a momentum written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen.
+    #[serde(skip_serializing_if = "is_false")]
+    pub barred_line_indices: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -454,6 +458,7 @@ impl Default for BmhvSchemeSettings {
             alias_loop_coefficients: false,
             open_slot_threshold: 5,
             external_space: crate::uv::external_space::ExternalSpace::DDimensional,
+            barred_line_indices: false,
         }
     }
 }
@@ -663,6 +668,18 @@ pub enum LorentzError {
     ForeignDimension {
         /// The dimension found.
         found: String,
+    },
+    /// An index of a line or of an external leg of the graph in dimension 4
+    /// without [`BmhvSchemeSettings::barred_line_indices`]: the line or the leg
+    /// would be read as barred.
+    #[error(
+        "{site}: the index {slot} of a line or of an external leg of the graph stands in dimension 4, which reads the line or the leg as barred; write it in the full dimension (a barred vertex embeds it with PiBar), or, if this is meant, set barred_line_indices = true in the settings of the BMHV scheme (for bmhv_direct in its nested table bmhv)"
+    )]
+    BarredLineIndex {
+        /// `vertex NAME` or `edge ID`.
+        site: String,
+        /// The slot.
+        slot: String,
     },
     /// A Levi-Civita tensor with a slot outside `mink(4)`.
     #[error("a Levi-Civita tensor with a slot outside mink(4): {slot}")]
@@ -4487,9 +4504,10 @@ impl UvLorentzScheme {
     /// rule; no coupling with a power of `epsilon`; no scalar `d`, `dh` or
     /// `epsilon` in a vertex of a counterterm or insertion role; at most one
     /// insertion vertex; Lorentz slots of the full dimension, `4` or the hatted
-    /// dimension only; projector, numerator prefactor and overall factor exact
-    /// scalars without dimension or tensor; Levi-Civita tensors in `mink(4)`
-    /// only. The direct method, besides: no coupling of the graph (in a vertex,
+    /// dimension only; no index of a line or of an external leg in dimension 4
+    /// unless [`BmhvSchemeSettings::barred_line_indices`] is set; projector,
+    /// numerator prefactor and overall factor exact scalars without dimension or
+    /// tensor; Levi-Civita tensors in `mink(4)` only. The direct method, besides: no coupling of the graph (in a vertex,
     /// edge or global numerator, the projector or the overall factor) whose
     /// expression in the input parameters (internal parameters expanded) holds
     /// the tag, a dimension or the regulator
@@ -4924,6 +4942,14 @@ fn admit_bmhv_graph(
         }
         Ok(())
     };
+    let refuse_barred_line = |site: String, numerator: &Atom, in_edge: bool| {
+        match barred_line_slot(numerator, in_edge) {
+            Some(slot) if !bmhv_settings.barred_line_indices => {
+                Err(LorentzError::BarredLineIndex { site, slot })
+            }
+            _ => Ok(()),
+        }
+    };
     let mut insertions = 0;
     for (_, _, vertex) in graph.underlying.iter_nodes() {
         let name = vertex.name.value.clone();
@@ -4988,6 +5014,7 @@ fn admit_bmhv_graph(
         }
         refuse_tag(format!("vertex {}", rule.name), &vertex.num.value)?;
         foreign_dimension(&vertex.num.value, &lorentz_dimensions)?;
+        refuse_barred_line(format!("vertex {}", rule.name), &vertex.num.value, false)?;
         foreign_epsilon(&vertex.num.value)?;
     }
     if insertions > 1 {
@@ -4996,6 +5023,11 @@ fn admit_bmhv_graph(
     for (_, id, edge) in graph.underlying.iter_edges() {
         refuse_tag(format!("edge {}", usize::from(id)), &edge.data.num.value)?;
         foreign_dimension(&edge.data.num.value, &lorentz_dimensions)?;
+        refuse_barred_line(
+            format!("edge {}", usize::from(id)),
+            &edge.data.num.value,
+            true,
+        )?;
         foreign_epsilon(&edge.data.num.value)?;
     }
 
@@ -5091,6 +5123,53 @@ fn foreign_dimension(value: &Atom, known: &[Atom]) -> Result<(), LorentzError> {
         Some(refusal) => Err(refusal),
         None => Ok(()),
     }
+}
+
+/// The first slot of dimension 4 of a numerator that is an index of a line or
+/// of an external leg of the graph. In a vertex this is a slot with the label
+/// `hedge(..)`; a pair with the label `edge(..)` is contracted inside the
+/// vertex. In an edge (`in_edge`) it is a slot with either label, except the
+/// target of an embedding, the explicit form of a barred part: a slot with the
+/// label `edge(..)` that is the second port of a `PiBar` whose first port is
+/// not in dimension 4. The exemption is by slot and holds for the whole
+/// numerator. A compact `mink(4)` has no index.
+fn barred_line_slot(numerator: &Atom, in_edge: bool) -> Option<String> {
+    let minkowski = Minkowski::selfless_symbol();
+    let four = Atom::num(4);
+    let in_four = |part: AtomView<'_>| {
+        matches!(part, AtomView::Fun(slot)
+            if slot.get_symbol() == minkowski && slot.iter().next() == Some(four.as_view()))
+    };
+    let mut slots = Vec::new();
+    let mut embedded = Vec::new();
+    numerator.as_view().visitor(&mut |part| {
+        let AtomView::Fun(function) = part else {
+            return true;
+        };
+        if in_edge && function.get_symbol() == BMHV.bar {
+            let mut ports = function.iter();
+            if let (Some(full), Some(target)) = (ports.next(), ports.next())
+                && !in_four(full)
+            {
+                embedded.push(target.to_owned());
+            }
+        }
+        if function.get_symbol() != minkowski {
+            return true;
+        }
+        if in_four(part)
+            && let Some(AtomView::Fun(label)) = function.iter().nth(1)
+            && (label.get_symbol() == GS.hedgeaind
+                || (in_edge && label.get_symbol() == GS.edgeaind))
+        {
+            slots.push(part.to_owned());
+        }
+        false
+    });
+    slots
+        .iter()
+        .find(|slot| slot.contains_symbol(GS.hedgeaind) || !embedded.contains(slot))
+        .map(|slot| slot.to_canonical_string())
 }
 
 /// Refuse a Levi-Civita tensor of `value` with a Minkowski slot that is not

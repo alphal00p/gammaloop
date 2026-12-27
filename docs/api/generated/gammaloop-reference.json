@@ -17073,9 +17073,25 @@
       "possible_values": []
     },
     {
+      "path": "cli.global.generation.uv.lorentz_scheme.barred_line_indices",
+      "value_type": "boolean",
+      "description": "Admit a graph with an index of a line or of an external leg in dimension 4 (`mink(4, hedge(n))`): the line or the leg is read as barred, only its four-dimensional part is kept; `false`: such a graph is refused by name. The check is on an index: a momentum written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
       "path": "cli.global.generation.uv.lorentz_scheme.bmhv.alias_loop_coefficients",
       "value_type": "boolean",
       "description": "Hand the vacuum integration each loop-scalar monomial of a term's numerator with ONE opaque alias for its loop-free coefficient, and put the coefficients back afterwards (truncated in epsilon as the integration truncated); `false`: the numerators as written.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.bmhv.barred_line_indices",
+      "value_type": "boolean",
+      "description": "Admit a graph with an index of a line or of an external leg in dimension 4 (`mink(4, hedge(n))`): the line or the leg is read as barred, only its four-dimensional part is kept; `false`: such a graph is refused by name. The check is on an index: a momentum written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen.",
       "required": false,
       "default": null,
       "possible_values": []

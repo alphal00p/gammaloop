@@ -35,6 +35,8 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+#[path = "helpers/barred_lines.rs"]
+mod barred_lines;
 #[path = "helpers/by_value.rs"]
 mod by_value;
 
@@ -142,6 +144,10 @@ fn model() -> Model {
 }
 
 fn evaluate(dot: &str) -> ForestEvaluation {
+    evaluate_with(dot, &bmhv())
+}
+
+fn evaluate_with(dot: &str, settings: &UVgenerationSettings) -> ForestEvaluation {
     let model = model();
     let mut graphs: Vec<Graph> = dot
         .into_finalized_runtime_graph(&model)
@@ -152,7 +158,7 @@ fn evaluate(dot: &str) -> ForestEvaluation {
     evaluate_forest(
         &mut graph,
         &model,
-        &bmhv(),
+        settings,
         &ForestRequest {
             records: RecordLevel::ElementsAndNumerators,
         },
@@ -214,7 +220,7 @@ fn relabelled_copies_of_a_graph_have_equal_keys() {
     assert!(!first.keys.is_empty());
     assert_eq!(first.keys, second.keys, "two runs of the same graph");
     assert_eq!(first.keys, relabelled.keys, "a copy with renamed dummies");
-    let engine = evaluate(PI1_ENGINE);
+    let engine = evaluate_with(PI1_ENGINE, &barred_lines::with_barred_lines(bmhv()));
     // By value: the written keys (building blocks, an output form) equal the
     // raw keys of the same evaluation through the engine's functions; the
     // two forms of the graph are then compared on their raw keys, closed with

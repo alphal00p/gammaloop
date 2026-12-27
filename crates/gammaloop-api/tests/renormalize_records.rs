@@ -1782,6 +1782,7 @@ fn records_name_the_loop_momentum_rule_and_the_split_limit() {
             assert_eq!(record["status"], "ok", "{record}");
             assert_eq!(record["loop_momentum_rule"], rule, "{record}");
             assert_eq!(record["max_split_gammas"], limit, "{record}");
+            assert_eq!(record.get("barred_line_indices"), None, "{record}");
         }
     }
     for ((base, with_rule), without_rule) in default.iter().zip(&on).zip(&off) {

@@ -36,6 +36,10 @@
 
 use std::collections::BTreeMap;
 
+#[path = "helpers/barred_lines.rs"]
+mod barred_lines;
+
+use barred_lines::with_barred_lines;
 use gammalooprs::{
     graph::{Graph, parse::IntoFinalizedRuntimeGraph},
     initialisation::test_initialise,
@@ -218,6 +222,12 @@ fn keys_loop_normalisation() {
 
 fn evaluate(dot: &str, records: RecordLevel) -> ForestEvaluation {
     evaluate_with(dot, records, &bmhv())
+        .unwrap_or_else(|error| panic!("evaluate_forest: {error:?}"))
+}
+
+/// [`evaluate`] of a DOT with a photon index in dimension 4.
+fn evaluate_barred(dot: &str, records: RecordLevel) -> ForestEvaluation {
+    evaluate_with(dot, records, &with_barred_lines(bmhv()))
         .unwrap_or_else(|error| panic!("evaluate_forest: {error:?}"))
 }
 
@@ -494,7 +504,7 @@ fn line_projection(name: &str, evaluation: &ForestEvaluation, loops: i64) -> Ato
 /// and `1` the photon (outgoing, the open barred slot on hedge 1). Returns the
 /// coefficient of `qbar_nu` in reference units.
 fn photon_class(name: &str, dot: &str, loops: i64) -> Atom {
-    let evaluation = evaluate(dot, RecordLevel::None);
+    let evaluation = evaluate_barred(dot, RecordLevel::None);
     assert!(!evaluation.keys.is_empty(), "{name}: no key");
     let closed = reduce(&close_slot(&assemble(&evaluation.keys), 1, V));
     let value = (read_invariants(&closed, 0, None) / units(loops)).expand();
@@ -530,7 +540,7 @@ fn chiral_qed_one_loop_fermion_self_energy() {
 #[test]
 fn chiral_qed_one_loop_vertex() {
     test_initialise().unwrap();
-    let evaluation = evaluate(dot!("gamma1"), RecordLevel::None);
+    let evaluation = evaluate_barred(dot!("gamma1"), RecordLevel::None);
     // externals: 0 psi in, 1 psibar out, 2 the photon (open slot, hedge 2)
     let closed = close_line(&close_slot(&assemble(&evaluation.keys), 2, V), 1, 0);
     let value = (read_invariants(&closed, 0, None) / units(1)).expand();
@@ -578,7 +588,7 @@ fn chiral_qed_one_loop_ghost_vertex_at_the_default_split_limit() {
 #[test]
 fn chiral_qed_one_loop_photon_self_energy_open_slots() {
     test_initialise().unwrap();
-    let evaluation = evaluate(dot!("pi1"), RecordLevel::None);
+    let evaluation = evaluate_barred(dot!("pi1"), RecordLevel::None);
     // externals: 0 the incoming photon (slot u, hedge 0), 1 the outgoing one (slot v, hedge 1)
     let value = assemble(&evaluation.keys);
     let closed = reduce(&close_slot(&close_slot(&value, 0, U), 1, V));
@@ -659,7 +669,11 @@ fn rewrite_delta(dot: &str, rewrite: impl Fn(&str, &str, &str) -> String) -> Str
 }
 
 /// The ghost-1 numerators at tag zero of a DOT (one per ghost-1 element).
-fn numerators_at_tag_zero(name: &str, dot: &str) -> Vec<(Vec<usize>, Atom)> {
+fn numerators_at_tag_zero(
+    name: &str,
+    dot: &str,
+    evaluate: fn(&str, RecordLevel) -> ForestEvaluation,
+) -> Vec<(Vec<usize>, Atom)> {
     let evaluation = evaluate(dot, RecordLevel::ElementsAndNumerators);
     assert!(
         !evaluation.numerators_at_tag_zero.is_empty(),
@@ -689,12 +703,17 @@ fn chiral_qed_one_loop_numerator_probe() {
             product.replace(hatted, &barred(term))
         )
     });
-    for (name, dot) in [
-        ("gha1", dot!("gha1")),
-        ("ghff1", dot!("ghff1")),
-        ("gha1, Delta full minus barred", full_minus_barred.as_str()),
-    ] {
-        for (support, numerator) in numerators_at_tag_zero(name, dot) {
+    let cases: [(&str, &str, fn(&str, RecordLevel) -> ForestEvaluation); 3] = [
+        ("gha1", dot!("gha1"), evaluate_barred),
+        ("ghff1", dot!("ghff1"), evaluate),
+        (
+            "gha1, Delta full minus barred",
+            &full_minus_barred,
+            evaluate_barred,
+        ),
+    ];
+    for (name, dot, evaluate) in cases {
+        for (support, numerator) in numerators_at_tag_zero(name, dot, evaluate) {
             assert!(
                 numerator.is_zero(),
                 "{name}: the ghost-1 numerator of {support:?} at tag zero: {numerator}"
@@ -704,7 +723,8 @@ fn chiral_qed_one_loop_numerator_probe() {
     let on_barred = rewrite_delta(dot!("gha1"), |product, hatted, term| {
         product.replace(hatted, &barred(term))
     });
-    let (_, numerator) = numerators_at_tag_zero("gha1, Delta barred", &on_barred).remove(0);
+    let (_, numerator) =
+        numerators_at_tag_zero("gha1, Delta barred", &on_barred, evaluate_barred).remove(0);
     println!("chiral QED control (gha1, Delta barred): {numerator}");
     assert!(
         !numerator.is_zero(),

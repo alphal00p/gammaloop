@@ -461,9 +461,9 @@ fn display_keys(
 /// (renormalize.rs `record_head`): `lorentz_scheme` `bmhv_direct`, `direct_option`, `symbols` (`null`: the direct
 /// method reads its symbols from the model's `regularization` block and refuses an override), and the BMHV settings
 /// `max_split_gammas`, `insertion_roles`, `loop_momentum_rule`, `alias_loop_coefficients`, `open_slot_threshold`, and
-/// `external_space` (absent is `d_dimensional`, the engine's default). `separate_term_calls_above_bytes` is not a
-/// record field; the record-level rule does not read it, nor any of the six (`LorentzCtx::canonical_keys` reads the
-/// scheme's spaces, the model's colour group and the direct option only).
+/// `external_space` (absent is `d_dimensional`, the engine's default). `separate_term_calls_above_bytes` and
+/// `barred_line_indices` are not read here: the record-level rule does not depend on them, nor on any of the six
+/// (`LorentzCtx::canonical_keys` reads the scheme's spaces, the model's colour group and the direct option only).
 ///
 /// # Errors
 ///
@@ -515,6 +515,7 @@ pub fn direct_settings_of(record: &Value) -> std::result::Result<UVgenerationSet
                 )))
             }
         },
+        barred_line_indices: false,
     };
     let mut settings = UVgenerationSettings::default();
     settings.lorentz_scheme =

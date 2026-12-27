@@ -2694,6 +2694,13 @@ fn run_fields(
     {
         record.insert("alias_loop_coefficients".into(), true.into());
     }
+    if let Some(BmhvSchemeSettings {
+        barred_line_indices: true,
+        ..
+    }) = settings.lorentz_scheme.bmhv_settings()
+    {
+        record.insert("barred_line_indices".into(), true.into());
+    }
     if let Some(scheme) = settings.lorentz_scheme.bmhv_settings() {
         record.insert(
             "open_slot_threshold".into(),

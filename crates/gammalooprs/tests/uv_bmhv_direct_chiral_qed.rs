@@ -16,6 +16,10 @@
 
 use std::collections::BTreeMap;
 
+#[path = "helpers/barred_lines.rs"]
+mod barred_lines;
+
+use barred_lines::with_barred_lines;
 use gammalooprs::{
     graph::{Graph, parse::IntoFinalizedRuntimeGraph},
     initialisation::test_initialise,
@@ -581,7 +585,7 @@ fn direct_chiral_qed_one_loop_ghost_vertex() {
 fn direct_chiral_qed_one_loop_ghost_photon() {
     test_initialise().unwrap();
     for route in ROUTES {
-        let settings = direct(route);
+        let settings = with_barred_lines(direct(route));
         let value = photon_class("gha1", dot!("gha1"), 1, &settings);
         let expected = direct_expected(&fixture(&["one_loop", "gha1"]));
         assert_equal(

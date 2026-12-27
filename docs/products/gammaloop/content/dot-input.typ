@@ -275,7 +275,14 @@ cannot be resumed: a records file, a journal or a group file that exists is refu
 without the flag. A graph that the Lorentz scheme refuses (an entry without
 a kernel of the scheme, an admission or a guard of the scheme) is recorded at once as `refused`, with the name of
 the refusal (`refusal`) and its message; it is never evaluated in another scheme, and a sum over a set of graphs
-that contains it is not complete. `--wall-limit <seconds>` records a graph whose evaluation runs longer as
+that contains it is not complete. Under the BMHV scheme one of these is `BarredLineIndex`: an index of a line or of
+an external leg in dimension 4 (`mink(4, hedge(n))`), which would keep only the four-dimensional part of the line
+or the leg. Write the index in the full dimension (a barred vertex embeds it with `PiBar`), or, if this is meant,
+set `barred_line_indices = true` in `[global.generation.uv.lorentz_scheme]` (for the scheme `bmhv_direct` in its
+nested table `[global.generation.uv.lorentz_scheme.bmhv]`); the record of every graph of the run
+then names it; the record of a group of graphs does not. The check is on an index: a momentum
+written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`)
+is not seen. `--wall-limit <seconds>` records a graph whose evaluation runs longer as
 `timed_out` (with the limit) and ends the process with exit status 124: run the command again with `--resume`, or, with
 `bmhv_direct`, from the start on a new file. A
 journal `<file.jsonl>.journal` holds the times and ends with a `finished` line when the command completed; it is

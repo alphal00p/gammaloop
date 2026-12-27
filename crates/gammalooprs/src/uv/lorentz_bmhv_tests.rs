@@ -837,7 +837,7 @@ fn bmhv_classifier_keeps_split_slots() -> Result<()> {
             false,
         ),
     ];
-    let settings = toy_bmhv_settings();
+    let mut settings = toy_bmhv_settings();
     let lorentz = LorentzCtx::new(&settings, &model)?;
     let c = rustred_per_loop_factor();
     let expected_pole = fixture_expression(
@@ -848,6 +848,13 @@ fn bmhv_classifier_keeps_split_slots() -> Result<()> {
         ],
     )?;
     for (name, numerator, cancels_under_the_cast) in cases {
+        // The labelled square in dimension 4 is a barred line; the compact
+        // dots and the embeddings are admitted without the switch.
+        settings
+            .lorentz_scheme
+            .bmhv_settings_mut()
+            .expect("the BMHV scheme")
+            .barred_line_indices = numerator.contains(&square("4", "1"));
         let mut graph = massive_triangle(&numerator, &model)?;
         let root = graph.full_filter();
         let support = graph

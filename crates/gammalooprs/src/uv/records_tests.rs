@@ -820,7 +820,7 @@ fn depth_convergence_three_loop_ghost() -> Result<()> {
 /// scheme (symbols named in the settings): the timing row of the cost table,
 /// or the refusal that stops it, printed for the report (not asserted: the
 /// built-in model writes four-dimensional Lorentz slots, which the scheme
-/// reads as barred).
+/// reads as barred; `barred_line_indices` admits them).
 #[test]
 #[ignore = "slow: two-loop gluon forest under the BMHV scheme"]
 fn bmhv_two_loop_gluon_timing_row() -> Result<()> {
@@ -837,8 +837,14 @@ fn bmhv_two_loop_gluon_timing_row() -> Result<()> {
             !endpoints.insert((a.min(b), a.max(b)))
         })
     })?;
+    let mut settings = named_bmhv();
+    settings
+        .lorentz_scheme
+        .bmhv_settings_mut()
+        .expect("the BMHV scheme")
+        .barred_line_indices = true;
     let started = std::time::Instant::now();
-    match evaluate_forest(&mut graph, &model, &named_bmhv(), &ForestRequest::default()) {
+    match evaluate_forest(&mut graph, &model, &settings, &ForestRequest::default()) {
         Ok(evaluation) => eprintln!(
             "TIMING two-loop gluon [bmhv]: {:.1} s, {} forest nodes, {} keys, checks {:?}",
             evaluation.stats.wall_seconds,

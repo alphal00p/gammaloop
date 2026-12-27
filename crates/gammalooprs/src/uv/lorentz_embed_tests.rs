@@ -7,16 +7,22 @@
 //! labels and no cooked symbol (a second uncook changes nothing). The value
 //! of a forest does not see a missing uncook, because the integrated
 //! reduction cooks and uncooks again; this test sees it.
+//!
+//! Also here, on the same labels: the admission's search for a line index in
+//! dimension 4 ([`barred_line_slot`]).
 
 use eyre::Result;
-use idenso::{CookMode, CookSettings, dirac::BmhvSpaces};
+use idenso::{
+    CookMode, CookSettings,
+    dirac::{BMHV, BmhvSpaces},
+};
 use spenso::structure::representation::{BaseRepName, Minkowski, RepName};
 use symbolica::{
     atom::{Atom, AtomCore, AtomView},
     function, symbol,
 };
 
-use super::embed_loop_momenta;
+use super::{LorentzError, barred_line_slot, embed_loop_momenta};
 use crate::{
     initialisation::test_initialise,
     utils::{GS, W_},
@@ -112,6 +118,120 @@ fn bmhv_embedding_returns_function_valued_labels_uncooked() -> Result<()> {
 
 fn label(name: &str) -> Atom {
     Atom::var(symbol!(&format!("uv_embed_test::{name}")))
+}
+
+/// `gamma(bis(4, hedge(3)), bis(4, hedge(4)), slot)`.
+fn gamma(slot: Atom) -> Atom {
+    function!(symbol!("spenso::gamma"), bis(hedge(3)), bis(hedge(4)), slot)
+}
+
+/// An index of a line in dimension 4 is found at any depth of a numerator (the
+/// label `edge(..)` in the numerator of an edge only), and the refusal names its
+/// place, the slot and the setting that admits it.
+#[test]
+fn a_line_index_in_dimension_four_is_found() -> Result<()> {
+    test_initialise()?;
+    for (label, text) in [
+        (hedge(7), "hedge(7)"),
+        (function!(GS.hedgeaind, 7, 1), "hedge(7,1)"),
+        (function!(GS.edgeaind, 3, 1), "edge(3,1)"),
+    ] {
+        let slot = mink(Atom::num(4), label);
+        let full = mink(Atom::var(GS.dim), hedge(8));
+        let momentum = function!(GS.emr_mom, 3, slot.clone());
+        for value in [
+            slot.clone(),
+            gamma(slot.clone()),
+            momentum.pow(Atom::num(2)),
+            gamma(full) * &momentum + Atom::num(2),
+        ] {
+            for in_edge in [true, false] {
+                assert_eq!(
+                    barred_line_slot(&value, in_edge),
+                    (in_edge || text.starts_with("hedge")).then(|| slot.to_canonical_string()),
+                    "{value}, in an edge: {in_edge}"
+                );
+            }
+        }
+        let error = LorentzError::BarredLineIndex {
+            site: "edge 3".into(),
+            slot: slot.to_canonical_string(),
+        }
+        .to_string();
+        for part in ["edge 3: ", text, "barred_line_indices = true"] {
+            assert!(error.contains(part), "{part} is missing in: {error}");
+        }
+    }
+    Ok(())
+}
+
+/// Not found: line indices in the full and in the hatted dimension, the right
+/// form of a barred vertex (a full line index embedded by `PiBar`), spinor
+/// indices of a line, and dimension 4 with a vertex index, a symbol or no
+/// index.
+#[test]
+fn other_indices_in_dimension_four_are_not_line_indices() -> Result<()> {
+    test_initialise()?;
+    let full = Atom::var(GS.dim);
+    let hatted = Atom::var(symbol!("UFO::dh"));
+    let four = Atom::num(4);
+    let vertex = function!(GS.vertexaind, 0, 1);
+    for value in [
+        gamma(mink(full.clone(), hedge(7))),
+        gamma(mink(hatted, function!(GS.edgeaind, 3, 1))),
+        gamma(mink(four.clone(), vertex.clone()))
+            * function!(BMHV.bar, mink(full, hedge(7)), mink(four.clone(), vertex)),
+        gamma(mink(four.clone(), label("a"))),
+        function!(GS.emr_mom, 3, Minkowski {}.to_symbolic([four])),
+    ] {
+        assert_eq!(barred_line_slot(&value, true), None, "{value}");
+    }
+    Ok(())
+}
+
+/// In the numerator of an edge the target of a `PiBar` (its second port) is not
+/// an index of the line, wherever else it stands there; with another head in the
+/// place of `PiBar` it is, and so is a first port in dimension 4, the target of
+/// such a `PiBar`, and a target with the label `hedge(..)`.
+#[test]
+fn the_target_of_an_embedding_is_not_a_line_index() -> Result<()> {
+    test_initialise()?;
+    let slot = |dimension: Atom, k: i64| mink(dimension, function!(GS.edgeaind, 3, k));
+    let momentum = |slot: &Atom| function!(GS.emr_mom, 3, slot);
+    let target = slot(Atom::num(4), 6);
+    for (head, found) in [
+        (BMHV.bar, None),
+        (
+            symbol!("uv_embed_test::T"),
+            Some(target.to_canonical_string()),
+        ),
+    ] {
+        let embedded = |k: i64| {
+            let full = slot(Atom::var(GS.dim), k);
+            function!(head, &full, &target) * momentum(&full)
+        };
+        for value in [embedded(4) * embedded(5), embedded(4) * momentum(&target)] {
+            assert_eq!(barred_line_slot(&value, true), found, "{value}");
+        }
+    }
+    let full = slot(Atom::var(GS.dim), 4);
+    let barred = slot(Atom::num(4), 4);
+    let dummy = mink(Atom::num(4), label("a"));
+    let end = mink(Atom::num(4), hedge(7));
+    for (first, second, found) in [
+        (&barred, &target, &barred),
+        (&dummy, &target, &target),
+        (&target, &full, &target),
+        (&full, &end, &end),
+    ] {
+        let value = function!(BMHV.bar, first, second);
+        assert_eq!(
+            barred_line_slot(&value, true),
+            Some(found.to_canonical_string()),
+            "{value}"
+        );
+    }
+    Ok(())
 }
 
 /// `k(n)` with a barred slot labelled `index`.

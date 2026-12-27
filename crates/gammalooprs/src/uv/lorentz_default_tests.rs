@@ -829,6 +829,20 @@ fn lorentz_scheme_serialisation() -> Result<()> {
         text.contains(r#""lorentz_scheme":{"scheme":"bmhv""#),
         "{text}"
     );
+    // The admission of barred lines: written only when it is set.
+    assert!(!bmhv.barred_line_indices);
+    assert!(!text.contains("barred_line_indices"), "{text}");
+    let barred: UvLorentzScheme =
+        serde_json::from_str(r#"{"scheme": "bmhv", "barred_line_indices": true}"#)?;
+    let barred_text = serde_json::to_string(&barred)?;
+    assert!(
+        barred_text.contains(r#""barred_line_indices":true"#),
+        "{barred_text}"
+    );
+    assert_eq!(
+        serde_json::from_str::<UvLorentzScheme>(&barred_text)?,
+        barred
+    );
     let again: UVgenerationSettings = serde_json::from_str(&text)?;
     assert_eq!(again.lorentz_scheme, parsed.lorentz_scheme);
     assert!(
