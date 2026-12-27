@@ -113,6 +113,9 @@ pub enum ReaderRefusalKind {
     /// refuses it by the same name): a non-string, `null`, `"plain"` or any other string ([`UNKNOWN_BOOKKEEPING`]).
     /// Model equivalence refuses it by name, never reads it as a value.
     UnknownBookkeeping,
+    /// A name in an operator's annotation that the format does not have ([`UNKNOWN_NAME`];
+    /// `crate::group_graphs::ANNOTATION_NAMES`), such as a misspelt `bookkeeping`, which would read as no mark.
+    UnknownName,
 }
 
 /// The record kinds of a model file in which a repeated name is refused ([`ReaderRefusalKind::RepeatedName`]).
@@ -163,6 +166,7 @@ impl ReaderRefusalKind {
             ReaderRefusalKind::Unreadable => "Unreadable",
             ReaderRefusalKind::MissingField => MISSING_FIELD,
             ReaderRefusalKind::UnknownBookkeeping => UNKNOWN_BOOKKEEPING,
+            ReaderRefusalKind::UnknownName => UNKNOWN_NAME,
             ReaderRefusalKind::ColourArgument => crate::multiplet_check::COLOUR_ARGUMENT,
             ReaderRefusalKind::StoreMismatch => STORE_MISMATCH,
         }
@@ -232,6 +236,10 @@ pub const MISSING_FIELD: &str = "MissingField";
 /// The refusal of an operator's `bookkeeping` outside the closed set absent, `"A"`, `"B"` (the generation's reader
 /// `crate::group_graphs` refuses it by the same name).
 pub const UNKNOWN_BOOKKEEPING: &str = "UnknownBookkeeping";
+
+/// The refusal of a name in an operator's annotation that the format does not have (the generation's reader
+/// `crate::group_graphs` refuses it by the same name).
+pub const UNKNOWN_NAME: &str = "UnknownName";
 
 /// The refusal of an expected vertex made under another store's admission
 /// ([`crate::model_values::ExpectedVertex::new`], [`crate::model_values::compare_with_vertices`]).

@@ -93,6 +93,11 @@ fn a_rule_removed_from_a_copy_of_the_model_empties_a_class_and_the_refusals_are_
     };
     let e = mark("a").unwrap_err();
     assert!(e.contains("operator S0: unknown bookkeeping"), "{e}");
+    // a misspelt key is no missing mark
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    doc["extensions"]["hepkit_renorm"]["operators"]["S0"]["bookeeping"] = "A".into();
+    let e = CycleRules::from_text(&doc.to_string()).unwrap_err();
+    assert!(e.contains("operator S0: unknown name \"bookeeping\""), "{e}");
     let vetoed = |rules: &CycleRules| rules.rules.iter().filter(|r| r.bookkeeping_a).count();
     let rules = CycleRules::from_text(&text).unwrap();
     assert_eq!(vetoed(&mark("ordinary").unwrap()), vetoed(&rules));

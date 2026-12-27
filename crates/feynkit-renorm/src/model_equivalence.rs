@@ -1499,7 +1499,8 @@ struct Compared {
 /// `"ordinary"`, which mean the same, else `"A"` or `"B"`, the closed set of the generation's reader
 /// (`crate::group_graphs`); any other present
 /// value (a non-string, `null`, `"plain"`, any other string) is refused by name
-/// ([`ReaderRefusalKind::UnknownBookkeeping`], naming `"operator <op>: bookkeeping"`), and an `operators` member or
+/// ([`ReaderRefusalKind::UnknownBookkeeping`], naming `"operator <op>: bookkeeping"`), a name that an annotation cannot
+/// have by [`ReaderRefusalKind::UnknownName`], naming `"operator <op>: <name>"`, and an `operators` member or
 /// an operator that is not an object by [`ReaderRefusalKind::MissingField`]. A file without `operators` has none.
 fn bookkeeping<'a>(
     doc: &'a serde_json::Value,
@@ -1530,6 +1531,17 @@ fn bookkeeping<'a>(
                 ),
             )
         })?;
+        if let Some(name) = o.keys().find(|k| !crate::group_graphs::ANNOTATION_NAMES.contains(&k.as_str())) {
+            return Err(refused(
+                ReaderRefusalKind::UnknownName,
+                format!("operator {op}: {name}"),
+                format!(
+                    "{}: {what}: operator {op}: {name:?} is no name of an annotation (known: {}; the generation's reader refuses it by the same name)",
+                    crate::closed_list::UNKNOWN_NAME,
+                    crate::group_graphs::ANNOTATION_NAMES.join(", ")
+                ),
+            ));
+        }
         let b = match o.get("bookkeeping") {
             None => None,
             Some(serde_json::Value::String(s)) if s == "ordinary" => None,

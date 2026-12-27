@@ -1790,6 +1790,9 @@ fn test_of_kind(kind: ReaderRefusalKind) -> &'static str {
             "closed_list::bookkeeping_plain_is_refused_by_name and closed_list::bookkeeping_null_is_refused_by_name (model \
              equivalence only)"
         }
+        ReaderRefusalKind::UnknownName => {
+            "closed_list::a_misspelt_bookkeeping_is_refused_by_name (model equivalence only)"
+        }
         ReaderRefusalKind::MissingField => {
             "closed_list::a_null_lorentz_structure_is_refused_not_read_as_one and the four tests after it (structures), \
              closed_list::two_couplings_without_a_name_are_refused_by_name and the two after it (names, rule cells): \
@@ -1816,6 +1819,7 @@ fn every_refusal_kind_names_its_test() {
         ReaderRefusalKind::Unreadable,
         ReaderRefusalKind::MissingField,
         ReaderRefusalKind::UnknownBookkeeping,
+        ReaderRefusalKind::UnknownName,
         ReaderRefusalKind::ColourArgument,
         ReaderRefusalKind::StoreMismatch,
     ];
@@ -2746,6 +2750,20 @@ fn bookkeeping_null_is_refused_by_name() {
     let a = with_operators(&[("op_0", None)]);
     let b = with_operators(&[("op_0", Some(Value::Null))]);
     bookkeeping_plant(&a, &b, "op_0", "Refused", "B2d absent vs null");
+}
+
+/// A mark under a misspelt name against no mark: refused by name, never read as no mark.
+#[test]
+fn a_misspelt_bookkeeping_is_refused_by_name() {
+    declare();
+    let a = with_operators(&[("op_0", None)]);
+    let mut b = a.clone();
+    b["extensions"]["hepkit_renorm"]["operators"]["op_0"] = json!({ "bookeeping": "A" });
+    for (x, y, way) in [(&a, &b, "a, b"), (&b, &a, "b, a")] {
+        let r = compare_models(&x.to_string(), &y.to_string());
+        let e = me_refused(r, ReaderRefusalKind::UnknownName, way);
+        assert_eq!(e.name, "operator op_0: bookeeping", "{way}: {e:?}");
+    }
 }
 
 /// Absent against absent reads EQUAL.

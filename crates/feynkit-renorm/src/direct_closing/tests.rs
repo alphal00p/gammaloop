@@ -1244,7 +1244,8 @@ fn every_reader_refusal_kind_is_a_stop_naming_it_and_never_a_foreign_model() {
             Some(K::MissingField) => Some(K::StoreMismatch),
             Some(K::StoreMismatch) => Some(K::ColourArgument),
             Some(K::ColourArgument) => Some(K::UnknownBookkeeping),
-            Some(K::UnknownBookkeeping) => None,
+            Some(K::UnknownBookkeeping) => Some(K::UnknownName),
+            Some(K::UnknownName) => None,
         }
     }
     // the chain of the match; bounded, so that an arm pointing back fails here instead of looping

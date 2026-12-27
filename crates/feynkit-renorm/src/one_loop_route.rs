@@ -58,7 +58,8 @@
 //! bookkeeping-A rules; `crate::group_graphs::Scheme` for the particles). This module shares NONE of that code: it
 //! reads the model file with its own reader ([`CycleRules::from_text`]: the particles' names, antinames and
 //! `propagating` flags, the propagators' particles, the rules' particles, loop orders and roles), applies the
-//! selection from those fields, and enumerates cycles itself. What the two share is the MODEL FILE (the data) and the
+//! selection from those fields, and enumerates cycles itself. What the two share is the MODEL FILE (the data), the
+//! list of the names that an operator's annotation can have (`crate::group_graphs::ANNOTATION_NAMES`) and the
 //! SELECTION's statement. The positive controls (`feynkit-mu-ladder cycle-route`) compare its count with the
 //! generator's on every class with graphs.
 
@@ -66,6 +67,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
+use crate::group_graphs::ANNOTATION_NAMES;
 use crate::group_plan::vertex_cut::VertexCut;
 
 /// The route's name in a plan's proof.
@@ -202,6 +204,12 @@ impl CycleRules {
             .into_iter()
             .flatten()
         {
+            let names = a
+                .as_object()
+                .ok_or_else(|| format!("operator {op}: the annotation is not an object"))?;
+            if let Some(name) = names.keys().find(|k| !ANNOTATION_NAMES.contains(&k.as_str())) {
+                return Err(format!("operator {op}: unknown name {name:?} in its annotation"));
+            }
             match a.get("bookkeeping").map(Value::as_str) {
                 None | Some(Some("ordinary" | "B")) => {}
                 Some(Some("A")) => _ = bookkeeping_a.insert(op.clone()),
