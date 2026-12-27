@@ -40,8 +40,9 @@ pub(crate) struct SvgOptions {
     pub interactive: bool,
 }
 
-/// The published package this crate ships as, checked against its manifest.
-const LINNEST_IMPORT: &str = "@preview/linnest:0.1.0";
+/// The published package this crate ships as, whose version follows the crate's.
+/// A test checks it against the package manifest.
+const LINNEST_IMPORT: &str = concat!("@preview/linnest:", env!("CARGO_PKG_VERSION"));
 /// Why a document holds every position: ImPrEd refuses the pins.
 const UNREACHABLE_NOTE: &str = "\
 // Linnest's own start cannot reach the pinned vertices without new crossings,

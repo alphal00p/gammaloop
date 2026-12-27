@@ -1178,6 +1178,7 @@ jobs:
       contents: read
     env:
       GH_TOKEN: ${{ github.token }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
       TYPST_SUBMISSIONS: ${{ needs.resolve.outputs.typst-submissions }}
     steps:
@@ -1195,18 +1196,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The validated commit, which a branch named like the tag cannot shadow.
           gh workflow run publish-typst.yml \
             --repo "${GITHUB_REPOSITORY}" \
             --ref main \
             --raw-field packages="${TYPST_SUBMISSIONS}" \
-            --raw-field ref="${RELEASE_TAG}" \
+            --raw-field ref="${RELEASE_COMMIT}" \
             --raw-field dry_run=false
 
       - name: Report unconfigured Typst Universe submission
         if: vars.TYPST_PACKAGES_FORK == ''
         shell: bash
         run: |
-          echo "::notice::TYPST_PACKAGES_FORK is not set; submit ${TYPST_SUBMISSIONS} with publish-typst.yml"
+          echo "::notice::TYPST_PACKAGES_FORK is not set; submit ${TYPST_SUBMISSIONS} with publish-typst.yml and ref=${RELEASE_COMMIT}"
 
   prepare-zenodo:
     name: Prepare Zenodo deposits

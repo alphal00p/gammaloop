@@ -69,6 +69,7 @@ jobs:
           test_release_source
           test_run_performance
           test_strip_workspace_hack
+          test_typst_packages
           test_zenodo
           test_zenodo_backfill
 

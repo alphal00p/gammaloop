@@ -120,11 +120,14 @@ check: build check-wasm-features
     cmp typst/notation.typ ../crates/spynso3/typst/notation.typ
 
     # Nix wrappers may set a read-only package cache; allow both Parsely versions.
+    # Tydenso installs under its own version, which examples/local-package.typ
+    # imports; typst_packages.py sync-versions keeps that import current.
+    tydenso_version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' typst/typst.toml)"
     package_root="$check_dir/xdg/typst/packages/local"
     mkdir -p \
-      "$package_root/tydenso/0.1.0" \
+      "$package_root/tydenso/$tydenso_version" \
       "$package_root/symbolica/0.1.0"
-    cp -R typst/. "$package_root/tydenso/0.1.0/"
+    cp -R typst/. "$package_root/tydenso/$tydenso_version/"
     cp "$tymbolica_checkout/typst.toml" "$package_root/symbolica/0.1.0/typst.toml"
     cp -R "$tymbolica_checkout/symbolica" "$package_root/symbolica/0.1.0/symbolica"
 

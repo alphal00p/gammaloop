@@ -36,7 +36,8 @@ jobs:
       - name: Check out GammaLoop
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref_name }}
+          # The triggering commit, which a branch named like a tag cannot shadow.
+          ref: ${{ github.sha }}
           path: source
           persist-credentials: false
 

@@ -1190,8 +1190,12 @@ fn typst_exports_name_the_solver_the_pins_and_the_overlays() {
     let mut playground = open(TRIANGLE, "impred", options).unwrap();
     settle(&mut playground);
     let typst = playground.export_typst(false).unwrap();
+    let import = format!(
+        "#import \"@preview/linnest:{}\": draw, graph, layout\n",
+        env!("CARGO_PKG_VERSION")
+    );
     for expected in [
-        "#import \"@preview/linnest:0.1.0\": draw, graph, layout\n",
+        import.as_str(),
         "    algorithm: \"impred\",\n",
         "    iterations: 321,\n",
         "    pull: 0.25,\n",

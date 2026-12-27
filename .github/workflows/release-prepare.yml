@@ -71,13 +71,44 @@ jobs:
           remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git fetch --force "${remote}" "refs/heads/${branch}"
           git switch --discard-changes --force-create "${branch}" FETCH_HEAD
-          mapfile -t changed < <(python3 .github/scripts/typst_packages.py sync-versions)
-          if (( ${#changed[@]} == 0 )); then
+          # A failing command substitution stops the step, unlike a process
+          # substitution.
+          output="$(python3 .github/scripts/typst_packages.py sync-versions)"
+          if [[ -z "${output}" ]]; then
             echo "Typst package versions already match on ${branch}"
             exit 0
           fi
+          mapfile -t changed <<< "${output}"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -- "${changed[@]}"
           git commit -m "sync Typst package versions"
           git push "${remote}" "HEAD:refs/heads/${branch}"
+
+      # The version bumps also change the versioned package IDs that
+      # nix/dyndrv-ci-graph.json records and NixCI compares byte for byte.
+      # Regenerating it needs Nix, which this job does not run.
+      - name: Ask the release pull request to regenerate the CI graphs
+        if: steps.release-plz.outputs.prs_created == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PR: ${{ steps.release-plz.outputs.pr }}
+        run: |
+          set -euo pipefail
+          number="$(jq --raw-output .number <<< "${RELEASE_PR}")"
+          marker='<!-- gammaloop-release-ci-update -->'
+          comments="$(gh pr view "${number}" --repo "${GITHUB_REPOSITORY}" --json comments \
+            --jq '.comments[].body')"
+          if grep --quiet --fixed-strings -- "${marker}" <<< "${comments}"; then
+            exit 0
+          fi
+          {
+            echo "${marker}"
+            cat <<'BODY'
+          The version bumps change the versioned package IDs in `nix/dyndrv-ci-graph.json`,
+          which NixCI compares byte for byte. Once the versions of this pull request are
+          final, run `just ci-update` on its branch and push the regenerated files before
+          merging.
+          BODY
+          } | gh pr comment "${number}" --repo "${GITHUB_REPOSITORY}" --body-file -

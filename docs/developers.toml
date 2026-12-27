@@ -3118,7 +3118,10 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # the release-source validator), Zenodo registry and citation files linked from the
 # release and software citation notes; producer ownership and cache boundaries are
 # unchanged.
-digest = "69d5ddd0e2f0418561b3aa0808665715175e8a91"
+# No-impact attestation 2026-12-27 (pending owner confirmation): also stage
+# publish-typst.yml and typst_packages.py, which the release note links; producer
+# ownership and cache boundaries are unchanged.
+digest = "7d3682264013e8e2819227c20a6702690701d056"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -3516,7 +3519,10 @@ path = ".github/scripts/typst_packages.py"
 symbol = "typst_packages.PACKAGES"
 anchor = "PACKAGES = ("
 end_anchor = "def find("
-digest = "818801c0254ae17d9d719a93ca5522b89a75dae5"
+# Reviewed 2026-12-27 (pending owner confirmation): Tydenso lists
+# examples/local-package.typ, which imports it by version and which sync-versions
+# keeps current; releasing documents the self-import.
+digest = "4ee1fa9b9f52a59633b7abf389d4e868361cbc5a"
 
 [[section.note.scope]]
 path = ".github/scripts/strip_workspace_hack.py"
