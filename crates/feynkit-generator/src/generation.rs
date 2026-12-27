@@ -200,7 +200,8 @@ pub enum GenerationError {
     /// A list of allowed vertex rules with counterterms that the request leaves out.
     #[error("{omitted}; otherwise select only vertex rules of role \"tree\"")]
     SelectedCountertermsLeftOut { omitted: OmittedCounterterms },
-    /// A coupling order of the request that no other rules than omitted counterterms carry.
+    /// A coupling order of the request that only counterterm rules carry, at least one of them
+    /// omitted.
     #[error("only counterterm rules carry the coupling order '{name}', but {omitted}")]
     OrderOfOmittedCounterterms {
         name: String,

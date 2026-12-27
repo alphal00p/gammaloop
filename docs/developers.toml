@@ -659,7 +659,9 @@ anchor = "impl Request {"
 # TopologyRules::leg_insertions veto (QGRAF onshell) beside self_energies, and a test pins
 # the QGRAF 3.6.10 counts; architecture-current records the leg_insertions distinction, the
 # Option 1 Python stage names and the native names they wrap. Stage ownership is unchanged.
-digest = "63a57856befbf655fffdad4ef677a647679c40e4"
+# Reviewed 2026-12-28: the report, the counts and explain name the counterterm rules that a request leaves out by not naming
+# their coupling order. The architecture records the default; the stages are unchanged.
+digest = "2cff779569345faf464c62c6e035a27f1c444268"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -720,7 +722,10 @@ anchor = "pub struct Model {"
 # keeps its version; coupling_sign owns the resulting sign and has_graph_sign names the rules whose
 # graphs have a fermion sign, both recorded in the architecture. Bar(...) and Hat(...) are refused.
 # Model ownership is unchanged, and so are the serialization and fingerprints of version 1 models.
-digest = "fa7ea87a4898de6156a64a40992934eaad8a14bc"
+# Reviewed 2026-12-27: version 2 also has role and loop_order of a vertex rule and kind of a coupling order, which
+# are compared when the model is built. The architecture records them; the serialization and fingerprints of
+# version 1 models are unchanged.
+digest = "2941e2715041fe3d6ebe46e9ddd4d2aac8c23c41"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -862,7 +867,9 @@ anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-12-25 (pending owner confirmation): rebased onto main (#466 adds the
 # routed_edge_momenta_match_route_expression unit test); the scope combines that test with
 # UnknownCut, and diagram ownership, serialization, routing and cut metadata are unchanged.
-digest = "5fb8047fd5362e673881d28c9f00bfbced8feac2"
+# No graph-ownership impact 2026-12-27: a test covers that short DOT infers rules of role tree only, which the
+# architecture records.
+digest = "aac85f60d005d077f4258b61c695503f439c813a"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"

@@ -563,6 +563,100 @@ need `coupling_sign`.
 - A model keeps the version of its file, `Model.schema_version`, and `to_json` writes
   version 2 as the first key.
 
+=== Version 2: counterterm rules
+
+A model file can contain counterterms beside the rules of the Lagrangian. Three keys of
+version 2 describe them:
+
+#table(
+  columns: (auto, auto, 1fr),
+  table.header([*Entry*], [*Key*], [*Meaning*]),
+  [Vertex rule], [`role`], [`"tree"`, the default, or `"ct_finite"` for a finite counterterm.],
+  [Vertex rule], [`loop_order`], [Number of loops of the diagrams that the counterterm belongs to. It is 0, the default, for the role `"tree"`, and at least 1 for a counterterm.],
+  [Coupling order], [`kind`], [`"coupling"`, the default, or `"loop_counterterm"` for the order that counts the loops of counterterms. A model has at most one such order, with any name.],
+)
+
+A counterterm states its loop order twice, as `loop_order` and as the power of the
+`loop_counterterm` order in each of its couplings. The two are compared when the file is read,
+and a disagreement is an error that names the rule and the coupling. A rule of role `"tree"`
+has the power 0. A file of version 1 with one of these keys is refused, and so is every other
+word for `role` or `kind`.
+
+The order selects the counterterms of a request. *It is 0 unless the request names it*, so a
+request that does not mention counterterms has none:
+
+// docs-example: compile
+```python
+import json
+import symbolica.community.hepkit as hep
+
+file = json.loads(hep.Model.phi4().to_json())
+[tree] = file["vertex_rules"]
+file["schema_version"] = 2
+file["orders"].append(
+    {"name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"}
+)
+file["couplings"].append(
+    {
+        "name": "GC_CT",
+        "expression": "-1𝑖*lam^2",
+        "value": None,
+        "orders": [["SCALAR", 2], ["CT", 1]],
+    }
+)
+file["vertex_rules"].append(
+    {**tree, "name": "V_CT", "couplings": [["GC_CT"]], "role": "ct_finite", "loop_order": 1}
+)
+model = hep.Model.from_json(json.dumps(file))
+assert model.vertex_rule("V_CT").role == "ct_finite"
+
+process = model.process(["phi", "phi"], ["phi", "phi"])
+trees = process.generate_diagrams(loops=0)
+assert [vertex.interaction for vertex in trees[0].vertices] == [tree["name"]]
+assert trees.report.omitted_counterterms == ["V_CT"]
+
+counterterms = process.generate_diagrams(loops=0, orders={"CT": 1})
+assert [vertex.interaction for vertex in counterterms[0].vertices] == ["V_CT"]
+```
+
+- The report of a generation and the counts list the rules that were left out in this way.
+  `explain()`, warnings and the HTML cards of the report and the counts show up to five names and
+  the number of the others. All of them are silent if the request bounds the order itself, for
+  example with `{"CT": 0}`.
+- A list of allowed rules, `only_vertices`, is an error if one of them is left out only because the
+  request does not name the order. So is naming another order that only counterterms carry if at
+  least one of them is left out in this way, unless its maximum is 0 or it stands only in the
+  perturbative orders, with power 0. Ask for a power of the order, set it to 0, or select rules of
+  role `"tree"`. A rule that a restriction or another bound of the request excludes by itself is not
+  left out in this sense: it is not listed and causes neither of these errors.
+- The loop order is never added to the number of loops. The counterterm diagrams for an
+  amplitude with two loops are those with one loop and `CT` equal to 1, and those without a loop
+  and `CT` equal to 2: request each number of loops with its power.
+- A bound in `orders` of a cross section applies to the whole forward graph: `{"CT": 1}` has one
+  counterterm on one side of the cut. To bound each side, put the order in the `CutAmplitude` of
+  `cuts`. In the text form of a process, `CT^2==1` is the first and `CT==1` the second. The order
+  cannot be a perturbative one. The text does not distinguish case, so no other order of the
+  model may have the same name up to case.
+- A rule with one or two legs adds no loop, so the number of loops does not bound how many of them a
+  diagram has. Without `max_vertices`, a bound follows from the number of loops if each such rule
+  has a nonzero power of an order with a maximum, except rules that are left out by default or that
+  a selection of rules or particles excludes. If no bound follows, the request is refused, or has no
+  diagrams because an external particle is left without a rule. For the order of the counterterms
+  every maximum counts. For another order only one for the whole graph does, in `orders` or in the
+  squared orders of a cross section; one in the `CutAmplitude`, or in the squared orders of an
+  amplitude, does not, even if it excludes the rule by itself. The bound on the vertices that
+  follows must not be above 64. A stated `max_vertices` is not narrowed by these maxima, so a wide
+  one makes the search slower.
+- `self_energies`, `leg_insertions` and `TopologyRules.amputated()` remove only insertions with
+  a loop, so a counterterm with two legs stays on an external leg, next to a propagator that
+  diverges on shell if the two particles of the rule have the same mass. Leave such a rule out with
+  `exclude_vertices`, which removes it from internal lines as well, or drop only these diagrams with
+  a `select` hook.
+- FeynKit does not check that a finite counterterm belongs to the subtraction in use, and
+  `expansion_order` of an order has no effect on a request.
+- A run has the same name and settings for a file with and without counterterm rules. Keep the
+  file with the results.
+
 Try the #link("guides/showcases/first-diagram/")[interactive first-diagram showcase] or choose
 a component from the #link("guides/showcases/")[notebook gallery].
 

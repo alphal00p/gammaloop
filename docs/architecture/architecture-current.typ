@@ -336,9 +336,9 @@ format for every build that does not know it.
 Each key belongs to a version: a list in the reader names those of version 2, and the key
 check refuses them in a version 1 file, also in an object that is written as an array of
 its values, where a key is only a position. A model keeps its version. Above 1 it is
-written, and is therefore part of both fingerprints. The one key of version 2 is
-`grassmann_order` of a vertex rule, the order of the anticommuting legs for which the rule
-states its coefficient. The coefficient is used for one reference order: antiparticles,
+written, and is therefore part of both fingerprints. `grassmann_order` of a vertex rule is
+the order of the anticommuting legs for which the rule states its coefficient. The
+coefficient is used for one reference order: antiparticles,
 then self-conjugate legs, then particles, and legs of one kind as they stand in
 `particles`. The labels in `particles` say what a leg is. First the self-conjugate legs are set
 apart. Of the others, those with a negative PDG code are antiparticles, and the rest are
@@ -367,6 +367,28 @@ numerators and routing. A hand-written graph states its own overall factor, or h
 factor 1, and is not refused for its fermion sign. The fermion sign in this factor is the one
 for the reference order of its rules. In a vertex numerator you supply yourself, multiply each
 coupling taken from a rule by that rule's `coupling_sign` once.
+
+Counterterms are vertex rules with a `role` other than `tree` and a `loop_order` of at least 1.
+At most one coupling order has the kind `loop_counterterm`, and its power in every coupling of a
+rule is the loop order of the rule. `Model` checks this when it is built, so the power of the
+order in a graph is the sum of the loop orders in it, and the coupling orders remain the only
+selection of a request. `CouplingBounds` of the generator owns the default: it binds the order to
+0 if the request does not name it, and derives a maximum from the bounds on squared orders or on
+the cut amplitudes. A graph may hold the maximum of both sides of a cut, a single rule only that of
+one. The vertex signatures, the notice `GenerationReport::omitted_counterterms` and
+`Request::validate_counterterms` use these bounds. The last one refuses a request that allows a
+left-out rule, or that names an order which only counterterms carry if at least one of them is left
+out. It does not refuse an order whose maximum is 0, or one that stands only in the perturbative
+block with power 0. A rule that a restriction or another bound excludes by itself, in either table
+of a request, is not a left-out one. The search does not follow the default 0, which all remaining
+rules meet.
+Three things are taken from rules of role `tree` alone, whatever the request says about
+counterterms: the unresolved particles of a cut, the electric charge, and the interactions that
+short DOT infers. So a counterterm diagram is cut like the loop diagrams that it belongs to. The
+unresolved particles are the massless ones in any rule of role `tree` that states an order named in
+the perturbative block, also with power 0, and even if the request excludes the rule.
+Loop order and number of loops are separate; nothing adds them, and nothing compares a finite
+counterterm with the subtraction in use.
 
 A model of either version refuses `Bar(...)` and `Hat(...)` in Lorentz structures, propagators
 and colour structures, unless it declares a function or form factor of that name. A

@@ -61,9 +61,9 @@ and the example packages.
 
 The editor accepts compact physics DOT and the annotated format emitted by
 `FeynmanDiagram.to_dot()`. FeynKit resolves `particle` or `pdg` against the bundled Standard
-Model and infers interaction slots. Supply `int_id` if the incident particles match several
-interactions. Invalid particles, interactions, cut pairs, or loop bases produce a parsing
-error in the notebook.
+Model and infers interaction slots. Without an explicit interaction, only rules of role `tree` are
+inferred: supply `int_id` to select a counterterm, or one of several matching `tree` rules.
+Invalid particles, interactions, cut pairs, or loop bases produce a parsing error in the notebook.
 
 The amplitude retains the photon/top/gluon example and its explicit external half-edge order.
 The cross-section describes electron–positron annihilation into muons. Matching `is_cut` tags
@@ -199,7 +199,14 @@ example `graph [final_state="mu-,mu+"]`. FeynKit keeps the cuts separating the i
 outgoing initial-state legs whose cut edges carry exactly these particles, and refuses a graph
 without any. Without `final_state`, every separating cut is physical. `import graphs
 --process-spec '<process>'` then keeps only the cuts matching that process definition, for
-example `--process-spec 'e+ e- > mu+ mu- [{{1}}]'`.
+example `--process-spec 'e+ e- > mu+ mu- [{{1}}]'`. It compares the final state, the unresolved
+particles that the bracketed block allows and, if the block also has `{n}`, as in `[{0} {{1}}]`,
+the sum of the loops of the two sides. It does not compare the initial state, the lists of allowed
+and vetoed particles, the coupling orders or the loops of the forward graph.
+
+The vertices of an imported graph stay as they are, counterterms included, whatever the process says
+about their order, here called `CT`. A counterterm makes no particle unresolved, even if the process
+names `CT`.
 
 `just draw` renders DOT files directly, without this physics import: it draws a split pair as
 given and opens each sewn initial-state edge, tagged by `is_cut` or, at the full level, by the
@@ -230,8 +237,8 @@ reflect the edge IDs in that newly exported DOT. Do not infer kinematic-list pos
   [Graph], [`overall_factor`], [Graph weight, default `1`.],
   [Graph], [`final_state`], [Particles of a cross section's physical cuts; default: every separating cut.],
   [Graph], [`params`, `group_id`, `is_group_master`], [Additional parameters (separated by `;`) and grouping metadata.],
-  [Node], [`int_id`], [UFO interaction name; required when the incident particles match several rules. It must name a rule of the incident particles, also when the vertex has a `num`.],
-  [Node], [`num`], [Replaces the interaction's vertex factor; required for a vertex matching no rule.],
+  [Node], [`int_id`], [UFO interaction name. Without it, only rules of role `tree` match: it is required to select a counterterm, or one of several matching `tree` rules. It must name a rule of the incident particles, also when the vertex has a `num`.],
+  [Node], [`num`], [Replaces the interaction's vertex factor, and needs no `int_id`; required for a vertex matching no rule.],
   [Node], [`dod`], [Degree-of-divergence override.],
   [Edge], [`particle`, `pdg`], [Model particle name or signed UFO PDG code; every edge needs one.],
   [Edge], [`dir`], [Must agree with the orientation that the particle fixes.],
