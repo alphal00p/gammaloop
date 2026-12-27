@@ -241,7 +241,11 @@ impl Generator {
         graph: &Graph<ColoredNode, EdgeColor>,
     ) -> Result<Option<bool>, GenerationError> {
         if self.closed_fermion_loops(graph, true).is_ok() {
-            return Ok(Some(self.declared_orders_negative(graph)?));
+            return match self.declared_orders_negative(graph) {
+                Ok(negative) => Ok(Some(negative)),
+                Err(GenerationError::SelfConjugateDeclaredOrder { .. }) => Ok(None),
+                Err(error) => Err(error),
+            };
         }
         let mut legs = graph
             .nodes()

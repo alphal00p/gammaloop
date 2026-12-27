@@ -403,9 +403,14 @@ is the UFO order of `psibar psi` and `cbar c`. This holds also for two legs
 that are not conjugate to each other, such as `ubar d` or the antighost and
 the ghost of a `W` vertex. Otherwise it is the order of the odd legs in
 `particles`. Declare it for every rule with more than two odd legs, or with
-two odd legs of the same kind (particles, antiparticles or self-conjugate),
-unless the particles order is the monomial order. A rule of version 1 cannot
-declare it.
+two particles or two antiparticles as odd legs, unless the particles order is
+the monomial order. A rule of version 1 cannot declare it.
+
+For two self-conjugate legs the chain factors (mode `chain`, squared
+amplitudes, and mode `auto` where it keeps them) take the order of the legs in
+`particles` as the direction of the line. The row of the Lorentz structure
+therefore belongs on the first of the two. If such a rule declares an order,
+its chain sign is refused by the name of the rule.
 
 A stored diagram keeps the sign factor that it was written with. Diagrams from
 a version of FeynKit that read undeclared legs in another order still load, so

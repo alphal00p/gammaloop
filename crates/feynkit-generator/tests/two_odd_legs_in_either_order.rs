@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use feynkit_generator::{GenerationOptions, GrassmannSignMode, Process};
+use feynkit_generator::{GenerationError, GenerationOptions, GrassmannSignMode, Process};
 use feynkit_graph::FeynmanDiagram;
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_model::Model;
@@ -266,7 +266,11 @@ const SQUARES: [Case; 2] = [
     },
 ];
 
-fn diagrams(model: &Arc<Model>, case: Case, mode: GrassmannSignMode) -> Vec<FeynmanDiagram> {
+fn generate(
+    model: &Arc<Model>,
+    case: Case,
+    mode: GrassmannSignMode,
+) -> Result<Vec<FeynmanDiagram>, GenerationError> {
     let options = GenerationOptions::default()
         .with_loop_count(case.loops, case.loops)
         .unwrap()
@@ -280,9 +284,11 @@ fn diagrams(model: &Arc<Model>, case: Case, mode: GrassmannSignMode) -> Vec<Feyn
     } else {
         process.generate_diagrams(Arc::clone(model), &options)
     };
-    generated
-        .unwrap_or_else(|error| panic!("{case:?} {mode:?}: {error}"))
-        .diagrams
+    generated.map(|generated| generated.diagrams)
+}
+
+fn diagrams(model: &Arc<Model>, case: Case, mode: GrassmannSignMode) -> Vec<FeynmanDiagram> {
+    generate(model, case, mode).unwrap_or_else(|error| panic!("{case:?} {mode:?}: {error}"))
 }
 
 /// The value of every diagram: the overall factor times the numerator with the
@@ -532,6 +538,18 @@ fn self_conjugate_model(
     declared: Option<[usize; 2]>,
     sign: i64,
 ) -> Arc<Model> {
+    self_conjugate_model_with_row(rewritten, legs, false, declared, sign)
+}
+
+/// The same; with `row_on_the_second` the row of the structure of `rewritten`
+/// belongs to the second leg of the file, although the first one is the same.
+fn self_conjugate_model_with_row(
+    rewritten: &str,
+    legs: [&str; 3],
+    row_on_the_second: bool,
+    declared: Option<[usize; 2]>,
+    sign: i64,
+) -> Arc<Model> {
     let mut parameters = vec![
         json!({"name": "ZERO", "lhablock": null, "lhacode": null, "nature": "internal",
         "parameter_type": "real", "value": [0.0, 0.0], "expression": null}),
@@ -547,10 +565,10 @@ fn self_conjugate_model(
     .into_iter()
     .enumerate()
     {
-        let (legs, declared, sign) = if rule == rewritten {
-            (legs, declared, sign)
+        let (legs, row_on_the_second, declared, sign) = if rule == rewritten {
+            (legs, row_on_the_second, declared, sign)
         } else {
-            (plain, None, 1)
+            (plain, false, None, 1)
         };
         parameters.push(json!({"name": format!("g{rule}"), "lhablock": "TOY",
             "lhacode": [index + 1], "nature": "external", "parameter_type": "real",
@@ -558,7 +576,11 @@ fn self_conjugate_model(
         couplings.push(json!({"name": format!("GC_{rule}"),
             "expression": format!("{sign}*1𝑖*g{rule}"), "orders": [["TOY", 1]], "value": null}));
         // The row of the projector belongs to the first field along the line.
-        let structure = if legs[0] == plain[0] { "FFS" } else { "FFS_exchanged" };
+        let structure = if legs[0] == plain[0] && !row_on_the_second {
+            "FFS"
+        } else {
+            "FFS_exchanged"
+        };
         let mut definition = json!({"name": rule, "particles": legs, "color_structures": ["1"],
             "lorentz_structures": [structure], "couplings": [[format!("GC_{rule}")]]});
         if let Some(declared) = declared {
@@ -719,4 +741,76 @@ fn an_undeclared_order_with_one_self_conjugate_leg_is_the_one_along_the_line() {
         }
     }
     assert!(different.is_empty(), "{}", different.join("\n"));
+}
+
+/// The term `xbar x s` has the same field twice. Its four ways to declare an
+/// order differ in the leg that is the row of the structure, and the legs do
+/// not say which one that is. The chain factors would give two of the four a
+/// wrong sign, so they are refused for all of them, by the name of the rule.
+/// The Wick sign needs no direction and takes the declared order.
+#[test]
+fn a_declared_order_of_two_self_conjugate_legs_has_no_chain_sign() {
+    use GrassmannSignMode::{Auto, Chain, Wick};
+    // `f` turns into `x`, which emits an `s` or not, and back.
+    let inside = amplitude(&["f", "s"], &["f", "s", "s"], 0, &[]);
+    let without = amplitude(&["f", "s"], &["f", "s"], 0, &[-1, -1, -1, -1]);
+    let outside = amplitude(&["x", "s"], &["x"], 0, &[]);
+    let squared = Case {
+        incoming: &["f", "s", "s"],
+        outgoing: &["f", "s"],
+        loops: 1,
+        squared: true,
+        ..inside
+    };
+    let plain = self_conjugate_model("", ["", "", ""], None, 1);
+    assert!(!diagrams(&plain, inside, Chain).is_empty());
+    // FeynKit refuses this square in the plain model as well, for its cuts and
+    // not for the order of a rule.
+    for mode in [Chain, Auto] {
+        assert!(!matches!(
+            generate(&plain, squared, mode),
+            Err(GenerationError::SelfConjugateDeclaredOrder { .. })
+        ));
+    }
+    let legs = ["x", "x", "s"];
+    for row_on_the_second in [false, true] {
+        let mut outside_signs = Vec::new();
+        for declared in [[0, 1], [1, 0]] {
+            // The coupling belongs to the row before the column.
+            let sign_of_the_coupling = if (declared == [1, 0]) == row_on_the_second { 1 } else { -1 };
+            let model = self_conjugate_model_with_row(
+                "V_xxs",
+                legs,
+                row_on_the_second,
+                Some(declared),
+                sign_of_the_coupling,
+            );
+            let row = format!("row on the second {row_on_the_second}, declared {declared:?}");
+            for (case, mode) in [(inside, Chain), (squared, Chain), (squared, Auto)] {
+                let error = generate(&model, case, mode).unwrap_err();
+                assert!(
+                    matches!(&error, GenerationError::SelfConjugateDeclaredOrder { rule } if rule == "V_xxs"),
+                    "{row}, {case:?}, {mode:?}: {error}"
+                );
+            }
+            // `auto` asks for the Wick sign then, which is not defined with
+            // the line of `x` inside.
+            let error = generate(&model, inside, Auto).unwrap_err();
+            assert!(
+                matches!(&error, GenerationError::SelfConjugateGrassmannLine { particle } if particle == "x"),
+                "{row}: {error}"
+            );
+            // Diagrams without the rule do not ask for its order.
+            for mode in [Chain, Auto] {
+                assert_eq!(values(&model, without, mode), values(&plain, without, mode), "{row}");
+            }
+            let signs = [Wick, Auto]
+                .map(|mode| diagrams(&model, outside, mode).iter().map(sign).collect::<Vec<_>>());
+            assert_eq!(signs[0], signs[1], "{row}");
+            outside_signs.push(signs[0].clone());
+        }
+        let opposite = outside_signs[1].iter().map(|sign| -sign).collect::<Vec<_>>();
+        assert!(!opposite.is_empty());
+        assert_eq!(outside_signs[0], opposite, "row on the second {row_on_the_second}");
+    }
 }

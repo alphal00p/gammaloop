@@ -85,7 +85,10 @@ pub enum NumeratorGrouping {
 /// declares no order; each vertex whose rule declares the other order gives
 /// one more `-1` in the first factor. It is defined only when the
 /// Grassmann-odd lines form non-branching chains whose open ends are a
-/// particle and an antiparticle.
+/// particle and an antiparticle. For a rule with two self-conjugate legs the
+/// chain factors take the order of the legs in the file as the direction of
+/// the line: put the row of the Lorentz structure on the first of the two and
+/// declare no order, or the chain sign is refused.
 ///
 /// The *Wick* convention is one global sign `GrassmannSign(±1)` (report
 /// `eq:m-Gamma`): the parity of the permutation that takes the odd fields of

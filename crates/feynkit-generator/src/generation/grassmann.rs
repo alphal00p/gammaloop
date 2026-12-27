@@ -124,7 +124,9 @@ impl Generator {
     /// Whether the declared orders of the odd legs change the chain sign of
     /// `graph`: an odd number of vertices declare an odd permutation of the
     /// order in which the chain factors read them. Defined for every graph
-    /// whose chain sign is.
+    /// whose chain sign is, but for a declared order of two self-conjugate
+    /// legs: the direction of the line does not follow from the legs, so
+    /// nothing says which order the chain factors read.
     pub(super) fn declared_orders_negative(
         &self,
         graph: &Graph<ColoredNode, EdgeColor>,
@@ -138,6 +140,15 @@ impl Generator {
             let Some(declared) = &rule.grassmann_order else {
                 continue;
             };
+            if let [first, second] = declared[..]
+                && [first, second]
+                    .iter()
+                    .all(|leg| self.model.particle_is_self_conjugate(rule.particles[*leg]))
+            {
+                return Err(GenerationError::SelfConjugateDeclaredOrder {
+                    rule: rule.name.clone(),
+                });
+            }
             negative ^= permutation_is_odd(declared)
                 != permutation_is_odd(&rule.undeclared_odd_leg_order(&self.model));
         }

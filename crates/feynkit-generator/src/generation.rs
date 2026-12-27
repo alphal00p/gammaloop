@@ -191,6 +191,10 @@ pub enum GenerationError {
         "the Grassmann-odd particle '{particle}' is its own antiparticle on an internal line; the Wick sign needs a Majorana convention, which is not implemented"
     )]
     SelfConjugateGrassmannLine { particle: String },
+    #[error(
+        "the vertex rule '{rule}' has two self-conjugate Grassmann-odd legs and declares a grassmann_order; the chain factors cannot tell this order from the direction of the line, so its sign is undefined there: declare no order and put the row of the Lorentz structure on the first of the two legs"
+    )]
+    SelfConjugateDeclaredOrder { rule: String },
     #[error("the Grassmann leg order {order:?} is not a permutation of the {legs} external legs")]
     InvalidGrassmannLegOrder { order: Vec<usize>, legs: usize },
     #[error("the Wick sign is not available here: {reason}")]
@@ -2212,14 +2216,13 @@ impl Generator {
             // chain factors it is the one that does not depend on the
             // external legs.
             let chain_signs = match (grassmann_loop_count, normalized.chain_error) {
-                (Ok(loops), None) => {
-                    let declared_orders_negative =
-                        needs_chain_signs && self.declared_orders_negative(&normalized.graph)?;
-                    Ok(FermionSigns {
+                (Ok(_), None) if !needs_chain_signs => Ok(normalized.signs),
+                (Ok(loops), None) => self
+                    .declared_orders_negative(&normalized.graph)
+                    .map(|declared_orders_negative| FermionSigns {
                         internal_loop_negative: (loops % 2 == 1) ^ declared_orders_negative,
                         ..normalized.signs
-                    })
-                }
+                    }),
                 (Err(error), _) | (Ok(_), Some(error)) => Err(error),
             };
             let sign = self.diagram_sign(
