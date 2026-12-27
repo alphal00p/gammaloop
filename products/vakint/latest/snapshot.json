@@ -4,8 +4,8 @@
   "title": "Vakint",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "130daa889aec4299fe16b8f720bc41921576de29",
-  "git_timestamp": 1798394543,
+  "git_commit": "697b9d24daee8cb87ea9f1e1dba0c65c0bb464ec",
+  "git_timestamp": 1798401931,
   "route": "/products/vakint/latest/",
   "components": [
     {

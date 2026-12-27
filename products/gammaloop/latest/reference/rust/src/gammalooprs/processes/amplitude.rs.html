@@ -2801,8 +2801,8 @@
 <a href=#2800 id=2800 data-nosnippet>2800</a>    <span class="kw">let </span><span class="kw-2">mut </span>raised_local = Atom::Zero;
 <a href=#2801 id=2801 data-nosnippet>2801</a>
 <a href=#2802 id=2802 data-nosnippet>2802</a>    <span class="comment">// Only the LU threshold helpers localize their raised poles, with the dampers of
-<a href=#2803 id=2803 data-nosnippet>2803</a>    // `raised_threshold_damper_atom`; the amplitude helpers keep them undamped and take no
-<a href=#2804 id=2804 data-nosnippet>2804</a>    // raised-pole inputs.
+<a href=#2803 id=2803 data-nosnippet>2803</a>    // `ThresholdDamperProfile`; the amplitude helpers keep them undamped and take no raised-pole
+<a href=#2804 id=2804 data-nosnippet>2804</a>    // inputs.
 <a href=#2805 id=2805 data-nosnippet>2805</a>    </span><span class="kw">for </span>pow <span class="kw">in </span><span class="number">2</span>..=order {
 <a href=#2806 id=2806 data-nosnippet>2806</a>        raised_local += laurent_coeffs.next().unwrap()
 <a href=#2807 id=2807 data-nosnippet>2807</a>            * <span class="kw-2">&amp;</span>jacobian_ratio

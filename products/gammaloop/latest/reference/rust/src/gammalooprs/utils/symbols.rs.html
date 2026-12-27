@@ -291,738 +291,738 @@
 <a href=#290 id=290 data-nosnippet>290</a>    <span class="kw">pub </span>radius_star_left: Symbol,
 <a href=#291 id=291 data-nosnippet>291</a>    <span class="kw">pub </span>uv_damp_plus_left: Symbol,
 <a href=#292 id=292 data-nosnippet>292</a>    <span class="kw">pub </span>uv_damp_minus_left: Symbol,
-<a href=#293 id=293 data-nosnippet>293</a>    <span class="kw">pub </span>raised_damp_plus_left: Symbol,
-<a href=#294 id=294 data-nosnippet>294</a>    <span class="kw">pub </span>raised_damp_minus_left: Symbol,
-<a href=#295 id=295 data-nosnippet>295</a>    <span class="kw">pub </span>raised_damp_slope_plus_left: Symbol,
-<a href=#296 id=296 data-nosnippet>296</a>    <span class="kw">pub </span>raised_damp_slope_minus_left: Symbol,
-<a href=#297 id=297 data-nosnippet>297</a>    <span class="kw">pub </span>radius_right: Symbol,
-<a href=#298 id=298 data-nosnippet>298</a>    <span class="kw">pub </span>radius_star_right: Symbol,
-<a href=#299 id=299 data-nosnippet>299</a>    <span class="kw">pub </span>uv_damp_plus_right: Symbol,
-<a href=#300 id=300 data-nosnippet>300</a>    <span class="kw">pub </span>uv_damp_minus_right: Symbol,
-<a href=#301 id=301 data-nosnippet>301</a>    <span class="kw">pub </span>raised_damp_plus_right: Symbol,
-<a href=#302 id=302 data-nosnippet>302</a>    <span class="kw">pub </span>raised_damp_minus_right: Symbol,
-<a href=#303 id=303 data-nosnippet>303</a>    <span class="kw">pub </span>raised_damp_slope_plus_right: Symbol,
-<a href=#304 id=304 data-nosnippet>304</a>    <span class="kw">pub </span>raised_damp_slope_minus_right: Symbol,
-<a href=#305 id=305 data-nosnippet>305</a>    <span class="kw">pub </span>thermal_distribution: Symbol,
-<a href=#306 id=306 data-nosnippet>306</a>    <span class="kw">pub </span>thermal_weight_wrapper: Symbol,
-<a href=#307 id=307 data-nosnippet>307</a>    <span class="kw">pub </span>inverse_temperature: Symbol,
-<a href=#308 id=308 data-nosnippet>308</a>}
-<a href=#309 id=309 data-nosnippet>309</a>
-<a href=#310 id=310 data-nosnippet>310</a><span class="kw">impl </span>GammaloopSymbols {
-<a href=#311 id=311 data-nosnippet>311</a>    <span class="kw">pub fn </span>collect_orientation_if&lt;<span class="lifetime">'a</span>&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, arg: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;) -&gt; Atom {
-<a href=#312 id=312 data-nosnippet>312</a>        <span class="kw">let </span>arg = arg.into();
-<a href=#313 id=313 data-nosnippet>313</a>        <span class="kw">if </span>!arg.as_view().contains_symbol(<span class="self">self</span>.theta) &amp;&amp; !arg.as_view().contains_symbol(Symbol::IF)
-<a href=#314 id=314 data-nosnippet>314</a>        {
-<a href=#315 id=315 data-nosnippet>315</a>            <span class="kw">return </span>arg.into_owned();
-<a href=#316 id=316 data-nosnippet>316</a>        }
-<a href=#317 id=317 data-nosnippet>317</a>        <span class="kw">let </span><span class="kw-2">mut </span>expression = arg
-<a href=#318 id=318 data-nosnippet>318</a>            .replace(<span class="self">self</span>.sign_theta(W_.a_))
-<a href=#319 id=319 data-nosnippet>319</a>            .with(Symbol::IF.call(Atom::var(W_.a_) + <span class="number">1</span>))
-<a href=#320 id=320 data-nosnippet>320</a>            .replace(Symbol::IF.call(W_.a_) * Symbol::IF.call(W_.b_))
-<a href=#321 id=321 data-nosnippet>321</a>            .repeat()
-<a href=#322 id=322 data-nosnippet>322</a>            .with(Symbol::IF.call(W_.a_ * W_.b_))
-<a href=#323 id=323 data-nosnippet>323</a>            .replace(Symbol::IF.call(W_.a_) * W_.b___)
-<a href=#324 id=324 data-nosnippet>324</a>            .with(Symbol::IF.call_args([Atom::var(W_.a_), Atom::var(W_.b___), Atom::Zero]))
-<a href=#325 id=325 data-nosnippet>325</a>            .replace(Symbol::IF.call_args([Atom::var(W_.a_), Atom::Zero]))
-<a href=#326 id=326 data-nosnippet>326</a>            .with(Symbol::IF.call_args([Atom::var(W_.a_), Atom::one(), Atom::Zero]))
-<a href=#327 id=327 data-nosnippet>327</a>            .replace(Symbol::IF.call_args([Atom::var(W_.a_)]))
-<a href=#328 id=328 data-nosnippet>328</a>            .with(Symbol::IF.call_args([Atom::var(W_.a_), Atom::one(), Atom::Zero]));
-<a href=#329 id=329 data-nosnippet>329</a>        <span class="kw">loop </span>{
-<a href=#330 id=330 data-nosnippet>330</a>            <span class="comment">// A zero-arm selector owns its complete scalar weight, including
-<a href=#331 id=331 data-nosnippet>331</a>            // inverse factors which must remain inside the lazy selected arm.
-<a href=#332 id=332 data-nosnippet>332</a>            // Function arguments can be literal alias tags: absorb weights only
-<a href=#333 id=333 data-nosnippet>333</a>            // in arithmetic and IF bodies, without changing those lookup keys.
-<a href=#334 id=334 data-nosnippet>334</a>            </span><span class="kw">let </span>weighted = expression.replace_map(|node, <span class="kw">_</span>, output| {
-<a href=#335 id=335 data-nosnippet>335</a>                <span class="kw">if let </span>AtomView::Fun(call) = node
-<a href=#336 id=336 data-nosnippet>336</a>                    &amp;&amp; call.get_symbol() != Symbol::IF
-<a href=#337 id=337 data-nosnippet>337</a>                {
-<a href=#338 id=338 data-nosnippet>338</a>                    output.set_from_view(<span class="kw-2">&amp;</span>node);
-<a href=#339 id=339 data-nosnippet>339</a>                    <span class="kw">return</span>;
-<a href=#340 id=340 data-nosnippet>340</a>                }
-<a href=#341 id=341 data-nosnippet>341</a>                <span class="kw">let </span>AtomView::Mul(product) = node <span class="kw">else </span>{ <span class="kw">return </span>};
-<a href=#342 id=342 data-nosnippet>342</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(condition) = product.iter().find_map(|factor| {
-<a href=#343 id=343 data-nosnippet>343</a>                    <span class="kw">if let </span>AtomView::Fun(branch) = factor
-<a href=#344 id=344 data-nosnippet>344</a>                        &amp;&amp; branch.get_symbol() == Symbol::IF
-<a href=#345 id=345 data-nosnippet>345</a>                        &amp;&amp; branch.get_nargs() == <span class="number">3
-<a href=#346 id=346 data-nosnippet>346</a>                        </span>&amp;&amp; branch.get(<span class="number">1</span>).is_zero()
-<a href=#347 id=347 data-nosnippet>347</a>                    {
-<a href=#348 id=348 data-nosnippet>348</a>                        <span class="prelude-val">Some</span>(branch.get(<span class="number">0</span>))
-<a href=#349 id=349 data-nosnippet>349</a>                    } <span class="kw">else </span>{
-<a href=#350 id=350 data-nosnippet>350</a>                        <span class="prelude-val">None
-<a href=#351 id=351 data-nosnippet>351</a>                    </span>}
-<a href=#352 id=352 data-nosnippet>352</a>                }) <span class="kw">else </span>{
-<a href=#353 id=353 data-nosnippet>353</a>                    <span class="kw">return</span>;
-<a href=#354 id=354 data-nosnippet>354</a>                };
-<a href=#355 id=355 data-nosnippet>355</a>                <span class="kw">let </span>body = Atom::product(product.iter().map(|factor| {
-<a href=#356 id=356 data-nosnippet>356</a>                    <span class="kw">if let </span>AtomView::Fun(branch) = factor
-<a href=#357 id=357 data-nosnippet>357</a>                        &amp;&amp; branch.get_symbol() == Symbol::IF
-<a href=#358 id=358 data-nosnippet>358</a>                        &amp;&amp; branch.get_nargs() == <span class="number">3
-<a href=#359 id=359 data-nosnippet>359</a>                        </span>&amp;&amp; branch.get(<span class="number">0</span>) == condition
-<a href=#360 id=360 data-nosnippet>360</a>                        &amp;&amp; branch.get(<span class="number">1</span>).is_zero()
-<a href=#361 id=361 data-nosnippet>361</a>                    {
-<a href=#362 id=362 data-nosnippet>362</a>                        branch.get(<span class="number">2</span>)
-<a href=#363 id=363 data-nosnippet>363</a>                    } <span class="kw">else </span>{
-<a href=#364 id=364 data-nosnippet>364</a>                        factor
-<a href=#365 id=365 data-nosnippet>365</a>                    }
-<a href=#366 id=366 data-nosnippet>366</a>                }));
-<a href=#367 id=367 data-nosnippet>367</a>                <span class="kw-2">**</span>output = Symbol::IF.call_args([condition, Atom::Zero.as_view(), body.as_view()]);
-<a href=#368 id=368 data-nosnippet>368</a>            });
-<a href=#369 id=369 data-nosnippet>369</a>            <span class="comment">// Ordinary same-key sums remain collectable inside functions. Their
-<a href=#370 id=370 data-nosnippet>370</a>            // normalizers may create new sums, so both phases share this fixed
-<a href=#371 id=371 data-nosnippet>371</a>            // point rather than rescanning the expression for each branch pair.
-<a href=#372 id=372 data-nosnippet>372</a>            </span><span class="kw">let </span>collected = weighted.replace_map_bottom_up(|node, <span class="kw">_</span>, output| {
-<a href=#373 id=373 data-nosnippet>373</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(collected) = <span class="self">Self</span>::merge_orientation_branches(node) {
-<a href=#374 id=374 data-nosnippet>374</a>                    <span class="kw-2">**</span>output = collected;
-<a href=#375 id=375 data-nosnippet>375</a>                }
-<a href=#376 id=376 data-nosnippet>376</a>            });
-<a href=#377 id=377 data-nosnippet>377</a>            <span class="kw">if </span>collected == expression {
-<a href=#378 id=378 data-nosnippet>378</a>                <span class="kw">return </span>collected;
-<a href=#379 id=379 data-nosnippet>379</a>            }
-<a href=#380 id=380 data-nosnippet>380</a>            <span class="comment">// Rebuilding a parent can invoke a normalizer that introduces new
-<a href=#381 id=381 data-nosnippet>381</a>            // conditional sums after its children have already been visited.
-<a href=#382 id=382 data-nosnippet>382</a>            </span>expression = collected;
-<a href=#383 id=383 data-nosnippet>383</a>        }
-<a href=#384 id=384 data-nosnippet>384</a>    }
-<a href=#385 id=385 data-nosnippet>385</a>
-<a href=#386 id=386 data-nosnippet>386</a>    <span class="kw">fn </span>merge_orientation_branches(node: AtomView&lt;<span class="lifetime">'_</span>&gt;) -&gt; <span class="prelude-ty">Option</span>&lt;Atom&gt; {
-<a href=#387 id=387 data-nosnippet>387</a>        <span class="kw">let </span>AtomView::Add(sum) = node <span class="kw">else </span>{
-<a href=#388 id=388 data-nosnippet>388</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#389 id=389 data-nosnippet>389</a>        };
-<a href=#390 id=390 data-nosnippet>390</a>        <span class="kw">let </span><span class="kw-2">mut </span>groups = BTreeMap::&lt;<span class="kw">_</span>, Vec&lt;<span class="kw">_</span>&gt;&gt;::new();
-<a href=#391 id=391 data-nosnippet>391</a>        <span class="kw">let </span><span class="kw-2">mut </span>terms = Vec::&lt;AtomOrView&lt;<span class="lifetime">'_</span>&gt;&gt;::new();
-<a href=#392 id=392 data-nosnippet>392</a>        <span class="kw">for </span>term <span class="kw">in </span>sum.iter() {
-<a href=#393 id=393 data-nosnippet>393</a>            <span class="kw">if let </span>AtomView::Fun(branch) = term
-<a href=#394 id=394 data-nosnippet>394</a>                &amp;&amp; branch.get_symbol() == Symbol::IF
-<a href=#395 id=395 data-nosnippet>395</a>                &amp;&amp; branch.get_nargs() == <span class="number">3
-<a href=#396 id=396 data-nosnippet>396</a>                </span>&amp;&amp; branch.get(<span class="number">1</span>).is_zero()
-<a href=#397 id=397 data-nosnippet>397</a>            {
-<a href=#398 id=398 data-nosnippet>398</a>                groups
-<a href=#399 id=399 data-nosnippet>399</a>                    .entry(branch.get(<span class="number">0</span>))
-<a href=#400 id=400 data-nosnippet>400</a>                    .or_default()
-<a href=#401 id=401 data-nosnippet>401</a>                    .push((term, branch.get(<span class="number">2</span>)));
-<a href=#402 id=402 data-nosnippet>402</a>            } <span class="kw">else </span>{
-<a href=#403 id=403 data-nosnippet>403</a>                terms.push(term.into());
-<a href=#404 id=404 data-nosnippet>404</a>            }
-<a href=#405 id=405 data-nosnippet>405</a>        }
-<a href=#406 id=406 data-nosnippet>406</a>        <span class="kw">if </span>groups.values().all(|group| group.len() == <span class="number">1</span>) {
-<a href=#407 id=407 data-nosnippet>407</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#408 id=408 data-nosnippet>408</a>        }
-<a href=#409 id=409 data-nosnippet>409</a>        <span class="comment">// Group direct scalar branches after weight absorption. Powers and
-<a href=#410 id=410 data-nosnippet>410</a>        // unrelated factors stay intact. One bulk sum avoids repeated matching
-<a href=#411 id=411 data-nosnippet>411</a>        // and rebuilding a growing body.
-<a href=#412 id=412 data-nosnippet>412</a>        </span><span class="kw">for </span>(condition, group) <span class="kw">in </span>groups {
-<a href=#413 id=413 data-nosnippet>413</a>            <span class="kw">if </span>group.len() == <span class="number">1 </span>{
-<a href=#414 id=414 data-nosnippet>414</a>                terms.push(group[<span class="number">0</span>].<span class="number">0</span>.into());
-<a href=#415 id=415 data-nosnippet>415</a>                <span class="kw">continue</span>;
-<a href=#416 id=416 data-nosnippet>416</a>            }
-<a href=#417 id=417 data-nosnippet>417</a>            <span class="kw">let </span>body = Atom::sum(group.into_iter().map(|(<span class="kw">_</span>, body)| body));
-<a href=#418 id=418 data-nosnippet>418</a>            <span class="comment">// Joining bodies can expose another sum of conditionals. Its
-<a href=#419 id=419 data-nosnippet>419</a>            // children were already visited; only collect this new sum root.
-<a href=#420 id=420 data-nosnippet>420</a>            </span><span class="kw">let </span>body = <span class="self">Self</span>::merge_orientation_branches(body.as_view()).unwrap_or(body);
-<a href=#421 id=421 data-nosnippet>421</a>            terms.push(
-<a href=#422 id=422 data-nosnippet>422</a>                Symbol::IF
-<a href=#423 id=423 data-nosnippet>423</a>                    .call_args([condition, Atom::Zero.as_view(), body.as_view()])
-<a href=#424 id=424 data-nosnippet>424</a>                    .into(),
-<a href=#425 id=425 data-nosnippet>425</a>            );
-<a href=#426 id=426 data-nosnippet>426</a>        }
-<a href=#427 id=427 data-nosnippet>427</a>        <span class="prelude-val">Some</span>(Atom::sum(terms))
-<a href=#428 id=428 data-nosnippet>428</a>    }
-<a href=#429 id=429 data-nosnippet>429</a>
-<a href=#430 id=430 data-nosnippet>430</a>    <span class="kw">pub fn </span>den&lt;<span class="lifetime">'a</span>&gt;(
-<a href=#431 id=431 data-nosnippet>431</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#432 id=432 data-nosnippet>432</a>        eid: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;,
-<a href=#433 id=433 data-nosnippet>433</a>        mom: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;,
-<a href=#434 id=434 data-nosnippet>434</a>        mass: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;,
-<a href=#435 id=435 data-nosnippet>435</a>        full_expr: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;,
-<a href=#436 id=436 data-nosnippet>436</a>    ) -&gt; Atom {
-<a href=#437 id=437 data-nosnippet>437</a>        <span class="self">self</span>.den.call_args([
-<a href=#438 id=438 data-nosnippet>438</a>            eid.into().as_view(),
-<a href=#439 id=439 data-nosnippet>439</a>            mom.into().as_view(),
-<a href=#440 id=440 data-nosnippet>440</a>            mass.into().as_view(),
-<a href=#441 id=441 data-nosnippet>441</a>            full_expr.into().as_view(),
-<a href=#442 id=442 data-nosnippet>442</a>        ])
-<a href=#443 id=443 data-nosnippet>443</a>    }
-<a href=#444 id=444 data-nosnippet>444</a>
-<a href=#445 id=445 data-nosnippet>445</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>orientation_delta&lt;O: GraphOrientation&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, orientation: <span class="kw-2">&amp;</span>O) -&gt; Atom {
-<a href=#446 id=446 data-nosnippet>446</a>        <span class="kw">let </span>args: Vec&lt;i32&gt; = orientation
-<a href=#447 id=447 data-nosnippet>447</a>            .orientation()
-<a href=#448 id=448 data-nosnippet>448</a>            .iter()
-<a href=#449 id=449 data-nosnippet>449</a>            .map(|(<span class="kw">_</span>, t)| <span class="kw">match </span>t {
-<a href=#450 id=450 data-nosnippet>450</a>                Orientation::Default =&gt; <span class="number">1</span>,
-<a href=#451 id=451 data-nosnippet>451</a>                Orientation::Reversed =&gt; -<span class="number">1</span>,
-<a href=#452 id=452 data-nosnippet>452</a>                Orientation::Undirected =&gt; <span class="number">0</span>,
-<a href=#453 id=453 data-nosnippet>453</a>            })
-<a href=#454 id=454 data-nosnippet>454</a>            .collect_vec();
-<a href=#455 id=455 data-nosnippet>455</a>        FunctionBuilder::new(<span class="self">self</span>.orientation_delta)
-<a href=#456 id=456 data-nosnippet>456</a>            .add_args(<span class="kw-2">&amp;</span>args)
-<a href=#457 id=457 data-nosnippet>457</a>            .finish()
-<a href=#458 id=458 data-nosnippet>458</a>    }
-<a href=#459 id=459 data-nosnippet>459</a>
-<a href=#460 id=460 data-nosnippet>460</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>sign_theta&lt;<span class="lifetime">'a</span>&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, arg: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;) -&gt; Atom {
-<a href=#461 id=461 data-nosnippet>461</a>        <span class="kw">let </span>arg = arg.into();
-<a href=#462 id=462 data-nosnippet>462</a>
-<a href=#463 id=463 data-nosnippet>463</a>        <span class="macro">function!</span>(<span class="self">self</span>.theta, arg.as_view())
-<a href=#464 id=464 data-nosnippet>464</a>    }
-<a href=#465 id=465 data-nosnippet>465</a>
-<a href=#466 id=466 data-nosnippet>466</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>sign(<span class="kw-2">&amp;</span><span class="self">self</span>, edge: EdgeIndex) -&gt; Atom {
-<a href=#467 id=467 data-nosnippet>467</a>        <span class="macro">function!</span>(<span class="self">self</span>.sign, Atom::num(edge.<span class="number">0 </span><span class="kw">as </span>i64))
+<a href=#293 id=293 data-nosnippet>293</a>    <span class="doccomment">/// The damper `raised_damp_plus_left(k)` of the raised threshold pole of order `k` at the
+<a href=#294 id=294 data-nosnippet>294</a>    /// positive radius of the left LU threshold side.
+<a href=#295 id=295 data-nosnippet>295</a>    </span><span class="kw">pub </span>raised_damp_plus_left: Symbol,
+<a href=#296 id=296 data-nosnippet>296</a>    <span class="doccomment">/// The damper `raised_damp_minus_left(k)` of the raised threshold pole of order `k` at the
+<a href=#297 id=297 data-nosnippet>297</a>    /// mirrored radius of the left LU threshold side.
+<a href=#298 id=298 data-nosnippet>298</a>    </span><span class="kw">pub </span>raised_damp_minus_left: Symbol,
+<a href=#299 id=299 data-nosnippet>299</a>    <span class="kw">pub </span>radius_right: Symbol,
+<a href=#300 id=300 data-nosnippet>300</a>    <span class="kw">pub </span>radius_star_right: Symbol,
+<a href=#301 id=301 data-nosnippet>301</a>    <span class="kw">pub </span>uv_damp_plus_right: Symbol,
+<a href=#302 id=302 data-nosnippet>302</a>    <span class="kw">pub </span>uv_damp_minus_right: Symbol,
+<a href=#303 id=303 data-nosnippet>303</a>    <span class="doccomment">/// The damper `raised_damp_plus_right(k)` of the raised threshold pole of order `k` at the
+<a href=#304 id=304 data-nosnippet>304</a>    /// positive radius of the right LU threshold side.
+<a href=#305 id=305 data-nosnippet>305</a>    </span><span class="kw">pub </span>raised_damp_plus_right: Symbol,
+<a href=#306 id=306 data-nosnippet>306</a>    <span class="doccomment">/// The damper `raised_damp_minus_right(k)` of the raised threshold pole of order `k` at the
+<a href=#307 id=307 data-nosnippet>307</a>    /// mirrored radius of the right LU threshold side.
+<a href=#308 id=308 data-nosnippet>308</a>    </span><span class="kw">pub </span>raised_damp_minus_right: Symbol,
+<a href=#309 id=309 data-nosnippet>309</a>    <span class="kw">pub </span>thermal_distribution: Symbol,
+<a href=#310 id=310 data-nosnippet>310</a>    <span class="kw">pub </span>thermal_weight_wrapper: Symbol,
+<a href=#311 id=311 data-nosnippet>311</a>    <span class="kw">pub </span>inverse_temperature: Symbol,
+<a href=#312 id=312 data-nosnippet>312</a>}
+<a href=#313 id=313 data-nosnippet>313</a>
+<a href=#314 id=314 data-nosnippet>314</a><span class="kw">impl </span>GammaloopSymbols {
+<a href=#315 id=315 data-nosnippet>315</a>    <span class="kw">pub fn </span>collect_orientation_if&lt;<span class="lifetime">'a</span>&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, arg: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;) -&gt; Atom {
+<a href=#316 id=316 data-nosnippet>316</a>        <span class="kw">let </span>arg = arg.into();
+<a href=#317 id=317 data-nosnippet>317</a>        <span class="kw">if </span>!arg.as_view().contains_symbol(<span class="self">self</span>.theta) &amp;&amp; !arg.as_view().contains_symbol(Symbol::IF)
+<a href=#318 id=318 data-nosnippet>318</a>        {
+<a href=#319 id=319 data-nosnippet>319</a>            <span class="kw">return </span>arg.into_owned();
+<a href=#320 id=320 data-nosnippet>320</a>        }
+<a href=#321 id=321 data-nosnippet>321</a>        <span class="kw">let </span><span class="kw-2">mut </span>expression = arg
+<a href=#322 id=322 data-nosnippet>322</a>            .replace(<span class="self">self</span>.sign_theta(W_.a_))
+<a href=#323 id=323 data-nosnippet>323</a>            .with(Symbol::IF.call(Atom::var(W_.a_) + <span class="number">1</span>))
+<a href=#324 id=324 data-nosnippet>324</a>            .replace(Symbol::IF.call(W_.a_) * Symbol::IF.call(W_.b_))
+<a href=#325 id=325 data-nosnippet>325</a>            .repeat()
+<a href=#326 id=326 data-nosnippet>326</a>            .with(Symbol::IF.call(W_.a_ * W_.b_))
+<a href=#327 id=327 data-nosnippet>327</a>            .replace(Symbol::IF.call(W_.a_) * W_.b___)
+<a href=#328 id=328 data-nosnippet>328</a>            .with(Symbol::IF.call_args([Atom::var(W_.a_), Atom::var(W_.b___), Atom::Zero]))
+<a href=#329 id=329 data-nosnippet>329</a>            .replace(Symbol::IF.call_args([Atom::var(W_.a_), Atom::Zero]))
+<a href=#330 id=330 data-nosnippet>330</a>            .with(Symbol::IF.call_args([Atom::var(W_.a_), Atom::one(), Atom::Zero]))
+<a href=#331 id=331 data-nosnippet>331</a>            .replace(Symbol::IF.call_args([Atom::var(W_.a_)]))
+<a href=#332 id=332 data-nosnippet>332</a>            .with(Symbol::IF.call_args([Atom::var(W_.a_), Atom::one(), Atom::Zero]));
+<a href=#333 id=333 data-nosnippet>333</a>        <span class="kw">loop </span>{
+<a href=#334 id=334 data-nosnippet>334</a>            <span class="comment">// A zero-arm selector owns its complete scalar weight, including
+<a href=#335 id=335 data-nosnippet>335</a>            // inverse factors which must remain inside the lazy selected arm.
+<a href=#336 id=336 data-nosnippet>336</a>            // Function arguments can be literal alias tags: absorb weights only
+<a href=#337 id=337 data-nosnippet>337</a>            // in arithmetic and IF bodies, without changing those lookup keys.
+<a href=#338 id=338 data-nosnippet>338</a>            </span><span class="kw">let </span>weighted = expression.replace_map(|node, <span class="kw">_</span>, output| {
+<a href=#339 id=339 data-nosnippet>339</a>                <span class="kw">if let </span>AtomView::Fun(call) = node
+<a href=#340 id=340 data-nosnippet>340</a>                    &amp;&amp; call.get_symbol() != Symbol::IF
+<a href=#341 id=341 data-nosnippet>341</a>                {
+<a href=#342 id=342 data-nosnippet>342</a>                    output.set_from_view(<span class="kw-2">&amp;</span>node);
+<a href=#343 id=343 data-nosnippet>343</a>                    <span class="kw">return</span>;
+<a href=#344 id=344 data-nosnippet>344</a>                }
+<a href=#345 id=345 data-nosnippet>345</a>                <span class="kw">let </span>AtomView::Mul(product) = node <span class="kw">else </span>{ <span class="kw">return </span>};
+<a href=#346 id=346 data-nosnippet>346</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(condition) = product.iter().find_map(|factor| {
+<a href=#347 id=347 data-nosnippet>347</a>                    <span class="kw">if let </span>AtomView::Fun(branch) = factor
+<a href=#348 id=348 data-nosnippet>348</a>                        &amp;&amp; branch.get_symbol() == Symbol::IF
+<a href=#349 id=349 data-nosnippet>349</a>                        &amp;&amp; branch.get_nargs() == <span class="number">3
+<a href=#350 id=350 data-nosnippet>350</a>                        </span>&amp;&amp; branch.get(<span class="number">1</span>).is_zero()
+<a href=#351 id=351 data-nosnippet>351</a>                    {
+<a href=#352 id=352 data-nosnippet>352</a>                        <span class="prelude-val">Some</span>(branch.get(<span class="number">0</span>))
+<a href=#353 id=353 data-nosnippet>353</a>                    } <span class="kw">else </span>{
+<a href=#354 id=354 data-nosnippet>354</a>                        <span class="prelude-val">None
+<a href=#355 id=355 data-nosnippet>355</a>                    </span>}
+<a href=#356 id=356 data-nosnippet>356</a>                }) <span class="kw">else </span>{
+<a href=#357 id=357 data-nosnippet>357</a>                    <span class="kw">return</span>;
+<a href=#358 id=358 data-nosnippet>358</a>                };
+<a href=#359 id=359 data-nosnippet>359</a>                <span class="kw">let </span>body = Atom::product(product.iter().map(|factor| {
+<a href=#360 id=360 data-nosnippet>360</a>                    <span class="kw">if let </span>AtomView::Fun(branch) = factor
+<a href=#361 id=361 data-nosnippet>361</a>                        &amp;&amp; branch.get_symbol() == Symbol::IF
+<a href=#362 id=362 data-nosnippet>362</a>                        &amp;&amp; branch.get_nargs() == <span class="number">3
+<a href=#363 id=363 data-nosnippet>363</a>                        </span>&amp;&amp; branch.get(<span class="number">0</span>) == condition
+<a href=#364 id=364 data-nosnippet>364</a>                        &amp;&amp; branch.get(<span class="number">1</span>).is_zero()
+<a href=#365 id=365 data-nosnippet>365</a>                    {
+<a href=#366 id=366 data-nosnippet>366</a>                        branch.get(<span class="number">2</span>)
+<a href=#367 id=367 data-nosnippet>367</a>                    } <span class="kw">else </span>{
+<a href=#368 id=368 data-nosnippet>368</a>                        factor
+<a href=#369 id=369 data-nosnippet>369</a>                    }
+<a href=#370 id=370 data-nosnippet>370</a>                }));
+<a href=#371 id=371 data-nosnippet>371</a>                <span class="kw-2">**</span>output = Symbol::IF.call_args([condition, Atom::Zero.as_view(), body.as_view()]);
+<a href=#372 id=372 data-nosnippet>372</a>            });
+<a href=#373 id=373 data-nosnippet>373</a>            <span class="comment">// Ordinary same-key sums remain collectable inside functions. Their
+<a href=#374 id=374 data-nosnippet>374</a>            // normalizers may create new sums, so both phases share this fixed
+<a href=#375 id=375 data-nosnippet>375</a>            // point rather than rescanning the expression for each branch pair.
+<a href=#376 id=376 data-nosnippet>376</a>            </span><span class="kw">let </span>collected = weighted.replace_map_bottom_up(|node, <span class="kw">_</span>, output| {
+<a href=#377 id=377 data-nosnippet>377</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(collected) = <span class="self">Self</span>::merge_orientation_branches(node) {
+<a href=#378 id=378 data-nosnippet>378</a>                    <span class="kw-2">**</span>output = collected;
+<a href=#379 id=379 data-nosnippet>379</a>                }
+<a href=#380 id=380 data-nosnippet>380</a>            });
+<a href=#381 id=381 data-nosnippet>381</a>            <span class="kw">if </span>collected == expression {
+<a href=#382 id=382 data-nosnippet>382</a>                <span class="kw">return </span>collected;
+<a href=#383 id=383 data-nosnippet>383</a>            }
+<a href=#384 id=384 data-nosnippet>384</a>            <span class="comment">// Rebuilding a parent can invoke a normalizer that introduces new
+<a href=#385 id=385 data-nosnippet>385</a>            // conditional sums after its children have already been visited.
+<a href=#386 id=386 data-nosnippet>386</a>            </span>expression = collected;
+<a href=#387 id=387 data-nosnippet>387</a>        }
+<a href=#388 id=388 data-nosnippet>388</a>    }
+<a href=#389 id=389 data-nosnippet>389</a>
+<a href=#390 id=390 data-nosnippet>390</a>    <span class="kw">fn </span>merge_orientation_branches(node: AtomView&lt;<span class="lifetime">'_</span>&gt;) -&gt; <span class="prelude-ty">Option</span>&lt;Atom&gt; {
+<a href=#391 id=391 data-nosnippet>391</a>        <span class="kw">let </span>AtomView::Add(sum) = node <span class="kw">else </span>{
+<a href=#392 id=392 data-nosnippet>392</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#393 id=393 data-nosnippet>393</a>        };
+<a href=#394 id=394 data-nosnippet>394</a>        <span class="kw">let </span><span class="kw-2">mut </span>groups = BTreeMap::&lt;<span class="kw">_</span>, Vec&lt;<span class="kw">_</span>&gt;&gt;::new();
+<a href=#395 id=395 data-nosnippet>395</a>        <span class="kw">let </span><span class="kw-2">mut </span>terms = Vec::&lt;AtomOrView&lt;<span class="lifetime">'_</span>&gt;&gt;::new();
+<a href=#396 id=396 data-nosnippet>396</a>        <span class="kw">for </span>term <span class="kw">in </span>sum.iter() {
+<a href=#397 id=397 data-nosnippet>397</a>            <span class="kw">if let </span>AtomView::Fun(branch) = term
+<a href=#398 id=398 data-nosnippet>398</a>                &amp;&amp; branch.get_symbol() == Symbol::IF
+<a href=#399 id=399 data-nosnippet>399</a>                &amp;&amp; branch.get_nargs() == <span class="number">3
+<a href=#400 id=400 data-nosnippet>400</a>                </span>&amp;&amp; branch.get(<span class="number">1</span>).is_zero()
+<a href=#401 id=401 data-nosnippet>401</a>            {
+<a href=#402 id=402 data-nosnippet>402</a>                groups
+<a href=#403 id=403 data-nosnippet>403</a>                    .entry(branch.get(<span class="number">0</span>))
+<a href=#404 id=404 data-nosnippet>404</a>                    .or_default()
+<a href=#405 id=405 data-nosnippet>405</a>                    .push((term, branch.get(<span class="number">2</span>)));
+<a href=#406 id=406 data-nosnippet>406</a>            } <span class="kw">else </span>{
+<a href=#407 id=407 data-nosnippet>407</a>                terms.push(term.into());
+<a href=#408 id=408 data-nosnippet>408</a>            }
+<a href=#409 id=409 data-nosnippet>409</a>        }
+<a href=#410 id=410 data-nosnippet>410</a>        <span class="kw">if </span>groups.values().all(|group| group.len() == <span class="number">1</span>) {
+<a href=#411 id=411 data-nosnippet>411</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#412 id=412 data-nosnippet>412</a>        }
+<a href=#413 id=413 data-nosnippet>413</a>        <span class="comment">// Group direct scalar branches after weight absorption. Powers and
+<a href=#414 id=414 data-nosnippet>414</a>        // unrelated factors stay intact. One bulk sum avoids repeated matching
+<a href=#415 id=415 data-nosnippet>415</a>        // and rebuilding a growing body.
+<a href=#416 id=416 data-nosnippet>416</a>        </span><span class="kw">for </span>(condition, group) <span class="kw">in </span>groups {
+<a href=#417 id=417 data-nosnippet>417</a>            <span class="kw">if </span>group.len() == <span class="number">1 </span>{
+<a href=#418 id=418 data-nosnippet>418</a>                terms.push(group[<span class="number">0</span>].<span class="number">0</span>.into());
+<a href=#419 id=419 data-nosnippet>419</a>                <span class="kw">continue</span>;
+<a href=#420 id=420 data-nosnippet>420</a>            }
+<a href=#421 id=421 data-nosnippet>421</a>            <span class="kw">let </span>body = Atom::sum(group.into_iter().map(|(<span class="kw">_</span>, body)| body));
+<a href=#422 id=422 data-nosnippet>422</a>            <span class="comment">// Joining bodies can expose another sum of conditionals. Its
+<a href=#423 id=423 data-nosnippet>423</a>            // children were already visited; only collect this new sum root.
+<a href=#424 id=424 data-nosnippet>424</a>            </span><span class="kw">let </span>body = <span class="self">Self</span>::merge_orientation_branches(body.as_view()).unwrap_or(body);
+<a href=#425 id=425 data-nosnippet>425</a>            terms.push(
+<a href=#426 id=426 data-nosnippet>426</a>                Symbol::IF
+<a href=#427 id=427 data-nosnippet>427</a>                    .call_args([condition, Atom::Zero.as_view(), body.as_view()])
+<a href=#428 id=428 data-nosnippet>428</a>                    .into(),
+<a href=#429 id=429 data-nosnippet>429</a>            );
+<a href=#430 id=430 data-nosnippet>430</a>        }
+<a href=#431 id=431 data-nosnippet>431</a>        <span class="prelude-val">Some</span>(Atom::sum(terms))
+<a href=#432 id=432 data-nosnippet>432</a>    }
+<a href=#433 id=433 data-nosnippet>433</a>
+<a href=#434 id=434 data-nosnippet>434</a>    <span class="kw">pub fn </span>den&lt;<span class="lifetime">'a</span>&gt;(
+<a href=#435 id=435 data-nosnippet>435</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#436 id=436 data-nosnippet>436</a>        eid: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;,
+<a href=#437 id=437 data-nosnippet>437</a>        mom: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;,
+<a href=#438 id=438 data-nosnippet>438</a>        mass: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;,
+<a href=#439 id=439 data-nosnippet>439</a>        full_expr: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;,
+<a href=#440 id=440 data-nosnippet>440</a>    ) -&gt; Atom {
+<a href=#441 id=441 data-nosnippet>441</a>        <span class="self">self</span>.den.call_args([
+<a href=#442 id=442 data-nosnippet>442</a>            eid.into().as_view(),
+<a href=#443 id=443 data-nosnippet>443</a>            mom.into().as_view(),
+<a href=#444 id=444 data-nosnippet>444</a>            mass.into().as_view(),
+<a href=#445 id=445 data-nosnippet>445</a>            full_expr.into().as_view(),
+<a href=#446 id=446 data-nosnippet>446</a>        ])
+<a href=#447 id=447 data-nosnippet>447</a>    }
+<a href=#448 id=448 data-nosnippet>448</a>
+<a href=#449 id=449 data-nosnippet>449</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>orientation_delta&lt;O: GraphOrientation&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, orientation: <span class="kw-2">&amp;</span>O) -&gt; Atom {
+<a href=#450 id=450 data-nosnippet>450</a>        <span class="kw">let </span>args: Vec&lt;i32&gt; = orientation
+<a href=#451 id=451 data-nosnippet>451</a>            .orientation()
+<a href=#452 id=452 data-nosnippet>452</a>            .iter()
+<a href=#453 id=453 data-nosnippet>453</a>            .map(|(<span class="kw">_</span>, t)| <span class="kw">match </span>t {
+<a href=#454 id=454 data-nosnippet>454</a>                Orientation::Default =&gt; <span class="number">1</span>,
+<a href=#455 id=455 data-nosnippet>455</a>                Orientation::Reversed =&gt; -<span class="number">1</span>,
+<a href=#456 id=456 data-nosnippet>456</a>                Orientation::Undirected =&gt; <span class="number">0</span>,
+<a href=#457 id=457 data-nosnippet>457</a>            })
+<a href=#458 id=458 data-nosnippet>458</a>            .collect_vec();
+<a href=#459 id=459 data-nosnippet>459</a>        FunctionBuilder::new(<span class="self">self</span>.orientation_delta)
+<a href=#460 id=460 data-nosnippet>460</a>            .add_args(<span class="kw-2">&amp;</span>args)
+<a href=#461 id=461 data-nosnippet>461</a>            .finish()
+<a href=#462 id=462 data-nosnippet>462</a>    }
+<a href=#463 id=463 data-nosnippet>463</a>
+<a href=#464 id=464 data-nosnippet>464</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>sign_theta&lt;<span class="lifetime">'a</span>&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, arg: <span class="kw">impl </span>Into&lt;AtomOrView&lt;<span class="lifetime">'a</span>&gt;&gt;) -&gt; Atom {
+<a href=#465 id=465 data-nosnippet>465</a>        <span class="kw">let </span>arg = arg.into();
+<a href=#466 id=466 data-nosnippet>466</a>
+<a href=#467 id=467 data-nosnippet>467</a>        <span class="macro">function!</span>(<span class="self">self</span>.theta, arg.as_view())
 <a href=#468 id=468 data-nosnippet>468</a>    }
-<a href=#469 id=469 data-nosnippet>469</a>}
-<a href=#470 id=470 data-nosnippet>470</a>
-<a href=#471 id=471 data-nosnippet>471</a><span class="kw">pub static </span>W_: LazyLock&lt;WildCards&gt; = LazyLock::new(|| WildCards {
-<a href=#472 id=472 data-nosnippet>472</a>    edgeid_: <span class="macro">symbol!</span>(<span class="string">"eid_"</span>),
-<a href=#473 id=473 data-nosnippet>473</a>    mom_: <span class="macro">symbol!</span>(<span class="string">"mom_"</span>),
-<a href=#474 id=474 data-nosnippet>474</a>    mass_: <span class="macro">symbol!</span>(<span class="string">"mass_"</span>),
-<a href=#475 id=475 data-nosnippet>475</a>    prop_: <span class="macro">symbol!</span>(<span class="string">"prop_"</span>),
-<a href=#476 id=476 data-nosnippet>476</a>    a_: <span class="macro">symbol!</span>(<span class="string">"a_"</span>),
-<a href=#477 id=477 data-nosnippet>477</a>    b_: <span class="macro">symbol!</span>(<span class="string">"b_"</span>),
-<a href=#478 id=478 data-nosnippet>478</a>    c_: <span class="macro">symbol!</span>(<span class="string">"c_"</span>),
-<a href=#479 id=479 data-nosnippet>479</a>    d_: <span class="macro">symbol!</span>(<span class="string">"d_"</span>),
-<a href=#480 id=480 data-nosnippet>480</a>    e_: <span class="macro">symbol!</span>(<span class="string">"e_"</span>),
-<a href=#481 id=481 data-nosnippet>481</a>    f_: <span class="macro">symbol!</span>(<span class="string">"f_"</span>),
-<a href=#482 id=482 data-nosnippet>482</a>    g_: <span class="macro">symbol!</span>(<span class="string">"g_"</span>),
-<a href=#483 id=483 data-nosnippet>483</a>    h_: <span class="macro">symbol!</span>(<span class="string">"h_"</span>),
-<a href=#484 id=484 data-nosnippet>484</a>    i_: <span class="macro">symbol!</span>(<span class="string">"i_"</span>),
-<a href=#485 id=485 data-nosnippet>485</a>    j_: <span class="macro">symbol!</span>(<span class="string">"j_"</span>),
-<a href=#486 id=486 data-nosnippet>486</a>    k_: <span class="macro">symbol!</span>(<span class="string">"k_"</span>),
-<a href=#487 id=487 data-nosnippet>487</a>    l_: <span class="macro">symbol!</span>(<span class="string">"l_"</span>),
-<a href=#488 id=488 data-nosnippet>488</a>    m_: <span class="macro">symbol!</span>(<span class="string">"m_"</span>),
-<a href=#489 id=489 data-nosnippet>489</a>    n_: <span class="macro">symbol!</span>(<span class="string">"n_"</span>),
-<a href=#490 id=490 data-nosnippet>490</a>    o_: <span class="macro">symbol!</span>(<span class="string">"o_"</span>),
-<a href=#491 id=491 data-nosnippet>491</a>    p_: <span class="macro">symbol!</span>(<span class="string">"p_"</span>),
-<a href=#492 id=492 data-nosnippet>492</a>    q_: <span class="macro">symbol!</span>(<span class="string">"q_"</span>),
-<a href=#493 id=493 data-nosnippet>493</a>    r_: <span class="macro">symbol!</span>(<span class="string">"r_"</span>),
-<a href=#494 id=494 data-nosnippet>494</a>    s_: <span class="macro">symbol!</span>(<span class="string">"s_"</span>),
-<a href=#495 id=495 data-nosnippet>495</a>    t_: <span class="macro">symbol!</span>(<span class="string">"t_"</span>),
-<a href=#496 id=496 data-nosnippet>496</a>    u_: <span class="macro">symbol!</span>(<span class="string">"u_"</span>),
-<a href=#497 id=497 data-nosnippet>497</a>    v_: <span class="macro">symbol!</span>(<span class="string">"v_"</span>),
-<a href=#498 id=498 data-nosnippet>498</a>    w_: <span class="macro">symbol!</span>(<span class="string">"w_"</span>),
-<a href=#499 id=499 data-nosnippet>499</a>    x_: <span class="macro">symbol!</span>(<span class="string">"x_"</span>),
-<a href=#500 id=500 data-nosnippet>500</a>    y_: <span class="macro">symbol!</span>(<span class="string">"y_"</span>),
-<a href=#501 id=501 data-nosnippet>501</a>    z_: <span class="macro">symbol!</span>(<span class="string">"z_"</span>),
-<a href=#502 id=502 data-nosnippet>502</a>    a__: <span class="macro">symbol!</span>(<span class="string">"a__"</span>),
-<a href=#503 id=503 data-nosnippet>503</a>    b__: <span class="macro">symbol!</span>(<span class="string">"b__"</span>),
-<a href=#504 id=504 data-nosnippet>504</a>    c__: <span class="macro">symbol!</span>(<span class="string">"c__"</span>),
-<a href=#505 id=505 data-nosnippet>505</a>    d__: <span class="macro">symbol!</span>(<span class="string">"d__"</span>),
-<a href=#506 id=506 data-nosnippet>506</a>    e__: <span class="macro">symbol!</span>(<span class="string">"e__"</span>),
-<a href=#507 id=507 data-nosnippet>507</a>    f__: <span class="macro">symbol!</span>(<span class="string">"f__"</span>),
-<a href=#508 id=508 data-nosnippet>508</a>    g__: <span class="macro">symbol!</span>(<span class="string">"g__"</span>),
-<a href=#509 id=509 data-nosnippet>509</a>    h__: <span class="macro">symbol!</span>(<span class="string">"h__"</span>),
-<a href=#510 id=510 data-nosnippet>510</a>    i__: <span class="macro">symbol!</span>(<span class="string">"i__"</span>),
-<a href=#511 id=511 data-nosnippet>511</a>    j__: <span class="macro">symbol!</span>(<span class="string">"j__"</span>),
-<a href=#512 id=512 data-nosnippet>512</a>    k__: <span class="macro">symbol!</span>(<span class="string">"k__"</span>),
-<a href=#513 id=513 data-nosnippet>513</a>    l__: <span class="macro">symbol!</span>(<span class="string">"l__"</span>),
-<a href=#514 id=514 data-nosnippet>514</a>    m__: <span class="macro">symbol!</span>(<span class="string">"m__"</span>),
-<a href=#515 id=515 data-nosnippet>515</a>    n__: <span class="macro">symbol!</span>(<span class="string">"n__"</span>),
-<a href=#516 id=516 data-nosnippet>516</a>    o__: <span class="macro">symbol!</span>(<span class="string">"o__"</span>),
-<a href=#517 id=517 data-nosnippet>517</a>    p__: <span class="macro">symbol!</span>(<span class="string">"p__"</span>),
-<a href=#518 id=518 data-nosnippet>518</a>    q__: <span class="macro">symbol!</span>(<span class="string">"q__"</span>),
-<a href=#519 id=519 data-nosnippet>519</a>    r__: <span class="macro">symbol!</span>(<span class="string">"r__"</span>),
-<a href=#520 id=520 data-nosnippet>520</a>    s__: <span class="macro">symbol!</span>(<span class="string">"s__"</span>),
-<a href=#521 id=521 data-nosnippet>521</a>    t__: <span class="macro">symbol!</span>(<span class="string">"t__"</span>),
-<a href=#522 id=522 data-nosnippet>522</a>    u__: <span class="macro">symbol!</span>(<span class="string">"u__"</span>),
-<a href=#523 id=523 data-nosnippet>523</a>    v__: <span class="macro">symbol!</span>(<span class="string">"v__"</span>),
-<a href=#524 id=524 data-nosnippet>524</a>    w__: <span class="macro">symbol!</span>(<span class="string">"w__"</span>),
-<a href=#525 id=525 data-nosnippet>525</a>    x__: <span class="macro">symbol!</span>(<span class="string">"x__"</span>),
-<a href=#526 id=526 data-nosnippet>526</a>    y__: <span class="macro">symbol!</span>(<span class="string">"y__"</span>),
-<a href=#527 id=527 data-nosnippet>527</a>    z__: <span class="macro">symbol!</span>(<span class="string">"z__"</span>),
-<a href=#528 id=528 data-nosnippet>528</a>    a___: <span class="macro">symbol!</span>(<span class="string">"a___"</span>),
-<a href=#529 id=529 data-nosnippet>529</a>    b___: <span class="macro">symbol!</span>(<span class="string">"b___"</span>),
-<a href=#530 id=530 data-nosnippet>530</a>    c___: <span class="macro">symbol!</span>(<span class="string">"c___"</span>),
-<a href=#531 id=531 data-nosnippet>531</a>    d___: <span class="macro">symbol!</span>(<span class="string">"d___"</span>),
-<a href=#532 id=532 data-nosnippet>532</a>    e___: <span class="macro">symbol!</span>(<span class="string">"e___"</span>),
-<a href=#533 id=533 data-nosnippet>533</a>    f___: <span class="macro">symbol!</span>(<span class="string">"f___"</span>),
-<a href=#534 id=534 data-nosnippet>534</a>    g___: <span class="macro">symbol!</span>(<span class="string">"g___"</span>),
-<a href=#535 id=535 data-nosnippet>535</a>    h___: <span class="macro">symbol!</span>(<span class="string">"h___"</span>),
-<a href=#536 id=536 data-nosnippet>536</a>    i___: <span class="macro">symbol!</span>(<span class="string">"i___"</span>),
-<a href=#537 id=537 data-nosnippet>537</a>    j___: <span class="macro">symbol!</span>(<span class="string">"j___"</span>),
-<a href=#538 id=538 data-nosnippet>538</a>    k___: <span class="macro">symbol!</span>(<span class="string">"k___"</span>),
-<a href=#539 id=539 data-nosnippet>539</a>    l___: <span class="macro">symbol!</span>(<span class="string">"l___"</span>),
-<a href=#540 id=540 data-nosnippet>540</a>    m___: <span class="macro">symbol!</span>(<span class="string">"m___"</span>),
-<a href=#541 id=541 data-nosnippet>541</a>    n___: <span class="macro">symbol!</span>(<span class="string">"n___"</span>),
-<a href=#542 id=542 data-nosnippet>542</a>    o___: <span class="macro">symbol!</span>(<span class="string">"o___"</span>),
-<a href=#543 id=543 data-nosnippet>543</a>    p___: <span class="macro">symbol!</span>(<span class="string">"p___"</span>),
-<a href=#544 id=544 data-nosnippet>544</a>    q___: <span class="macro">symbol!</span>(<span class="string">"q___"</span>),
-<a href=#545 id=545 data-nosnippet>545</a>    r___: <span class="macro">symbol!</span>(<span class="string">"r___"</span>),
-<a href=#546 id=546 data-nosnippet>546</a>    s___: <span class="macro">symbol!</span>(<span class="string">"s___"</span>),
-<a href=#547 id=547 data-nosnippet>547</a>    t___: <span class="macro">symbol!</span>(<span class="string">"t___"</span>),
-<a href=#548 id=548 data-nosnippet>548</a>    u___: <span class="macro">symbol!</span>(<span class="string">"u___"</span>),
-<a href=#549 id=549 data-nosnippet>549</a>    v___: <span class="macro">symbol!</span>(<span class="string">"v___"</span>),
-<a href=#550 id=550 data-nosnippet>550</a>    w___: <span class="macro">symbol!</span>(<span class="string">"w___"</span>),
-<a href=#551 id=551 data-nosnippet>551</a>    x___: <span class="macro">symbol!</span>(<span class="string">"x___"</span>),
-<a href=#552 id=552 data-nosnippet>552</a>    y___: <span class="macro">symbol!</span>(<span class="string">"y___"</span>),
-<a href=#553 id=553 data-nosnippet>553</a>    z___: <span class="macro">symbol!</span>(<span class="string">"z___"</span>),
-<a href=#554 id=554 data-nosnippet>554</a>});
-<a href=#555 id=555 data-nosnippet>555</a>
-<a href=#556 id=556 data-nosnippet>556</a><span class="doccomment">/// Whether the options request Spenso presentation, which GammaLoop's shorthands
-<a href=#557 id=557 data-nosnippet>557</a>/// follow. Without it, files and default strings keep the native, parsable calls.
-<a href=#558 id=558 data-nosnippet>558</a></span><span class="kw">fn </span>spenso_presentation(options: <span class="kw-2">&amp;</span>RenderOptions) -&gt; bool {
-<a href=#559 id=559 data-nosnippet>559</a>    <span class="macro">matches!</span>(
-<a href=#560 id=560 data-nosnippet>560</a>        options.custom_print_mode.get(<span class="string">"spenso"</span>),
-<a href=#561 id=561 data-nosnippet>561</a>        <span class="prelude-val">Some</span>(PrintUserData::Integer(<span class="kw">_</span>))
-<a href=#562 id=562 data-nosnippet>562</a>    )
-<a href=#563 id=563 data-nosnippet>563</a>}
-<a href=#564 id=564 data-nosnippet>564</a>
-<a href=#565 id=565 data-nosnippet>565</a><span class="doccomment">/// Delimiters of a UV operation around its single argument, per output syntax.
-<a href=#566 id=566 data-nosnippet>566</a></span><span class="kw">struct </span>UvUnaryNotation {
-<a href=#567 id=567 data-nosnippet>567</a>    plain: (<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str),
-<a href=#568 id=568 data-nosnippet>568</a>    latex: (<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str),
-<a href=#569 id=569 data-nosnippet>569</a>    <span class="doccomment">/// Raw source, since Typst would quote a literal such as `⟨` as text.
-<a href=#570 id=570 data-nosnippet>570</a>    </span>typst: (<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str),
-<a href=#571 id=571 data-nosnippet>571</a>    <span class="doccomment">/// MathML head, if any, before the fence with these delimiters.
-<a href=#572 id=572 data-nosnippet>572</a>    </span>mathml: (<span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str&gt;, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str),
-<a href=#573 id=573 data-nosnippet>573</a>}
-<a href=#574 id=574 data-nosnippet>574</a>
-<a href=#575 id=575 data-nosnippet>575</a><span class="kw">const </span>UV_APPROX: UvUnaryNotation = UvUnaryNotation {
-<a href=#576 id=576 data-nosnippet>576</a>    plain: (<span class="string">"K["</span>, <span class="string">"]"</span>),
-<a href=#577 id=577 data-nosnippet>577</a>    latex: (<span class="string">"K["</span>, <span class="string">"]"</span>),
-<a href=#578 id=578 data-nosnippet>578</a>    typst: (<span class="string">"K["</span>, <span class="string">"]"</span>),
-<a href=#579 id=579 data-nosnippet>579</a>    mathml: (<span class="prelude-val">Some</span>(<span class="string">"K"</span>), <span class="string">"["</span>, <span class="string">"]"</span>),
-<a href=#580 id=580 data-nosnippet>580</a>};
-<a href=#581 id=581 data-nosnippet>581</a>
-<a href=#582 id=582 data-nosnippet>582</a><span class="kw">const </span>UV_INTEGRATE: UvUnaryNotation = UvUnaryNotation {
-<a href=#583 id=583 data-nosnippet>583</a>    plain: (<span class="string">"⟨"</span>, <span class="string">"⟩"</span>),
-<a href=#584 id=584 data-nosnippet>584</a>    latex: (<span class="string">r"\langle "</span>, <span class="string">r"\rangle "</span>),
-<a href=#585 id=585 data-nosnippet>585</a>    typst: (<span class="string">"⟨"</span>, <span class="string">"⟩"</span>),
-<a href=#586 id=586 data-nosnippet>586</a>    mathml: (<span class="prelude-val">None</span>, <span class="string">"⟨"</span>, <span class="string">"⟩"</span>),
-<a href=#587 id=587 data-nosnippet>587</a>};
-<a href=#588 id=588 data-nosnippet>588</a>
-<a href=#589 id=589 data-nosnippet>589</a><span class="kw">const </span>UV_SERIES: UvUnaryNotation = UvUnaryNotation {
-<a href=#590 id=590 data-nosnippet>590</a>    plain: (<span class="string">"Σ("</span>, <span class="string">")"</span>),
-<a href=#591 id=591 data-nosnippet>591</a>    latex: (<span class="string">r"\Sigma("</span>, <span class="string">")"</span>),
-<a href=#592 id=592 data-nosnippet>592</a>    typst: (<span class="string">"Σ("</span>, <span class="string">")"</span>),
-<a href=#593 id=593 data-nosnippet>593</a>    mathml: (<span class="prelude-val">Some</span>(<span class="string">"Σ"</span>), <span class="string">"("</span>, <span class="string">")"</span>),
-<a href=#594 id=594 data-nosnippet>594</a>};
-<a href=#595 id=595 data-nosnippet>595</a>
-<a href=#596 id=596 data-nosnippet>596</a><span class="kw">const </span>UV_TRUNCATE: UvUnaryNotation = UvUnaryNotation {
-<a href=#597 id=597 data-nosnippet>597</a>    plain: (<span class="string">"Tr("</span>, <span class="string">")"</span>),
-<a href=#598 id=598 data-nosnippet>598</a>    latex: (<span class="string">r"\operatorname{Tr}("</span>, <span class="string">")"</span>),
-<a href=#599 id=599 data-nosnippet>599</a>    typst: (<span class="string">r#"op("Tr")("#</span>, <span class="string">")"</span>),
-<a href=#600 id=600 data-nosnippet>600</a>    mathml: (<span class="prelude-val">Some</span>(<span class="string">"Tr"</span>), <span class="string">"("</span>, <span class="string">")"</span>),
-<a href=#601 id=601 data-nosnippet>601</a>};
-<a href=#602 id=602 data-nosnippet>602</a>
-<a href=#603 id=603 data-nosnippet>603</a><span class="kw">impl </span>UvUnaryNotation {
-<a href=#604 id=604 data-nosnippet>604</a>    <span class="doccomment">/// The operation around its argument as one self-contained form, or `None`
-<a href=#605 id=605 data-nosnippet>605</a>    /// for the native call.
-<a href=#606 id=606 data-nosnippet>606</a>    </span><span class="kw">fn </span>layout(<span class="kw-2">&amp;</span><span class="self">self</span>, atom: AtomView&lt;<span class="lifetime">'_</span>&gt;, options: <span class="kw-2">&amp;</span>RenderOptions) -&gt; <span class="prelude-ty">Option</span>&lt;PrintFragment&gt; {
-<a href=#607 id=607 data-nosnippet>607</a>        <span class="kw">if </span>!spenso_presentation(options) {
-<a href=#608 id=608 data-nosnippet>608</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#609 id=609 data-nosnippet>609</a>        }
-<a href=#610 id=610 data-nosnippet>610</a>        <span class="kw">let </span>AtomView::Fun(call) = atom <span class="kw">else </span>{
-<a href=#611 id=611 data-nosnippet>611</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#612 id=612 data-nosnippet>612</a>        };
-<a href=#613 id=613 data-nosnippet>613</a>        <span class="kw">if </span>call.get_nargs() != <span class="number">1 </span>{
-<a href=#614 id=614 data-nosnippet>614</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#615 id=615 data-nosnippet>615</a>        }
-<a href=#616 id=616 data-nosnippet>616</a>        <span class="kw">let </span>argument = PrintFragment::arg(<span class="number">0</span>);
-<a href=#617 id=617 data-nosnippet>617</a>        <span class="kw">let </span>layout = <span class="kw">if </span>options.mode.is_mathml() {
-<a href=#618 id=618 data-nosnippet>618</a>            <span class="kw">let </span>(head, open, close) = <span class="self">self</span>.mathml;
-<a href=#619 id=619 data-nosnippet>619</a>            <span class="kw">let </span>fenced = PrintFragment::fenced(open, argument, close);
-<a href=#620 id=620 data-nosnippet>620</a>            <span class="kw">match </span>head {
-<a href=#621 id=621 data-nosnippet>621</a>                <span class="prelude-val">Some</span>(head) =&gt; PrintFragment::sequence([PrintFragment::text(head), fenced]),
-<a href=#622 id=622 data-nosnippet>622</a>                <span class="prelude-val">None </span>=&gt; fenced,
-<a href=#623 id=623 data-nosnippet>623</a>            }
-<a href=#624 id=624 data-nosnippet>624</a>        } <span class="kw">else </span>{
-<a href=#625 id=625 data-nosnippet>625</a>            <span class="kw">let </span>(open, close) = <span class="kw">if </span>options.mode.is_latex() {
-<a href=#626 id=626 data-nosnippet>626</a>                <span class="self">self</span>.latex
-<a href=#627 id=627 data-nosnippet>627</a>            } <span class="kw">else if </span>options.mode.is_typst() {
-<a href=#628 id=628 data-nosnippet>628</a>                <span class="self">self</span>.typst
-<a href=#629 id=629 data-nosnippet>629</a>            } <span class="kw">else </span>{
-<a href=#630 id=630 data-nosnippet>630</a>                <span class="self">self</span>.plain
-<a href=#631 id=631 data-nosnippet>631</a>            };
-<a href=#632 id=632 data-nosnippet>632</a>            PrintFragment::sequence([
-<a href=#633 id=633 data-nosnippet>633</a>                PrintFragment::raw(open),
-<a href=#634 id=634 data-nosnippet>634</a>                argument,
-<a href=#635 id=635 data-nosnippet>635</a>                PrintFragment::raw(close),
-<a href=#636 id=636 data-nosnippet>636</a>            ])
-<a href=#637 id=637 data-nosnippet>637</a>        };
-<a href=#638 id=638 data-nosnippet>638</a>        <span class="prelude-val">Some</span>(layout.with_precedence(Precedence::Atom))
-<a href=#639 id=639 data-nosnippet>639</a>    }
-<a href=#640 id=640 data-nosnippet>640</a>}
-<a href=#641 id=641 data-nosnippet>641</a>
-<a href=#642 id=642 data-nosnippet>642</a><span class="doccomment">/// The label of a subgraph symbol `S_&lt;label&gt;`.
-<a href=#643 id=643 data-nosnippet>643</a></span><span class="kw">fn </span>subgraph_label(atom: AtomView&lt;<span class="lifetime">'_</span>&gt;) -&gt; <span class="prelude-ty">Option</span>&lt;String&gt; {
-<a href=#644 id=644 data-nosnippet>644</a>    <span class="kw">let </span>AtomView::Var(variable) = atom <span class="kw">else </span>{
-<a href=#645 id=645 data-nosnippet>645</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#646 id=646 data-nosnippet>646</a>    };
-<a href=#647 id=647 data-nosnippet>647</a>    variable
-<a href=#648 id=648 data-nosnippet>648</a>        .get_symbol()
-<a href=#649 id=649 data-nosnippet>649</a>        .get_stripped_name()
-<a href=#650 id=650 data-nosnippet>650</a>        .strip_prefix(<span class="string">"S_"</span>)
-<a href=#651 id=651 data-nosnippet>651</a>        .map(str::to_owned)
-<a href=#652 id=652 data-nosnippet>652</a>}
-<a href=#653 id=653 data-nosnippet>653</a>
-<a href=#654 id=654 data-nosnippet>654</a><span class="doccomment">/// `S_&lt;current&gt;⊛&lt;given&gt;` for a UV subgraph marker, or `None` for the native call.
-<a href=#655 id=655 data-nosnippet>655</a></span><span class="kw">fn </span>uv_subgraph_layout(atom: AtomView&lt;<span class="lifetime">'_</span>&gt;, options: <span class="kw-2">&amp;</span>RenderOptions) -&gt; <span class="prelude-ty">Option</span>&lt;PrintFragment&gt; {
-<a href=#656 id=656 data-nosnippet>656</a>    <span class="kw">if </span>!spenso_presentation(options) {
-<a href=#657 id=657 data-nosnippet>657</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#658 id=658 data-nosnippet>658</a>    }
-<a href=#659 id=659 data-nosnippet>659</a>    <span class="kw">let </span>AtomView::Fun(call) = atom <span class="kw">else </span>{
-<a href=#660 id=660 data-nosnippet>660</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#661 id=661 data-nosnippet>661</a>    };
-<a href=#662 id=662 data-nosnippet>662</a>    <span class="kw">if </span>call.get_nargs() != <span class="number">2 </span>{
-<a href=#663 id=663 data-nosnippet>663</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#664 id=664 data-nosnippet>664</a>    }
-<a href=#665 id=665 data-nosnippet>665</a>    <span class="kw">let </span>current = subgraph_label(call.get(<span class="number">0</span>));
-<a href=#666 id=666 data-nosnippet>666</a>    <span class="kw">let </span>given = subgraph_label(call.get(<span class="number">1</span>));
-<a href=#667 id=667 data-nosnippet>667</a>    <span class="kw">if </span>options.mode.is_mathml() {
-<a href=#668 id=668 data-nosnippet>668</a>        <span class="kw">let </span>current = current.map_or_else(|| PrintFragment::arg(<span class="number">0</span>), PrintFragment::text);
-<a href=#669 id=669 data-nosnippet>669</a>        <span class="kw">let </span>given = given.map_or_else(|| PrintFragment::arg(<span class="number">1</span>), PrintFragment::text);
-<a href=#670 id=670 data-nosnippet>670</a>        <span class="kw">let </span>current = PrintFragment::text(<span class="string">"S"</span>).subscript(current);
-<a href=#671 id=671 data-nosnippet>671</a>        <span class="comment">// The one-part sequence keeps the operator's own operand binding, while the
-<a href=#672 id=672 data-nosnippet>672</a>        // whole marker binds like a power, as in the flat syntaxes below.
-<a href=#673 id=673 data-nosnippet>673</a>        </span><span class="kw">let </span>marker = PrintFragment::infix_between(current, <span class="string">"⊛"</span>, given);
-<a href=#674 id=674 data-nosnippet>674</a>        <span class="kw">return </span><span class="prelude-val">Some</span>(PrintFragment::sequence([marker]).with_precedence(Precedence::Power));
-<a href=#675 id=675 data-nosnippet>675</a>    }
-<a href=#676 id=676 data-nosnippet>676</a>    <span class="comment">// Raw labels and operator, since Typst would quote them as text.
-<a href=#677 id=677 data-nosnippet>677</a>    </span><span class="kw">let </span>current = current.map_or_else(|| PrintFragment::arg(<span class="number">0</span>), PrintFragment::raw);
-<a href=#678 id=678 data-nosnippet>678</a>    <span class="kw">let </span>given = given.map_or_else(|| PrintFragment::arg(<span class="number">1</span>), PrintFragment::raw);
-<a href=#679 id=679 data-nosnippet>679</a>    <span class="kw">let </span>(open, operator) = <span class="kw">if </span>options.mode.is_latex() {
-<a href=#680 id=680 data-nosnippet>680</a>        (<span class="string">"S_{"</span>, <span class="string">r"}\circledast "</span>)
-<a href=#681 id=681 data-nosnippet>681</a>    } <span class="kw">else </span>{
-<a href=#682 id=682 data-nosnippet>682</a>        (<span class="string">"S_"</span>, <span class="string">"⊛"</span>)
-<a href=#683 id=683 data-nosnippet>683</a>    };
-<a href=#684 id=684 data-nosnippet>684</a>    <span class="kw">let </span>parts = [
-<a href=#685 id=685 data-nosnippet>685</a>        PrintFragment::raw(open),
-<a href=#686 id=686 data-nosnippet>686</a>        current,
-<a href=#687 id=687 data-nosnippet>687</a>        PrintFragment::raw(operator),
-<a href=#688 id=688 data-nosnippet>688</a>        given,
-<a href=#689 id=689 data-nosnippet>689</a>    ];
-<a href=#690 id=690 data-nosnippet>690</a>    <span class="comment">// Juxtaposition already binds the marker in a product, but a power must enclose
-<a href=#691 id=691 data-nosnippet>691</a>    // the operator, as in `(S_1⊛0)^2`.
-<a href=#692 id=692 data-nosnippet>692</a>    </span><span class="prelude-val">Some</span>(PrintFragment::sequence(parts).with_precedence(Precedence::Power))
-<a href=#693 id=693 data-nosnippet>693</a>}
-<a href=#694 id=694 data-nosnippet>694</a>
-<a href=#695 id=695 data-nosnippet>695</a><span class="doccomment">/// The argument of a counterterm marker, magenta in a colored terminal and grouped as
-<a href=#696 id=696 data-nosnippet>696</a>/// if the marker were not there.
-<a href=#697 id=697 data-nosnippet>697</a></span><span class="kw">fn </span>ct_marker_layout(atom: AtomView&lt;<span class="lifetime">'_</span>&gt;, options: <span class="kw-2">&amp;</span>RenderOptions) -&gt; <span class="prelude-ty">Option</span>&lt;PrintFragment&gt; {
-<a href=#698 id=698 data-nosnippet>698</a>    <span class="kw">if </span>!spenso_presentation(options) {
-<a href=#699 id=699 data-nosnippet>699</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#700 id=700 data-nosnippet>700</a>    }
-<a href=#701 id=701 data-nosnippet>701</a>    <span class="kw">let </span>AtomView::Fun(call) = atom <span class="kw">else </span>{
-<a href=#702 id=702 data-nosnippet>702</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#703 id=703 data-nosnippet>703</a>    };
-<a href=#704 id=704 data-nosnippet>704</a>    (call.get_nargs() == <span class="number">1</span>).then(|| PrintFragment::arg(<span class="number">0</span>).as_head())
-<a href=#705 id=705 data-nosnippet>705</a>}
-<a href=#706 id=706 data-nosnippet>706</a>
-<a href=#707 id=707 data-nosnippet>707</a><span class="doccomment">/// Typst source for a scalar symbol, or `None` for its native name.
-<a href=#708 id=708 data-nosnippet>708</a></span><span class="kw">fn </span>typst_scalar(
-<a href=#709 id=709 data-nosnippet>709</a>    atom: AtomView&lt;<span class="lifetime">'_</span>&gt;,
-<a href=#710 id=710 data-nosnippet>710</a>    options: <span class="kw-2">&amp;</span>RenderOptions,
-<a href=#711 id=711 data-nosnippet>711</a>    source: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
-<a href=#712 id=712 data-nosnippet>712</a>    precedence: Precedence,
-<a href=#713 id=713 data-nosnippet>713</a>) -&gt; <span class="prelude-ty">Option</span>&lt;PrintFragment&gt; {
-<a href=#714 id=714 data-nosnippet>714</a>    <span class="kw">let </span>AtomView::Var(<span class="kw">_</span>) = atom <span class="kw">else </span>{
-<a href=#715 id=715 data-nosnippet>715</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#716 id=716 data-nosnippet>716</a>    };
-<a href=#717 id=717 data-nosnippet>717</a>    (spenso_presentation(options) &amp;&amp; options.mode.is_typst())
-<a href=#718 id=718 data-nosnippet>718</a>        .then(|| PrintFragment::raw(source).with_precedence(precedence))
-<a href=#719 id=719 data-nosnippet>719</a>}
-<a href=#720 id=720 data-nosnippet>720</a>
-<a href=#721 id=721 data-nosnippet>721</a><span class="macro">spenso::symbolica_init_lazy_static!</span> {
-<a href=#722 id=722 data-nosnippet>722</a><span class="kw">pub static </span>GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
-<a href=#723 id=723 data-nosnippet>723</a>    renormalization_localization_scale: <span class="macro">symbol!</span>(<span class="string">"rls"</span>),
-<a href=#724 id=724 data-nosnippet>724</a>    integrand: <span class="macro">symbol!</span>(<span class="string">"integrand"</span>),
-<a href=#725 id=725 data-nosnippet>725</a>    residue_map_id: <span class="macro">symbol!</span>(<span class="string">"residue_map_id"</span>),
-<a href=#726 id=726 data-nosnippet>726</a>    tree_denom_wrapper: <span class="macro">symbol!</span>(<span class="string">"tree_denoms"</span>),
-<a href=#727 id=727 data-nosnippet>727</a>    dim_epsilon: <span class="macro">symbol!</span>(<span class="string">"ε"</span>),
-<a href=#728 id=728 data-nosnippet>728</a>    killing_func: <span class="macro">symbol!</span>(
-<a href=#729 id=729 data-nosnippet>729</a>        <span class="string">"killing_func"</span>,
-<a href=#730 id=730 data-nosnippet>730</a>        norm = |f, out| {
-<a href=#731 id=731 data-nosnippet>731</a>            <span class="kw">if let </span>AtomView::Fun(_f) = f {
-<a href=#732 id=732 data-nosnippet>732</a>                <span class="kw-2">**</span>out = Atom::one()
-<a href=#733 id=733 data-nosnippet>733</a>            }
-<a href=#734 id=734 data-nosnippet>734</a>        }
-<a href=#735 id=735 data-nosnippet>735</a>    ),
-<a href=#736 id=736 data-nosnippet>736</a>    ufozero: <span class="macro">symbol!</span>(
-<a href=#737 id=737 data-nosnippet>737</a>        <span class="string">"UFO::ZERO"</span>,
-<a href=#738 id=738 data-nosnippet>738</a>        norm = |<span class="kw">_</span>, out| {
-<a href=#739 id=739 data-nosnippet>739</a>            <span class="kw-2">**</span>out = Atom::Zero;
-<a href=#740 id=740 data-nosnippet>740</a>        }
-<a href=#741 id=741 data-nosnippet>741</a>    ),
-<a href=#742 id=742 data-nosnippet>742</a>
-<a href=#743 id=743 data-nosnippet>743</a>    localizing_integrand: <span class="macro">symbol!</span>(<span class="string">"int_loc"</span>),
-<a href=#744 id=744 data-nosnippet>744</a>    edgeaind: feynkit_graph::symbols::edge_index(),
-<a href=#745 id=745 data-nosnippet>745</a>    vertexaind: feynkit_graph::symbols::vertex_index(),
-<a href=#746 id=746 data-nosnippet>746</a>    dummyaind: { <span class="kw">let </span>symbol = <span class="macro">symbol!</span>(
-<a href=#747 id=747 data-nosnippet>747</a>        <span class="string">"dummy"</span>,
-<a href=#748 id=748 data-nosnippet>748</a>        print = tags::tensor_print,
-<a href=#749 id=749 data-nosnippet>749</a>        tags = [SPENSO_TAG.index.clone()]
-<a href=#750 id=750 data-nosnippet>750</a>    );
-<a href=#751 id=751 data-nosnippet>751</a>        Notation { index_label: <span class="prelude-val">Some</span>(IndexDisplay::symbol(<span class="string">"d"</span>).expect(<span class="string">"the canonical index label is valid"</span>)), ..Notation::default() }
-<a href=#752 id=752 data-nosnippet>752</a>            .register(symbol).expect(<span class="string">"the canonical index symbol has one notation"</span>);
-<a href=#753 id=753 data-nosnippet>753</a>        symbol
-<a href=#754 id=754 data-nosnippet>754</a>    },
-<a href=#755 id=755 data-nosnippet>755</a>    hedgeaind: feynkit_graph::symbols::hedge_index(),
-<a href=#756 id=756 data-nosnippet>756</a>    uv_subgraph: <span class="macro">symbol!</span>(
-<a href=#757 id=757 data-nosnippet>757</a>        <span class="string">"gammalooprs::uv::subgraph"</span>,
-<a href=#758 id=758 data-nosnippet>758</a>        print = |atom, ctx| uv_subgraph_layout(atom, ctx.options())
-<a href=#759 id=759 data-nosnippet>759</a>    ),
-<a href=#760 id=760 data-nosnippet>760</a>    uv_approx: <span class="macro">symbol!</span>(
-<a href=#761 id=761 data-nosnippet>761</a>        <span class="string">"Approx"</span>,
-<a href=#762 id=762 data-nosnippet>762</a>        print = |atom, ctx| UV_APPROX.layout(atom, ctx.options())
+<a href=#469 id=469 data-nosnippet>469</a>
+<a href=#470 id=470 data-nosnippet>470</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>sign(<span class="kw-2">&amp;</span><span class="self">self</span>, edge: EdgeIndex) -&gt; Atom {
+<a href=#471 id=471 data-nosnippet>471</a>        <span class="macro">function!</span>(<span class="self">self</span>.sign, Atom::num(edge.<span class="number">0 </span><span class="kw">as </span>i64))
+<a href=#472 id=472 data-nosnippet>472</a>    }
+<a href=#473 id=473 data-nosnippet>473</a>}
+<a href=#474 id=474 data-nosnippet>474</a>
+<a href=#475 id=475 data-nosnippet>475</a><span class="kw">pub static </span>W_: LazyLock&lt;WildCards&gt; = LazyLock::new(|| WildCards {
+<a href=#476 id=476 data-nosnippet>476</a>    edgeid_: <span class="macro">symbol!</span>(<span class="string">"eid_"</span>),
+<a href=#477 id=477 data-nosnippet>477</a>    mom_: <span class="macro">symbol!</span>(<span class="string">"mom_"</span>),
+<a href=#478 id=478 data-nosnippet>478</a>    mass_: <span class="macro">symbol!</span>(<span class="string">"mass_"</span>),
+<a href=#479 id=479 data-nosnippet>479</a>    prop_: <span class="macro">symbol!</span>(<span class="string">"prop_"</span>),
+<a href=#480 id=480 data-nosnippet>480</a>    a_: <span class="macro">symbol!</span>(<span class="string">"a_"</span>),
+<a href=#481 id=481 data-nosnippet>481</a>    b_: <span class="macro">symbol!</span>(<span class="string">"b_"</span>),
+<a href=#482 id=482 data-nosnippet>482</a>    c_: <span class="macro">symbol!</span>(<span class="string">"c_"</span>),
+<a href=#483 id=483 data-nosnippet>483</a>    d_: <span class="macro">symbol!</span>(<span class="string">"d_"</span>),
+<a href=#484 id=484 data-nosnippet>484</a>    e_: <span class="macro">symbol!</span>(<span class="string">"e_"</span>),
+<a href=#485 id=485 data-nosnippet>485</a>    f_: <span class="macro">symbol!</span>(<span class="string">"f_"</span>),
+<a href=#486 id=486 data-nosnippet>486</a>    g_: <span class="macro">symbol!</span>(<span class="string">"g_"</span>),
+<a href=#487 id=487 data-nosnippet>487</a>    h_: <span class="macro">symbol!</span>(<span class="string">"h_"</span>),
+<a href=#488 id=488 data-nosnippet>488</a>    i_: <span class="macro">symbol!</span>(<span class="string">"i_"</span>),
+<a href=#489 id=489 data-nosnippet>489</a>    j_: <span class="macro">symbol!</span>(<span class="string">"j_"</span>),
+<a href=#490 id=490 data-nosnippet>490</a>    k_: <span class="macro">symbol!</span>(<span class="string">"k_"</span>),
+<a href=#491 id=491 data-nosnippet>491</a>    l_: <span class="macro">symbol!</span>(<span class="string">"l_"</span>),
+<a href=#492 id=492 data-nosnippet>492</a>    m_: <span class="macro">symbol!</span>(<span class="string">"m_"</span>),
+<a href=#493 id=493 data-nosnippet>493</a>    n_: <span class="macro">symbol!</span>(<span class="string">"n_"</span>),
+<a href=#494 id=494 data-nosnippet>494</a>    o_: <span class="macro">symbol!</span>(<span class="string">"o_"</span>),
+<a href=#495 id=495 data-nosnippet>495</a>    p_: <span class="macro">symbol!</span>(<span class="string">"p_"</span>),
+<a href=#496 id=496 data-nosnippet>496</a>    q_: <span class="macro">symbol!</span>(<span class="string">"q_"</span>),
+<a href=#497 id=497 data-nosnippet>497</a>    r_: <span class="macro">symbol!</span>(<span class="string">"r_"</span>),
+<a href=#498 id=498 data-nosnippet>498</a>    s_: <span class="macro">symbol!</span>(<span class="string">"s_"</span>),
+<a href=#499 id=499 data-nosnippet>499</a>    t_: <span class="macro">symbol!</span>(<span class="string">"t_"</span>),
+<a href=#500 id=500 data-nosnippet>500</a>    u_: <span class="macro">symbol!</span>(<span class="string">"u_"</span>),
+<a href=#501 id=501 data-nosnippet>501</a>    v_: <span class="macro">symbol!</span>(<span class="string">"v_"</span>),
+<a href=#502 id=502 data-nosnippet>502</a>    w_: <span class="macro">symbol!</span>(<span class="string">"w_"</span>),
+<a href=#503 id=503 data-nosnippet>503</a>    x_: <span class="macro">symbol!</span>(<span class="string">"x_"</span>),
+<a href=#504 id=504 data-nosnippet>504</a>    y_: <span class="macro">symbol!</span>(<span class="string">"y_"</span>),
+<a href=#505 id=505 data-nosnippet>505</a>    z_: <span class="macro">symbol!</span>(<span class="string">"z_"</span>),
+<a href=#506 id=506 data-nosnippet>506</a>    a__: <span class="macro">symbol!</span>(<span class="string">"a__"</span>),
+<a href=#507 id=507 data-nosnippet>507</a>    b__: <span class="macro">symbol!</span>(<span class="string">"b__"</span>),
+<a href=#508 id=508 data-nosnippet>508</a>    c__: <span class="macro">symbol!</span>(<span class="string">"c__"</span>),
+<a href=#509 id=509 data-nosnippet>509</a>    d__: <span class="macro">symbol!</span>(<span class="string">"d__"</span>),
+<a href=#510 id=510 data-nosnippet>510</a>    e__: <span class="macro">symbol!</span>(<span class="string">"e__"</span>),
+<a href=#511 id=511 data-nosnippet>511</a>    f__: <span class="macro">symbol!</span>(<span class="string">"f__"</span>),
+<a href=#512 id=512 data-nosnippet>512</a>    g__: <span class="macro">symbol!</span>(<span class="string">"g__"</span>),
+<a href=#513 id=513 data-nosnippet>513</a>    h__: <span class="macro">symbol!</span>(<span class="string">"h__"</span>),
+<a href=#514 id=514 data-nosnippet>514</a>    i__: <span class="macro">symbol!</span>(<span class="string">"i__"</span>),
+<a href=#515 id=515 data-nosnippet>515</a>    j__: <span class="macro">symbol!</span>(<span class="string">"j__"</span>),
+<a href=#516 id=516 data-nosnippet>516</a>    k__: <span class="macro">symbol!</span>(<span class="string">"k__"</span>),
+<a href=#517 id=517 data-nosnippet>517</a>    l__: <span class="macro">symbol!</span>(<span class="string">"l__"</span>),
+<a href=#518 id=518 data-nosnippet>518</a>    m__: <span class="macro">symbol!</span>(<span class="string">"m__"</span>),
+<a href=#519 id=519 data-nosnippet>519</a>    n__: <span class="macro">symbol!</span>(<span class="string">"n__"</span>),
+<a href=#520 id=520 data-nosnippet>520</a>    o__: <span class="macro">symbol!</span>(<span class="string">"o__"</span>),
+<a href=#521 id=521 data-nosnippet>521</a>    p__: <span class="macro">symbol!</span>(<span class="string">"p__"</span>),
+<a href=#522 id=522 data-nosnippet>522</a>    q__: <span class="macro">symbol!</span>(<span class="string">"q__"</span>),
+<a href=#523 id=523 data-nosnippet>523</a>    r__: <span class="macro">symbol!</span>(<span class="string">"r__"</span>),
+<a href=#524 id=524 data-nosnippet>524</a>    s__: <span class="macro">symbol!</span>(<span class="string">"s__"</span>),
+<a href=#525 id=525 data-nosnippet>525</a>    t__: <span class="macro">symbol!</span>(<span class="string">"t__"</span>),
+<a href=#526 id=526 data-nosnippet>526</a>    u__: <span class="macro">symbol!</span>(<span class="string">"u__"</span>),
+<a href=#527 id=527 data-nosnippet>527</a>    v__: <span class="macro">symbol!</span>(<span class="string">"v__"</span>),
+<a href=#528 id=528 data-nosnippet>528</a>    w__: <span class="macro">symbol!</span>(<span class="string">"w__"</span>),
+<a href=#529 id=529 data-nosnippet>529</a>    x__: <span class="macro">symbol!</span>(<span class="string">"x__"</span>),
+<a href=#530 id=530 data-nosnippet>530</a>    y__: <span class="macro">symbol!</span>(<span class="string">"y__"</span>),
+<a href=#531 id=531 data-nosnippet>531</a>    z__: <span class="macro">symbol!</span>(<span class="string">"z__"</span>),
+<a href=#532 id=532 data-nosnippet>532</a>    a___: <span class="macro">symbol!</span>(<span class="string">"a___"</span>),
+<a href=#533 id=533 data-nosnippet>533</a>    b___: <span class="macro">symbol!</span>(<span class="string">"b___"</span>),
+<a href=#534 id=534 data-nosnippet>534</a>    c___: <span class="macro">symbol!</span>(<span class="string">"c___"</span>),
+<a href=#535 id=535 data-nosnippet>535</a>    d___: <span class="macro">symbol!</span>(<span class="string">"d___"</span>),
+<a href=#536 id=536 data-nosnippet>536</a>    e___: <span class="macro">symbol!</span>(<span class="string">"e___"</span>),
+<a href=#537 id=537 data-nosnippet>537</a>    f___: <span class="macro">symbol!</span>(<span class="string">"f___"</span>),
+<a href=#538 id=538 data-nosnippet>538</a>    g___: <span class="macro">symbol!</span>(<span class="string">"g___"</span>),
+<a href=#539 id=539 data-nosnippet>539</a>    h___: <span class="macro">symbol!</span>(<span class="string">"h___"</span>),
+<a href=#540 id=540 data-nosnippet>540</a>    i___: <span class="macro">symbol!</span>(<span class="string">"i___"</span>),
+<a href=#541 id=541 data-nosnippet>541</a>    j___: <span class="macro">symbol!</span>(<span class="string">"j___"</span>),
+<a href=#542 id=542 data-nosnippet>542</a>    k___: <span class="macro">symbol!</span>(<span class="string">"k___"</span>),
+<a href=#543 id=543 data-nosnippet>543</a>    l___: <span class="macro">symbol!</span>(<span class="string">"l___"</span>),
+<a href=#544 id=544 data-nosnippet>544</a>    m___: <span class="macro">symbol!</span>(<span class="string">"m___"</span>),
+<a href=#545 id=545 data-nosnippet>545</a>    n___: <span class="macro">symbol!</span>(<span class="string">"n___"</span>),
+<a href=#546 id=546 data-nosnippet>546</a>    o___: <span class="macro">symbol!</span>(<span class="string">"o___"</span>),
+<a href=#547 id=547 data-nosnippet>547</a>    p___: <span class="macro">symbol!</span>(<span class="string">"p___"</span>),
+<a href=#548 id=548 data-nosnippet>548</a>    q___: <span class="macro">symbol!</span>(<span class="string">"q___"</span>),
+<a href=#549 id=549 data-nosnippet>549</a>    r___: <span class="macro">symbol!</span>(<span class="string">"r___"</span>),
+<a href=#550 id=550 data-nosnippet>550</a>    s___: <span class="macro">symbol!</span>(<span class="string">"s___"</span>),
+<a href=#551 id=551 data-nosnippet>551</a>    t___: <span class="macro">symbol!</span>(<span class="string">"t___"</span>),
+<a href=#552 id=552 data-nosnippet>552</a>    u___: <span class="macro">symbol!</span>(<span class="string">"u___"</span>),
+<a href=#553 id=553 data-nosnippet>553</a>    v___: <span class="macro">symbol!</span>(<span class="string">"v___"</span>),
+<a href=#554 id=554 data-nosnippet>554</a>    w___: <span class="macro">symbol!</span>(<span class="string">"w___"</span>),
+<a href=#555 id=555 data-nosnippet>555</a>    x___: <span class="macro">symbol!</span>(<span class="string">"x___"</span>),
+<a href=#556 id=556 data-nosnippet>556</a>    y___: <span class="macro">symbol!</span>(<span class="string">"y___"</span>),
+<a href=#557 id=557 data-nosnippet>557</a>    z___: <span class="macro">symbol!</span>(<span class="string">"z___"</span>),
+<a href=#558 id=558 data-nosnippet>558</a>});
+<a href=#559 id=559 data-nosnippet>559</a>
+<a href=#560 id=560 data-nosnippet>560</a><span class="doccomment">/// Whether the options request Spenso presentation, which GammaLoop's shorthands
+<a href=#561 id=561 data-nosnippet>561</a>/// follow. Without it, files and default strings keep the native, parsable calls.
+<a href=#562 id=562 data-nosnippet>562</a></span><span class="kw">fn </span>spenso_presentation(options: <span class="kw-2">&amp;</span>RenderOptions) -&gt; bool {
+<a href=#563 id=563 data-nosnippet>563</a>    <span class="macro">matches!</span>(
+<a href=#564 id=564 data-nosnippet>564</a>        options.custom_print_mode.get(<span class="string">"spenso"</span>),
+<a href=#565 id=565 data-nosnippet>565</a>        <span class="prelude-val">Some</span>(PrintUserData::Integer(<span class="kw">_</span>))
+<a href=#566 id=566 data-nosnippet>566</a>    )
+<a href=#567 id=567 data-nosnippet>567</a>}
+<a href=#568 id=568 data-nosnippet>568</a>
+<a href=#569 id=569 data-nosnippet>569</a><span class="doccomment">/// Delimiters of a UV operation around its single argument, per output syntax.
+<a href=#570 id=570 data-nosnippet>570</a></span><span class="kw">struct </span>UvUnaryNotation {
+<a href=#571 id=571 data-nosnippet>571</a>    plain: (<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str),
+<a href=#572 id=572 data-nosnippet>572</a>    latex: (<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str),
+<a href=#573 id=573 data-nosnippet>573</a>    <span class="doccomment">/// Raw source, since Typst would quote a literal such as `⟨` as text.
+<a href=#574 id=574 data-nosnippet>574</a>    </span>typst: (<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str),
+<a href=#575 id=575 data-nosnippet>575</a>    <span class="doccomment">/// MathML head, if any, before the fence with these delimiters.
+<a href=#576 id=576 data-nosnippet>576</a>    </span>mathml: (<span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str&gt;, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str),
+<a href=#577 id=577 data-nosnippet>577</a>}
+<a href=#578 id=578 data-nosnippet>578</a>
+<a href=#579 id=579 data-nosnippet>579</a><span class="kw">const </span>UV_APPROX: UvUnaryNotation = UvUnaryNotation {
+<a href=#580 id=580 data-nosnippet>580</a>    plain: (<span class="string">"K["</span>, <span class="string">"]"</span>),
+<a href=#581 id=581 data-nosnippet>581</a>    latex: (<span class="string">"K["</span>, <span class="string">"]"</span>),
+<a href=#582 id=582 data-nosnippet>582</a>    typst: (<span class="string">"K["</span>, <span class="string">"]"</span>),
+<a href=#583 id=583 data-nosnippet>583</a>    mathml: (<span class="prelude-val">Some</span>(<span class="string">"K"</span>), <span class="string">"["</span>, <span class="string">"]"</span>),
+<a href=#584 id=584 data-nosnippet>584</a>};
+<a href=#585 id=585 data-nosnippet>585</a>
+<a href=#586 id=586 data-nosnippet>586</a><span class="kw">const </span>UV_INTEGRATE: UvUnaryNotation = UvUnaryNotation {
+<a href=#587 id=587 data-nosnippet>587</a>    plain: (<span class="string">"⟨"</span>, <span class="string">"⟩"</span>),
+<a href=#588 id=588 data-nosnippet>588</a>    latex: (<span class="string">r"\langle "</span>, <span class="string">r"\rangle "</span>),
+<a href=#589 id=589 data-nosnippet>589</a>    typst: (<span class="string">"⟨"</span>, <span class="string">"⟩"</span>),
+<a href=#590 id=590 data-nosnippet>590</a>    mathml: (<span class="prelude-val">None</span>, <span class="string">"⟨"</span>, <span class="string">"⟩"</span>),
+<a href=#591 id=591 data-nosnippet>591</a>};
+<a href=#592 id=592 data-nosnippet>592</a>
+<a href=#593 id=593 data-nosnippet>593</a><span class="kw">const </span>UV_SERIES: UvUnaryNotation = UvUnaryNotation {
+<a href=#594 id=594 data-nosnippet>594</a>    plain: (<span class="string">"Σ("</span>, <span class="string">")"</span>),
+<a href=#595 id=595 data-nosnippet>595</a>    latex: (<span class="string">r"\Sigma("</span>, <span class="string">")"</span>),
+<a href=#596 id=596 data-nosnippet>596</a>    typst: (<span class="string">"Σ("</span>, <span class="string">")"</span>),
+<a href=#597 id=597 data-nosnippet>597</a>    mathml: (<span class="prelude-val">Some</span>(<span class="string">"Σ"</span>), <span class="string">"("</span>, <span class="string">")"</span>),
+<a href=#598 id=598 data-nosnippet>598</a>};
+<a href=#599 id=599 data-nosnippet>599</a>
+<a href=#600 id=600 data-nosnippet>600</a><span class="kw">const </span>UV_TRUNCATE: UvUnaryNotation = UvUnaryNotation {
+<a href=#601 id=601 data-nosnippet>601</a>    plain: (<span class="string">"Tr("</span>, <span class="string">")"</span>),
+<a href=#602 id=602 data-nosnippet>602</a>    latex: (<span class="string">r"\operatorname{Tr}("</span>, <span class="string">")"</span>),
+<a href=#603 id=603 data-nosnippet>603</a>    typst: (<span class="string">r#"op("Tr")("#</span>, <span class="string">")"</span>),
+<a href=#604 id=604 data-nosnippet>604</a>    mathml: (<span class="prelude-val">Some</span>(<span class="string">"Tr"</span>), <span class="string">"("</span>, <span class="string">")"</span>),
+<a href=#605 id=605 data-nosnippet>605</a>};
+<a href=#606 id=606 data-nosnippet>606</a>
+<a href=#607 id=607 data-nosnippet>607</a><span class="kw">impl </span>UvUnaryNotation {
+<a href=#608 id=608 data-nosnippet>608</a>    <span class="doccomment">/// The operation around its argument as one self-contained form, or `None`
+<a href=#609 id=609 data-nosnippet>609</a>    /// for the native call.
+<a href=#610 id=610 data-nosnippet>610</a>    </span><span class="kw">fn </span>layout(<span class="kw-2">&amp;</span><span class="self">self</span>, atom: AtomView&lt;<span class="lifetime">'_</span>&gt;, options: <span class="kw-2">&amp;</span>RenderOptions) -&gt; <span class="prelude-ty">Option</span>&lt;PrintFragment&gt; {
+<a href=#611 id=611 data-nosnippet>611</a>        <span class="kw">if </span>!spenso_presentation(options) {
+<a href=#612 id=612 data-nosnippet>612</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#613 id=613 data-nosnippet>613</a>        }
+<a href=#614 id=614 data-nosnippet>614</a>        <span class="kw">let </span>AtomView::Fun(call) = atom <span class="kw">else </span>{
+<a href=#615 id=615 data-nosnippet>615</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#616 id=616 data-nosnippet>616</a>        };
+<a href=#617 id=617 data-nosnippet>617</a>        <span class="kw">if </span>call.get_nargs() != <span class="number">1 </span>{
+<a href=#618 id=618 data-nosnippet>618</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#619 id=619 data-nosnippet>619</a>        }
+<a href=#620 id=620 data-nosnippet>620</a>        <span class="kw">let </span>argument = PrintFragment::arg(<span class="number">0</span>);
+<a href=#621 id=621 data-nosnippet>621</a>        <span class="kw">let </span>layout = <span class="kw">if </span>options.mode.is_mathml() {
+<a href=#622 id=622 data-nosnippet>622</a>            <span class="kw">let </span>(head, open, close) = <span class="self">self</span>.mathml;
+<a href=#623 id=623 data-nosnippet>623</a>            <span class="kw">let </span>fenced = PrintFragment::fenced(open, argument, close);
+<a href=#624 id=624 data-nosnippet>624</a>            <span class="kw">match </span>head {
+<a href=#625 id=625 data-nosnippet>625</a>                <span class="prelude-val">Some</span>(head) =&gt; PrintFragment::sequence([PrintFragment::text(head), fenced]),
+<a href=#626 id=626 data-nosnippet>626</a>                <span class="prelude-val">None </span>=&gt; fenced,
+<a href=#627 id=627 data-nosnippet>627</a>            }
+<a href=#628 id=628 data-nosnippet>628</a>        } <span class="kw">else </span>{
+<a href=#629 id=629 data-nosnippet>629</a>            <span class="kw">let </span>(open, close) = <span class="kw">if </span>options.mode.is_latex() {
+<a href=#630 id=630 data-nosnippet>630</a>                <span class="self">self</span>.latex
+<a href=#631 id=631 data-nosnippet>631</a>            } <span class="kw">else if </span>options.mode.is_typst() {
+<a href=#632 id=632 data-nosnippet>632</a>                <span class="self">self</span>.typst
+<a href=#633 id=633 data-nosnippet>633</a>            } <span class="kw">else </span>{
+<a href=#634 id=634 data-nosnippet>634</a>                <span class="self">self</span>.plain
+<a href=#635 id=635 data-nosnippet>635</a>            };
+<a href=#636 id=636 data-nosnippet>636</a>            PrintFragment::sequence([
+<a href=#637 id=637 data-nosnippet>637</a>                PrintFragment::raw(open),
+<a href=#638 id=638 data-nosnippet>638</a>                argument,
+<a href=#639 id=639 data-nosnippet>639</a>                PrintFragment::raw(close),
+<a href=#640 id=640 data-nosnippet>640</a>            ])
+<a href=#641 id=641 data-nosnippet>641</a>        };
+<a href=#642 id=642 data-nosnippet>642</a>        <span class="prelude-val">Some</span>(layout.with_precedence(Precedence::Atom))
+<a href=#643 id=643 data-nosnippet>643</a>    }
+<a href=#644 id=644 data-nosnippet>644</a>}
+<a href=#645 id=645 data-nosnippet>645</a>
+<a href=#646 id=646 data-nosnippet>646</a><span class="doccomment">/// The label of a subgraph symbol `S_&lt;label&gt;`.
+<a href=#647 id=647 data-nosnippet>647</a></span><span class="kw">fn </span>subgraph_label(atom: AtomView&lt;<span class="lifetime">'_</span>&gt;) -&gt; <span class="prelude-ty">Option</span>&lt;String&gt; {
+<a href=#648 id=648 data-nosnippet>648</a>    <span class="kw">let </span>AtomView::Var(variable) = atom <span class="kw">else </span>{
+<a href=#649 id=649 data-nosnippet>649</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#650 id=650 data-nosnippet>650</a>    };
+<a href=#651 id=651 data-nosnippet>651</a>    variable
+<a href=#652 id=652 data-nosnippet>652</a>        .get_symbol()
+<a href=#653 id=653 data-nosnippet>653</a>        .get_stripped_name()
+<a href=#654 id=654 data-nosnippet>654</a>        .strip_prefix(<span class="string">"S_"</span>)
+<a href=#655 id=655 data-nosnippet>655</a>        .map(str::to_owned)
+<a href=#656 id=656 data-nosnippet>656</a>}
+<a href=#657 id=657 data-nosnippet>657</a>
+<a href=#658 id=658 data-nosnippet>658</a><span class="doccomment">/// `S_&lt;current&gt;⊛&lt;given&gt;` for a UV subgraph marker, or `None` for the native call.
+<a href=#659 id=659 data-nosnippet>659</a></span><span class="kw">fn </span>uv_subgraph_layout(atom: AtomView&lt;<span class="lifetime">'_</span>&gt;, options: <span class="kw-2">&amp;</span>RenderOptions) -&gt; <span class="prelude-ty">Option</span>&lt;PrintFragment&gt; {
+<a href=#660 id=660 data-nosnippet>660</a>    <span class="kw">if </span>!spenso_presentation(options) {
+<a href=#661 id=661 data-nosnippet>661</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#662 id=662 data-nosnippet>662</a>    }
+<a href=#663 id=663 data-nosnippet>663</a>    <span class="kw">let </span>AtomView::Fun(call) = atom <span class="kw">else </span>{
+<a href=#664 id=664 data-nosnippet>664</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#665 id=665 data-nosnippet>665</a>    };
+<a href=#666 id=666 data-nosnippet>666</a>    <span class="kw">if </span>call.get_nargs() != <span class="number">2 </span>{
+<a href=#667 id=667 data-nosnippet>667</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#668 id=668 data-nosnippet>668</a>    }
+<a href=#669 id=669 data-nosnippet>669</a>    <span class="kw">let </span>current = subgraph_label(call.get(<span class="number">0</span>));
+<a href=#670 id=670 data-nosnippet>670</a>    <span class="kw">let </span>given = subgraph_label(call.get(<span class="number">1</span>));
+<a href=#671 id=671 data-nosnippet>671</a>    <span class="kw">if </span>options.mode.is_mathml() {
+<a href=#672 id=672 data-nosnippet>672</a>        <span class="kw">let </span>current = current.map_or_else(|| PrintFragment::arg(<span class="number">0</span>), PrintFragment::text);
+<a href=#673 id=673 data-nosnippet>673</a>        <span class="kw">let </span>given = given.map_or_else(|| PrintFragment::arg(<span class="number">1</span>), PrintFragment::text);
+<a href=#674 id=674 data-nosnippet>674</a>        <span class="kw">let </span>current = PrintFragment::text(<span class="string">"S"</span>).subscript(current);
+<a href=#675 id=675 data-nosnippet>675</a>        <span class="comment">// The one-part sequence keeps the operator's own operand binding, while the
+<a href=#676 id=676 data-nosnippet>676</a>        // whole marker binds like a power, as in the flat syntaxes below.
+<a href=#677 id=677 data-nosnippet>677</a>        </span><span class="kw">let </span>marker = PrintFragment::infix_between(current, <span class="string">"⊛"</span>, given);
+<a href=#678 id=678 data-nosnippet>678</a>        <span class="kw">return </span><span class="prelude-val">Some</span>(PrintFragment::sequence([marker]).with_precedence(Precedence::Power));
+<a href=#679 id=679 data-nosnippet>679</a>    }
+<a href=#680 id=680 data-nosnippet>680</a>    <span class="comment">// Raw labels and operator, since Typst would quote them as text.
+<a href=#681 id=681 data-nosnippet>681</a>    </span><span class="kw">let </span>current = current.map_or_else(|| PrintFragment::arg(<span class="number">0</span>), PrintFragment::raw);
+<a href=#682 id=682 data-nosnippet>682</a>    <span class="kw">let </span>given = given.map_or_else(|| PrintFragment::arg(<span class="number">1</span>), PrintFragment::raw);
+<a href=#683 id=683 data-nosnippet>683</a>    <span class="kw">let </span>(open, operator) = <span class="kw">if </span>options.mode.is_latex() {
+<a href=#684 id=684 data-nosnippet>684</a>        (<span class="string">"S_{"</span>, <span class="string">r"}\circledast "</span>)
+<a href=#685 id=685 data-nosnippet>685</a>    } <span class="kw">else </span>{
+<a href=#686 id=686 data-nosnippet>686</a>        (<span class="string">"S_"</span>, <span class="string">"⊛"</span>)
+<a href=#687 id=687 data-nosnippet>687</a>    };
+<a href=#688 id=688 data-nosnippet>688</a>    <span class="kw">let </span>parts = [
+<a href=#689 id=689 data-nosnippet>689</a>        PrintFragment::raw(open),
+<a href=#690 id=690 data-nosnippet>690</a>        current,
+<a href=#691 id=691 data-nosnippet>691</a>        PrintFragment::raw(operator),
+<a href=#692 id=692 data-nosnippet>692</a>        given,
+<a href=#693 id=693 data-nosnippet>693</a>    ];
+<a href=#694 id=694 data-nosnippet>694</a>    <span class="comment">// Juxtaposition already binds the marker in a product, but a power must enclose
+<a href=#695 id=695 data-nosnippet>695</a>    // the operator, as in `(S_1⊛0)^2`.
+<a href=#696 id=696 data-nosnippet>696</a>    </span><span class="prelude-val">Some</span>(PrintFragment::sequence(parts).with_precedence(Precedence::Power))
+<a href=#697 id=697 data-nosnippet>697</a>}
+<a href=#698 id=698 data-nosnippet>698</a>
+<a href=#699 id=699 data-nosnippet>699</a><span class="doccomment">/// The argument of a counterterm marker, magenta in a colored terminal and grouped as
+<a href=#700 id=700 data-nosnippet>700</a>/// if the marker were not there.
+<a href=#701 id=701 data-nosnippet>701</a></span><span class="kw">fn </span>ct_marker_layout(atom: AtomView&lt;<span class="lifetime">'_</span>&gt;, options: <span class="kw-2">&amp;</span>RenderOptions) -&gt; <span class="prelude-ty">Option</span>&lt;PrintFragment&gt; {
+<a href=#702 id=702 data-nosnippet>702</a>    <span class="kw">if </span>!spenso_presentation(options) {
+<a href=#703 id=703 data-nosnippet>703</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#704 id=704 data-nosnippet>704</a>    }
+<a href=#705 id=705 data-nosnippet>705</a>    <span class="kw">let </span>AtomView::Fun(call) = atom <span class="kw">else </span>{
+<a href=#706 id=706 data-nosnippet>706</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#707 id=707 data-nosnippet>707</a>    };
+<a href=#708 id=708 data-nosnippet>708</a>    (call.get_nargs() == <span class="number">1</span>).then(|| PrintFragment::arg(<span class="number">0</span>).as_head())
+<a href=#709 id=709 data-nosnippet>709</a>}
+<a href=#710 id=710 data-nosnippet>710</a>
+<a href=#711 id=711 data-nosnippet>711</a><span class="doccomment">/// Typst source for a scalar symbol, or `None` for its native name.
+<a href=#712 id=712 data-nosnippet>712</a></span><span class="kw">fn </span>typst_scalar(
+<a href=#713 id=713 data-nosnippet>713</a>    atom: AtomView&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#714 id=714 data-nosnippet>714</a>    options: <span class="kw-2">&amp;</span>RenderOptions,
+<a href=#715 id=715 data-nosnippet>715</a>    source: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#716 id=716 data-nosnippet>716</a>    precedence: Precedence,
+<a href=#717 id=717 data-nosnippet>717</a>) -&gt; <span class="prelude-ty">Option</span>&lt;PrintFragment&gt; {
+<a href=#718 id=718 data-nosnippet>718</a>    <span class="kw">let </span>AtomView::Var(<span class="kw">_</span>) = atom <span class="kw">else </span>{
+<a href=#719 id=719 data-nosnippet>719</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#720 id=720 data-nosnippet>720</a>    };
+<a href=#721 id=721 data-nosnippet>721</a>    (spenso_presentation(options) &amp;&amp; options.mode.is_typst())
+<a href=#722 id=722 data-nosnippet>722</a>        .then(|| PrintFragment::raw(source).with_precedence(precedence))
+<a href=#723 id=723 data-nosnippet>723</a>}
+<a href=#724 id=724 data-nosnippet>724</a>
+<a href=#725 id=725 data-nosnippet>725</a><span class="macro">spenso::symbolica_init_lazy_static!</span> {
+<a href=#726 id=726 data-nosnippet>726</a><span class="kw">pub static </span>GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
+<a href=#727 id=727 data-nosnippet>727</a>    renormalization_localization_scale: <span class="macro">symbol!</span>(<span class="string">"rls"</span>),
+<a href=#728 id=728 data-nosnippet>728</a>    integrand: <span class="macro">symbol!</span>(<span class="string">"integrand"</span>),
+<a href=#729 id=729 data-nosnippet>729</a>    residue_map_id: <span class="macro">symbol!</span>(<span class="string">"residue_map_id"</span>),
+<a href=#730 id=730 data-nosnippet>730</a>    tree_denom_wrapper: <span class="macro">symbol!</span>(<span class="string">"tree_denoms"</span>),
+<a href=#731 id=731 data-nosnippet>731</a>    dim_epsilon: <span class="macro">symbol!</span>(<span class="string">"ε"</span>),
+<a href=#732 id=732 data-nosnippet>732</a>    killing_func: <span class="macro">symbol!</span>(
+<a href=#733 id=733 data-nosnippet>733</a>        <span class="string">"killing_func"</span>,
+<a href=#734 id=734 data-nosnippet>734</a>        norm = |f, out| {
+<a href=#735 id=735 data-nosnippet>735</a>            <span class="kw">if let </span>AtomView::Fun(_f) = f {
+<a href=#736 id=736 data-nosnippet>736</a>                <span class="kw-2">**</span>out = Atom::one()
+<a href=#737 id=737 data-nosnippet>737</a>            }
+<a href=#738 id=738 data-nosnippet>738</a>        }
+<a href=#739 id=739 data-nosnippet>739</a>    ),
+<a href=#740 id=740 data-nosnippet>740</a>    ufozero: <span class="macro">symbol!</span>(
+<a href=#741 id=741 data-nosnippet>741</a>        <span class="string">"UFO::ZERO"</span>,
+<a href=#742 id=742 data-nosnippet>742</a>        norm = |<span class="kw">_</span>, out| {
+<a href=#743 id=743 data-nosnippet>743</a>            <span class="kw-2">**</span>out = Atom::Zero;
+<a href=#744 id=744 data-nosnippet>744</a>        }
+<a href=#745 id=745 data-nosnippet>745</a>    ),
+<a href=#746 id=746 data-nosnippet>746</a>
+<a href=#747 id=747 data-nosnippet>747</a>    localizing_integrand: <span class="macro">symbol!</span>(<span class="string">"int_loc"</span>),
+<a href=#748 id=748 data-nosnippet>748</a>    edgeaind: feynkit_graph::symbols::edge_index(),
+<a href=#749 id=749 data-nosnippet>749</a>    vertexaind: feynkit_graph::symbols::vertex_index(),
+<a href=#750 id=750 data-nosnippet>750</a>    dummyaind: { <span class="kw">let </span>symbol = <span class="macro">symbol!</span>(
+<a href=#751 id=751 data-nosnippet>751</a>        <span class="string">"dummy"</span>,
+<a href=#752 id=752 data-nosnippet>752</a>        print = tags::tensor_print,
+<a href=#753 id=753 data-nosnippet>753</a>        tags = [SPENSO_TAG.index.clone()]
+<a href=#754 id=754 data-nosnippet>754</a>    );
+<a href=#755 id=755 data-nosnippet>755</a>        Notation { index_label: <span class="prelude-val">Some</span>(IndexDisplay::symbol(<span class="string">"d"</span>).expect(<span class="string">"the canonical index label is valid"</span>)), ..Notation::default() }
+<a href=#756 id=756 data-nosnippet>756</a>            .register(symbol).expect(<span class="string">"the canonical index symbol has one notation"</span>);
+<a href=#757 id=757 data-nosnippet>757</a>        symbol
+<a href=#758 id=758 data-nosnippet>758</a>    },
+<a href=#759 id=759 data-nosnippet>759</a>    hedgeaind: feynkit_graph::symbols::hedge_index(),
+<a href=#760 id=760 data-nosnippet>760</a>    uv_subgraph: <span class="macro">symbol!</span>(
+<a href=#761 id=761 data-nosnippet>761</a>        <span class="string">"gammalooprs::uv::subgraph"</span>,
+<a href=#762 id=762 data-nosnippet>762</a>        print = |atom, ctx| uv_subgraph_layout(atom, ctx.options())
 <a href=#763 id=763 data-nosnippet>763</a>    ),
-<a href=#764 id=764 data-nosnippet>764</a>    uv_integrate: <span class="macro">symbol!</span>(
-<a href=#765 id=765 data-nosnippet>765</a>        <span class="string">"Integrate"</span>,
-<a href=#766 id=766 data-nosnippet>766</a>        print = |atom, ctx| UV_INTEGRATE.layout(atom, ctx.options())
+<a href=#764 id=764 data-nosnippet>764</a>    uv_approx: <span class="macro">symbol!</span>(
+<a href=#765 id=765 data-nosnippet>765</a>        <span class="string">"Approx"</span>,
+<a href=#766 id=766 data-nosnippet>766</a>        print = |atom, ctx| UV_APPROX.layout(atom, ctx.options())
 <a href=#767 id=767 data-nosnippet>767</a>    ),
-<a href=#768 id=768 data-nosnippet>768</a>    uv_series: <span class="macro">symbol!</span>(
-<a href=#769 id=769 data-nosnippet>769</a>        <span class="string">"Series"</span>,
-<a href=#770 id=770 data-nosnippet>770</a>        print = |atom, ctx| UV_SERIES.layout(atom, ctx.options())
+<a href=#768 id=768 data-nosnippet>768</a>    uv_integrate: <span class="macro">symbol!</span>(
+<a href=#769 id=769 data-nosnippet>769</a>        <span class="string">"Integrate"</span>,
+<a href=#770 id=770 data-nosnippet>770</a>        print = |atom, ctx| UV_INTEGRATE.layout(atom, ctx.options())
 <a href=#771 id=771 data-nosnippet>771</a>    ),
-<a href=#772 id=772 data-nosnippet>772</a>    uv_truncate: <span class="macro">symbol!</span>(
-<a href=#773 id=773 data-nosnippet>773</a>        <span class="string">"Truncate"</span>,
-<a href=#774 id=774 data-nosnippet>774</a>        print = |atom, ctx| UV_TRUNCATE.layout(atom, ctx.options())
+<a href=#772 id=772 data-nosnippet>772</a>    uv_series: <span class="macro">symbol!</span>(
+<a href=#773 id=773 data-nosnippet>773</a>        <span class="string">"Series"</span>,
+<a href=#774 id=774 data-nosnippet>774</a>        print = |atom, ctx| UV_SERIES.layout(atom, ctx.options())
 <a href=#775 id=775 data-nosnippet>775</a>    ),
-<a href=#776 id=776 data-nosnippet>776</a>    ct_marker: <span class="macro">symbol!</span>(
-<a href=#777 id=777 data-nosnippet>777</a>        <span class="string">"CT"</span>,
-<a href=#778 id=778 data-nosnippet>778</a>        print = |atom, ctx| ct_marker_layout(atom, ctx.options())
+<a href=#776 id=776 data-nosnippet>776</a>    uv_truncate: <span class="macro">symbol!</span>(
+<a href=#777 id=777 data-nosnippet>777</a>        <span class="string">"Truncate"</span>,
+<a href=#778 id=778 data-nosnippet>778</a>        print = |atom, ctx| UV_TRUNCATE.layout(atom, ctx.options())
 <a href=#779 id=779 data-nosnippet>779</a>    ),
-<a href=#780 id=780 data-nosnippet>780</a>    is_function: <span class="macro">symbol!</span>(<span class="string">"is_function"</span>),
-<a href=#781 id=781 data-nosnippet>781</a>    is_symbol: <span class="macro">symbol!</span>(<span class="string">"is_symbol"</span>),
-<a href=#782 id=782 data-nosnippet>782</a>    nc2_1: <span class="macro">symbol!</span>(<span class="string">"NC2_1"</span>),
-<a href=#783 id=783 data-nosnippet>783</a>    rescale: <span class="macro">symbol!</span>(<span class="string">"t"</span>;Scalar,Real,Positive),
-<a href=#784 id=784 data-nosnippet>784</a>    integrated_loop_scale: <span class="macro">symbol!</span>(<span class="string">"uvIntegratedLoopScale"</span>;Scalar,Real,Positive),
-<a href=#785 id=785 data-nosnippet>785</a>    rescale_mass: <span class="macro">symbol!</span>(<span class="string">"t_m"</span>;Scalar,Real,Positive),
-<a href=#786 id=786 data-nosnippet>786</a>    _linear: <span class="macro">symbol!</span>(<span class="string">"_linear"</span>;Linear),
-<a href=#787 id=787 data-nosnippet>787</a>    linearize: <span class="macro">symbol!</span>(
-<a href=#788 id=788 data-nosnippet>788</a>        <span class="string">"linearize"</span>,
-<a href=#789 id=789 data-nosnippet>789</a>        norm = |f, out| {
-<a href=#790 id=790 data-nosnippet>790</a>            <span class="kw">if let </span>AtomView::Fun(ff) = f
-<a href=#791 id=791 data-nosnippet>791</a>                &amp;&amp; ff.get_nargs() == <span class="number">1
-<a href=#792 id=792 data-nosnippet>792</a>                </span>&amp;&amp; <span class="kw">let </span>AtomView::Fun(arg) = ff.iter().next().unwrap()
-<a href=#793 id=793 data-nosnippet>793</a>            {
-<a href=#794 id=794 data-nosnippet>794</a>                <span class="kw">let </span><span class="kw-2">mut </span>args = <span class="macro">vec!</span>[];
-<a href=#795 id=795 data-nosnippet>795</a>                <span class="kw">for </span>a <span class="kw">in </span>arg.iter() {
-<a href=#796 id=796 data-nosnippet>796</a>                    <span class="kw">if let </span>AtomView::Fun(a) = a
-<a href=#797 id=797 data-nosnippet>797</a>                        &amp;&amp; a.get_symbol().get_wildcard_level() &gt; <span class="number">0
-<a href=#798 id=798 data-nosnippet>798</a>                    </span>{
-<a href=#799 id=799 data-nosnippet>799</a>                        <span class="kw">return</span>;
-<a href=#800 id=800 data-nosnippet>800</a>                    }
-<a href=#801 id=801 data-nosnippet>801</a>                    <span class="kw">if let </span>AtomView::Var(a) = a
-<a href=#802 id=802 data-nosnippet>802</a>                        &amp;&amp; a.get_symbol().get_wildcard_level() &gt; <span class="number">0
-<a href=#803 id=803 data-nosnippet>803</a>                    </span>{
-<a href=#804 id=804 data-nosnippet>804</a>                        <span class="kw">return</span>;
-<a href=#805 id=805 data-nosnippet>805</a>                    }
-<a href=#806 id=806 data-nosnippet>806</a>
-<a href=#807 id=807 data-nosnippet>807</a>                    args.push(a);
-<a href=#808 id=808 data-nosnippet>808</a>                }
-<a href=#809 id=809 data-nosnippet>809</a>                <span class="kw">let </span>expr = GS
-<a href=#810 id=810 data-nosnippet>810</a>                    ._linear
-<a href=#811 id=811 data-nosnippet>811</a>                    .call_args(args.as_slice())
-<a href=#812 id=812 data-nosnippet>812</a>                    .replace(GS._linear.call_args([W_.a___]))
-<a href=#813 id=813 data-nosnippet>813</a>                    .with(arg.get_symbol().call_args([W_.a___]));
-<a href=#814 id=814 data-nosnippet>814</a>                <span class="macro">println!</span>(<span class="string">":{}-&gt;{}"</span>, f, expr);
-<a href=#815 id=815 data-nosnippet>815</a>                <span class="kw-2">**</span>out = expr;
-<a href=#816 id=816 data-nosnippet>816</a>            }
-<a href=#817 id=817 data-nosnippet>817</a>        }
-<a href=#818 id=818 data-nosnippet>818</a>    ),
-<a href=#819 id=819 data-nosnippet>819</a>    broadcasting_sqrt: <span class="macro">symbol!</span>(
-<a href=#820 id=820 data-nosnippet>820</a>        <span class="string">"broadcasting_sqrt"</span>,
-<a href=#821 id=821 data-nosnippet>821</a>        tag = SPENSO_TAG.broadcast,
-<a href=#822 id=822 data-nosnippet>822</a>        der = |a, <span class="kw">_</span>, out| {
-<a href=#823 id=823 data-nosnippet>823</a>            <span class="kw-2">**</span>out = Atom::num(<span class="number">1</span>) / (Atom::num(<span class="number">2</span>) * a);
-<a href=#824 id=824 data-nosnippet>824</a>        }
-<a href=#825 id=825 data-nosnippet>825</a>    ),
-<a href=#826 id=826 data-nosnippet>826</a>    heaviside: <span class="macro">symbol!</span>(<span class="string">"heaviside"</span>),
-<a href=#827 id=827 data-nosnippet>827</a>    expansion: <span class="macro">symbol!</span>(<span class="string">"expansion"</span>),
-<a href=#828 id=828 data-nosnippet>828</a>    rescale_star: <span class="macro">symbol!</span>(<span class="string">"t⃰"</span>),
-<a href=#829 id=829 data-nosnippet>829</a>    hfunction_lu_cut: <span class="macro">symbol!</span>(<span class="string">"h_lu_cut"</span>),
-<a href=#830 id=830 data-nosnippet>830</a>    hfunction_left_th: <span class="macro">symbol!</span>(<span class="string">"h_left_th"</span>),
-<a href=#831 id=831 data-nosnippet>831</a>    hfunction_right_th: <span class="macro">symbol!</span>(<span class="string">"h_right_th"</span>),
-<a href=#832 id=832 data-nosnippet>832</a>    eta: <span class="macro">symbol!</span>(<span class="string">"η"</span>),
-<a href=#833 id=833 data-nosnippet>833</a>    eta_left: <span class="macro">symbol!</span>(<span class="string">"η_left"</span>),
-<a href=#834 id=834 data-nosnippet>834</a>    eta_right: <span class="macro">symbol!</span>(<span class="string">"η_right"</span>),
-<a href=#835 id=835 data-nosnippet>835</a>    deta_lu_cut: <span class="macro">symbol!</span>(<span class="string">"∇η_lu_cut"</span>),
-<a href=#836 id=836 data-nosnippet>836</a>    deta_left_th: <span class="macro">symbol!</span>(<span class="string">"∇η_left_th"</span>),
-<a href=#837 id=837 data-nosnippet>837</a>    deta_right_th: <span class="macro">symbol!</span>(<span class="string">"∇η_right_th"</span>),
-<a href=#838 id=838 data-nosnippet>838</a>    edgeid: <span class="macro">symbol!</span>(<span class="string">"eid"</span>),
-<a href=#839 id=839 data-nosnippet>839</a>    vertexid: <span class="macro">symbol!</span>(<span class="string">"vid"</span>),
-<a href=#840 id=840 data-nosnippet>840</a>    source_id: <span class="macro">symbol!</span>(<span class="string">"source"</span>),
-<a href=#841 id=841 data-nosnippet>841</a>    sink_id: <span class="macro">symbol!</span>(<span class="string">"sink"</span>),
-<a href=#842 id=842 data-nosnippet>842</a>    sign: <span class="macro">symbol!</span>(<span class="string">"σ"</span>; Scalar),
-<a href=#843 id=843 data-nosnippet>843</a>    selected: <span class="macro">symbol!</span>(<span class="string">"selected"</span>),
-<a href=#844 id=844 data-nosnippet>844</a>    theta: <span class="macro">symbol!</span>(<span class="string">"θ"</span>),
-<a href=#845 id=845 data-nosnippet>845</a>    m_uv_expansion: <span class="macro">symbol!</span>(
-<a href=#846 id=846 data-nosnippet>846</a>        <span class="string">"mUVexp"</span>,
-<a href=#847 id=847 data-nosnippet>847</a>        print = |atom, ctx| {
-<a href=#848 id=848 data-nosnippet>848</a>            typst_scalar(atom, ctx.options(), <span class="string">r#"m_"UVexp""#</span>, Precedence::Atom)
-<a href=#849 id=849 data-nosnippet>849</a>        }
-<a href=#850 id=850 data-nosnippet>850</a>    ),
-<a href=#851 id=851 data-nosnippet>851</a>    m_uv_vacuum: <span class="macro">symbol!</span>(
-<a href=#852 id=852 data-nosnippet>852</a>        <span class="string">"mUV"</span>,
-<a href=#853 id=853 data-nosnippet>853</a>        print = |atom, ctx| typst_scalar(atom, ctx.options(), <span class="string">r#"m_"UV""#</span>, Precedence::Atom)
+<a href=#780 id=780 data-nosnippet>780</a>    ct_marker: <span class="macro">symbol!</span>(
+<a href=#781 id=781 data-nosnippet>781</a>        <span class="string">"CT"</span>,
+<a href=#782 id=782 data-nosnippet>782</a>        print = |atom, ctx| ct_marker_layout(atom, ctx.options())
+<a href=#783 id=783 data-nosnippet>783</a>    ),
+<a href=#784 id=784 data-nosnippet>784</a>    is_function: <span class="macro">symbol!</span>(<span class="string">"is_function"</span>),
+<a href=#785 id=785 data-nosnippet>785</a>    is_symbol: <span class="macro">symbol!</span>(<span class="string">"is_symbol"</span>),
+<a href=#786 id=786 data-nosnippet>786</a>    nc2_1: <span class="macro">symbol!</span>(<span class="string">"NC2_1"</span>),
+<a href=#787 id=787 data-nosnippet>787</a>    rescale: <span class="macro">symbol!</span>(<span class="string">"t"</span>;Scalar,Real,Positive),
+<a href=#788 id=788 data-nosnippet>788</a>    integrated_loop_scale: <span class="macro">symbol!</span>(<span class="string">"uvIntegratedLoopScale"</span>;Scalar,Real,Positive),
+<a href=#789 id=789 data-nosnippet>789</a>    rescale_mass: <span class="macro">symbol!</span>(<span class="string">"t_m"</span>;Scalar,Real,Positive),
+<a href=#790 id=790 data-nosnippet>790</a>    _linear: <span class="macro">symbol!</span>(<span class="string">"_linear"</span>;Linear),
+<a href=#791 id=791 data-nosnippet>791</a>    linearize: <span class="macro">symbol!</span>(
+<a href=#792 id=792 data-nosnippet>792</a>        <span class="string">"linearize"</span>,
+<a href=#793 id=793 data-nosnippet>793</a>        norm = |f, out| {
+<a href=#794 id=794 data-nosnippet>794</a>            <span class="kw">if let </span>AtomView::Fun(ff) = f
+<a href=#795 id=795 data-nosnippet>795</a>                &amp;&amp; ff.get_nargs() == <span class="number">1
+<a href=#796 id=796 data-nosnippet>796</a>                </span>&amp;&amp; <span class="kw">let </span>AtomView::Fun(arg) = ff.iter().next().unwrap()
+<a href=#797 id=797 data-nosnippet>797</a>            {
+<a href=#798 id=798 data-nosnippet>798</a>                <span class="kw">let </span><span class="kw-2">mut </span>args = <span class="macro">vec!</span>[];
+<a href=#799 id=799 data-nosnippet>799</a>                <span class="kw">for </span>a <span class="kw">in </span>arg.iter() {
+<a href=#800 id=800 data-nosnippet>800</a>                    <span class="kw">if let </span>AtomView::Fun(a) = a
+<a href=#801 id=801 data-nosnippet>801</a>                        &amp;&amp; a.get_symbol().get_wildcard_level() &gt; <span class="number">0
+<a href=#802 id=802 data-nosnippet>802</a>                    </span>{
+<a href=#803 id=803 data-nosnippet>803</a>                        <span class="kw">return</span>;
+<a href=#804 id=804 data-nosnippet>804</a>                    }
+<a href=#805 id=805 data-nosnippet>805</a>                    <span class="kw">if let </span>AtomView::Var(a) = a
+<a href=#806 id=806 data-nosnippet>806</a>                        &amp;&amp; a.get_symbol().get_wildcard_level() &gt; <span class="number">0
+<a href=#807 id=807 data-nosnippet>807</a>                    </span>{
+<a href=#808 id=808 data-nosnippet>808</a>                        <span class="kw">return</span>;
+<a href=#809 id=809 data-nosnippet>809</a>                    }
+<a href=#810 id=810 data-nosnippet>810</a>
+<a href=#811 id=811 data-nosnippet>811</a>                    args.push(a);
+<a href=#812 id=812 data-nosnippet>812</a>                }
+<a href=#813 id=813 data-nosnippet>813</a>                <span class="kw">let </span>expr = GS
+<a href=#814 id=814 data-nosnippet>814</a>                    ._linear
+<a href=#815 id=815 data-nosnippet>815</a>                    .call_args(args.as_slice())
+<a href=#816 id=816 data-nosnippet>816</a>                    .replace(GS._linear.call_args([W_.a___]))
+<a href=#817 id=817 data-nosnippet>817</a>                    .with(arg.get_symbol().call_args([W_.a___]));
+<a href=#818 id=818 data-nosnippet>818</a>                <span class="macro">println!</span>(<span class="string">":{}-&gt;{}"</span>, f, expr);
+<a href=#819 id=819 data-nosnippet>819</a>                <span class="kw-2">**</span>out = expr;
+<a href=#820 id=820 data-nosnippet>820</a>            }
+<a href=#821 id=821 data-nosnippet>821</a>        }
+<a href=#822 id=822 data-nosnippet>822</a>    ),
+<a href=#823 id=823 data-nosnippet>823</a>    broadcasting_sqrt: <span class="macro">symbol!</span>(
+<a href=#824 id=824 data-nosnippet>824</a>        <span class="string">"broadcasting_sqrt"</span>,
+<a href=#825 id=825 data-nosnippet>825</a>        tag = SPENSO_TAG.broadcast,
+<a href=#826 id=826 data-nosnippet>826</a>        der = |a, <span class="kw">_</span>, out| {
+<a href=#827 id=827 data-nosnippet>827</a>            <span class="kw-2">**</span>out = Atom::num(<span class="number">1</span>) / (Atom::num(<span class="number">2</span>) * a);
+<a href=#828 id=828 data-nosnippet>828</a>        }
+<a href=#829 id=829 data-nosnippet>829</a>    ),
+<a href=#830 id=830 data-nosnippet>830</a>    heaviside: <span class="macro">symbol!</span>(<span class="string">"heaviside"</span>),
+<a href=#831 id=831 data-nosnippet>831</a>    expansion: <span class="macro">symbol!</span>(<span class="string">"expansion"</span>),
+<a href=#832 id=832 data-nosnippet>832</a>    rescale_star: <span class="macro">symbol!</span>(<span class="string">"t⃰"</span>),
+<a href=#833 id=833 data-nosnippet>833</a>    hfunction_lu_cut: <span class="macro">symbol!</span>(<span class="string">"h_lu_cut"</span>),
+<a href=#834 id=834 data-nosnippet>834</a>    hfunction_left_th: <span class="macro">symbol!</span>(<span class="string">"h_left_th"</span>),
+<a href=#835 id=835 data-nosnippet>835</a>    hfunction_right_th: <span class="macro">symbol!</span>(<span class="string">"h_right_th"</span>),
+<a href=#836 id=836 data-nosnippet>836</a>    eta: <span class="macro">symbol!</span>(<span class="string">"η"</span>),
+<a href=#837 id=837 data-nosnippet>837</a>    eta_left: <span class="macro">symbol!</span>(<span class="string">"η_left"</span>),
+<a href=#838 id=838 data-nosnippet>838</a>    eta_right: <span class="macro">symbol!</span>(<span class="string">"η_right"</span>),
+<a href=#839 id=839 data-nosnippet>839</a>    deta_lu_cut: <span class="macro">symbol!</span>(<span class="string">"∇η_lu_cut"</span>),
+<a href=#840 id=840 data-nosnippet>840</a>    deta_left_th: <span class="macro">symbol!</span>(<span class="string">"∇η_left_th"</span>),
+<a href=#841 id=841 data-nosnippet>841</a>    deta_right_th: <span class="macro">symbol!</span>(<span class="string">"∇η_right_th"</span>),
+<a href=#842 id=842 data-nosnippet>842</a>    edgeid: <span class="macro">symbol!</span>(<span class="string">"eid"</span>),
+<a href=#843 id=843 data-nosnippet>843</a>    vertexid: <span class="macro">symbol!</span>(<span class="string">"vid"</span>),
+<a href=#844 id=844 data-nosnippet>844</a>    source_id: <span class="macro">symbol!</span>(<span class="string">"source"</span>),
+<a href=#845 id=845 data-nosnippet>845</a>    sink_id: <span class="macro">symbol!</span>(<span class="string">"sink"</span>),
+<a href=#846 id=846 data-nosnippet>846</a>    sign: <span class="macro">symbol!</span>(<span class="string">"σ"</span>; Scalar),
+<a href=#847 id=847 data-nosnippet>847</a>    selected: <span class="macro">symbol!</span>(<span class="string">"selected"</span>),
+<a href=#848 id=848 data-nosnippet>848</a>    theta: <span class="macro">symbol!</span>(<span class="string">"θ"</span>),
+<a href=#849 id=849 data-nosnippet>849</a>    m_uv_expansion: <span class="macro">symbol!</span>(
+<a href=#850 id=850 data-nosnippet>850</a>        <span class="string">"mUVexp"</span>,
+<a href=#851 id=851 data-nosnippet>851</a>        print = |atom, ctx| {
+<a href=#852 id=852 data-nosnippet>852</a>            typst_scalar(atom, ctx.options(), <span class="string">r#"m_"UVexp""#</span>, Precedence::Atom)
+<a href=#853 id=853 data-nosnippet>853</a>        }
 <a href=#854 id=854 data-nosnippet>854</a>    ),
-<a href=#855 id=855 data-nosnippet>855</a>    <span class="comment">// The script binds like a power, so a power of it keeps its parentheses.
-<a href=#856 id=856 data-nosnippet>856</a>    </span>mu_r_sq: <span class="macro">symbol!</span>(
-<a href=#857 id=857 data-nosnippet>857</a>        <span class="string">"μᵣ²"</span>,
-<a href=#858 id=858 data-nosnippet>858</a>        print = |atom, ctx| typst_scalar(atom, ctx.options(), <span class="string">"mu_r^2"</span>, Precedence::Power)
-<a href=#859 id=859 data-nosnippet>859</a>    ),
-<a href=#860 id=860 data-nosnippet>860</a>    numerator_sampling_scale: <span class="macro">symbol!</span>(<span class="string">"M"</span>),
-<a href=#861 id=861 data-nosnippet>861</a>    delta_vec: ETS.delta,
-<a href=#862 id=862 data-nosnippet>862</a>    expr: <span class="macro">symbol!</span>(
-<a href=#863 id=863 data-nosnippet>863</a>        <span class="string">"expr"</span>,
-<a href=#864 id=864 data-nosnippet>864</a>        print = |<span class="kw">_</span>, ctx| {
-<a href=#865 id=865 data-nosnippet>865</a>            <span class="kw">let </span>source = <span class="kw">match </span>ctx.options().typst_mode()<span class="question-mark">? </span>{
-<a href=#866 id=866 data-nosnippet>866</a>                TypstMode::Math | TypstMode::Markup =&gt; <span class="string">"#expr"</span>,
-<a href=#867 id=867 data-nosnippet>867</a>                TypstMode::Code =&gt; <span class="string">"expr"</span>,
-<a href=#868 id=868 data-nosnippet>868</a>            };
-<a href=#869 id=869 data-nosnippet>869</a>            <span class="prelude-val">Some</span>(PrintFragment::raw(source).with_precedence(Precedence::Atom))
-<a href=#870 id=870 data-nosnippet>870</a>        }
-<a href=#871 id=871 data-nosnippet>871</a>    ),
-<a href=#872 id=872 data-nosnippet>872</a>    num: <span class="macro">symbol!</span>(<span class="string">"num"</span>),
-<a href=#873 id=873 data-nosnippet>873</a>    den: feynkit_graph::symbols::denominator(),
-<a href=#874 id=874 data-nosnippet>874</a>    ubar: feynkit_graph::symbols::ubar(),
-<a href=#875 id=875 data-nosnippet>875</a>    vbar: feynkit_graph::symbols::vbar(),
-<a href=#876 id=876 data-nosnippet>876</a>    dot: <span class="macro">symbol!</span>(<span class="string">"dot"</span>),
-<a href=#877 id=877 data-nosnippet>877</a>    dim: feynkit_graph::symbols::dimension(),
-<a href=#878 id=878 data-nosnippet>878</a>    dim_hat: <span class="macro">symbol!</span>(<span class="string">"dim_hat"</span>),
-<a href=#879 id=879 data-nosnippet>879</a>    vakint_proj: <span class="macro">spenso::tensor_symbol!</span>(<span class="string">"gammalooprs::uv::vakint_proj"</span>; Symmetric, Real, Linear),
-<a href=#880 id=880 data-nosnippet>880</a>    v: feynkit_graph::symbols::v(),
-<a href=#881 id=881 data-nosnippet>881</a>    u: feynkit_graph::symbols::u(),
-<a href=#882 id=882 data-nosnippet>882</a>    emr_mom: kinematics_symbols::momentum(),
-<a href=#883 id=883 data-nosnippet>883</a>    <span class="comment">// The original index-free momentum is provenance metadata, not a tensor child.
-<a href=#884 id=884 data-nosnippet>884</a>    </span>uv_momentum_provenance: <span class="macro">symbol!</span>(<span class="string">"gammalooprs::uv::momentum_provenance"</span>; Scalar),
-<a href=#885 id=885 data-nosnippet>885</a>    os_mom: <span class="macro">symbol!</span>(
-<a href=#886 id=886 data-nosnippet>886</a>        <span class="string">"gammalooprs::uv::on_shell_point"</span>,
-<a href=#887 id=887 data-nosnippet>887</a>        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-<a href=#888 id=888 data-nosnippet>888</a>    ),
-<a href=#889 id=889 data-nosnippet>889</a>    uv_class: <span class="macro">symbol!</span>(<span class="string">"gammalooprs::uv::class"</span>),
-<a href=#890 id=890 data-nosnippet>890</a>    orientation_delta: <span class="macro">symbol!</span>(<span class="string">"orientation_delta"</span>),
-<a href=#891 id=891 data-nosnippet>891</a>    emr_vec: graph_symbols::spatial_momentum(),
-<a href=#892 id=892 data-nosnippet>892</a>    ose: feynkit_cff::symbols::on_shell(),
-<a href=#893 id=893 data-nosnippet>893</a>    on_shell_energy: <span class="macro">symbol!</span>(
-<a href=#894 id=894 data-nosnippet>894</a>        <span class="string">"OnShellEnergy"</span>; Scalar;
-<a href=#895 id=895 data-nosnippet>895</a>        norm = |view, out| {
-<a href=#896 id=896 data-nosnippet>896</a>            <span class="kw">if let </span>AtomView::Fun(call) = view &amp;&amp; call.get_nargs() == <span class="number">2 </span>{
-<a href=#897 id=897 data-nosnippet>897</a>                <span class="comment">// Series reconstruction repeatedly normalizes identical energy
-<a href=#898 id=898 data-nosnippet>898</a>                // invariants. Keep a bounded cache per worker, with no borrow
-<a href=#899 id=899 data-nosnippet>899</a>                // held during symbolic operations or recursive normalization.
-<a href=#900 id=900 data-nosnippet>900</a>                </span><span class="macro">thread_local!</span> {
-<a href=#901 id=901 data-nosnippet>901</a>                    <span class="kw">static </span>CACHE: RefCell&lt;(HashMap&lt;Atom, Atom&gt;, usize)&gt; = RefCell::default();
-<a href=#902 id=902 data-nosnippet>902</a>                }
-<a href=#903 id=903 data-nosnippet>903</a>                <span class="kw">let </span>input = call.get(<span class="number">1</span>);
-<a href=#904 id=904 data-nosnippet>904</a>                <span class="kw">let </span>cached = CACHE.with_borrow(|(cache, <span class="kw">_</span>)| cache.get(input.get_data()).cloned());
-<a href=#905 id=905 data-nosnippet>905</a>                <span class="comment">// Canonicalize opposite routed momenta inside squared factors.
-<a href=#906 id=906 data-nosnippet>906</a>                // Distribute numeric coefficients only; keep the invariant's
-<a href=#907 id=907 data-nosnippet>907</a>                // momentum sums squared and graph numerators outside this call.
-<a href=#908 id=908 data-nosnippet>908</a>                </span><span class="kw">let </span>invariant = cached.unwrap_or_else(|| {
-<a href=#909 id=909 data-nosnippet>909</a>                    <span class="kw">let </span>invariant = input.replace_map(|part, <span class="kw">_</span>, output| {
-<a href=#910 id=910 data-nosnippet>910</a>                        <span class="kw">if let </span>AtomView::Pow(power) = part {
-<a href=#911 id=911 data-nosnippet>911</a>                            <span class="kw">let </span>(base, exponent) = power.get_base_exp();
-<a href=#912 id=912 data-nosnippet>912</a>                            <span class="kw">if </span>i64::try_from(exponent) == <span class="prelude-val">Ok</span>(<span class="number">2</span>) {
-<a href=#913 id=913 data-nosnippet>913</a>                                <span class="kw">let </span>direct = base.expand_num();
-<a href=#914 id=914 data-nosnippet>914</a>                                <span class="kw">let </span>reversed = (-<span class="kw-2">&amp;</span>direct).expand_num();
-<a href=#915 id=915 data-nosnippet>915</a>                                <span class="kw-2">**</span>output = direct.min(reversed).pow(<span class="number">2</span>);
-<a href=#916 id=916 data-nosnippet>916</a>                            }
-<a href=#917 id=917 data-nosnippet>917</a>                        }
-<a href=#918 id=918 data-nosnippet>918</a>                    }).expand_num();
-<a href=#919 id=919 data-nosnippet>919</a>                    <span class="kw">let </span>bytes = input.get_byte_size() + invariant.as_view().get_byte_size();
-<a href=#920 id=920 data-nosnippet>920</a>                    <span class="kw">const </span>MAX_BYTES: usize = <span class="number">1024 </span>* <span class="number">1024</span>;
-<a href=#921 id=921 data-nosnippet>921</a>                    <span class="kw">if </span>bytes &lt;= MAX_BYTES {
-<a href=#922 id=922 data-nosnippet>922</a>                        CACHE.with_borrow_mut(|(cache, retained_bytes)| {
-<a href=#923 id=923 data-nosnippet>923</a>                            <span class="kw">if </span>cache.len() &gt;= <span class="number">1024 </span>|| <span class="kw-2">*</span>retained_bytes + bytes &gt; MAX_BYTES {
-<a href=#924 id=924 data-nosnippet>924</a>                                cache.clear();
-<a href=#925 id=925 data-nosnippet>925</a>                                <span class="kw-2">*</span>retained_bytes = <span class="number">0</span>;
-<a href=#926 id=926 data-nosnippet>926</a>                            }
-<a href=#927 id=927 data-nosnippet>927</a>                            cache.insert(input.to_owned(), invariant.clone());
-<a href=#928 id=928 data-nosnippet>928</a>                            <span class="kw-2">*</span>retained_bytes += bytes;
-<a href=#929 id=929 data-nosnippet>929</a>                        });
-<a href=#930 id=930 data-nosnippet>930</a>                    }
-<a href=#931 id=931 data-nosnippet>931</a>                    invariant
-<a href=#932 id=932 data-nosnippet>932</a>                });
-<a href=#933 id=933 data-nosnippet>933</a>                <span class="kw">if </span>invariant.as_view() != input {
-<a href=#934 id=934 data-nosnippet>934</a>                    <span class="kw-2">**</span>out = call.get_symbol().call_args([call.get(<span class="number">0</span>).to_owned(), invariant]);
-<a href=#935 id=935 data-nosnippet>935</a>                }
-<a href=#936 id=936 data-nosnippet>936</a>            }
-<a href=#937 id=937 data-nosnippet>937</a>        },
-<a href=#938 id=938 data-nosnippet>938</a>        der = |view, argument, out| {
-<a href=#939 id=939 data-nosnippet>939</a>            <span class="kw">if let </span>AtomView::Fun(call) = view &amp;&amp; call.get_nargs() == <span class="number">2 </span>{
-<a href=#940 id=940 data-nosnippet>940</a>                <span class="kw-2">**</span>out = <span class="kw">if </span>argument == <span class="number">1 </span>{
-<a href=#941 id=941 data-nosnippet>941</a>                    Atom::num((<span class="number">1</span>, <span class="number">2</span>)) / view
-<a href=#942 id=942 data-nosnippet>942</a>                } <span class="kw">else </span>{
-<a href=#943 id=943 data-nosnippet>943</a>                    Atom::Zero
-<a href=#944 id=944 data-nosnippet>944</a>                };
-<a href=#945 id=945 data-nosnippet>945</a>            }
-<a href=#946 id=946 data-nosnippet>946</a>        }
-<a href=#947 id=947 data-nosnippet>947</a>    ),
-<a href=#948 id=948 data-nosnippet>948</a>    esurface: <span class="macro">symbol!</span>(
-<a href=#949 id=949 data-nosnippet>949</a>        <span class="string">"Esurface"</span>; Scalar;
-<a href=#950 id=950 data-nosnippet>950</a>        norm = |view, out| {
-<a href=#951 id=951 data-nosnippet>951</a>            <span class="kw">if let </span>AtomView::Fun(call) = view {
-<a href=#952 id=952 data-nosnippet>952</a>                <span class="kw">let </span>sum = Atom::sum(call.iter());
-<a href=#953 id=953 data-nosnippet>953</a>                <span class="kw">if let </span>AtomView::Add(terms) = sum.as_view() {
-<a href=#954 id=954 data-nosnippet>954</a>                    <span class="comment">// Pull explicit Laurent monomials outside the function
-<a href=#955 id=955 data-nosnippet>955</a>                    // before series expansion. Otherwise a function callback
-<a href=#956 id=956 data-nosnippet>956</a>                    // receives already truncated pole-valued arguments and can
-<a href=#957 id=957 data-nosnippet>957</a>                    // lose absolute precision when their leading terms cancel.
-<a href=#958 id=958 data-nosnippet>958</a>                    </span><span class="kw">let </span><span class="kw-2">mut </span>poles = std::collections::BTreeMap::&lt;Symbol, i64&gt;::new();
-<a href=#959 id=959 data-nosnippet>959</a>                    <span class="kw">let </span><span class="kw-2">mut </span>record = |factor: AtomView&lt;<span class="lifetime">'_</span>&gt;| {
-<a href=#960 id=960 data-nosnippet>960</a>                        <span class="kw">if let </span>AtomView::Pow(power) = factor
-<a href=#961 id=961 data-nosnippet>961</a>                            &amp;&amp; <span class="kw">let </span>AtomView::Var(variable) = power.get_base()
-<a href=#962 id=962 data-nosnippet>962</a>                            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Ok</span>(exponent) = i64::try_from(power.get_exp())
-<a href=#963 id=963 data-nosnippet>963</a>                            &amp;&amp; exponent &lt; <span class="number">0
-<a href=#964 id=964 data-nosnippet>964</a>                        </span>{
-<a href=#965 id=965 data-nosnippet>965</a>                            poles.entry(variable.get_symbol())
-<a href=#966 id=966 data-nosnippet>966</a>                                .and_modify(|power| <span class="kw-2">*</span>power = (<span class="kw-2">*</span>power).min(exponent))
-<a href=#967 id=967 data-nosnippet>967</a>                                .or_insert(exponent);
-<a href=#968 id=968 data-nosnippet>968</a>                        }
-<a href=#969 id=969 data-nosnippet>969</a>                    };
-<a href=#970 id=970 data-nosnippet>970</a>                    <span class="kw">for </span>term <span class="kw">in </span>terms.iter() {
-<a href=#971 id=971 data-nosnippet>971</a>                        <span class="kw">if let </span>AtomView::Mul(product) = term {
-<a href=#972 id=972 data-nosnippet>972</a>                            product.iter().for_each(<span class="kw-2">&amp;mut </span>record);
-<a href=#973 id=973 data-nosnippet>973</a>                        } <span class="kw">else </span>{
-<a href=#974 id=974 data-nosnippet>974</a>                            record(term);
-<a href=#975 id=975 data-nosnippet>975</a>                        }
-<a href=#976 id=976 data-nosnippet>976</a>                    }
-<a href=#977 id=977 data-nosnippet>977</a>                    <span class="kw">if let </span><span class="prelude-val">Some</span>((variable, exponent)) = poles.first_key_value() {
-<a href=#978 id=978 data-nosnippet>978</a>                        <span class="kw">let </span>factor = Atom::var(<span class="kw-2">*</span>variable).pow(<span class="kw-2">*</span>exponent);
-<a href=#979 id=979 data-nosnippet>979</a>                        <span class="kw">let </span>regular = call.get_symbol().call_args(
-<a href=#980 id=980 data-nosnippet>980</a>                            terms.iter().map(|term| term / factor.as_view())
-<a href=#981 id=981 data-nosnippet>981</a>                        );
-<a href=#982 id=982 data-nosnippet>982</a>                        <span class="kw-2">**</span>out = factor * regular;
-<a href=#983 id=983 data-nosnippet>983</a>                        <span class="kw">return</span>;
-<a href=#984 id=984 data-nosnippet>984</a>                    }
-<a href=#985 id=985 data-nosnippet>985</a>                    <span class="kw">if </span>!call.iter().eq(terms.iter()) {
-<a href=#986 id=986 data-nosnippet>986</a>                        <span class="kw-2">**</span>out = call.get_symbol().call_args(terms.iter());
-<a href=#987 id=987 data-nosnippet>987</a>                    }
-<a href=#988 id=988 data-nosnippet>988</a>                } <span class="kw">else </span>{
-<a href=#989 id=989 data-nosnippet>989</a>                    <span class="kw-2">**</span>out = sum;
-<a href=#990 id=990 data-nosnippet>990</a>                }
-<a href=#991 id=991 data-nosnippet>991</a>            }
-<a href=#992 id=992 data-nosnippet>992</a>        },
-<a href=#993 id=993 data-nosnippet>993</a>        der = |<span class="kw">_</span>, <span class="kw">_</span>, out| { <span class="kw-2">**</span>out = Atom::one(); },
-<a href=#994 id=994 data-nosnippet>994</a>        eval = symbolica::atom::EvaluationInfo::new()
-<a href=#995 id=995 data-nosnippet>995</a>            .register(|arguments: <span class="kw-2">&amp;</span>[f64]| arguments.iter().sum::&lt;f64&gt;())
-<a href=#996 id=996 data-nosnippet>996</a>            .register(|arguments: <span class="kw-2">&amp;</span>[symbolica::domains::float::Complex&lt;symbolica::domains::float::Float&gt;]| {
-<a href=#997 id=997 data-nosnippet>997</a>                arguments.iter().cloned().reduce(|left, right| left + right)
-<a href=#998 id=998 data-nosnippet>998</a>                    .expect(<span class="string">"a retained CFF surface has at least two summands"</span>)
-<a href=#999 id=999 data-nosnippet>999</a>            })
-<a href=#1000 id=1000 data-nosnippet>1000</a>    ),
-<a href=#1001 id=1001 data-nosnippet>1001</a>    energy: feynkit_cff::symbols::energy(),
-<a href=#1002 id=1002 data-nosnippet>1002</a>    external_mom: kinematics_symbols::external_momentum(),
-<a href=#1003 id=1003 data-nosnippet>1003</a>    loop_mom: kinematics_symbols::loop_momentum(),
-<a href=#1004 id=1004 data-nosnippet>1004</a>    epsilon: feynkit_graph::symbols::epsilon(),
-<a href=#1005 id=1005 data-nosnippet>1005</a>    pi: Symbol::PI,
-<a href=#1006 id=1006 data-nosnippet>1006</a>    color_wrap: <span class="macro">symbol!</span>(<span class="string">"color"</span>),
-<a href=#1007 id=1007 data-nosnippet>1007</a>    epsilonbar: feynkit_graph::symbols::epsilonbar(),
-<a href=#1008 id=1008 data-nosnippet>1008</a>    coeff: <span class="macro">symbol!</span>(<span class="string">"coef"</span>),
-<a href=#1009 id=1009 data-nosnippet>1009</a>    radius_left: <span class="macro">symbol!</span>(<span class="string">"r_left"</span>),
-<a href=#1010 id=1010 data-nosnippet>1010</a>    radius_star_left: <span class="macro">symbol!</span>(<span class="string">"r⃰_left"</span>),
-<a href=#1011 id=1011 data-nosnippet>1011</a>    uv_damp_plus_left: <span class="macro">symbol!</span>(<span class="string">"damp_plus_left"</span>),
-<a href=#1012 id=1012 data-nosnippet>1012</a>    uv_damp_minus_left: <span class="macro">symbol!</span>(<span class="string">"damp_minus_left"</span>),
-<a href=#1013 id=1013 data-nosnippet>1013</a>    raised_damp_plus_left: <span class="macro">symbol!</span>(<span class="string">"raised_damp_plus_left"</span>),
-<a href=#1014 id=1014 data-nosnippet>1014</a>    raised_damp_minus_left: <span class="macro">symbol!</span>(<span class="string">"raised_damp_minus_left"</span>),
-<a href=#1015 id=1015 data-nosnippet>1015</a>    raised_damp_slope_plus_left: <span class="macro">symbol!</span>(<span class="string">"raised_damp_slope_plus_left"</span>),
-<a href=#1016 id=1016 data-nosnippet>1016</a>    raised_damp_slope_minus_left: <span class="macro">symbol!</span>(<span class="string">"raised_damp_slope_minus_left"</span>),
-<a href=#1017 id=1017 data-nosnippet>1017</a>    radius_right: <span class="macro">symbol!</span>(<span class="string">"r_right"</span>),
-<a href=#1018 id=1018 data-nosnippet>1018</a>    radius_star_right: <span class="macro">symbol!</span>(<span class="string">"r⃰_right"</span>),
-<a href=#1019 id=1019 data-nosnippet>1019</a>    uv_damp_plus_right: <span class="macro">symbol!</span>(<span class="string">"damp_plus_right"</span>),
-<a href=#1020 id=1020 data-nosnippet>1020</a>    uv_damp_minus_right: <span class="macro">symbol!</span>(<span class="string">"damp_minus_right"</span>),
-<a href=#1021 id=1021 data-nosnippet>1021</a>    raised_damp_plus_right: <span class="macro">symbol!</span>(<span class="string">"raised_damp_plus_right"</span>),
-<a href=#1022 id=1022 data-nosnippet>1022</a>    raised_damp_minus_right: <span class="macro">symbol!</span>(<span class="string">"raised_damp_minus_right"</span>),
-<a href=#1023 id=1023 data-nosnippet>1023</a>    raised_damp_slope_plus_right: <span class="macro">symbol!</span>(<span class="string">"raised_damp_slope_plus_right"</span>),
-<a href=#1024 id=1024 data-nosnippet>1024</a>    raised_damp_slope_minus_right: <span class="macro">symbol!</span>(<span class="string">"raised_damp_slope_minus_right"</span>),
+<a href=#855 id=855 data-nosnippet>855</a>    m_uv_vacuum: <span class="macro">symbol!</span>(
+<a href=#856 id=856 data-nosnippet>856</a>        <span class="string">"mUV"</span>,
+<a href=#857 id=857 data-nosnippet>857</a>        print = |atom, ctx| typst_scalar(atom, ctx.options(), <span class="string">r#"m_"UV""#</span>, Precedence::Atom)
+<a href=#858 id=858 data-nosnippet>858</a>    ),
+<a href=#859 id=859 data-nosnippet>859</a>    <span class="comment">// The script binds like a power, so a power of it keeps its parentheses.
+<a href=#860 id=860 data-nosnippet>860</a>    </span>mu_r_sq: <span class="macro">symbol!</span>(
+<a href=#861 id=861 data-nosnippet>861</a>        <span class="string">"μᵣ²"</span>,
+<a href=#862 id=862 data-nosnippet>862</a>        print = |atom, ctx| typst_scalar(atom, ctx.options(), <span class="string">"mu_r^2"</span>, Precedence::Power)
+<a href=#863 id=863 data-nosnippet>863</a>    ),
+<a href=#864 id=864 data-nosnippet>864</a>    numerator_sampling_scale: <span class="macro">symbol!</span>(<span class="string">"M"</span>),
+<a href=#865 id=865 data-nosnippet>865</a>    delta_vec: ETS.delta,
+<a href=#866 id=866 data-nosnippet>866</a>    expr: <span class="macro">symbol!</span>(
+<a href=#867 id=867 data-nosnippet>867</a>        <span class="string">"expr"</span>,
+<a href=#868 id=868 data-nosnippet>868</a>        print = |<span class="kw">_</span>, ctx| {
+<a href=#869 id=869 data-nosnippet>869</a>            <span class="kw">let </span>source = <span class="kw">match </span>ctx.options().typst_mode()<span class="question-mark">? </span>{
+<a href=#870 id=870 data-nosnippet>870</a>                TypstMode::Math | TypstMode::Markup =&gt; <span class="string">"#expr"</span>,
+<a href=#871 id=871 data-nosnippet>871</a>                TypstMode::Code =&gt; <span class="string">"expr"</span>,
+<a href=#872 id=872 data-nosnippet>872</a>            };
+<a href=#873 id=873 data-nosnippet>873</a>            <span class="prelude-val">Some</span>(PrintFragment::raw(source).with_precedence(Precedence::Atom))
+<a href=#874 id=874 data-nosnippet>874</a>        }
+<a href=#875 id=875 data-nosnippet>875</a>    ),
+<a href=#876 id=876 data-nosnippet>876</a>    num: <span class="macro">symbol!</span>(<span class="string">"num"</span>),
+<a href=#877 id=877 data-nosnippet>877</a>    den: feynkit_graph::symbols::denominator(),
+<a href=#878 id=878 data-nosnippet>878</a>    ubar: feynkit_graph::symbols::ubar(),
+<a href=#879 id=879 data-nosnippet>879</a>    vbar: feynkit_graph::symbols::vbar(),
+<a href=#880 id=880 data-nosnippet>880</a>    dot: <span class="macro">symbol!</span>(<span class="string">"dot"</span>),
+<a href=#881 id=881 data-nosnippet>881</a>    dim: feynkit_graph::symbols::dimension(),
+<a href=#882 id=882 data-nosnippet>882</a>    dim_hat: <span class="macro">symbol!</span>(<span class="string">"dim_hat"</span>),
+<a href=#883 id=883 data-nosnippet>883</a>    vakint_proj: <span class="macro">spenso::tensor_symbol!</span>(<span class="string">"gammalooprs::uv::vakint_proj"</span>; Symmetric, Real, Linear),
+<a href=#884 id=884 data-nosnippet>884</a>    v: feynkit_graph::symbols::v(),
+<a href=#885 id=885 data-nosnippet>885</a>    u: feynkit_graph::symbols::u(),
+<a href=#886 id=886 data-nosnippet>886</a>    emr_mom: kinematics_symbols::momentum(),
+<a href=#887 id=887 data-nosnippet>887</a>    <span class="comment">// The original index-free momentum is provenance metadata, not a tensor child.
+<a href=#888 id=888 data-nosnippet>888</a>    </span>uv_momentum_provenance: <span class="macro">symbol!</span>(<span class="string">"gammalooprs::uv::momentum_provenance"</span>; Scalar),
+<a href=#889 id=889 data-nosnippet>889</a>    os_mom: <span class="macro">symbol!</span>(
+<a href=#890 id=890 data-nosnippet>890</a>        <span class="string">"gammalooprs::uv::on_shell_point"</span>,
+<a href=#891 id=891 data-nosnippet>891</a>        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
+<a href=#892 id=892 data-nosnippet>892</a>    ),
+<a href=#893 id=893 data-nosnippet>893</a>    uv_class: <span class="macro">symbol!</span>(<span class="string">"gammalooprs::uv::class"</span>),
+<a href=#894 id=894 data-nosnippet>894</a>    orientation_delta: <span class="macro">symbol!</span>(<span class="string">"orientation_delta"</span>),
+<a href=#895 id=895 data-nosnippet>895</a>    emr_vec: graph_symbols::spatial_momentum(),
+<a href=#896 id=896 data-nosnippet>896</a>    ose: feynkit_cff::symbols::on_shell(),
+<a href=#897 id=897 data-nosnippet>897</a>    on_shell_energy: <span class="macro">symbol!</span>(
+<a href=#898 id=898 data-nosnippet>898</a>        <span class="string">"OnShellEnergy"</span>; Scalar;
+<a href=#899 id=899 data-nosnippet>899</a>        norm = |view, out| {
+<a href=#900 id=900 data-nosnippet>900</a>            <span class="kw">if let </span>AtomView::Fun(call) = view &amp;&amp; call.get_nargs() == <span class="number">2 </span>{
+<a href=#901 id=901 data-nosnippet>901</a>                <span class="comment">// Series reconstruction repeatedly normalizes identical energy
+<a href=#902 id=902 data-nosnippet>902</a>                // invariants. Keep a bounded cache per worker, with no borrow
+<a href=#903 id=903 data-nosnippet>903</a>                // held during symbolic operations or recursive normalization.
+<a href=#904 id=904 data-nosnippet>904</a>                </span><span class="macro">thread_local!</span> {
+<a href=#905 id=905 data-nosnippet>905</a>                    <span class="kw">static </span>CACHE: RefCell&lt;(HashMap&lt;Atom, Atom&gt;, usize)&gt; = RefCell::default();
+<a href=#906 id=906 data-nosnippet>906</a>                }
+<a href=#907 id=907 data-nosnippet>907</a>                <span class="kw">let </span>input = call.get(<span class="number">1</span>);
+<a href=#908 id=908 data-nosnippet>908</a>                <span class="kw">let </span>cached = CACHE.with_borrow(|(cache, <span class="kw">_</span>)| cache.get(input.get_data()).cloned());
+<a href=#909 id=909 data-nosnippet>909</a>                <span class="comment">// Canonicalize opposite routed momenta inside squared factors.
+<a href=#910 id=910 data-nosnippet>910</a>                // Distribute numeric coefficients only; keep the invariant's
+<a href=#911 id=911 data-nosnippet>911</a>                // momentum sums squared and graph numerators outside this call.
+<a href=#912 id=912 data-nosnippet>912</a>                </span><span class="kw">let </span>invariant = cached.unwrap_or_else(|| {
+<a href=#913 id=913 data-nosnippet>913</a>                    <span class="kw">let </span>invariant = input.replace_map(|part, <span class="kw">_</span>, output| {
+<a href=#914 id=914 data-nosnippet>914</a>                        <span class="kw">if let </span>AtomView::Pow(power) = part {
+<a href=#915 id=915 data-nosnippet>915</a>                            <span class="kw">let </span>(base, exponent) = power.get_base_exp();
+<a href=#916 id=916 data-nosnippet>916</a>                            <span class="kw">if </span>i64::try_from(exponent) == <span class="prelude-val">Ok</span>(<span class="number">2</span>) {
+<a href=#917 id=917 data-nosnippet>917</a>                                <span class="kw">let </span>direct = base.expand_num();
+<a href=#918 id=918 data-nosnippet>918</a>                                <span class="kw">let </span>reversed = (-<span class="kw-2">&amp;</span>direct).expand_num();
+<a href=#919 id=919 data-nosnippet>919</a>                                <span class="kw-2">**</span>output = direct.min(reversed).pow(<span class="number">2</span>);
+<a href=#920 id=920 data-nosnippet>920</a>                            }
+<a href=#921 id=921 data-nosnippet>921</a>                        }
+<a href=#922 id=922 data-nosnippet>922</a>                    }).expand_num();
+<a href=#923 id=923 data-nosnippet>923</a>                    <span class="kw">let </span>bytes = input.get_byte_size() + invariant.as_view().get_byte_size();
+<a href=#924 id=924 data-nosnippet>924</a>                    <span class="kw">const </span>MAX_BYTES: usize = <span class="number">1024 </span>* <span class="number">1024</span>;
+<a href=#925 id=925 data-nosnippet>925</a>                    <span class="kw">if </span>bytes &lt;= MAX_BYTES {
+<a href=#926 id=926 data-nosnippet>926</a>                        CACHE.with_borrow_mut(|(cache, retained_bytes)| {
+<a href=#927 id=927 data-nosnippet>927</a>                            <span class="kw">if </span>cache.len() &gt;= <span class="number">1024 </span>|| <span class="kw-2">*</span>retained_bytes + bytes &gt; MAX_BYTES {
+<a href=#928 id=928 data-nosnippet>928</a>                                cache.clear();
+<a href=#929 id=929 data-nosnippet>929</a>                                <span class="kw-2">*</span>retained_bytes = <span class="number">0</span>;
+<a href=#930 id=930 data-nosnippet>930</a>                            }
+<a href=#931 id=931 data-nosnippet>931</a>                            cache.insert(input.to_owned(), invariant.clone());
+<a href=#932 id=932 data-nosnippet>932</a>                            <span class="kw-2">*</span>retained_bytes += bytes;
+<a href=#933 id=933 data-nosnippet>933</a>                        });
+<a href=#934 id=934 data-nosnippet>934</a>                    }
+<a href=#935 id=935 data-nosnippet>935</a>                    invariant
+<a href=#936 id=936 data-nosnippet>936</a>                });
+<a href=#937 id=937 data-nosnippet>937</a>                <span class="kw">if </span>invariant.as_view() != input {
+<a href=#938 id=938 data-nosnippet>938</a>                    <span class="kw-2">**</span>out = call.get_symbol().call_args([call.get(<span class="number">0</span>).to_owned(), invariant]);
+<a href=#939 id=939 data-nosnippet>939</a>                }
+<a href=#940 id=940 data-nosnippet>940</a>            }
+<a href=#941 id=941 data-nosnippet>941</a>        },
+<a href=#942 id=942 data-nosnippet>942</a>        der = |view, argument, out| {
+<a href=#943 id=943 data-nosnippet>943</a>            <span class="kw">if let </span>AtomView::Fun(call) = view &amp;&amp; call.get_nargs() == <span class="number">2 </span>{
+<a href=#944 id=944 data-nosnippet>944</a>                <span class="kw-2">**</span>out = <span class="kw">if </span>argument == <span class="number">1 </span>{
+<a href=#945 id=945 data-nosnippet>945</a>                    Atom::num((<span class="number">1</span>, <span class="number">2</span>)) / view
+<a href=#946 id=946 data-nosnippet>946</a>                } <span class="kw">else </span>{
+<a href=#947 id=947 data-nosnippet>947</a>                    Atom::Zero
+<a href=#948 id=948 data-nosnippet>948</a>                };
+<a href=#949 id=949 data-nosnippet>949</a>            }
+<a href=#950 id=950 data-nosnippet>950</a>        }
+<a href=#951 id=951 data-nosnippet>951</a>    ),
+<a href=#952 id=952 data-nosnippet>952</a>    esurface: <span class="macro">symbol!</span>(
+<a href=#953 id=953 data-nosnippet>953</a>        <span class="string">"Esurface"</span>; Scalar;
+<a href=#954 id=954 data-nosnippet>954</a>        norm = |view, out| {
+<a href=#955 id=955 data-nosnippet>955</a>            <span class="kw">if let </span>AtomView::Fun(call) = view {
+<a href=#956 id=956 data-nosnippet>956</a>                <span class="kw">let </span>sum = Atom::sum(call.iter());
+<a href=#957 id=957 data-nosnippet>957</a>                <span class="kw">if let </span>AtomView::Add(terms) = sum.as_view() {
+<a href=#958 id=958 data-nosnippet>958</a>                    <span class="comment">// Pull explicit Laurent monomials outside the function
+<a href=#959 id=959 data-nosnippet>959</a>                    // before series expansion. Otherwise a function callback
+<a href=#960 id=960 data-nosnippet>960</a>                    // receives already truncated pole-valued arguments and can
+<a href=#961 id=961 data-nosnippet>961</a>                    // lose absolute precision when their leading terms cancel.
+<a href=#962 id=962 data-nosnippet>962</a>                    </span><span class="kw">let </span><span class="kw-2">mut </span>poles = std::collections::BTreeMap::&lt;Symbol, i64&gt;::new();
+<a href=#963 id=963 data-nosnippet>963</a>                    <span class="kw">let </span><span class="kw-2">mut </span>record = |factor: AtomView&lt;<span class="lifetime">'_</span>&gt;| {
+<a href=#964 id=964 data-nosnippet>964</a>                        <span class="kw">if let </span>AtomView::Pow(power) = factor
+<a href=#965 id=965 data-nosnippet>965</a>                            &amp;&amp; <span class="kw">let </span>AtomView::Var(variable) = power.get_base()
+<a href=#966 id=966 data-nosnippet>966</a>                            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Ok</span>(exponent) = i64::try_from(power.get_exp())
+<a href=#967 id=967 data-nosnippet>967</a>                            &amp;&amp; exponent &lt; <span class="number">0
+<a href=#968 id=968 data-nosnippet>968</a>                        </span>{
+<a href=#969 id=969 data-nosnippet>969</a>                            poles.entry(variable.get_symbol())
+<a href=#970 id=970 data-nosnippet>970</a>                                .and_modify(|power| <span class="kw-2">*</span>power = (<span class="kw-2">*</span>power).min(exponent))
+<a href=#971 id=971 data-nosnippet>971</a>                                .or_insert(exponent);
+<a href=#972 id=972 data-nosnippet>972</a>                        }
+<a href=#973 id=973 data-nosnippet>973</a>                    };
+<a href=#974 id=974 data-nosnippet>974</a>                    <span class="kw">for </span>term <span class="kw">in </span>terms.iter() {
+<a href=#975 id=975 data-nosnippet>975</a>                        <span class="kw">if let </span>AtomView::Mul(product) = term {
+<a href=#976 id=976 data-nosnippet>976</a>                            product.iter().for_each(<span class="kw-2">&amp;mut </span>record);
+<a href=#977 id=977 data-nosnippet>977</a>                        } <span class="kw">else </span>{
+<a href=#978 id=978 data-nosnippet>978</a>                            record(term);
+<a href=#979 id=979 data-nosnippet>979</a>                        }
+<a href=#980 id=980 data-nosnippet>980</a>                    }
+<a href=#981 id=981 data-nosnippet>981</a>                    <span class="kw">if let </span><span class="prelude-val">Some</span>((variable, exponent)) = poles.first_key_value() {
+<a href=#982 id=982 data-nosnippet>982</a>                        <span class="kw">let </span>factor = Atom::var(<span class="kw-2">*</span>variable).pow(<span class="kw-2">*</span>exponent);
+<a href=#983 id=983 data-nosnippet>983</a>                        <span class="kw">let </span>regular = call.get_symbol().call_args(
+<a href=#984 id=984 data-nosnippet>984</a>                            terms.iter().map(|term| term / factor.as_view())
+<a href=#985 id=985 data-nosnippet>985</a>                        );
+<a href=#986 id=986 data-nosnippet>986</a>                        <span class="kw-2">**</span>out = factor * regular;
+<a href=#987 id=987 data-nosnippet>987</a>                        <span class="kw">return</span>;
+<a href=#988 id=988 data-nosnippet>988</a>                    }
+<a href=#989 id=989 data-nosnippet>989</a>                    <span class="kw">if </span>!call.iter().eq(terms.iter()) {
+<a href=#990 id=990 data-nosnippet>990</a>                        <span class="kw-2">**</span>out = call.get_symbol().call_args(terms.iter());
+<a href=#991 id=991 data-nosnippet>991</a>                    }
+<a href=#992 id=992 data-nosnippet>992</a>                } <span class="kw">else </span>{
+<a href=#993 id=993 data-nosnippet>993</a>                    <span class="kw-2">**</span>out = sum;
+<a href=#994 id=994 data-nosnippet>994</a>                }
+<a href=#995 id=995 data-nosnippet>995</a>            }
+<a href=#996 id=996 data-nosnippet>996</a>        },
+<a href=#997 id=997 data-nosnippet>997</a>        der = |<span class="kw">_</span>, <span class="kw">_</span>, out| { <span class="kw-2">**</span>out = Atom::one(); },
+<a href=#998 id=998 data-nosnippet>998</a>        eval = symbolica::atom::EvaluationInfo::new()
+<a href=#999 id=999 data-nosnippet>999</a>            .register(|arguments: <span class="kw-2">&amp;</span>[f64]| arguments.iter().sum::&lt;f64&gt;())
+<a href=#1000 id=1000 data-nosnippet>1000</a>            .register(|arguments: <span class="kw-2">&amp;</span>[symbolica::domains::float::Complex&lt;symbolica::domains::float::Float&gt;]| {
+<a href=#1001 id=1001 data-nosnippet>1001</a>                arguments.iter().cloned().reduce(|left, right| left + right)
+<a href=#1002 id=1002 data-nosnippet>1002</a>                    .expect(<span class="string">"a retained CFF surface has at least two summands"</span>)
+<a href=#1003 id=1003 data-nosnippet>1003</a>            })
+<a href=#1004 id=1004 data-nosnippet>1004</a>    ),
+<a href=#1005 id=1005 data-nosnippet>1005</a>    energy: feynkit_cff::symbols::energy(),
+<a href=#1006 id=1006 data-nosnippet>1006</a>    external_mom: kinematics_symbols::external_momentum(),
+<a href=#1007 id=1007 data-nosnippet>1007</a>    loop_mom: kinematics_symbols::loop_momentum(),
+<a href=#1008 id=1008 data-nosnippet>1008</a>    epsilon: feynkit_graph::symbols::epsilon(),
+<a href=#1009 id=1009 data-nosnippet>1009</a>    pi: Symbol::PI,
+<a href=#1010 id=1010 data-nosnippet>1010</a>    color_wrap: <span class="macro">symbol!</span>(<span class="string">"color"</span>),
+<a href=#1011 id=1011 data-nosnippet>1011</a>    epsilonbar: feynkit_graph::symbols::epsilonbar(),
+<a href=#1012 id=1012 data-nosnippet>1012</a>    coeff: <span class="macro">symbol!</span>(<span class="string">"coef"</span>),
+<a href=#1013 id=1013 data-nosnippet>1013</a>    radius_left: <span class="macro">symbol!</span>(<span class="string">"r_left"</span>),
+<a href=#1014 id=1014 data-nosnippet>1014</a>    radius_star_left: <span class="macro">symbol!</span>(<span class="string">"r⃰_left"</span>),
+<a href=#1015 id=1015 data-nosnippet>1015</a>    uv_damp_plus_left: <span class="macro">symbol!</span>(<span class="string">"damp_plus_left"</span>),
+<a href=#1016 id=1016 data-nosnippet>1016</a>    uv_damp_minus_left: <span class="macro">symbol!</span>(<span class="string">"damp_minus_left"</span>),
+<a href=#1017 id=1017 data-nosnippet>1017</a>    raised_damp_plus_left: <span class="macro">symbol!</span>(<span class="string">"raised_damp_plus_left"</span>),
+<a href=#1018 id=1018 data-nosnippet>1018</a>    raised_damp_minus_left: <span class="macro">symbol!</span>(<span class="string">"raised_damp_minus_left"</span>),
+<a href=#1019 id=1019 data-nosnippet>1019</a>    radius_right: <span class="macro">symbol!</span>(<span class="string">"r_right"</span>),
+<a href=#1020 id=1020 data-nosnippet>1020</a>    radius_star_right: <span class="macro">symbol!</span>(<span class="string">"r⃰_right"</span>),
+<a href=#1021 id=1021 data-nosnippet>1021</a>    uv_damp_plus_right: <span class="macro">symbol!</span>(<span class="string">"damp_plus_right"</span>),
+<a href=#1022 id=1022 data-nosnippet>1022</a>    uv_damp_minus_right: <span class="macro">symbol!</span>(<span class="string">"damp_minus_right"</span>),
+<a href=#1023 id=1023 data-nosnippet>1023</a>    raised_damp_plus_right: <span class="macro">symbol!</span>(<span class="string">"raised_damp_plus_right"</span>),
+<a href=#1024 id=1024 data-nosnippet>1024</a>    raised_damp_minus_right: <span class="macro">symbol!</span>(<span class="string">"raised_damp_minus_right"</span>),
 <a href=#1025 id=1025 data-nosnippet>1025</a>    thermal_distribution: three_dimensional_reps::symbols::thermal_distribution_symbol(),
 <a href=#1026 id=1026 data-nosnippet>1026</a>    thermal_weight_wrapper: <span class="kw-2">*</span>three_dimensional_reps::symbols::THERMAL_WEIGHT_WRAPPER,
 <a href=#1027 id=1027 data-nosnippet>1027</a>    inverse_temperature: <span class="macro">symbol!</span>(<span class="string">"β"</span>),
