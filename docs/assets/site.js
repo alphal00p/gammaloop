@@ -1495,12 +1495,23 @@
       { key: "gghhh", scale: 57, layer: 2 },
       { key: "doubleTri", scale: 66, layer: 3, precut: 0 },
     ];
+    // A wider desktop stage adds these, in order, mostly behind the copy and
+    // the foreground; mobile shows only the master list.
     const EXTRA_POOL = [
+      { key: "sunrise", scale: 46, layer: 0 },
+      { key: "box1L", scale: 49, layer: 1 },
       { key: "kite", scale: 50, layer: 0 },
-      { key: "doubleBox", scale: 55, layer: 1 },
-      { key: "box1L", scale: 49, layer: 0 },
-      { key: "pentabox", scale: 56, layer: 1 },
-      { key: "hgg", scale: 48, layer: 0 },
+      { key: "doubleBox", scale: 54, layer: 2 },
+      { key: "epem", scale: 48, layer: 0 },
+      { key: "hgg", scale: 48, layer: 1 },
+      { key: "bubble", scale: 45, layer: 1 },
+      { key: "ttBox", scale: 49, layer: 0 },
+      { key: "pentabox", scale: 55, layer: 1 },
+      { key: "doubleBubble", scale: 46, layer: 1 },
+      { key: "ggH", scale: 47, layer: 0 },
+      { key: "crossedBox", scale: 53, layer: 2 },
+      { key: "tripleBox", scale: 52, layer: 1 },
+      { key: "gghhh", scale: 55, layer: 0 },
     ];
 
     const f1 = (value) => value.toFixed(1);
@@ -1860,12 +1871,6 @@
       return rects;
     };
 
-    const distToRect = (px, py, r) => {
-      const cx = Math.max(r.x0, Math.min(r.x1, px));
-      const cy = Math.max(r.y0, Math.min(r.y1, py));
-      return [px - cx, py - cy, Math.hypot(px - cx, py - cy)];
-    };
-
     const inExclusion = (px, py, rects, padX = 10, padY = 8) => rects.some(
       (r) => px >= r.x0 - padX && px <= r.x1 + padX && py >= r.y0 - padY && py <= r.y1 + padY,
     );
@@ -1875,7 +1880,9 @@
       const excl = measureCopyExclusions(isMobile);
       lastLineRects = excl;
       const areaT = isMobile ? 0 : Math.max(0, Math.min(1, (W * H - 900 * 440) / (1312 * 560 - 900 * 440)));
-      const extraCount = isMobile ? 0 : Math.round(areaT * EXTRA_POOL.length);
+      // About one more diagram per 29k px² of stage past 230k px²: six at
+      // 900 × 440, the whole pool from 1312 × 504.
+      const extraCount = isMobile ? 0 : Math.max(0, Math.min(EXTRA_POOL.length, Math.round((W * H - 230000) / 29000)));
       // `slot` names an entry across rebuilds, whichever extras the area adds.
       const list = [
         ...EXTRA_POOL.slice(0, extraCount).map((raw, i) => ({ ...raw, slot: `extra${i}` })),
@@ -1885,7 +1892,7 @@
         ? Math.min(1.0, W / 420)
         : Math.max(0.92, Math.min(1.38, Math.sqrt((W * H) / (860 * 420))));
       const scaleBoost = isMobile ? PILE_CFG.scaleBoost : PILE_CFG.scaleBoost + areaT * 0.10;
-      const clearance = isMobile ? PILE_CFG.clearance : 0.50 - areaT * 0.04;
+      const clearance = isMobile ? PILE_CFG.clearance : 0.47 - areaT * 0.05;
       const lloydPasses = isMobile ? 12 : Math.round(7 - areaT * 2);
       const edgeBleedR = isMobile ? 0.55 : 0.44 - areaT * 0.08;
       const layerOp = isMobile ? PILE_CFG.layerOp : PILE_CFG.desktopLayerOp;
@@ -1917,25 +1924,37 @@
         const j = Math.floor(rand() * (i + 1));
         [order[i], order[j]] = [order[j], order[i]];
       }
-      const seeded = [pts[heroIdx]];
+      // Farthest-point seeding, where another copy of the same diagram counts
+      // as twice as close, so that repeats spread over the stage.
+      const seeded = [heroIdx];
       for (const idx of order) {
         let bestPt = samples[0], bestD = -1;
         for (let k = 0; k < 28; k += 1) {
           const cand = samples[Math.floor(rand() * samples.length)];
           let md = Infinity;
-          for (const sp of seeded) md = Math.min(md, Math.hypot(cand[0] - sp[0], cand[1] - sp[1]));
+          for (const sj of seeded) {
+            const sp = pts[sj];
+            const d2 = (cand[0] - sp[0]) ** 2 + (cand[1] - sp[1]) ** 2;
+            md = Math.min(md, list[sj].key === list[idx].key ? d2 * 0.25 : d2);
+          }
           if (md > bestD) { bestD = md; bestPt = cand; }
         }
         pts[idx] = [bestPt[0], bestPt[1]];
-        seeded.push(pts[idx]);
+        seeded.push(idx);
       }
 
+      // Weighted Lloyd relaxation on squared distances: larger diagrams claim
+      // more of the stage.
+      const invW2 = Float64Array.from(list, (raw) => (50 / raw.scale) ** 2);
+      const px = new Float64Array(n), py = new Float64Array(n);
       for (let pass = 0; pass < lloydPasses; pass += 1) {
         const sumX = new Float64Array(n), sumY = new Float64Array(n), cnt = new Float64Array(n);
+        for (let i = 0; i < n; i += 1) { px[i] = pts[i][0]; py[i] = pts[i][1]; }
         for (const [sx, sy] of samples) {
           let best = 0, bestD = Infinity;
           for (let i = 0; i < n; i += 1) {
-            const d = Math.hypot(sx - pts[i][0], sy - pts[i][1]) / (list[i].scale / 50);
+            const ex = sx - px[i], ey = sy - py[i];
+            const d = (ex * ex + ey * ey) * invW2[i];
             if (d < bestD) { bestD = d; best = i; }
           }
           sumX[best] += sx; sumY[best] += sy; cnt[best] += 1;
@@ -1972,7 +1991,8 @@
             const sx = (a.hx + b.hx) * clearance;
             const sy = (a.hy + b.hy) * clearance;
             const nx = dx / sx, ny = dy / sy;
-            const dist = Math.hypot(nx, ny) || 0.001;
+            if (Math.abs(nx) >= 1 || Math.abs(ny) >= 1) continue;
+            const dist = Math.sqrt(nx * nx + ny * ny) || 0.001;
             if (dist < 1.0) {
               const push = (1.0 - dist) * 0.24;
               const fx = (nx / dist) * push * sx;
@@ -1986,16 +2006,21 @@
         }
         for (const a of items) {
           const isForeground = a.isHero || a.layer >= 2;
-          const factorX = isForeground ? 0.78 : 0.42;
-          const factorY = isForeground ? 0.74 : 0.36;
+          const factorX = isForeground ? 0.82 : 0.42;
+          const factorY = isForeground ? 0.80 : 0.36;
           const marginX = isForeground ? 10 : 4;
           const marginY = isForeground ? 8 : 3;
           for (const r of excl) {
-            const [dx, dy] = distToRect(a.cx, a.cy, r);
-            const padX = a.hx * factorX + marginX;
-            const padY = a.hy * factorY + marginY;
+            // The foreground keeps a little more air around the buttons.
+            const air = isForeground && r.kind === "btn" ? 12 : 0;
+            const padX = a.hx * factorX + marginX + air;
+            const padY = a.hy * factorY + marginY + air;
+            // The offset from the copy's box to the diagram's centre.
+            const dx = a.cx - Math.max(r.x0, Math.min(r.x1, a.cx));
+            const dy = a.cy - Math.max(r.y0, Math.min(r.y1, a.cy));
             const nx = dx / padX, ny = dy / padY;
-            const ed = Math.hypot(nx, ny);
+            if (Math.abs(nx) >= 1 || Math.abs(ny) >= 1) continue;
+            const ed = Math.sqrt(nx * nx + ny * ny);
             if (ed < 1.0) {
               if (ed < 0.01) a.cx = r.x1 + padX;
               else {
@@ -2023,6 +2048,18 @@
           }
         }
       }
+      // A foreground diagram that the pile still squeezes against the copy
+      // falls back to the midground, dimmed and unlabelled behind the scrim.
+      for (const a of items) {
+        if (a.isHero || a.layer < 2) continue;
+        const padX = a.hx * 0.82 + 10, padY = a.hy * 0.80 + 8;
+        const squeezed = excl.some((r) => {
+          const nx = (a.cx - Math.max(r.x0, Math.min(r.x1, a.cx))) / padX;
+          const ny = (a.cy - Math.max(r.y0, Math.min(r.y1, a.cy))) / padY;
+          return nx * nx + ny * ny < 0.85 * 0.85;
+        });
+        if (squeezed) Object.assign(a, { layer: 1, op: layerOp[1] });
+      }
       return items;
     };
 
@@ -2043,9 +2080,9 @@
     // The diagram with keyboard focus, and the one that Tab reaches in the pile.
     let focusedG = null;
     let rovingG = null;
-    // The stage's layers: the diagrams, the scrim under the copy, and the
-    // blade with its one line; and what the scrim was drawn for.
-    let pileLayer = null, scrimLayer = null, bladeLayer = null, bladeLine = null;
+    // The stage's layers: the scrim's blur, the diagrams, the scrim under the
+    // copy, and the blade with its one line; and what the scrim was drawn for.
+    let stageDefs = null, pileLayer = null, scrimLayer = null, bladeLayer = null, bladeLine = null;
     let scrimShown = "";
     let pileOrder = "";
     // The latest pointer move not yet applied: moves apply once a frame.
@@ -2719,14 +2756,14 @@
       const slot = (focusedG ?? rovingG)?.cfg.slot;
       const hadFocus = Boolean(focusedG);
       focusedG = null;
-      [pileLayer, scrimLayer, bladeLayer, bladeLine] = ["g", "g", "g", "line"].map((tag) => document.createElementNS(SVG_NS, tag));
+      [stageDefs, pileLayer, scrimLayer, bladeLayer, bladeLine] = ["defs", "g", "g", "g", "line"].map((tag) => document.createElementNS(SVG_NS, tag));
       scrimLayer.setAttribute("class", "scrim-layer");
       bladeLayer.setAttribute("class", "blade-layer");
       bladeLine.setAttribute("class", "cut-line live");
       graphs.forEach((g) => { g.el = graphElement(g); });
       scrimShown = "";
       pileOrder = "";
-      svg.replaceChildren(pileLayer, scrimLayer, bladeLayer);
+      svg.replaceChildren(stageDefs, pileLayer, scrimLayer, bladeLayer);
       setRoving(graphs.find((g) => g.cfg.slot === slot) ?? graphs.find((g) => g.cfg.isHero) ?? graphs[0] ?? null);
       return hadFocus;
     };
@@ -2734,15 +2771,16 @@
     // The pile fades under the copy's lines behind a scrim of the page's own
     // colour, blurred at its edges: the scrim stays still, so only the parts
     // of the pile under the copy repaint it, where a mask on the whole pile
-    // would blur again for every part that repaints.
+    // would blur again for every part that repaints. Its blur sits in the
+    // stage's own <defs>, outside the promoted scrim layer.
+    const SCRIM_BLUR = `<filter id="hero-copy-blur" x="-15%" y="-15%" width="130%" height="130%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="9"/></filter>`;
     const copyScrim = () => {
       const rects = lastLineRects.map((r) => {
         const px = r.kind === "h1" ? 12 : 10;
         const py = r.kind === "h1" ? 6 : 5;
         return `<rect x="${f1(r.x0 - px)}" y="${f1(r.y0 - py)}" width="${f1(r.x1 - r.x0 + px * 2)}" height="${f1(r.y1 - r.y0 + py * 2)}" rx="6"/>`;
       }).join("");
-      return `<filter id="hero-copy-blur" x="-15%" y="-15%" width="130%" height="130%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="9"/></filter>`
-        + `<g class="copy-scrim" filter="url(#hero-copy-blur)">${rects}</g>`;
+      return `<g class="copy-scrim" filter="url(#hero-copy-blur)">${rects}</g>`;
     };
 
     const renderAll = () => {
@@ -2763,6 +2801,7 @@
       const isDesktop = !mobileQuery.matches;
       const scrimKey = isDesktop ? copyKey(lastLineRects) : "";
       if (scrimKey !== scrimShown) {
+        if (scrimKey && !stageDefs.firstChild) stageDefs.innerHTML = SCRIM_BLUR;
         scrimLayer.innerHTML = scrimKey ? copyScrim() : "";
         scrimShown = scrimKey;
       }
