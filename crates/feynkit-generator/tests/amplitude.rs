@@ -1,18 +1,23 @@
 //! The amplitude boundary consumes finalized diagrams, not generator state.
 
-use feynkit_amplitude::{Amplitude, AmplitudeError, AmplitudeOptions};
+use feynkit_amplitude::{Amplitude, AmplitudeError, AmplitudeOptions, SpinSumError};
 use feynkit_generator::{
     Cuts, FeynmanDiagramRulesExt, Loops, Naming, NumeratorOptions, Process, Restrict, Run,
     TopologyRules,
 };
 use feynkit_graph::{DotDiagram, FeynmanDiagram};
+use feynkit_kinematics::symbols as kinematics_symbols;
 use feynkit_model::Model;
 use idenso::IndexTooling;
-use idenso::tensor::{ContractSettings, SymbolicTensor};
+use idenso::color::CS;
+use idenso::tensor::{AlgebraSettings, ContractSettings, SymbolicTensor};
 use serde_json::{Value, json};
+use spenso::network::library::symbolic::ETS;
+use spenso::network::tags::SPENSO_TAG;
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::PartialStructure;
+use spenso::structure::representation::{Minkowski, RepName};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use symbolica::atom::{Atom, AtomCore};
@@ -757,4 +762,108 @@ fn massless_and_massive_external_overrides_reach_vector_and_fermion_spin_sums() 
             .with(Atom::Zero)
             .expand()
     );
+}
+
+/// A ghost leg has a color port but, like a scalar leg, no spin port.
+#[test]
+fn external_ghosts_have_no_spin_port() {
+    let ghosts =
+        Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
+    // The same interactions with commuting scalars in place of the ghosts.
+    let mut definition = serde_json::to_value(&ghosts).unwrap();
+    for particle in definition["particles"].as_array_mut().unwrap() {
+        if particle["spin"] == json!(-1) {
+            particle["spin"] = json!(1);
+            particle["ghost_number"] = json!(0);
+        }
+    }
+    for structure in definition["lorentz_structures"].as_array_mut().unwrap() {
+        for spin in structure["spins"].as_array_mut().unwrap() {
+            if *spin == json!(-1) {
+                *spin = json!(1);
+            }
+        }
+    }
+    definition["covariant_cut_multiplets"] = json!({});
+    let scalars: Model = serde_json::from_value(definition).unwrap();
+
+    let run = Run::default().threads(1);
+    let amplitude = |model: &Model, outgoing: [&str; 2]| {
+        Process::new(["d", "d~"], outgoing)
+            .amplitude(Loops::total(0..=0))
+            .with_restrict(Restrict::new().only_vertices(["V_74", "V_35"]))
+            .generate(model.clone().into(), &run)
+            .unwrap()
+            .build(
+                &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+                &run,
+            )
+            .unwrap()
+            .into_amplitude(AmplitudeOptions::default())
+            .unwrap()
+    };
+    // Exchanging the two ghosts reverses the sign of the amplitude, unlike two scalars.
+    for (outgoing, sign) in [(["ghG", "ghG~"], 1), (["ghG~", "ghG"], -1)] {
+        let ghost = amplitude(&ghosts, outgoing);
+        assert_eq!(ghost.diagrams().len(), 1);
+        for leg in &ghost.legs()[2..] {
+            assert_eq!(leg.slots.len(), 1, "a color port only");
+        }
+        let expression = ghost.expression().unwrap();
+        let scalar = amplitude(&scalars, outgoing).expression().unwrap();
+        assert!(
+            (expression.expression() - scalar.expression() * Atom::num(sign))
+                .expand()
+                .is_zero()
+        );
+        assert!(matches!(
+            (ghost.squared().unwrap()).sum_spins(&[2], false, &BTreeMap::new(), &BTreeMap::new()),
+            Err(AmplitudeError::Spin(SpinSumError::UnsupportedSpin(-1)))
+        ));
+        let squared = ghost
+            .squared()
+            .unwrap()
+            .sum_spins(&[0, 1], false, &BTreeMap::new(), &BTreeMap::new())
+            .unwrap()
+            .sum_colors(&[0, 1, 2, 3], false)
+            .unwrap();
+        let value = squared
+            .expression()
+            .simplify_algebra(&AlgebraSettings::hep())
+            .unwrap();
+        // By hand, for massless quarks: M = g^2/s vbar(p1) p2-slash T^c u(p0) f^{abc}, so the
+        // color sum is C_A T_F (N^2 - 1) = 12, the trace is Tr[p1 p2 p0 p2] = 2 t u, and the
+        // square is 24 g^4 t u / s^2.
+        let [s, t] = ["s", "t"].map(|name| Atom::var(symbol!(name)));
+        let u = -&s - &t;
+        let rest = Atom::var(symbol!("rest__"));
+        let momentum = |leg: i64| {
+            let head = kinematics_symbols::external_momentum();
+            head.call((leg, Minkowski {}.new_rep(4).to_symbolic([])))
+        };
+        let mut value = value
+            .expression()
+            .replace(CS.cas.call_args([&rest]))
+            .with(3)
+            .replace(CS.idx.call_args([&rest]))
+            .with(Atom::num(1) / 2)
+            .replace(parse!("UFO::MD"))
+            .with(Atom::Zero);
+        for (left, right, product) in [
+            (0, 0, Atom::Zero),
+            (1, 1, Atom::Zero),
+            (2, 2, Atom::Zero),
+            (0, 1, &s / 2),
+            (0, 2, &t / -2),
+            (1, 2, &u / -2),
+        ] {
+            for head in [ETS.metric, SPENSO_TAG.dot] {
+                value = value
+                    .replace(head.call((momentum(left), momentum(right))))
+                    .with(product.clone());
+            }
+        }
+        let expected = parse!("24*UFO::G^4") * &t * &u / s.pow(2);
+        assert!((&value - &expected).expand().is_zero(), "{value}");
+    }
 }

@@ -935,7 +935,8 @@ impl Amplitude {
             }
             leg.slots.sort();
             let particle = diagram.model().particle_by_id(leg.particle)?;
-            let expected = usize::from(particle.spin != 1) + usize::from(particle.color != 1);
+            // Ghosts (spin code -1) and scalars (1) have no spin index.
+            let expected = usize::from(particle.spin > 1) + usize::from(particle.color != 1);
             if leg.slots.len() != expected || legs.insert(leg.index, leg).is_some() {
                 return Err(AmplitudeError::ExternalPorts(
                     diagram.name().unwrap_or("<unnamed>").to_owned(),
