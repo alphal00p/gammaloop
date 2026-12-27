@@ -43,6 +43,47 @@ pub trait NetworkStoreAccess {
     fn push_tensor(&mut self, tensor: Self::Tensor) -> usize;
     fn push_scalar(&mut self, scalar: Self::Scalar) -> usize;
 
+    /// Returns the tensor an opaque function-library callback observes.
+    ///
+    /// Stores that rewrite payloads in terms of internal handles must resolve
+    /// those handles here, so callbacks see the same values as without them.
+    #[cfg_attr(
+        feature = "symbolica",
+        doc = "",
+        doc = "The executor of [`Network::execute_with_sharing`] resolves its shared",
+        doc = "definitions here; see that method for an example.",
+        doc = "",
+        doc = "[`Network::execute_with_sharing`]: super::Network::execute_with_sharing"
+    )]
+    fn function_argument(&self, tensor: Self::Tensor) -> Self::Tensor {
+        tensor
+    }
+
+    /// Returns the scalar an opaque function-library callback observes.
+    ///
+    /// This is the scalar counterpart of [`Self::function_argument`].
+    #[cfg_attr(
+        feature = "symbolica",
+        doc = "",
+        doc = "The executor of [`Network::execute_with_sharing`] resolves its shared",
+        doc = "definitions here; see that method for an example.",
+        doc = "",
+        doc = "[`Network::execute_with_sharing`]: super::Network::execute_with_sharing"
+    )]
+    fn function_scalar_argument(&self, scalar: Self::Scalar) -> Self::Scalar {
+        scalar
+    }
+
+    /// Reports whether this store inspects library-backed tensors before
+    /// execution begins.
+    fn needs_library_tensor_inspection(&self) -> bool {
+        false
+    }
+
+    /// Inspects a library-backed tensor resolved from the graph before
+    /// execution performs arithmetic with it.
+    fn inspect_library_tensor(&mut self, _tensor: Self::Tensor) {}
+
     /// Drop unused tensors after installing a complete execution wave.
     /// The graph must include every pending reference to this store.
     fn retain_graph_tensors<K: Debug, FK: Debug, Aind: AbsInd>(
