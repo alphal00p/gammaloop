@@ -19,8 +19,7 @@
 //!   `evaluate_factorized_vacuum`.
 //! * PROPAGATOR-TYPE (kind direct, `evaluate_factorized_ports`): background
 //!   field graphs of two, three and four loops from the beta's prepared DOT
-//!   files (`VAKINT_TEST_FACTORIZED_DOT_ROOT`, default
-//!   /common/ben/beta/results/prepared; SKIP without them) with their two
+//!   files (`VAKINT_TEST_FACTORIZED_DOT_ROOT`; SKIP without them) with their two
 //!   ports, one port (one leg's slot closed by its own momentum), three and
 //!   four ports (extra edge momenta on boundary slots), each with the record's
 //!   `p(1)` in both signs; and a hand-made two-loop value with a SOFT leg
@@ -580,9 +579,10 @@ fn open_hard_part_slots_close_to_the_contracted_route() {
 // Propagator-type values (kind direct)
 
 fn dot_root() -> Option<PathBuf> {
-    let root = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/common/ben/beta/results/prepared"));
+    let Ok(root) = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT").map(PathBuf::from) else {
+        eprintln!("SKIP: VAKINT_TEST_FACTORIZED_DOT_ROOT is not set");
+        return None;
+    };
     if root.join("L2").join("model.json").is_file() {
         Some(root)
     } else {
@@ -802,11 +802,13 @@ fn direct_ports_close_to_the_contracted_route_three_loops() {
 /// Four loops (needs the 1-4 loop p library): 1 and 2 ports on a ghost graph.
 #[test]
 fn direct_ports_close_to_the_contracted_route_four_loops() {
-    let Some(root) = dot_root() else { return };
-    if std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4").is_none() {
-        eprintln!("SKIP: no VAKINT_TEST_P_LIBRARY_1_4");
-        return;
+    let library = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4");
+    if library.is_none() {
+        eprintln!("SKIP: VAKINT_TEST_P_LIBRARY_1_4 is not set");
     }
+    let (Some(root), Some(_)) = (dot_root(), library) else {
+        return;
+    };
     let vakint = engine();
     let two = graph_value(&root, "L4", 2519);
     check_direct(&vakint, &one_port(&two));

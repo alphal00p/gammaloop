@@ -3,8 +3,7 @@
 //! `evaluate_graph`, single core: the four numbers are present, add up to at
 //! most the wall time, and switching the resource counters on changes no
 //! value. Data: the beta's prepared DOT files
-//! (`VAKINT_TEST_FACTORIZED_DOT_ROOT`, default
-//! /common/ben/beta/results/prepared) and, for four loops, the 1-4 loop p
+//! (`VAKINT_TEST_FACTORIZED_DOT_ROOT`) and, for four loops, the 1-4 loop p
 //! library (`VAKINT_TEST_P_LIBRARY_1_4`); SKIP without them.
 //! `VAKINT_TEST_TIMING_GRAPHS=L4/2519,L3/354` overrides the graphs.
 #![cfg(feature = "feynkit-ingress")]
@@ -18,9 +17,10 @@ use vakint::p_integral::factorized::{FromFeynkitOptions, evaluate_graph};
 use vakint::{Vakint, refpath, timing};
 
 fn root() -> Option<PathBuf> {
-    let root = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/common/ben/beta/results/prepared"));
+    let Ok(root) = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT").map(PathBuf::from) else {
+        eprintln!("SKIP: VAKINT_TEST_FACTORIZED_DOT_ROOT is not set");
+        return None;
+    };
     root.join("L2")
         .join("model.json")
         .is_file()

@@ -14,8 +14,7 @@
 //! order by order in `ε` through the last order of the reference value (the
 //! polynomial factors `D - 1`, `q²` do not mix truncated orders), exactly.
 //!
-//! Data: `VAKINT_TEST_FACTORIZED_DOT_ROOT` (default
-//! `/common/ben/beta/results/prepared`); without it the test prints SKIP and
+//! Data: `VAKINT_TEST_FACTORIZED_DOT_ROOT`; without it the test prints SKIP and
 //! passes. The built-in 1L-3L p library; no FORM.
 #![cfg(feature = "feynkit-ingress")]
 
@@ -34,12 +33,11 @@ use vakint::diagram_integral::DiagramIntegralOptions;
 use vakint::refpath::{self, Projection, RunOptions};
 use vakint::{Vakint, VakintExpression, vakint_parse, vakint_symbol};
 
-const DEFAULT_ROOT: &str = "/common/ben/beta/results/prepared";
-
 fn root() -> Option<PathBuf> {
-    let root = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(DEFAULT_ROOT));
+    let Ok(root) = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT").map(PathBuf::from) else {
+        eprintln!("SKIP: VAKINT_TEST_FACTORIZED_DOT_ROOT is not set");
+        return None;
+    };
     if root.join("L1").join("model.json").is_file() {
         Some(root)
     } else {
@@ -222,8 +220,13 @@ fn open_index_self_energies_close_to_the_reference_at_three_loops() {
 /// library (`VAKINT_TEST_P_LIBRARY_1_4`).
 #[test]
 fn open_index_self_energies_close_to_the_reference_on_a_four_loop_sample() {
-    let Some(list) = std::env::var_os("VAKINT_TEST_D6_L4_LIST") else {
-        eprintln!("SKIP: VAKINT_TEST_D6_L4_LIST is not set");
+    let list = std::env::var_os("VAKINT_TEST_D6_L4_LIST");
+    let (Some(list), Some(_)) = (list, root()) else {
+        for name in ["VAKINT_TEST_D6_L4_LIST", "VAKINT_TEST_P_LIBRARY_1_4"] {
+            if std::env::var_os(name).is_none() {
+                eprintln!("SKIP: {name} is not set");
+            }
+        }
         return;
     };
     let only = std::fs::read_to_string(&list)

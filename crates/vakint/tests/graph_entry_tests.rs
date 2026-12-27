@@ -3,8 +3,7 @@
 //!   files): it derives the propagator kind from the graph and equals the
 //!   internal layer (`from_feynkit` branches through `evaluate_factorized`,
 //!   each branch's prefactor once), exactly. Data:
-//!   `VAKINT_TEST_FACTORIZED_DOT_ROOT` (default
-//!   /common/ben/beta/results/prepared); without it the test prints SKIP;
+//!   `VAKINT_TEST_FACTORIZED_DOT_ROOT`; without it the test prints SKIP;
 //! - on GENERATED scalar vacuum graphs with ONE massive line (feynkit-model's
 //!   fixture scalars_2p_3p): it derives the vacuum kind and the massive
 //!   closure, and the value equals the graph's constant numerator times the
@@ -27,9 +26,10 @@ use vakint::{Vakint, refpath, vakint_parse as vk_parse};
 
 #[test]
 fn the_graph_entry_derives_the_propagator_kind_and_equals_the_internal_layer() {
-    let root = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/common/ben/beta/results/prepared"));
+    let Ok(root) = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT").map(PathBuf::from) else {
+        eprintln!("SKIP: VAKINT_TEST_FACTORIZED_DOT_ROOT is not set");
+        return;
+    };
     let directory = root.join("L1");
     if !directory.join("model.json").is_file() {
         eprintln!("SKIP: no DOT data under {}", root.display());

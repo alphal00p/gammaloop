@@ -1,8 +1,7 @@
 //! Contract tests of `vakint::p_integral::factorized` on the beta thread's
 //! background-field B → B self-energy graphs (FeynGen DOT files).
 //!
-//! Data: `$VAKINT_TEST_FACTORIZED_DOT_ROOT/L{1..4}` (default
-//! `/common/ben/beta/results/prepared`, each with `model.json` and
+//! Data: `$VAKINT_TEST_FACTORIZED_DOT_ROOT/L{1..4}` (each with `model.json` and
 //! `diagram-NNNNNN.dot`). Without the data the tests print `SKIP` and pass.
 #![cfg(feature = "feynkit-ingress")]
 
@@ -18,12 +17,11 @@ use vakint::p_integral::factorized::{
 };
 use vakint::p_integral::{FactorizedError, FactorizedNumerator};
 
-const DEFAULT_ROOT: &str = "/common/ben/beta/results/prepared";
-
 fn root() -> Option<PathBuf> {
-    let root = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(DEFAULT_ROOT));
+    let Ok(root) = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT").map(PathBuf::from) else {
+        eprintln!("SKIP: VAKINT_TEST_FACTORIZED_DOT_ROOT is not set");
+        return None;
+    };
     if root.join("L1").join("model.json").is_file() {
         Some(root)
     } else {
@@ -499,7 +497,7 @@ fn factorized_text_sizes_and_timings() {
 fn write_example_records() {
     let Some(root) = root() else { return };
     let Ok(out) = std::env::var("VAKINT_FACTORIZED_EXAMPLES_OUT") else {
-        eprintln!("SKIP: VAKINT_FACTORIZED_EXAMPLES_OUT not set");
+        eprintln!("SKIP: VAKINT_FACTORIZED_EXAMPLES_OUT is not set");
         return;
     };
     let out = PathBuf::from(out);
@@ -643,8 +641,7 @@ fn input_type_branches_contract_like_refpath_at_one_to_three_loops() {
 
 /// `FromFeynkitOptions::loop_sign_in_overall` on the beta thread's REDUCED
 /// five-loop DOT set (the closed-loop sign inside an EVALUATED
-/// `overall_factor`; `$VAKINT_TEST_REDUCED_L5_DOTS`, default
-/// `/common/ben/beta/results/symmetry-generation-20261113/reduced/L5`), through
+/// `overall_factor`; `$VAKINT_TEST_REDUCED_L5_DOTS`), through
 /// the DOT entry `from_feynkit_dot`: with the option every graph is accepted,
 /// `loop_sign` is `(-1)^(closed loops)` and the weight is the graph's
 /// evaluated overall factor times `n_f^(quark loops)` (as the reference path
@@ -654,11 +651,10 @@ fn input_type_branches_contract_like_refpath_at_one_to_three_loops() {
 #[test]
 fn reduced_five_loop_graphs_take_the_loop_sign_from_the_overall_factor() {
     use vakint::refpath;
-    let dir = std::env::var("VAKINT_TEST_REDUCED_L5_DOTS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from("/common/ben/beta/results/symmetry-generation-20261113/reduced/L5")
-        });
+    let Ok(dir) = std::env::var("VAKINT_TEST_REDUCED_L5_DOTS").map(PathBuf::from) else {
+        eprintln!("SKIP: VAKINT_TEST_REDUCED_L5_DOTS is not set");
+        return;
+    };
     if !dir.join("model.json").is_file() {
         eprintln!("SKIP: no reduced L5 DOTs under {}", dir.display());
         return;
@@ -827,8 +823,7 @@ fn the_dot_attribute_scanner_reads_only_graph_attributes() {
 /// `from_feynkit_dot` (in refpath's symbols, `refpath::factorized_colour`)
 /// equal, channel by channel up to the channel's frame sign, the
 /// producer's general-invariant table `c_inv-L1-L5.tsv`
-/// (`$VAKINT_TEST_C_INV_TSV`, default
-/// /common/ben/beta/results/colour-invariants/frame/c_inv-L1-L5.tsv; basis v1:
+/// (`$VAKINT_TEST_C_INV_TSV`; basis v1:
 /// cA, cR, I2R, NA, d44XY = d_X^{abcd} d_Y^{abcd}).
 #[test]
 fn general_invariant_channels_survive_on_the_21_retained_graphs() {
@@ -837,16 +832,17 @@ fn general_invariant_channels_survive_on_the_21_retained_graphs() {
         53617, 53644, 55264, 55270, 55281, 55285, 55331, 55357, 55389, 55402, 55407, 55411, 64362,
         64368, 64393, 64399, 64417, 64430, 64437, 64919, 64927,
     ];
-    let dir = std::env::var("VAKINT_TEST_REDUCED_L5_DOTS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from("/common/ben/beta/results/symmetry-generation-20261113/reduced/L5")
-        });
-    let table = std::env::var("VAKINT_TEST_C_INV_TSV")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from("/common/ben/beta/results/colour-invariants/frame/c_inv-L1-L5.tsv")
-        });
+    let dir = std::env::var("VAKINT_TEST_REDUCED_L5_DOTS").map(PathBuf::from);
+    let table = std::env::var("VAKINT_TEST_C_INV_TSV").map(PathBuf::from);
+    if dir.is_err() {
+        eprintln!("SKIP: VAKINT_TEST_REDUCED_L5_DOTS is not set");
+    }
+    if table.is_err() {
+        eprintln!("SKIP: VAKINT_TEST_C_INV_TSV is not set");
+    }
+    let (Ok(dir), Ok(table)) = (dir, table) else {
+        return;
+    };
     if !dir.join("model.json").is_file() || !table.is_file() {
         eprintln!("SKIP: no reduced L5 DOTs or no c_inv table");
         return;

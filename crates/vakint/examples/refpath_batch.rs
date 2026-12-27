@@ -1905,11 +1905,11 @@ mod tests {
     }
 
     fn l1() -> Option<PathBuf> {
-        let dir = PathBuf::from(
-            std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT")
-                .unwrap_or_else(|_| "/common/ben/beta/results/prepared".into()),
-        )
-        .join("L1");
+        let Ok(root) = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT") else {
+            eprintln!("SKIP: VAKINT_TEST_FACTORIZED_DOT_ROOT is not set");
+            return None;
+        };
+        let dir = PathBuf::from(root).join("L1");
         if dir.join("model.json").is_file() {
             Some(dir)
         } else {
@@ -2040,9 +2040,11 @@ mod tests {
     /// L1 and L2 prepared graphs. Needs the 1-4 loop p package (`VAKINT_TEST_P_LIBRARY_1_4`).
     #[test]
     fn refinalised_records_equal_full_evaluations_at_one_and_two_loops() {
-        let Some(l1) = l1() else { return };
-        let Some(library) = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4").map(PathBuf::from) else {
-            eprintln!("SKIP: VAKINT_TEST_P_LIBRARY_1_4 unset");
+        let library = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4").map(PathBuf::from);
+        if library.is_none() {
+            eprintln!("SKIP: VAKINT_TEST_P_LIBRARY_1_4 is not set");
+        }
+        let (Some(l1), Some(library)) = (l1(), library) else {
             return;
         };
         let l2 = l1.with_file_name("L2");

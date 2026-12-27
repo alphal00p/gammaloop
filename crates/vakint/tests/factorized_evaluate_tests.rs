@@ -9,8 +9,7 @@
 //! (3) what RustRed receives (`p_gate` views, zero-sector keys dropped) summed
 //! over the branches against refpath's view of the summed numerator.
 //!
-//! Data: the DOT root (`VAKINT_TEST_FACTORIZED_DOT_ROOT`, default
-//! `/common/ben/beta/results/prepared`), the archive root
+//! Data: the DOT root (`VAKINT_TEST_FACTORIZED_DOT_ROOT`), the archive root
 //! (`VAKINT_TEST_REFPATH_REFERENCE`, lane refpath's), the p library of
 //! the archive (`VAKINT_TEST_P_LIBRARY_1_4`, else the built-in one). Without
 //! the DOT data the test prints SKIP and passes; without an archive it checks
@@ -34,12 +33,11 @@ use vakint::p_integral::factorized::{
 use vakint::refpath::{self, Projection, RunOptions};
 use vakint::rustred_evaluation::p_gate::{self, GateView};
 
-const DEFAULT_ROOT: &str = "/common/ben/beta/results/prepared";
-
 fn root() -> Option<PathBuf> {
-    let root = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(DEFAULT_ROOT));
+    let Ok(root) = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT").map(PathBuf::from) else {
+        eprintln!("SKIP: VAKINT_TEST_FACTORIZED_DOT_ROOT is not set");
+        return None;
+    };
     if root.join("L1").join("model.json").is_file() {
         Some(root)
     } else {
