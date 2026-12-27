@@ -1495,12 +1495,23 @@
       { key: "gghhh", scale: 57, layer: 2 },
       { key: "doubleTri", scale: 66, layer: 3, precut: 0 },
     ];
+    // A wider desktop stage adds these, in order, mostly behind the copy and
+    // the foreground; mobile shows only the master list.
     const EXTRA_POOL = [
+      { key: "sunrise", scale: 46, layer: 0 },
+      { key: "box1L", scale: 49, layer: 1 },
       { key: "kite", scale: 50, layer: 0 },
-      { key: "doubleBox", scale: 55, layer: 1 },
-      { key: "box1L", scale: 49, layer: 0 },
-      { key: "pentabox", scale: 56, layer: 1 },
-      { key: "hgg", scale: 48, layer: 0 },
+      { key: "doubleBox", scale: 54, layer: 2 },
+      { key: "epem", scale: 48, layer: 0 },
+      { key: "hgg", scale: 48, layer: 1 },
+      { key: "bubble", scale: 45, layer: 1 },
+      { key: "ttBox", scale: 49, layer: 0 },
+      { key: "pentabox", scale: 55, layer: 1 },
+      { key: "doubleBubble", scale: 46, layer: 1 },
+      { key: "ggH", scale: 47, layer: 0 },
+      { key: "crossedBox", scale: 53, layer: 2 },
+      { key: "tripleBox", scale: 52, layer: 1 },
+      { key: "gghhh", scale: 55, layer: 0 },
     ];
 
     const f1 = (value) => value.toFixed(1);
@@ -1860,12 +1871,6 @@
       return rects;
     };
 
-    const distToRect = (px, py, r) => {
-      const cx = Math.max(r.x0, Math.min(r.x1, px));
-      const cy = Math.max(r.y0, Math.min(r.y1, py));
-      return [px - cx, py - cy, Math.hypot(px - cx, py - cy)];
-    };
-
     const inExclusion = (px, py, rects, padX = 10, padY = 8) => rects.some(
       (r) => px >= r.x0 - padX && px <= r.x1 + padX && py >= r.y0 - padY && py <= r.y1 + padY,
     );
@@ -1875,7 +1880,9 @@
       const excl = measureCopyExclusions(isMobile);
       lastLineRects = excl;
       const areaT = isMobile ? 0 : Math.max(0, Math.min(1, (W * H - 900 * 440) / (1312 * 560 - 900 * 440)));
-      const extraCount = isMobile ? 0 : Math.round(areaT * EXTRA_POOL.length);
+      // About one more diagram per 29k px² of stage past 230k px²: six at
+      // 900 × 440, the whole pool from 1312 × 504.
+      const extraCount = isMobile ? 0 : Math.max(0, Math.min(EXTRA_POOL.length, Math.round((W * H - 230000) / 29000)));
       // `slot` names an entry across rebuilds, whichever extras the area adds.
       const list = [
         ...EXTRA_POOL.slice(0, extraCount).map((raw, i) => ({ ...raw, slot: `extra${i}` })),
@@ -1885,7 +1892,7 @@
         ? Math.min(1.0, W / 420)
         : Math.max(0.92, Math.min(1.38, Math.sqrt((W * H) / (860 * 420))));
       const scaleBoost = isMobile ? PILE_CFG.scaleBoost : PILE_CFG.scaleBoost + areaT * 0.10;
-      const clearance = isMobile ? PILE_CFG.clearance : 0.50 - areaT * 0.04;
+      const clearance = isMobile ? PILE_CFG.clearance : 0.47 - areaT * 0.05;
       const lloydPasses = isMobile ? 12 : Math.round(7 - areaT * 2);
       const edgeBleedR = isMobile ? 0.55 : 0.44 - areaT * 0.08;
       const layerOp = isMobile ? PILE_CFG.layerOp : PILE_CFG.desktopLayerOp;
@@ -1917,25 +1924,37 @@
         const j = Math.floor(rand() * (i + 1));
         [order[i], order[j]] = [order[j], order[i]];
       }
-      const seeded = [pts[heroIdx]];
+      // Farthest-point seeding, where another copy of the same diagram counts
+      // as twice as close, so that repeats spread over the stage.
+      const seeded = [heroIdx];
       for (const idx of order) {
         let bestPt = samples[0], bestD = -1;
         for (let k = 0; k < 28; k += 1) {
           const cand = samples[Math.floor(rand() * samples.length)];
           let md = Infinity;
-          for (const sp of seeded) md = Math.min(md, Math.hypot(cand[0] - sp[0], cand[1] - sp[1]));
+          for (const sj of seeded) {
+            const sp = pts[sj];
+            const d2 = (cand[0] - sp[0]) ** 2 + (cand[1] - sp[1]) ** 2;
+            md = Math.min(md, list[sj].key === list[idx].key ? d2 * 0.25 : d2);
+          }
           if (md > bestD) { bestD = md; bestPt = cand; }
         }
         pts[idx] = [bestPt[0], bestPt[1]];
-        seeded.push(pts[idx]);
+        seeded.push(idx);
       }
 
+      // Weighted Lloyd relaxation on squared distances: larger diagrams claim
+      // more of the stage.
+      const invW2 = Float64Array.from(list, (raw) => (50 / raw.scale) ** 2);
+      const px = new Float64Array(n), py = new Float64Array(n);
       for (let pass = 0; pass < lloydPasses; pass += 1) {
         const sumX = new Float64Array(n), sumY = new Float64Array(n), cnt = new Float64Array(n);
+        for (let i = 0; i < n; i += 1) { px[i] = pts[i][0]; py[i] = pts[i][1]; }
         for (const [sx, sy] of samples) {
           let best = 0, bestD = Infinity;
           for (let i = 0; i < n; i += 1) {
-            const d = Math.hypot(sx - pts[i][0], sy - pts[i][1]) / (list[i].scale / 50);
+            const ex = sx - px[i], ey = sy - py[i];
+            const d = (ex * ex + ey * ey) * invW2[i];
             if (d < bestD) { bestD = d; best = i; }
           }
           sumX[best] += sx; sumY[best] += sy; cnt[best] += 1;
@@ -1972,7 +1991,8 @@
             const sx = (a.hx + b.hx) * clearance;
             const sy = (a.hy + b.hy) * clearance;
             const nx = dx / sx, ny = dy / sy;
-            const dist = Math.hypot(nx, ny) || 0.001;
+            if (Math.abs(nx) >= 1 || Math.abs(ny) >= 1) continue;
+            const dist = Math.sqrt(nx * nx + ny * ny) || 0.001;
             if (dist < 1.0) {
               const push = (1.0 - dist) * 0.24;
               const fx = (nx / dist) * push * sx;
@@ -1986,16 +2006,21 @@
         }
         for (const a of items) {
           const isForeground = a.isHero || a.layer >= 2;
-          const factorX = isForeground ? 0.78 : 0.42;
-          const factorY = isForeground ? 0.74 : 0.36;
+          const factorX = isForeground ? 0.82 : 0.42;
+          const factorY = isForeground ? 0.80 : 0.36;
           const marginX = isForeground ? 10 : 4;
           const marginY = isForeground ? 8 : 3;
           for (const r of excl) {
-            const [dx, dy] = distToRect(a.cx, a.cy, r);
-            const padX = a.hx * factorX + marginX;
-            const padY = a.hy * factorY + marginY;
+            // The foreground keeps a little more air around the buttons.
+            const air = isForeground && r.kind === "btn" ? 12 : 0;
+            const padX = a.hx * factorX + marginX + air;
+            const padY = a.hy * factorY + marginY + air;
+            // The offset from the copy's box to the diagram's centre.
+            const dx = a.cx - Math.max(r.x0, Math.min(r.x1, a.cx));
+            const dy = a.cy - Math.max(r.y0, Math.min(r.y1, a.cy));
             const nx = dx / padX, ny = dy / padY;
-            const ed = Math.hypot(nx, ny);
+            if (Math.abs(nx) >= 1 || Math.abs(ny) >= 1) continue;
+            const ed = Math.sqrt(nx * nx + ny * ny);
             if (ed < 1.0) {
               if (ed < 0.01) a.cx = r.x1 + padX;
               else {
@@ -2023,6 +2048,18 @@
           }
         }
       }
+      // A foreground diagram that the pile still squeezes against the copy
+      // falls back to the midground, dimmed and unlabelled behind the scrim.
+      for (const a of items) {
+        if (a.isHero || a.layer < 2) continue;
+        const padX = a.hx * 0.82 + 10, padY = a.hy * 0.80 + 8;
+        const squeezed = excl.some((r) => {
+          const nx = (a.cx - Math.max(r.x0, Math.min(r.x1, a.cx))) / padX;
+          const ny = (a.cy - Math.max(r.y0, Math.min(r.y1, a.cy))) / padY;
+          return nx * nx + ny * ny < 0.85 * 0.85;
+        });
+        if (squeezed) Object.assign(a, { layer: 1, op: layerOp[1] });
+      }
       return items;
     };
 
@@ -2037,12 +2074,21 @@
     let lastSizeKey = "";
     let kernel = null;
     let kernelRequested = false;
+    // Whether the kernel has solved a cut once, and the idle warm-up that would.
+    let kernelWarmed = false;
+    let warmIdle = null;
     // The diagram with keyboard focus, and the one that Tab reaches in the pile.
     let focusedG = null;
     let rovingG = null;
-    // The stage's layers: the copy's mask, the diagrams, and the blade.
-    let defsLayer = null, pileLayer = null, bladeLayer = null;
+    // The stage's layers: the scrim's blur, the diagrams, the scrim under the
+    // copy, and the blade with its one line; and what the scrim was drawn for.
+    let stageDefs = null, pileLayer = null, scrimLayer = null, bladeLayer = null, bladeLine = null;
+    let scrimShown = "";
     let pileOrder = "";
+    // The latest pointer move not yet applied: moves apply once a frame.
+    let pendingMove = null, moveRaf = null;
+    // Page to stage coordinates, until scrolling or layout may move the stage.
+    let screenToStage = null;
     // When a pointer last went down, up or away on the stage.
     let lastPointer = -Infinity;
 
@@ -2267,9 +2313,11 @@
         .map(([low, high, size]) => low < CUT_MARGIN - 1e-6 || high > size - CUT_MARGIN + 1e-6);
     };
 
-    // Propagators that a stroke crosses.
+    // Propagators that a stroke crosses; none if it misses the diagram's box.
     const hitEdges = (g, x1, y1, x2, y2) => {
-      const { geom } = drawing(g);
+      const { geom, box } = drawing(g);
+      if (Math.max(x1, x2) < box[0] || Math.min(x1, x2) > box[2]
+        || Math.max(y1, y2) < box[1] || Math.min(y1, y2) > box[3]) return new Set();
       return new Set(g.spec.edges.flatMap((edge, index) => {
         if (!edge.internal) return [];
         const points = geom.edges[index];
@@ -2384,6 +2432,7 @@
       }
       try {
         const opened = kernel.open(request);
+        kernelWarmed = true;
         g.session = { handle: opened.handle, frames: 0 };
         showFrame(g, opened.frame);
       } catch (error) {
@@ -2513,6 +2562,7 @@
 
     const tick = () => {
       animRaf = null;
+      flushFrameMove();
       if (reducedMotion.matches) {
         graphs.forEach(finishMotion);
         renderAll();
@@ -2560,6 +2610,37 @@
       if (!animRaf && !signal?.aborted) animRaf = requestAnimationFrame(tick);
     };
 
+    // The kernel compiles its solver as it first runs it, which would stall
+    // the first cut for a few frames: solve one step of a cut while the page
+    // is idle instead, unless a cut already has. Warming up only saves time,
+    // so its failure leaves the kernel and the visitor's cuts alone.
+    const warmKernel = () => {
+      warmIdle = null;
+      const g = graphs.find((other) => other.cfg.isHero) ?? graphs[0];
+      if (!kernel || kernelWarmed || !g || signal?.aborted || graphs.some((other) => other.session)) return;
+      kernelWarmed = true;
+      let opened = null;
+      try {
+        opened = kernel.open({
+          dot: g.spec.dot,
+          solver: g.spec.solver,
+          start: { nodes: g.spec.layout.nodes, edges: g.spec.layout.anchors },
+          edge_attributes: Object.fromEntries((g.spec.cuts[0]?.edges ?? [])
+            .map((index) => [index, { cut: "R", "spring-length": RELAX.spring }])),
+        });
+        kernel.request("pg_step", opened.handle, RELAX.iterations);
+      } catch (error) {
+        console.warn("Hero diagrams: the Linnet kernel did not warm up, the first cut may stall.", error);
+      } finally {
+        if (opened) try { kernel.call("pg_drop", opened.handle); } catch {}
+      }
+    };
+    // Run `callback` once the page is idle, or after `delay` ms where pages
+    // have no idle callbacks; the handle cancels it.
+    const whenIdle = (callback, timeout, delay) => (window.requestIdleCallback
+      ? { id: window.requestIdleCallback(callback, { timeout }), cancel: window.cancelIdleCallback }
+      : { id: setTimeout(callback, delay), cancel: clearTimeout });
+
     const requestKernel = () => {
       if (kernelRequested || signal?.aborted) return;
       kernelRequested = true;
@@ -2575,6 +2656,7 @@
             g.cut.deferred = false;
             relax(g);
           });
+          warmIdle = whenIdle(warmKernel, 2000, 300);
         })
         .catch((error) => console.warn("Hero diagrams: no Linnet kernel, cuts cleave rigidly.", error));
     };
@@ -2586,13 +2668,33 @@
         : g.cycleIdx >= 0 ? `${cutTitle(g)}, canonical cut ${g.cycleIdx + 1} of ${cuts}` : cutTitle(g);
       return `${g.spec.name} (${g.spec.order}), ${state}; Enter or Space cycles its cuts`;
     };
-    // Put `ordered` in that order without moving the element that has focus,
-    // which moving would lose.
+    // Put `ordered`, the children of `parent`, in that order without moving
+    // the element that has focus, which moving would lose. Every move redraws
+    // a diagram, so the longest run already in order through the focused
+    // element stays where it is, and only the others move.
     const arrange = (parent, ordered) => {
-      const at = Math.max(0, ordered.indexOf(document.activeElement));
-      if (ordered[at].parentNode !== parent) parent.append(ordered[at]);
-      for (let i = at - 1; i >= 0; i -= 1) parent.insertBefore(ordered[i], ordered[i + 1]);
-      for (let i = at + 1; i < ordered.length; i += 1) ordered[i - 1].after(ordered[i]);
+      const place = new Map([...parent.children].map((el, i) => [el, i]));
+      const at = ordered.map((el) => place.get(el) ?? -1);
+      const focused = ordered.indexOf(document.activeElement);
+      // `run[i]` is the length of the longest such run ending at `i`, which
+      // past the focused element must pass through it; `prev[i]` its last.
+      const run = ordered.map(() => 0), prev = ordered.map(() => -1);
+      let last = -1;
+      ordered.forEach((_, i) => {
+        if (at[i] < 0) return;
+        if (focused < 0 || i <= focused) run[i] = 1;
+        for (let j = i > focused && focused >= 0 ? focused : 0; j < i; j += 1) {
+          if (run[j] && at[j] < at[i] && run[j] + 1 > run[i]) { run[i] = run[j] + 1; prev[i] = j; }
+        }
+        if (run[i] && (focused < 0 || i >= focused) && (last < 0 || run[i] > run[last])) last = i;
+      });
+      const stays = new Set();
+      for (let i = last; i >= 0; i = prev[i]) stays.add(i);
+      let next = null;
+      for (let i = ordered.length - 1; i >= 0; i -= 1) {
+        if (!stays.has(i)) parent.insertBefore(ordered[i], next);
+        next = ordered[i];
+      }
     };
     // Tab reaches one diagram of the pile, the last one focused; the arrow keys
     // move between them from left to right.
@@ -2654,12 +2756,31 @@
       const slot = (focusedG ?? rovingG)?.cfg.slot;
       const hadFocus = Boolean(focusedG);
       focusedG = null;
-      [defsLayer, pileLayer, bladeLayer] = ["defs", "g", "g"].map((tag) => document.createElementNS(SVG_NS, tag));
+      [stageDefs, pileLayer, scrimLayer, bladeLayer, bladeLine] = ["defs", "g", "g", "g", "line"].map((tag) => document.createElementNS(SVG_NS, tag));
+      scrimLayer.setAttribute("class", "scrim-layer");
+      bladeLayer.setAttribute("class", "blade-layer");
+      bladeLine.setAttribute("class", "cut-line live");
       graphs.forEach((g) => { g.el = graphElement(g); });
+      scrimShown = "";
       pileOrder = "";
-      svg.replaceChildren(defsLayer, pileLayer, bladeLayer);
+      svg.replaceChildren(stageDefs, pileLayer, scrimLayer, bladeLayer);
       setRoving(graphs.find((g) => g.cfg.slot === slot) ?? graphs.find((g) => g.cfg.isHero) ?? graphs[0] ?? null);
       return hadFocus;
+    };
+
+    // The pile fades under the copy's lines behind a scrim of the page's own
+    // colour, blurred at its edges: the scrim stays still, so only the parts
+    // of the pile under the copy repaint it, where a mask on the whole pile
+    // would blur again for every part that repaints. Its blur sits in the
+    // stage's own <defs>, outside the promoted scrim layer.
+    const SCRIM_BLUR = `<filter id="hero-copy-blur" x="-15%" y="-15%" width="130%" height="130%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="9"/></filter>`;
+    const copyScrim = () => {
+      const rects = lastLineRects.map((r) => {
+        const px = r.kind === "h1" ? 12 : 10;
+        const py = r.kind === "h1" ? 6 : 5;
+        return `<rect x="${f1(r.x0 - px)}" y="${f1(r.y0 - py)}" width="${f1(r.x1 - r.x0 + px * 2)}" height="${f1(r.y1 - r.y0 + py * 2)}" rx="6"/>`;
+      }).join("");
+      return `<g class="copy-scrim" filter="url(#hero-copy-blur)">${rects}</g>`;
     };
 
     const renderAll = () => {
@@ -2678,18 +2799,12 @@
       });
       const anyHovered = hoveredIdx !== -1 && !blade;
       const isDesktop = !mobileQuery.matches;
-      let maskDefs = "";
-      if (isDesktop && lastLineRects.length) {
-        const holes = lastLineRects.map((r) => {
-          const px = r.kind === "h1" ? 12 : 10;
-          const py = r.kind === "h1" ? 6 : 5;
-          return `<rect x="${f1(r.x0 - px)}" y="${f1(r.y0 - py)}" width="${f1(r.x1 - r.x0 + px * 2)}" height="${f1(r.y1 - r.y0 + py * 2)}" rx="6" fill="#3d3d3d"/>`;
-        }).join("");
-        maskDefs = `<filter id="hero-mask-blur" x="-15%" y="-15%" width="130%" height="130%"><feGaussianBlur stdDeviation="9"/></filter><mask id="hero-text-mask" maskUnits="userSpaceOnUse"><rect x="0" y="0" width="${viewW}" height="${viewH}" fill="#fff"/><g filter="url(#hero-mask-blur)">${holes}</g></mask>`;
+      const scrimKey = isDesktop ? copyKey(lastLineRects) : "";
+      if (scrimKey !== scrimShown) {
+        if (scrimKey && !stageDefs.firstChild) stageDefs.innerHTML = SCRIM_BLUR;
+        scrimLayer.innerHTML = scrimKey ? copyScrim() : "";
+        scrimShown = scrimKey;
       }
-      if (defsLayer.innerHTML !== maskDefs) defsLayer.innerHTML = maskDefs;
-      if (maskDefs) pileLayer.setAttribute("mask", "url(#hero-text-mask)");
-      else pileLayer.removeAttribute("mask");
 
       let moving = false;
       drawOrder.forEach((idx) => {
@@ -2715,16 +2830,29 @@
         }
         if (Math.hypot(g.nudgeTarget[0] - g.nudge[0], g.nudgeTarget[1] - g.nudge[1]) > 0.25) moving = true;
         g.shown = true;
+        const opacity = op.toFixed(2);
+        if (g.opacity !== opacity) {
+          g.el.style.opacity = opacity;
+          g.opacity = opacity;
+        }
+        const label = graphLabel(g);
+        if (g.el.getAttribute("aria-label") !== label) g.el.setAttribute("aria-label", label);
+
+        // A hovered diagram at rest hints at its first canonical cut with
+        // Linnest's own curve for it.
+        const hint = g.spec.cuts[0]?.marks;
+        const hinted = idx === hoveredIdx && !g.cut && !blade && hint && g.layout === g.spec.layout && !cleaveShifts(g);
+        // The markup changes only with the drawing and how it shows; most
+        // diagrams keep theirs from frame to frame.
+        const look = `${hinted ? 1 : 0}${isTop ? 1 : 0}:${preview ? [...preview].join(",") : ""}:${viewW}x${viewH}`;
+        if (g.markup === drawn && g.look === look) return;
+        g.markup = drawn;
+        g.look = look;
         const { geom, edges, cut, box } = drawn;
         const [gx, gy] = centerOf(g);
 
         let html = "";
-        // A hovered diagram at rest hints at its first canonical cut with
-        // Linnest's own curve for it.
-        const hint = g.spec.cuts[0]?.marks;
-        if (idx === hoveredIdx && !g.cut && !blade && hint && g.layout === g.spec.layout && !cleaveShifts(g)) {
-          html += `<path class="cut-line ghost" d="${pathD(mapSegments(hint.curve, pageMap(g)))}"/>`;
-        }
+        if (hinted) html += `<path class="cut-line ghost" d="${pathD(mapSegments(hint.curve, pageMap(g)))}"/>`;
 
         const width = (edge) => (edge.particle === "fermion" ? WP.massive : WP.massless) * (0.80 + 0.20 * sc);
         if (isTop) {
@@ -2783,19 +2911,22 @@
         if (x1 > x0 && y1 > y0) {
           html += `<rect class="g-focus" x="${f1(x0)}" y="${f1(y0)}" width="${f1(x1 - x0)}" height="${f1(y1 - y0)}" rx="8"/>`;
         }
-        g.el.setAttribute("style", `opacity:${op.toFixed(2)}`);
         g.el.innerHTML = html;
-        const label = graphLabel(g);
-        if (g.el.getAttribute("aria-label") !== label) g.el.setAttribute("aria-label", label);
       });
       const order = drawOrder.join(",");
       if (order !== pileOrder) {
         arrange(pileLayer, drawOrder.map((idx) => graphs[idx].el));
         pileOrder = order;
       }
-      bladeLayer.innerHTML = blade
-        ? `<line class="cut-line live" x1="${f1(blade.x1)}" y1="${f1(blade.y1)}" x2="${f1(blade.x2)}" y2="${f1(blade.y2)}"/>`
-        : "";
+      if (blade) {
+        const ends = { x1: blade.x1, y1: blade.y1, x2: blade.x2, y2: blade.y2 };
+        for (const [name, value] of Object.entries(ends)) {
+          if (bladeLine.getAttribute(name) !== f1(value)) bladeLine.setAttribute(name, f1(value));
+        }
+        if (bladeLine.parentNode !== bladeLayer) bladeLayer.append(bladeLine);
+      } else {
+        bladeLine.remove();
+      }
       if (moving) startAnim();
     };
 
@@ -2880,6 +3011,8 @@
           layout: spec.layout, cut: null, cycleIdx: -1, rigid: null, cleave: 0, cleaveTarget: 0,
           session: null, healing: null, relaxed: false, version: 0, drawn: null,
           nudge: [0, 0], nudgeTarget: [0, 0], shown: false, el: null,
+          // What its element shows: the drawing, how, and how opaque.
+          markup: null, look: "", opacity: "",
         };
         const old = preserve ? previous.get(cfg.slot) ?? slotStates.get(cfg.slot) : null;
         slotStates.delete(cfg.slot);
@@ -2899,6 +3032,7 @@
         if (relax(g)) g.cut.deferred = false;
       });
       lastCopyKey = copyKey(lastLineRects);
+      forgetStagePlace();
       const hadFocus = mountPile();
       hoveredIdx = -1;
       renderAll();
@@ -2909,12 +3043,16 @@
       if (cutG) announceCut(cutG);
     };
 
-    const svgPt = (event) => {
-      const pt = svg.createSVGPoint();
-      pt.x = event.clientX; pt.y = event.clientY;
-      const ctm = svg.getScreenCTM();
-      return ctm ? pt.matrixTransform(ctm.inverse()) : { x: viewW * 0.5, y: viewH * 0.5 };
+    // A pointer's stage coordinates. Reading the stage's place on the page
+    // can force a layout, so it is read again only once it may have moved.
+    const svgPt = ({ clientX, clientY }) => {
+      screenToStage ??= svg.getScreenCTM()?.inverse() ?? null;
+      const m = screenToStage;
+      return m
+        ? { x: m.a * clientX + m.c * clientY + m.e, y: m.b * clientX + m.d * clientY + m.f }
+        : { x: viewW * 0.5, y: viewH * 0.5 };
     };
+    const forgetStagePlace = () => { screenToStage = null; };
 
     const findNearestGraph = (p) => {
       let best = -1, bestScore = Infinity;
@@ -2950,6 +3088,7 @@
       else delete heroSliceStage.dataset.sliceMode;
       modeBtn?.setAttribute("aria-pressed", String(sliceMode));
       if (!sliceMode && blade) {
+        dropMove();
         blade = null;
         renderAll();
       }
@@ -2959,9 +3098,61 @@
       }
     };
 
-    svg.addEventListener("pointerenter", requestKernel, listen);
+    // Apply a pointer move: the blade follows it, or the hover moves with it.
+    // Whether the stage needs drawing again.
+    const applyMove = (move) => {
+      const p = svgPt(move);
+      if (blade) {
+        if (blade.pointerId !== move.pointerId) return false;
+        blade.x2 = p.x; blade.y2 = p.y;
+        if (Math.hypot(blade.x2 - blade.x1, blade.y2 - blade.y1) > 10) blade.moved = true;
+        return true;
+      }
+      const hit = findNearestGraph(p);
+      if (hit === hoveredIdx) return false;
+      hoveredIdx = hit;
+      if (hit >= 0) {
+        const g = graphs[hit];
+        if (g.cut) announceCut(g);
+        else setReadout("", `${g.spec.name} (${g.spec.order})`);
+      }
+      return true;
+    };
+    const dropMove = () => {
+      if (moveRaf) cancelAnimationFrame(moveRaf);
+      moveRaf = null;
+      pendingMove = null;
+    };
+    // Apply the pending move, or a later one, now. Whether the stage needs
+    // drawing again.
+    const flushMove = (move = pendingMove) => {
+      dropMove();
+      return Boolean(move) && applyMove(move);
+    };
+    // Once a frame, before the stage draws, its place is read again: a shift
+    // of the page around it, such as a late font above it, moves it unseen.
+    const flushFrameMove = () => {
+      forgetStagePlace();
+      return flushMove();
+    };
+    // Pointers can move many times a frame; only the latest move applies.
+    const queueMove = ({ pointerId, clientX, clientY }) => {
+      pendingMove = { pointerId, clientX, clientY };
+      if (moveRaf || signal?.aborted) return;
+      moveRaf = requestAnimationFrame(() => {
+        moveRaf = null;
+        if (flushFrameMove()) renderAll();
+      });
+    };
+    document.addEventListener("scroll", forgetStagePlace, { capture: true, passive: true, signal });
+
+    svg.addEventListener("pointerenter", () => {
+      forgetStagePlace();
+      requestKernel();
+    }, listen);
     svg.addEventListener("pointerdown", (event) => {
       lastPointer = performance.now();
+      forgetStagePlace();
       requestKernel();
       // One blade at a time: a second finger neither starts nor ends it.
       if (blade && blade.pointerId !== event.pointerId) return;
@@ -2984,6 +3175,10 @@
       }
       event.preventDefault();
       try { svg.setPointerCapture(event.pointerId); } catch {}
+      // A move not yet applied first takes the hover to the diagram under the
+      // pointer, where the blade leaves it once it goes up.
+      if (event.pointerType === "touch") dropMove();
+      else flushMove(event);
       const p = svgPt(event);
       blade = { pointerId: event.pointerId, x1: p.x, y1: p.y, x2: p.x, y2: p.y, moved: false };
       renderAll();
@@ -2997,28 +3192,19 @@
         }
         return;
       }
-      if (blade && blade.pointerId !== event.pointerId) return;
-      const p = svgPt(event);
-      if (blade) {
-        blade.x2 = p.x; blade.y2 = p.y;
-        if (Math.hypot(blade.x2 - blade.x1, blade.y2 - blade.y1) > 10) blade.moved = true;
-        renderAll();
-        return;
+      if (blade ? blade.pointerId !== event.pointerId : event.pointerType === "touch") return;
+      // Only the latest move of a frame applies, so a drag that goes out and
+      // back within one frame counts as a drag here, not as a click.
+      if (blade && !blade.moved) {
+        const p = svgPt(event);
+        if (Math.hypot(p.x - blade.x1, p.y - blade.y1) > 10) blade.moved = true;
       }
-      if (event.pointerType === "touch") return;
-      const hit = findNearestGraph(p);
-      if (hit !== hoveredIdx) {
-        hoveredIdx = hit;
-        if (hit >= 0) {
-          const g = graphs[hit];
-          if (g.cut) announceCut(g);
-          else setReadout("", `${g.spec.name} (${g.spec.order})`);
-        }
-        renderAll();
-      }
+      queueMove(event);
     }, listen);
     svg.addEventListener("pointerleave", () => {
-      if (!blade && hoveredIdx !== -1) { hoveredIdx = -1; renderAll(); }
+      if (blade) return;
+      dropMove();
+      if (hoveredIdx !== -1) { hoveredIdx = -1; renderAll(); }
     }, listen);
     const finishBlade = () => {
       if (!blade) return;
@@ -3055,7 +3241,12 @@
         }
         return;
       }
-      if (blade?.pointerId === event.pointerId) finishBlade();
+      if (blade?.pointerId !== event.pointerId) return;
+      // A flick can go down, move and up within one frame: the blade ends
+      // where the pointer went up, on the stage as it is placed now.
+      forgetStagePlace();
+      flushMove(event);
+      finishBlade();
     }, listen);
     // A cancelled gesture (a scroll, a palm, the browser taking over) cuts nothing.
     svg.addEventListener("pointercancel", (event) => {
@@ -3065,6 +3256,7 @@
         return;
       }
       if (blade?.pointerId !== event.pointerId) return;
+      dropMove();
       blade = null;
       try { svg.releasePointerCapture(event.pointerId); } catch {}
       renderAll();
@@ -3090,20 +3282,22 @@
     }, listen);
 
     const maybeRebuild = () => {
+      forgetStagePlace();
       if (sizeKey() !== lastSizeKey) rebuild(true);
     };
     const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(maybeRebuild) : null;
     resizeObserver?.observe(heroSliceStage);
     window.addEventListener("resize", maybeRebuild, listen);
     // The kernel loads while the page is idle, or at the first pointer.
-    const idle = window.requestIdleCallback
-      ? { id: window.requestIdleCallback(requestKernel, { timeout: 4000 }), cancel: window.cancelIdleCallback }
-      : { id: setTimeout(requestKernel, 1500), cancel: clearTimeout };
+    const idle = whenIdle(requestKernel, 4000, 1500);
     signal?.addEventListener("abort", () => {
       idle.cancel.call(window, idle.id);
+      warmIdle?.cancel.call(window, warmIdle.id);
+      warmIdle = null;
       resizeObserver?.disconnect();
       if (animRaf) cancelAnimationFrame(animRaf);
       animRaf = null;
+      dropMove();
       graphs.forEach(dropSession);
       slotStates.clear();
       delete heroSliceStage.dataset.heroSliceReady;
@@ -3129,6 +3323,7 @@
     // A late font can move the copy the pile keeps clear of; place it again
     // only then, and keep what the visitor cut or healed.
     document.fonts?.ready?.then(() => {
+      forgetStagePlace();
       if (signal?.aborted || !graphs.length) return;
       if (sizeKey() !== lastSizeKey || copyKey(measureCopyExclusions(mobileQuery.matches)) !== lastCopyKey) rebuild(true);
     });
