@@ -821,6 +821,14 @@ impl Parameter {
     }
 }
 
+/// The kinds of anticommuting legs of a vertex rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnticommutingLeg {
+    Antiparticle,
+    SelfConjugate,
+    Particle,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VertexRule {
     pub name: String,
@@ -831,6 +839,56 @@ pub struct VertexRule {
 }
 
 impl VertexRule {
+    /// Whether the fermion sign of a graph with this rule is defined.
+    ///
+    /// That sign counts closed lines and orders open ones, so the rule must continue at most one
+    /// line of anticommuting fields and direct it: it has no anticommuting leg, or exactly one
+    /// antiparticle and one particle, neither of them self-conjugate.
+    ///
+    /// ```
+    /// use feynkit_model::{Model, ModelError};
+    /// let model = Model::standard_model();
+    /// for rule in model.vertex_rules() {
+    ///     assert!(rule.has_graph_sign(&model)?, "{}", rule.name);
+    /// }
+    /// # Ok::<(), ModelError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `model` must be the model of this rule. A rule knows its particles only by their numbers:
+    /// returns [`ModelError::NotFound`] if `model` has no particle with one of these numbers.
+    /// Another model is not noticed otherwise.
+    pub fn has_graph_sign(&self, model: &Model) -> Result<bool, ModelError> {
+        let legs = self.anticommuting_legs(model)?;
+        Ok(legs.is_empty()
+            || legs.len() == 2
+                && legs.values().any(|leg| *leg == AnticommutingLeg::Particle)
+                && (legs.values()).any(|leg| *leg == AnticommutingLeg::Antiparticle))
+    }
+
+    /// The anticommuting legs by their positions.
+    fn anticommuting_legs(
+        &self,
+        model: &Model,
+    ) -> Result<BTreeMap<usize, AnticommutingLeg>, ModelError> {
+        let mut legs = BTreeMap::new();
+        for (position, &id) in self.particles.iter().enumerate() {
+            let particle = model.particle_by_id(id)?;
+            if particle.is_anticommutating() {
+                let leg = if model.particle_is_self_conjugate(id) {
+                    AnticommutingLeg::SelfConjugate
+                } else if particle.is_antiparticle() {
+                    AnticommutingLeg::Antiparticle
+                } else {
+                    AnticommutingLeg::Particle
+                };
+                legs.insert(position, leg);
+            }
+        }
+        Ok(legs)
+    }
+
     /// Return the largest power of every coupling order represented by an
     /// entry in this vertex's color/Lorentz coupling matrix.
     pub fn coupling_orders(&self, model: &Model) -> BTreeMap<String, usize> {
