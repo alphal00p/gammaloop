@@ -54,9 +54,9 @@ use spenso::network::{
 use spenso::shadowing::{Collectable, TensorCollectFilter};
 use spenso::structure::Canonicalized;
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex, ScopedIndex};
-use spenso::structure::partial::{PartialStructure, PartialStructureExt};
+use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
-use spenso::structure::slot::{AbsInd, DummyAind, IsAbstractSlot, ParseableAind, SlotError};
+use spenso::structure::slot::{AbsInd, DummyAind, IsAbstractSlot, ParseableAind, Slot, SlotError};
 use spenso::symbolica_init::SymbolicaInitLazy;
 use spenso::tensors::data::{DataTensor, StorageTensor};
 use spenso::tensors::parametric::ParamTensor;
@@ -654,7 +654,7 @@ struct PreparedNumerator {
     exact: SymbolicTensor<PartialStructure>,
     sample_source: SymbolicTensor<PartialStructure>,
     // The leading samples that zero detection evaluated ([`NativeSamples`] extends them).
-    // Lorentz components have been evaluated, but color ports can remain open.
+    // Lorentz components have been evaluated, but ports can remain open.
     samples: Vec<EvaluatedSample>,
     /// The evaluator of `sample_source`, shared with the numerators sampled alike.
     evaluator: SharedEvaluator,
@@ -734,7 +734,7 @@ struct ParameterPointSamples(Vec<ModularScalar>);
 impl ParameterPointSamples {
     /// The first `count` samples of `numerator` at the parameter point, through its
     /// `evaluator`. There are none if the samples already substitute numbers for the
-    /// parameters, if the numerator has open color ports or symbolic momentum components, or if
+    /// parameters, if the numerator has open ports or symbolic momentum components, or if
     /// a value has no residue, such as with a decimal coupling, a vanishing denominator or a
     /// root outside the field.
     fn of(
@@ -2507,6 +2507,21 @@ fn time_direction() -> Symbol {
     *SymbolicaInitLazy::new(&SYMBOL)
 }
 
+/// An open spinor or Lorentz port of a sampled numerator.
+type OpenPort = Slot<LibraryRep, AbstractIndex>;
+
+/// The vector `open_port(i, x)` that closes the open port with index `i` in the samples; see
+/// [`SampleEvaluator`].
+fn open_port() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| {
+        symbol!(
+            "feynkit_generator::open_port",
+            tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
+        )
+    });
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
 /// Express every edge momentum in a diagram-independent loop/external basis.
 ///
 /// Public diagram numerators intentionally use stable edge IDs. Those IDs are
@@ -4093,23 +4108,6 @@ impl SharedEvaluator {
         moved: Option<MovedPoint<'_>>,
     ) -> Result<EvaluatedSample, GroupingError> {
         if numerator.is_zero() {
-            let color_reps = [
-                ColorAdjoint {}.into(),
-                ColorFundamental {}.into(),
-                ColorSextet {}.into(),
-            ];
-            if numerator
-                .structure()
-                .logical_slots()
-                .iter()
-                .any(|slot| !color_reps.contains(&slot.rep().rep.base()))
-            {
-                return Err(tensor_evaluation_error(
-                    diagram,
-                    sample,
-                    "Lorentz sampling retained open tensor ports",
-                ));
-            }
             let zero = numerator
                 .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
                 .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
@@ -4222,9 +4220,19 @@ impl SampleSector {
 /// lowered to a tensor network. A network refers to the momenta of the sample library by
 /// key, so it is executed at any point by cloning it and supplying that point's library.
 /// The samples of one numerator share one across their points ([`SharedEvaluator`]).
+///
+/// Open ports stay in the samples. A color factor keeps its open color ports as they are. Every
+/// open spinor or Lorentz port `i` is contracted with a vector `v_i` of its own, drawn like the
+/// wavefunctions, and the sample is that number times the product of the `v_i` with their ports
+/// open. Samples can thus only agree for equal open ports, and two numerators `T` and `c T'` that
+/// differ in any component agree at a point only if the nonzero polynomial `(T - c T')(v_1, ...)`,
+/// which is linear in each vector, vanishes there: as unlikely as for the same numerators closed
+/// with the wavefunctions of their legs.
 struct SampleEvaluator {
     sectors: Vec<SampleSector>,
-    /// The vanishing sample, which carries the open color ports: that of the first sector, or
+    /// The open spinor and Lorentz ports.
+    ports: Vec<OpenPort>,
+    /// The vanishing sample, which carries the open ports: that of the first sector, or
     /// the sample of a numerator without color sectors.
     zero: Arc<SymbolicTensor<PartialStructure>>,
     /// The domain of the exact coefficients of the samples.
@@ -4252,8 +4260,49 @@ impl SampleEvaluator {
         sample: usize,
         domain: &SampleDomain,
     ) -> Result<Self, GroupingError> {
+        let color_reps = [
+            ColorAdjoint {}.into(),
+            ColorFundamental {}.into(),
+            ColorSextet {}.into(),
+        ];
+        let four_components = [
+            Bispinor {}.new_rep(4).cast::<LibraryRep>(),
+            Minkowski {}.new_rep(4).cast::<LibraryRep>(),
+        ];
+        let ports = numerator
+            .structure()
+            .logical_slots()
+            .into_iter()
+            .filter(|slot| !color_reps.contains(&slot.rep().rep.base()))
+            .map(|slot| match slot.aind {
+                PartialIndex::Explicit(index) if four_components.contains(&slot.rep()) => {
+                    Ok(slot.rep().slot(index))
+                }
+                _ => Err(tensor_evaluation_error(
+                    diagram,
+                    sample,
+                    format!("cannot sample an open port of {}", slot.rep()),
+                )),
+            })
+            .collect::<Result<Vec<OpenPort>, _>>()?;
+        // The slots are self-dual: this product closes the ports of the numerator, and the
+        // samples carry it with the ports open.
+        let vectors = ports
+            .iter()
+            .map(|port| function!(open_port(), port.aind.to_atom(), port.to_atom()))
+            .reduce(|left, right| left * right)
+            .map(SymbolicTensor::infer)
+            .transpose()
+            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+        let with_vectors = |tensor: SymbolicTensor<PartialStructure>| match &vectors {
+            Some(vectors) => (tensor.try_mul(vectors))
+                .map_err(|error| tensor_evaluation_error(diagram, sample, error)),
+            None => Ok(tensor),
+        };
+        let numerator = with_vectors(numerator.clone())?;
         // Lowering reads only the keys and structures of the library's tensors.
-        let library = tensor_sample_library_at(diagram, options, sample, None)?;
+        let mut library = tensor_sample_library_at(diagram, options, sample, None)?;
+        insert_port_vectors(&mut library, &ports, options, sample)?;
         let settings = TensorParseSettings {
             shorthand_parsing: ShorthandParsing::expand_schoonschip_only(),
             ..TensorParseSettings::default()
@@ -4261,11 +4310,7 @@ impl SampleEvaluator {
         let functions = Self::functions();
         let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let sectors = numerator
-            .coefficient_list(TensorCollectFilter::Reps([
-                ColorAdjoint {}.into(),
-                ColorFundamental {}.into(),
-                ColorSextet {}.into(),
-            ]))
+            .coefficient_list(TensorCollectFilter::Reps(color_reps))
             .map_err(|error| {
                 tensor_evaluation_error(
                     diagram,
@@ -4332,16 +4377,17 @@ impl SampleEvaluator {
                 let color = color
                     .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
                     .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
-                Ok(SampleSector::new(color, network))
+                Ok(SampleSector::new(with_vectors(color)?, network))
             })
             .collect::<Result<Vec<_>, GroupingError>>()?;
         let zero = sectors
             .first()
-            .map_or(numerator, |sector| &sector.color)
+            .map_or(&numerator, |sector| &sector.color)
             .with_checked_expression(Atom::Zero)
             .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
         Ok(Self {
             sectors,
+            ports,
             zero: Arc::new(zero),
             domain: domain.clone(),
         })
@@ -4458,7 +4504,8 @@ impl SampleEvaluator {
             )));
         }
         let domain = &self.domain;
-        let library = tensor_sample_library_at(diagram, options, sample, moved)?;
+        let mut library = tensor_sample_library_at(diagram, options, sample, moved)?;
+        insert_port_vectors(&mut library, &self.ports, options, sample)?;
         let functions = Self::functions();
         // Substituted only after the contraction: substituting them first was measured to make
         // exact contractions 12 to 100 times slower.
@@ -4547,8 +4594,8 @@ impl SampleEvaluator {
     }
 }
 
-/// A completed sample of a numerator: its Lorentz components are evaluated, while open color
-/// ports remain.
+/// A completed sample of a numerator: its Lorentz components are evaluated, while open ports
+/// remain.
 #[derive(Clone)]
 enum EvaluatedSample {
     /// Every color coefficient is an exact scalar of the run's [`SampleDomain`].
@@ -4562,7 +4609,7 @@ enum EvaluatedSample {
 /// A sample whose color coefficients are exact scalars ([`EvaluatedSample::Exact`]).
 #[derive(Clone)]
 struct ExactSample {
-    /// The vanishing sample, which carries the open color ports, shared by the samples of one
+    /// The vanishing sample, which carries the open ports, shared by the samples of one
     /// evaluator.
     zero: Arc<SymbolicTensor<PartialStructure>>,
     /// The nonzero color sectors, each with a distinct color structure, in evaluation order.
@@ -5224,6 +5271,26 @@ fn insert_sample_wavefunction(
         }
     })?;
     library.insert_explicit(Canonicalized::identity(tensor));
+    Ok(())
+}
+
+/// Insert the vectors that close `ports`, each drawn for the index of its port, so diagrams
+/// with equal open ports share them.
+fn insert_port_vectors(
+    library: &mut GroupingTensorLibrary,
+    ports: &[OpenPort],
+    options: &GraphGroupingOptions,
+    sample: usize,
+) -> Result<(), GroupingError> {
+    for port in ports {
+        let index = port.aind.to_atom();
+        let label = format!("open-port:{}", index.to_canonical_string());
+        let spin = match port.rep().rep == LibraryRep::from(Bispinor {}) {
+            true => 2,
+            false => 3,
+        };
+        insert_sample_wavefunction(library, open_port(), index, &label, spin, options, sample)?;
+    }
     Ok(())
 }
 
@@ -6072,6 +6139,7 @@ mod tests {
     use feynkit_model::ParameterCard;
     use idenso::CookSourceFilter;
     use idenso::IndexTooling;
+    use idenso::bis;
     use idenso::tensor::SymbolicNetParse;
     use serde::Deserialize;
     use serde_json::Value;
@@ -6098,7 +6166,7 @@ mod tests {
         DiagramVertex, ExternalState, VertexId, VertexSlot,
     };
     use spenso::structure::representation::{Minkowski, RepName};
-    use spenso::tensor_symbol;
+    use spenso::{mink, tensor_symbol};
 
     use super::*;
 
@@ -7821,6 +7889,135 @@ mod tests {
                 Atom::num(expected),
             );
         }
+    }
+
+    /// The groups of the diagrams of `request`: their sources with the ratios to the master.
+    /// With the projector `1` the ports of the external legs stay open.
+    fn groups_of(
+        model: &Arc<Model>,
+        request: &crate::Request,
+        projector: Option<Atom>,
+        options: GraphGroupingOptions,
+    ) -> Vec<Vec<(usize, Atom)>> {
+        let run = Run::default().threads(1);
+        let numerators = crate::NumeratorOptions {
+            projector,
+            ..Default::default()
+        };
+        let built = request
+            .build(Arc::clone(model), &numerators, &run)
+            .and_then(|built| built.group(&Grouping::UpToScalar(options), &run))
+            .unwrap();
+        let members = |group: &DiagramGroup| {
+            let members = group.members.iter();
+            members
+                .map(|member| (member.source_diagram, member.ratio.clone()))
+                .collect()
+        };
+        built.groups().iter().map(members).collect()
+    }
+
+    /// Numerators with open spinor lines, Lorentz ports, or both, form the same groups with the
+    /// same factors at numerical samples as with the wavefunctions of their legs, and as by their
+    /// exact canonical forms.
+    #[test]
+    fn sampled_open_ports_group_like_closed_and_exact_numerators() {
+        let mut model =
+            Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
+        let massless = ["MU", "MD", "ymu", "ymd"].map(|name| (name, [0., 0.]));
+        let massless = json!(BTreeMap::from(massless)).to_string();
+        (model.apply_parameter_card(&ParameterCard::from_json(&massless).unwrap())).unwrap();
+        model.simplify_zero_values().unwrap();
+        let model = Arc::new(model);
+        let request = |incoming: &[&str], outgoing: &[&str], loops, qed| {
+            Process::new(incoming.to_vec(), outgoing.to_vec())
+                .amplitude(crate::Loops::total(loops..=loops))
+                .with_topology(crate::TopologyRules::amputated())
+                .with_orders(crate::Orders::new().exact("QED", qed))
+        };
+        let quarks_and_gluons = crate::Restrict::new().only_particles(["u", "d", "g", "ghG", "a"]);
+        let has_ratios = |group: &[(usize, Atom)], ratios: &[Atom]| {
+            group.iter().map(|(_, ratio)| ratio).eq(ratios)
+        };
+        // The two directions of a quark loop between a photon and two gluons cancel by charge
+        // conjugation (Furry), which canonical forms do not see. They keep a group for each
+        // direction, with the u and d loops in the ratio of their charges.
+        for (name, request, cancelled) in [
+            ("vector", request(&["a"], &["a"], 1, 2), 0),
+            ("line", request(&["d"], &["d"], 2, 0), 0),
+            ("both", request(&["d"], &["d", "a"], 2, 1), 2),
+            ("two lines", request(&["d", "u"], &["d", "u"], 1, 0), 0),
+        ] {
+            let request = match name {
+                "vector" => request,
+                _ => request.with_restrict(quarks_and_gluons.clone()),
+            };
+            let sampled = GraphGroupingOptions::default();
+            let open = groups_of(&model, &request, Some(Atom::one()), sampled.clone());
+            assert_eq!(open, groups_of(&model, &request, None, sampled), "{name}");
+            if name == "vector" {
+                // Massless d, e, mu and u loops: the ratios of charge^2 times color, 1/3 for d.
+                let charges = [1, 3, 3, 4].map(Atom::num);
+                assert!(open.iter().any(|group| has_ratios(group, &charges)));
+            }
+            // Canonical forms alone, with the number of colors inserted.
+            let exact = GraphGroupingOptions {
+                check_canonical_numerator: true,
+                number_of_numerical_samples: 0,
+                fully_numerical_substitution: true,
+                ..GraphGroupingOptions::default()
+            };
+            let exact = groups_of(&model, &request, Some(Atom::one()), exact);
+            let (exact, unseen): (Vec<_>, Vec<_>) =
+                exact.into_iter().partition(|group| open.contains(group));
+            assert_eq!(open, exact, "{name}");
+            assert_eq!(unseen.len(), cancelled, "{name}");
+            let charges = [Atom::one(), Atom::num((-1, 2))];
+            assert!(unseen.iter().all(|group| has_ratios(group, &charges)));
+        }
+    }
+
+    /// Two numerators group only if every component of their open ports agrees.
+    #[test]
+    fn sampled_numerators_that_differ_in_one_open_component_stay_apart() {
+        let model = Arc::new(model());
+        let groups = |left: &Atom, right: &Atom| {
+            let pairs = [("left", left), ("right", right)].map(|(name, numerator)| {
+                let diagram =
+                    diagram_with_atoms(&model, name, numerator.clone(), Atom::one(), 25, 25);
+                DiagramPair::Shared(diagram)
+            });
+            group_diagrams(
+                pairs.into(),
+                &model,
+                &Grouping::UpToScalar(GraphGroupingOptions::default()),
+                false,
+                &Run::default().threads(1),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+            .groups
+            .len()
+        };
+        let [mu, nu] = ["mu", "nu"].map(|index| mink!(4, Atom::var(symbol!(index))));
+        let metric = function!(ETS.metric, &mu, &nu);
+        // Agrees with the metric in the component (0, 0) and in no other diagonal one.
+        let time = time_direction().call((0, &mu)) * time_direction().call((0, &nu));
+        assert_eq!(groups(&metric, &(&metric * 3)), 1);
+        assert_eq!(groups(&metric, &time), 2);
+        assert_eq!(groups(&metric, &(&metric + &time)), 2);
+        // The chiral basis has gamma5 = diag(-1, -1, 1, 1).
+        let [i, j] = ["i", "j"].map(|index| bis!(4, Atom::var(symbol!(index))));
+        let identity = function!(ETS.metric, &i, &j);
+        let gamma5 = function!(AGS.gamma5, &i, &j);
+        assert_eq!(groups(&identity, &(&identity * -2)), 1);
+        assert_eq!(groups(&identity, &gamma5), 2);
+        // An open line and an open vector: gamma^mu against gamma^mu gamma5.
+        let vector = function!(AGS.gamma, &i, &j, &mu);
+        let axial = function!(AGS.gamma, &i, bis!(4, Atom::var(symbol!("k"))), &mu)
+            * function!(AGS.gamma5, bis!(4, Atom::var(symbol!("k"))), &j);
+        assert_eq!(groups(&vector, &axial), 2);
     }
 
     #[test]
