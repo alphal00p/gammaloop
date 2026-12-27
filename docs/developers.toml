@@ -136,6 +136,10 @@ anchor = "fn load_selected_at_revision("
 # manifest to version 31; architecture-current documents regenerating states through
 # version 30, and version 31 keeps version 30's `integrand/format.toml` LU threshold helper
 # layout tag. Persistence ownership and load order are unchanged.
+# Reviewed 2026-12-24: the `divided_difference_raised_dampers` layout supersedes
+# `appended_raised_dampers`; architecture-current records that the new tag takes its place
+# in `integrand/format.toml` and that states with the superseded tag no longer parse and
+# must be regenerated. state.rs, State::load and the version-31 manifest are unchanged.
 digest = "27573e3049aa5a1d9a86a5b1f08d176c1a4e7962"
 
 [[section.note.scope]]
