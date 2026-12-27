@@ -85,7 +85,8 @@ jobs:
           # Package exactly as the release workflow does: without the private
           # workspace-hack crate, in one invocation that resolves the crates'
           # dependencies on each other through a local registry overlay.
-          python3 .github/scripts/strip_workspace_hack.py ${PUBLISH_CRATES}
+          read -ra publish_crates <<< "${PUBLISH_CRATES}"
+          python3 .github/scripts/strip_workspace_hack.py "${publish_crates[@]}"
           package_args=()
           for crate in ${PUBLISH_CRATES}; do
             package_args+=(--package "${crate}")
