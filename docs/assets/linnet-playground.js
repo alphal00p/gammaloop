@@ -55,8 +55,14 @@
 
   // ---------------------------------------------------------------- Kernel
 
-  /** A mistake in the reader's input, worded for the editor. */
-  class InputError extends Error {}
+  /** A mistake in the reader's input, worded for the editor. A drawing that
+      fails to open still lists the graphs of its source in `outline`. */
+  class InputError extends Error {
+    constructor(message, outline = null) {
+      super(message);
+      this.outline = outline;
+    }
+  }
   /** The module trapped; its memory is no longer trustworthy. */
   class KernelError extends Error {}
 
@@ -106,7 +112,10 @@
 
     request(name, ...args) {
       const reply = this.read(this.call(name, ...args));
-      if (!reply.ok) throw new InputError(reply.error);
+      if (!reply.ok) {
+        const outline = reply.graphs ? { graphIndex: reply.graph_index, graphs: reply.graphs } : null;
+        throw new InputError(reply.error, outline);
+      }
       return reply;
     }
 
@@ -219,14 +228,41 @@
   const idOf = ({ kind, text }) => (kind !== 'string' ? text
     : text.replace(/^"|"$/g, '').replace(/\\(["\\\n])/g, (_, char) => (char === '\n' ? '' : char)));
 
-  function* dotTokens(source) {
-    for (const match of source.matchAll(DOT_SCAN)) {
+  /** The end of the HTML string `<…>` at `start`, whose angle brackets nest as in
+      Linnet's lexer, or the end of `source` while it is unclosed. */
+  function htmlEnd(source, start) {
+    let depth = 0;
+    for (let index = start; index < source.length; index += 1) {
+      if (source[index] === '<') depth += 1;
+      else if (source[index] === '>' && --depth === 0) return index + 1;
+    }
+    return source.length;
+  }
+
+  /** The tokens of `source`. Like Linnet's lexer, a `<` where a token can start opens
+      an HTML string, one `html` token whatever braces or quotes it holds. A `#color`
+      after `=` is a value to complete, unless `strictComments` asks for Linnet's
+      reading, in which every `#` comments out the rest of its line. */
+  function* dotTokens(source, { strictComments = false } = {}) {
+    const scan = new RegExp(DOT_SCAN);
+    for (let match = scan.exec(source); match; match = scan.exec(source)) {
       const [kind] = Object.entries(match.groups).find(([, text]) => text !== undefined);
-      yield { kind, text: match[0], index: match.index, end: match.index + match[0].length };
+      const { index } = match;
+      let end = index + match[0].length;
+      if (kind === 'mark' && match[0] === '<') {
+        end = htmlEnd(source, index);
+        scan.lastIndex = end;
+        yield { kind: 'html', text: source.slice(index, end), index, end };
+      } else if (strictComments && kind === 'word' && match[0].startsWith('#')) {
+        const newline = source.indexOf('\n', index);
+        end = newline < 0 ? source.length : newline;
+        scan.lastIndex = end;
+        yield { kind: 'comment', text: source.slice(index, end), index, end };
+      } else yield { kind, text: match[0], index, end };
     }
   }
 
-  const isId = (token) => token?.kind === 'word' || token?.kind === 'string';
+  const isId = (token) => token?.kind === 'word' || token?.kind === 'string' || token?.kind === 'html';
   /** Whether a graph name or body follows: `digraph`, `subgraph` and the like. */
   const isHeader = (token) => token?.kind === 'word' && /^(?:strict|graph|digraph|subgraph)$/i.test(token.text);
   /** Whether the statement goes on after `token`, even on another line. */
@@ -285,12 +321,37 @@
     return state;
   }
 
+  /** The extent [start, end) of the top-level graph around `caret`, so that a
+      source with several graphs completes each from its own names and values.
+      Its braces are those Linnet reads, outside every comment. */
+  function graphSpan(source, caret) {
+    let depth = 0;
+    let start = 0;
+    for (const { kind, text, end } of dotTokens(source, { strictComments: true })) {
+      if (kind !== 'mark') continue;
+      if (text === '{') depth += 1;
+      else if (text === '}' && depth > 0) {
+        depth -= 1;
+        if (depth > 0) continue;
+        if (end > caret) return [start, end];
+        start = end;
+      }
+    }
+    return [start, source.length];
+  }
+
   /** What the caret at `caret` can complete: an attribute key or value, or a vertex.
-      [from, to) is the text to replace, and `others` the source without it. */
+      [from, to) is the text to replace, and `others` the caret's graph without it. */
   function dotContext(source, caret) {
-    const { statement, list, broke, last, recent } = scanDOT(source.slice(0, caret));
-    const current = last?.end === caret ? last : null;
+    /* Only the caret's graph is scanned, so that an earlier graph the permissive
+       tokens read differently from Linnet cannot leak into it. */
+    const [start, end] = graphSpan(source, caret);
+    const { statement, list, broke, last, recent } = scanDOT(source.slice(start, caret));
+    /* Of the scanned tokens, only the last one's offsets are used: make them absolute. */
+    const current = last && last.end + start === caret
+      ? { ...last, index: last.index + start, end: caret } : null;
     if (current?.kind === 'comment' && !/^\/\*[\s\S]*\*\/$/.test(current.text)) return null;
+    if (current?.kind === 'html') return null;
     const scope = scopeOf(statement);
     if (list && !scope) return null;
     const after = source.slice(caret);
@@ -307,7 +368,7 @@
         : /^(?:(?!\/[/*])[^\s",;\]\n#])*/.exec(after)[0].length);
       return { kind: 'value', key: idOf(recent.at(-3)), scope, quoted: true, unclosed: !closing,
         from: current.index + 1, to, prefix: current.text.slice(1),
-        others: `${source.slice(0, current.index)}""${source.slice(closing ? caret + closing[0].length : to)}` };
+        others: `${source.slice(start, current.index)}""${source.slice(closing ? caret + closing[0].length : to, end)}` };
     }
     const word = current?.kind === 'word' ? current : null;
     const [prev, prior] = word ? [recent.at(-2), recent.at(-3)] : [recent.at(-1), recent.at(-2)];
@@ -317,9 +378,9 @@
     const prefix = word ? word.text : '';
     if (value) {
       return isId(prior) ? { kind: 'value', key: idOf(prior), scope, quoted: false, from, to, prefix,
-        others: `${source.slice(0, from)}""${source.slice(to)}` } : null;
+        others: `${source.slice(start, from)}""${source.slice(to, end)}` } : null;
     }
-    const others = source.slice(0, from) + source.slice(to);
+    const others = source.slice(start, from) + source.slice(to, end);
     if (list) {
       /* Keys already set in this list, before or after the caret. */
       const present = new Set(statement.keys);
@@ -1184,6 +1245,9 @@
       this.pins = new Set();
       this.carriedPins = [];
       this.sourceEdited = false;
+      /* The graph drawn from a source with several, and all of them. */
+      this.graphIndex = 0;
+      this.graphs = [];
       this.visible = true;
       this.build();
       this.select(this.catalog.presets[0].id);
@@ -1199,6 +1263,14 @@
       this.presets = el('select', { onchange: () => this.select(this.presets.value) },
         ...this.catalog.presets.map((preset) => el('option', { value: preset.id }, preset.title)));
       this.summary = el('p', { class: 'lp-summary' });
+      /* Shown only for a source with several graphs. */
+      this.graphPicker = el('select', {
+        'aria-label': 'Graph', onchange: () => this.selectGraph(Number(this.graphPicker.value)),
+      });
+      this.previousGraph = button('‹', 'Previous graph', () => this.selectGraph(this.graphIndex - 1));
+      this.nextGraph = button('›', 'Next graph', () => this.selectGraph(this.graphIndex + 1));
+      this.graphBar = el('div', { class: 'lp-bar lp-graph-bar', hidden: true },
+        el('span', { class: 'lp-graph-label' }, 'Graph'), this.previousGraph, this.graphPicker, this.nextGraph);
       const { signal } = this.lifetime;
       const edited = debounce(() => this.reopen(), EDIT_DELAY);
       const tuned = debounce(() => this.reopen(), SLIDER_DELAY);
@@ -1276,6 +1348,7 @@
         el('div', { class: 'lp-frame' },
           el('section', { class: 'lp-source', 'aria-label': 'Graph source' },
             el('div', { class: 'lp-bar lp-preset-bar' }, el('label', { class: 'lp-example' }, el('span', {}, 'Example'), this.presets)),
+            this.graphBar,
             this.summary, this.editor.element, this.settings.element),
           el('section', { class: 'lp-view', 'aria-label': 'Drawing' },
             el('div', { class: 'lp-bar lp-view-bar' }, this.solvers, this.shapes, this.modes),
@@ -1340,6 +1413,7 @@
       this.presets.value = id;
       this.summary.textContent = preset.summary;
       this.editor.value = preset.dot;
+      this.graphIndex = 0;
       this.solver = preset.solver;
       this.annulus = false;
       this.paused = false;
@@ -1358,15 +1432,25 @@
       this.solvers.select(this.solver);
       this.attempt(() => {
         // An edited source never takes the pins of the drawing it replaces,
-        // even when a settings change reopens it before the edit's own turn.
-        if (!keepPins || this.sourceEdited) this.carriedPins = [];
-        else if (this.drawing && this.request?.solver !== 'layered') {
+        // even when a settings change reopens it before the edit's own turn,
+        // and nor does another graph of the source, after a switch to it failed.
+        const sameGraph = this.drawing?.graph_index === this.graphIndex;
+        if (!keepPins || this.sourceEdited || !sameGraph) this.carriedPins = [];
+        else if (this.request?.solver !== 'layered') {
           this.carriedPins = this.pins.size ? this.kernel.request('pg_pins', this.drawing.handle).pins : [];
         }
         const pins = this.solver === 'layered' ? [] : this.carriedPins;
-        this.open({
-          dot: this.editor.value, solver: this.solver, options: this.settings.options(this.solver), pins,
-        });
+        try {
+          this.open({
+            dot: this.editor.value, graph: this.graphIndex, solver: this.solver,
+            options: this.settings.options(this.solver), pins,
+          });
+        } catch (error) {
+          // A source that does not parse lists no graphs: hide the stale ones
+          // until it does again, keeping the selected graph for then.
+          if (error instanceof InputError && !error.outline) this.graphBar.hidden = true;
+          throw error;
+        }
         this.sourceEdited = false;
         this.editor.showError(null);
       });
@@ -1382,6 +1466,7 @@
       this.dragging = null;
       this.progress = 0;
       this.pins = new Set(drawing.nodes.flatMap((node, index) => (node.pinned && !node.fixed ? [index] : [])));
+      this.showGraphs({ graphIndex: drawing.graph_index, graphs: drawing.graphs });
       if (!drawing.supports_annulus) this.annulus = false;
       this.roll = this.annulus ? 1 : 0;
       this.stage.open(drawing);
@@ -1392,6 +1477,27 @@
       if (this.mode === 'styled') this.renderStyled();
       this.sync();
       this.wake();
+    }
+
+    /** Draw another graph of the source with the same solver and settings. Its
+        vertices are not those of the graph before, so no pins carry over. */
+    selectGraph(index) {
+      if (index === this.graphIndex || index < 0 || index >= this.graphs.length) return;
+      this.graphIndex = index;
+      this.reopen({ keepPins: false });
+    }
+
+    /** List the graphs of the source; the bar shows only for several. */
+    showGraphs({ graphIndex, graphs }) {
+      this.graphIndex = graphIndex;
+      this.graphs = graphs;
+      const count = graphs.length;
+      this.graphBar.hidden = count <= 1;
+      this.graphPicker.replaceChildren(...graphs.map(({ index, name, nodes, edges }) => el('option', { value: index },
+        `${index + 1} / ${count} · ${name ?? `Graph ${index + 1}`} (${nodes}v · ${edges}e)`)));
+      this.graphPicker.value = graphIndex;
+      this.previousGraph.disabled = graphIndex <= 0;
+      this.nextGraph.disabled = graphIndex >= count - 1;
     }
 
     show(frame) {
@@ -1412,7 +1518,10 @@
       try {
         await action();
       } catch (error) {
-        if (error instanceof InputError) this.editor.showError(error.message);
+        if (error instanceof InputError) {
+          this.editor.showError(error.message);
+          if (error.outline) this.showGraphs(error.outline);
+        }
         else if (error instanceof KernelError) await this.recover(error);
         else throw error;
       }
@@ -1709,7 +1818,12 @@
     download() {
       const { svg: source } = this.kernel.request('pg_render_svg', this.drawing.handle, Number(this.annulus), 1);
       const url = URL.createObjectURL(new Blob([source], { type: 'image/svg+xml' }));
-      const name = this.edited ? 'graph' : this.preset.id;
+      /* One of several graphs is named after itself, or its place in the source,
+         as the drawing shown, not a graph that failed to open, knows them. */
+      const { graphs, graph_index: graphIndex } = this.drawing;
+      const graph = graphs.length > 1 ? graphs[graphIndex] : null;
+      const slug = graph?.name?.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+      const name = graph ? slug || `graph-${graph.index + 1}` : this.edited ? 'graph' : this.preset.id;
       el('a', { href: url, download: `linnet-${name}${this.annulus ? '-annulus' : ''}.svg` }).click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     }
