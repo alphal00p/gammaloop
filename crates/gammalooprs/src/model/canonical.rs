@@ -967,6 +967,15 @@ impl ParticleGammaLoopExt for Particle {
 
 /// Parsed tensor data derived from a canonical UFO vertex rule.
 pub trait VertexRuleGammaLoopExt {
+    /// The colour structures (index `i`), the couplings (`i` and `j`) and the Lorentz structures
+    /// (`j`) of this rule. Their contraction is the vertex: the couplings contain
+    /// [`VertexRule::coupling_sign`].
+    ///
+    /// # Panics
+    ///
+    /// `model` must be the model of this rule. Panics if it has no Lorentz structure, no coupling
+    /// or, for a rule that states an order, no particle with a number of this rule. Another model is
+    /// not noticed otherwise.
     fn tensors(
         &self,
         model: &Model,
@@ -1019,6 +1028,9 @@ impl VertexRuleGammaLoopExt for VertexRule {
             coupling_structure.into_canonical(),
             Atom::Zero,
         )));
+        let sign = self
+            .coupling_sign(model)
+            .expect("a vertex rule is used with the model it belongs to");
         for (color, row) in self.couplings.iter().enumerate() {
             for (spin, coupling) in row.iter().enumerate() {
                 if let Some(coupling) = coupling {
@@ -1029,7 +1041,7 @@ impl VertexRuleGammaLoopExt for VertexRule {
                                 .expect("vertex coupling coordinates match their dimensions"),
                             Atom::from(UFOSymbol::from(
                                 &model.coupling_by_id(*coupling).unwrap().name,
-                            )),
+                            )) * sign,
                         )
                         .unwrap();
                 }
@@ -1080,9 +1092,15 @@ impl PropagatorGammaLoopExt for Propagator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::numerator::ufo::UFO;
     use feynkit_amplitude::ColorSum;
+    use feynkit_generator::FeynmanDiagramRulesExt;
+    use feynkit_graph::DotDiagram;
     use idenso::tensor::{ContractSettings, SymbolicTensor};
-    use spenso::{network::library::symbolic::ETS, structure::TensorStructure};
+    use serde_json::json;
+    use spenso::network::library::symbolic::ETS;
+    use spenso::structure::TensorStructure;
+    use spenso::tensors::data::HasTensorData;
 
     #[test]
     fn runtime_color_ports_match_shared_completeness_for_both_flows() {
@@ -1139,5 +1157,67 @@ mod tests {
                 "completeness trace for UFO color {color}"
             );
         }
+    }
+
+    #[test]
+    fn vertex_tensors_contain_the_sign_of_the_generated_vertex() {
+        let sm = Model::standard_model();
+        let version_1 = sm.qed_sector([sm.particle_id("e-").unwrap()]).unwrap();
+        // The rule e+ e- a in version 2, with the coupling of version 1 or the opposite one.
+        let version_2 = |order: [usize; 2], opposite: bool| {
+            let mut definition = serde_json::to_value(&version_1).unwrap();
+            definition["schema_version"] = json!(2);
+            definition["vertex_rules"][0]["grassmann_order"] = json!(order);
+            if opposite {
+                let coupling = &mut definition["couplings"][0];
+                let negative = format!("-({})", coupling["expression"].as_str().unwrap());
+                coupling["expression"] = json!(negative);
+                coupling["value"] = json!(null);
+            }
+            Model::from_json(&definition.to_string()).unwrap()
+        };
+        let dot = r#"digraph emission {
+            ext [style=invis];
+            ext -> v [particle="e-"];
+            v -> ext [particle="e-"];
+            v -> ext [particle="a"];
+        }"#;
+        // The model and the generator write the one gamma matrix with their own indices. This is
+        // the factor beside it.
+        let factor = |vertex: &Atom, gamma: Symbol| {
+            vertex.replace(function!(gamma, W_.x___)).with(Atom::one())
+        };
+        let mut factors = Vec::new();
+        for model in [
+            version_1.clone(),
+            version_2([0, 1], false),
+            version_2([1, 0], true),
+            version_2([1, 0], false),
+        ] {
+            let [rule] = model.vertex_rules() else {
+                panic!("one rule: e+ e- a")
+            };
+            // The rule has one term, so each tensor has one entry.
+            let [color, coupling, spin] =
+                rule.tensors(&model, Aind::Dummy(1), Aind::Dummy(2))
+                    .map(|tensor| {
+                        let [entry]: [Atom; 1] = tensor.data().try_into().unwrap();
+                        entry
+                    });
+            // The sign is in the coupling, and only there.
+            assert_eq!([&color, &factor(&spin, UFO.gamma)], [&Atom::one(); 2]);
+            let diagram = DotDiagram::from_dot(model.clone(), dot)
+                .unwrap()
+                .apply_feynman_rules()
+                .unwrap();
+            let (_, vertex) = diagram.vertices().next().unwrap();
+            let generated = factor(vertex.numerator.expression(), AGS.gamma);
+            assert_eq!(coupling, generated, "{:?}", rule.grassmann_order);
+            factors.push(model.expand_couplings(&coupling));
+        }
+        // Both ways to write the interaction, and the opposite interaction.
+        let [read, same, turned, opposite] = factors.try_into().unwrap();
+        assert_eq!([&same, &turned], [&read; 2]);
+        assert_eq!(opposite, -read);
     }
 }

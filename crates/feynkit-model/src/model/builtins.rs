@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use miniz_oxide::inflate::decompress_to_vec_zlib;
 use serde::de::IgnoredAny;
 
-use super::format::SCHEMA_VERSION;
+use super::format::FIRST_VERSION;
 use super::{
     CouplingDefinition as Coupling, LorentzStructureDefinition as LorentzStructure, Model,
     ModelDefinition, Order, ParameterDefinition as Parameter, ParameterNature, ParameterType,
@@ -374,10 +374,11 @@ impl Model {
                 color_structures: vec!["1".to_owned()],
                 lorentz_structures: vec!["SCALAR".to_owned()],
                 couplings: vec![vec![Some("SCALAR_COUPLING".to_owned())]],
+                grassmann_order: None,
             }],
             functions: vec![],
             form_factors: vec![],
-            schema_version: SCHEMA_VERSION,
+            schema_version: FIRST_VERSION,
             raw_ufo: IgnoredAny,
             raw_ufo_error: IgnoredAny,
         };
@@ -490,6 +491,7 @@ impl Model {
                 color_structures: vec!["1".to_owned()],
                 lorentz_structures: vec![name.to_owned()],
                 couplings: vec![vec![Some(name.to_owned())]],
+                grassmann_order: None,
             });
         }
         Self::new(definition).expect("built-in scalar QED model must be valid")

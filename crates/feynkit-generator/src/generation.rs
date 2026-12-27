@@ -218,6 +218,10 @@ pub enum GenerationError {
         "fermion flow branches at vertex {vertex} with degree {degree}; branching fermion chains are not supported"
     )]
     UnsupportedFermionBranching { vertex: usize, degree: usize },
+    #[error(
+        "cannot compute the fermion sign of a graph with vertex rule '{rule}', whose anticommuting legs are {legs:?}: only one antiparticle and one particle are supported, and neither may be self-conjugate"
+    )]
+    UnsupportedAnticommutingLegs { rule: String, legs: Vec<String> },
     #[error("external leg {index} has no resolved particle")]
     MissingExternalParticle { index: usize },
     #[error("projector refers to unknown process external leg {index}")]
@@ -2433,6 +2437,7 @@ impl Generator {
                 .spectator_only
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        self.check_graph_sign(&topology.graph)?;
         let grassmann_loop_count = self.closed_fermion_loop_count(&topology.graph, true)?;
         // Canonicalization fixes the stable vertex/edge-ID frame used by
         // cuts and routing.  The physical representative must still have
@@ -2595,6 +2600,31 @@ impl Generator {
         }
         *cuts = retained;
         Ok(!cuts.is_empty())
+    }
+
+    /// Refuse a graph of a version 2 model whose fermion sign is not defined here, and name the
+    /// rule. A graph of a version 1 model keeps the checks of the lines through its vertices.
+    fn check_graph_sign(&self, graph: &GeneratedGraph) -> Result<(), GenerationError> {
+        if self.model.schema_version() == 1 {
+            return Ok(());
+        }
+        for rule in graph.vertices() {
+            let rule = self.model.vertex_rule_by_id(rule)?;
+            if !rule.has_graph_sign(&self.model)? {
+                let mut legs = Vec::new();
+                for &particle in &rule.particles {
+                    let particle = self.model.particle_by_id(particle)?;
+                    if particle.is_anticommutating() {
+                        legs.push(particle.name.clone());
+                    }
+                }
+                return Err(GenerationError::UnsupportedAnticommutingLegs {
+                    rule: rule.name.clone(),
+                    legs,
+                });
+            }
+        }
+        Ok(())
     }
 
     // Count closed, non-branching fermion components, optionally including ghosts
@@ -3402,6 +3432,7 @@ impl Generator {
         momenta: InteractionMomenta,
     ) -> Result<Atom, GenerationError> {
         let rule = self.model.vertex_rule_by_id(rule_id)?;
+        let negative = rule.coupling_sign(&self.model)? < 0;
         let mut terms = Vec::new();
         for (color_index, color) in rule.color_structures.iter().enumerate() {
             for (lorentz_index, lorentz_name) in rule.lorentz_structures.iter().enumerate() {
@@ -3413,6 +3444,7 @@ impl Generator {
                 {
                     let coupling = self.model.coupling_by_id(*coupling)?;
                     let coupling = Atom::var(symbol!(&format!("UFO::{}", coupling.name)));
+                    let coupling = if negative { -coupling } else { coupling };
                     let lorentz = self.model.lorentz_structure_by_id(*lorentz_name)?;
                     let conserved;
                     let lorentz = match momenta {

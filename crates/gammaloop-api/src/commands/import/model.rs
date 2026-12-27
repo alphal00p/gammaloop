@@ -1636,7 +1636,7 @@ mod tests {
             (
                 "{",
                 "{\"schema_version\": 99,",
-                "unsupported model schema version 99; expected 1",
+                "unsupported model schema version 99; expected 1 or 2",
             ),
             (
                 "\"0.5\"",

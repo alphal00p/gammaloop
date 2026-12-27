@@ -1,6 +1,9 @@
 //! What a model file may contain: its version and its keys.
 
+use std::collections::BTreeSet;
+
 use bincode::config;
+use bincode::error::DecodeError;
 use feynkit_model::Model;
 use serde_json::{Value, json};
 
@@ -28,7 +31,11 @@ fn from_binary(json: &str) -> Result<Model, String> {
     let bytes = bincode::encode_to_vec(json, config::standard()).unwrap();
     bincode::decode_from_slice(&bytes, config::standard())
         .map(|(model, _)| model)
-        .map_err(|error| error.to_string())
+        .map_err(|error| match error {
+            // The display of this error would escape the text.
+            DecodeError::OtherString(text) => text,
+            other => other.to_string(),
+        })
 }
 
 /// The error of each route that reads the version before anything else.
@@ -48,9 +55,9 @@ fn refused_by_deserialize(json: &str) -> String {
 fn another_schema_version_is_reported_before_unknown_keys() {
     let model = definition().to_string();
     let newer = with_first_key(&model, r#""regularization":{"dimension":"d"}"#);
-    for found in [0, 2, 99] {
+    for found in [0, 3, 99] {
         let key = format!(r#""schema_version":{found}"#);
-        let expected = format!("unsupported model schema version {found}; expected 1");
+        let expected = format!("unsupported model schema version {found}; expected 1 or 2");
         for json in [
             with_first_key(&model, &key),
             with_last_key(&model, &key),
@@ -172,13 +179,24 @@ fn the_key_check_leaves_values_to_another_reader() {
     values["particles"][0]["goldstoneboson"] = json!(true);
     let other_shapes = json!({
         "orders": {"QED": 1}, "parameters": [["g", 1], 2, null], "particles": "none",
-        "functions": {}, "form_factors": null, "vertex_rules": 1.5, "couplings": false
+        "functions": {}, "form_factors": null, "couplings": false,
+        "vertex_rules": [1.5, ["V", [], [], [], [], "not an order"]]
     });
     for text in [values.to_string(), other_shapes.to_string()] {
         assert!(Model::from_json(&text).is_err());
         Model::check_json_keys(&text).unwrap();
     }
-    for text in ["null", "1", "{\"name\":NaN}", "{} {}", "{", ""] {
+    for text in [
+        "null",
+        "1",
+        "[]",
+        "[1]",
+        "[2]",
+        "{\"name\":NaN}",
+        "{} {}",
+        "{",
+        "",
+    ] {
         assert!(Model::check_json_keys(text).is_err(), "{text}");
     }
 }
@@ -209,6 +227,297 @@ fn the_key_check_reads_keys_as_they_are_written() {
             Model::from_json(&text).unwrap_err().to_string(),
         ] {
             assert!(error.contains(expected), "{expected}: {error}");
+        }
+    }
+}
+
+#[test]
+fn a_key_of_version_2_is_refused_in_version_1_by_the_version_it_needs() {
+    let model = definition();
+    let expected = r#"the key `grassmann_order` needs "schema_version": 2"#;
+    for value in [json!([]), json!([0, 1]), Value::Null] {
+        let mut candidate = model.clone();
+        candidate["vertex_rules"][0]["grassmann_order"] = value.clone();
+        let json = candidate.to_string();
+        let version = r#""schema_version":1"#;
+        for json in [
+            json.clone(),
+            with_first_key(&json, version),
+            with_last_key(&json, version),
+        ] {
+            for error in refusals(&json)
+                .into_iter()
+                .chain([refused_by_deserialize(&json)])
+            {
+                assert!(error.contains(expected), "{value}: {error}");
+            }
+        }
+    }
+
+    // An array is found beside an object in the same list.
+    let mut mixed = model.clone();
+    let mut rule = model["vertex_rules"][0].clone();
+    rule["grassmann_order"] = json!([]);
+    let rules = mixed["vertex_rules"].as_array_mut().unwrap();
+    rules.insert(0, as_array(&rule, &RULE_KEYS));
+    let json = mixed.to_string();
+    for error in refusals(&json)
+        .into_iter()
+        .chain([refused_by_deserialize(&json)])
+    {
+        assert!(error.contains(expected), "{error}");
+    }
+
+    // The typed reader would refuse this value. The check comes first.
+    let mut candidate = model;
+    candidate["vertex_rules"][0]["grassmann_order"] = json!("first");
+    for error in refusals(&candidate.to_string()) {
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn an_unknown_key_is_answered_with_the_keys_of_the_version() {
+    let mut candidate = definition();
+    candidate["vertex_rules"][0]["grassman_order"] = json!([]);
+    for (version, offered) in [(1, false), (2, true)] {
+        candidate["schema_version"] = json!(version);
+        for error in refusals(&candidate.to_string()) {
+            assert!(error.contains("unknown field `grassman_order`"), "{error}");
+            assert!(error.contains("`couplings`"), "{error}");
+            assert_eq!(error.contains("`grassmann_order`"), offered, "{error}");
+        }
+    }
+}
+
+#[test]
+fn a_model_keeps_version_2_and_writes_it_as_the_first_key() {
+    let version = r#""schema_version":2"#;
+    let model = definition().to_string();
+    let expected = with_first_key(
+        &Model::from_json(&model).unwrap().to_json().unwrap(),
+        version,
+    );
+    for json in [
+        with_first_key(&model, version),
+        with_last_key(&model, version),
+    ] {
+        assert_eq!(Model::check_json_keys(&json).unwrap(), 2);
+        for read in [
+            Model::from_json(&json).unwrap(),
+            from_binary(&json).unwrap(),
+            serde_json::from_str(&json).unwrap(),
+        ] {
+            // No key of version 2 is in use, and the version still stays.
+            assert_eq!(read.schema_version(), 2);
+            assert_eq!(read.to_json().unwrap(), expected);
+            assert!((read.to_json_pretty().unwrap()).starts_with("{\n  \"schema_version\": 2,\n"),);
+            let bytes = bincode::encode_to_vec(&read, config::standard()).unwrap();
+            let (restored, _): (Model, usize) =
+                bincode::decode_from_slice(&bytes, config::standard()).unwrap();
+            assert_eq!(restored.to_json().unwrap(), expected);
+            assert_eq!(restored.fingerprint(), read.fingerprint());
+        }
+    }
+    assert_eq!(Model::from_json(&model).unwrap().schema_version(), 1);
+    assert_eq!(Model::check_json_keys(&model).unwrap(), 1);
+}
+
+/// The keys of a model and of its entries, in the order of their definitions. An alias has no
+/// position, and the two records of the UFO loader at the end of a model are left out.
+const MODEL_KEYS: [&str; 13] = [
+    "name",
+    "restriction",
+    "covariant_cut_multiplets",
+    "orders",
+    "parameters",
+    "particles",
+    "propagators",
+    "lorentz_structures",
+    "couplings",
+    "vertex_rules",
+    "functions",
+    "form_factors",
+    "schema_version",
+];
+const ENTRY_KEYS: [(&str, &[&str]); 9] = [
+    ("orders", &["name", "expansion_order", "hierarchy"]),
+    (
+        "parameters",
+        &[
+            "name",
+            "texname",
+            "typstname",
+            "mathmlname",
+            "lhablock",
+            "lhacode",
+            "nature",
+            "parameter_type",
+            "value",
+            "expression",
+        ],
+    ),
+    (
+        "particles",
+        &[
+            "pdg_code",
+            "name",
+            "antiname",
+            "spin",
+            "color",
+            "mass",
+            "width",
+            "chemical_potential",
+            "texname",
+            "antitexname",
+            "typstname",
+            "antitypstname",
+            "charge",
+            "ghost_number",
+            "lepton_number",
+            "y_charge",
+            "y_charge_right",
+            "propagating",
+            "goldstoneboson",
+            "propagator",
+        ],
+    ),
+    (
+        "propagators",
+        &["name", "particle", "numerator", "denominator"],
+    ),
+    ("lorentz_structures", &["name", "spins", "structure"]),
+    ("couplings", &["name", "expression", "orders", "value"]),
+    ("vertex_rules", &RULE_KEYS),
+    ("functions", &["name", "arguments", "expression"]),
+    ("form_factors", &["name", "type", "value"]),
+];
+const RULE_KEYS: [&str; 6] = [
+    "name",
+    "particles",
+    "color_structures",
+    "lorentz_structures",
+    "couplings",
+    "grassmann_order",
+];
+
+/// `object` as an array of its values, which ends with the last key that it has.
+fn as_array(object: &Value, keys: &[&str]) -> Value {
+    let end = keys.iter().rposition(|key| object.get(key).is_some());
+    let values = keys[..=end.unwrap()].iter().map(|key| match *key {
+        "covariant_cut_multiplets" => json!({}),
+        key => object[key].clone(),
+    });
+    values.collect()
+}
+
+/// serde reads an object of the format also from an array, in which a key is a position.
+#[test]
+fn a_later_key_is_found_by_its_name_and_by_its_position() {
+    let sm = Model::standard_model();
+    let qed = sm.qed_sector([sm.particle_id("e-").unwrap()]).unwrap();
+    let mut definition: Value = serde_json::from_str(&qed.to_json().unwrap()).unwrap();
+    let particles = &definition["vertex_rules"][0]["particles"];
+    assert_eq!(*particles, json!(["e+", "e-", "a"]));
+    let needs_version_2 = r#"the key `grassmann_order` needs "schema_version": 2"#;
+    let missing = "`grassmann_order` must state the order";
+    let wrong = "must name each of its anticommuting legs once";
+    let orders = [
+        (None, Ok(1), Err(missing)),
+        (Some(json!([1, 0])), Err(needs_version_2), Ok(-1)),
+        (Some(json!([7, 7])), Err(needs_version_2), Err(wrong)),
+        (Some(Value::Null), Err(needs_version_2), Err(missing)),
+    ];
+    let mut failures = Vec::new();
+    for version in [None, Some(1), Some(2)] {
+        if let Some(version) = version {
+            definition["schema_version"] = json!(version);
+        }
+        for (order, in_version_1, in_version_2) in &orders {
+            let mut named = definition.clone();
+            if let Some(order) = order {
+                named["vertex_rules"][0]["grassmann_order"] = order.clone();
+            }
+            let mut rule = named.clone();
+            rule["vertex_rules"][0] = as_array(&named["vertex_rules"][0], &RULE_KEYS);
+            let (loaded, checked) = match version {
+                Some(2) => (*in_version_2, Ok(2)),
+                // In version 1 the presence of the key decides, for every route.
+                _ => (*in_version_1, in_version_1.map(|_| 1)),
+            };
+            let mut written = BTreeSet::new();
+            let mut sign = |model: Model| {
+                written.insert(model.to_json().unwrap());
+                model.vertex_rules()[0].coupling_sign(&model).unwrap()
+            };
+            for (arrays, json) in [
+                ("none", named.to_string()),
+                ("rule", rule.to_string()),
+                ("model", as_array(&named, &MODEL_KEYS).to_string()),
+                ("model and rule", as_array(&rule, &MODEL_KEYS).to_string()),
+            ] {
+                for (route, found, expected) in [
+                    (
+                        "from_json",
+                        (Model::from_json(&json).map(&mut sign)).map_err(|error| error.to_string()),
+                        loaded,
+                    ),
+                    ("binary form", from_binary(&json).map(&mut sign), loaded),
+                    (
+                        "Deserialize",
+                        (serde_json::from_str(&json).map(&mut sign))
+                            .map_err(|error| error.to_string()),
+                        loaded,
+                    ),
+                    (
+                        "check_json_keys",
+                        (Model::check_json_keys(&json).map(i64::from))
+                            .map_err(|error| error.to_string()),
+                        checked,
+                    ),
+                ] {
+                    let agree = match (&found, expected) {
+                        (Ok(found), Ok(expected)) => *found == expected,
+                        (Err(found), Err(expected)) => found.contains(expected),
+                        _ => false,
+                    };
+                    if !agree {
+                        failures.push(format!(
+                            "{route}, version {version:?}, order {order:?}, arrays: {arrays}: {found:?}"
+                        ));
+                    }
+                }
+            }
+            if written.len() > 1 {
+                failures.push(format!("version {version:?}, order {order:?}: {written:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn a_version_1_file_may_write_every_entry_as_an_array() {
+    let mut definition = definition();
+    let expected = Model::from_json(&definition.to_string()).unwrap();
+    for (list, keys) in ENTRY_KEYS {
+        let entries = definition[list].as_array_mut().unwrap();
+        assert!(!entries.is_empty(), "{list}");
+        for entry in entries {
+            *entry = as_array(entry, keys);
+        }
+    }
+    for json in [
+        definition.to_string(),
+        as_array(&definition, &MODEL_KEYS).to_string(),
+    ] {
+        assert_eq!(Model::check_json_keys(&json).unwrap(), 1);
+        for read in [
+            Model::from_json(&json).unwrap(),
+            from_binary(&json).unwrap(),
+            serde_json::from_str(&json).unwrap(),
+        ] {
+            assert_eq!(read.to_json().unwrap(), expected.to_json().unwrap());
         }
     }
 }
