@@ -912,8 +912,8 @@ mod tests {
     use spenso::network::library::function_lib::Wrap;
     use spenso::{
         network::{
-            ExecutionResult, MinIntermediateCost, Network, Sequential, SingleSmallestDegree,
-            SmallestDegree, SmallestDegreeIter, Steps,
+            ExecutionResult, MinIntermediateCost, Network, Sequential, SmallestDegree,
+            SmallestDegreeIter, Steps,
             library::symbolic::ETS,
             parsing::{ParseSettings, ShadowedStructure, StrictTensorFilter},
             store::NetworkStore,
@@ -1535,7 +1535,7 @@ mod tests {
         );
 
         // net.validate();
-        net.execute::<Steps<1>, SingleSmallestDegree<true>, _, _, _>(&*HEP_LIB, &(*FUN_LIB))
+        net.execute::<Steps<1>, SmallestDegreeIter, _, _, _>(&*HEP_LIB, &(*FUN_LIB))
             .unwrap();
         // net.validate();
         // net.execute::<Steps<1>, SmallestDegree, _, _>(&*HEP_LIB);
@@ -1558,13 +1558,13 @@ mod tests {
         // net.validate();
         // net.execute::<Steps<1>, ContractScalars, _, _>(&*HEP_LIB);
         // net.execute::<Steps<1>, SmallestDegree, _, _>(&*HEP_LIB);
-        // net.execute::<StepsDebug<1>, SingleSmallestDegree<true>, _, _>(&*HEP_LIB);
+        // net.execute::<StepsDebug<1>, SmallestDegreeIter, _, _>(&*HEP_LIB);
         // net.execute::<Steps<1>, ContractScalars, _, _>(&*HEP_LIB);
 
         //     .unwrap();
-        // net.execute::<Steps<14>, SingleSmallestDegree<false>, _, _>(&*HEP_LIB)
+        // net.execute::<Steps<14>, SmallestDegreeIter, _, _>(&*HEP_LIB)
         //     .unwrap();
-        // net.execute::<Steps<1>, SingleSmallestDegree<true>, _, _>(&*HEP_LIB)
+        // net.execute::<Steps<1>, SmallestDegreeIter, _, _>(&*HEP_LIB)
         //     .unwrap();
         // // net.execute::<Sequential, SmallestDegree, _, _>(&*HEP_LIB)
         //     .unwrap();

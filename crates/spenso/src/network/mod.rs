@@ -148,29 +148,6 @@ pub trait FastTensorSum: Sized {
     }
 }
 
-pub trait AtomComponentOptimizer {
-    const HORNER_MIN_BYTES: Option<usize> = None;
-}
-
-impl AtomComponentOptimizer for () {}
-
-pub trait AtomComponentOptimizable<CStrat>: Sized {
-    fn optimize_atom_components(self) -> Self;
-}
-
-impl<T> AtomComponentOptimizable<()> for T {
-    fn optimize_atom_components(self) -> Self {
-        self
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct HornerAtomComponents<const MIN_BYTE_SIZE: usize = 4096>;
-
-impl<const MIN_BYTE_SIZE: usize> AtomComponentOptimizer for HornerAtomComponents<MIN_BYTE_SIZE> {
-    const HORNER_MIN_BYTES: Option<usize> = Some(MIN_BYTE_SIZE);
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TensorContractionProfile {
     pub entries: usize,
@@ -3009,6 +2986,10 @@ pub enum TensorNetworkError<K: Display, FK: Display> {
     /// No contraction rule exists for the two endpoint node kinds.
     #[error("Cannot contract edge between {0} and {1}")]
     CannotContractEdgeBetween(String, String),
+    /// [`ExecutionMode::Parallel`] was requested from an entry point that is
+    /// generic over the store; use [`Network::execute_parallel_with_order`].
+    #[error("parallel execution requires `Network::execute_parallel_with_order`")]
+    ParallelModeUnsupported,
     /// A result was requested from an empty graph.
     #[error("no nodes in the graph")]
     NoNodes,
@@ -3599,11 +3580,9 @@ pub mod parsing;
 // use log::trace;
 pub mod contract;
 pub use contract::{
-    ContractScalars, ContractionStrategy, DEFAULT_EXACT_JOIN_LIMIT, MinDagWork,
-    MinIntermediateCost, MinResultRank, MinResultRankWith, PAIR_SCORE_ATOM_AWARE,
-    PAIR_SCORE_DAG_AWARE, PAIR_SCORE_ENTRY_AWARE, PAIR_SCORE_INTERMEDIATE_COST,
-    PAIR_SCORE_RESULT_RANK_ONLY, PAIR_SCORE_SPARSE_ATOM_AWARE, ProductComponents,
-    ProductContraction, ProductFactors, SingleSmallestDegree, SmallestDegree, SmallestDegreeIter,
+    ContractScalars, ContractionOrder, ContractionStrategy, MinDagWork, MinIntermediateCost,
+    MinResultRank, ProductComponents, ProductContraction, ProductFactors, SmallestDegree,
+    SmallestDegreeIter,
 };
 mod factorized;
 pub use factorized::{
@@ -4526,13 +4505,22 @@ pub struct SequentialRef;
 /// executing and splicing it back into the graph.
 pub struct SequentialExtract;
 
-/// Names the built-in execution modes for configuration and introspection.
+/// Names the built-in execution modes for runtime configuration.
 ///
-/// [`Network::execute`] selects the corresponding strategy by its generic type,
-/// not by passing this enum at runtime. Parallel execution uses the specialized
-/// [`Network::execute_parallel`] entry point.
+/// [`Network::execute`] selects the corresponding strategy by its generic type;
+/// [`Network::execute_with_order`] dispatches the sequential modes at runtime,
+/// and [`Network::execute_parallel_with_order`] runs [`ExecutionMode::Parallel`]
+/// on a concrete [`NetworkStore`].
+///
+/// ```
+/// use spenso::network::ExecutionMode;
+///
+/// assert_eq!(ExecutionMode::default(), ExecutionMode::Sequential);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ExecutionMode {
     /// Executes ready operations serially against the original graph.
+    #[default]
     Sequential,
     /// Requests concurrent execution of independent ready operations with Rayon.
     ///
@@ -5547,6 +5535,223 @@ where
         Ok(())
     }
 
+    /// Contracts this network sequentially with [`MinIntermediateCost`].
+    ///
+    /// Shorthand for [`Self::execute`] with [`Sequential`] scheduling and the
+    /// default [`ContractionOrder`].
+    ///
+    /// ```
+    /// # use std::error::Error;
+    /// use spenso::network::library::panicing::ErroringLibrary;
+    /// use spenso::network::library::{DummyKey, DummyLibrary};
+    /// use spenso::network::store::NetworkStore;
+    /// use spenso::network::{ExecutionResult, Network};
+    /// use spenso::structure::representation::{Euclidean, RepName};
+    /// use spenso::structure::{OrderedStructure, TensorStructure};
+    /// use spenso::tensors::data::DenseTensor;
+    ///
+    /// type Tensor = DenseTensor<f64, OrderedStructure<Euclidean>>;
+    /// type Net = Network<NetworkStore<Tensor, f64>, DummyKey, DummyKey>;
+    ///
+    /// let vector = |data: Vec<f64>| {
+    ///     let structure = OrderedStructure::new(vec![Euclidean {}.new_slot(2, 0)]).into_canonical();
+    ///     Net::from_tensor(DenseTensor::from_storage_data(data, structure).unwrap())
+    /// };
+    /// let mut network = vector(vec![1.0, 2.0]) * vector(vec![3.0, 4.0]);
+    /// network.contract(
+    ///     &DummyLibrary::<Tensor, DummyKey>::new(),
+    ///     &ErroringLibrary::<DummyKey>::new(),
+    /// )?;
+    /// let ExecutionResult::Val(value) = network.result_scalar()? else {
+    ///     panic!("the dot product has a value");
+    /// };
+    /// assert_eq!(*value, 11.0);
+    /// # Ok::<(), Box<dyn Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Has the same failure behavior as [`Self::execute`].
+    pub fn contract<LT, L, FL>(
+        &mut self,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+        MinIntermediateCost: ContractionStrategy<Store, L, K, FK, Aind>,
+    {
+        self.contract_with::<MinIntermediateCost, LT, L, FL>(lib, fn_lib)
+    }
+
+    /// Contracts this network sequentially with the contraction strategy `C`.
+    ///
+    /// Shorthand for [`Self::execute`] with [`Sequential`] scheduling.
+    ///
+    /// # Errors
+    ///
+    /// Has the same failure behavior as [`Self::execute`].
+    pub fn contract_with<C, LT, L, FL>(
+        &mut self,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        C: ContractionStrategy<Store, L, K, FK, Aind>,
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+    {
+        self.execute::<Sequential, C, LT, L, FL>(lib, fn_lib)
+    }
+
+    /// Executes this network with an execution mode and a contraction order
+    /// chosen at runtime.
+    ///
+    /// Each [`ContractionOrder`] selects its strategy ([`MinIntermediateCost`],
+    /// [`MinResultRank`], [`SmallestDegree`] or [`MinDagWork`]) and each
+    /// sequential [`ExecutionMode`] its scheduling strategy, then this calls
+    /// [`Self::execute`]. Parallel execution needs a concrete [`NetworkStore`]
+    /// and thread-safe payloads, so it has its own entry point,
+    /// [`Self::execute_parallel_with_order`]; keeping it out of this method
+    /// leaves sequential execution available to every store.
+    ///
+    /// ```
+    /// # use std::error::Error;
+    /// use spenso::network::library::panicing::ErroringLibrary;
+    /// use spenso::network::library::{DummyKey, DummyLibrary};
+    /// use spenso::network::store::NetworkStore;
+    /// use spenso::network::{ContractionOrder, ExecutionMode, ExecutionResult, Network};
+    /// use spenso::structure::representation::{Euclidean, RepName};
+    /// use spenso::structure::{OrderedStructure, TensorStructure};
+    /// use spenso::tensors::data::DenseTensor;
+    ///
+    /// type Tensor = DenseTensor<f64, OrderedStructure<Euclidean>>;
+    /// type Net = Network<NetworkStore<Tensor, f64>, DummyKey, DummyKey>;
+    ///
+    /// let vector = |data: Vec<f64>| {
+    ///     let structure = OrderedStructure::new(vec![Euclidean {}.new_slot(2, 0)]).into_canonical();
+    ///     Net::from_tensor(DenseTensor::from_storage_data(data, structure).unwrap())
+    /// };
+    /// let mut network = vector(vec![1.0, 2.0]) * vector(vec![3.0, 4.0]);
+    /// network.execute_with_order(
+    ///     ExecutionMode::Sequential,
+    ///     ContractionOrder::ResultRank,
+    ///     &DummyLibrary::<Tensor, DummyKey>::new(),
+    ///     &ErroringLibrary::<DummyKey>::new(),
+    /// )?;
+    /// let ExecutionResult::Val(value) = network.result_scalar()? else {
+    ///     panic!("the dot product has a value");
+    /// };
+    /// assert_eq!(*value, 11.0);
+    /// # Ok::<(), Box<dyn Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TensorNetworkError::ParallelModeUnsupported`] for
+    /// [`ExecutionMode::Parallel`]. Otherwise has the same failure behavior as
+    /// [`Self::execute`].
+    pub fn execute_with_order<LT, L, FL>(
+        &mut self,
+        mode: ExecutionMode,
+        order: ContractionOrder,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+        MinIntermediateCost: ContractionStrategy<Store, L, K, FK, Aind>,
+        MinResultRank: ContractionStrategy<Store, L, K, FK, Aind>,
+        SmallestDegree: ContractionStrategy<Store, L, K, FK, Aind>,
+        MinDagWork: ContractionStrategy<Store, L, K, FK, Aind>,
+    {
+        match mode {
+            ExecutionMode::Sequential => {
+                self.execute_order::<Sequential, LT, L, FL>(order, lib, fn_lib)
+            }
+            ExecutionMode::SequentialRef => {
+                self.execute_order::<SequentialRef, LT, L, FL>(order, lib, fn_lib)
+            }
+            ExecutionMode::SequentialExtract => {
+                self.execute_order::<SequentialExtract, LT, L, FL>(order, lib, fn_lib)
+            }
+            ExecutionMode::Parallel => Err(TensorNetworkError::ParallelModeUnsupported),
+        }
+    }
+
+    /// Executes this network with scheduling strategy `Strat` and the
+    /// contraction strategy `order` names.
+    fn execute_order<Strat, LT, L, FL>(
+        &mut self,
+        order: ContractionOrder,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        Strat: ExecutionStrategy<Store, FL, L, K, FK, Aind>,
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+        MinIntermediateCost: ContractionStrategy<Store, L, K, FK, Aind>,
+        MinResultRank: ContractionStrategy<Store, L, K, FK, Aind>,
+        SmallestDegree: ContractionStrategy<Store, L, K, FK, Aind>,
+        MinDagWork: ContractionStrategy<Store, L, K, FK, Aind>,
+    {
+        match order {
+            ContractionOrder::IntermediateCost => {
+                self.execute::<Strat, MinIntermediateCost, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::ResultRank => {
+                self.execute::<Strat, MinResultRank, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::SmallestDegree => {
+                self.execute::<Strat, SmallestDegree, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::DagWork => self.execute::<Strat, MinDagWork, LT, L, FL>(lib, fn_lib),
+        }
+    }
+
     #[allow(clippy::result_large_err)]
     /// Executes this network like [`Self::execute`] with [`Sequential`]
     /// scheduling and returns the plan of that execution.
@@ -6117,6 +6322,67 @@ where
         )?;
         // Match the terminal materialization contract of sequential execution.
         self.complete_execution::<LT, L, FL>()
+    }
+
+    /// Executes independent ready operations in parallel with the contraction
+    /// strategy `order` names.
+    ///
+    /// This is the runtime-order counterpart of [`Self::execute_parallel`] and
+    /// runs [`ExecutionMode::Parallel`], which the store-generic
+    /// [`Self::execute_with_order`] rejects. See [`Self::execute_with_order`]
+    /// for a runnable example of choosing a [`ContractionOrder`] at runtime.
+    ///
+    /// # Errors
+    ///
+    /// Has the same failure behavior as [`Self::execute_parallel`].
+    pub fn execute_parallel_with_order<LT, L, FL>(
+        &mut self,
+        order: ContractionOrder,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        K: Display + Clone + Debug + Send + Sync,
+        FK: Display + Clone + Debug + Send + Sync,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK> + Sync,
+        LT: LibraryTensor<WithIndices = T>,
+        NetworkStore<T, Sc>: ExecuteOp<FL, L, K, FK, Aind, Tensor = T, Scalar = Sc>,
+        for<'a> NetworkStoreOverlay<'a, T, Sc>:
+            ExecuteOp<FL, L, K, FK, Aind, Tensor = T, Scalar = Sc>,
+        MinIntermediateCost: ContractionStrategy<NetworkStore<T, Sc>, L, K, FK, Aind>,
+        for<'a> MinIntermediateCost:
+            ContractionStrategy<NetworkStoreOverlay<'a, T, Sc>, L, K, FK, Aind>,
+        MinResultRank: ContractionStrategy<NetworkStore<T, Sc>, L, K, FK, Aind>,
+        for<'a> MinResultRank: ContractionStrategy<NetworkStoreOverlay<'a, T, Sc>, L, K, FK, Aind>,
+        SmallestDegree: ContractionStrategy<NetworkStore<T, Sc>, L, K, FK, Aind>,
+        for<'a> SmallestDegree: ContractionStrategy<NetworkStoreOverlay<'a, T, Sc>, L, K, FK, Aind>,
+        MinDagWork: ContractionStrategy<NetworkStore<T, Sc>, L, K, FK, Aind>,
+        for<'a> MinDagWork: ContractionStrategy<NetworkStoreOverlay<'a, T, Sc>, L, K, FK, Aind>,
+        T: Clone
+            + Send
+            + Sync
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone + Send + Sync,
+        Aind: Send + Sync,
+    {
+        match order {
+            ContractionOrder::IntermediateCost => {
+                self.execute_parallel::<MinIntermediateCost, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::ResultRank => {
+                self.execute_parallel::<MinResultRank, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::SmallestDegree => {
+                self.execute_parallel::<SmallestDegree, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::DagWork => {
+                self.execute_parallel::<MinDagWork, LT, L, FL>(lib, fn_lib)
+            }
+        }
     }
 }
 

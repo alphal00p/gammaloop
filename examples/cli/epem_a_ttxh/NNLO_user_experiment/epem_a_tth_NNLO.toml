@@ -60,9 +60,9 @@ abort_level = 0
 max_horner_scheme_variables = 500
 max_common_pair_cache_entries = 1000000
 max_common_pair_distance = 1000
-tensor_network_contraction_order = "sparse_atom_aware"
+tensor_network_contraction_order = "result_rank"
 verbose = false
-spenso_execution_mode = ["Sequential", "MinResultRank"]
+spenso_execution_mode = "Sequential"
 
 [global.generation.feyngen]
 gamma_simplification_closure_check = false

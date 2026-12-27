@@ -8,7 +8,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::fmt::{Debug, Display};
+use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
+use std::marker::PhantomData;
 use std::ops::{AddAssign, MulAssign};
 use std::sync::OnceLock;
 
@@ -32,9 +33,8 @@ use super::library::{Library, LibraryTensor};
 use super::plan::{OperandId, ProductPairs};
 use super::store::{NetworkStoreAccess, SharedComponentCounts, SharingCostProfile};
 use super::{
-    AtomComponentOptimizable, FastTensorSum, FastTensorSumContract, FastTensorSumContractible, Ref,
-    TensorCommonFactor, TensorContractionPairEstimate, TensorContractionProfile,
-    TensorNetworkError, profile,
+    FastTensorSum, FastTensorSumContract, FastTensorSumContractible, Ref, TensorCommonFactor,
+    TensorContractionPairEstimate, TensorContractionProfile, TensorNetworkError, profile,
 };
 
 const MAX_LAZY_TENSOR_SUM_DISTRIBUTED_TERMS: usize = 96;
@@ -49,201 +49,117 @@ pub(super) fn max_lazy_tensor_sum_distributed_terms() -> usize {
     })
 }
 
-const PAIR_SCORE_ORDER_LEN: usize = 12;
-const PAIR_SCORE_ORDER_END: u8 = u8::MAX;
+/// Upper bound for exact sparse-join estimation during pair scoring.
+const EXACT_JOIN_LIMIT: usize = 20_000;
 
-/// Score component: number of free slots in the pair result.
-pub const PAIR_SCORE_RESULT_RANK: u8 = 0;
-/// Score component: estimated number of stored output components.
-pub const PAIR_SCORE_ESTIMATED_OUTPUT_ENTRIES: u8 = 1;
-/// Score component: full dense size of the pair result.
-pub const PAIR_SCORE_OUTPUT_DENSE_SIZE: u8 = 2;
-/// Score component: largest estimated products accumulated per output entry.
-pub const PAIR_SCORE_MAX_OUTPUT_ENTRY_PRODUCTS: u8 = 3;
-/// Score component preferring a pair with at least one simple numeric tensor.
-pub const PAIR_SCORE_SIMPLE_TENSOR_PENALTY: u8 = 4;
-/// Score component preferring a pair with an extractable common factor.
-pub const PAIR_SCORE_COMMON_FACTOR_PENALTY: u8 = 5;
-/// Score component estimating total symbolic byte/term multiplication work.
-pub const PAIR_SCORE_ATOM_WORK: u8 = 6;
-/// Score component estimating worst-case growth of one symbolic output entry.
-pub const PAIR_SCORE_MAX_ENTRY_GROWTH: u8 = 7;
-/// Score component: product of the operands' stored-entry counts.
-pub const PAIR_SCORE_ENTRY_WORK: u8 = 8;
-/// Score component preferring more matched slots as the final tie-breaker.
-pub const PAIR_SCORE_INVERSE_DEGREE: u8 = 9;
-pub const PAIR_SCORE_ESTIMATED_OUTPUT_BYTES: u8 = 10;
-pub const PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK: u8 = 11;
-/// Score component: estimated entry products plus the shared definitions the
-/// pair is expected to introduce.
+/// One component of the lexicographic pair score.
 ///
-/// Definitions are estimated only while the executing store reports a
-/// [`SharingCostProfile`], as the store of
-/// `Network::execute_with_sharing` does until a finite-field coefficient
-/// disables sharing. Otherwise, and for concrete or fully protected operands,
-/// the component equals the estimated product count. See [`MinDagWork`].
-pub const PAIR_SCORE_DAG_WORK: u8 = 12;
-
-/// Default upper bound for exact sparse-join estimation during pair scoring.
-pub const DEFAULT_EXACT_JOIN_LIMIT: usize = 20_000;
-
-/// Packs score-component identifiers in lexicographic comparison order.
-///
-/// Fill unused trailing positions with `u8::MAX`.
-pub const fn pack_pair_score_order(components: [u8; PAIR_SCORE_ORDER_LEN]) -> u128 {
-    let mut packed = 0u128;
-    let mut index = 0;
-    while index < PAIR_SCORE_ORDER_LEN {
-        packed |= (components[index] as u128) << (index * 8);
-        index += 1;
-    }
-    packed
+/// Every component is an estimate where smaller is better; a
+/// [`PairScorePolicy`] lists the components it compares, most significant
+/// first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScoreKey {
+    /// Number of free slots in the pair result.
+    ResultRank,
+    /// Estimated number of stored output components.
+    EstimatedOutputEntries,
+    /// Full dense size of the pair result.
+    OutputDenseSize,
+    /// Largest estimated products accumulated per output entry.
+    MaxOutputEntryProducts,
+    /// Prefers a pair with at least one simple numeric tensor.
+    SimpleTensorPenalty,
+    /// Prefers a pair with an extractable common factor.
+    CommonFactorPenalty,
+    /// Estimated total symbolic byte/term multiplication work.
+    AtomWork,
+    /// Estimated worst-case growth of one symbolic output entry.
+    MaxEntryGrowth,
+    /// Product of the operands' stored-entry counts.
+    EntryWork,
+    /// Prefers more matched slots.
+    InverseDegree,
+    /// Estimated symbolic payload of the joined entry products.
+    EstimatedOutputBytes,
+    /// Estimated symbolic multiplication work of the joined entry products.
+    EstimatedSymbolicWork,
+    /// Estimated entry products plus the shared definitions the pair is
+    /// expected to introduce.
+    ///
+    /// Definitions are estimated only while the executing store reports a
+    /// [`SharingCostProfile`], as the store of
+    /// `Network::execute_with_sharing` does until a finite-field coefficient
+    /// disables sharing. Otherwise, and for concrete or fully protected
+    /// operands, the component equals the estimated product count.
+    DagWork,
 }
 
-/// Reports whether a packed score order contains `component` before its first
-/// `u8::MAX` terminator.
-pub const fn pair_score_order_contains(score_order: u128, component: u8) -> bool {
-    let mut index = 0;
-    while index < PAIR_SCORE_ORDER_LEN {
-        let current = ((score_order >> (index * 8)) & 0xff) as u8;
-        if current == PAIR_SCORE_ORDER_END {
-            return false;
+/// Reports whether `order` compares any of `keys`.
+const fn order_uses_any(order: &[ScoreKey], keys: &[ScoreKey]) -> bool {
+    let mut position = 0;
+    while position < order.len() {
+        let mut key = 0;
+        while key < keys.len() {
+            if order[position] as u8 == keys[key] as u8 {
+                return true;
+            }
+            key += 1;
         }
-        if current == component {
-            return true;
-        }
-        index += 1;
+        position += 1;
     }
     false
 }
 
-const fn pair_score_order_needs_sparse_estimate(score_order: u128) -> bool {
-    pair_score_order_contains(score_order, PAIR_SCORE_ESTIMATED_OUTPUT_ENTRIES)
-        || pair_score_order_contains(score_order, PAIR_SCORE_MAX_OUTPUT_ENTRY_PRODUCTS)
-        || pair_score_order_contains(score_order, PAIR_SCORE_ESTIMATED_OUTPUT_BYTES)
-        || pair_score_order_contains(score_order, PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK)
-        || pair_score_order_contains(score_order, PAIR_SCORE_DAG_WORK)
+/// Components read from the sparse-join estimate.
+const SPARSE_ESTIMATE_KEYS: &[ScoreKey] = &[
+    ScoreKey::EstimatedOutputEntries,
+    ScoreKey::MaxOutputEntryProducts,
+    ScoreKey::EstimatedOutputBytes,
+    ScoreKey::EstimatedSymbolicWork,
+    ScoreKey::DagWork,
+];
+
+/// Components read from the estimated product count, which pair scoring caps
+/// at the output size times the contracted size for operands with unique
+/// coordinates.
+const CAPPED_PRODUCT_KEYS: &[ScoreKey] = &[
+    ScoreKey::EstimatedOutputBytes,
+    ScoreKey::EstimatedSymbolicWork,
+    ScoreKey::DagWork,
+];
+
+/// Lexicographic score order of a greedy pair-selection policy.
+///
+/// The order is fixed at compile time; the helpers below are evaluated in
+/// constant context, so a policy that never reads an estimate does not pay for
+/// computing it.
+pub(super) trait PairScorePolicy {
+    /// Compared components, most significant first.
+    const ORDER: &'static [ScoreKey];
+
+    /// Whether pair scoring needs the exact or profile sparse-join estimate.
+    fn needs_sparse_estimate() -> bool {
+        const { order_uses_any(Self::ORDER, SPARSE_ESTIMATE_KEYS) }
+    }
+
+    /// Whether pair scoring caps the estimated product count.
+    fn needs_capped_products() -> bool {
+        const { order_uses_any(Self::ORDER, CAPPED_PRODUCT_KEYS) }
+    }
+
+    /// Whether pair scoring needs the dense size of the pair result.
+    fn needs_output_dense_size() -> bool {
+        const {
+            order_uses_any(Self::ORDER, SPARSE_ESTIMATE_KEYS)
+                || order_uses_any(Self::ORDER, &[ScoreKey::OutputDenseSize])
+        }
+    }
+
+    /// Whether pair scoring reads the executing store's sharing profile.
+    fn uses_dag_work() -> bool {
+        const { order_uses_any(Self::ORDER, &[ScoreKey::DagWork]) }
+    }
 }
-
-/// Whether the score reads the estimated product count, which pair scoring
-/// caps at the output size times the contracted size for operands with
-/// unique coordinates.
-const fn pair_score_order_needs_capped_products(score_order: u128) -> bool {
-    pair_score_order_contains(score_order, PAIR_SCORE_ESTIMATED_OUTPUT_BYTES)
-        || pair_score_order_contains(score_order, PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK)
-        || pair_score_order_contains(score_order, PAIR_SCORE_DAG_WORK)
-}
-
-const fn pair_score_order_needs_output_dense_size(score_order: u128) -> bool {
-    pair_score_order_needs_sparse_estimate(score_order)
-        || pair_score_order_contains(score_order, PAIR_SCORE_OUTPUT_DENSE_SIZE)
-}
-
-/// Default score order: result rank, sparse/dense output estimates, symbolic
-/// work estimates, and contraction degree.
-pub const PAIR_SCORE_SPARSE_ATOM_AWARE: u128 = pack_pair_score_order([
-    PAIR_SCORE_RESULT_RANK,
-    PAIR_SCORE_ESTIMATED_OUTPUT_ENTRIES,
-    PAIR_SCORE_OUTPUT_DENSE_SIZE,
-    PAIR_SCORE_MAX_OUTPUT_ENTRY_PRODUCTS,
-    PAIR_SCORE_SIMPLE_TENSOR_PENALTY,
-    PAIR_SCORE_COMMON_FACTOR_PENALTY,
-    PAIR_SCORE_ATOM_WORK,
-    PAIR_SCORE_MAX_ENTRY_GROWTH,
-    PAIR_SCORE_ENTRY_WORK,
-    PAIR_SCORE_INVERSE_DEGREE,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-]);
-
-/// Prefer small symbolic intermediates to low rank. The payload estimate counts
-/// joined entry products before cancellations; it is a cost heuristic, not an
-/// allocation measurement. For example, four products of large symbolic entries
-/// can cost more than eight products of tiny entries despite their lower rank.
-/// Dense volume remains meaningful for backends without symbolic profiles.
-pub const PAIR_SCORE_INTERMEDIATE_COST: u128 = pack_pair_score_order([
-    PAIR_SCORE_ESTIMATED_OUTPUT_BYTES,
-    PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK,
-    PAIR_SCORE_ESTIMATED_OUTPUT_ENTRIES,
-    PAIR_SCORE_OUTPUT_DENSE_SIZE,
-    PAIR_SCORE_MAX_OUTPUT_ENTRY_PRODUCTS,
-    PAIR_SCORE_SIMPLE_TENSOR_PENALTY,
-    PAIR_SCORE_COMMON_FACTOR_PENALTY,
-    PAIR_SCORE_MAX_ENTRY_GROWTH,
-    PAIR_SCORE_ATOM_WORK,
-    PAIR_SCORE_ENTRY_WORK,
-    PAIR_SCORE_RESULT_RANK,
-    PAIR_SCORE_INVERSE_DEGREE,
-]);
-
-/// Prefer pairs whose contraction adds the least work to the shared
-/// expression DAG: entry products plus the definitions that component sharing
-/// is expected to introduce for them. Symbolic intermediate size and the
-/// remaining structural estimates break ties, so without active sharing the
-/// order is a deterministic product-count-first variant of
-/// [`PAIR_SCORE_INTERMEDIATE_COST`]. See [`MinDagWork`].
-pub const PAIR_SCORE_DAG_AWARE: u128 = pack_pair_score_order([
-    PAIR_SCORE_DAG_WORK,
-    PAIR_SCORE_ESTIMATED_OUTPUT_BYTES,
-    PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK,
-    PAIR_SCORE_ESTIMATED_OUTPUT_ENTRIES,
-    PAIR_SCORE_RESULT_RANK,
-    PAIR_SCORE_OUTPUT_DENSE_SIZE,
-    PAIR_SCORE_MAX_OUTPUT_ENTRY_PRODUCTS,
-    PAIR_SCORE_SIMPLE_TENSOR_PENALTY,
-    PAIR_SCORE_COMMON_FACTOR_PENALTY,
-    PAIR_SCORE_ATOM_WORK,
-    PAIR_SCORE_ENTRY_WORK,
-    PAIR_SCORE_INVERSE_DEGREE,
-]);
-
-/// Score order for symbolic work without sparse-output estimation.
-pub const PAIR_SCORE_ATOM_AWARE: u128 = pack_pair_score_order([
-    PAIR_SCORE_RESULT_RANK,
-    PAIR_SCORE_ATOM_WORK,
-    PAIR_SCORE_MAX_ENTRY_GROWTH,
-    PAIR_SCORE_ENTRY_WORK,
-    PAIR_SCORE_INVERSE_DEGREE,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-]);
-
-/// Score order using result rank followed only by contraction degree.
-pub const PAIR_SCORE_RESULT_RANK_ONLY: u128 = pack_pair_score_order([
-    PAIR_SCORE_RESULT_RANK,
-    PAIR_SCORE_INVERSE_DEGREE,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-]);
-
-/// Score order using stored-entry work and symbolic work after result rank.
-pub const PAIR_SCORE_ENTRY_AWARE: u128 = pack_pair_score_order([
-    PAIR_SCORE_RESULT_RANK,
-    PAIR_SCORE_ENTRY_WORK,
-    PAIR_SCORE_ATOM_WORK,
-    PAIR_SCORE_INVERSE_DEGREE,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-    PAIR_SCORE_ORDER_END,
-]);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct ResultRankPairScore {
@@ -534,16 +450,15 @@ pub(super) fn estimated_definitions_created(
         .saturating_add(materialized_definitions)
 }
 
-/// The sharing profile that DAG-aware scoring reads, queried only when
-/// `SCORE_ORDER` uses [`PAIR_SCORE_DAG_WORK`], so other score orders never
-/// inspect the store's sharing state.
-fn dag_sharing_profile<Store, const SCORE_ORDER: u128>(
-    executor: &Store,
-) -> Option<SharingCostProfile>
+/// The sharing profile that DAG-aware scoring reads, queried only when `P`
+/// compares [`ScoreKey::DagWork`], so other policies never inspect the store's
+/// sharing state.
+fn dag_sharing_profile<Store, P>(executor: &Store) -> Option<SharingCostProfile>
 where
     Store: NetworkStoreAccess,
+    P: PairScorePolicy,
 {
-    if pair_score_order_contains(SCORE_ORDER, PAIR_SCORE_DAG_WORK) {
+    if P::uses_dag_work() {
         executor.sharing_cost_profile()
     } else {
         None
@@ -603,41 +518,63 @@ impl ResultRankPairScore {
         }
     }
 
-    fn less_by<const SCORE_ORDER: u128>(&self, other: &Self) -> bool {
-        let mut index = 0;
-        while index < PAIR_SCORE_ORDER_LEN {
-            let component = ((SCORE_ORDER >> (index * 8)) & 0xff) as u8;
-            if component == PAIR_SCORE_ORDER_END {
-                return false;
-            }
-            let left = self.component(component);
-            let right = other.component(component);
+    /// Whether `self` precedes `other` in the lexicographic `order`.
+    fn less_by(&self, other: &Self, order: &[ScoreKey]) -> bool {
+        for &key in order {
+            let left = self.component(key);
+            let right = other.component(key);
             if left != right {
                 return left < right;
             }
-            index += 1;
         }
         false
     }
 
-    fn component(&self, component: u8) -> u128 {
-        match component {
-            PAIR_SCORE_ESTIMATED_OUTPUT_BYTES => self.estimated_output_bytes,
-            PAIR_SCORE_ESTIMATED_SYMBOLIC_WORK => self.estimated_symbolic_work,
-            PAIR_SCORE_RESULT_RANK => self.result_rank,
-            PAIR_SCORE_ESTIMATED_OUTPUT_ENTRIES => self.estimated_output_entries,
-            PAIR_SCORE_OUTPUT_DENSE_SIZE => self.output_dense_size,
-            PAIR_SCORE_MAX_OUTPUT_ENTRY_PRODUCTS => self.max_output_entry_products,
-            PAIR_SCORE_SIMPLE_TENSOR_PENALTY => self.simple_tensor_penalty,
-            PAIR_SCORE_COMMON_FACTOR_PENALTY => self.common_factor_penalty,
-            PAIR_SCORE_ATOM_WORK => self.atom_work,
-            PAIR_SCORE_MAX_ENTRY_GROWTH => self.max_entry_growth,
-            PAIR_SCORE_ENTRY_WORK => self.entry_work,
-            PAIR_SCORE_INVERSE_DEGREE => self.inverse_degree,
-            PAIR_SCORE_DAG_WORK => self.dag_work,
-            _ => u128::MAX,
+    fn component(&self, key: ScoreKey) -> u128 {
+        match key {
+            ScoreKey::EstimatedOutputBytes => self.estimated_output_bytes,
+            ScoreKey::EstimatedSymbolicWork => self.estimated_symbolic_work,
+            ScoreKey::ResultRank => self.result_rank,
+            ScoreKey::EstimatedOutputEntries => self.estimated_output_entries,
+            ScoreKey::OutputDenseSize => self.output_dense_size,
+            ScoreKey::MaxOutputEntryProducts => self.max_output_entry_products,
+            ScoreKey::SimpleTensorPenalty => self.simple_tensor_penalty,
+            ScoreKey::CommonFactorPenalty => self.common_factor_penalty,
+            ScoreKey::AtomWork => self.atom_work,
+            ScoreKey::MaxEntryGrowth => self.max_entry_growth,
+            ScoreKey::EntryWork => self.entry_work,
+            ScoreKey::InverseDegree => self.inverse_degree,
+            ScoreKey::DagWork => self.dag_work,
         }
     }
+}
+
+/// Implements `Default`, `Debug`, `Clone` and `Copy` for zero-sized strategy
+/// markers without requiring the same traits of their type parameters.
+macro_rules! strategy_marker_impls {
+    ($($strategy:ident<$($param:ident),*>),+ $(,)?) => {$(
+        impl<$($param),*> Default for $strategy<$($param),*> {
+            fn default() -> Self {
+                Self {
+                    phantom: PhantomData,
+                }
+            }
+        }
+
+        impl<$($param),*> Clone for $strategy<$($param),*> {
+            fn clone(&self) -> Self {
+                *self
+            }
+        }
+
+        impl<$($param),*> Copy for $strategy<$($param),*> {}
+
+        impl<$($param),*> Debug for $strategy<$($param),*> {
+            fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+                formatter.write_str(stringify!($strategy))
+            }
+        }
+    )+};
 }
 
 /// Repeatedly contracts the pair with the fewest matching slot pairs.
@@ -647,79 +584,75 @@ impl ResultRankPairScore {
 /// product. Each selection scans the current operand pairs, so pair selection
 /// alone is quadratic in the number of remaining tensor operands.
 ///
-/// `CStrat` is forwarded to direct [`Contract`] implementations and `COpt`
-/// selects optional post-contraction component optimization.
-///
-/// [`Contract`]: crate::contraction::Contract
-pub struct SmallestDegree<CStrat = (), COpt = ()> {
-    phantom: std::marker::PhantomData<(CStrat, COpt)>,
-}
-
-impl<CStrat, COpt> Default for SmallestDegree<CStrat, COpt> {
-    fn default() -> Self {
-        Self {
-            phantom: std::marker::PhantomData,
-        }
-    }
+/// `CStrat` is forwarded to direct [`Contract`] implementations.
+pub struct SmallestDegree<CStrat = ()> {
+    phantom: PhantomData<CStrat>,
 }
 
 /// Incremental [`SmallestDegree`] policy performing at most `N` pair rewrites
 /// per ready-product invocation.
 ///
 /// This supports in-place partial graph rewriting. It is useful with an
-/// execution strategy that repeatedly revisits the updated product; it is not a
-/// stored plan or a global limit on a complete network execution.
-pub struct SmallestDegreeIter<const N: usize, CStrat = (), COpt = ()> {
-    phantom: std::marker::PhantomData<(CStrat, COpt)>,
+/// execution strategy that repeatedly revisits the updated product, such as
+/// [`Steps`](super::Steps); it is not a stored plan or a global limit on a
+/// complete network execution. The default `N = 1` contracts one pair per
+/// invocation.
+pub struct SmallestDegreeIter<const N: usize = 1, CStrat = ()> {
+    phantom: PhantomData<CStrat>,
 }
 
-/// Repeatedly chooses the pair with the smallest lexicographic score.
+/// Repeatedly contracts the pair with the smallest result rank.
 ///
-/// `SCORE_ORDER` packs the score components in comparison order. Structural
-/// result rank is normally first; the supplied presets can then account for
-/// estimated sparse output, dense size, symbolic expression work, and operand
-/// degree. `EXACT_JOIN_LIMIT` bounds exact sparse-join estimation, not the
-/// contraction itself. The strategy first consumes structurally matched pairs,
-/// then combines remaining disjoint factors by exterior product.
+/// Ties are broken by the estimated sparse output, the dense output size, the
+/// symbolic expression work and finally the contraction degree. The strategy
+/// first consumes structurally matched pairs, then combines remaining disjoint
+/// factors by exterior product.
 ///
 /// Pair selection scans all current operand pairs and may additionally inspect
 /// tensor storage profiles. It recomputes this score after every contraction.
 /// [`super::Network::execute_recorded`] retains the chosen pairs in an
-/// [`super::ExecutionPlan`], which replays them without rescoring.
-pub struct MinResultRankWith<
-    const SCORE_ORDER: u128,
-    const EXACT_JOIN_LIMIT: usize = DEFAULT_EXACT_JOIN_LIMIT,
-    CStrat = (),
-    COpt = (),
-> {
-    phantom: std::marker::PhantomData<(CStrat, COpt)>,
+/// [`super::ExecutionPlan`], which replays them without rescoring. `CStrat` is
+/// forwarded to direct [`Contract`] implementations.
+pub struct MinResultRank<CStrat = ()> {
+    phantom: PhantomData<CStrat>,
 }
 
-/// Sparse- and symbolic-work-aware minimum-result-rank policy using the default
-/// exact-join limit.
-pub type MinResultRank<COpt = ()> =
-    MinResultRankWith<PAIR_SCORE_SPARSE_ATOM_AWARE, DEFAULT_EXACT_JOIN_LIMIT, (), COpt>;
+/// Repeatedly contracts the pair with the smallest symbolic intermediate.
+///
+/// Pairs are compared by the estimated symbolic payload of their joined entry
+/// products before cancellations, then by sparse and dense output size, with
+/// the result rank as a late tie-breaker. The payload estimate is a cost
+/// heuristic, not an allocation measurement: four products of large symbolic
+/// entries can cost more than eight products of tiny entries despite their
+/// lower rank. Dense volume remains meaningful for backends without symbolic
+/// profiles. Scalar, trace, library and exterior-product handling match
+/// [`MinResultRank`].
+///
+/// This is the default order of [`ContractionOrder`] and of
+/// [`Network::contract`](super::Network::contract).
+pub struct MinIntermediateCost<CStrat = ()> {
+    phantom: PhantomData<CStrat>,
+}
 
-/// Contract using sparse overlap and symbolic intermediate cost before rank,
-/// with the same scalar, trace, library and exterior-product rules as MinResultRank.
-pub type MinIntermediateCost<COpt = ()> =
-    MinResultRankWith<PAIR_SCORE_INTERMEDIATE_COST, DEFAULT_EXACT_JOIN_LIMIT, (), COpt>;
-
-/// Contract the pair that adds the least work to the shared expression DAG,
+/// Contracts the pair that adds the least work to the shared expression DAG,
 /// with the same scalar, trace, library and exterior-product rules as
 /// [`MinResultRank`].
 ///
-/// Each candidate pair is scored by [`PAIR_SCORE_DAG_WORK`]: its estimated
-/// entry products plus, under `Network::execute_with_sharing`, the shared
-/// definitions its result is expected to introduce, so pairs whose many
-/// large output sums would each become a definition lose to pairs with
-/// smaller or numeric operands. Ties fall back to the symbolic intermediate
-/// size and the structural estimates of [`PAIR_SCORE_DAG_AWARE`]. Without
-/// active sharing ([`Network::execute`], factorized execution, concrete
-/// tensors, or after sharing has disabled itself for a finite-field
-/// coefficient) no definitions are estimated and the score is the product
-/// count, so the choice stays deterministic. Pair selection stays greedy: no
-/// subset of operands is optimized jointly.
+/// Each candidate pair is scored by its estimated entry products plus, under
+/// `Network::execute_with_sharing`, the shared definitions its result is
+/// expected to introduce, so pairs whose many large output sums would each
+/// become a definition lose to pairs with smaller or numeric operands. Ties
+/// fall back to the symbolic intermediate size and the structural estimates of
+/// [`MinIntermediateCost`]. Pair selection stays greedy: no subset of operands
+/// is optimized jointly.
+///
+/// Without active sharing no definitions are estimated and the score is the
+/// product count, so the choice stays deterministic. This is the case for
+/// [`Network::execute`], for concrete tensors, after sharing has disabled
+/// itself for a finite-field coefficient, and for
+/// [`Network::execute_factorized`]: factorized execution has no sharing store,
+/// so there `MinDagWork` is a product-count-first variant of
+/// [`MinIntermediateCost`].
 ///
 /// Here `A[i,j] B[j,k]` has more products than `B[j,k] w[k,p,q]` with
 /// two-dimensional `p` and `q`, although `B w` has the higher result rank, so
@@ -734,7 +667,6 @@ pub type MinIntermediateCost<COpt = ()> =
 /// use spenso::network::store::NetworkStore;
 /// use spenso::network::{
 ///     ComponentSharingPolicy, ExecutionResult, MinDagWork, MinResultRank, Network, ScalarAliases,
-///     Sequential,
 /// };
 /// use spenso::structure::representation::{Euclidean, RepName};
 /// use spenso::structure::{OrderedStructure, TensorStructure};
@@ -791,7 +723,7 @@ pub type MinIntermediateCost<COpt = ()> =
 /// // The shared components resolve to the value of ordinary execution, which
 /// // contracts in the same order.
 /// let mut eager = build();
-/// eager.execute::<Sequential, MinDagWork, _, _, _>(&tensors, &functions)?;
+/// eager.contract_with::<MinDagWork, _, _, _>(&tensors, &functions)?;
 /// let ExecutionResult::Val(expected) = eager.result_tensor(&tensors)? else {
 ///     panic!("the product has open slots");
 /// };
@@ -812,17 +744,9 @@ pub type MinIntermediateCost<COpt = ()> =
 /// ```
 ///
 /// [`Network::execute`]: super::Network::execute
-pub type MinDagWork<COpt = ()> =
-    MinResultRankWith<PAIR_SCORE_DAG_AWARE, DEFAULT_EXACT_JOIN_LIMIT, (), COpt>;
-
-impl<const SCORE_ORDER: u128, const EXACT_JOIN_LIMIT: usize, CStrat, COpt> Default
-    for MinResultRankWith<SCORE_ORDER, EXACT_JOIN_LIMIT, CStrat, COpt>
-{
-    fn default() -> Self {
-        Self {
-            phantom: std::marker::PhantomData,
-        }
-    }
+/// [`Network::execute_factorized`]: super::Network::execute_factorized
+pub struct MinDagWork<CStrat = ()> {
+    phantom: PhantomData<CStrat>,
 }
 
 /// Contracts scalar factors but leaves distinct nonscalar tensor factors
@@ -831,24 +755,111 @@ impl<const SCORE_ORDER: u128, const EXACT_JOIN_LIMIT: usize, CStrat, COpt> Defau
 /// Use this for scalar-only execution stages. Extracting one final result still
 /// fails if a product contains multiple nonscalar operands afterward.
 pub struct ContractScalars<CStrat = ()> {
-    phantom: std::marker::PhantomData<CStrat>,
+    phantom: PhantomData<CStrat>,
 }
 
-impl<CStrat> Default for ContractScalars<CStrat> {
+strategy_marker_impls!(
+    SmallestDegree<CStrat>,
+    MinResultRank<CStrat>,
+    MinIntermediateCost<CStrat>,
+    MinDagWork<CStrat>,
+    ContractScalars<CStrat>,
+);
+
+impl<const N: usize, CStrat> Default for SmallestDegreeIter<N, CStrat> {
     fn default() -> Self {
         Self {
-            phantom: std::marker::PhantomData,
+            phantom: PhantomData,
         }
     }
 }
 
-/// Incremental policy that contracts one minimum-degree pair per invocation.
+impl<const N: usize, CStrat> Clone for SmallestDegreeIter<N, CStrat> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<const N: usize, CStrat> Copy for SmallestDegreeIter<N, CStrat> {}
+
+impl<const N: usize, CStrat> Debug for SmallestDegreeIter<N, CStrat> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        write!(formatter, "SmallestDegreeIter<{N}>")
+    }
+}
+
+impl<CStrat> PairScorePolicy for MinResultRank<CStrat> {
+    const ORDER: &'static [ScoreKey] = &[
+        ScoreKey::ResultRank,
+        ScoreKey::EstimatedOutputEntries,
+        ScoreKey::OutputDenseSize,
+        ScoreKey::MaxOutputEntryProducts,
+        ScoreKey::SimpleTensorPenalty,
+        ScoreKey::CommonFactorPenalty,
+        ScoreKey::AtomWork,
+        ScoreKey::MaxEntryGrowth,
+        ScoreKey::EntryWork,
+        ScoreKey::InverseDegree,
+    ];
+}
+
+impl<CStrat> PairScorePolicy for MinIntermediateCost<CStrat> {
+    const ORDER: &'static [ScoreKey] = &[
+        ScoreKey::EstimatedOutputBytes,
+        ScoreKey::EstimatedSymbolicWork,
+        ScoreKey::EstimatedOutputEntries,
+        ScoreKey::OutputDenseSize,
+        ScoreKey::MaxOutputEntryProducts,
+        ScoreKey::SimpleTensorPenalty,
+        ScoreKey::CommonFactorPenalty,
+        ScoreKey::MaxEntryGrowth,
+        ScoreKey::AtomWork,
+        ScoreKey::EntryWork,
+        ScoreKey::ResultRank,
+        ScoreKey::InverseDegree,
+    ];
+}
+
+impl<CStrat> PairScorePolicy for MinDagWork<CStrat> {
+    const ORDER: &'static [ScoreKey] = &[
+        ScoreKey::DagWork,
+        ScoreKey::EstimatedOutputBytes,
+        ScoreKey::EstimatedSymbolicWork,
+        ScoreKey::EstimatedOutputEntries,
+        ScoreKey::ResultRank,
+        ScoreKey::OutputDenseSize,
+        ScoreKey::MaxOutputEntryProducts,
+        ScoreKey::SimpleTensorPenalty,
+        ScoreKey::CommonFactorPenalty,
+        ScoreKey::MaxEntryGrowth,
+        ScoreKey::AtomWork,
+        ScoreKey::EntryWork,
+        ScoreKey::InverseDegree,
+    ];
+}
+
+/// Runtime selection of the greedy pair-selection order used by
+/// [`Network::execute_with_order`](super::Network::execute_with_order) and
+/// [`Network::execute_parallel_with_order`](super::Network::execute_parallel_with_order).
 ///
-/// `D` enables pair diagnostics on the legacy owned-product path. This policy
-/// supports partial graph rewriting and is intended for execution strategies
-/// that revisit the remaining product.
-pub struct SingleSmallestDegree<const D: bool, CStrat = (), COpt = ()> {
-    phantom: std::marker::PhantomData<(CStrat, COpt)>,
+/// Each variant names one contraction strategy:
+///
+/// ```
+/// use spenso::network::ContractionOrder;
+///
+/// assert_eq!(ContractionOrder::default(), ContractionOrder::IntermediateCost);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ContractionOrder {
+    /// [`MinIntermediateCost`].
+    #[default]
+    IntermediateCost,
+    /// [`MinResultRank`].
+    ResultRank,
+    /// [`SmallestDegree`].
+    SmallestDegree,
+    /// [`MinDagWork`].
+    DagWork,
 }
 
 /// Selects and evaluates tensor pairs inside one ready product operation.
@@ -2791,7 +2802,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         ScaledTensorRef { tensor, scale }
     }
 
-    fn try_fast_tensor_sum_contract<T, Sc, Store, CStrat, COpt, FK>(
+    fn try_fast_tensor_sum_contract<T, Sc, Store, CStrat, FK>(
         executor: &mut Store,
         left_terms: &[ScaledTensorRef],
         right_terms: &[ScaledTensorRef],
@@ -2803,7 +2814,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             + Ref
             + FastTensorSum
             + FastTensorSumContractible<Sc>
-            + AtomComponentOptimizable<COpt>
             + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
         Sc: Clone,
         K: Display,
@@ -2825,7 +2835,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             ) {
                 return result
                     .map(|result| {
-                        Some(Self::fast_tensor_sum_contract_leaf::<T, Sc, Store, COpt>(
+                        Some(Self::fast_tensor_sum_contract_leaf::<T, Sc, Store>(
                             executor, result,
                         ))
                     })
@@ -2849,7 +2859,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             ) {
                 return result
                     .map(|result| {
-                        Some(Self::fast_tensor_sum_contract_leaf::<T, Sc, Store, COpt>(
+                        Some(Self::fast_tensor_sum_contract_leaf::<T, Sc, Store>(
                             executor, result,
                         ))
                     })
@@ -2860,31 +2870,22 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Ok(None)
     }
 
-    fn fast_tensor_sum_contract_leaf<T, Sc, Store, COpt>(
+    fn fast_tensor_sum_contract_leaf<T, Sc, Store>(
         executor: &mut Store,
         result: FastTensorSumContract<T, Sc>,
     ) -> NetworkLeaf<K, Aind>
     where
         Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
-        T: HasStructure
-            + Clone
-            + Ref
-            + FastTensorSum
-            + AtomComponentOptimizable<COpt>
-            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        T: HasStructure + Clone + Ref + FastTensorSum + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
     {
         match result {
             FastTensorSumContract::Materialized(tensor) => {
-                NetworkLeaf::LocalTensor(executor.push_tensor(tensor.optimize_atom_components()))
+                NetworkLeaf::LocalTensor(executor.push_tensor(tensor))
             }
             FastTensorSumContract::Terms(terms) => {
                 let terms = terms
                     .into_iter()
-                    .map(|tensor| {
-                        ScaledTensorRef::tensor(
-                            executor.push_tensor(tensor.optimize_atom_components()),
-                        )
-                    })
+                    .map(|tensor| ScaledTensorRef::tensor(executor.push_tensor(tensor)))
                     .collect::<Vec<_>>();
                 Self::tensor_sum_leaf(executor, terms)
             }
@@ -2892,7 +2893,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 let terms = terms
                     .into_iter()
                     .map(|term| ScaledTensorRef {
-                        tensor: executor.push_tensor(term.tensor.optimize_atom_components()),
+                        tensor: executor.push_tensor(term.tensor),
                         scale: term.scale.map(|scale| executor.push_scalar(scale).into()),
                     })
                     .collect::<Vec<_>>();
@@ -2913,7 +2914,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     /// Propagates library resolution, structural, coefficient, and contraction
     /// failures. A scalar operand at either requested position is rejected.
     #[allow(clippy::result_large_err)]
-    pub fn contract_pair<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+    pub fn contract_pair<LT, T, L, Sc, CStrat, FK, Store>(
         &mut self,
         left: usize,
         right: usize,
@@ -2930,7 +2931,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         T: HasStructure
             + From<LT::WithIndices>
             + Contract<T, CStrat, LCM = T>
-            + AtomComponentOptimizable<COpt>
             + Clone
             + Ref
             + FastTensorSum
@@ -3005,7 +3005,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             );
         }
 
-        if let Some(leaf) = Self::try_fast_tensor_sum_contract::<T, Sc, Store, CStrat, COpt, FK>(
+        if let Some(leaf) = Self::try_fast_tensor_sum_contract::<T, Sc, Store, CStrat, FK>(
             executor,
             &left_terms,
             &right_terms,
@@ -3026,7 +3026,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             ) {
                 let leaf = result
                     .map(|result| {
-                        Self::fast_tensor_sum_contract_leaf::<T, Sc, Store, COpt>(executor, result)
+                        Self::fast_tensor_sum_contract_leaf::<T, Sc, Store>(executor, result)
                     })
                     .map_err(|error| TensorNetworkError::Other(error.into()))?;
                 self.replace_pair(left, right, leaf);
@@ -3040,7 +3040,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             ) {
                 let leaf = result
                     .map(|result| {
-                        Self::fast_tensor_sum_contract_leaf::<T, Sc, Store, COpt>(executor, result)
+                        Self::fast_tensor_sum_contract_leaf::<T, Sc, Store>(executor, result)
                     })
                     .map_err(|error| TensorNetworkError::Other(error.into()))?;
                 self.replace_pair(left, right, leaf);
@@ -3060,7 +3060,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                     } else {
                         (contracted, None)
                     };
-                let contracted = contracted.optimize_atom_components();
                 let tensor = executor.push_tensor(contracted);
                 let scale =
                     Self::multiply_scalar_indices(executor, left_tensor.scale, right_tensor.scale);
@@ -3074,25 +3073,13 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Ok(())
     }
 
-    /// Selects and contracts one pair using the configured degree direction.
+    /// Selects and contracts one minimum-degree pair.
     ///
-    /// Returns `false` when fewer than two tensor operands remain. In minimum
-    /// mode, matched pairs are preferred and an exterior product is used only
-    /// when no pair shares a slot. Maximum mode follows the raw score ordering,
-    /// in which a zero-degree exterior pair has the sentinel maximum score.
+    /// Returns `false` when fewer than two tensor operands remain. Matched
+    /// pairs are preferred and an exterior product is used only when no pair
+    /// shares a slot.
     #[allow(clippy::result_large_err)]
-    pub fn contract_one_by_degree<
-        const DEBUG: bool,
-        const LARGEST: bool,
-        LT,
-        T,
-        L,
-        Sc,
-        CStrat,
-        COpt,
-        FK,
-        Store,
-    >(
+    pub fn contract_one_by_degree<LT, T, L, Sc, CStrat, FK, Store>(
         &mut self,
         executor: &mut Store,
         graph: &NetworkGraph<K, FK, Aind>,
@@ -3107,102 +3094,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         T: HasStructure
             + From<LT::WithIndices>
             + Contract<T, CStrat, LCM = T>
-            + AtomComponentOptimizable<COpt>
-            + Clone
-            + Ref
-            + FastTensorSum
-            + FastTensorSumContractible<Sc>
-            + TensorCommonFactor<Sc>
-            + ScalarMul<Sc, Output = T>
-            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
-        T::Structure: Display,
-        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
-        Sc: for<'a> MulAssign<Sc::Ref<'a>> + Clone + Ref,
-        LT::WithIndices: ApplyPendingIndexPermutation<Output = LT::WithIndices>,
-        <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
-            IsAbstractSlot<Aind = Aind>,
-    {
-        self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        let Some((left, right, _degree)) =
-            self.best_degree_pair_in_graph::<FK, Store, LARGEST>(executor, Some(graph))
-        else {
-            return Ok(false);
-        };
-
-        if DEBUG {
-            println!(
-                "Contracting {} with {}",
-                self.tensor_structure(executor, left).unwrap(),
-                self.tensor_structure(executor, right).unwrap()
-            );
-        }
-        let profile_pair = profile::enabled();
-        let log_pair = profile::verbose() && (self.operands.len() > 4 || _degree > 1);
-        let pair_start = if profile_pair {
-            if log_pair {
-                eprintln!(
-                    "spenso_profile product.pair_start operands={} left_operand={} right_operand={} degree={} left={} right={}",
-                    self.operands.len(),
-                    left,
-                    right,
-                    _degree,
-                    self.tensor_structure(executor, left).unwrap(),
-                    self.tensor_structure(executor, right).unwrap(),
-                );
-            }
-            Some(std::time::Instant::now())
-        } else {
-            None
-        };
-
-        self.contract_pair::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            left, right, executor, graph, lib,
-        )?;
-        if let Some(pair_start) = pair_start {
-            let elapsed = pair_start.elapsed();
-            if profile::verbose() || elapsed.as_millis() >= 100 {
-                eprintln!(
-                    "spenso_profile product.slow_pair elapsed_ms={:.3}",
-                    elapsed.as_secs_f64() * 1000.0,
-                );
-            }
-        }
-
-        if DEBUG && let Some(structure) = self.tensor_structure(executor, left.min(right)) {
-            println!("Obtained {structure}");
-        }
-
-        Ok(true)
-    }
-
-    #[allow(clippy::result_large_err)]
-    fn contract_one_by_degree_replacement<
-        const DEBUG: bool,
-        const LARGEST: bool,
-        LT,
-        T,
-        L,
-        Sc,
-        CStrat,
-        COpt,
-        FK,
-        Store,
-    >(
-        &mut self,
-        executor: &mut Store,
-        graph: &NetworkGraph<K, FK, Aind>,
-        lib: &L,
-    ) -> Result<Option<ProductPairReplacement<K, Aind>>, TensorNetworkError<K, FK>>
-    where
-        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
-        K: Clone + Debug + Display,
-        FK: Debug + Display,
-        Aind: AbsInd,
-        LT: LibraryTensor + Clone,
-        T: HasStructure
-            + From<LT::WithIndices>
-            + Contract<T, CStrat, LCM = T>
-            + AtomComponentOptimizable<COpt>
             + Clone
             + Ref
             + FastTensorSum
@@ -3219,24 +3110,10 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     {
         self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         let Some((left, right, degree)) =
-            self.best_degree_pair_in_graph::<FK, Store, LARGEST>(executor, Some(graph))
+            self.best_degree_pair_in_graph::<FK, Store, false>(executor, Some(graph))
         else {
-            return Ok(None);
+            return Ok(false);
         };
-        let left_source = self.operands[left].source.ok_or_else(|| {
-            TensorNetworkError::Other(eyre!("tensor product operand lost source node"))
-        })?;
-        let right_source = self.operands[right].source.ok_or_else(|| {
-            TensorNetworkError::Other(eyre!("tensor product operand lost source node"))
-        })?;
-
-        if DEBUG {
-            println!(
-                "Contracting {} with {}",
-                self.tensor_structure(executor, left).unwrap(),
-                self.tensor_structure(executor, right).unwrap()
-            );
-        }
         let profile_pair = profile::enabled();
         let log_pair = profile::verbose() && (self.operands.len() > 4 || degree > 1);
         let pair_start = if profile_pair {
@@ -3256,9 +3133,82 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             None
         };
 
-        self.contract_pair::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            left, right, executor, graph, lib,
-        )?;
+        self.contract_pair::<LT, T, L, Sc, CStrat, FK, Store>(left, right, executor, graph, lib)?;
+        if let Some(pair_start) = pair_start {
+            let elapsed = pair_start.elapsed();
+            if profile::verbose() || elapsed.as_millis() >= 100 {
+                eprintln!(
+                    "spenso_profile product.slow_pair elapsed_ms={:.3}",
+                    elapsed.as_secs_f64() * 1000.0,
+                );
+            }
+        }
+
+        Ok(true)
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn contract_one_by_degree_replacement<LT, T, L, Sc, CStrat, FK, Store>(
+        &mut self,
+        executor: &mut Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        lib: &L,
+    ) -> Result<Option<ProductPairReplacement<K, Aind>>, TensorNetworkError<K, FK>>
+    where
+        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+        K: Clone + Debug + Display,
+        FK: Debug + Display,
+        Aind: AbsInd,
+        LT: LibraryTensor + Clone,
+        T: HasStructure
+            + From<LT::WithIndices>
+            + Contract<T, CStrat, LCM = T>
+            + Clone
+            + Ref
+            + FastTensorSum
+            + FastTensorSumContractible<Sc>
+            + TensorCommonFactor<Sc>
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        T::Structure: Display,
+        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+        Sc: for<'a> MulAssign<Sc::Ref<'a>> + Clone + Ref,
+        LT::WithIndices: ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+        <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = Aind>,
+    {
+        self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+        let Some((left, right, degree)) =
+            self.best_degree_pair_in_graph::<FK, Store, false>(executor, Some(graph))
+        else {
+            return Ok(None);
+        };
+        let left_source = self.operands[left].source.ok_or_else(|| {
+            TensorNetworkError::Other(eyre!("tensor product operand lost source node"))
+        })?;
+        let right_source = self.operands[right].source.ok_or_else(|| {
+            TensorNetworkError::Other(eyre!("tensor product operand lost source node"))
+        })?;
+        let profile_pair = profile::enabled();
+        let log_pair = profile::verbose() && (self.operands.len() > 4 || degree > 1);
+        let pair_start = if profile_pair {
+            if log_pair {
+                eprintln!(
+                    "spenso_profile product.pair_start operands={} left_operand={} right_operand={} degree={} left={} right={}",
+                    self.operands.len(),
+                    left,
+                    right,
+                    degree,
+                    self.tensor_structure(executor, left).unwrap(),
+                    self.tensor_structure(executor, right).unwrap(),
+                );
+            }
+            Some(std::time::Instant::now())
+        } else {
+            None
+        };
+
+        self.contract_pair::<LT, T, L, Sc, CStrat, FK, Store>(left, right, executor, graph, lib)?;
         if let Some(pair_start) = pair_start {
             let elapsed = pair_start.elapsed();
             if profile::verbose() || elapsed.as_millis() >= 100 {
@@ -3270,9 +3220,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         }
 
         let replacement_position = left.min(right);
-        if DEBUG && let Some(structure) = self.tensor_structure(executor, replacement_position) {
-            println!("Obtained {structure}");
-        }
 
         Ok(Some(ProductPairReplacement {
             sources: [left_source, right_source],
@@ -3282,18 +3229,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     }
 
     #[allow(clippy::result_large_err)]
-    fn contract_one_by_degree_in_place<
-        const DEBUG: bool,
-        const LARGEST: bool,
-        LT,
-        T,
-        L,
-        Sc,
-        CStrat,
-        COpt,
-        FK,
-        Store,
-    >(
+    fn contract_one_by_degree_in_place<LT, T, L, Sc, CStrat, FK, Store>(
         &mut self,
         executor: &mut Store,
         graph: &mut NetworkGraph<K, FK, Aind>,
@@ -3309,7 +3245,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         T: HasStructure
             + From<LT::WithIndices>
             + Contract<T, CStrat, LCM = T>
-            + AtomComponentOptimizable<COpt>
             + Clone
             + Ref
             + FastTensorSum
@@ -3326,18 +3261,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         <T::Structure as TensorStructure>::Slot: IsAbstractSlot<Aind = Aind>,
     {
         let Some(replacement) = self
-            .contract_one_by_degree_replacement::<
-                DEBUG,
-                LARGEST,
-                LT,
-                T,
-                L,
-                Sc,
-                CStrat,
-                COpt,
-                FK,
-                Store,
-            >(executor, graph, lib)?
+            .contract_one_by_degree_replacement::<LT, T, L, Sc, CStrat, FK, Store>(
+                executor, graph, lib,
+            )?
         else {
             return Ok(false);
         };
@@ -3596,13 +3522,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         best.map(|(left, right, degree, _, _)| (left, right, degree))
     }
 
-    fn best_result_rank_pair_by_degree<
-        Sc,
-        FK,
-        Store,
-        const SCORE_ORDER: u128,
-        const EXACT_JOIN_LIMIT: usize,
-    >(
+    fn best_result_rank_pair_by_degree<Sc, FK, Store, P: PairScorePolicy>(
         &self,
         executor: &Store,
         graph: Option<&NetworkGraph<K, FK, Aind>>,
@@ -3612,7 +3532,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Store: NetworkStoreAccess,
         Store::Tensor: HasStructure + FastTensorSumContractible<Sc>,
     {
-        let sharing = dag_sharing_profile::<Store, SCORE_ORDER>(executor);
+        let sharing = dag_sharing_profile::<Store, P>(executor);
         let tensors = self
             .operands
             .iter()
@@ -3689,7 +3609,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
 
                 let result_rank = left_matches.iter().filter(|matched| !**matched).count()
                     + right_matches.iter().filter(|matched| !**matched).count();
-                let output_dense_size = if pair_score_order_needs_output_dense_size(SCORE_ORDER) {
+                let output_dense_size = if P::needs_output_dense_size() {
                     output_dense_size(
                         *left_structure,
                         *right_structure,
@@ -3699,7 +3619,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 } else {
                     1
                 };
-                let mut pair_estimate = if pair_score_order_needs_sparse_estimate(SCORE_ORDER) {
+                let mut pair_estimate = if P::needs_sparse_estimate() {
                     match (left_tensor, right_tensor) {
                         (Some(left_tensor), Some(right_tensor)) => {
                             executor.tensor(*left_tensor).contraction_pair_estimate(
@@ -3726,10 +3646,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                         output_dense_size,
                     )
                 };
-                if pair_score_order_needs_capped_products(SCORE_ORDER)
-                    && left_tensor.is_some()
-                    && right_tensor.is_some()
-                {
+                if P::needs_capped_products() && left_tensor.is_some() && right_tensor.is_some() {
                     // Unique tensor coordinates admit at most one product per
                     // output coordinate and contracted-coordinate tuple. This
                     // cap is exact for dense support and remains conservative
@@ -3767,7 +3684,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                         if priority != *best_priority {
                             priority > *best_priority
                         } else {
-                            score.less_by::<SCORE_ORDER>(best_score)
+                            score.less_by(best_score, P::ORDER)
                         }
                     }
                 };
@@ -3781,58 +3698,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         best.map(|(left, right, degree, _, _)| (left, right, degree))
     }
 
-    /// Returns the matched pair with the smallest configured result score.
-    ///
-    /// Exterior-product pairs are excluded; use
-    /// [`Self::best_exterior_result_rank_pair`] for that phase.
-    pub fn best_result_rank_pair<
-        Sc,
-        Store,
-        const SCORE_ORDER: u128,
-        const EXACT_JOIN_LIMIT: usize,
-    >(
-        &self,
-        executor: &Store,
-    ) -> Option<(usize, usize, u32)>
-    where
-        Store: NetworkStoreAccess,
-        Store::Tensor: HasStructure + FastTensorSumContractible<Sc>,
-    {
-        self.best_result_rank_pair_by_degree::<Sc, (), Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(
-            executor,
-            None,
-            |degree| degree > 0,
-        )
-    }
-
-    /// Returns the exterior-product pair with the smallest configured result
-    /// score.
-    pub fn best_exterior_result_rank_pair<
-        Sc,
-        Store,
-        const SCORE_ORDER: u128,
-        const EXACT_JOIN_LIMIT: usize,
-    >(
-        &self,
-        executor: &Store,
-    ) -> Option<(usize, usize, u32)>
-    where
-        Store: NetworkStoreAccess,
-        Store::Tensor: HasStructure + FastTensorSumContractible<Sc>,
-        <Store::Tensor as HasStructure>::Structure: StructureContract,
-    {
-        self.best_exterior_result_rank_pair_in_graph::<Sc, (), Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(
-            executor, None,
-        )
-    }
-
-    fn best_exterior_result_rank_pair_in_graph<
-        Sc,
-        FK,
-        Store,
-        const SCORE_ORDER: u128,
-        const EXACT_JOIN_LIMIT: usize,
-    >(
+    fn best_exterior_result_rank_pair_in_graph<Sc, FK, Store, P: PairScorePolicy>(
         &self,
         executor: &Store,
         graph: Option<&NetworkGraph<K, FK, Aind>>,
@@ -3842,7 +3708,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Store::Tensor: HasStructure + FastTensorSumContractible<Sc>,
         <Store::Tensor as HasStructure>::Structure: StructureContract,
     {
-        let sharing = dag_sharing_profile::<Store, SCORE_ORDER>(executor);
+        let sharing = dag_sharing_profile::<Store, P>(executor);
         let tensors = self
             .operands
             .iter()
@@ -3882,7 +3748,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 // With no matched slots this is the saturating product of every
                 // slot dimension of both operands; `TensorStructure::size`
                 // would overflow `usize` for large sparse dimensions.
-                let output_dense_size = if pair_score_order_needs_output_dense_size(SCORE_ORDER) {
+                let output_dense_size = if P::needs_output_dense_size() {
                     output_dense_size(*left_structure, *right_structure, &[], &[])
                 } else {
                     1
@@ -3905,7 +3771,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
 
                 let replace = match &best {
                     None => true,
-                    Some((_, _, _, best_score)) => score.less_by::<SCORE_ORDER>(best_score),
+                    Some((_, _, _, best_score)) => score.less_by(best_score, P::ORDER),
                 };
 
                 if replace {
@@ -3918,18 +3784,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     }
 
     #[allow(clippy::result_large_err)]
-    pub fn contract_one_by_result_rank<
-        LT,
-        T,
-        L,
-        Sc,
-        CStrat,
-        COpt,
-        FK,
-        Store,
-        const SCORE_ORDER: u128,
-        const EXACT_JOIN_LIMIT: usize,
-    >(
+    pub(super) fn contract_one_by_result_rank<LT, T, L, Sc, CStrat, FK, Store, P: PairScorePolicy>(
         &mut self,
         executor: &mut Store,
         graph: &NetworkGraph<K, FK, Aind>,
@@ -3944,7 +3799,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         T: HasStructure
             + From<LT::WithIndices>
             + Contract<T, CStrat, LCM = T>
-            + AtomComponentOptimizable<COpt>
             + Clone
             + Ref
             + FastTensorSum
@@ -3960,17 +3814,15 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             IsAbstractSlot<Aind = Aind>,
     {
         self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        let Some((left, right, degree)) = self
-            .best_result_rank_pair_by_degree::<Sc, FK, Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(
-                executor,
-                Some(graph),
-                |degree| degree > 0,
-            )
-        else {
+        let Some((left, right, degree)) = self.best_result_rank_pair_by_degree::<Sc, FK, Store, P>(
+            executor,
+            Some(graph),
+            |degree| degree > 0,
+        ) else {
             return Ok(false);
         };
 
-        self.contract_result_rank_pair::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+        self.contract_result_rank_pair::<LT, T, L, Sc, CStrat, FK, Store>(
             left,
             right,
             degree,
@@ -3985,17 +3837,15 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     }
 
     #[allow(clippy::result_large_err)]
-    pub fn contract_one_exterior_by_result_rank<
+    pub(super) fn contract_one_exterior_by_result_rank<
         LT,
         T,
         L,
         Sc,
         CStrat,
-        COpt,
         FK,
         Store,
-        const SCORE_ORDER: u128,
-        const EXACT_JOIN_LIMIT: usize,
+        P: PairScorePolicy,
     >(
         &mut self,
         executor: &mut Store,
@@ -4011,7 +3861,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         T: HasStructure
             + From<LT::WithIndices>
             + Contract<T, CStrat, LCM = T>
-            + AtomComponentOptimizable<COpt>
             + Clone
             + Ref
             + FastTensorSum
@@ -4027,16 +3876,13 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             IsAbstractSlot<Aind = Aind>,
     {
         self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        let Some((left, right, degree)) = self
-            .best_exterior_result_rank_pair_in_graph::<Sc, FK, Store, SCORE_ORDER, EXACT_JOIN_LIMIT>(
-                executor,
-                Some(graph),
-            )
+        let Some((left, right, degree)) =
+            self.best_exterior_result_rank_pair_in_graph::<Sc, FK, Store, P>(executor, Some(graph))
         else {
             return Ok(false);
         };
 
-        self.contract_result_rank_pair::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+        self.contract_result_rank_pair::<LT, T, L, Sc, CStrat, FK, Store>(
             left,
             right,
             degree,
@@ -4051,7 +3897,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     }
 
     #[allow(clippy::result_large_err, clippy::too_many_arguments)]
-    fn contract_result_rank_pair<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+    fn contract_result_rank_pair<LT, T, L, Sc, CStrat, FK, Store>(
         &mut self,
         left: usize,
         right: usize,
@@ -4071,7 +3917,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         T: HasStructure
             + From<LT::WithIndices>
             + Contract<T, CStrat, LCM = T>
-            + AtomComponentOptimizable<COpt>
             + Clone
             + Ref
             + FastTensorSum
@@ -4126,9 +3971,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             None
         };
 
-        self.contract_pair::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            left, right, executor, graph, lib,
-        )?;
+        self.contract_pair::<LT, T, L, Sc, CStrat, FK, Store>(left, right, executor, graph, lib)?;
 
         if let Some(pair_start) = pair_start {
             let elapsed = pair_start.elapsed();
@@ -4363,7 +4206,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     /// refers to an operand that cannot exist at its position in `recorded`,
     /// and propagates the failures of [`Self::contract_pair`].
     #[allow(clippy::result_large_err)]
-    pub fn replay<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+    pub fn replay<LT, T, L, Sc, CStrat, FK, Store>(
         &mut self,
         recorded: &ProductPairs,
         executor: &mut Store,
@@ -4379,7 +4222,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         T: HasStructure
             + From<LT::WithIndices>
             + Contract<T, CStrat, LCM = T>
-            + AtomComponentOptimizable<COpt>
             + Clone
             + Ref
             + FastTensorSum
@@ -4457,7 +4299,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
                 break;
             }
             let actual_result = OperandId(self.next_id);
-            self.contract_pair::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+            self.contract_pair::<LT, T, L, Sc, CStrat, FK, Store>(
                 left_position,
                 right_position,
                 executor,
@@ -4727,26 +4569,15 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         Ok(ProductFactors { factors, scalar })
     }
 
-    /// Contracts matched pairs by result rank until none remains.
+    /// Contracts matched pairs in the score order of `P` until none remains.
     ///
-    /// Scalar operands are folded after each contraction, as in
-    /// [`MinResultRankWith`]. Disjoint tensor operands are left in place.
+    /// Scalar operands are folded after each contraction. Disjoint tensor
+    /// operands are left in place.
     ///
     /// # Errors
     ///
     /// Propagates library-resolution, coefficient, and contraction failures.
-    pub fn contract_matched_by_result_rank<
-        LT,
-        T,
-        L,
-        Sc,
-        CStrat,
-        COpt,
-        FK,
-        Store,
-        const SCORE_ORDER: u128,
-        const EXACT_JOIN_LIMIT: usize,
-    >(
+    fn contract_matched_by_result_rank<LT, T, L, Sc, CStrat, FK, Store, P: PairScorePolicy>(
         &mut self,
         executor: &mut Store,
         graph: &NetworkGraph<K, FK, Aind>,
@@ -4760,7 +4591,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         T: HasStructure
             + From<LT::WithIndices>
             + Contract<T, CStrat, LCM = T>
-            + AtomComponentOptimizable<COpt>
             + Clone
             + Ref
             + FastTensorSum
@@ -4781,19 +4611,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             IsAbstractSlot<Aind = Aind>,
     {
         self.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        while self.contract_one_by_result_rank::<
-            LT,
-            T,
-            L,
-            Sc,
-            CStrat,
-            COpt,
-            FK,
-            Store,
-            SCORE_ORDER,
-            EXACT_JOIN_LIMIT,
-        >(executor, graph, lib)?
-        {
+        while self.contract_one_by_result_rank::<LT, T, L, Sc, CStrat, FK, Store, P>(
+            executor, graph, lib,
+        )? {
             self.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         }
         Ok(())
@@ -4808,7 +4628,7 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
     /// # Errors
     ///
     /// Propagates library-resolution, coefficient, and contraction failures.
-    pub fn contract_by_smallest_degree<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+    pub fn contract_by_smallest_degree<LT, T, L, Sc, CStrat, FK, Store>(
         &mut self,
         executor: &mut Store,
         graph: &NetworkGraph<K, FK, Aind>,
@@ -4822,7 +4642,6 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         T: HasStructure
             + From<LT::WithIndices>
             + Contract<T, CStrat, LCM = T>
-            + AtomComponentOptimizable<COpt>
             + Clone
             + Ref
             + FastTensorSum
@@ -4843,9 +4662,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             IsAbstractSlot<Aind = Aind>,
     {
         self.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        while self.contract_one_by_degree::<false, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            executor, graph, lib,
-        )? {
+        while self
+            .contract_one_by_degree::<LT, T, L, Sc, CStrat, FK, Store>(executor, graph, lib)?
+        {
             self.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         }
         Ok(())
@@ -5000,13 +4819,11 @@ where
 
 impl<
     CStrat,
-    COpt,
     LT: LibraryTensor + Clone,
     T: HasStructure
         + TensorStructure
         + Clone
         + Contract<T, CStrat, LCM = T>
-        + AtomComponentOptimizable<COpt>
         + ScalarMul<Sc, Output = T>
         + Contract<LT::WithIndices, LCM = T>
         + From<LT::WithIndices>
@@ -5025,7 +4842,7 @@ impl<
     K: Display + Debug + Clone,
     FK: Display + Debug + Clone,
     Aind: AbsInd,
-> ContractionStrategy<Store, L, K, FK, Aind> for SmallestDegree<CStrat, COpt>
+> ContractionStrategy<Store, L, K, FK, Aind> for SmallestDegree<CStrat>
 where
     LT::WithIndices: Contract<LT::WithIndices, LCM = T>
         + ScalarMul<Sc, Output = T>
@@ -5050,12 +4867,10 @@ where
         let mut product = ProductContraction::from_operation(graph, operation)?
             .with_pair_logging(record.is_some());
         if let Some(replay) = replay {
-            product
-                .replay::<LT, T, L, Sc, CStrat, COpt, FK, Store>(replay, executor, graph, lib)?;
+            product.replay::<LT, T, L, Sc, CStrat, FK, Store>(replay, executor, graph, lib)?;
         }
-        product.contract_by_smallest_degree::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            executor, graph, lib,
-        )?;
+        product
+            .contract_by_smallest_degree::<LT, T, L, Sc, CStrat, FK, Store>(executor, graph, lib)?;
         product.write_pairs(record);
         product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
     }
@@ -5076,7 +4891,7 @@ where
                 graph,
                 lib,
                 |component, executor| {
-                    component.contract_by_smallest_degree::<LT, T, L, Sc, CStrat, COpt, FK, Store>(
+                    component.contract_by_smallest_degree::<LT, T, L, Sc, CStrat, FK, Store>(
                         executor, graph, lib,
                     )
                 },
@@ -5087,13 +4902,11 @@ where
 
 impl<
     CStrat,
-    COpt,
     LT: LibraryTensor + Clone,
     T: HasStructure
         + TensorStructure
         + Clone
         + Contract<T, CStrat, LCM = T>
-        + AtomComponentOptimizable<COpt>
         + ScalarMul<Sc, Output = T>
         + Contract<LT::WithIndices, LCM = T>
         + From<LT::WithIndices>
@@ -5113,7 +4926,7 @@ impl<
     FK: Display + Debug + Clone,
     Aind: AbsInd,
     const N: usize,
-> ContractionStrategy<Store, L, K, FK, Aind> for SmallestDegreeIter<N, CStrat, COpt>
+> ContractionStrategy<Store, L, K, FK, Aind> for SmallestDegreeIter<N, CStrat>
 where
     LT::WithIndices: Contract<LT::WithIndices, LCM = T>
         + ScalarMul<Sc, Output = T>
@@ -5141,15 +4954,12 @@ where
         let mut product = ProductContraction::from_operation(graph, operation)?
             .with_pair_logging(record.is_some());
         if let Some(replay) = replay {
-            product
-                .replay::<LT, T, L, Sc, CStrat, COpt, FK, Store>(replay, executor, graph, lib)?;
+            product.replay::<LT, T, L, Sc, CStrat, FK, Store>(replay, executor, graph, lib)?;
         }
         product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
         for _ in 0..N {
             if !product
-                .contract_one_by_degree::<false, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
-                    executor, graph, lib,
-                )?
+                .contract_one_by_degree::<LT, T, L, Sc, CStrat, FK, Store>(executor, graph, lib)?
             {
                 break;
             }
@@ -5183,22 +4993,9 @@ where
         }
 
         for _ in 0..N {
-            if !product
-                .contract_one_by_degree_in_place::<
-                    false,
-                    false,
-                    LT,
-                    T,
-                    L,
-                    Sc,
-                    CStrat,
-                    COpt,
-                    FK,
-                    Store,
-                >(
-                    executor, graph, lib, ignored,
-                )?
-            {
+            if !product.contract_one_by_degree_in_place::<LT, T, L, Sc, CStrat, FK, Store>(
+                executor, graph, lib, ignored,
+            )? {
                 break;
             }
             did_progress = true;
@@ -5216,226 +5013,114 @@ where
     }
 }
 
-impl<
-    CStrat,
-    COpt,
-    LT: LibraryTensor + Clone,
-    T: HasStructure
-        + TensorStructure
-        + Clone
-        + Contract<T, CStrat, LCM = T>
-        + AtomComponentOptimizable<COpt>
-        + ScalarMul<Sc, Output = T>
-        + Contract<LT::WithIndices, LCM = T>
-        + From<LT::WithIndices>
-        + Ref
-        + FastTensorSum
-        + FastTensorSumContractible<Sc>
-        + TensorCommonFactor<Sc>
-        + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
-    L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
-    Sc: for<'a> MulAssign<Sc::Ref<'a>>
-        + Clone
-        + for<'a> MulAssign<T::ScalarRef<'a>>
-        + From<T::Scalar>
-        + Ref,
-    Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
-    K: Display + Debug + Clone,
-    FK: Display + Debug + Clone,
-    Aind: AbsInd,
-    const SCORE_ORDER: u128,
-    const EXACT_JOIN_LIMIT: usize,
-> ContractionStrategy<Store, L, K, FK, Aind>
-    for MinResultRankWith<SCORE_ORDER, EXACT_JOIN_LIMIT, CStrat, COpt>
-where
-    LT::WithIndices: Contract<LT::WithIndices, LCM = T>
-        + ScalarMul<Sc, Output = T>
-        + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
-    <LT::WithIndices as HasStructure>::Structure: Display,
-    T::Structure: Display + StructureContract,
-    <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
-        IsAbstractSlot<Aind = Aind>,
-{
-    fn contract(
-        executor: &mut Store,
-        graph: &NetworkGraph<K, FK, Aind>,
-        operation: &NetworkOperation<FK>,
-        lib: &L,
-        replay: Option<&ProductPairs>,
-        record: Option<&mut ProductPairs>,
-    ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
-    where
-        K: Display,
-        FK: Display,
-    {
-        let mut product = ProductContraction::from_operation(graph, operation)?
-            .with_pair_logging(record.is_some());
-        if let Some(replay) = replay {
-            product
-                .replay::<LT, T, L, Sc, CStrat, COpt, FK, Store>(replay, executor, graph, lib)?;
-        }
-        product.contract_matched_by_result_rank::<
-            LT,
-            T,
-            L,
-            Sc,
+/// Implements [`ContractionStrategy`] for the greedy score-order strategies,
+/// which share one implementation and differ only in their
+/// [`PairScorePolicy::ORDER`].
+macro_rules! scored_contraction_strategy {
+    ($($strategy:ident),+ $(,)?) => {$(
+        impl<
             CStrat,
-            COpt,
-            FK,
-            Store,
-            SCORE_ORDER,
-            EXACT_JOIN_LIMIT,
-        >(executor, graph, lib)?;
-        while product
-            .contract_one_exterior_by_result_rank::<
-                LT,
-                T,
-                L,
-                Sc,
-                CStrat,
-                COpt,
-                FK,
-                Store,
-                SCORE_ORDER,
-                EXACT_JOIN_LIMIT,
-            >(executor, graph, lib)?
+            LT: LibraryTensor + Clone,
+            T: HasStructure
+                + TensorStructure
+                + Clone
+                + Contract<T, CStrat, LCM = T>
+                + ScalarMul<Sc, Output = T>
+                + Contract<LT::WithIndices, LCM = T>
+                + From<LT::WithIndices>
+                + Ref
+                + FastTensorSum
+                + FastTensorSumContractible<Sc>
+                + TensorCommonFactor<Sc>
+                + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+            L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+            Sc: for<'a> MulAssign<Sc::Ref<'a>>
+                + Clone
+                + for<'a> MulAssign<T::ScalarRef<'a>>
+                + From<T::Scalar>
+                + Ref,
+            Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+            K: Display + Debug + Clone,
+            FK: Display + Debug + Clone,
+            Aind: AbsInd,
+        > ContractionStrategy<Store, L, K, FK, Aind> for $strategy<CStrat>
+        where
+            LT::WithIndices: Contract<LT::WithIndices, LCM = T>
+                + ScalarMul<Sc, Output = T>
+                + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+            <LT::WithIndices as HasStructure>::Structure: Display,
+            T::Structure: Display + StructureContract,
+            <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+                IsAbstractSlot<Aind = Aind>,
         {
-            product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        }
-        product.write_pairs(record);
-        product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
-    }
+            fn contract(
+                executor: &mut Store,
+                graph: &NetworkGraph<K, FK, Aind>,
+                operation: &NetworkOperation<FK>,
+                lib: &L,
+                replay: Option<&ProductPairs>,
+                record: Option<&mut ProductPairs>,
+            ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
+            where
+                K: Display,
+                FK: Display,
+            {
+                let mut product = ProductContraction::from_operation(graph, operation)?
+                    .with_pair_logging(record.is_some());
+                if let Some(replay) = replay {
+                    product.replay::<LT, T, L, Sc, CStrat, FK, Store>(
+                        replay, executor, graph, lib,
+                    )?;
+                }
+                product.contract_matched_by_result_rank::<LT, T, L, Sc, CStrat, FK, Store, Self>(
+                    executor, graph, lib,
+                )?;
+                while product
+                    .contract_one_exterior_by_result_rank::<LT, T, L, Sc, CStrat, FK, Store, Self>(
+                        executor, graph, lib,
+                    )?
+                {
+                    product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+                }
+                product.write_pairs(record);
+                product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
+            }
 
-    fn contract_factorized(
-        executor: &mut Store,
-        graph: &NetworkGraph<K, FK, Aind>,
-        operation: &NetworkOperation<FK>,
-        lib: &L,
-    ) -> Result<Option<ProductFactors<K, Aind>>, TensorNetworkError<K, FK>>
-    where
-        K: Display,
-        FK: Display,
-    {
-        ProductContraction::from_operation(graph, operation)?
-            .contract_components::<LT, T, L, Sc, FK, Store>(
-                executor,
-                graph,
-                lib,
-                |component, executor| {
-                    component.contract_matched_by_result_rank::<
-                        LT,
-                        T,
-                        L,
-                        Sc,
-                        CStrat,
-                        COpt,
-                        FK,
-                        Store,
-                        SCORE_ORDER,
-                        EXACT_JOIN_LIMIT,
-                    >(executor, graph, lib)
-                },
-            )
-            .map(Some)
-    }
+            fn contract_factorized(
+                executor: &mut Store,
+                graph: &NetworkGraph<K, FK, Aind>,
+                operation: &NetworkOperation<FK>,
+                lib: &L,
+            ) -> Result<Option<ProductFactors<K, Aind>>, TensorNetworkError<K, FK>>
+            where
+                K: Display,
+                FK: Display,
+            {
+                ProductContraction::from_operation(graph, operation)?
+                    .contract_components::<LT, T, L, Sc, FK, Store>(
+                        executor,
+                        graph,
+                        lib,
+                        |component, executor| {
+                            component.contract_matched_by_result_rank::<
+                                LT,
+                                T,
+                                L,
+                                Sc,
+                                CStrat,
+                                FK,
+                                Store,
+                                Self,
+                            >(executor, graph, lib)
+                        },
+                    )
+                    .map(Some)
+            }
+        }
+    )+};
 }
 
-impl<
-    CStrat,
-    COpt,
-    LT: LibraryTensor + Clone,
-    T: HasStructure
-        + TensorStructure
-        + Clone
-        + Contract<T, CStrat, LCM = T>
-        + AtomComponentOptimizable<COpt>
-        + ScalarMul<Sc, Output = T>
-        + Contract<LT::WithIndices, LCM = T>
-        + From<LT::WithIndices>
-        + Ref
-        + FastTensorSum
-        + FastTensorSumContractible<Sc>
-        + TensorCommonFactor<Sc>
-        + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
-    L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
-    Sc: for<'a> MulAssign<Sc::Ref<'a>>
-        + Clone
-        + for<'a> MulAssign<T::ScalarRef<'a>>
-        + From<T::Scalar>
-        + Ref,
-    Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
-    K: Display + Debug + Clone,
-    FK: Display + Debug + Clone,
-    Aind: AbsInd,
-    const D: bool,
-> ContractionStrategy<Store, L, K, FK, Aind> for SingleSmallestDegree<D, CStrat, COpt>
-where
-    LT::WithIndices: Contract<LT::WithIndices, LCM = T>
-        + ScalarMul<Sc, Output = T>
-        + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
-    <LT::WithIndices as HasStructure>::Structure: Display,
-    T::Structure: Display,
-    <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
-        IsAbstractSlot<Aind = Aind>,
-    <T::Structure as TensorStructure>::Slot: IsAbstractSlot<Aind = Aind>,
-{
-    const SUPPORTS_PARTIAL_GRAPH_REWRITE: bool = true;
-
-    fn contract(
-        executor: &mut Store,
-        graph: &NetworkGraph<K, FK, Aind>,
-        operation: &NetworkOperation<FK>,
-        lib: &L,
-        replay: Option<&ProductPairs>,
-        record: Option<&mut ProductPairs>,
-    ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
-    where
-        K: Display,
-        FK: Display,
-    {
-        let mut product = ProductContraction::from_operation(graph, operation)?
-            .with_pair_logging(record.is_some());
-        if let Some(replay) = replay {
-            product
-                .replay::<LT, T, L, Sc, CStrat, COpt, FK, Store>(replay, executor, graph, lib)?;
-        }
-        product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        product.contract_one_by_degree::<D, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
-            executor, graph, lib,
-        )?;
-        product.write_pairs(record);
-        product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
-    }
-
-    fn contract_product_in_place(
-        executor: &mut Store,
-        graph: &mut NetworkGraph<K, FK, Aind>,
-        operation: &NetworkOperation<FK>,
-        lib: &L,
-        ignored: &mut SuBitGraph,
-    ) -> Result<bool, TensorNetworkError<K, FK>>
-    where
-        K: Display + Debug,
-        FK: Display + Debug,
-        Aind: AbsInd,
-    {
-        let mut product = ProductContraction::from_operation(graph, operation)?;
-        let paired = product
-            .contract_one_by_degree_in_place::<D, false, LT, T, L, Sc, CStrat, COpt, FK, Store>(
-                executor, graph, lib, ignored,
-            )?;
-        if paired && product.operands.len() > 1 {
-            return Ok(true);
-        }
-        // Preserve single-pair steps while operands remain. Once no pair is
-        // available, finish the residual unary or scalar product.
-        product
-            .contract_scalars_in_place::<LT, T, L, Sc, FK, Store>(
-                executor, graph, operation, lib, ignored,
-            )
-            .map(|progress| paired || progress.made_progress())
-    }
-}
+scored_contraction_strategy!(MinResultRank, MinIntermediateCost, MinDagWork);
 
 #[cfg(test)]
 mod dag_work_tests {
@@ -5554,47 +5239,41 @@ mod dag_work_tests {
     ) -> u128 {
         let definitions = estimated_definitions_created(sharing, left, right, &pair);
         ResultRankPairScore::new(2, 1, left.profile, right.profile, pair, definitions)
-            .component(PAIR_SCORE_DAG_WORK)
+            .component(ScoreKey::DagWork)
     }
 
     #[test]
     fn dag_work_is_a_first_class_score_component() {
-        assert_eq!(PAIR_SCORE_DAG_WORK, 12);
-        assert!(pair_score_order_contains(
-            PAIR_SCORE_DAG_AWARE,
-            PAIR_SCORE_DAG_WORK
-        ));
-        for order in [
-            PAIR_SCORE_SPARSE_ATOM_AWARE,
-            PAIR_SCORE_INTERMEDIATE_COST,
-            PAIR_SCORE_ATOM_AWARE,
-            PAIR_SCORE_RESULT_RANK_ONLY,
-            PAIR_SCORE_ENTRY_AWARE,
+        assert!(MinDagWork::<()>::uses_dag_work());
+        for uses_dag_work in [
+            MinResultRank::<()>::uses_dag_work(),
+            MinIntermediateCost::<()>::uses_dag_work(),
         ] {
-            assert!(!pair_score_order_contains(order, PAIR_SCORE_DAG_WORK));
+            assert!(!uses_dag_work);
         }
-        assert!(pair_score_order_needs_sparse_estimate(PAIR_SCORE_DAG_AWARE));
-        assert!(pair_score_order_needs_output_dense_size(
-            PAIR_SCORE_DAG_AWARE
-        ));
-        assert!(pair_score_order_needs_capped_products(PAIR_SCORE_DAG_AWARE));
-        let mut only_dag = [PAIR_SCORE_ORDER_END; PAIR_SCORE_ORDER_LEN];
-        only_dag[0] = PAIR_SCORE_DAG_WORK;
-        let only_dag = pack_pair_score_order(only_dag);
-        assert!(pair_score_order_contains(only_dag, PAIR_SCORE_DAG_WORK));
-        assert!(pair_score_order_needs_sparse_estimate(only_dag));
+        assert!(MinDagWork::<()>::needs_sparse_estimate());
+        assert!(MinDagWork::<()>::needs_output_dense_size());
+        assert!(MinDagWork::<()>::needs_capped_products());
+        assert!(!MinResultRank::<()>::needs_capped_products());
+        let only_dag = [ScoreKey::DagWork];
+        assert!(order_uses_any(&only_dag, SPARSE_ESTIMATE_KEYS));
+        assert!(order_uses_any(&only_dag, CAPPED_PRODUCT_KEYS));
+        // The DAG order keeps every tie-breaker of the intermediate-cost order.
+        for key in MinIntermediateCost::<()>::ORDER {
+            assert!(MinDagWork::<()>::ORDER.contains(key), "{key:?}");
+        }
 
         let left = symbolic(9, 40, 0);
         let right = symbolic(9, 40, 0);
         let estimate = pair(27, 9);
         let score = ResultRankPairScore::new(2, 1, left.profile, right.profile, estimate, 5);
-        assert_eq!(score.component(PAIR_SCORE_DAG_WORK), 32);
+        assert_eq!(score.component(ScoreKey::DagWork), 32);
         // A lower DAG work wins under the DAG-aware order although its result
         // rank is higher, which the result-rank order prefers instead.
         let low_rank = ResultRankPairScore::new(1, 1, left.profile, right.profile, pair(64, 8), 0);
         let low_work = ResultRankPairScore::new(3, 1, left.profile, right.profile, pair(16, 16), 0);
-        assert!(low_work.less_by::<PAIR_SCORE_DAG_AWARE>(&low_rank));
-        assert!(low_rank.less_by::<PAIR_SCORE_SPARSE_ATOM_AWARE>(&low_work));
+        assert!(low_work.less_by(&low_rank, MinDagWork::<()>::ORDER));
+        assert!(low_rank.less_by(&low_work, MinResultRank::<()>::ORDER));
     }
 
     #[test]
@@ -5897,6 +5576,14 @@ mod dag_work_tests {
         }
     }
 
+    /// The matched pair `P` selects in `product`, ignoring exterior pairs.
+    fn best_matched_pair<P: PairScorePolicy>(
+        product: &ProductContraction<DummyKey, AbstractIndex>,
+        store: &NetworkStore<Numeric, f64>,
+    ) -> Option<(usize, usize, u32)> {
+        product.best_result_rank_pair_by_degree::<f64, (), _, P>(store, None, |degree| degree > 0)
+    }
+
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn exterior_output_volume_saturates_instead_of_overflowing() {
@@ -5930,10 +5617,8 @@ mod dag_work_tests {
             sparse(&[(2, 4)]),
         ];
         let product = product_of(&tensors);
-        let best = product
-            .best_exterior_result_rank_pair::<f64, _, PAIR_SCORE_DAG_AWARE, DEFAULT_EXACT_JOIN_LIMIT>(
-                &store,
-            );
+        let best =
+            product.best_exterior_result_rank_pair_in_graph::<f64, (), _, MinDagWork>(&store, None);
         // The pairs with the small vector have the smaller, unsaturated volume.
         assert_eq!(best, Some((0, 2, 0)));
     }
@@ -5960,9 +5645,7 @@ mod dag_work_tests {
             store.add_tensor(numeric_payload(&[(3, 6)], 4.0)),
         ];
         let best = |product: &ProductContraction<DummyKey, AbstractIndex>| {
-            product.best_result_rank_pair::<f64, _, PAIR_SCORE_DAG_AWARE, DEFAULT_EXACT_JOIN_LIMIT>(
-                &store,
-            )
+            best_matched_pair::<MinDagWork>(product, &store)
         };
         // Concrete tensors report unit profiles and no shareable components,
         // so every pair has the same DAG work and size estimates, and the
@@ -5970,9 +5653,7 @@ mod dag_work_tests {
         let product = product_of(&chain);
         assert_eq!(best(&product), Some((0, 1, 1)));
         assert_eq!(
-            product.best_result_rank_pair::<f64, _, PAIR_SCORE_SPARSE_ATOM_AWARE, DEFAULT_EXACT_JOIN_LIMIT>(
-                &store
-            ),
+            best_matched_pair::<MinResultRank>(&product, &store),
             best(&product)
         );
 

@@ -49,7 +49,7 @@ compile = false
 iterative_orientation_optimization = false
 summed = false
 summed_function_map = false
-spenso_execution_mode = ["Sequential", "MinResultRank"]
+spenso_execution_mode = "Sequential"
 tensor_network_contraction_order = "intermediate_cost"
 horner_iterations = 1
 

@@ -19,7 +19,7 @@ use spenso::{
     iterators::IteratableTensor,
     network::{
         ContractScalars, ExecutionResult, MinIntermediateCost, Network, Sequential,
-        SingleSmallestDegree, Steps,
+        SmallestDegreeIter, Steps,
         library::{
             FunctionLibrary,
             function_lib::Wrap,
@@ -1395,7 +1395,7 @@ impl SpensoNet {
                     }
                     ExecutionMode::Single => {
                         self.network
-                            .execute::<Steps<1>, SingleSmallestDegree<false>, _, _, _>(lib, fn_lib)
+                            .execute::<Steps<1>, SmallestDegreeIter, _, _, _>(lib, fn_lib)
                             .map_err(|a| PyRuntimeError::new_err(a.to_string()))?;
                     }
                 }
@@ -1414,7 +1414,7 @@ impl SpensoNet {
                 }
                 ExecutionMode::Single => {
                     self.network
-                        .execute::<Sequential, SingleSmallestDegree<false>, _, _, _>(lib, fn_lib)
+                        .execute::<Sequential, SmallestDegreeIter, _, _, _>(lib, fn_lib)
                         .map_err(|a| PyRuntimeError::new_err(a.to_string()))?;
                 }
             }

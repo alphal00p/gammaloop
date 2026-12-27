@@ -63,7 +63,7 @@ use symbolica::evaluate::{
     ExportNumber, ExportSettings, ExportedCode,
 };
 use symbolica::{
-    atom::{Atom, AtomCore, AtomView, FunctionBuilder, Indeterminate, KeyLookup, Symbol},
+    atom::{Atom, AtomCore, AtomView, FunctionBuilder, KeyLookup, Symbol},
     domains::{
         InternalOrdering,
         float::{FixedPrecision, Real},
@@ -81,59 +81,6 @@ use symbolica::{
 
 #[cfg(feature = "native-code-generation")]
 use symbolica::domains::float::SingleFloat;
-
-#[cfg(feature = "symbolica")]
-fn horner_contract_atom<CStrat: crate::network::AtomComponentOptimizer>(atom: Atom) -> Atom {
-    let Some(min_byte_size) = CStrat::HORNER_MIN_BYTES else {
-        return atom;
-    };
-    if atom.as_view().get_byte_size() < min_byte_size && !matches!(atom.as_view(), AtomView::Add(_))
-    {
-        return atom;
-    }
-
-    atom.collect_horner::<Indeterminate>(None)
-}
-
-#[cfg(feature = "symbolica")]
-fn horner_contract_tensor<CStrat, I>(tensor: DataTensor<Atom, I>) -> DataTensor<Atom, I>
-where
-    CStrat: crate::network::AtomComponentOptimizer,
-    I: TensorStructure,
-{
-    if CStrat::HORNER_MIN_BYTES.is_none() {
-        return tensor;
-    }
-
-    match tensor {
-        DataTensor::Dense(mut dense) => {
-            dense.data = dense
-                .data
-                .into_iter()
-                .map(horner_contract_atom::<CStrat>)
-                .collect();
-            DataTensor::Dense(dense)
-        }
-        DataTensor::Sparse(mut sparse) => {
-            sparse.zero = horner_contract_atom::<CStrat>(sparse.zero);
-            sparse.elements = sparse
-                .elements
-                .into_iter()
-                .map(|(index, atom)| (index, horner_contract_atom::<CStrat>(atom)))
-                .collect();
-            DataTensor::Sparse(sparse)
-        }
-    }
-}
-
-#[cfg(feature = "symbolica")]
-fn horner_contract_composite<CStrat, I>(tensor: DataTensor<Atom, I>) -> ParamTensor<I>
-where
-    CStrat: crate::network::AtomComponentOptimizer,
-    I: TensorStructure,
-{
-    ParamTensor::composite(horner_contract_tensor::<CStrat, _>(tensor))
-}
 
 use std::hash::Hash;
 
@@ -1937,13 +1884,7 @@ impl<I> ParamTensor<I>
 where
     I: TensorStructure + Clone + StructureContract,
 {
-    fn contract_with_component_optimizer<CStrat>(
-        &self,
-        other: &ParamTensor<I>,
-    ) -> Result<Self, ContractionError>
-    where
-        CStrat: crate::network::AtomComponentOptimizer,
-    {
+    fn contract_operands(&self, other: &ParamTensor<I>) -> Result<Self, ContractionError> {
         let s = if let Some(s) = selector_contract::selector_contract(&self.tensor, &other.tensor)?
         {
             s
@@ -1954,7 +1895,6 @@ where
         } else {
             self.tensor.contract(&other.tensor)?
         };
-        let s = horner_contract_tensor::<CStrat, _>(s);
 
         match (self.param_type, other.param_type) {
             (ParamOrComposite::Param, ParamOrComposite::Param) => Ok(ParamTensor::param(s)),
@@ -1974,45 +1914,7 @@ where
     type LCM = ParamTensor<I>;
 
     fn contract(&self, other: &ParamTensor<I>) -> Result<Self::LCM, ContractionError> {
-        self.contract_with_component_optimizer::<()>(other)
-    }
-}
-
-#[cfg(feature = "symbolica")]
-impl<I, const MIN_BYTE_SIZE: usize>
-    crate::network::AtomComponentOptimizable<crate::network::HornerAtomComponents<MIN_BYTE_SIZE>>
-    for ParamTensor<I>
-where
-    I: TensorStructure,
-{
-    fn optimize_atom_components(self) -> Self {
-        ParamTensor {
-            tensor: horner_contract_tensor::<crate::network::HornerAtomComponents<MIN_BYTE_SIZE>, _>(
-                self.tensor,
-            ),
-            param_type: self.param_type,
-        }
-    }
-}
-
-#[cfg(feature = "symbolica")]
-impl<C, I, const MIN_BYTE_SIZE: usize>
-    crate::network::AtomComponentOptimizable<crate::network::HornerAtomComponents<MIN_BYTE_SIZE>>
-    for ParamOrConcrete<C, I>
-where
-    I: TensorStructure,
-{
-    fn optimize_atom_components(self) -> Self {
-        match self {
-            ParamOrConcrete::Concrete(concrete) => ParamOrConcrete::Concrete(concrete),
-            ParamOrConcrete::Param(param) => ParamOrConcrete::Param(ParamTensor {
-                tensor: horner_contract_tensor::<
-                    crate::network::HornerAtomComponents<MIN_BYTE_SIZE>,
-                    _,
-                >(param.tensor),
-                param_type: param.param_type,
-            }),
-        }
+        self.contract_operands(other)
     }
 }
 
@@ -2049,27 +1951,20 @@ where
         + IsZero,
     Atom: TrySmallestUpgrade<T, LCM = Atom>, // Atom: ContractableWith<T, Out = Atom> + ContractableWith<Atom, Out = Atom>,
 {
-    fn contract_with_component_optimizer<CStrat>(
+    fn contract_operands(
         &self,
         other: &ParamOrConcrete<DataTensor<T, I>, I>,
-    ) -> Result<Self, ContractionError>
-    where
-        CStrat: crate::network::AtomComponentOptimizer,
-    {
+    ) -> Result<Self, ContractionError> {
         match (self, other) {
-            (ParamOrConcrete::Param(s), ParamOrConcrete::Param(o)) => Ok(ParamOrConcrete::Param(
-                s.contract_with_component_optimizer::<CStrat>(o)?,
-            )),
-            (ParamOrConcrete::Param(s), ParamOrConcrete::Concrete(o)) => {
-                Ok(ParamOrConcrete::Param(
-                    horner_contract_composite::<CStrat, _>(s.tensor.contract(o)?),
-                ))
+            (ParamOrConcrete::Param(s), ParamOrConcrete::Param(o)) => {
+                Ok(ParamOrConcrete::Param(s.contract_operands(o)?))
             }
-            (ParamOrConcrete::Concrete(s), ParamOrConcrete::Param(o)) => {
-                Ok(ParamOrConcrete::Param(
-                    horner_contract_composite::<CStrat, _>(s.contract(&o.tensor)?),
-                ))
-            }
+            (ParamOrConcrete::Param(s), ParamOrConcrete::Concrete(o)) => Ok(
+                ParamOrConcrete::Param(ParamTensor::composite(s.tensor.contract(o)?)),
+            ),
+            (ParamOrConcrete::Concrete(s), ParamOrConcrete::Param(o)) => Ok(
+                ParamOrConcrete::Param(ParamTensor::composite(s.contract(&o.tensor)?)),
+            ),
             (ParamOrConcrete::Concrete(s), ParamOrConcrete::Concrete(o)) => {
                 Ok(ParamOrConcrete::Concrete(s.contract(o)?))
             }
@@ -2096,7 +1991,7 @@ where
         &self,
         other: &ParamOrConcrete<DataTensor<T, I>, I>,
     ) -> Result<Self::LCM, ContractionError> {
-        self.contract_with_component_optimizer::<()>(other)
+        self.contract_operands(other)
     }
 }
 
@@ -2154,31 +2049,28 @@ where
         + IsZero,
     Atom: TrySmallestUpgrade<T, LCM = Atom> + TrySmallestUpgrade<Complex<T>, LCM = Atom>,
 {
-    fn contract_with_component_optimizer<CStrat>(
+    fn contract_operands(
         &self,
         other: &ParamOrConcrete<RealOrComplexTensor<T, I>, I>,
-    ) -> Result<Self, ContractionError>
-    where
-        CStrat: crate::network::AtomComponentOptimizer,
-    {
+    ) -> Result<Self, ContractionError> {
         match (self, other) {
-            (ParamOrConcrete::Param(s), ParamOrConcrete::Param(o)) => Ok(ParamOrConcrete::Param(
-                s.contract_with_component_optimizer::<CStrat>(o)?,
-            )),
+            (ParamOrConcrete::Param(s), ParamOrConcrete::Param(o)) => {
+                Ok(ParamOrConcrete::Param(s.contract_operands(o)?))
+            }
             (ParamOrConcrete::Param(s), ParamOrConcrete::Concrete(o)) => match o {
-                RealOrComplexTensor::Real(o) => Ok(ParamOrConcrete::Param(
-                    horner_contract_composite::<CStrat, _>(s.tensor.contract(o)?),
-                )),
+                RealOrComplexTensor::Real(o) => Ok(ParamOrConcrete::Param(ParamTensor::composite(
+                    s.tensor.contract(o)?,
+                ))),
                 RealOrComplexTensor::Complex(o) => Ok(ParamOrConcrete::Param(
-                    horner_contract_composite::<CStrat, _>(s.tensor.contract(o)?),
+                    ParamTensor::composite(s.tensor.contract(o)?),
                 )),
             },
             (ParamOrConcrete::Concrete(s), ParamOrConcrete::Param(o)) => match s {
-                RealOrComplexTensor::Real(s) => Ok(ParamOrConcrete::Param(
-                    horner_contract_composite::<CStrat, _>(o.tensor.contract(s)?),
-                )),
+                RealOrComplexTensor::Real(s) => Ok(ParamOrConcrete::Param(ParamTensor::composite(
+                    o.tensor.contract(s)?,
+                ))),
                 RealOrComplexTensor::Complex(s) => Ok(ParamOrConcrete::Param(
-                    horner_contract_composite::<CStrat, _>(o.tensor.contract(s)?),
+                    ParamTensor::composite(o.tensor.contract(s)?),
                 )),
             },
             (ParamOrConcrete::Concrete(s), ParamOrConcrete::Concrete(o)) => {
@@ -2218,7 +2110,7 @@ where
         &self,
         other: &ParamOrConcrete<RealOrComplexTensor<T, I>, I>,
     ) -> Result<Self::LCM, ContractionError> {
-        self.contract_with_component_optimizer::<()>(other)
+        self.contract_operands(other)
     }
 }
 

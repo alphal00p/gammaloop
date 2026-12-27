@@ -24,10 +24,7 @@ use spenso::{
     },
     iterators::IteratableTensor,
     network::{
-        DEFAULT_EXACT_JOIN_LIMIT, ExecutionResult, MinIntermediateCost, MinResultRank,
-        MinResultRankWith, PAIR_SCORE_ATOM_AWARE, PAIR_SCORE_ENTRY_AWARE,
-        PAIR_SCORE_RESULT_RANK_ONLY, ScalarAliases, Sequential, SequentialExtract, SequentialRef,
-        SmallestDegree,
+        ExecutionResult, ScalarAliases, SequentialRef, SmallestDegree,
         parsing::{
             AtomStructureExt, ParseSettings, SchoonschipExpansionMode, ShadowedStructure,
             ShorthandParsing, StrictTensorFilter,
@@ -89,10 +86,7 @@ use crate::{
     },
     momentum::{Helicity, sample::MomentumSample},
     numerator::{ParsingNet, aind::Aind, symbolica_ext::NumeratorAtomExt},
-    processes::{
-        ContractionMode, EvaluatorBuildTimings, EvaluatorSettings, ExecutionMode,
-        TensorNetworkContractionOrder,
-    },
+    processes::{EvaluatorBuildTimings, EvaluatorSettings, ExecutionMode},
     settings::{
         RuntimeSettings,
         global::{CompilationOptionsSnapshot, FrozenCompilationMode, RepresentationMode},
@@ -1357,83 +1351,18 @@ impl EvaluatorStack {
             "Admitted evaluator tensor input"
         );
         let execute = |net: &mut ParsingNet| -> Result<()> {
-            macro_rules! execute_min_result_rank {
-                ($execution_strategy:ty) => {
-                    match settings.tensor_network_contraction_order {
-                        TensorNetworkContractionOrder::IntermediateCost => net
-                            .execute::<$execution_strategy, MinIntermediateCost, _, _, _>(
-                                TENSORLIB.read().unwrap().deref(),
-                                FUN_LIB.deref(),
-                            ),
-                        TensorNetworkContractionOrder::SparseAtomAware => net
-                            .execute::<$execution_strategy, MinResultRank, _, _, _>(
-                                TENSORLIB.read().unwrap().deref(),
-                                FUN_LIB.deref(),
-                            ),
-                        TensorNetworkContractionOrder::AtomAware => net
-                            .execute::<$execution_strategy, MinResultRankWith<
-                                { PAIR_SCORE_ATOM_AWARE },
-                                { DEFAULT_EXACT_JOIN_LIMIT },
-                            >, _, _, _>(
-                                TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()
-                            ),
-                        TensorNetworkContractionOrder::ResultRankOnly => net
-                            .execute::<$execution_strategy, MinResultRankWith<
-                                { PAIR_SCORE_RESULT_RANK_ONLY },
-                                { DEFAULT_EXACT_JOIN_LIMIT },
-                            >, _, _, _>(
-                                TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()
-                            ),
-                        TensorNetworkContractionOrder::EntryAware => net
-                            .execute::<$execution_strategy, MinResultRankWith<
-                                { PAIR_SCORE_ENTRY_AWARE },
-                                { DEFAULT_EXACT_JOIN_LIMIT },
-                            >, _, _, _>(
-                                TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()
-                            ),
-                    }
-                };
-            }
-
+            let library = TENSORLIB.read().unwrap();
+            let order = settings.tensor_network_contraction_order.into();
             match settings.spenso_execution_mode {
-                (ExecutionMode::Sequential, ContractionMode::SmallestDegree) => {
-                    net.execute::<Sequential, SmallestDegree, _, _, _>(
-                        TENSORLIB.read().unwrap().deref(),
-                        FUN_LIB.deref(),
-                    )?;
+                ExecutionMode::Parallel => {
+                    net.execute_parallel_with_order(order, library.deref(), FUN_LIB.deref())?;
                 }
-                (ExecutionMode::Sequential, ContractionMode::MinResultRank) => {
-                    execute_min_result_rank!(Sequential)?;
-                }
-                (ExecutionMode::SequentialRef, ContractionMode::SmallestDegree) => {
-                    net.execute::<SequentialRef, SmallestDegree, _, _, _>(
-                        TENSORLIB.read().unwrap().deref(),
-                        FUN_LIB.deref(),
-                    )?;
-                }
-                (ExecutionMode::SequentialRef, ContractionMode::MinResultRank) => {
-                    execute_min_result_rank!(SequentialRef)?;
-                }
-                (ExecutionMode::SequentialExtract, ContractionMode::SmallestDegree) => {
-                    net.execute::<SequentialExtract, SmallestDegree, _, _, _>(
-                        TENSORLIB.read().unwrap().deref(),
-                        FUN_LIB.deref(),
-                    )?;
-                }
-                (ExecutionMode::SequentialExtract, ContractionMode::MinResultRank) => {
-                    execute_min_result_rank!(SequentialExtract)?;
-                }
-                _ => {
-                    net.execute::<Sequential, SmallestDegree, _, _, _>(
-                        TENSORLIB.read().unwrap().deref(),
-                        FUN_LIB.deref(),
-                    )?;
+                mode => {
+                    net.execute_with_order(mode.into(), order, library.deref(), FUN_LIB.deref())?;
                 }
             }
-
-            // println!("Executing ", net.dot_pretty());
             net.execute::<SequentialRef, SmallestDegree, _, _, _>(
-                TENSORLIB.read().unwrap().deref(),
+                library.deref(),
                 FUN_LIB.deref(),
             )?;
 
@@ -3890,6 +3819,7 @@ mod tests {
     use spenso::{tensor_symbol, trace};
     use symbolica::{atom::Symbol, parse_lit, state::State};
 
+    use crate::processes::TensorNetworkContractionOrder;
     use crate::{
         GammaLoopContextContainer, initialisation::test_initialise,
         integrands::process::param_builder::ParamValuePairs, model::Model,
@@ -7667,15 +7597,15 @@ mod tests {
                 ExecutionMode::Sequential,
                 ExecutionMode::SequentialRef,
                 ExecutionMode::SequentialExtract,
+                ExecutionMode::Parallel,
             ] {
-                for contraction in [
-                    ContractionMode::SmallestDegree,
-                    ContractionMode::MinResultRank,
+                for order in [
+                    TensorNetworkContractionOrder::IntermediateCost,
+                    TensorNetworkContractionOrder::SmallestDegree,
                 ] {
                     let settings = EvaluatorSettings {
-                        spenso_execution_mode: (mode, contraction),
-                        tensor_network_contraction_order:
-                            TensorNetworkContractionOrder::IntermediateCost,
+                        spenso_execution_mode: mode,
+                        tensor_network_contraction_order: order,
                         ..Default::default()
                     };
                     let actual = EvaluatorStack::preprocess_atom(
@@ -7702,7 +7632,7 @@ mod tests {
                     .into_iter()
                     .map(DualOrNot::unwrap_real)
                     .collect::<Vec<_>>();
-                    assert_eq!(actual[0], actual[1], "{mode:?}, {contraction:?}");
+                    assert_eq!(actual[0], actual[1], "{mode:?}, {order:?}");
                     let actual =
                         <ArbPrec as GenericEvaluatorFloat>::get_evaluator(&mut evaluator)(&[
                             Complex::new_re(F::<ArbPrec>::from_f64(2.0)),
@@ -7710,7 +7640,7 @@ mod tests {
                         .into_iter()
                         .map(DualOrNot::unwrap_real)
                         .collect::<Vec<_>>();
-                    assert_eq!(actual[0], actual[1], "Arb: {mode:?}, {contraction:?}");
+                    assert_eq!(actual[0], actual[1], "Arb: {mode:?}, {order:?}");
                 }
             }
         }
@@ -7840,34 +7770,14 @@ mod tests {
             ExecutionMode::SequentialExtract,
             ExecutionMode::Parallel,
         ] {
-            for (contraction, order) in [
-                (
-                    ContractionMode::SmallestDegree,
-                    TensorNetworkContractionOrder::IntermediateCost,
-                ),
-                (
-                    ContractionMode::MinResultRank,
-                    TensorNetworkContractionOrder::IntermediateCost,
-                ),
-                (
-                    ContractionMode::MinResultRank,
-                    TensorNetworkContractionOrder::SparseAtomAware,
-                ),
-                (
-                    ContractionMode::MinResultRank,
-                    TensorNetworkContractionOrder::AtomAware,
-                ),
-                (
-                    ContractionMode::MinResultRank,
-                    TensorNetworkContractionOrder::ResultRankOnly,
-                ),
-                (
-                    ContractionMode::MinResultRank,
-                    TensorNetworkContractionOrder::EntryAware,
-                ),
+            for order in [
+                TensorNetworkContractionOrder::IntermediateCost,
+                TensorNetworkContractionOrder::ResultRank,
+                TensorNetworkContractionOrder::SmallestDegree,
+                TensorNetworkContractionOrder::DagWork,
             ] {
                 let settings = EvaluatorSettings {
-                    spenso_execution_mode: (mode, contraction),
+                    spenso_execution_mode: mode,
                     tensor_network_contraction_order: order,
                     ..Default::default()
                 };
@@ -7882,7 +7792,7 @@ mod tests {
                     .unwrap()
                     .into_inner(),
                     *expected,
-                    "{mode:?}, {contraction:?}, {order:?}",
+                    "{mode:?}, {order:?}",
                 );
             }
         }

@@ -776,25 +776,42 @@ mod tests {
             .iter()
             .find(|setting| setting.path == "cli.global.generation.evaluator.spenso_execution_mode")
             .expect("Spenso execution setting is exported");
-        assert_eq!(
-            execution_mode.value_type,
-            "tuple<ExecutionMode, ContractionMode>"
-        );
+        // Documented enum variants export as `oneOf` string constants.
+        assert_eq!(execution_mode.value_type, "string");
         assert_eq!(
             execution_mode.default.as_ref(),
-            Some(&serde_json::json!(["Sequential", "MinResultRank"]))
+            Some(&serde_json::json!("Sequential"))
         );
-        assert!(
-            execution_mode
-                .possible_values
-                .iter()
-                .any(|value| value == "item 1: Parallel")
+        assert_eq!(
+            execution_mode.possible_values,
+            [
+                "Parallel",
+                "Sequential",
+                "SequentialExtract",
+                "SequentialRef"
+            ]
         );
-        assert!(
-            execution_mode
-                .possible_values
-                .iter()
-                .any(|value| value == "item 2: MinResultRank")
+
+        let contraction_order = reference
+            .settings
+            .iter()
+            .find(|setting| {
+                setting.path == "cli.global.generation.evaluator.tensor_network_contraction_order"
+            })
+            .expect("tensor-network contraction order setting is exported");
+        assert_eq!(contraction_order.value_type, "string");
+        assert_eq!(
+            contraction_order.default.as_ref(),
+            Some(&serde_json::json!("intermediate_cost"))
+        );
+        assert_eq!(
+            contraction_order.possible_values,
+            [
+                "dag_work",
+                "intermediate_cost",
+                "result_rank",
+                "smallest_degree"
+            ]
         );
 
         let stability_precision = reference

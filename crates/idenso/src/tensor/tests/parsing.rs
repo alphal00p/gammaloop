@@ -4,7 +4,7 @@ use spenso::network::parsing::{
 use spenso::network::tags::SPENSO_TAG;
 use spenso::network::{
     ContractScalars, ExecutionResult, Network, NetworkState, Sequential, SequentialExtract,
-    SingleSmallestDegree, SmallestDegree, Steps,
+    SmallestDegree, SmallestDegreeIter, Steps,
 };
 use spenso::structure::representation::LibraryRep;
 use spenso::structure::{OrderedStructure, TensorStructure};
@@ -455,7 +455,7 @@ fn parse_scalar_tensors_step_by() {
     }
     "#
     );
-    net.execute::<Steps<1>, SingleSmallestDegree<false>, _, _, _>(&lib, &fnlib)
+    net.execute::<Steps<1>, SmallestDegreeIter, _, _, _>(&lib, &fnlib)
         .unwrap();
     assert_snapshot!(
         net.snapshot_dot(),@r#"
@@ -479,7 +479,7 @@ fn parse_scalar_tensors_step_by() {
     }
     "#
     );
-    net.execute::<Steps<1>, SingleSmallestDegree<false>, _, _, _>(&lib, &fnlib)
+    net.execute::<Steps<1>, SmallestDegreeIter, _, _, _>(&lib, &fnlib)
         .unwrap();
     assert_snapshot!(
         net.snapshot_dot(),@r#"
@@ -1026,7 +1026,7 @@ fn infinite_execution() {
     loop {
         let old = net_iter.clone();
         net_iter
-            .execute::<Steps<1>, SingleSmallestDegree<false>, _, _, _>(&lib, &fnlib)
+            .execute::<Steps<1>, SmallestDegreeIter, _, _, _>(&lib, &fnlib)
             .unwrap();
         net_iter
             .execute::<Steps<1>, ContractScalars, _, _, _>(&lib, &fnlib)
@@ -1064,15 +1064,15 @@ fn infinite_execution() {
       ext0	 [style=invis];
       0:0:s	-> ext0	 [id=0 color="red"];
       ext1	 [style=invis];
-      0:3:s	-> ext1	 [id=1 dir=none color="red" label="mink4|l_0"];
+      0:1:s	-> ext1	 [id=1 dir=none color="red" label="mink4|l_0"];
       ext2	 [style=invis];
-      0:5:s	-> ext2	 [id=2 dir=none color="red" label="mink4|l_4"];
+      0:4:s	-> ext2	 [id=2 dir=none color="red" label="bis4|l_3"];
       ext3	 [style=invis];
-      0:1:s	-> ext3	 [id=3 dir=none color="red" label="bis4|l_3"];
+      0:3:s	-> ext3	 [id=3 dir=none color="red" label="mink4|l_4"];
       ext4	 [style=invis];
-      0:4:s	-> ext4	 [id=4 dir=none color="red" label="mink4|l_1"];
+      0:2:s	-> ext4	 [id=4 dir=none color="red" label="mink4|l_1"];
       ext5	 [style=invis];
-      0:2:s	-> ext5	 [id=5 dir=none color="red" label="bis4|l_2"];
+      0:5:s	-> ext5	 [id=5 dir=none color="red" label="bis4|l_2"];
     }
     "#
     );

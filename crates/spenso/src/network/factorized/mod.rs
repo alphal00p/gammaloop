@@ -383,6 +383,11 @@ where
     /// payloads, or lazy sums with non-distributive terms). Only a single
     /// original leaf keeps a logical layout; see [`FactorizedLayout::logical`].
     ///
+    /// Factorized execution has no sharing store, so [`MinDagWork`] estimates
+    /// no shared definitions here and orders pairs product-count-first with its
+    /// own tie-breaker order (which places result rank ahead of dense volume,
+    /// unlike [`MinIntermediateCost`]).
+    ///
     /// [`FactorizedResult::materialize`] reproduces the slots and storage kind
     /// of ordinary execution, and its component values over exact scalars;
     /// see [`FactorizedProduct::materialize`] for floating-point evaluation
@@ -444,6 +449,9 @@ where
     ///
     /// Rejects bound tensor ports and otherwise has the same non-transactional
     /// failure behavior as [`Self::execute`].
+    ///
+    /// [`MinDagWork`]: super::MinDagWork
+    /// [`MinIntermediateCost`]: super::MinIntermediateCost
     pub fn execute_factorized<C, LT, L, FL>(
         &mut self,
         lib: &L,

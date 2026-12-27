@@ -136,13 +136,6 @@
         }
       ]
     },
-    "ContractionMode": {
-      "type": "string",
-      "enum": [
-        "SmallestDegree",
-        "MinResultRank"
-      ]
-    },
     "EvaluatorSettings": {
       "type": "object",
       "properties": {
@@ -216,18 +209,8 @@
           "minimum": 0
         },
         "spenso_execution_mode": {
-          "description": "Spenso execution and contraction modes used by the lowered tensor network.",
-          "type": "array",
-          "maxItems": 2,
-          "minItems": 2,
-          "prefixItems": [
-            {
-              "$ref": "#/$defs/ExecutionMode"
-            },
-            {
-              "$ref": "#/$defs/ContractionMode"
-            }
-          ]
+          "description": "Scheduling of ready operations while executing the lowered tensor network.",
+          "$ref": "#/$defs/ExecutionMode"
         },
         "store_atom": {
           "description": "Retain the intermediate Symbolica atom alongside the executable evaluator.",
@@ -252,12 +235,28 @@
       }
     },
     "ExecutionMode": {
-      "type": "string",
-      "enum": [
-        "Sequential",
-        "Parallel",
-        "SequentialRef",
-        "SequentialExtract"
+      "description": "Scheduling of ready operations while executing a tensor network.",
+      "oneOf": [
+        {
+          "description": "Execute ready operations serially against the original graph.",
+          "type": "string",
+          "const": "Sequential"
+        },
+        {
+          "description": "Execute independent ready operations concurrently with Rayon.",
+          "type": "string",
+          "const": "Parallel"
+        },
+        {
+          "description": "Execute serially after locating ready operations through borrowed graph views.",
+          "type": "string",
+          "const": "SequentialRef"
+        },
+        {
+          "description": "Execute serially by extracting each ready operation's owned subgraph.",
+          "type": "string",
+          "const": "SequentialExtract"
+        }
       ]
     },
     "FMFTSettings": {
@@ -630,13 +629,28 @@
       ]
     },
     "TensorNetworkContractionOrder": {
-      "type": "string",
-      "enum": [
-        "sparse_atom_aware",
-        "atom_aware",
-        "result_rank_only",
-        "entry_aware",
-        "intermediate_cost"
+      "description": "Greedy pair-selection order used to contract tensor networks.",
+      "oneOf": [
+        {
+          "description": "Contract the pair with the smallest estimated symbolic intermediate first.",
+          "type": "string",
+          "const": "intermediate_cost"
+        },
+        {
+          "description": "Contract the pair with the smallest result rank first.",
+          "type": "string",
+          "const": "result_rank"
+        },
+        {
+          "description": "Contract the pair with the fewest matching slots first.",
+          "type": "string",
+          "const": "smallest_degree"
+        },
+        {
+          "description": "Contract the pair that adds the least work to the shared expression DAG first.",
+          "type": "string",
+          "const": "dag_work"
+        }
       ]
     },
     "ThreeDRepresentationSelection": {

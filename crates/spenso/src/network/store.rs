@@ -126,9 +126,9 @@ pub trait NetworkStoreAccess {
 ///
 /// A store that shares symbolic subexpressions replaces every unprotected
 /// subexpression of at least `min_bytes` encoded bytes by a handle and
-/// records its body once as a definition. The DAG-aware score component
-/// [`PAIR_SCORE_DAG_WORK`] uses these sizes to estimate how many definitions
-/// a contraction introduces.
+/// records its body once as a definition. The DAG-aware strategy
+/// [`MinDagWork`] uses these sizes to estimate how many definitions a
+/// contraction introduces.
 ///
 /// Ordinary stores report no profile, so DAG-aware scoring falls back to
 /// counting products:
@@ -148,7 +148,7 @@ pub trait NetworkStoreAccess {
 /// );
 /// ```
 ///
-/// [`PAIR_SCORE_DAG_WORK`]: super::contract::PAIR_SCORE_DAG_WORK
+/// [`MinDagWork`]: super::MinDagWork
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SharingCostProfile {
     /// Minimum encoded size, in bytes, of a subexpression that becomes a

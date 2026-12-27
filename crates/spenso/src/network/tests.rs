@@ -2521,12 +2521,13 @@ fn incompatible_network_state_additions_still_panic() {
 mod reindex_after_contraction {
     use std::collections::BTreeMap;
 
+    use crate::network::ExecutionResult;
     use crate::{
         network::{
-            ContractionStrategy, ExecutionResult, MinDagWork, MinIntermediateCost, MinResultRank,
-            Network, NetworkLeaf, NetworkNode, OperandId, ProductContraction, ProductPairs,
-            Sequential, SequentialExtract, SequentialRef, SingleSmallestDegree, SmallestDegree,
-            Steps, TensorNetworkError,
+            ContractionStrategy, MinDagWork, MinIntermediateCost, MinResultRank, Network,
+            NetworkLeaf, NetworkNode, OperandId, ProductContraction, ProductPairs, Sequential,
+            SequentialExtract, SequentialRef, SmallestDegree, SmallestDegreeIter, Steps,
+            TensorNetworkError,
             contract::structures_violate_merge_slot_invariants,
             graph::{NMul, NetworkGraph, NetworkGraphError, NetworkOperation},
             library::{
@@ -3262,7 +3263,7 @@ mod reindex_after_contraction {
         let pair = || dense(&[a, a, b], |_| 2.) * dense(&[b, c], |_| 3.);
         let step = |network: &mut Net| {
             network
-                .execute::<Steps<1>, SingleSmallestDegree<false>, DummyLibraryTensor<Tensor>, _, _>(
+                .execute::<Steps<1>, SmallestDegreeIter, DummyLibraryTensor<Tensor>, _, _>(
                     &DummyLibrary::<Tensor, DummyKey>::new(),
                     &ErroringLibrary::<DummyKey>::new(),
                 )
@@ -3283,6 +3284,15 @@ mod reindex_after_contraction {
         assert!(three.graph.result().is_err());
         step(&mut three);
         assert_components(&three, &components(4, 240.));
+
+        // `SmallestDegreeIter<1>` folds scalars before and after its single
+        // pair rewrite, so `2 * A(i) * B(i)` completes in one step.
+        let mut scaled_pair = Net::from_scalar(2.0) * dense(&[a], |_| 3.0) * dense(&[a], |_| 5.0);
+        step(&mut scaled_pair);
+        let ExecutionResult::Val(value) = scaled_pair.result_scalar().unwrap() else {
+            panic!("expected scalar result after one SmallestDegreeIter<1> step");
+        };
+        assert_eq!(*value, 60.0);
     }
 
     /// Parallel execution traces summand self-loops before merging the sum,
@@ -3532,7 +3542,7 @@ mod reindex_after_contraction {
             while let Some((left, right, _, _)) =
                 product.best_tensor_pair_by::<_, u32, true>(store, |_, _, degree, _, _| degree)
             {
-                product.contract_pair::<DummyLibraryTensor<Tensor>, Tensor, _, f64, (), (), _, _>(
+                product.contract_pair::<DummyLibraryTensor<Tensor>, Tensor, _, f64, (), _, _>(
                     left, right, store, graph, library,
                 )?;
             }
@@ -3777,9 +3787,8 @@ mod execution_plan {
     use crate::network::store::NetworkStore;
     use crate::network::{
         ContractionStrategy, ExecutionPlan, ExecutionResult, MinIntermediateCost, MinResultRank,
-        Network, NetworkLeaf, NetworkNode, NetworkOp, OperandId, PAIR_SCORE_SPARSE_ATOM_AWARE,
-        ProductContraction, ProductPairs, Sequential, SmallestDegree, SmallestDegreeIter,
-        TensorNetworkError,
+        Network, NetworkLeaf, NetworkNode, NetworkOp, OperandId, ProductContraction, ProductPairs,
+        Sequential, SmallestDegree, SmallestDegreeIter, TensorNetworkError,
     };
     use crate::structure::OrderedStructure;
     use crate::structure::abstract_index::AbstractIndex;
@@ -4006,7 +4015,7 @@ mod execution_plan {
             let mut product = ProductContraction::from_operation(graph, operation)?
                 .with_pair_logging(record.is_some());
             if let Some(replay) = replay {
-                product.replay::<LibTensor, Tensor, Lib, f64, (), (), DummyKey, Store>(
+                product.replay::<LibTensor, Tensor, Lib, f64, (), DummyKey, Store>(
                     replay, executor, graph, lib,
                 )?;
             }
@@ -4019,11 +4028,9 @@ mod execution_plan {
                 Lib,
                 f64,
                 (),
-                (),
                 DummyKey,
                 Store,
-                PAIR_SCORE_SPARSE_ATOM_AWARE,
-                20_000,
+                MinResultRank,
             >(executor, graph, lib)?
             {
                 FALLBACK_SCORES.fetch_add(1, Ordering::Relaxed);
@@ -4037,11 +4044,9 @@ mod execution_plan {
                 Lib,
                 f64,
                 (),
-                (),
                 DummyKey,
                 Store,
-                PAIR_SCORE_SPARSE_ATOM_AWARE,
-                20_000,
+                MinResultRank,
             >(executor, graph, lib)?
             {
                 FALLBACK_SCORES.fetch_add(1, Ordering::Relaxed);
@@ -4335,9 +4340,7 @@ mod modular_network {
     use crate::network::parsing::{ParseSettings, ShadowedStructure, StrictTensorFilter};
     use crate::network::store::{NetworkStore, TensorScalarStoreMapping};
     use crate::network::tags::SPENSO_TAG;
-    use crate::network::{
-        MinIntermediateCost, MinResultRankWith, Network, PAIR_SCORE_ENTRY_AWARE, Sequential,
-    };
+    use crate::network::{MinIntermediateCost, MinResultRank, Network, Sequential};
     use crate::structure::abstract_index::AbstractIndex;
     use crate::structure::representation::{
         Euclidean, LibraryRep, Minkowski, RepName, Representation,
@@ -4354,7 +4357,7 @@ mod modular_network {
     type ResidueTensor = DataTensor<Residue, Structure>;
     type ResidueLibrary = TensorLibrary<DataTensor<Residue, Key>, AbstractIndex>;
     type ResidueNetwork = Network<NetworkStore<ResidueTensor, Residue>, Key, Symbol>;
-    type Contraction = MinResultRankWith<PAIR_SCORE_ENTRY_AWARE>;
+    type Contraction = MinResultRank;
 
     fn complex(re: i64, im: i64) -> Atom {
         Atom::num(re) + Atom::i() * im
