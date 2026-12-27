@@ -17,11 +17,19 @@ use pyo3::prelude::PyResult;
 #[pyclass(frozen, name = "LayoutFrame", get_all)]
 #[pyo3(module = "symbolica.community.graph")]
 pub(crate) struct PyLayoutFrame {
+    /// Node positions `(x, y)` in node index order, the order of `LayoutStream.node_names`.
     nodes: Vec<(f64, f64)>,
+    /// One anchor point `(x, y)` per edge, in edge index order.
     edges: Vec<(f64, f64)>,
+    /// One polyline per edge, in edge index order: the complete source-to-sink carrier
+    /// through the route bends and the edge anchor. A dangling edge has only one node end.
     paths: Vec<Vec<(f64, f64)>>,
+    /// Number of solver iterations completed so far.
     iteration: usize,
+    /// Whether the run has finished: its schedule ended or it converged, and nothing is
+    /// being dragged.
     done: bool,
+    /// Largest point displacement during the most recent solver iteration.
     max_movement: f64,
 }
 
@@ -47,16 +55,75 @@ impl PyLayoutStream {
     ///
     /// This preview uses native graph geometry, without Typst label measurement
     /// or final edge-label relaxation. A new stream restarts from the same seed.
-    /// `spring_length_scale` changes spring rest lengths without scaling repulsion.
-    /// `external_pull_attachment` multiplies the extra demand from distributed
-    /// owners sharing an external X coordinate; zero disables that correction.
-    /// `external_pull` applies a constant left/right pull for mixed external flows,
-    /// or a radial pull when all flows agree. `external_pull_balance` is a finite
-    /// nonnegative exponent on topology weights: 0 gives uniform pull, 1 (the
-    /// default) balances topology, and values above 1 strengthen balancing.
-    /// It does not change radial pull.
-    /// `initial_repulsion` grows to one
-    /// over the `repulsion_growth` fraction of the iteration budget.
+    /// Iterating yields the starting frame first, then one frame every `every`
+    /// solver iterations, and stops after the frame whose `done` is true.
+    ///
+    /// Parameters
+    /// ----------
+    /// dot : str
+    ///     Source text of exactly one DOT graph.
+    /// every : int, optional
+    ///     Solver iterations between consecutive frames; must be positive. Defaults to 4.
+    /// steps : int, optional
+    ///     Solver iterations per cooling epoch. Defaults to 200.
+    /// epochs : int, optional
+    ///     Number of cooling epochs; the iteration budget is `steps * epochs`. Defaults to 8.
+    /// seed : int, optional
+    ///     Seed of the random jitter that breaks symmetric starting positions. Defaults to 1.
+    /// step : float, optional
+    ///     Initial solver step, capped at the explicit-Euler stability limit of the springs.
+    ///     Defaults to 0.02.
+    /// cool : float, optional
+    ///     Factor in `[0, 1]` that scales the step after every epoch. Defaults to 0.85.
+    /// spring_strength : float, optional
+    ///     Stiffness of the edge springs. Defaults to 1.0.
+    /// repulsion : float, optional
+    ///     Strength of the vertex-vertex repulsion. Defaults to 1.5.
+    /// length_scale : float, optional
+    ///     Positive multiplier of the natural length shared by springs and repulsion.
+    ///     Defaults to 1.0.
+    /// spring_length_scale : float, optional
+    ///     Positive multiplier of the spring rest lengths only, leaving repulsion unscaled.
+    ///     Defaults to 1.0.
+    /// external_pull : float, optional
+    ///     Constant pull on external endpoints, relative to `spring_strength` times the natural
+    ///     length: left/right for mixed external flows, radial when all flows agree. Defaults
+    ///     to 0.0, which disables the pull.
+    /// external_pull_balance : float, optional
+    ///     Exponent on the topology weights of the left/right pull: 0 gives uniform pull, 1
+    ///     balances topology and values above 1 strengthen balancing. It does not change the
+    ///     radial pull. Defaults to 1.0.
+    /// external_pull_attachment : float, optional
+    ///     Multiplier of the extra pull demanded by distributed owners sharing an external X
+    ///     coordinate; 0 disables that correction. Defaults to 1.0.
+    /// initial_repulsion : float, optional
+    ///     Starting fraction in `[0, 1]` of the final repulsion. Defaults to 1.0.
+    /// repulsion_growth : float, optional
+    ///     Fraction in `[0, 1]` of the iteration budget over which repulsion grows from
+    ///     `initial_repulsion` to its final strength. Defaults to 0.7.
+    /// depth_scale : float, optional
+    ///     Initial multiplier of the auxiliary out-of-plane depths. Defaults to 1.0.
+    /// flattening_end : float, optional
+    ///     Fraction in `[0, 1]` of the iteration budget over which the depths collapse onto the
+    ///     plane; 0 starts planar. Defaults to 0.5.
+    /// delta : float, optional
+    ///     Largest movement of a point per iteration, as a multiple of the natural spring
+    ///     length. Defaults to 0.1.
+    /// early_tolerance : float, optional
+    ///     The run may finish early once the largest movement falls below this multiple of the
+    ///     natural spring length. Defaults to 1e-6.
+    ///
+    /// Returns
+    /// -------
+    /// LayoutStream
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `every` is zero, a float setting is negative or not finite, `cool`,
+    ///     `initial_repulsion`, `repulsion_growth` or `flattening_end` lies outside `[0, 1]`,
+    ///     `length_scale` or `spring_length_scale` is zero, or `dot` is not exactly one valid
+    ///     DOT graph with supported layout settings.
     #[staticmethod]
     #[pyo3(signature = (dot, *, every=4, steps=200, epochs=8, seed=1, step=0.02, cool=0.85, spring_strength=1.0, repulsion=1.5, length_scale=1.0, spring_length_scale=1.0, external_pull=0.0, external_pull_balance=1.0, external_pull_attachment=1.0, initial_repulsion=1.0, repulsion_growth=0.7, depth_scale=1.0, flattening_end=0.5, delta=0.1, early_tolerance=0.000001))]
     #[allow(clippy::too_many_arguments)]
@@ -237,6 +304,34 @@ pub(crate) struct PyImpredStream {
 #[pymethods]
 impl PyImpredStream {
     /// Start an interactive crossing-free ImPrEd stream from a DOT graph.
+    ///
+    /// Iterating yields the starting frame first, then one frame every `every` solver
+    /// iterations, and stops after the frame whose `done` is true.
+    ///
+    /// Parameters
+    /// ----------
+    /// dot : str
+    ///     Source text of exactly one DOT graph.
+    /// every : int, optional
+    ///     Solver iterations between consecutive iterator frames; must be positive. Defaults
+    ///     to 4.
+    /// steps : int or None, optional
+    ///     Nominal duration of the cooling schedule, in reference steps. `None` uses 500.
+    /// spacing : float or None, optional
+    ///     Target vertex spacing in layout units; must be finite and positive. `None` uses 2.4.
+    /// external_length : float or None, optional
+    ///     Preferred length multiplier for external (dangling) routes; must be finite and
+    ///     positive. `None` uses 1.0.
+    ///
+    /// Returns
+    /// -------
+    /// ImpredStream
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `every` is zero, an option is invalid, or `dot` is not exactly one valid DOT
+    ///     graph.
     #[staticmethod]
     #[pyo3(signature = (dot, *, every=4, steps=None, spacing=None, external_length=None))]
     fn from_dot(
@@ -277,11 +372,33 @@ impl PyImpredStream {
     }
 
     /// Return the current frame without advancing the solver.
+    ///
+    /// Returns
+    /// -------
+    /// LayoutFrame
     fn frame(&self) -> PyLayoutFrame {
         to_py_frame(self.stream.frame())
     }
 
     /// Advance the live ImPrEd solver by `iterations` crossing-free steps.
+    ///
+    /// Stepping stops early once the cooling schedule has ended and nothing is dragged.
+    ///
+    /// Parameters
+    /// ----------
+    /// iterations : int, optional
+    ///     Largest number of solver iterations to run; 0 leaves the geometry unchanged.
+    ///     Defaults to 1.
+    ///
+    /// Returns
+    /// -------
+    /// LayoutFrame
+    ///     The geometry after stepping.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the solver fails.
     #[pyo3(signature = (iterations=1))]
     fn step(&mut self, iterations: usize) -> PyResult<PyLayoutFrame> {
         let frame = self
@@ -294,6 +411,18 @@ impl PyImpredStream {
 
     /// Pull vertex `node` toward `(x, y)` on subsequent `step()` calls while
     /// enforcing ImPrEd's crossing-free separating halfplanes.
+    ///
+    /// The drag replaces any previous one and lasts until `clear_drag()`. An out-of-range
+    /// node index or a non-finite coordinate is ignored.
+    ///
+    /// Parameters
+    /// ----------
+    /// node : int
+    ///     Node index, in the order of the frame's `nodes`.
+    /// x : float
+    ///     Target x coordinate in layout units.
+    /// y : float
+    ///     Target y coordinate in layout units.
     fn set_drag(&mut self, node: usize, x: f64, y: f64) {
         self.finished = false;
         self.stream.set_drag(node, x, y);
@@ -301,12 +430,39 @@ impl PyImpredStream {
 
     /// Pull an internal edge midpoint or dangling half-edge tip toward `(x, y)`
     /// under ImPrEd's crossing-free constraints.
+    ///
+    /// An internal edge drags its middle route point, or translates both endpoints of a
+    /// straight two-point route together. The drag replaces any previous one and lasts
+    /// until `clear_drag()`. An out-of-range edge index or a non-finite coordinate is
+    /// ignored.
+    ///
+    /// Parameters
+    /// ----------
+    /// edge : int
+    ///     Edge index, in the order of the frame's `edges`.
+    /// x : float
+    ///     Target x coordinate in layout units.
+    /// y : float
+    ///     Target y coordinate in layout units.
     fn set_drag_edge(&mut self, edge: usize, x: f64, y: f64) {
         self.finished = false;
         self.stream.set_drag_edge(edge, x, y);
     }
 
     /// Pull a glued pair of left/right seam half-edges together to strip height `y`.
+    ///
+    /// Each edge's tip moves vertically to `y`, keeping its x coordinate, so the pair stays
+    /// combined across the seam. An edge index without a route is skipped and a non-finite
+    /// `y` is ignored. The drag lasts until `clear_drag()`.
+    ///
+    /// Parameters
+    /// ----------
+    /// left_edge : int
+    ///     Edge index of the dangling half-edge on the left side of the seam.
+    /// right_edge : int
+    ///     Edge index of the dangling half-edge on the right side of the seam.
+    /// y : float
+    ///     Target height of both tips in layout units.
     fn set_drag_seam_pair(&mut self, left_edge: usize, right_edge: usize, y: f64) {
         self.finished = false;
         self.stream.set_drag_seam_pair(left_edge, right_edge, y);
@@ -318,6 +474,20 @@ impl PyImpredStream {
     }
 
     /// Pin or unpin vertex `node` at its current position.
+    ///
+    /// Parameters
+    /// ----------
+    /// node : int
+    ///     Node index, in the order of the frame's `nodes`.
+    /// pinned : bool
+    ///     `True` fixes the vertex where it is; `False` restores its original constraints
+    ///     at its current position.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `node` is out of range or is a grouped reference node whose pin state cannot
+    ///     change.
     fn set_pinned(&mut self, node: usize, pinned: bool) -> PyResult<()> {
         self.stream
             .set_pinned(node, pinned)
@@ -330,6 +500,12 @@ impl PyImpredStream {
     }
 
     /// Reheat the cooling schedule to `warm_u` in `[0, 1)`.
+    ///
+    /// Parameters
+    /// ----------
+    /// warm_u : float, optional
+    ///     Cooling progress to resume from, clamped to `[0, 0.95]`; smaller values restart
+    ///     hotter. Defaults to 0.25.
     #[pyo3(signature = (warm_u=0.25))]
     fn reheat(&mut self, warm_u: f64) {
         self.finished = false;

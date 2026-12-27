@@ -216,11 +216,62 @@ class Angle:
     r"""
     A Typst angle in degrees or radians.
     """
-    def __new__(cls, value: builtins.float, unit: typing.Literal['deg', 'rad']) -> Angle: ...
+    def __new__(cls, value: builtins.float, unit: typing.Literal['deg', 'rad']) -> Angle:
+        r"""
+        Create an angle from a magnitude and a unit.
+
+        Parameters
+        ----------
+        value : float
+            Magnitude of the angle in `unit`. It must be finite.
+        unit : {'deg', 'rad'}
+            Typst angle unit: degrees or radians.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite or `unit` is neither `'deg'` nor `'rad'`.
+        """
     @staticmethod
-    def degrees(value: builtins.float) -> Angle: ...
+    def degrees(value: builtins.float) -> Angle:
+        r"""
+        Create an angle of `value` degrees (Typst unit `deg`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in degrees. It must be finite.
+
+        Returns
+        -------
+        Angle
+            The angle `value` in unit `deg`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     @staticmethod
-    def radians(value: builtins.float) -> Angle: ...
+    def radians(value: builtins.float) -> Angle:
+        r"""
+        Create an angle of `value` radians (Typst unit `rad`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in radians. It must be finite.
+
+        Returns
+        -------
+        Angle
+            The angle `value` in unit `rad`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -237,9 +288,49 @@ class Color:
     r"""
     A safe Typst color value.
     """
-    def __new__(cls, value: builtins.str) -> Color: ...
+    def __new__(cls, value: builtins.str) -> Color:
+        r"""
+        Create a color from a hexadecimal code or a Typst color name.
+
+        Parameters
+        ----------
+        value : str
+            Either `#` followed by 3, 4, 6 or 8 hexadecimal digits (RGB or RGBA; stored in
+            lower case), or one of the Typst color names `black`, `gray`, `silver`, `white`,
+            `navy`, `blue`, `aqua`, `teal`, `eastern`, `purple`, `fuchsia`, `maroon`, `red`,
+            `orange`, `yellow`, `olive` and `green`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is neither a valid hexadecimal code nor a supported color name.
+        """
     @staticmethod
-    def rgb(red: builtins.int, green: builtins.int, blue: builtins.int, alpha: typing.Optional[builtins.int] = None) -> Color: ...
+    def rgb(red: builtins.int, green: builtins.int, blue: builtins.int, alpha: typing.Optional[builtins.int] = None) -> Color:
+        r"""
+        Create a color from 8-bit RGB components and an optional alpha.
+
+        Parameters
+        ----------
+        red : int
+            Red component from 0 to 255.
+        green : int
+            Green component from 0 to 255.
+        blue : int
+            Blue component from 0 to 255.
+        alpha : int or None, optional
+            Opacity from 0 (transparent) to 255 (opaque); `None` gives an opaque color.
+
+        Returns
+        -------
+        Color
+            The Typst color `rgb(red, green, blue)` or `rgb(red, green, blue, alpha)`.
+
+        Raises
+        ------
+        OverflowError
+            If a component is outside 0 to 255.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -247,9 +338,41 @@ class Dash:
     r"""
     A named or explicit Typst dash pattern.
     """
-    def __new__(cls, pattern: DashPattern) -> Dash: ...
+    def __new__(cls, pattern: DashPattern) -> Dash:
+        r"""
+        Create a dash from one of Typst's named dash patterns.
+
+        Parameters
+        ----------
+        pattern : DashPattern
+            Named pattern, such as `DashPattern.Dashed` or `DashPattern.Dotted`.
+        """
     @staticmethod
-    def pattern(values: _LengthArray, *, phase: _LengthValue | None = None) -> Dash: ...
+    def pattern(values: _LengthArray, *, phase: _LengthValue | None = None) -> Dash:
+        r"""
+        Create an explicit dash pattern of alternating dash and gap lengths.
+
+        Parameters
+        ----------
+        values : list or tuple of float, Length, Ratio, RelativeLength or Typst value
+            Lengths of alternating dashes and gaps, starting with a dash. It must contain at
+            least one entry.
+        phase : float, Length, Ratio, RelativeLength, Typst value or None, optional
+            Distance into the pattern at which the stroke starts; `None` omits it.
+
+        Returns
+        -------
+        Dash
+            The Typst dash dictionary `(array: values, phase: phase)`.
+
+        Raises
+        ------
+        TypeError
+            If `values` is not a list or tuple, or an entry or `phase` is not a number or
+            length.
+        ValueError
+            If `values` is empty.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -266,17 +389,111 @@ class DiagramRender:
     def to_svg(self) -> builtins.str:
         r"""
         Return the one-page SVG. Use to_svg_pages for multipage documents.
+
+        Returns
+        -------
+        str
+            The SVG document of the only page.
+
+        Raises
+        ------
+        ValueError
+            If the render does not have exactly one page.
         """
-    def to_svg_pages(self) -> builtins.list[builtins.str]: ...
-    def to_html(self) -> builtins.str: ...
-    def to_linnest(self) -> builtins.str: ...
+    def to_svg_pages(self) -> builtins.list[builtins.str]:
+        r"""
+        Return every page as a standalone SVG document, in page order.
+
+        Returns
+        -------
+        list of str
+            One SVG document per page.
+        """
+    def to_html(self) -> builtins.str:
+        r"""
+        Return an HTML fragment showing the render, as used for notebook display.
+
+        The fragment is the HTML captured with the render, or a `<figure class="linnet-graph">`
+        wrapping the SVG pages. When a page embeds a label font, its `@font-face` style is
+        included once at the start.
+
+        Returns
+        -------
+        str
+            The HTML fragment.
+        """
+    def to_linnest(self) -> builtins.str:
+        r"""
+        Return a Typst document that embeds each SVG page as an image.
+
+        Each page is set on an auto-sized page without margins; pages are separated by
+        `#pagebreak()`.
+
+        Returns
+        -------
+        str
+            Typst source of the document.
+
+        Raises
+        ------
+        ValueError
+            If a page still contains MathML labels; export a snapshot of `view.outlined()`
+            instead.
+        """
     def save(self, output: builtins.str | os.PathLike | pathlib.Path) -> pathlib.Path:
         r"""
         Export SVG, HTML, Typst, PDF, or PNG, selected by the filename suffix.
+
+        `.svg` writes `to_svg()`, `.html` writes `to_html()`, `.typ` writes `to_linnest()`,
+        `.pdf` writes one PDF page per SVG page, and `.png` rasterizes the only page. Missing
+        parent directories are created and an existing file is overwritten.
+
+        Parameters
+        ----------
+        output : str or os.PathLike[str]
+            Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects
+            the format.
+
+        Returns
+        -------
+        pathlib.Path
+            The written path, `output`.
+
+        Raises
+        ------
+        ValueError
+            If the suffix is not supported, an `.svg` or `.png` export has several pages, or a
+            `.typ` export still contains MathML labels.
+        RuntimeError
+            If a `.pdf` or `.png` export still contains MathML labels (export a snapshot of
+            `view.outlined()` instead), conversion fails, or the file cannot be written.
         """
     def save_pages(self, directory: builtins.str | os.PathLike | pathlib.Path, *, format: builtins.str = 'svg') -> builtins.list[pathlib.Path]:
         r"""
         Export every SVG or PNG page to a directory and return the written paths.
+
+        Pages are written as `page-1.<format>`, `page-2.<format>` and so on; the directory is
+        created if needed and existing files are overwritten.
+
+        Parameters
+        ----------
+        directory : str or os.PathLike[str]
+            Directory receiving the page files.
+        format : {'svg', 'png'}, default 'svg'
+            Page file format. For a multipage PDF, use `save` with a `.pdf` path.
+
+        Returns
+        -------
+        list of pathlib.Path
+            The written page paths, in page order.
+
+        Raises
+        ------
+        ValueError
+            If `format` is neither `'svg'` nor `'png'`.
+        RuntimeError
+            If a PNG export still contains MathML labels (export a snapshot of
+            `view.outlined()` instead), conversion fails, or a file cannot be written.
         """
     def _repr_html_(self) -> builtins.str: ...
     def _repr_svg_(self) -> typing.Optional[builtins.str]: ...
@@ -336,6 +553,23 @@ class DiagramView:
         has the font inline and a five-second measurement deadline; expiry raises
         Python `TimeoutError`. Widgets retain static output on either timeout.
 
+        Parameters
+        ----------
+        measurements : dict or None, optional
+            Receipt for this view's `measurement_request()`: a dictionary with the request's
+            `"id"` and a `"metrics"` list holding one `{"id", "width", "height", "baseline"}`
+            entry per requested label, in request order, in SVG user units. Sizes are finite
+            and non-negative and `baseline` is at most `height`. `None` uses an earlier
+            completion or `browser`.
+        browser : {'chromium'} or None, optional
+            Measure pending labels in headless Chromium. It cannot be combined with
+            `measurements`.
+
+        Returns
+        -------
+        DiagramRender
+            The completed snapshot; later calls return the same snapshot.
+
         # Errors
         Returns `ValueError` for conflicting arguments, an unsupported browser,
         stale/malformed receipts, changed measurements, or invalid label sources.
@@ -364,6 +598,18 @@ class DiagramView:
         Estimates use [`LabelSource::estimated_metrics`] at the request's fixed
         9px STIX style. They never complete measurement; a later receipt replaces
         them. See [`Self::to_svg`] for an export example.
+
+        Parameters
+        ----------
+        browser : {'chromium'} or None, optional
+            Measure pending labels in headless Chromium, as `measured(browser=...)` does.
+            `None` uses a completed measurement, then outlined Typst labels when the optional
+            `typst` package is available, then estimated label sizes.
+
+        Returns
+        -------
+        DiagramRender
+            The static snapshot.
 
         # Errors
         Propagates label validation, optional compiler, and rendering errors.
@@ -402,6 +648,17 @@ class DiagramView:
         >>> from symbolica.community.graph import DotCodec, Graph
         >>> view = Graph.from_dot("graph { a -- b }", DotCodec.topology()).render()
         >>> path = view.save("diagram.svg")
+
+        Parameters
+        ----------
+        output : str or os.PathLike[str]
+            Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects
+            the format, as in `DiagramRender.save`.
+
+        Returns
+        -------
+        pathlib.Path
+            The written path, `output`.
 
         # Errors
         Propagates [`Self::snapshot`] errors, filesystem/export errors, and
@@ -450,7 +707,158 @@ class DrawOptions:
     Full typed option surface for `linnest.draw`.
     """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, scope: _Dictionary = ..., unit: _AutoLengthValue = ..., title: _AutoOptionalStaticContent = ..., subgraph: _DrawSubgraphs = ..., debug: _DebugValue = ..., debug_label_collisions: _Boolean = ..., label_collision_padding: _Number = ..., show_half_edge_ids: _Boolean = ..., node_radius: _AutoRadius = ..., node_min_radius: _Number = ..., node_label_padding: _Number = ..., node_fill: _Paint = ..., node_stroke: _StrokeValue = ..., node_outset: _AutoNumber = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., node_label: _AutoOptionalContent = ..., draw_node: _AutoFunction = ..., edge_stroke: _StrokeValue = ..., edge_offset: _Number = ..., edge_length: _OptionalNumber = ..., edge_ratio: _OptionalNumber = ..., edge_resolve_length: _EdgeLengthResolver = ..., edge_accuracy: _Number = ..., edge_optimize: _Boolean = ..., edge_split_gap: _Number = ..., edge_dangling_tangent: _DanglingTangentValue = ..., source_style: _OptionalStyleLayers = ..., sink_style: _OptionalStyleLayers = ..., edge_label: _OptionalContent = ..., edge_label_style: _OptionalStyle = ..., external_label_gap: _Number = ..., edge_omega: _Number = ..., edge_trim_accuracy: _Number = ..., padding: _OptionalPadding = ..., debug_edge_radius: _Number = ..., debug_edge_fill: _Paint = ..., debug_edge_stroke: _StrokeValue = ..., debug_edge_label_fill: _Paint = ..., subgraph_edge_style: _Style = ..., subgraph_edge_underlay: _Boolean = ...) -> DrawOptions: ...
+    def __new__(cls, *, scope: _Dictionary = ..., unit: _AutoLengthValue = ..., title: _AutoOptionalStaticContent = ..., subgraph: _DrawSubgraphs = ..., debug: _DebugValue = ..., debug_label_collisions: _Boolean = ..., label_collision_padding: _Number = ..., show_half_edge_ids: _Boolean = ..., node_radius: _AutoRadius = ..., node_min_radius: _Number = ..., node_label_padding: _Number = ..., node_fill: _Paint = ..., node_stroke: _StrokeValue = ..., node_outset: _AutoNumber = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., node_label: _AutoOptionalContent = ..., draw_node: _AutoFunction = ..., edge_stroke: _StrokeValue = ..., edge_offset: _Number = ..., edge_length: _OptionalNumber = ..., edge_ratio: _OptionalNumber = ..., edge_resolve_length: _EdgeLengthResolver = ..., edge_accuracy: _Number = ..., edge_optimize: _Boolean = ..., edge_split_gap: _Number = ..., edge_dangling_tangent: _DanglingTangentValue = ..., source_style: _OptionalStyleLayers = ..., sink_style: _OptionalStyleLayers = ..., edge_label: _OptionalContent = ..., edge_label_style: _OptionalStyle = ..., external_label_gap: _Number = ..., edge_omega: _Number = ..., edge_trim_accuracy: _Number = ..., padding: _OptionalPadding = ..., debug_edge_radius: _Number = ..., debug_edge_fill: _Paint = ..., debug_edge_stroke: _StrokeValue = ..., debug_edge_label_fill: _Paint = ..., subgraph_edge_style: _Style = ..., subgraph_edge_underlay: _Boolean = ...) -> DrawOptions:
+        r"""
+        Create options for `linnest.draw`; omitted options keep the renderer defaults.
+
+        The native SVG renderer reads only `title`, `unit` (`AUTO` only), `node_label`,
+        `edge_label`, `node_label_style`, `edge_label_style`, `node_style`, `node_radius` (a
+        number or `AUTO`), `node_min_radius`, `node_label_padding`, `node_fill`,
+        `node_stroke` and `edge_stroke`; rendering raises `ValueError` when any other option
+        is set or a value refers to a Typst module.
+
+        Parameters
+        ----------
+        scope : dict, Typst value or INHERIT, optional
+            Additional values merged into node and edge callback dictionaries. `INHERIT`
+            (the default) leaves it unset.
+        unit : float, Length, Ratio, RelativeLength, Typst value, AUTO or INHERIT, optional
+            Length of one graph-layout unit; numbers are interpreted as `em`. `AUTO` uses
+            the unit stored by `GraphStyleOptions`, falling back to `1em`. `INHERIT` (the
+            default) leaves it unset.
+        title : str, TextLabel, MathSymbol, Typst content, None, AUTO or INHERIT, optional
+            Title displayed above the diagram; `AUTO` uses the graph name in Linnest, while
+            the native SVG renderer draws no title for `AUTO` or `None`. `INHERIT` (the
+            default) leaves it unset.
+        subgraph : list of bool, list of selections, Typst ref, None or INHERIT, optional
+            Half-edge selection, one boolean per half-edge, whose half-edges are shaded; or
+            a list of selections, each a boolean list, module value or function, or a
+            dictionary with a `subgraph` selection and an optional `edge-style`. `INHERIT`
+            (the default) leaves it unset.
+        debug : DebugLevel, Typst value or INHERIT, optional
+            `DebugLevel.Canvas` enables CeTZ canvas debugging; `DebugLevel.EdgePositions`
+            also marks edge positions. `INHERIT` (the default) leaves it unset.
+        debug_label_collisions : bool, Typst value or INHERIT, optional
+            Whether to show the padded boxes used by label placement. `INHERIT` (the
+            default) leaves it unset.
+        label_collision_padding : float, Typst value or INHERIT, optional
+            Non-negative extra padding on every side of label collision boxes, in canvas
+            units. `INHERIT` (the default) leaves it unset.
+        show_half_edge_ids : bool, Typst value or INHERIT, optional
+            Whether to show `h_i` beside every half-edge without an explicit endpoint label.
+            `INHERIT` (the default) leaves it unset.
+        node_radius : float, list of float, Typst value, AUTO or INHERIT, optional
+            Default node radius; `AUTO` fits the node label. Numbers must not be negative.
+            `INHERIT` (the default) leaves it unset.
+        node_min_radius : float, Typst value or INHERIT, optional
+            Non-negative minimum radius used when `node_radius` is `AUTO`. `INHERIT` (the
+            default) leaves it unset.
+        node_label_padding : float, Typst value or INHERIT, optional
+            Non-negative canvas-unit padding around labels when `node_radius` is `AUTO`.
+            `INHERIT` (the default) leaves it unset.
+        node_fill : Color, Typst value or INHERIT, optional
+            Default node fill. `INHERIT` (the default) leaves it unset.
+        node_stroke : Stroke, Color, float, Length, Typst value or INHERIT, optional
+            Default node stroke. A number or absolute length must not be negative. `INHERIT`
+            (the default) leaves it unset.
+        node_outset : float, Typst value, AUTO or INHERIT, optional
+            Edge clearance from node centers; `AUTO` uses each node's circle radius.
+            `INHERIT` (the default) leaves it unset.
+        node_label_style : dict, Typst value, Typst function or INHERIT, optional
+            Default node-label style forwarded to `cetz.draw.content`. `INHERIT` (the
+            default) leaves it unset.
+        node_style : dict, Typst value, Typst function, None or INHERIT, optional
+            Node style dictionary, or a module function receiving node data. `INHERIT` (the
+            default) leaves it unset.
+        node_label : str, TextLabel, MathSymbol, Typst ref, None, AUTO or INHERIT, optional
+            Node label content or a module function computing it. In Typst output `AUTO`
+            uses the `label` entry of a node's dictionary data, falling back to the node name
+            (an unnamed node gets no label). For a generic graph the native SVG renderer used
+            by `render()` ignores names and data and labels each node `n_i` with its index
+            `i` for `AUTO`. `INHERIT` (the default) leaves it unset.
+        draw_node : Typst function, AUTO or INHERIT, optional
+            CeTZ node drawing function receiving `(node, box)`; `AUTO` draws the default
+            circular node and label. `INHERIT` (the default) leaves it unset.
+        edge_stroke : Stroke, Color, float, Length, Typst value or INHERIT, optional
+            Default edge stroke. A number or absolute length must not be negative. `INHERIT`
+            (the default) leaves it unset.
+        edge_offset : float, Typst value or INHERIT, optional
+            Default normal offset of edge paths, applied before patterns. `INHERIT` (the
+            default) leaves it unset.
+        edge_length : float, Typst value, None or INHERIT, optional
+            Maximum visible arc length of centered parallel edge paths; `None` keeps the
+            full path. `INHERIT` (the default) leaves it unset.
+        edge_ratio : float, Typst value, None or INHERIT, optional
+            Maximum visible fraction of the full offset path length of centered edge paths,
+            combined with `edge_length` by `edge_resolve_length`. `INHERIT` (the default)
+            leaves it unset.
+        edge_resolve_length : EdgeLengthResolution, Typst ref or INHERIT, optional
+            How `edge_length` and `edge_ratio` combine, or a module function receiving
+            `(offset-path-length, length, ratio)`. `INHERIT` (the default) leaves it unset.
+        edge_accuracy : float, Typst value or INHERIT, optional
+            Non-negative arc-length accuracy of fitted parallel edge paths. `INHERIT` (the
+            default) leaves it unset.
+        edge_optimize : bool, Typst value or INHERIT, optional
+            Whether Kurbo optimizes fitted parallel paths. `INHERIT` (the default) leaves it
+            unset.
+        edge_split_gap : float, Typst value or INHERIT, optional
+            Non-negative total arc-length gap centered on the source/sink split at the edge
+            layout point. `INHERIT` (the default) leaves it unset.
+        edge_dangling_tangent : DanglingTangent, Typst value, AUTO or INHERIT, optional
+            Tangent constraint at dangling edge positions, preserving `bend`. `INHERIT` (the
+            default) leaves it unset.
+        source_style : dict, list of dict, Typst ref, None or INHERIT, optional
+            Source half-edge style dictionary, list of layer dictionaries, or module
+            function. `INHERIT` (the default) leaves it unset.
+        sink_style : dict, list of dict, Typst ref, None or INHERIT, optional
+            Sink half-edge style dictionary, list of layer dictionaries, or module function.
+            `INHERIT` (the default) leaves it unset.
+        edge_label : str, TextLabel, MathSymbol, Typst ref, None or INHERIT, optional
+            Edge label content or a module function receiving edge data. `INHERIT` (the
+            default) leaves it unset.
+        edge_label_style : dict, Typst value, Typst function, None or INHERIT, optional
+            Edge-label style forwarded to `cetz.draw.content`; its `anchor` chooses which
+            point of the label sits at the layout label position. `INHERIT` (the default)
+            leaves it unset.
+        external_label_gap : float, Typst value or INHERIT, optional
+            Non-negative clearance, in canvas units, from a dangling endpoint to its
+            automatic label's text box along the outward tangent. `INHERIT` (the default)
+            leaves it unset.
+        edge_omega : float, Typst value or INHERIT, optional
+            Hobby curl at the endpoints of paired edge curves. `INHERIT` (the default)
+            leaves it unset.
+        edge_trim_accuracy : float, Typst value or INHERIT, optional
+            Non-negative arc-length accuracy for trimming edge curves at node outsets.
+            `INHERIT` (the default) leaves it unset.
+        padding : float, list, dict, Insets, Typst value, None or INHERIT, optional
+            CeTZ canvas padding. `INHERIT` (the default) leaves it unset.
+        debug_edge_radius : float, Typst value or INHERIT, optional
+            Non-negative radius of the edge-position markers shown by
+            `DebugLevel.EdgePositions`. `INHERIT` (the default) leaves it unset.
+        debug_edge_fill : Color, Typst value or INHERIT, optional
+            Fill of the edge-position markers shown by `DebugLevel.EdgePositions`. `INHERIT`
+            (the default) leaves it unset.
+        debug_edge_stroke : Stroke, Color, float, Length, Typst value or INHERIT, optional
+            Stroke of the edge-position markers shown by `DebugLevel.EdgePositions`.
+            `INHERIT` (the default) leaves it unset.
+        debug_edge_label_fill : Color, Typst value or INHERIT, optional
+            Label fill of the edge-position markers shown by `DebugLevel.EdgePositions`.
+            `INHERIT` (the default) leaves it unset.
+        subgraph_edge_style : dict, Typst value, Typst function or INHERIT, optional
+            Default CeTZ style shading the half-edges included in `subgraph`. `INHERIT` (the
+            default) leaves it unset.
+        subgraph_edge_underlay : bool, Typst value or INHERIT, optional
+            Whether subgraph shading is drawn below the normal half-edge style. `INHERIT`
+            (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a drawing option or a value has the wrong type, including a
+            negative value for an option documented as non-negative.
+        ValueError
+            If `node_radius` is negative.
+        """
 
 @typing.final
 class DrawingSelectors:
@@ -458,7 +866,40 @@ class DrawingSelectors:
     Per-render Python callbacks returning typed drawing patches.
     """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, node: _NodeDrawingSelector = ..., edge: _EdgeDrawingSelector = ..., source: _HalfEdgeDrawingSelector = ..., sink: _HalfEdgeDrawingSelector = ...) -> DrawingSelectors: ...
+    def __new__(cls, *, node: _NodeDrawingSelector = ..., edge: _EdgeDrawingSelector = ..., source: _HalfEdgeDrawingSelector = ..., sink: _HalfEdgeDrawingSelector = ...) -> DrawingSelectors:
+        r"""
+        Create per-render callbacks that patch element drawing metadata.
+
+        A returned patch fills only the fields that are unset (`INHERIT`) on the element;
+        fields already set on the element win. A selector that returns another type raises
+        `TypeError`, and one that changes the graph topology raises `ReferenceError` during
+        rendering.
+
+        Parameters
+        ----------
+        node : Callable[[Node], NodeDrawing | None], None or INHERIT, optional
+            Callable receiving a live `Node` view and returning a `NodeDrawing` patch or
+            `None`, called once per node during each render. `None` disables it; `INHERIT`
+            (the default) leaves it unset.
+        edge : Callable[[Edge], EdgeDrawing | None], None or INHERIT, optional
+            Callable receiving a live `Edge` view and returning an `EdgeDrawing` patch or
+            `None`, called once per edge during each render. `None` disables it; `INHERIT`
+            (the default) leaves it unset.
+        source : Callable[[HalfEdge], HalfEdgeDrawing | None], None or INHERIT, optional
+            Callable receiving a live `HalfEdge` view and returning a `HalfEdgeDrawing`
+            patch or `None`, called once per source half-edge during each render. `None`
+            disables it; `INHERIT` (the default) leaves it unset.
+        sink : Callable[[HalfEdge], HalfEdgeDrawing | None], None or INHERIT, optional
+            Callable receiving a live `HalfEdge` view and returning a `HalfEdgeDrawing`
+            patch or `None`, called once per sink half-edge during each render. `None`
+            disables it; `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a selector name or a value is not callable, `None` or
+            `INHERIT`.
+        """
 
 @typing.final
 class Fraction:
@@ -466,8 +907,24 @@ class Fraction:
     A Typst fractional track size such as `1fr`.
     """
     @property
-    def value(self) -> builtins.float: ...
-    def __new__(cls, value: builtins.float) -> Fraction: ...
+    def value(self) -> builtins.float:
+        r"""
+        Number of fractional units, so `1.0` means Typst `1fr`.
+        """
+    def __new__(cls, value: builtins.float) -> Fraction:
+        r"""
+        Create the Typst fraction `value fr`.
+
+        Parameters
+        ----------
+        value : float
+            Number of fractional units. It must be finite and non-negative.
+
+        Raises
+        ------
+        ValueError
+            If `value` is negative or not finite.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -476,7 +933,49 @@ class GraphStyleOptions:
     Options applied by `linnest.graph.style` before layout measurement.
     """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, scope: _Dictionary = ..., unit: _LengthValue = ..., node_label: _AutoOptionalContent = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., edge_label: _OptionalContent = ..., edge_label_style: _Style = ...) -> GraphStyleOptions: ...
+    def __new__(cls, *, scope: _Dictionary = ..., unit: _LengthValue = ..., node_label: _AutoOptionalContent = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., edge_label: _OptionalContent = ..., edge_label_style: _Style = ...) -> GraphStyleOptions:
+        r"""
+        Create graph style options for `linnest.graph.style`.
+
+        Linnest applies these options before layout measurement.
+
+        The native SVG renderer reads `node_label`, `node_label_style`, `node_style`,
+        `edge_label` and `edge_label_style`; rendering raises `ValueError` when `scope` or
+        `unit` is set or a value refers to a Typst module.
+
+        Parameters
+        ----------
+        scope : dict, Typst value or INHERIT, optional
+            Extra values visible to Typst label and style callbacks. `INHERIT` (the default)
+            leaves it unset.
+        unit : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Length of one graph-layout unit; numbers are interpreted as `em`. `INHERIT` (the
+            default) leaves it unset.
+        node_label : str, TextLabel, MathSymbol, Typst ref, None, AUTO or INHERIT, optional
+            Node label content or a module function computing it; `None` draws no node
+            labels. In Typst output `AUTO` uses the `label` entry of a node's dictionary
+            data, falling back to the node name (an unnamed node gets no label). For a
+            generic graph the native SVG renderer used by `render()` ignores names and data
+            and labels each node `n_i` with its index `i` for `AUTO`. `INHERIT` (the
+            default) leaves it unset.
+        node_label_style : dict, Typst value, Typst function or INHERIT, optional
+            CeTZ content style of node labels; its padding contributes to the measured node
+            size. `INHERIT` (the default) leaves it unset.
+        node_style : dict, Typst value, Typst function, None or INHERIT, optional
+            CeTZ node shape style; explicit numeric radii contribute to the measured node
+            size. `INHERIT` (the default) leaves it unset.
+        edge_label : str, TextLabel, MathSymbol, Typst ref, None or INHERIT, optional
+            Edge label content or a module function computing it; `None` leaves edge labels
+            unstyled and unmeasured. `INHERIT` (the default) leaves it unset.
+        edge_label_style : dict, Typst value, Typst function or INHERIT, optional
+            CeTZ content style of edge labels; its padding contributes to the measured
+            edge-label size. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a style option or a value has the wrong type.
+        """
 
 @typing.final
 class Inherit:
@@ -493,7 +992,37 @@ class Insets:
     Typed CeTZ/Typst inset values.
     """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, all: _LengthValue = ..., x: _LengthValue = ..., y: _LengthValue = ..., left: _LengthValue = ..., right: _LengthValue = ..., top: _LengthValue = ..., bottom: _LengthValue = ...) -> Insets: ...
+    def __new__(cls, *, all: _LengthValue = ..., x: _LengthValue = ..., y: _LengthValue = ..., left: _LengthValue = ..., right: _LengthValue = ..., top: _LengthValue = ..., bottom: _LengthValue = ...) -> Insets:
+        r"""
+        Create typed CeTZ/Typst insets, such as a `DrawOptions` `padding` value.
+
+        Parameters
+        ----------
+        all : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset applied to every side. It cannot be combined with any other field.
+            `INHERIT` (the default) leaves it unset.
+        x : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset applied to the left and right sides. `INHERIT` (the default) leaves it
+            unset.
+        y : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset applied to the top and bottom sides. `INHERIT` (the default) leaves it
+            unset.
+        left : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset of the left side. `INHERIT` (the default) leaves it unset.
+        right : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset of the right side. `INHERIT` (the default) leaves it unset.
+        top : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset of the top side. `INHERIT` (the default) leaves it unset.
+        bottom : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset of the bottom side. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        ValueError
+            If no field is given, or `all` is combined with another field.
+        TypeError
+            If a keyword is not an inset field or a value has the wrong type.
+        """
 
 @typing.final
 class LayoutSettings:
@@ -517,12 +1046,528 @@ class LayoutSettings:
     strengthen balancing. It does not change radial pull.
     """
     @property
-    def pass_count(self) -> builtins.int: ...
+    def pass_count(self) -> builtins.int:
+        r"""
+        Number of layout passes, run in order.
+        """
     @staticmethod
-    def sequence(passes: typing.Sequence[LayoutSettings]) -> LayoutSettings: ...
+    def sequence(passes: typing.Sequence[LayoutSettings]) -> LayoutSettings:
+        r"""
+        Concatenate layout settings into one ordered sequence of passes.
+
+        Parameters
+        ----------
+        passes : list of LayoutSettings
+            Settings whose passes run in list order; every pass of each item is kept.
+
+        Returns
+        -------
+        LayoutSettings
+            The concatenated passes.
+
+        Raises
+        ------
+        ValueError
+            If `passes` is empty.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings: ...
-    def then(self, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings: ...
+    def __new__(cls, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings:
+        r"""
+        Create one Linnest layout pass; omitted options use the renderer defaults.
+
+        A later pass continues from the previous pass's geometry, but its options start from
+        the renderer defaults again. Options beginning with `impred_` apply to the
+        `LayoutAlgorithm.Impred` algorithm, which the native SVG renderer uses when
+        `algorithm` is unset.
+
+        Parameters
+        ----------
+        impred_spacing : float, Typst value or INHERIT, optional
+            ImPrEd target route spacing; finite and positive (default 2.4). `INHERIT` (the
+            default) leaves it unset.
+        impred_repulsion : float, Typst value or INHERIT, optional
+            ImPrEd point repulsion multiplier; finite and non-negative (default 2.5).
+            `INHERIT` (the default) leaves it unset.
+        impred_attraction : float, Typst value or INHERIT, optional
+            ImPrEd route attraction multiplier; finite and non-negative (default 2.5).
+            `INHERIT` (the default) leaves it unset.
+        impred_parallel_balance : float, Typst value or INHERIT, optional
+            ImPrEd correction for multiple parallel edges; finite and non-negative (default
+            1). `INHERIT` (the default) leaves it unset.
+        impred_pull : float, Typst value or INHERIT, optional
+            ImPrEd topology-normalized external pull; finite and non-negative (default
+            0.45). `INHERIT` (the default) leaves it unset.
+        impred_pull_balance : float, Typst value or INHERIT, optional
+            ImPrEd external-pull normalization exponent; finite and non-negative (default
+            1). `INHERIT` (the default) leaves it unset.
+        impred_pull_attachment : float, Typst value or INHERIT, optional
+            ImPrEd pull transmitted to constrained external attachments; finite and
+            non-negative (default 4). `INHERIT` (the default) leaves it unset.
+        impred_external_length : float, Typst value or INHERIT, optional
+            ImPrEd preferred-length multiplier for external routes; finite and positive
+            (default 1). `INHERIT` (the default) leaves it unset.
+        impred_external_max_points : int, Typst value or INHERIT, optional
+            Maximum number of intermediate points on each ImPrEd external route, from 0 to 3
+            (default 2). `INHERIT` (the default) leaves it unset.
+        impred_split_length_ratio : float, Typst value or INHERIT, optional
+            ImPrEd segment length, relative to spacing, above which a route segment is
+            subdivided (default 1.5). `INHERIT` (the default) leaves it unset.
+        impred_contract_chord_ratio : float, Typst value or INHERIT, optional
+            ImPrEd chord length, relative to spacing, below which route points are
+            contracted; it must be positive and below `impred_split_length_ratio` (default
+            1.25). `INHERIT` (the default) leaves it unset.
+        impred_edge_clearance : float, Typst value or INHERIT, optional
+            ImPrEd node-to-edge clearance; finite and positive (default 0.4). `INHERIT` (the
+            default) leaves it unset.
+        impred_node_edge_strength : float, Typst value or INHERIT, optional
+            ImPrEd point-to-segment repulsion multiplier; finite and non-negative (default
+            4). `INHERIT` (the default) leaves it unset.
+        impred_edge_repulsion : float, Typst value or INHERIT, optional
+            ImPrEd repulsion between edge points (route samples and external anchors),
+            relative to vertex repulsion; larger values widen bubbles and spread incident
+            edges (default 1). `INHERIT` (the default) leaves it unset.
+        impred_steps : int, Typst value or INHERIT, optional
+            ImPrEd nominal cooling budget (default 500); accelerated integration can use
+            fewer solves. `INHERIT` (the default) leaves it unset.
+        impred_step_scale : int, Typst value or INHERIT, optional
+            Positive maximum ImPrEd integration stride after the first 20% of fine steps
+            (default 2); 1 keeps the reference schedule. `INHERIT` (the default) leaves it
+            unset.
+        impred_level : bool, Typst value or INHERIT, optional
+            Whether ImPrEd rotates the drawing to its external-pull optimum at every
+            refinement checkpoint, levelling mixed incoming and outgoing legs (default
+            `True`). `INHERIT` (the default) leaves it unset.
+        impred_labels : bool, Typst value or INHERIT, optional
+            Whether ImPrEd reserves room for measured internal labels by laying each out as
+            a point tethered beside its carrier (default `False`). `INHERIT` (the default)
+            leaves it unset.
+        subgraph : list of bool, Typst value, Typst function, None or INHERIT, optional
+            Half-edge selection restricting the pass, one boolean per half-edge, or `None`.
+            The native SVG renderer rejects this option with `ValueError`. `INHERIT` (the
+            default) leaves it unset.
+        viewport_width : float, Typst value or INHERIT, optional
+            Non-negative width of the layout viewport, used by the force solvers to derive
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        viewport_height : float, Typst value or INHERIT, optional
+            Non-negative height of the layout viewport, used by the force solvers to derive
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        tree_dx : float, Typst value or INHERIT, optional
+            Positive horizontal spacing multiplier for tree and layered placement; the force
+            solvers scale their initial placement by it. `INHERIT` (the default) leaves it
+            unset.
+        tree_dy : float, Typst value or INHERIT, optional
+            Positive vertical spacing multiplier for tree and layered placement; the force
+            solvers scale their initial placement by it. `INHERIT` (the default) leaves it
+            unset.
+        steps : int, Typst value or INHERIT, optional
+            Force integration steps per epoch for `Force` and `StochasticFire`, or the total
+            number of hops for `Anneal`. With the `Impred` algorithm, the native renderer
+            treats it as `impred_steps`. `INHERIT` (the default) leaves it unset.
+        seed : int, Typst value or INHERIT, optional
+            Non-negative seed for initialization, jitter, thermal kicks and Metropolis tests
+            of the force solvers. `INHERIT` (the default) leaves it unset.
+        step : float, Typst value or INHERIT, optional
+            Initial movement scale: a force multiplier for `Force` and `StochasticFire`, and
+            the starting thermal-kick size of `Anneal`. `INHERIT` (the default) leaves it
+            unset.
+        cool : float, Typst value or INHERIT, optional
+            Cooling factor applied once per epoch to `step` (and to `temperature` for
+            `StochasticFire` and `Anneal`). `INHERIT` (the default) leaves it unset.
+        early_tolerance : float, Typst value or INHERIT, optional
+            Non-negative early-stop threshold of `Force` and `StochasticFire` for the
+            largest movement in one step, as a multiple of the natural spring length.
+            `INHERIT` (the default) leaves it unset.
+        temperature : float, Typst value or INHERIT, optional
+            Non-negative initial temperature of `Anneal` and `StochasticFire`, in units of
+            the natural spring length squared. `INHERIT` (the default) leaves it unset.
+        delta : float, Typst value or INHERIT, optional
+            Non-negative per-step movement clamp of the force solvers, as a multiple of the
+            natural spring length. `INHERIT` (the default) leaves it unset.
+        beta : float, Typst value or INHERIT, optional
+            Base vertex-vertex repulsion strength of the force solvers; the other repulsion
+            and centering strengths are relative to it. `INHERIT` (the default) leaves it
+            unset.
+        spring_strength : float, Typst value or INHERIT, optional
+            Spring stiffness of node-to-edge incidence lengths in the force solvers.
+            `INHERIT` (the default) leaves it unset.
+        spring_length_scale : float, Typst value or INHERIT, optional
+            Non-negative multiplier of each edge's rest length, independent of drawing scale
+            and repulsion. `INHERIT` (the default) leaves it unset.
+        initial_repulsion : float, Typst value or INHERIT, optional
+            Non-negative initial fraction of the final repulsion in force layout; 1 disables
+            the gradual increase. `INHERIT` (the default) leaves it unset.
+        repulsion_growth : float, Typst value or INHERIT, optional
+            Non-negative fraction of the iteration budget spent growing repulsion to its
+            final value. `INHERIT` (the default) leaves it unset.
+        centering_strength : float, Typst value or INHERIT, optional
+            Centering strength of the force solvers, relative to `beta`. `INHERIT` (the
+            default) leaves it unset.
+        epochs : int, Typst value or INHERIT, optional
+            Number of cooling epochs of the force solvers. `INHERIT` (the default) leaves it
+            unset.
+        crossing_penalty : float, Typst value or INHERIT, optional
+            Energy penalty per edge crossing, in units of the natural spring length squared,
+            used by the Metropolis tests of `Anneal` and `StochasticFire` and by planar
+            relaxation. `INHERIT` (the default) leaves it unset.
+        dangling_repulsion : float, Typst value or INHERIT, optional
+            Repulsion of dangling half-edges in the force solvers, relative to `beta`.
+            `INHERIT` (the default) leaves it unset.
+        dangling_centroid_repulsion : float, Typst value or INHERIT, optional
+            Repulsion of every dangling endpoint from the node centroid in the force
+            solvers, relative to `beta`. `INHERIT` (the default) leaves it unset.
+        external_pull : float, Typst value or INHERIT, optional
+            Constant outward pull on external legs in the force solvers, scaled by
+            `spring_strength` and the natural spring length; 0 disables it. `INHERIT` (the
+            default) leaves it unset.
+        external_pull_balance : float, Typst value or INHERIT, optional
+            Finite non-negative exponent on the topology weights of `external_pull`: 0 gives
+            uniform pull, 1 the default balancing, and larger values strengthen it.
+            `INHERIT` (the default) leaves it unset.
+        external_pull_attachment : float, Typst value or INHERIT, optional
+            Finite non-negative multiplier of the extra pull demand from distributed owners
+            sharing an external X coordinate; 1 keeps the default correction. `INHERIT` (the
+            default) leaves it unset.
+        edge_edge_repulsion : float, Typst value or INHERIT, optional
+            Local edge-edge repulsion of the force solvers, relative to `beta`. `INHERIT`
+            (the default) leaves it unset.
+        directional_force : float, Typst value or INHERIT, optional
+            Bias pushing points in directions implied by pin and port constraints, scaled by
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        internal_label_length_scale : float, Typst value or INHERIT, optional
+            Target offset of paired-edge labels, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        external_label_length_scale : float, Typst value or INHERIT, optional
+            Target offset of dangling-edge labels, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        label_spring : float, Typst value or INHERIT, optional
+            Spring strength pulling each label toward its target offset. `INHERIT` (the
+            default) leaves it unset.
+        label_charge : float, Typst value or INHERIT, optional
+            Repulsion between labels and graph points, scaled by the spring length squared.
+            `INHERIT` (the default) leaves it unset.
+        label_steps : int, Typst value or INHERIT, optional
+            Maximum number of label relaxation steps after the force solvers; 0 skips label
+            placement. `INHERIT` (the default) leaves it unset.
+        label_layout : LabelLayout, Typst value or INHERIT, optional
+            Edge-label relaxation model. `INHERIT` (the default) leaves it unset.
+        label_step : float, Typst value or INHERIT, optional
+            Step size of label relaxation. `INHERIT` (the default) leaves it unset.
+        label_early_tolerance : float, Typst value or INHERIT, optional
+            Non-negative early-stop threshold of label relaxation. `INHERIT` (the default)
+            leaves it unset.
+        label_max_delta_scale : float, Typst value or INHERIT, optional
+            Non-negative per-step label movement clamp, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        edge_vertex_repulsion : float, Typst value or INHERIT, optional
+            Edge-vertex repulsion of the force solvers, relative to `beta`. `INHERIT` (the
+            default) leaves it unset.
+        epsilon : float, Typst value or INHERIT, optional
+            Non-negative softening term in the inverse-square force and energy terms.
+            `INHERIT` (the default) leaves it unset.
+        algorithm : LayoutAlgorithm, Typst value or INHERIT, optional
+            Layout algorithm of this pass. `INHERIT` (the default) leaves it unset.
+        nodes : LayoutNodes, Typst value or INHERIT, optional
+            Whether the pass moves nodes (`LayoutNodes.Layout`) or keeps them in place and
+            moves only edge control points (`LayoutNodes.Fixed`). `INHERIT` (the default)
+            leaves it unset.
+        direction : LayoutDirection, Typst value or INHERIT, optional
+            Direction of increasing rank for tree and layered placement. `INHERIT` (the
+            default) leaves it unset.
+        rank_align : RankAlignment, Typst value or INHERIT, optional
+            Alignment of nodes within a rank: centers, or the start or end side of their
+            measured boxes. `INHERIT` (the default) leaves it unset.
+        roots : list of int, Typst value or INHERIT, optional
+            Ordered non-negative node indices preferred as roots by the `Tree`, `Dot` and
+            `StableLayered` algorithms. `INHERIT` (the default) leaves it unset.
+        rank_same : list of (list of int or Typst ref), Typst value or INHERIT, optional
+            Groups of nodes that share a rank in `Dot` and `StableLayered` layouts, each a
+            list of non-negative node indices or a module value or function. `INHERIT` (the
+            default) leaves it unset.
+        route_edge_weight : float, Typst value or INHERIT, optional
+            Relative weight of paired edges outside the layered rank subgraph; lower values
+            let them guide routing without dominating the rank tree. `INHERIT` (the default)
+            leaves it unset.
+        route_exit_weight : float, Typst value or INHERIT, optional
+            Extra straightening weight for the first or last segment of an edge whose route
+            exit is set to a vertical side. `INHERIT` (the default) leaves it unset.
+        route_label_width_scale : float, Typst value or INHERIT, optional
+            Multiplier of measured edge-label width when sizing layered routing dummies.
+            `INHERIT` (the default) leaves it unset.
+        route_label_width_cap : float, Typst value or INHERIT, optional
+            Maximum layered routing-dummy label width, as a multiple of `tree_dx`; 0 or less
+            disables the cap. `INHERIT` (the default) leaves it unset.
+        z_spring : float, Typst value or INHERIT, optional
+            Value written to the `z-spring` pass option, which the bundled Linnest layout
+            does not read. The native SVG renderer rejects this option with `ValueError`.
+            `INHERIT` (the default) leaves it unset.
+        z_spring_growth : float, Typst value or INHERIT, optional
+            Value written to the `z-spring-growth` pass option, which the bundled Linnest
+            layout does not read. The native SVG renderer rejects this option with
+            `ValueError`. `INHERIT` (the default) leaves it unset.
+        length_scale : float, Typst value or INHERIT, optional
+            Natural spring-length multiplier of the force solvers; changing only this mostly
+            zooms the result. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a layout option or a value has the wrong type, including a
+            negative value for an option documented as non-negative.
+        ValueError
+            If `tree_dx` or `tree_dy` is not positive, or a concrete ImPrEd value is out of
+            range.
+        """
+    def then(self, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings:
+        r"""
+        Return these passes followed by one new pass built from the given options.
+
+        The new pass continues from the previous pass's geometry, but its options start from
+        the renderer defaults instead. Options beginning with
+        `impred_` apply to the `LayoutAlgorithm.Impred` algorithm, which the native SVG
+        renderer uses when `algorithm` is unset.
+
+        Parameters
+        ----------
+        impred_spacing : float, Typst value or INHERIT, optional
+            ImPrEd target route spacing; finite and positive (default 2.4). `INHERIT` (the
+            default) leaves it unset.
+        impred_repulsion : float, Typst value or INHERIT, optional
+            ImPrEd point repulsion multiplier; finite and non-negative (default 2.5).
+            `INHERIT` (the default) leaves it unset.
+        impred_attraction : float, Typst value or INHERIT, optional
+            ImPrEd route attraction multiplier; finite and non-negative (default 2.5).
+            `INHERIT` (the default) leaves it unset.
+        impred_parallel_balance : float, Typst value or INHERIT, optional
+            ImPrEd correction for multiple parallel edges; finite and non-negative (default
+            1). `INHERIT` (the default) leaves it unset.
+        impred_pull : float, Typst value or INHERIT, optional
+            ImPrEd topology-normalized external pull; finite and non-negative (default
+            0.45). `INHERIT` (the default) leaves it unset.
+        impred_pull_balance : float, Typst value or INHERIT, optional
+            ImPrEd external-pull normalization exponent; finite and non-negative (default
+            1). `INHERIT` (the default) leaves it unset.
+        impred_pull_attachment : float, Typst value or INHERIT, optional
+            ImPrEd pull transmitted to constrained external attachments; finite and
+            non-negative (default 4). `INHERIT` (the default) leaves it unset.
+        impred_external_length : float, Typst value or INHERIT, optional
+            ImPrEd preferred-length multiplier for external routes; finite and positive
+            (default 1). `INHERIT` (the default) leaves it unset.
+        impred_external_max_points : int, Typst value or INHERIT, optional
+            Maximum number of intermediate points on each ImPrEd external route, from 0 to 3
+            (default 2). `INHERIT` (the default) leaves it unset.
+        impred_split_length_ratio : float, Typst value or INHERIT, optional
+            ImPrEd segment length, relative to spacing, above which a route segment is
+            subdivided (default 1.5). `INHERIT` (the default) leaves it unset.
+        impred_contract_chord_ratio : float, Typst value or INHERIT, optional
+            ImPrEd chord length, relative to spacing, below which route points are
+            contracted; it must be positive and below `impred_split_length_ratio` (default
+            1.25). `INHERIT` (the default) leaves it unset.
+        impred_edge_clearance : float, Typst value or INHERIT, optional
+            ImPrEd node-to-edge clearance; finite and positive (default 0.4). `INHERIT` (the
+            default) leaves it unset.
+        impred_node_edge_strength : float, Typst value or INHERIT, optional
+            ImPrEd point-to-segment repulsion multiplier; finite and non-negative (default
+            4). `INHERIT` (the default) leaves it unset.
+        impred_edge_repulsion : float, Typst value or INHERIT, optional
+            ImPrEd repulsion between edge points (route samples and external anchors),
+            relative to vertex repulsion; larger values widen bubbles and spread incident
+            edges (default 1). `INHERIT` (the default) leaves it unset.
+        impred_steps : int, Typst value or INHERIT, optional
+            ImPrEd nominal cooling budget (default 500); accelerated integration can use
+            fewer solves. `INHERIT` (the default) leaves it unset.
+        impred_step_scale : int, Typst value or INHERIT, optional
+            Positive maximum ImPrEd integration stride after the first 20% of fine steps
+            (default 2); 1 keeps the reference schedule. `INHERIT` (the default) leaves it
+            unset.
+        impred_level : bool, Typst value or INHERIT, optional
+            Whether ImPrEd rotates the drawing to its external-pull optimum at every
+            refinement checkpoint, levelling mixed incoming and outgoing legs (default
+            `True`). `INHERIT` (the default) leaves it unset.
+        impred_labels : bool, Typst value or INHERIT, optional
+            Whether ImPrEd reserves room for measured internal labels by laying each out as
+            a point tethered beside its carrier (default `False`). `INHERIT` (the default)
+            leaves it unset.
+        subgraph : list of bool, Typst value, Typst function, None or INHERIT, optional
+            Half-edge selection restricting the pass, one boolean per half-edge, or `None`.
+            The native SVG renderer rejects this option with `ValueError`. `INHERIT` (the
+            default) leaves it unset.
+        viewport_width : float, Typst value or INHERIT, optional
+            Non-negative width of the layout viewport, used by the force solvers to derive
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        viewport_height : float, Typst value or INHERIT, optional
+            Non-negative height of the layout viewport, used by the force solvers to derive
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        tree_dx : float, Typst value or INHERIT, optional
+            Positive horizontal spacing multiplier for tree and layered placement; the force
+            solvers scale their initial placement by it. `INHERIT` (the default) leaves it
+            unset.
+        tree_dy : float, Typst value or INHERIT, optional
+            Positive vertical spacing multiplier for tree and layered placement; the force
+            solvers scale their initial placement by it. `INHERIT` (the default) leaves it
+            unset.
+        steps : int, Typst value or INHERIT, optional
+            Force integration steps per epoch for `Force` and `StochasticFire`, or the total
+            number of hops for `Anneal`. With the `Impred` algorithm, the native renderer
+            treats it as `impred_steps`. `INHERIT` (the default) leaves it unset.
+        seed : int, Typst value or INHERIT, optional
+            Non-negative seed for initialization, jitter, thermal kicks and Metropolis tests
+            of the force solvers. `INHERIT` (the default) leaves it unset.
+        step : float, Typst value or INHERIT, optional
+            Initial movement scale: a force multiplier for `Force` and `StochasticFire`, and
+            the starting thermal-kick size of `Anneal`. `INHERIT` (the default) leaves it
+            unset.
+        cool : float, Typst value or INHERIT, optional
+            Cooling factor applied once per epoch to `step` (and to `temperature` for
+            `StochasticFire` and `Anneal`). `INHERIT` (the default) leaves it unset.
+        early_tolerance : float, Typst value or INHERIT, optional
+            Non-negative early-stop threshold of `Force` and `StochasticFire` for the
+            largest movement in one step, as a multiple of the natural spring length.
+            `INHERIT` (the default) leaves it unset.
+        temperature : float, Typst value or INHERIT, optional
+            Non-negative initial temperature of `Anneal` and `StochasticFire`, in units of
+            the natural spring length squared. `INHERIT` (the default) leaves it unset.
+        delta : float, Typst value or INHERIT, optional
+            Non-negative per-step movement clamp of the force solvers, as a multiple of the
+            natural spring length. `INHERIT` (the default) leaves it unset.
+        beta : float, Typst value or INHERIT, optional
+            Base vertex-vertex repulsion strength of the force solvers; the other repulsion
+            and centering strengths are relative to it. `INHERIT` (the default) leaves it
+            unset.
+        spring_strength : float, Typst value or INHERIT, optional
+            Spring stiffness of node-to-edge incidence lengths in the force solvers.
+            `INHERIT` (the default) leaves it unset.
+        spring_length_scale : float, Typst value or INHERIT, optional
+            Non-negative multiplier of each edge's rest length, independent of drawing scale
+            and repulsion. `INHERIT` (the default) leaves it unset.
+        initial_repulsion : float, Typst value or INHERIT, optional
+            Non-negative initial fraction of the final repulsion in force layout; 1 disables
+            the gradual increase. `INHERIT` (the default) leaves it unset.
+        repulsion_growth : float, Typst value or INHERIT, optional
+            Non-negative fraction of the iteration budget spent growing repulsion to its
+            final value. `INHERIT` (the default) leaves it unset.
+        centering_strength : float, Typst value or INHERIT, optional
+            Centering strength of the force solvers, relative to `beta`. `INHERIT` (the
+            default) leaves it unset.
+        epochs : int, Typst value or INHERIT, optional
+            Number of cooling epochs of the force solvers. `INHERIT` (the default) leaves it
+            unset.
+        crossing_penalty : float, Typst value or INHERIT, optional
+            Energy penalty per edge crossing, in units of the natural spring length squared,
+            used by the Metropolis tests of `Anneal` and `StochasticFire` and by planar
+            relaxation. `INHERIT` (the default) leaves it unset.
+        dangling_repulsion : float, Typst value or INHERIT, optional
+            Repulsion of dangling half-edges in the force solvers, relative to `beta`.
+            `INHERIT` (the default) leaves it unset.
+        dangling_centroid_repulsion : float, Typst value or INHERIT, optional
+            Repulsion of every dangling endpoint from the node centroid in the force
+            solvers, relative to `beta`. `INHERIT` (the default) leaves it unset.
+        external_pull : float, Typst value or INHERIT, optional
+            Constant outward pull on external legs in the force solvers, scaled by
+            `spring_strength` and the natural spring length; 0 disables it. `INHERIT` (the
+            default) leaves it unset.
+        external_pull_balance : float, Typst value or INHERIT, optional
+            Finite non-negative exponent on the topology weights of `external_pull`: 0 gives
+            uniform pull, 1 the default balancing, and larger values strengthen it.
+            `INHERIT` (the default) leaves it unset.
+        external_pull_attachment : float, Typst value or INHERIT, optional
+            Finite non-negative multiplier of the extra pull demand from distributed owners
+            sharing an external X coordinate; 1 keeps the default correction. `INHERIT` (the
+            default) leaves it unset.
+        edge_edge_repulsion : float, Typst value or INHERIT, optional
+            Local edge-edge repulsion of the force solvers, relative to `beta`. `INHERIT`
+            (the default) leaves it unset.
+        directional_force : float, Typst value or INHERIT, optional
+            Bias pushing points in directions implied by pin and port constraints, scaled by
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        internal_label_length_scale : float, Typst value or INHERIT, optional
+            Target offset of paired-edge labels, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        external_label_length_scale : float, Typst value or INHERIT, optional
+            Target offset of dangling-edge labels, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        label_spring : float, Typst value or INHERIT, optional
+            Spring strength pulling each label toward its target offset. `INHERIT` (the
+            default) leaves it unset.
+        label_charge : float, Typst value or INHERIT, optional
+            Repulsion between labels and graph points, scaled by the spring length squared.
+            `INHERIT` (the default) leaves it unset.
+        label_steps : int, Typst value or INHERIT, optional
+            Maximum number of label relaxation steps after the force solvers; 0 skips label
+            placement. `INHERIT` (the default) leaves it unset.
+        label_layout : LabelLayout, Typst value or INHERIT, optional
+            Edge-label relaxation model. `INHERIT` (the default) leaves it unset.
+        label_step : float, Typst value or INHERIT, optional
+            Step size of label relaxation. `INHERIT` (the default) leaves it unset.
+        label_early_tolerance : float, Typst value or INHERIT, optional
+            Non-negative early-stop threshold of label relaxation. `INHERIT` (the default)
+            leaves it unset.
+        label_max_delta_scale : float, Typst value or INHERIT, optional
+            Non-negative per-step label movement clamp, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        edge_vertex_repulsion : float, Typst value or INHERIT, optional
+            Edge-vertex repulsion of the force solvers, relative to `beta`. `INHERIT` (the
+            default) leaves it unset.
+        epsilon : float, Typst value or INHERIT, optional
+            Non-negative softening term in the inverse-square force and energy terms.
+            `INHERIT` (the default) leaves it unset.
+        algorithm : LayoutAlgorithm, Typst value or INHERIT, optional
+            Layout algorithm of this pass. `INHERIT` (the default) leaves it unset.
+        nodes : LayoutNodes, Typst value or INHERIT, optional
+            Whether the pass moves nodes (`LayoutNodes.Layout`) or keeps them in place and
+            moves only edge control points (`LayoutNodes.Fixed`). `INHERIT` (the default)
+            leaves it unset.
+        direction : LayoutDirection, Typst value or INHERIT, optional
+            Direction of increasing rank for tree and layered placement. `INHERIT` (the
+            default) leaves it unset.
+        rank_align : RankAlignment, Typst value or INHERIT, optional
+            Alignment of nodes within a rank: centers, or the start or end side of their
+            measured boxes. `INHERIT` (the default) leaves it unset.
+        roots : list of int, Typst value or INHERIT, optional
+            Ordered non-negative node indices preferred as roots by the `Tree`, `Dot` and
+            `StableLayered` algorithms. `INHERIT` (the default) leaves it unset.
+        rank_same : list of (list of int or Typst ref), Typst value or INHERIT, optional
+            Groups of nodes that share a rank in `Dot` and `StableLayered` layouts, each a
+            list of non-negative node indices or a module value or function. `INHERIT` (the
+            default) leaves it unset.
+        route_edge_weight : float, Typst value or INHERIT, optional
+            Relative weight of paired edges outside the layered rank subgraph; lower values
+            let them guide routing without dominating the rank tree. `INHERIT` (the default)
+            leaves it unset.
+        route_exit_weight : float, Typst value or INHERIT, optional
+            Extra straightening weight for the first or last segment of an edge whose route
+            exit is set to a vertical side. `INHERIT` (the default) leaves it unset.
+        route_label_width_scale : float, Typst value or INHERIT, optional
+            Multiplier of measured edge-label width when sizing layered routing dummies.
+            `INHERIT` (the default) leaves it unset.
+        route_label_width_cap : float, Typst value or INHERIT, optional
+            Maximum layered routing-dummy label width, as a multiple of `tree_dx`; 0 or less
+            disables the cap. `INHERIT` (the default) leaves it unset.
+        z_spring : float, Typst value or INHERIT, optional
+            Value written to the `z-spring` pass option, which the bundled Linnest layout
+            does not read. The native SVG renderer rejects this option with `ValueError`.
+            `INHERIT` (the default) leaves it unset.
+        z_spring_growth : float, Typst value or INHERIT, optional
+            Value written to the `z-spring-growth` pass option, which the bundled Linnest
+            layout does not read. The native SVG renderer rejects this option with
+            `ValueError`. `INHERIT` (the default) leaves it unset.
+        length_scale : float, Typst value or INHERIT, optional
+            Natural spring-length multiplier of the force solvers; changing only this mostly
+            zooms the result. `INHERIT` (the default) leaves it unset.
+
+        Returns
+        -------
+        LayoutSettings
+            A new value; `self` is not modified.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a layout option or a value has the wrong type, including a
+            negative value for an option documented as non-negative.
+        ValueError
+            If `tree_dx` or `tree_dy` is not positive, or a concrete ImPrEd value is out of
+            range.
+        """
 
 @typing.final
 class Length:
@@ -530,20 +1575,132 @@ class Length:
     A Typst length such as `2pt` or `1.2em`.
     """
     @property
-    def value(self) -> builtins.float: ...
+    def value(self) -> builtins.float:
+        r"""
+        Magnitude of the length, expressed in `unit`.
+        """
     @property
-    def unit(self) -> builtins.str: ...
-    def __new__(cls, value: builtins.float, unit: typing.Literal['pt', 'mm', 'cm', 'in', 'em']) -> Length: ...
+    def unit(self) -> builtins.str:
+        r"""
+        Typst unit of the length: `'pt'`, `'mm'`, `'cm'`, `'in'` or `'em'`.
+        """
+    def __new__(cls, value: builtins.float, unit: typing.Literal['pt', 'mm', 'cm', 'in', 'em']) -> Length:
+        r"""
+        Create a length from a magnitude and a Typst unit.
+
+        Parameters
+        ----------
+        value : float
+            Magnitude of the length in `unit`. It must be finite and may be negative.
+        unit : {'pt', 'mm', 'cm', 'in', 'em'}
+            Typst unit: points, millimetres, centimetres, inches, or `em` (relative to the
+            current font size).
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite or `unit` is not one of the listed units.
+        """
     @staticmethod
-    def pt(value: builtins.float) -> Length: ...
+    def pt(value: builtins.float) -> Length:
+        r"""
+        Create a length of `value` points (Typst unit `pt`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in points. It must be finite.
+
+        Returns
+        -------
+        Length
+            The length `value` in unit `pt`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     @staticmethod
-    def mm(value: builtins.float) -> Length: ...
+    def mm(value: builtins.float) -> Length:
+        r"""
+        Create a length of `value` millimetres (Typst unit `mm`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in millimetres. It must be finite.
+
+        Returns
+        -------
+        Length
+            The length `value` in unit `mm`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     @staticmethod
-    def cm(value: builtins.float) -> Length: ...
+    def cm(value: builtins.float) -> Length:
+        r"""
+        Create a length of `value` centimetres (Typst unit `cm`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in centimetres. It must be finite.
+
+        Returns
+        -------
+        Length
+            The length `value` in unit `cm`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     @staticmethod
-    def inches(value: builtins.float) -> Length: ...
+    def inches(value: builtins.float) -> Length:
+        r"""
+        Create a length of `value` inches (Typst unit `in`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in inches. It must be finite.
+
+        Returns
+        -------
+        Length
+            The length `value` in unit `in`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     @staticmethod
-    def em(value: builtins.float) -> Length: ...
+    def em(value: builtins.float) -> Length:
+        r"""
+        Create a length of `value` `em`, relative to the current font size (Typst unit `em`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in `em`, relative to the current font size. It must be finite.
+
+        Returns
+        -------
+        Length
+            The length `value` in unit `em`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -552,167 +1709,939 @@ class Mark:
     Typed CeTZ mark configuration.
     """
     @staticmethod
-    def barbed() -> Mark: ...
+    def barbed() -> Mark:
+        r"""
+        Create a mark with a barbed arrowhead at the path end.
+
+        Returns
+        -------
+        Mark
+            A mark whose only option is `end=MarkSymbol.Barbed`.
+        """
     @staticmethod
-    def straight() -> Mark: ...
+    def straight() -> Mark:
+        r"""
+        Create a mark with a straight arrowhead at the path end.
+
+        Returns
+        -------
+        Mark
+            A mark whose only option is `end=MarkSymbol.Straight`.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, start: _NativeValue = ..., end: _NativeValue = ..., fill: _OptionalPaint = ..., stroke: _OptionalStrokeValue = ..., scale: _Number = ..., anchor: _MarkAnchor = ..., shorten_to: _MarkShorten = ...) -> Mark: ...
+    def __new__(cls, *, start: _NativeValue = ..., end: _NativeValue = ..., fill: _OptionalPaint = ..., stroke: _OptionalStrokeValue = ..., scale: _Number = ..., anchor: _MarkAnchor = ..., shorten_to: _MarkShorten = ...) -> Mark:
+        r"""
+        Create a typed CeTZ mark configuration from the given options.
+
+        Parameters
+        ----------
+        start : MarkSymbol, native Typst value, None or INHERIT, optional
+            Mark drawn at the start of the path; `None` writes Typst `none`. `INHERIT` (the
+            default) leaves it unset.
+        end : MarkSymbol, native Typst value, None or INHERIT, optional
+            Mark drawn at the end of the path; `None` writes Typst `none`. `INHERIT` (the
+            default) leaves it unset.
+        fill : Color, Typst value, None or INHERIT, optional
+            Fill color of the mark; `None` writes Typst `none`. `INHERIT` (the default)
+            leaves it unset.
+        stroke : Stroke, Color, float, Length, Typst value, None or INHERIT, optional
+            Outline stroke of the mark; `None` writes Typst `none`. `INHERIT` (the default)
+            leaves it unset.
+        scale : float, Typst value or INHERIT, optional
+            Non-negative size factor of the mark. `INHERIT` (the default) leaves it unset.
+        anchor : Anchor, Typst value or INHERIT, optional
+            Point of the mark placed at its position on the path. `INHERIT` (the default)
+            leaves it unset.
+        shorten_to : float, Length, Ratio, RelativeLength, None, AUTO or INHERIT, optional
+            Index, or a Typst module value, of the last mark that shortens the path, written
+            to `shorten-to`. It applies to marks drawn at the path ends (`MarkPosition.End`,
+            the default `mark-position`): Linnest shortens the path for those whose index is
+            at most this value, `AUTO` lets every end mark shorten it and `None` disables
+            shortening. Centered marks (`MarkPosition.Center`, or
+            `MarkPosition.CenterIfDangling` on a dangling edge) and numeric mark positions
+            never shorten the path. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        ValueError
+            If no option is given.
+        TypeError
+            If a keyword is not a mark option or a value has the wrong type, including a
+            negative `scale`.
+        """
 
 @typing.final
 class MathSymbol:
     r"""
     Safe mathematical identifier content, optionally with scripts.
     """
-    def __new__(cls, symbol: builtins.str, *, subscript: builtins.str | builtins.int | None = None, superscript: builtins.str | builtins.int | None = None) -> MathSymbol: ...
+    def __new__(cls, symbol: builtins.str, *, subscript: builtins.str | builtins.int | None = None, superscript: builtins.str | builtins.int | None = None) -> MathSymbol:
+        r"""
+        Create the math content `symbol`, optionally with a subscript and a superscript.
+
+        Parameters
+        ----------
+        symbol : str
+            Non-empty token of letters, digits, `_` and `-`, such as `p` or `alpha`.
+        subscript : str, int or None, optional
+            Subscript: an integer or a token of the same form as `symbol`; `None` omits it.
+        superscript : str, int or None, optional
+            Superscript: an integer or a token of the same form as `symbol`; `None` omits
+            it.
+
+        Raises
+        ------
+        ValueError
+            If `symbol` or a string script is empty or contains other characters.
+        TypeError
+            If a script is neither a string nor an integer (`bool` is rejected).
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class EdgeDrawing:
     r"""
     Mutable typed drawing metadata for an edge.
+
+    Views read from live graph elements write through to their graph; constructed views are
+    detached. Unset fields read `INHERIT` and leave the decision to `RenderSettings` and the
+    renderer; `None` stores an explicit Typst `none`. Template-specific values belong in
+    `extensions`.
+
+    The native SVG renderer used by `render()` reads only `label`, `placement`, `style` and
+    `label_style`; rendering raises `ValueError` when another field is set. Extension values
+    are attached to the drawn element as JSON inspection details.
     """
     @property
-    def label(self) -> _OptionalStaticContent: ...
+    def label(self) -> _OptionalStaticContent:
+        r"""
+        Visible label content for this edge: text, a `TextLabel`, a `MathSymbol` or Typst
+        module content. It takes precedence over the configured `edge_label`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label.setter
-    def label(self, value: _OptionalStaticContent) -> None: ...
+    def label(self, value: _OptionalStaticContent) -> None:
+        r"""
+        Visible label content for this edge: text, a `TextLabel`, a `MathSymbol` or Typst
+        module content. It takes precedence over the configured `edge_label`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def placement(self) -> _PlacementValue: ...
+    def placement(self) -> _PlacementValue:
+        r"""
+        Layout placement of the edge's control point. `Placement.Start` seeds the layout from
+        the current point. A dictionary may set `x` and `y` (numbers, grouped-coordinate
+        dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets, and
+        the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates layout
+        constraints and `Placement.Start` only seeds them. A bare `Placement.Pin` is rejected
+        because it constrains no coordinate; module values pass through unchanged.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @placement.setter
-    def placement(self, value: _PlacementValue) -> None: ...
+    def placement(self, value: _PlacementValue) -> None:
+        r"""
+        Layout placement of the edge's control point. `Placement.Start` seeds the layout from
+        the current point. A dictionary may set `x` and `y` (numbers, grouped-coordinate
+        dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets, and
+        the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates layout
+        constraints and `Placement.Start` only seeds them. A bare `Placement.Pin` is rejected
+        because it constrains no coordinate; module values pass through unchanged.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def label_position(self) -> _DrawingPoint: ...
+    def label_position(self) -> _DrawingPoint:
+        r"""
+        Explicit edge-label position in graph-layout coordinates, as an `(x, y)` pair, a
+        dictionary with `x` and `y` keys or a module value.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label_position.setter
-    def label_position(self, value: _DrawingPoint) -> None: ...
+    def label_position(self, value: _DrawingPoint) -> None:
+        r"""
+        Explicit edge-label position in graph-layout coordinates, as an `(x, y)` pair, a
+        dictionary with `x` and `y` keys or a module value.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def label_offset(self) -> _OptionalNumber: ...
+    def label_offset(self) -> _OptionalNumber:
+        r"""
+        Signed distance, in graph-layout units, by which the placed label moves away from the
+        edge layout point along their joining direction, or along the edge's left normal when
+        they coincide.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label_offset.setter
-    def label_offset(self, value: _OptionalNumber) -> None: ...
+    def label_offset(self, value: _OptionalNumber) -> None:
+        r"""
+        Signed distance, in graph-layout units, by which the placed label moves away from the
+        edge layout point along their joining direction, or along the edge's left normal when
+        they coincide.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def label_angle(self) -> _DrawingAngle: ...
+    def label_angle(self) -> _DrawingAngle:
+        r"""
+        Edge-label angle, an `Angle` or a number of radians, stored as the edge's
+        `label-angle` statement.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label_angle.setter
-    def label_angle(self, value: _DrawingAngle) -> None: ...
+    def label_angle(self, value: _DrawingAngle) -> None:
+        r"""
+        Edge-label angle, an `Angle` or a number of radians, stored as the edge's
+        `label-angle` statement.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def bend(self) -> _DrawingAngle: ...
+    def bend(self) -> _DrawingAngle:
+        r"""
+        Bend of the edge path at its layout point, an `Angle` or a number of radians. An
+        explicit bend replaces the layout-derived one; it shapes dangling edges, while paired
+        edges follow their endpoint nodes and layout point.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @bend.setter
-    def bend(self, value: _DrawingAngle) -> None: ...
+    def bend(self, value: _DrawingAngle) -> None:
+        r"""
+        Bend of the edge path at its layout point, an `Angle` or a number of radians. An
+        explicit bend replaces the layout-derived one; it shapes dangling edges, while paired
+        edges follow their endpoint nodes and layout point.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def routing(self) -> _RoutingValue: ...
+    def routing(self) -> _RoutingValue:
+        r"""
+        Route construction written to the edge style's `route` key: `Routing.EdgePosition`,
+        `Routing.Direct` (anchored cubic halves without the edge-position Hobby route),
+        `Routing.HobbyThrough` (one Hobby spline through both anchors, their guides and the
+        edge point) or `Routing.StraightThrough` (straight segments through the edge point).
+
+        Reads `INHERIT` while the field is unset.
+        """
     @routing.setter
-    def routing(self, value: _RoutingValue) -> None: ...
+    def routing(self, value: _RoutingValue) -> None:
+        r"""
+        Route construction written to the edge style's `route` key: `Routing.EdgePosition`,
+        `Routing.Direct` (anchored cubic halves without the edge-position Hobby route),
+        `Routing.HobbyThrough` (one Hobby spline through both anchors, their guides and the
+        edge point) or `Routing.StraightThrough` (straight segments through the edge point).
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def minimum_length(self) -> _OptionalInteger: ...
+    def minimum_length(self) -> _OptionalInteger:
+        r"""
+        Minimum rank span of the edge, a non-negative integer, for the `LayoutAlgorithm.Dot`
+        and `LayoutAlgorithm.StableLayered` layouts.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @minimum_length.setter
-    def minimum_length(self, value: _OptionalInteger) -> None: ...
+    def minimum_length(self, value: _OptionalInteger) -> None:
+        r"""
+        Minimum rank span of the edge, a non-negative integer, for the `LayoutAlgorithm.Dot`
+        and `LayoutAlgorithm.StableLayered` layouts.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def same_rank(self) -> _OptionalBoolean: ...
+    def same_rank(self) -> _OptionalBoolean:
+        r"""
+        Whether the `LayoutAlgorithm.Dot` and `LayoutAlgorithm.StableLayered` layouts place the
+        source and sink nodes of this paired edge on the same rank.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @same_rank.setter
-    def same_rank(self, value: _OptionalBoolean) -> None: ...
+    def same_rank(self, value: _OptionalBoolean) -> None:
+        r"""
+        Whether the `LayoutAlgorithm.Dot` and `LayoutAlgorithm.StableLayered` layouts place the
+        source and sink nodes of this paired edge on the same rank.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def style(self) -> _OptionalStyleLayers: ...
+    def style(self) -> _OptionalStyleLayers:
+        r"""
+        Logical-edge style: a style dictionary, a list of style-layer dictionaries or a module
+        function, patching the configured style of both halves. `None` hides the painted edge
+        without changing the topology.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @style.setter
-    def style(self, value: _OptionalStyleLayers) -> None: ...
+    def style(self, value: _OptionalStyleLayers) -> None:
+        r"""
+        Logical-edge style: a style dictionary, a list of style-layer dictionaries or a module
+        function, patching the configured style of both halves. `None` hides the painted edge
+        without changing the topology.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def label_style(self) -> _OptionalStyle: ...
+    def label_style(self) -> _OptionalStyle:
+        r"""
+        Edge-label style dictionary, module value or module function, merged over the
+        configured `edge_label_style` and forwarded to `cetz.draw.content`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label_style.setter
-    def label_style(self, value: _OptionalStyle) -> None: ...
+    def label_style(self, value: _OptionalStyle) -> None:
+        r"""
+        Edge-label style dictionary, module value or module function, merged over the
+        configured `edge_label_style` and forwarded to `cetz.draw.content`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def decoration(self) -> _DrawingDecoration: ...
+    def decoration(self) -> _DrawingDecoration:
+        r"""
+        Decoration of the base style layer: a `Pattern` sets its `pattern`, a style dictionary
+        patches it, and a list creates one patched layer per entry; `None` removes the
+        pattern.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @decoration.setter
-    def decoration(self, value: _DrawingDecoration) -> None: ...
+    def decoration(self, value: _DrawingDecoration) -> None:
+        r"""
+        Decoration of the base style layer: a `Pattern` sets its `pattern`, a style dictionary
+        patches it, and a list creates one patched layer per entry; `None` removes the
+        pattern.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]: ...
+    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]:
+        r"""
+        Template-specific drawing values keyed by name, returned as a detached copy.
+
+        Extensions are copied into the element's Typst data beside the built-in fields,
+        for templates that read additional keys. An unset field reads as an empty
+        dictionary.
+        """
     @extensions.setter
-    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None: ...
+    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None:
+        r"""
+        Replace all template-specific drawing values with a copy of a dictionary.
+
+        Keys must be strings that name neither a built-in field (in its Python or Typst
+        spelling), `shift`, `statements` nor `extensions`; values must be native Typst values.
+        Raises `ValueError` for an invalid or reserved key, `TypeError` for an
+        unsupported value and `ReferenceError` when a live element view is stale.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., label_position: _DrawingPoint = ..., label_offset: _OptionalNumber = ..., label_angle: _DrawingAngle = ..., bend: _DrawingAngle = ..., routing: _RoutingValue = ..., minimum_length: _OptionalInteger = ..., same_rank: _OptionalBoolean = ..., style: _OptionalStyleLayers = ..., label_style: _OptionalStyle = ..., decoration: _DrawingDecoration = ..., extensions: _NativeDict = ...) -> EdgeDrawing: ...
+    def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., label_position: _DrawingPoint = ..., label_offset: _OptionalNumber = ..., label_angle: _DrawingAngle = ..., bend: _DrawingAngle = ..., routing: _RoutingValue = ..., minimum_length: _OptionalInteger = ..., same_rank: _OptionalBoolean = ..., style: _OptionalStyleLayers = ..., label_style: _OptionalStyle = ..., decoration: _DrawingDecoration = ..., extensions: _NativeDict = ...) -> EdgeDrawing:
+        r"""
+        Create detached edge drawing metadata; omitted fields stay unset (`INHERIT`).
+
+        The native SVG renderer used by `render()` reads only `label`, `placement`, `style`
+        and `label_style`; rendering raises `ValueError` when another field is set.
+
+        Parameters
+        ----------
+        label : str, TextLabel, MathSymbol, Typst content, None or INHERIT, optional
+            Visible label content for this edge: text, a `TextLabel`, a `MathSymbol` or
+            Typst module content. It takes precedence over the configured `edge_label`.
+        placement : Placement, dict, Typst value, None or INHERIT, optional
+            Layout placement of the edge's control point. `Placement.Start` seeds the layout
+            from the current point. A dictionary may set `x` and `y` (numbers,
+            grouped-coordinate dictionaries or module values), `ref` (a node index) with
+            `dx` and `dy` offsets, and the modes `mode`, `x-mode` and `y-mode`:
+            `Placement.Pin` makes coordinates layout constraints and `Placement.Start` only
+            seeds them. A bare `Placement.Pin` is rejected because it constrains no
+            coordinate; module values pass through unchanged.
+        label_position : tuple[float, float], list, dict, Typst value, None or INHERIT, optional
+            Explicit edge-label position in graph-layout coordinates, as an `(x, y)` pair, a
+            dictionary with `x` and `y` keys or a module value.
+        label_offset : float, Typst value, None or INHERIT, optional
+            Signed distance, in graph-layout units, by which the placed label moves away
+            from the edge layout point along their joining direction, or along the edge's
+            left normal when they coincide.
+        label_angle : Angle, float, Typst value, None or INHERIT, optional
+            Edge-label angle, an `Angle` or a number of radians, stored as the edge's
+            `label-angle` statement.
+        bend : Angle, float, Typst value, None or INHERIT, optional
+            Bend of the edge path at its layout point, an `Angle` or a number of radians. An
+            explicit bend replaces the layout-derived one; it shapes dangling edges, while
+            paired edges follow their endpoint nodes and layout point.
+        routing : Routing, None or INHERIT, optional
+            Route construction written to the edge style's `route` key:
+            `Routing.EdgePosition`, `Routing.Direct` (anchored cubic halves without the
+            edge-position Hobby route), `Routing.HobbyThrough` (one Hobby spline through
+            both anchors, their guides and the edge point) or `Routing.StraightThrough`
+            (straight segments through the edge point).
+        minimum_length : int, Typst value, None or INHERIT, optional
+            Minimum rank span of the edge, a non-negative integer, for the
+            `LayoutAlgorithm.Dot` and `LayoutAlgorithm.StableLayered` layouts.
+        same_rank : bool, Typst value, None or INHERIT, optional
+            Whether the `LayoutAlgorithm.Dot` and `LayoutAlgorithm.StableLayered` layouts
+            place the source and sink nodes of this paired edge on the same rank.
+        style : dict, list[dict], Typst value or function, None or INHERIT, optional
+            Logical-edge style: a style dictionary, a list of style-layer dictionaries or a
+            module function, patching the configured style of both halves. `None` hides the
+            painted edge without changing the topology.
+        label_style : dict, Typst value or function, None or INHERIT, optional
+            Edge-label style dictionary, module value or module function, merged over the
+            configured `edge_label_style` and forwarded to `cetz.draw.content`.
+        decoration : Pattern, dict, list[dict], Typst function, None or INHERIT, optional
+            Decoration of the base style layer: a `Pattern` sets its `pattern`, a style
+            dictionary patches it, and a list creates one patched layer per entry; `None`
+            removes the pattern.
+        extensions : dict[str, native Typst value], optional
+            Template-specific drawing values copied into the edge's Typst data beside the
+            built-in fields. Keys must not name a built-in field (in its Python or Typst
+            spelling), `shift`, `statements` or `extensions`.
+
+        Raises
+        ------
+        ValueError
+            If a keyword is not a drawing field or an extension key is invalid or reserved.
+        TypeError
+            If a value is not accepted by its field.
+        """
 
 @typing.final
 class HalfEdgeDrawing:
     r"""
     Mutable typed drawing metadata for one endpoint of an edge.
+
+    Views read from live graph elements write through to their graph; constructed views are
+    detached. Unset fields read `INHERIT` and leave the decision to `RenderSettings` and the
+    renderer; `None` stores an explicit Typst `none`. Template-specific values belong in
+    `extensions`.
+
+    The native SVG renderer used by `render()` draws no half-edge metadata; rendering raises
+    `ValueError` when a field or extension is set.
     """
     @property
-    def label(self) -> _OptionalStaticContent: ...
+    def label(self) -> _OptionalStaticContent:
+        r"""
+        Label content drawn beside this endpoint near its node: text, a `TextLabel`, a
+        `MathSymbol` or Typst module content.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label.setter
-    def label(self, value: _OptionalStaticContent) -> None: ...
+    def label(self, value: _OptionalStaticContent) -> None:
+        r"""
+        Label content drawn beside this endpoint near its node: text, a `TextLabel`, a
+        `MathSymbol` or Typst module content.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def statement(self) -> _DrawingString: ...
+    def statement(self) -> _DrawingString:
+        r"""
+        Flat DOT endpoint statement, used for example to match dangling half-edges when graphs
+        are joined; a string or module value.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @statement.setter
-    def statement(self, value: _DrawingString) -> None: ...
+    def statement(self, value: _DrawingString) -> None:
+        r"""
+        Flat DOT endpoint statement, used for example to match dangling half-edges when graphs
+        are joined; a string or module value.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def port_label(self) -> _DrawingString: ...
+    def port_label(self) -> _DrawingString:
+        r"""
+        DOT port name of this endpoint (the non-numeric port in `node:port`), a string or
+        module value.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @port_label.setter
-    def port_label(self, value: _DrawingString) -> None: ...
+    def port_label(self, value: _DrawingString) -> None:
+        r"""
+        DOT port name of this endpoint (the non-numeric port in `node:port`), a string or
+        module value.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def compass(self) -> _CompassValue: ...
+    def compass(self) -> _CompassValue:
+        r"""
+        DOT compass point at which this endpoint attaches to its node, a `Compass` value.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @compass.setter
-    def compass(self, value: _CompassValue) -> None: ...
+    def compass(self, value: _CompassValue) -> None:
+        r"""
+        DOT compass point at which this endpoint attaches to its node, a `Compass` value.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def route_points(self) -> _DrawingPoints: ...
+    def route_points(self) -> _DrawingPoints:
+        r"""
+        Interior route points ordered from the node toward the edge layout point, as a sequence
+        of `(x, y)` pairs or dictionaries with `x` and `y` keys, or a module value. The drawn
+        route follows them with a Hobby spline; they are not graph vertices.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @route_points.setter
-    def route_points(self, value: _DrawingPoints) -> None: ...
+    def route_points(self, value: _DrawingPoints) -> None:
+        r"""
+        Interior route points ordered from the node toward the edge layout point, as a sequence
+        of `(x, y)` pairs or dictionaries with `x` and `y` keys, or a module value. The drawn
+        route follows them with a Hobby spline; they are not graph vertices.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def anchor(self) -> _AnchorValue: ...
+    def anchor(self) -> _AnchorValue:
+        r"""
+        Named node-box anchor from which this endpoint is routed, an `Anchor`; `AUTO` keeps the
+        automatic attachment.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @anchor.setter
-    def anchor(self, value: _AnchorValue) -> None: ...
+    def anchor(self, value: _AnchorValue) -> None:
+        r"""
+        Named node-box anchor from which this endpoint is routed, an `Anchor`; `AUTO` keeps the
+        automatic attachment.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def routing(self) -> _RoutingValue: ...
+    def routing(self) -> _RoutingValue:
+        r"""
+        Route construction written to the `route` key of this endpoint's half style:
+        `Routing.EdgePosition`, `Routing.Direct`, `Routing.HobbyThrough` or
+        `Routing.StraightThrough`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @routing.setter
-    def routing(self, value: _RoutingValue) -> None: ...
+    def routing(self, value: _RoutingValue) -> None:
+        r"""
+        Route construction written to the `route` key of this endpoint's half style:
+        `Routing.EdgePosition`, `Routing.Direct`, `Routing.HobbyThrough` or
+        `Routing.StraightThrough`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def style(self) -> _OptionalStyleLayers: ...
+    def style(self) -> _OptionalStyleLayers:
+        r"""
+        Style of this endpoint's half of the edge: a style dictionary, a list of style-layer
+        dictionaries or a module function, applied over the edge-wide and configured endpoint
+        styles.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @style.setter
-    def style(self, value: _OptionalStyleLayers) -> None: ...
+    def style(self, value: _OptionalStyleLayers) -> None:
+        r"""
+        Style of this endpoint's half of the edge: a style dictionary, a list of style-layer
+        dictionaries or a module function, applied over the edge-wide and configured endpoint
+        styles.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]: ...
+    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]:
+        r"""
+        Template-specific drawing values keyed by name, returned as a detached copy.
+
+        Extensions are copied into the element's Typst data beside the built-in fields,
+        for templates that read additional keys. An unset field reads as an empty
+        dictionary.
+        """
     @extensions.setter
-    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None: ...
+    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None:
+        r"""
+        Replace all template-specific drawing values with a copy of a dictionary.
+
+        Keys must be strings that name neither a built-in field (in its Python or Typst
+        spelling) nor `extensions`; unlike node and edge drawings, `statements` is allowed.
+        Values must be native Typst values.
+        Raises `ValueError` for an invalid or reserved key, `TypeError` for an
+        unsupported value and `ReferenceError` when a live element view is stale.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., route_points: _DrawingPoints = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeDrawing: ...
+    def __new__(cls, *, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., route_points: _DrawingPoints = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeDrawing:
+        r"""
+        Create detached half-edge drawing metadata; unset fields stay `INHERIT`.
+
+        The native SVG renderer used by `render()` draws no half-edge metadata; rendering
+        raises `ValueError` when a field or extension is set.
+
+        Parameters
+        ----------
+        label : str, TextLabel, MathSymbol, Typst content, None or INHERIT, optional
+            Label content drawn beside this endpoint near its node: text, a `TextLabel`, a
+            `MathSymbol` or Typst module content.
+        statement : str, Typst value, None or INHERIT, optional
+            Flat DOT endpoint statement, used for example to match dangling half-edges when
+            graphs are joined; a string or module value.
+        port_label : str, Typst value, None or INHERIT, optional
+            DOT port name of this endpoint (the non-numeric port in `node:port`), a string
+            or module value.
+        compass : Compass, None or INHERIT, optional
+            DOT compass point at which this endpoint attaches to its node, a `Compass`
+            value.
+        route_points : sequence of points, Typst value, None or INHERIT, optional
+            Interior route points ordered from the node toward the edge layout point, as a
+            sequence of `(x, y)` pairs or dictionaries with `x` and `y` keys, or a module
+            value. The drawn route follows them with a Hobby spline; they are not graph
+            vertices.
+        anchor : Anchor, AUTO, None or INHERIT, optional
+            Named node-box anchor from which this endpoint is routed, an `Anchor`; `AUTO`
+            keeps the automatic attachment.
+        routing : Routing, None or INHERIT, optional
+            Route construction written to the `route` key of this endpoint's half style:
+            `Routing.EdgePosition`, `Routing.Direct`, `Routing.HobbyThrough` or
+            `Routing.StraightThrough`.
+        style : dict, list[dict], Typst value or function, None or INHERIT, optional
+            Style of this endpoint's half of the edge: a style dictionary, a list of
+            style-layer dictionaries or a module function, applied over the edge-wide and
+            configured endpoint styles.
+        extensions : dict[str, native Typst value], optional
+            Template-specific drawing values copied into the half-edge's Typst data beside
+            the built-in fields. Keys must not name a built-in field (in its Python or Typst
+            spelling) or `extensions`; unlike node and edge drawings, `statements` is
+            allowed.
+
+        Raises
+        ------
+        ValueError
+            If a keyword is not a drawing field or an extension key is invalid or reserved.
+        TypeError
+            If a value is not accepted by its field.
+        """
 
 @typing.final
 class NodeDrawing:
     r"""
     Mutable typed drawing metadata for a node.
+
+    Views read from live graph elements write through to their graph; constructed views are
+    detached. Unset fields read `INHERIT` and leave the decision to `RenderSettings` and the
+    renderer; `None` stores an explicit Typst `none`. Template-specific values belong in
+    `extensions`.
+
+    The native SVG renderer used by `render()` reads only `label`, `placement`, `style` and
+    `label_style`; rendering raises `ValueError` when another field is set. Extension values
+    are attached to the drawn element as JSON inspection details.
     """
     @property
-    def label(self) -> _OptionalStaticContent: ...
+    def label(self) -> _OptionalStaticContent:
+        r"""
+        Visible label content for this node: text, a `TextLabel`, a `MathSymbol` or Typst
+        module content. It takes precedence over the configured `node_label`; `None` draws the
+        node without a label.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label.setter
-    def label(self, value: _OptionalStaticContent) -> None: ...
+    def label(self, value: _OptionalStaticContent) -> None:
+        r"""
+        Visible label content for this node: text, a `TextLabel`, a `MathSymbol` or Typst
+        module content. It takes precedence over the configured `node_label`; `None` draws the
+        node without a label.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def placement(self) -> _PlacementValue: ...
+    def placement(self) -> _PlacementValue:
+        r"""
+        Layout placement of the node. `Placement.Start` seeds the layout from the node's
+        current position. A dictionary may set `x` and `y` (numbers, grouped-coordinate
+        dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets, and
+        the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates layout
+        constraints and `Placement.Start` only seeds them. A bare `Placement.Pin` is rejected
+        because it constrains no coordinate; module values pass through unchanged.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @placement.setter
-    def placement(self, value: _PlacementValue) -> None: ...
+    def placement(self, value: _PlacementValue) -> None:
+        r"""
+        Layout placement of the node. `Placement.Start` seeds the layout from the node's
+        current position. A dictionary may set `x` and `y` (numbers, grouped-coordinate
+        dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets, and
+        the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates layout
+        constraints and `Placement.Start` only seeds them. A bare `Placement.Pin` is rejected
+        because it constrains no coordinate; module values pass through unchanged.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def shift(self) -> _DrawingPoint: ...
+    def shift(self) -> _DrawingPoint:
+        r"""
+        Offset added to the node's laid-out position, in graph-layout units, as an `(x, y)`
+        pair, a dictionary with `x` and `y` keys or a module value.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @shift.setter
-    def shift(self, value: _DrawingPoint) -> None: ...
+    def shift(self, value: _DrawingPoint) -> None:
+        r"""
+        Offset added to the node's laid-out position, in graph-layout units, as an `(x, y)`
+        pair, a dictionary with `x` and `y` keys or a module value.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def rank(self) -> _OptionalInteger: ...
+    def rank(self) -> _OptionalInteger:
+        r"""
+        Exact non-negative layer for the `LayoutAlgorithm.Dot` and
+        `LayoutAlgorithm.StableLayered` layouts. Nodes with equal ranks share a layer, and
+        larger ranks are placed further along the layout direction.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @rank.setter
-    def rank(self, value: _OptionalInteger) -> None: ...
+    def rank(self, value: _OptionalInteger) -> None:
+        r"""
+        Exact non-negative layer for the `LayoutAlgorithm.Dot` and
+        `LayoutAlgorithm.StableLayered` layouts. Nodes with equal ranks share a layer, and
+        larger ranks are placed further along the layout direction.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def minimum_size(self) -> _OptionalNumber: ...
+    def minimum_size(self) -> _OptionalNumber:
+        r"""
+        Non-negative lower bound, in graph-layout units, on the measured width and height that
+        layered layouts reserve for this node.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @minimum_size.setter
-    def minimum_size(self, value: _OptionalNumber) -> None: ...
+    def minimum_size(self, value: _OptionalNumber) -> None:
+        r"""
+        Non-negative lower bound, in graph-layout units, on the measured width and height that
+        layered layouts reserve for this node.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def maximum_size(self) -> _OptionalNumber: ...
+    def maximum_size(self) -> _OptionalNumber:
+        r"""
+        Non-negative upper bound, in graph-layout units, on the measured width and height that
+        layered layouts reserve for this node. It must not be smaller than `minimum_size`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @maximum_size.setter
-    def maximum_size(self, value: _OptionalNumber) -> None: ...
+    def maximum_size(self, value: _OptionalNumber) -> None:
+        r"""
+        Non-negative upper bound, in graph-layout units, on the measured width and height that
+        layered layouts reserve for this node. It must not be smaller than `minimum_size`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def style(self) -> _OptionalStyle: ...
+    def style(self) -> _OptionalStyle:
+        r"""
+        Node style dictionary, module value or module function, layered over the configured
+        `node_style`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @style.setter
-    def style(self, value: _OptionalStyle) -> None: ...
+    def style(self, value: _OptionalStyle) -> None:
+        r"""
+        Node style dictionary, module value or module function, layered over the configured
+        `node_style`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def label_style(self) -> _OptionalStyle: ...
+    def label_style(self) -> _OptionalStyle:
+        r"""
+        Node-label style dictionary, module value or module function, merged over the
+        configured `node_label_style` and forwarded to `cetz.draw.content`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label_style.setter
-    def label_style(self, value: _OptionalStyle) -> None: ...
+    def label_style(self, value: _OptionalStyle) -> None:
+        r"""
+        Node-label style dictionary, module value or module function, merged over the
+        configured `node_label_style` and forwarded to `cetz.draw.content`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]: ...
+    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]:
+        r"""
+        Template-specific drawing values keyed by name, returned as a detached copy.
+
+        Extensions are copied into the element's Typst data beside the built-in fields,
+        for templates that read additional keys. An unset field reads as an empty
+        dictionary.
+        """
     @extensions.setter
-    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None: ...
+    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None:
+        r"""
+        Replace all template-specific drawing values with a copy of a dictionary.
+
+        Keys must be strings that name neither a built-in field (in its Python or Typst
+        spelling), `statements` nor `extensions`; values must be native Typst values.
+        Raises `ValueError` for an invalid or reserved key, `TypeError` for an
+        unsupported value and `ReferenceError` when a live element view is stale.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., shift: _DrawingPoint = ..., rank: _OptionalInteger = ..., minimum_size: _OptionalNumber = ..., maximum_size: _OptionalNumber = ..., style: _OptionalStyle = ..., label_style: _OptionalStyle = ..., extensions: _NativeDict = ...) -> NodeDrawing: ...
+    def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., shift: _DrawingPoint = ..., rank: _OptionalInteger = ..., minimum_size: _OptionalNumber = ..., maximum_size: _OptionalNumber = ..., style: _OptionalStyle = ..., label_style: _OptionalStyle = ..., extensions: _NativeDict = ...) -> NodeDrawing:
+        r"""
+        Create detached node drawing metadata; omitted fields stay unset (`INHERIT`).
+
+        The native SVG renderer used by `render()` reads only `label`, `placement`, `style`
+        and `label_style`; rendering raises `ValueError` when another field is set.
+
+        Parameters
+        ----------
+        label : str, TextLabel, MathSymbol, Typst content, None or INHERIT, optional
+            Visible label content for this node: text, a `TextLabel`, a `MathSymbol` or
+            Typst module content. It takes precedence over the configured `node_label`;
+            `None` draws the node without a label.
+        placement : Placement, dict, Typst value, None or INHERIT, optional
+            Layout placement of the node. `Placement.Start` seeds the layout from the node's
+            current position. A dictionary may set `x` and `y` (numbers, grouped-coordinate
+            dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets,
+            and the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates
+            layout constraints and `Placement.Start` only seeds them. A bare `Placement.Pin`
+            is rejected because it constrains no coordinate; module values pass through
+            unchanged.
+        shift : tuple[float, float], list, dict, Typst value, None or INHERIT, optional
+            Offset added to the node's laid-out position, in graph-layout units, as an
+            `(x, y)` pair, a dictionary with `x` and `y` keys or a module value.
+        rank : int, Typst value, None or INHERIT, optional
+            Exact non-negative layer for the `LayoutAlgorithm.Dot` and
+            `LayoutAlgorithm.StableLayered` layouts. Nodes with equal ranks share a layer,
+            and larger ranks are placed further along the layout direction.
+        minimum_size : float, Typst value, None or INHERIT, optional
+            Non-negative lower bound, in graph-layout units, on the measured width and
+            height that layered layouts reserve for this node.
+        maximum_size : float, Typst value, None or INHERIT, optional
+            Non-negative upper bound, in graph-layout units, on the measured width and
+            height that layered layouts reserve for this node. It must not be smaller than
+            `minimum_size`.
+        style : dict, Typst value or function, None or INHERIT, optional
+            Node style dictionary, module value or module function, layered over the
+            configured `node_style`.
+        label_style : dict, Typst value or function, None or INHERIT, optional
+            Node-label style dictionary, module value or module function, merged over the
+            configured `node_label_style` and forwarded to `cetz.draw.content`.
+        extensions : dict[str, native Typst value], optional
+            Template-specific drawing values copied into the node's Typst data beside the
+            built-in fields. Keys must not name a built-in field (in its Python or Typst
+            spelling), `statements` or `extensions`.
+
+        Raises
+        ------
+        ValueError
+            If a keyword is not a drawing field or an extension key is invalid or reserved.
+        TypeError
+            If a value is not accepted by its field.
+        """
 
 @typing.final
 class Ratio:
@@ -720,10 +2649,45 @@ class Ratio:
     A Typst ratio expressed in percent.
     """
     @property
-    def percent(self) -> builtins.float: ...
-    def __new__(cls, percent: builtins.float) -> Ratio: ...
+    def percent(self) -> builtins.float:
+        r"""
+        Ratio in percent, so `50.0` means Typst `50%`.
+        """
+    def __new__(cls, percent: builtins.float) -> Ratio:
+        r"""
+        Create a ratio from a percentage, such as `50` for Typst `50%`.
+
+        Parameters
+        ----------
+        percent : float
+            Ratio in percent. It must be finite and may be negative or exceed 100.
+
+        Raises
+        ------
+        ValueError
+            If `percent` is not finite.
+        """
     @staticmethod
-    def from_fraction(value: builtins.float) -> Ratio: ...
+    def from_fraction(value: builtins.float) -> Ratio:
+        r"""
+        Create a ratio from a fraction, where `1.0` is `100%`.
+
+        Parameters
+        ----------
+        value : float
+            Fraction of the whole; it is multiplied by 100 to give the percentage. It must be
+            finite.
+
+        Returns
+        -------
+        Ratio
+            The ratio `value * 100` percent.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -731,7 +2695,22 @@ class RelativeLength:
     r"""
     A sum of a Typst ratio and length.
     """
-    def __new__(cls, ratio: typing.Optional[Ratio] = None, length: typing.Optional[Length] = None) -> RelativeLength: ...
+    def __new__(cls, ratio: typing.Optional[Ratio] = None, length: typing.Optional[Length] = None) -> RelativeLength:
+        r"""
+        Create the Typst relative length `ratio + length`.
+
+        Parameters
+        ----------
+        ratio : Ratio or None, optional
+            Part relative to the containing size; `None` omits it.
+        length : Length or None, optional
+            Absolute part; `None` omits it.
+
+        Raises
+        ------
+        ValueError
+            If both `ratio` and `length` are `None`.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -740,28 +2719,123 @@ class RenderSettings:
     Complete typed rendering configuration.
     """
     @property
-    def title(self) -> _AutoOptionalStaticContent: ...
+    def title(self) -> _AutoOptionalStaticContent:
+        r"""
+        Title drawn above the diagram: static content, `None` (no title) or `AUTO`.
+        Reads `INHERIT` while unset.
+        """
     @title.setter
-    def title(self, value: _AutoOptionalStaticContent) -> None: ...
+    def title(self, value: _AutoOptionalStaticContent) -> None:
+        r"""
+        Set the diagram title: text, a `TextLabel`, a `MathSymbol`, Typst content, `None` or
+        `AUTO`. `INHERIT` unsets it. Raises `TypeError` for any other value.
+        """
     @property
-    def style(self) -> _RenderStyle: ...
+    def style(self) -> _RenderStyle:
+        r"""
+        Graph style options as a `GraphStyleOptions` copy, `None`, or `INHERIT` while
+        unset.
+        """
     @style.setter
-    def style(self, value: _RenderStyle) -> None: ...
+    def style(self, value: _RenderStyle) -> None:
+        r"""
+        Set the graph style options: a `GraphStyleOptions`, a dictionary of its keyword
+        arguments, or `None`. `INHERIT` unsets them. Raises `TypeError` for any other value
+        or for an invalid option, and `ValueError` for an option value outside its range.
+        """
     @property
-    def layouts(self) -> _RenderLayouts: ...
+    def layouts(self) -> _RenderLayouts:
+        r"""
+        Layout passes as a `LayoutSettings` copy, `None`, or `INHERIT` while unset.
+        """
     @layouts.setter
-    def layouts(self, value: _RenderLayouts) -> None: ...
+    def layouts(self, value: _RenderLayouts) -> None:
+        r"""
+        Set the layout passes: a `LayoutSettings`, a dictionary of its keyword arguments
+        (one pass), or `None`. `INHERIT` unsets them. In Typst output `None` runs no layout
+        pass; the native SVG renderer used by `render()` then runs its default ImPrEd pass, as
+        when unset. Raises `TypeError` for any other value or for an invalid option, and
+        `ValueError` for an option value outside its range.
+        """
     @property
-    def drawing(self) -> _RenderDrawing: ...
+    def drawing(self) -> _RenderDrawing:
+        r"""
+        Drawing options as a `DrawOptions` copy, `None`, or `INHERIT` while unset.
+        """
     @drawing.setter
-    def drawing(self, value: _RenderDrawing) -> None: ...
+    def drawing(self, value: _RenderDrawing) -> None:
+        r"""
+        Set the drawing options: a `DrawOptions`, a dictionary of its keyword arguments, or
+        `None`. `INHERIT` unsets them. Raises `TypeError` for any other value or for an
+        invalid option, and `ValueError` for an option value outside its range.
+        """
     @property
-    def selectors(self) -> _RenderSelectors: ...
+    def selectors(self) -> _RenderSelectors:
+        r"""
+        Drawing selectors as a `DrawingSelectors` copy, `None` when all four selectors
+        are `None`, or `INHERIT` while all four are unset.
+        """
     @selectors.setter
-    def selectors(self, value: _RenderSelectors) -> None: ...
-    def overlay(self, overlay: RenderSettings) -> RenderSettings: ...
+    def selectors(self, value: _RenderSelectors) -> None:
+        r"""
+        Set the drawing selectors: a `DrawingSelectors`, or `None` to set all four to
+        `None`. `INHERIT` unsets all four. Raises `TypeError` for any other value.
+        """
+    def overlay(self, overlay: RenderSettings) -> RenderSettings:
+        r"""
+        Return a copy of these settings with `overlay` applied on top.
+
+        Settings that are `INHERIT` in `overlay` keep their value from `self`. Otherwise the
+        overlay value replaces this one, except that when both `style` or both `drawing` hold
+        options, the options merge field by field. `layouts` is replaced as a whole, and each
+        of the four selectors is overlaid separately.
+
+        Parameters
+        ----------
+        overlay : RenderSettings
+            Settings applied on top of `self`.
+
+        Returns
+        -------
+        RenderSettings
+            The merged settings; neither input is modified.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, title: _AutoOptionalStaticContent = ..., style: _RenderStyle = ..., layouts: _RenderLayouts = ..., drawing: _RenderDrawing = ..., selectors: _RenderSelectors = ...) -> RenderSettings: ...
+    def __new__(cls, *, title: _AutoOptionalStaticContent = ..., style: _RenderStyle = ..., layouts: _RenderLayouts = ..., drawing: _RenderDrawing = ..., selectors: _RenderSelectors = ...) -> RenderSettings:
+        r"""
+        Create rendering settings; omitted settings stay unset (`INHERIT`).
+
+        Unset settings fall back to the base settings they are overlaid on; see `overlay`.
+
+        Parameters
+        ----------
+        title : str, TextLabel, MathSymbol, Typst content, None, AUTO or INHERIT, optional
+            Title drawn above the diagram; `None` draws none. The native SVG renderer also
+            draws no title for `AUTO`. `INHERIT` (the default) leaves it unset.
+        style : GraphStyleOptions, dict, None or INHERIT, optional
+            Graph style options; a dictionary is passed to `GraphStyleOptions`. `INHERIT`
+            (the default) leaves it unset.
+        layouts : LayoutSettings, dict, None or INHERIT, optional
+            Layout passes; a dictionary is passed to `LayoutSettings` as one pass. In Typst
+            output `None` runs no layout pass, so nodes keep their stored positions. The
+            native SVG renderer used by `render()` cannot skip layout: for `None` it runs its
+            default ImPrEd pass, as when `layouts` is unset. `INHERIT` (the default) leaves
+            it unset.
+        drawing : DrawOptions, dict, None or INHERIT, optional
+            Drawing options; a dictionary is passed to `DrawOptions`. `INHERIT` (the
+            default) leaves it unset.
+        selectors : DrawingSelectors, None or INHERIT, optional
+            Per-render drawing callbacks; `None` disables all four selectors. `INHERIT` (the
+            default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a setting, a value has the wrong type, or a dictionary
+            contains an invalid option.
+        ValueError
+            If a dictionary option value is outside its range.
+        """
 
 @typing.final
 class Stroke:
@@ -769,7 +2843,42 @@ class Stroke:
     A typed Typst stroke dictionary.
     """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, paint: _OptionalPaint = ..., thickness: _OptionalLengthValue = ..., cap: _OptionalStrokeCap = ..., join: _OptionalStrokeJoin = ..., dash: _OptionalDashValue = ..., miter_limit: _Number = ...) -> Stroke: ...
+    def __new__(cls, *, paint: _OptionalPaint = ..., thickness: _OptionalLengthValue = ..., cap: _OptionalStrokeCap = ..., join: _OptionalStrokeJoin = ..., dash: _OptionalDashValue = ..., miter_limit: _Number = ...) -> Stroke:
+        r"""
+        Create a typed Typst stroke from the given fields; omitted fields stay unset.
+
+        The native SVG renderer reads only `paint` (a `Color`), `thickness` (a number or an
+        absolute length, taken in points) and a `dash` of `DashPattern.Solid`,
+        `DashPattern.Dotted` or `DashPattern.Dashed`; rendering raises `ValueError` for a
+        stroke that sets anything else.
+
+        Parameters
+        ----------
+        paint : Color, Typst value, None or INHERIT, optional
+            Color of the line; `None` writes Typst `none`. `INHERIT` (the default) leaves it
+            unset.
+        thickness : float, Length, Ratio, RelativeLength, None or INHERIT, optional
+            Line width, or a Typst module value. A number or absolute length must not be
+            negative. `INHERIT` (the default) leaves it unset.
+        cap : StrokeCap, Typst value, None or INHERIT, optional
+            Shape drawn at the ends of open lines. `INHERIT` (the default) leaves it unset.
+        join : StrokeJoin, Typst value, None or INHERIT, optional
+            Shape drawn where line segments meet. `INHERIT` (the default) leaves it unset.
+        dash : Dash, Typst value, None or INHERIT, optional
+            Dash pattern of the line. `INHERIT` (the default) leaves it unset.
+        miter_limit : float, Typst value or INHERIT, optional
+            Non-negative limit, written to Typst's `miter-limit`, above which a sharp
+            `miter` join is drawn beveled instead; larger values keep sharper corners
+            mitered. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a stroke field or a value has the wrong type, including a
+            negative `miter_limit`.
+        ValueError
+            If `thickness` is negative.
+        """
 
 @typing.final
 class TextLabel:
@@ -777,16 +2886,68 @@ class TextLabel:
     Literal text content with optional typed text styling.
     """
     @property
-    def text(self) -> builtins.str: ...
+    def text(self) -> builtins.str:
+        r"""
+        Literal text shown by the label.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, text: str, *, fill: _Paint = ..., size: _LengthValue = ..., weight: _NativeValue = ..., style: _TextStyleValue = ...) -> TextLabel: ...
+    def __new__(cls, text: str, *, fill: _Paint = ..., size: _LengthValue = ..., weight: _NativeValue = ..., style: _TextStyleValue = ...) -> TextLabel:
+        r"""
+        Create literal text content with optional Typst text styling.
+
+        Parameters
+        ----------
+        text : str
+            Literal text to show; it is not parsed as Typst markup.
+        fill : Color, Typst value or INHERIT, optional
+            Text color. `INHERIT` (the default) leaves it unset.
+        size : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Font size. `INHERIT` (the default) leaves it unset.
+        weight : native Typst value or INHERIT, optional
+            Font weight, such as an integer from 100 to 900 or a Typst weight name like
+            `"bold"`; it is passed to Typst unchanged. `INHERIT` (the default) leaves it
+            unset.
+        style : TextStyle, Typst value or INHERIT, optional
+            Font slant: normal, italic or oblique. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a text option or a value has the wrong type.
+        """
 
 @typing.final
 class TypstBind:
     r"""
     A Typst function partially applied through its native `.with` method.
     """
-    def call(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstCall: ...
+    def call(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstCall:
+        r"""
+        Call the bound function with further arguments.
+
+        Arguments given here follow those already bound.
+
+        Parameters
+        ----------
+        args : object
+            Positional arguments, each a value accepted by the Typst bridge. `INHERIT` is not
+            allowed.
+        kwargs : object
+            Named arguments; each name must be a Typst identifier. Arguments whose value is
+            `INHERIT` are dropped.
+
+        Returns
+        -------
+        TypstCall
+            The call expression, usable where a setting accepts a module value or content.
+
+        Raises
+        ------
+        TypeError
+            If a positional argument is `INHERIT` or an argument is not a supported value.
+        ValueError
+            If a named argument is not a valid Typst identifier.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -802,12 +2963,114 @@ class TypstModule:
     A local or package Typst module whose exports can be referenced safely.
     """
     @staticmethod
-    def file(path: builtins.str | os.PathLike[builtins.str]) -> TypstModule: ...
+    def file(path: builtins.str | os.PathLike[builtins.str]) -> TypstModule:
+        r"""
+        Reference a local Typst file as a module.
+
+        The path is stored as given and is not checked here. The native SVG renderer used by
+        `render()` does not import modules: rendering settings that reference one raises
+        `ValueError`.
+
+        Parameters
+        ----------
+        path : str or os.PathLike[str]
+            Path of the Typst source file.
+
+        Returns
+        -------
+        TypstModule
+            The module, whose exports can be referenced with `value`, `content` and `function`.
+        """
     @staticmethod
-    def package(specification: builtins.str) -> TypstModule: ...
-    def value(self, export: builtins.str) -> _TypstValueRef: ...
-    def content(self, export: builtins.str) -> _TypstContentRef: ...
-    def function(self, export: builtins.str) -> _TypstFunctionRef: ...
+    def package(specification: builtins.str) -> TypstModule:
+        r"""
+        Reference a Typst package as a module.
+
+        The native SVG renderer used by `render()` does not import modules: rendering settings
+        that reference one raises `ValueError`.
+
+        Parameters
+        ----------
+        specification : str
+            Package specification `'@namespace/name:version'`; each component is non-empty
+            and uses only ASCII letters, digits, `_`, `-`, `.` and `+`.
+
+        Returns
+        -------
+        TypstModule
+            The module, whose exports can be referenced with `value`, `content` and `function`.
+
+        Raises
+        ------
+        ValueError
+            If `specification` does not have that form.
+        """
+    def value(self, export: builtins.str) -> _TypstValueRef:
+        r"""
+        Reference an export of this module as a Typst value.
+
+        Use it where a setting accepts a module value.
+
+        Parameters
+        ----------
+        export : str
+            Name of the export; a dotted path such as `styles.edge` reaches nested names. Each
+            part starts with a letter or `_` and continues with letters, digits, `_` or `-`.
+
+        Returns
+        -------
+        TypstRef
+            A value reference to the export.
+
+        Raises
+        ------
+        ValueError
+            If a part of `export` is empty or not a valid Typst identifier.
+        """
+    def content(self, export: builtins.str) -> _TypstContentRef:
+        r"""
+        Reference an export of this module as a Typst content.
+
+        Use it where a setting accepts content, such as a label.
+
+        Parameters
+        ----------
+        export : str
+            Name of the export; a dotted path such as `styles.edge` reaches nested names. Each
+            part starts with a letter or `_` and continues with letters, digits, `_` or `-`.
+
+        Returns
+        -------
+        TypstRef
+            A content reference to the export.
+
+        Raises
+        ------
+        ValueError
+            If a part of `export` is empty or not a valid Typst identifier.
+        """
+    def function(self, export: builtins.str) -> _TypstFunctionRef:
+        r"""
+        Reference an export of this module as a Typst function.
+
+        Call it with `call`, or partially apply it with `bind`.
+
+        Parameters
+        ----------
+        export : str
+            Name of the export; a dotted path such as `styles.edge` reaches nested names. Each
+            part starts with a letter or `_` and continues with letters, digits, `_` or `-`.
+
+        Returns
+        -------
+        TypstRef
+            A function reference to the export.
+
+        Raises
+        ------
+        ValueError
+            If a part of `export` is empty or not a valid Typst identifier.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -815,8 +3078,58 @@ class TypstRef:
     r"""
     A typed export from a Typst module.
     """
-    def call(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstCall: ...
-    def bind(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstBind: ...
+    def call(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstCall:
+        r"""
+        Call this function reference with the given arguments.
+
+        Parameters
+        ----------
+        args : object
+            Positional arguments, each a value accepted by the Typst bridge. `INHERIT` is not
+            allowed.
+        kwargs : object
+            Named arguments; each name must be a Typst identifier. Arguments whose value is
+            `INHERIT` are dropped.
+
+        Returns
+        -------
+        TypstCall
+            The call expression, usable where a setting accepts a module value or content.
+
+        Raises
+        ------
+        TypeError
+            If this reference is not a function, a positional argument is `INHERIT`, or an
+            argument is not a supported value.
+        ValueError
+            If a named argument is not a valid Typst identifier.
+        """
+    def bind(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstBind:
+        r"""
+        Partially apply this function reference through Typst's `.with`.
+
+        Parameters
+        ----------
+        args : object
+            Positional arguments, each a value accepted by the Typst bridge. `INHERIT` is not
+            allowed.
+        kwargs : object
+            Named arguments; each name must be a Typst identifier. Arguments whose value is
+            `INHERIT` are dropped.
+
+        Returns
+        -------
+        TypstBind
+            The bound function, usable where a setting accepts a module function.
+
+        Raises
+        ------
+        TypeError
+            If this reference is not a function, a positional argument is `INHERIT`, or an
+            argument is not a supported value.
+        ValueError
+            If a named argument is not a valid Typst identifier.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final

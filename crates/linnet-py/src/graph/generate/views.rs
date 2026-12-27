@@ -237,56 +237,157 @@ macro_rules! typed_view {
         #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
         #[pymethods]
         impl $python {
+            /// How far this view has been built: topology, partial fields, or complete.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             #[getter]
             fn stage(&self) -> PyResult<PyGenerationStage> {
                 self.with(|view| Ok(view.stage().into()))
             }
 
             /// The loop order being generated.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             #[getter]
             fn loop_order(&self) -> PyResult<usize> {
                 self.with(|view| Ok(view.loop_order()))
             }
 
+            /// Number of vertices placed so far.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             #[getter]
             fn n_vertices(&self) -> PyResult<usize> {
                 self.with(|view| Ok(view.n_vertices()))
             }
 
             /// Independent cycles of the edges placed so far.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             #[getter]
             fn loops(&self) -> PyResult<usize> {
                 self.with(|view| Ok(view.loops()))
             }
 
+            /// External legs not attached to a vertex yet; zero from the `Fields` stage on.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             #[getter]
             fn unplaced_legs(&self) -> PyResult<usize> {
                 self.with(|view| Ok(view.unplaced_legs()))
             }
 
+            /// Whether every vertex, edge and leg is placed, leaving no open stubs and no
+            /// unattached legs; always true from the `Fields` stage on.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             #[getter]
             fn is_topology_complete(&self) -> PyResult<bool> {
                 self.with(|view| Ok(view.is_topology_complete()))
             }
 
+            /// Whether this is a complete diagram: every edge carries a field and every vertex a
+            /// rule.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             #[getter]
             fn is_complete(&self) -> PyResult<bool> {
                 self.with(|view| Ok(view.is_complete()))
             }
 
+            /// Number of stubs of a vertex, fixed by its degree when it was placed.
+            ///
+            /// Parameters
+            /// ----------
+            /// vertex : int
+            ///     Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            ///     of a state.
+            ///
+            /// Raises
+            /// ------
+            /// IndexError
+            ///     If `vertex` is out of range.
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn degree(&self, vertex: usize) -> PyResult<usize> {
                 self.at(vertex, |view, v| Ok(view.degree(v)))
             }
 
+            /// Stubs of a vertex not yet taken by an edge or a leg; zero from the `Fields` stage
+            /// on.
+            ///
+            /// Parameters
+            /// ----------
+            /// vertex : int
+            ///     Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            ///     of a state.
+            ///
+            /// Raises
+            /// ------
+            /// IndexError
+            ///     If `vertex` is out of range.
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn open_stubs(&self, vertex: usize) -> PyResult<usize> {
                 self.at(vertex, |view, v| Ok(view.open_stubs(v)))
             }
 
+            /// Number of self-loop edges at a vertex.
+            ///
+            /// Parameters
+            /// ----------
+            /// vertex : int
+            ///     Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            ///     of a state.
+            ///
+            /// Raises
+            /// ------
+            /// IndexError
+            ///     If `vertex` is out of range.
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn self_loops(&self, vertex: usize) -> PyResult<usize> {
                 self.at(vertex, |view, v| Ok(view.self_loops(v)))
             }
 
             /// Number of edges between distinct vertices; use self_loops for equal ends.
+            ///
+            /// Parameters
+            /// ----------
+            /// u : int
+            ///     Index of the first vertex, in `0..n_vertices`.
+            /// v : int
+            ///     Index of the second vertex, in `0..n_vertices` and different from `u`.
+            ///
+            /// Raises
+            /// ------
+            /// IndexError
+            ///     If `u` or `v` is out of range.
+            /// ValueError
+            ///     If `u == v`.
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn multiplicity(&self, u: usize, v: usize) -> PyResult<usize> {
                 self.with(|view| {
                     Self::check_vertex(view, u)?;
@@ -301,6 +402,25 @@ macro_rules! typed_view {
             }
 
             /// Attached external labels and their field/direction at this vertex.
+            ///
+            /// Parameters
+            /// ----------
+            /// vertex : int
+            ///     Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            ///     of a state.
+            ///
+            /// Returns
+            /// -------
+            /// list[tuple[hashable or Expression, EdgeSignature]]
+            ///     One `(label, signature)` pair per leg attached to the vertex, with the leg's
+            ///     stub at that vertex.
+            ///
+            /// Raises
+            /// ------
+            /// IndexError
+            ///     If `vertex` is out of range.
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             #[gen_stub(override_return_type(type_repr = "list[tuple[_Key, EdgeSignature]]"))]
             fn legs(&self, py: Python<'_>, vertex: usize) -> PyResult<Vec<(Py<PyAny>, PyEdgeSignature)>> {
                 self.at(vertex, |view, vertex| {
@@ -312,6 +432,15 @@ macro_rules! typed_view {
             }
 
             /// Internal edges `(u, v, stub)`; stub is None before its field is assigned.
+            ///
+            /// `u` and `v` are equal for a self-loop and an outgoing stub makes the edge point
+            /// from `u` to `v`. From the `Fields` stage on, edges are listed in the order their
+            /// fields are assigned.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn edges(&self, py: Python<'_>) -> PyResult<Vec<(usize, usize, Option<PyEdgeSignature>)>> {
                 self.with(|view| {
                     let objects = self.objects()?;
@@ -325,6 +454,20 @@ macro_rules! typed_view {
             }
 
             /// A class or concrete original particle for this edge; None while unassigned.
+            ///
+            /// A class is not a representative particle: pruning must hold for every particle
+            /// it may refine to.
+            ///
+            /// Parameters
+            /// ----------
+            /// edge : int
+            ///     Position of the edge in `edges()`. An out-of-range index gives None, as does
+            ///     any index at the `Topology` stage.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn field(&self, py: Python<'_>, edge: usize) -> PyResult<Option<PyDressed>> {
                 self.with(|view| {
                     let objects = self.objects()?;
@@ -334,21 +477,70 @@ macro_rules! typed_view {
 
             /// Known direction at the edge's first vertex, including during class refinement.
             /// None denotes an undirected or unassigned edge; field() distinguishes them.
+            ///
+            /// Parameters
+            /// ----------
+            /// edge : int
+            ///     Position of the edge in `edges()`. An out-of-range index gives None, as does
+            ///     any index at the `Topology` stage.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn flow(&self, edge: usize) -> PyResult<Option<PyFlow>> {
                 self.with(|view| Ok(view.flow(edge).map(Into::into)))
             }
 
             /// Exact matching rules once all vertex stubs have fields; otherwise None.
+            ///
+            /// The rules are those whose stubs equal the vertex's assigned stubs; in a complete
+            /// diagram this is the single rule of the vertex.
+            ///
+            /// Parameters
+            /// ----------
+            /// vertex : int
+            ///     Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            ///     of a state.
+            ///
+            /// Raises
+            /// ------
+            /// IndexError
+            ///     If `vertex` is out of range.
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn rules(&self, vertex: usize) -> PyResult<Option<Vec<u32>>> {
                 self.at(vertex, |view, v| Ok(view.rules(v).map(<[u32]>::to_vec)))
             }
 
             /// Compatible rules in declaration order, including rules for partial assignments.
+            ///
+            /// Parameters
+            /// ----------
+            /// vertex : int
+            ///     Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            ///     of a state.
+            ///
+            /// Raises
+            /// ------
+            /// IndexError
+            ///     If `vertex` is out of range.
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn domains(&self, vertex: usize) -> PyResult<Vec<u32>> {
                 self.at(vertex, |view, v| Ok(view.domains(v)))
             }
 
             /// Inclusive named weight bounds once the skeleton is complete and feasible.
+            ///
+            /// Maps each declared theory weight to the `(low, high)` range its sum over the
+            /// vertices can still reach; None before the vertex set is final or when a vertex
+            /// has no possible rule.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             #[gen_stub(override_return_type(type_repr = "dict[str, tuple[int, int]] | None"))]
             fn order_bounds(&self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
                 self.with(|view| {
@@ -362,6 +554,13 @@ macro_rules! typed_view {
             }
 
             /// Stable untyped topology identity; None while edges or external labels are missing.
+            ///
+            /// The tuple has the same form as `Skeleton.id()`.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             #[gen_stub(override_return_type(type_repr = "tuple[typing.Any, ...] | None", imports=("typing")))]
             fn skeleton_id(&self, py: Python<'_>) -> PyResult<Option<Py<PyTuple>>> {
                 self.with(|view| {
@@ -372,6 +571,15 @@ macro_rules! typed_view {
             }
 
             /// Bridges with a final side, as `(outside, inside, side_vertices)`.
+            ///
+            /// The final side contains `inside` and has no open stubs, so no later vertex or
+            /// edge attaches to it and the bridge stays a bridge. In a complete topology each
+            /// bridge is listed once per side.
+            ///
+            /// Raises
+            /// ------
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn bridges(&self) -> PyResult<Vec<(usize, usize, Vec<usize>)>> {
                 self.with(|view| Ok(view.bridges().into_iter().map(|bridge| {
                     let [outside, inside] = bridge.ends;
@@ -380,6 +588,21 @@ macro_rules! typed_view {
             }
 
             /// Independent cycles on a nonempty connected set of vertices.
+            ///
+            /// Parameters
+            /// ----------
+            /// side : list[int]
+            ///     Vertex indices, in `0..n_vertices`, forming a nonempty set connected by the
+            ///     edges placed so far, such as the `side_vertices` of a bridge.
+            ///
+            /// Raises
+            /// ------
+            /// IndexError
+            ///     If a vertex is out of range.
+            /// ValueError
+            ///     If `side` is empty or not connected by placed edges.
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn loops_in(&self, side: Vec<usize>) -> PyResult<usize> {
                 self.with(|view| {
                     for &vertex in &side {
@@ -396,6 +619,18 @@ macro_rules! typed_view {
             }
 
             /// Materialize the current state, omitting open slots and using None for unknown keys.
+            ///
+            /// Edges carry their resolved particle field or None (also for a class), nodes
+            /// carry their rule once it is unique, and leg half-edges carry their label.
+            ///
+            /// Raises
+            /// ------
+            /// RuntimeError
+            ///     If the view comes from FeynKit generation hooks and is called on a thread
+            ///     other than the one that started the generation; graph snapshots there
+            ///     require `thread_safe=False`.
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn graph(&self, py: Python<'_>) -> PyResult<PyGraph> {
                 self.with(|view| {
                     let objects = self.objects()?;
@@ -405,6 +640,17 @@ macro_rules! typed_view {
             }
 
             /// Materialize a fully assigned graph; None before the Complete stage.
+            ///
+            /// The graph has the same data layout as `Diagram.graph()`.
+            ///
+            /// Raises
+            /// ------
+            /// RuntimeError
+            ///     If the view comes from FeynKit generation hooks and is called on a thread
+            ///     other than the one that started the generation; graph snapshots there
+            ///     require `thread_safe=False`.
+            /// ReferenceError
+            ///     If a callback view is used after its callback returned.
             fn complete_graph(&self, py: Python<'_>) -> PyResult<Option<PyGraph>> {
                 self.with(|view| {
                     let objects = self.objects()?;

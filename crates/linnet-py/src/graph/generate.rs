@@ -55,6 +55,20 @@ impl PyEdgeSignature {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyEdgeSignature {
+    /// Create a typed stub: a field key with its direction relative to a vertex.
+    ///
+    /// Two stubs pair into an internal edge when they carry equal field keys and are either
+    /// both undirected or one outgoing and the other incoming. An external leg keeps the
+    /// direction of its stub at the vertex it attaches to.
+    ///
+    /// Parameters
+    /// ----------
+    /// data : hashable or Expression
+    ///     Field key. Keys are compared by Python equality and hashing, or structurally for
+    ///     Symbolica expressions; the object is stored and returned by identity.
+    /// direction : bool or None
+    ///     `True` for a stub flowing out of the vertex, `False` for one flowing into it, and
+    ///     `None` (the default) for an undirected, self-conjugate field.
     #[new]
     #[pyo3(signature=(data, direction=None))]
     fn new(
@@ -66,17 +80,27 @@ impl PyEdgeSignature {
             flow: direction.map(|out| if out { Flow::Source } else { Flow::Sink }),
         }
     }
+    /// Return the conjugate stub: the same field key with the opposite direction.
+    ///
+    /// Outgoing becomes incoming and vice versa; an undirected stub is returned unchanged.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If the signature's field key was cleared by garbage collection.
     fn flip(&self, py: Python<'_>) -> PyResult<Self> {
         Ok(Self {
             data: Some(self.field()?.clone_ref(py)),
             flow: self.flow.map(|flow| -flow),
         })
     }
+    /// The field key supplied at construction, returned by identity.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "_Key"))]
     fn data(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         Ok(self.field()?.clone_ref(py))
     }
+    /// `True` for an outgoing stub, `False` for an incoming one, `None` when undirected.
     #[getter]
     fn direction(&self) -> Option<bool> {
         self.flow.map(|flow| flow == Flow::Source)
@@ -268,6 +292,19 @@ pub(crate) struct PyLegs {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyLegs {
+    /// Create an ordered list of external slots.
+    ///
+    /// Parameters
+    /// ----------
+    /// slots : Sequence[tuple[hashable or Expression, EdgeSignature]] or None
+    ///     Initial `(label, signature)` slots in order. The label names the external leg and
+    ///     the signature is its stub at the vertex it attaches to. Slots with equal labels and
+    ///     signatures are interchangeable. `None` (the default) starts with no slots.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If a signature's field key was cleared by garbage collection.
     #[new]
     #[pyo3(signature=(slots=None))]
     fn new(
@@ -283,6 +320,20 @@ impl PyLegs {
                 .collect::<PyResult<_>>()?,
         })
     }
+    /// Append one external slot and return this `Legs` for chaining.
+    ///
+    /// Parameters
+    /// ----------
+    /// label : hashable or Expression
+    ///     Label of the external leg; it becomes the data of the leg's dangling half-edge in
+    ///     generated graphs.
+    /// stub : EdgeSignature
+    ///     Field and direction of the leg at the vertex it attaches to.
+    ///
+    /// Returns
+    /// -------
+    /// Legs
+    ///     This object, after appending the slot.
     fn leg<'py>(
         mut slf: PyRefMut<'py, Self>,
         #[gen_stub(override_type(type_repr = "_Key"))] label: Py<PyAny>,
@@ -292,6 +343,24 @@ impl PyLegs {
         slf.slots.push(slot);
         Ok(slf)
     }
+    /// Append `multiplicity` copies of one external slot and return this `Legs`.
+    ///
+    /// The copies are interchangeable legs, exactly as if `leg(label, stub)` were called
+    /// `multiplicity` times; this expresses symmetrized identical external states.
+    ///
+    /// Parameters
+    /// ----------
+    /// label : hashable or Expression
+    ///     Label shared by every copy.
+    /// stub : EdgeSignature
+    ///     Field and direction shared by every copy, at the vertex each copy attaches to.
+    /// multiplicity : int
+    ///     Number of copies to append; `0` appends nothing.
+    ///
+    /// Returns
+    /// -------
+    /// Legs
+    ///     This object, after appending the copies.
     fn identical<'py>(
         mut slf: PyRefMut<'py, Self>,
         #[gen_stub(override_type(type_repr = "_Key"))] label: Py<PyAny>,
@@ -464,6 +533,22 @@ pub(crate) struct PyStructure(generate::Structure);
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[pymethods]
 impl PyStructure {
+    /// Create topology restrictions; omitted arguments keep the native defaults.
+    ///
+    /// Parameters
+    /// ----------
+    /// bridges : Bridges or None
+    ///     Bridge (one-particle reducibility) policy. `None` (the default) is
+    ///     `Bridges.any()`, which allows any number of bridges.
+    /// self_loops : bool
+    ///     Whether an internal edge may start and end at the same vertex. Defaults to `False`.
+    /// zero_flow_edges : bool
+    ///     Whether to allow bridges with no external leg on one side, including vacuum
+    ///     bridges such as bridge-attached tadpoles. Defaults to `False`.
+    /// max_vertices : int or None
+    ///     Upper bound on the number of vertices of every diagram. `None` (the default) leaves
+    ///     the bound to the loop order; a bound is required when the loop order is unbounded or
+    ///     when a vertex rule has at most two stubs.
     #[new]
     #[pyo3(signature=(*, bridges=None, self_loops=false, zero_flow_edges=false, max_vertices=None))]
     fn new(
@@ -479,22 +564,29 @@ impl PyStructure {
             max_vertices,
         })
     }
+    /// Restrictions with `Bridges.one_pi()` and every other field at its default.
+    ///
+    /// Self-loops and zero-flow edges stay forbidden and no vertex bound is set.
     #[staticmethod]
     fn one_pi() -> Self {
         Self(generate::Structure::one_pi())
     }
+    /// The bridge (one-particle reducibility) policy.
     #[getter]
     fn bridges(&self) -> PyBridges {
         PyBridges(self.0.bridges)
     }
+    /// Whether internal edges may start and end at the same vertex.
     #[getter]
     fn self_loops(&self) -> bool {
         self.0.self_loops
     }
+    /// Whether bridges with no external leg on one side, including vacuum bridges, are allowed.
     #[getter]
     fn zero_flow_edges(&self) -> bool {
         self.0.zero_flow_edges
     }
+    /// The upper bound on the number of vertices, or `None` when only the loop order bounds it.
     #[getter]
     fn max_vertices(&self) -> Option<usize> {
         self.0.max_vertices
@@ -519,6 +611,12 @@ pub(crate) struct PyCountable {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyCountable {
+    /// Count the vertices whose rule is one of `rules`.
+    ///
+    /// Parameters
+    /// ----------
+    /// rules : Sequence[int]
+    ///     Rule indices, that is positions in the `vertices` list given to `Theory`.
     #[staticmethod]
     fn vertices(rules: Vec<usize>) -> Self {
         Self {
@@ -526,6 +624,14 @@ impl PyCountable {
             fields: Vec::new(),
         }
     }
+    /// Count the propagators carrying one of `fields`.
+    ///
+    /// Propagators are paired internal edges; external legs are never counted.
+    ///
+    /// Parameters
+    /// ----------
+    /// fields : Sequence[hashable or Expression]
+    ///     Field keys, compared with the keys of the theory's edge signatures.
     #[staticmethod]
     fn propagators(
         #[gen_stub(override_type(type_repr="typing.Sequence[_Key]", imports=("typing")))]
@@ -536,6 +642,14 @@ impl PyCountable {
             fields,
         }
     }
+    /// Count the propagators carrying one of `fields` that lie on a cycle.
+    ///
+    /// A chord here is a propagator that is not a bridge.
+    ///
+    /// Parameters
+    /// ----------
+    /// fields : Sequence[hashable or Expression]
+    ///     Field keys, compared with the keys of the theory's edge signatures.
     #[staticmethod]
     fn chords(
         #[gen_stub(override_type(type_repr="typing.Sequence[_Key]", imports=("typing")))]
@@ -546,6 +660,17 @@ impl PyCountable {
             fields,
         }
     }
+    /// Count the closed lines of `fields`, such as closed fermion loops.
+    ///
+    /// A closed line is a cycle of edges carrying the fields through vertices that have no
+    /// other stubs of them; a line through an external leg of one of the fields is open. Lines
+    /// are only defined while every vertex has at most two stubs of the fields, so a graph with
+    /// a vertex carrying three or more is not constrained by this count.
+    ///
+    /// Parameters
+    /// ----------
+    /// fields : Sequence[hashable or Expression]
+    ///     Field keys, compared with the keys of the theory's edge signatures.
     #[staticmethod]
     fn closed_lines(
         #[gen_stub(override_type(type_repr="typing.Sequence[_Key]", imports=("typing")))]
@@ -615,6 +740,52 @@ pub(crate) struct PyQuery {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyQuery {
+    /// Snapshot a generation request; compile it against a theory with `Plan(theory, query)`.
+    ///
+    /// Parameters
+    /// ----------
+    /// legs : Legs
+    ///     External slots. They are copied, so later edits to this `Legs` do not change the
+    ///     request.
+    /// loops : int or range or None
+    ///     Non-negative loop orders to generate: an `int` selects exactly that order and a
+    ///     `range` with step 1 selects its orders (`range(0, 2)` is tree level and one loop).
+    ///     `None` (the default) leaves the loop order unbounded, which then needs
+    ///     `Structure(max_vertices=...)`.
+    /// structure : Structure or None
+    ///     Topology restrictions. `None` (the default) is `Structure()`: any bridges, no
+    ///     self-loops, no zero-flow edges and no vertex bound.
+    /// classes : Classes or None
+    ///     Flavour refinement policy. `None` (the default) is `Classes.auto()`.
+    /// weights : dict[str, tuple[int or None, int or None]] or None
+    ///     Inclusive bounds `(low, high)` on the sum over a diagram's vertices of each named
+    ///     theory weight column; `None` leaves that side unbounded. Names must be declared in
+    ///     the theory's `weights`. `None` (the default) adds no weight bounds.
+    /// counts : Sequence[tuple[Countable, tuple[int or None, int or None]]] or None
+    ///     Inclusive bounds `(low, high)` on each `Countable`; `None` leaves that side
+    ///     unbounded. At most 64 propagator, chord and closed-line counts are supported.
+    ///     `None` (the default) adds no count bounds.
+    /// prune_skeletons : Callable[[SkeletonView], bool] or None
+    ///     Predicate called on partial and complete untyped topologies; returning `False` prunes
+    ///     the topology and all its extensions, `True` keeps it. It must be hereditary: once it
+    ///     rejects a state it must reject every refinement of that state.
+    /// prune_dressings : Callable[[DressingView], bool] or None
+    ///     Predicate called on partial and complete field and rule assignments of a complete
+    ///     topology; returning `False` prunes the assignment, `True` keeps it. It must be
+    ///     hereditary in the same sense as `prune_skeletons`.
+    /// select : Callable[[GenerationDiagramView], bool] or None
+    ///     Final predicate on fully assigned diagrams; returning `True` keeps the diagram. It
+    ///     may be arbitrary and does not change which skeletons `Plan.skeletons` streams.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If `loops` is a `bool`, neither an `int` nor a `range`, or a supplied hook is not
+    ///     callable.
+    /// OverflowError
+    ///     If `loops` is a negative `int`.
+    /// ValueError
+    ///     If `loops` is a `range` with a negative endpoint or a step other than 1.
     #[new]
     #[pyo3(signature=(legs, *, loops=None, structure=None, classes=None, weights=None, counts=None, prune_skeletons=None, prune_dressings=None, select=None))]
     #[allow(clippy::too_many_arguments)]
@@ -682,6 +853,26 @@ pub(crate) struct PyTheory {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyTheory {
+    /// Compile vertex rules and their optional named weight columns.
+    ///
+    /// Parameters
+    /// ----------
+    /// vertices : list[list[EdgeSignature]]
+    ///     Vertex rules in order; each rule is the multiset of stubs meeting at the vertex.
+    ///     A rule's position is its rule index in generated diagrams. Rules with equal stubs
+    ///     remain distinct and produce distinct diagrams.
+    /// weights : dict[str, Sequence[int]] or None
+    ///     Named weight columns, such as coupling orders, each with one integer per rule in
+    ///     the order of `vertices`. `Query` bounds the sum of a column over a diagram's
+    ///     vertices. `None` (the default) declares no weights.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If a weight column does not have one value per rule, a rule has fewer than 1 or
+    ///     more than 15 stubs, or more than 84 distinct fields are used.
+    /// ReferenceError
+    ///     If a signature's field key was cleared by garbage collection.
     #[new]
     #[pyo3(signature=(vertices, *, weights=None))]
     fn new(
@@ -740,14 +931,71 @@ impl PyTheory {
             fields: Some(fields),
         })
     }
+    /// Number of vertex rules, including rules with equal stubs.
     #[getter]
     fn n_rules(&self) -> usize {
         self.inner.n_rules()
     }
+    /// Names of the declared weight columns, in declaration order.
     #[getter]
     fn weight_names(&self) -> Vec<String> {
         self.inner.weight_names().map(str::to_owned).collect()
     }
+    /// Compile a generation request against this theory.
+    ///
+    /// Equivalent to `Plan(theory, Query(legs, ...))` with the same arguments.
+    ///
+    /// Parameters
+    /// ----------
+    /// legs : Legs
+    ///     External slots. They are copied, so later edits to this `Legs` do not change the
+    ///     request.
+    /// loops : int or range or None
+    ///     Non-negative loop orders to generate: an `int` selects exactly that order and a
+    ///     `range` with step 1 selects its orders (`range(0, 2)` is tree level and one loop).
+    ///     `None` (the default) leaves the loop order unbounded, which then needs
+    ///     `Structure(max_vertices=...)`.
+    /// structure : Structure or None
+    ///     Topology restrictions. `None` (the default) is `Structure()`: any bridges, no
+    ///     self-loops, no zero-flow edges and no vertex bound.
+    /// classes : Classes or None
+    ///     Flavour refinement policy. `None` (the default) is `Classes.auto()`.
+    /// weights : dict[str, tuple[int or None, int or None]] or None
+    ///     Inclusive bounds `(low, high)` on the sum over a diagram's vertices of each named
+    ///     theory weight column; `None` leaves that side unbounded. Names must be declared in
+    ///     the theory's `weights`. `None` (the default) adds no weight bounds.
+    /// counts : Sequence[tuple[Countable, tuple[int or None, int or None]]] or None
+    ///     Inclusive bounds `(low, high)` on each `Countable`; `None` leaves that side
+    ///     unbounded. At most 64 propagator, chord and closed-line counts are supported.
+    ///     `None` (the default) adds no count bounds.
+    /// prune_skeletons : Callable[[SkeletonView], bool] or None
+    ///     Predicate called on partial and complete untyped topologies; returning `False` prunes
+    ///     the topology and all its extensions, `True` keeps it. It must be hereditary: once it
+    ///     rejects a state it must reject every refinement of that state.
+    /// prune_dressings : Callable[[DressingView], bool] or None
+    ///     Predicate called on partial and complete field and rule assignments of a complete
+    ///     topology; returning `False` prunes the assignment, `True` keeps it. It must be
+    ///     hereditary in the same sense as `prune_skeletons`.
+    /// select : Callable[[GenerationDiagramView], bool] or None
+    ///     Final predicate on fully assigned diagrams; returning `True` keeps the diagram. It
+    ///     may be arbitrary and does not change which skeletons `Plan.skeletons` streams.
+    ///
+    /// Returns
+    /// -------
+    /// Plan
+    ///     The compiled request, reusable across independent executions.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If `loops` is a `bool`, neither an `int` nor a `range`, or a supplied hook is not
+    ///     callable.
+    /// OverflowError
+    ///     If `loops` is a negative `int`.
+    /// ValueError
+    ///     If `loops` is a `range` with a negative endpoint or a step other than 1, or the
+    ///     request cannot be compiled, as for `Plan`; an infeasible request's exception carries
+    ///     the `PlanReport` as its `report` attribute.
     #[pyo3(signature=(legs, *, loops=None, structure=None, classes=None, weights=None, counts=None, prune_skeletons=None, prune_dressings=None, select=None))]
     #[allow(clippy::too_many_arguments)]
     fn query(
@@ -837,6 +1085,27 @@ impl PyRun {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyRun {
+    /// Create execution controls to pass to `Plan.count`, `Plan.diagrams` or `Plan.skeletons`.
+    ///
+    /// Parameters
+    /// ----------
+    /// parallel : bool
+    ///     Search independent subtrees on the native thread pool. Output order is the same as
+    ///     for a sequential run; builds without threads (such as WebAssembly) stay sequential.
+    ///     Defaults to `False`.
+    /// check_heredity : bool
+    ///     Continue searching past states rejected by `prune_skeletons` or `prune_dressings`
+    ///     and raise `RuntimeError` if the same hook later accepts a refinement of a rejected
+    ///     state. Built-in restrictions still prune. Defaults to `False`.
+    /// progress : Callable[[Progress], bool] or None
+    ///     Called on the Python thread advancing the execution whenever its totals change at a
+    ///     committed output boundary. Returning `False` stops the execution after the output
+    ///     already counted at that notification. `None` (the default) reports no progress.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If `progress` is not callable.
     #[new]
     #[pyo3(signature=(*, parallel=false, check_heredity=false, progress=None))]
     fn new(
@@ -857,9 +1126,15 @@ impl PyRun {
             round_trips: Arc::new(AtomicU64::new(0)),
         })
     }
+    /// Request cancellation of every execution using this `Run`.
+    ///
+    /// Executions stop at their next native check, between individual predicate calls or
+    /// after a batch; streams then end with `aborted` set and counts report `complete=False`.
+    /// Cancellation cannot be undone; create a new `Run` for further executions.
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
+    /// Whether `cancel()` has been called on this `Run`.
     #[getter]
     fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
@@ -940,6 +1215,27 @@ impl PyPlan {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyPlan {
+    /// Compile `query` against `theory` once, validating it and planning every loop order.
+    ///
+    /// Loop orders whose vertex multisets cannot meet the request are recorded in `explain()`
+    /// and are never searched.
+    ///
+    /// Parameters
+    /// ----------
+    /// theory : Theory
+    ///     Vertex rules and weight columns to generate from.
+    /// query : Query
+    ///     External legs, loop orders, restrictions, bounds and hooks to compile.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the request cannot be compiled: an unknown weight name, an unbounded request
+    ///     (neither a finite loop range nor `max_vertices` bounds the vertex count where
+    ///     needed), too many legs, counts or vertices, or an infeasible request. An infeasible
+    ///     request's exception carries the `PlanReport` as its `report` attribute.
+    /// ReferenceError
+    ///     If the theory was cleared by garbage collection.
     #[new]
     fn new(py: Python<'_>, theory: &PyTheory, query: &PyQuery) -> PyResult<Self> {
         let fields = theory.fields.as_ref().ok_or_else(cleared)?;
@@ -1016,9 +1312,41 @@ impl PyPlan {
             }),
         })
     }
+    /// Return the report produced while compiling this plan, without planning again.
     fn explain(&self) -> reports::PyPlanReport {
         reports::PyPlanReport(self.inner.explain().clone())
     }
+    /// Count skeletons, diagrams and the exact sum of inverse symmetry factors.
+    ///
+    /// The search runs to completion (or cancellation) without creating Python diagrams.
+    ///
+    /// Parameters
+    /// ----------
+    /// run : Run or None
+    ///     Execution controls shared with other executions, providing cancellation, progress
+    ///     reporting and dispatch statistics. Cannot be combined with `parallel` or
+    ///     `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.
+    /// parallel : bool or None
+    ///     Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means
+    ///     `False`.
+    /// check_heredity : bool or None
+    ///     Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)
+    ///     means `False`.
+    ///
+    /// Returns
+    /// -------
+    /// Counts
+    ///     Exact totals, with `complete=False` if the execution was stopped early.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `run` is combined with `parallel` or `check_heredity`.
+    /// OverflowError
+    ///     If an automorphism order is `2**128` or more, beyond the largest representable
+    ///     order `2**128 - 1`, so its reciprocal cannot be summed.
+    /// RuntimeError
+    ///     If `check_heredity` detects a non-hereditary pruning hook.
     #[pyo3(signature=(run=None, *, parallel=None, check_heredity=None))]
     fn count(
         &self,
@@ -1043,6 +1371,38 @@ impl PyPlan {
             )),
         }
     }
+    /// Start a lazy stream of diagrams, one per isomorphism class.
+    ///
+    /// The search runs as `next()` requests diagrams, but it buffers ahead: later search
+    /// branches may be evaluated, and accepted diagrams held back until their turn, before
+    /// even the first diagram is yielded, also when `parallel` is `False`. `prune_skeletons`,
+    /// `prune_dressings` and `select` can therefore be called for candidates beyond the
+    /// diagram that `next()` returns, including before the first one is yielded. Output
+    /// order is the depth-first order of the search, independent of `parallel` and of this
+    /// buffering.
+    ///
+    /// Parameters
+    /// ----------
+    /// run : Run or None
+    ///     Execution controls shared with other executions, providing cancellation, progress
+    ///     reporting and dispatch statistics. Cannot be combined with `parallel` or
+    ///     `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.
+    /// parallel : bool or None
+    ///     Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means
+    ///     `False`.
+    /// check_heredity : bool or None
+    ///     Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)
+    ///     means `False`.
+    ///
+    /// Returns
+    /// -------
+    /// Diagrams
+    ///     An iterator of compact `Diagram` objects.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `run` is combined with `parallel` or `check_heredity`.
     #[pyo3(signature=(run=None, *, parallel=None, check_heredity=None))]
     fn diagrams(
         &self,
@@ -1063,6 +1423,38 @@ impl PyPlan {
             controls,
         })
     }
+    /// Start a lazy stream of complete untyped skeletons, without decorating them.
+    ///
+    /// Skeletons are the complete topologies accepted by the structural restrictions and
+    /// `prune_skeletons`; `Skeleton.diagrams()` decorates one later without repeating the
+    /// topology search. As for `diagrams()`, the search buffers ahead: later search branches
+    /// may be evaluated before even the first skeleton is yielded, also when `parallel` is
+    /// `False`, so `prune_skeletons` can be called for candidates beyond the skeleton that
+    /// `next()` returns, including before the first one is yielded. Output order stays the
+    /// depth-first order of the search.
+    ///
+    /// Parameters
+    /// ----------
+    /// run : Run or None
+    ///     Execution controls shared with other executions, providing cancellation, progress
+    ///     reporting and dispatch statistics. Cannot be combined with `parallel` or
+    ///     `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.
+    /// parallel : bool or None
+    ///     Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means
+    ///     `False`.
+    /// check_heredity : bool or None
+    ///     Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)
+    ///     means `False`.
+    ///
+    /// Returns
+    /// -------
+    /// Skeletons
+    ///     An iterator of `Skeleton` objects.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `run` is combined with `parallel` or `check_heredity`.
     #[pyo3(signature=(run=None, *, parallel=None, check_heredity=None))]
     fn skeletons(
         &self,
@@ -1236,6 +1628,8 @@ impl PySkeletons {
             )),
         }
     }
+    /// Whether the execution was stopped early by cancellation, a progress veto or an error,
+    /// rather than exhausting the search.
     #[getter]
     fn aborted(&self) -> bool {
         self.search
@@ -1271,19 +1665,48 @@ pub(crate) struct PySkeleton {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PySkeleton {
+    /// Loop order of this skeleton.
     #[getter]
     fn loops(&self) -> usize {
         self.snapshot.view().loop_order()
     }
+    /// Order of the half-edge automorphism group of this untyped skeleton.
+    ///
+    /// It permutes vertices, identical legs and parallel edges, and swaps the ends of
+    /// self-loops; fields are not yet assigned.
+    ///
+    /// Raises
+    /// ------
+    /// OverflowError
+    ///     If the group order is `2**128` or more, beyond the largest representable order
+    ///     `2**128 - 1`.
     fn automorphisms(&self) -> PyResult<u128> {
         automorphism_order(self.snapshot.automorphisms())
     }
+    /// Materialize this skeleton as a new `Graph`.
+    ///
+    /// Edge data is `None` because no field is assigned yet; external legs are dangling
+    /// half-edges whose data is the leg label, and paired half-edges carry `None`.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If the skeleton was cleared by garbage collection.
     fn graph(&self, py: Python<'_>) -> PyResult<PyGraph> {
         self.objects
             .as_ref()
             .ok_or_else(cleared)?
             .graph(py, self.snapshot.graph(), |&field| field)
     }
+    /// Stable, hashable identity of this untyped topology.
+    ///
+    /// The tuple holds the canonical words and node, edge and half-edge key tables of the
+    /// skeleton's canonical form, so isomorphic skeletons have equal ids.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If the skeleton was cleared by garbage collection.
     #[gen_stub(override_return_type(type_repr="tuple[typing.Any, ...]", imports=("typing")))]
     fn id(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
         self.objects
@@ -1291,6 +1714,12 @@ impl PySkeleton {
             .ok_or_else(cleared)?
             .skeleton_form(py, self.snapshot.id())
     }
+    /// Return an owned, read-only `SkeletonView` of this topology that never expires.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If the skeleton was cleared by garbage collection.
     fn view(&self, py: Python<'_>) -> PyResult<views::PySkeletonView> {
         Ok(views::PySkeletonView::from_snapshot(
             self.snapshot.clone(),
@@ -1362,6 +1791,8 @@ impl PyDiagrams {
             )),
         }
     }
+    /// Whether the execution was stopped early by cancellation, a progress veto or an error,
+    /// rather than exhausting the search.
     #[getter]
     fn aborted(&self) -> bool {
         self.search
@@ -1400,16 +1831,40 @@ impl PyDiagram {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyDiagram {
+    /// Loop order of this diagram.
     #[getter]
     fn loops(&self) -> usize {
         self.inner.loops
     }
+    /// Order of the diagram's half-edge automorphism group, its symmetry factor.
+    ///
+    /// Interchangeable parallel edges or legs contribute `m!` and an undirected self-loop
+    /// contributes `2`. No graph is materialized to compute it.
+    ///
+    /// Raises
+    /// ------
+    /// OverflowError
+    ///     If the group order is `2**128` or more, beyond the largest representable order
+    ///     `2**128 - 1`.
     fn symmetry_factor(&self) -> PyResult<u128> {
         automorphism_order(self.inner.automorphism_count)
     }
+    /// Rule index of each vertex in native vertex order, without materializing a graph.
+    ///
+    /// A rule index is the position of the vertex rule in the `vertices` list given to
+    /// `Theory`.
     fn rules(&self) -> Vec<u32> {
         self.inner.rules().to_vec()
     }
+    /// Internal edges as `(u, v, signature)` tuples, in decorator order.
+    ///
+    /// `u` and `v` are vertex indices (equal for a self-loop) and `signature` is the edge's
+    /// field and direction at `u`: an outgoing signature makes the edge point from `u` to `v`.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If the diagram was cleared by garbage collection.
     fn edges(&self, py: Python<'_>) -> PyResult<Vec<(usize, usize, PyEdgeSignature)>> {
         let objects = self.objects()?;
         self.inner
@@ -1423,6 +1878,15 @@ impl PyDiagram {
             })
             .collect()
     }
+    /// External legs as `(vertex, label, signature)` tuples, one per external slot.
+    ///
+    /// `vertex` is the index of the vertex the leg attaches to and `signature` is the leg's
+    /// field and direction at that vertex.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If the diagram was cleared by garbage collection.
     #[gen_stub(override_return_type(type_repr = "list[tuple[int, _Key, EdgeSignature]]"))]
     fn legs(&self, py: Python<'_>) -> PyResult<Vec<(usize, Py<PyAny>, PyEdgeSignature)>> {
         let objects = self.objects()?;
@@ -1431,12 +1895,28 @@ impl PyDiagram {
             .map(|(v, l, s)| Ok((v, objects.label(py, *l)?, objects.signature(py, s)?)))
             .collect()
     }
+    /// Return an owned `SkeletonView` of this diagram's untyped topology that never expires.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If the diagram was cleared by garbage collection.
     fn skeleton(&self, py: Python<'_>) -> PyResult<views::PySkeletonView> {
         Ok(views::PySkeletonView::from_diagram(
             Arc::clone(&self.inner),
             self.objects()?.clone_ref(py),
         ))
     }
+    /// Materialize this diagram as a new `Graph`.
+    ///
+    /// Edge data is the field key, node data is the vertex's rule index, the dangling
+    /// half-edge of each external leg carries its label, and paired half-edges carry `None`.
+    /// Directed edges point from the outgoing to the incoming stub.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If the diagram was cleared by garbage collection.
     fn graph(&self, py: Python<'_>) -> PyResult<PyGraph> {
         self.objects()?.graph(py, self.inner.graph(), |&f| Some(f))
     }
@@ -1456,6 +1936,13 @@ impl PyDiagram {
     /// >>> diagram = next(iter(plan.diagrams()))
     /// >>> view = diagram.render(config=g.RenderSettings(title="Gluon self-energy"))
     /// >>> assert "DiagramView" in repr(view)
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None
+    ///     Rendering settings. Its title replaces the generated one and its selectors fill
+    ///     every drawing field the field labels leave unset. `None` (the default) uses the
+    ///     generated title and field labels only.
     #[pyo3(signature = (*, config=None))]
     fn render(
         &self,

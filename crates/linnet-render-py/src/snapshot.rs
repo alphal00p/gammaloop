@@ -72,6 +72,16 @@ impl PyDiagramRender {
 #[pymethods]
 impl PyDiagramRender {
     /// Return the one-page SVG. Use to_svg_pages for multipage documents.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///     The SVG document of the only page.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the render does not have exactly one page.
     pub fn to_svg(&self) -> PyResult<String> {
         let pages = self.pages();
         match pages {
@@ -82,9 +92,25 @@ impl PyDiagramRender {
             ))),
         }
     }
+    /// Return every page as a standalone SVG document, in page order.
+    ///
+    /// Returns
+    /// -------
+    /// list of str
+    ///     One SVG document per page.
     pub fn to_svg_pages(&self) -> PyResult<Vec<String>> {
         Ok(self.pages().to_vec())
     }
+    /// Return an HTML fragment showing the render, as used for notebook display.
+    ///
+    /// The fragment is the HTML captured with the render, or a `<figure class="linnet-graph">`
+    /// wrapping the SVG pages. When a page embeds a label font, its `@font-face` style is
+    /// included once at the start.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///     The HTML fragment.
     pub fn to_html(&self) -> PyResult<String> {
         let html = self.html.as_ref().map_or_else(
             || {
@@ -105,6 +131,21 @@ impl PyDiagramRender {
         })
     }
 
+    /// Return a Typst document that embeds each SVG page as an image.
+    ///
+    /// Each page is set on an auto-sized page without margins; pages are separated by
+    /// `#pagebreak()`.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///     Typst source of the document.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If a page still contains MathML labels; export a snapshot of `view.outlined()`
+    ///     instead.
     fn to_linnest(&self) -> PyResult<String> {
         if self
             .pages()
@@ -123,6 +164,30 @@ impl PyDiagramRender {
             .join("\n#pagebreak()\n"))
     }
     /// Export SVG, HTML, Typst, PDF, or PNG, selected by the filename suffix.
+    ///
+    /// `.svg` writes `to_svg()`, `.html` writes `to_html()`, `.typ` writes `to_linnest()`,
+    /// `.pdf` writes one PDF page per SVG page, and `.png` rasterizes the only page. Missing
+    /// parent directories are created and an existing file is overwritten.
+    ///
+    /// Parameters
+    /// ----------
+    /// output : str or os.PathLike[str]
+    ///     Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects
+    ///     the format.
+    ///
+    /// Returns
+    /// -------
+    /// pathlib.Path
+    ///     The written path, `output`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the suffix is not supported, an `.svg` or `.png` export has several pages, or a
+    ///     `.typ` export still contains MathML labels.
+    /// RuntimeError
+    ///     If a `.pdf` or `.png` export still contains MathML labels (export a snapshot of
+    ///     `view.outlined()` instead), conversion fails, or the file cannot be written.
     fn save(&self, output: PathBuf) -> PyResult<PathBuf> {
         let extension = output.extension().and_then(|v| v.to_str()).unwrap_or("");
         let text = match extension {
@@ -160,6 +225,29 @@ impl PyDiagramRender {
     }
 
     /// Export every SVG or PNG page to a directory and return the written paths.
+    ///
+    /// Pages are written as `page-1.<format>`, `page-2.<format>` and so on; the directory is
+    /// created if needed and existing files are overwritten.
+    ///
+    /// Parameters
+    /// ----------
+    /// directory : str or os.PathLike[str]
+    ///     Directory receiving the page files.
+    /// format : {'svg', 'png'}, default 'svg'
+    ///     Page file format. For a multipage PDF, use `save` with a `.pdf` path.
+    ///
+    /// Returns
+    /// -------
+    /// list of pathlib.Path
+    ///     The written page paths, in page order.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `format` is neither `'svg'` nor `'png'`.
+    /// RuntimeError
+    ///     If a PNG export still contains MathML labels (export a snapshot of
+    ///     `view.outlined()` instead), conversion fails, or a file cannot be written.
     #[pyo3(signature = (directory, *, format="svg"))]
     fn save_pages(&self, directory: PathBuf, format: &str) -> PyResult<Vec<PathBuf>> {
         let pages = match format {

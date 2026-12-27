@@ -56,12 +56,14 @@ impl PyCounts {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyCounts {
+    /// Number of complete untyped skeletons that reached decoration, over all loop orders.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "builtins.int", imports = ("builtins")))]
     fn skeletons<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         Self::integer(py, &self.0.skeletons)
     }
 
+    /// Number of accepted diagrams, one per isomorphism class, over all loop orders.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "builtins.int", imports = ("builtins")))]
     fn diagrams<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
@@ -75,6 +77,7 @@ impl PyCounts {
         Self::fraction(py, self.0.sum_inv_aut.numer(), self.0.sum_inv_aut.denom())
     }
 
+    /// Totals per loop order, keyed by loop order; orders that produced no skeleton are absent.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "dict[int, LoopCounts]"))]
     fn per_loop<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
@@ -85,6 +88,7 @@ impl PyCounts {
         Ok(result)
     }
 
+    /// Whether the search was exhausted; `False` when it was cancelled or stopped early.
     #[getter]
     fn complete(&self) -> bool {
         self.0.complete
@@ -196,18 +200,22 @@ pub(super) struct PyLoopCounts(pub(super) LoopCounts);
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyLoopCounts {
+    /// Number of complete untyped skeletons of this loop order that reached decoration.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "builtins.int", imports = ("builtins")))]
     fn skeletons<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         PyCounts::integer(py, &self.0.skeletons)
     }
 
+    /// Number of accepted diagrams of this loop order, one per isomorphism class.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "builtins.int", imports = ("builtins")))]
     fn diagrams<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         PyCounts::integer(py, &self.0.diagrams)
     }
 
+    /// The exact sum of inverse automorphism orders of this loop order's diagrams, without
+    /// process-specific factors.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "fractions.Fraction", imports = ("fractions")))]
     fn sum_inv_aut<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
@@ -302,6 +310,7 @@ impl From<PlanReport> for PyPlanReport {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyPlanReport {
+    /// Effective constraints in the order the planner recorded them.
     #[getter]
     fn criteria(&self) -> Vec<PyPlanCriterion> {
         self.0
@@ -312,11 +321,13 @@ impl PyPlanReport {
             .collect()
     }
 
+    /// `(loop_order, reason)` pairs for loop orders proven empty before any search.
     #[getter]
     fn empty_partitions(&self) -> Vec<(usize, String)> {
         self.0.empty_partitions.clone()
     }
 
+    /// Why the whole request is infeasible, or `None` when at least one loop order is searched.
     #[getter]
     fn infeasible(&self) -> Option<String> {
         self.0.infeasible.clone()
@@ -337,16 +348,20 @@ pub(super) struct PyPlanCriterion(pub(super) PlanCriterion);
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyPlanCriterion {
+    /// Name of the requested constraint, such as `"loops"`, `"bridges"` or `"select"`.
     #[getter]
     fn criterion(&self) -> &str {
         &self.0.criterion
     }
 
+    /// The effective value after compilation, as text (`"user predicate"` for hooks).
     #[getter]
     fn effective(&self) -> &str {
         &self.0.effective
     }
 
+    /// Where the constraint is enforced: `"planning"`, `"skeletons"`, `"dressing"`,
+    /// `"rules"`, `"selection"` or `"preparation"`.
     #[getter]
     fn stage(&self) -> &'static str {
         match self.0.stage {
@@ -359,11 +374,15 @@ impl PyPlanCriterion {
         }
     }
 
+    /// Whether rejecting a partial state also rejects all its refinements, so it can prune.
     #[getter]
     fn hereditary(&self) -> bool {
         self.0.hereditary
     }
 
+    /// How the constraint acts: `"restriction"` rejects states directly, `"propagator"`
+    /// bounds every partial assignment by propagating its budget, and `"final_check"` only
+    /// tests completed assignments.
     #[getter]
     fn role(&self) -> &'static str {
         match self.0.role {
@@ -383,15 +402,19 @@ pub(super) struct PyProgress(pub(super) linnet::half_edge::generate::Progress);
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyProgress {
+    /// Loop order currently being generated.
     #[getter]
     fn loops(&self) -> usize {
         self.0.loops
     }
+    /// Complete topologies decorated so far; loop orders proven empty before the search add
+    /// none.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "int"))]
     fn topologies<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         PyCounts::integer(py, &self.0.topologies)
     }
+    /// Diagrams emitted so far.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "int"))]
     fn diagrams<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
