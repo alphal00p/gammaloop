@@ -31,7 +31,10 @@ with `UnsupportedSchemaVersion`, before reading the rest of the file.
   read, in whatever shape they appear, and every declaration takes its default.
   Earlier tools ignored unknown keys, and some wrote version-2 keys into
   version-1 files as annotations (for example the `hepkit_renorm` writer in its
-  `v1` mode, with commuting ghosts). They keep their version-1 meaning.
+  `v1` mode, with commuting ghosts). They keep their version-1 meaning. In
+  particular a `grassmann_order` in a version-1 file is dropped without a
+  message. If it declares the other order than the one read without it (see
+  "Grassmann order"), the signs of the rule are wrong.
 - Every version-2 field is omitted on output when it holds its default, and
   `schema_version` is omitted when it is `1`. A version-1 model therefore has
   the same canonical JSON, the same fingerprint (the BLAKE3 hash of the
@@ -403,6 +406,10 @@ the ghost of a `W` vertex. Otherwise it is the order of the odd legs in
 two odd legs of the same kind (particles, antiparticles or self-conjugate),
 unless the particles order is the monomial order. A rule of version 1 cannot
 declare it.
+
+A stored diagram keeps the sign factor that it was written with. Diagrams from
+a version of FeynKit that read undeclared legs in another order still load, so
+generate them again before they stand beside new ones.
 
 *Validation (version 2).*
 - `grassmann_order` is a permutation of the positions of the odd legs.
