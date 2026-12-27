@@ -571,7 +571,15 @@ Each family retains its internal kernel:
   generic contraction can consume a full Dirac word. Each change consumes the same pass budget
   as other reductions. The rules evaluate pure-full traces in `4 + dh` via `split_full_word`
   and `full_cycles` when trace evaluation is enabled, contract embeddings, and project the
-  Levi-Civita tensor when epsilon identities are enabled. `BmhvSpaces::physical_projection`,
+  Levi-Civita tensor when epsilon identities are enabled. When an embedding and a partner that
+  exports its full slot meet across a nested sum, only the factors of such pairs are
+  distributed. Each distributed sum keeps its private pairs apart under fresh dummies, from the
+  other distributed sums and from every slot of the spectators, and each fresh dummy keeps the
+  producer owner of the pair it renames and the raw ports of the leaf it rebuilds. The two
+  copies of a raised rewritten base rename their pairs into the same record, so the square of
+  a distributed sum keeps both. A pair that a summand closes under the name of the slot, or a
+  bare scalar slot, is no partner; other factors, such as a scalar color sum, stay spectators.
+  `BmhvSpaces::physical_projection`,
   `BmhvSpaces::declare_four_dimensional`, and `BmhvSpaces::embed_in_full_space` are separate
   explicit operations;
 - `ColorSimplifier` collects fundamental color lines, closes traces, applies generator,

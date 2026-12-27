@@ -941,12 +941,12 @@ mod tests {
     use super::*;
     use crate::dirac::GammaOutput;
     use crate::shorthands::chain::Chain;
+    use crate::test_support;
+    use crate::{gamma, gamma5};
     use spenso::structure::representation::LibraryRep;
-    use spenso::{g, mink, p};
-    use symbolica::{
-        atom::{Atom, AtomCore},
-        symbol,
-    };
+    use spenso::{g, mink, p, trace};
+    use symbolica::atom::{Atom, AtomCore, Symbol};
+    use symbolica::{parse, symbol};
 
     #[test]
     fn gamma_reduction_finishes_new_lorentz_sum_connections() {
@@ -1632,6 +1632,60 @@ mod tests {
             assert_eq!(sequential.reduction_status(), ReductionStatus::Complete);
             assert_eq!(both.expression, sequential.expression);
         }
+    }
+
+    /// A closed Dirac word of `length` gammas, led by gamma5 when `axial`,
+    /// with every Lorentz index contracted into one of four momenta.
+    fn momentum_trace(dimension: Symbol, length: usize, axial: bool) -> Atom {
+        let reps = test_support::test_initialize();
+        let lorentz = Minkowski {}.new_rep(dimension);
+        let slots = (0..length)
+            .map(|index| lorentz.to_symbolic([Atom::num(98620 + index as i64)]))
+            .collect::<Vec<_>>();
+        let word = axial
+            .then(|| gamma5!())
+            .into_iter()
+            .chain(slots.iter().map(|slot| gamma!(slot)));
+        slots.iter().enumerate().fold(
+            trace!(reps.bis4.to_symbolic([]); word.collect::<Vec<_>>()),
+            |product, (index, slot)| product * p!(index % 4, slot),
+        )
+    }
+
+    fn bmhv_settings() -> AlgebraSettings {
+        let spaces = BmhvSpaces::new(
+            symbol!("colour_first_bmhv::d"),
+            symbol!("colour_first_bmhv::dh"),
+        )
+        .unwrap();
+        AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces))),
+            color: Some(ColorSimplifySettings::default()),
+            contract: AlgebraContraction::Dots,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn bmhv_splitting_keeps_a_scalar_colour_sum_as_a_spectator() {
+        test_support::test_initialize();
+        let spectator = parse!(
+            "8*cas(2,cof(3))*idx(2,cof(3))-4*cas(2,coad(8))*idx(2,cof(3))",
+            default_namespace = "spenso"
+        );
+        let dirac = momentum_trace(symbol!("colour_first_bmhv::d"), 6, true);
+        let settings = bmhv_settings();
+        let result = SymbolicTensor::infer(&spectator * &dirac)
+            .unwrap()
+            .simplify_algebra(&settings)
+            .unwrap();
+        let reduced = SymbolicTensor::infer(dirac)
+            .unwrap()
+            .simplify_algebra(&settings)
+            .unwrap();
+        assert!(!reduced.expression.is_zero());
+        // Distributing the evanescent split leaves the colour sum one factor.
+        assert_eq!(result.expression, &spectator * &reduced.expression);
     }
 }
 
