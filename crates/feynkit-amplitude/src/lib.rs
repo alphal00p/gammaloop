@@ -58,6 +58,15 @@ pub enum AmplitudeError {
     SewnDiagram(String),
     #[error("cannot identify external tensor ports in diagram '{0}': {1}")]
     ExternalPorts(String, String),
+    /// A leg of spin -1. Its statistics and its state sum are not implemented here.
+    #[error(
+        "diagram '{diagram}' has the external ghost '{particle}' (leg {leg}): amplitudes with external ghosts are not supported"
+    )]
+    ExternalGhost {
+        diagram: String,
+        particle: String,
+        leg: usize,
+    },
     #[error("external leg {0} does not exist")]
     UnknownLeg(usize),
     #[error("{kind} states of external leg {index} have already been summed")]
@@ -414,6 +423,13 @@ impl Amplitude {
             }
             leg.slots.sort();
             let particle = diagram.model().particle_by_id(leg.particle)?;
+            if particle.spin == -1 {
+                return Err(AmplitudeError::ExternalGhost {
+                    diagram: diagram.name().to_owned(),
+                    particle: particle.name.clone(),
+                    leg: leg.index,
+                });
+            }
             let expected = usize::from(particle.spin != 1) + usize::from(particle.color != 1);
             if leg.slots.len() != expected || legs.insert(leg.index, leg).is_some() {
                 return Err(AmplitudeError::ExternalPorts(

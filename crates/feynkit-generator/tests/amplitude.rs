@@ -232,6 +232,44 @@ fn rejects_mixed_external_states_and_unknown_sum_labels() {
     ));
 }
 
+/// An external ghost is refused by its name, incoming or outgoing and in both
+/// orders; the same process with quarks in place of the ghosts is an amplitude.
+#[test]
+fn an_external_ghost_is_refused_by_name() {
+    let amplitude = |incoming: [&str; 2], outgoing: [&str; 1]| {
+        let model =
+            Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
+        let options = GenerationOptions::default()
+            .with_loop_count(0, 0)
+            .unwrap()
+            .threads(1)
+            .numerator_grouping(NumeratorGrouping::None);
+        let generated = Process::new(incoming, outgoing)
+            .generate_diagrams(model, &options)
+            .unwrap();
+        assert_eq!(generated.diagrams.len(), 1);
+        Amplitude::from_diagrams(generated.diagrams.into_iter().map(Arc::new))
+    };
+    assert_eq!(amplitude(["u", "u~"], ["g"]).unwrap().legs().len(), 3);
+    for (incoming, outgoing) in [
+        (["ghG", "ghG~"], ["g"]),
+        (["ghG~", "ghG"], ["g"]),
+        (["g", "ghG"], ["ghG"]),
+        (["ghWm", "W+"], ["ghA"]),
+    ] {
+        let error = amplitude(incoming, outgoing).unwrap_err();
+        let AmplitudeError::ExternalGhost { particle, leg, .. } = &error else {
+            panic!("{incoming:?} to {outgoing:?}: {error}");
+        };
+        // The legs are numbered from 0, the incoming ones first.
+        let names = [incoming.as_slice(), outgoing.as_slice()].concat();
+        assert_eq!(names[*leg], particle, "{error}");
+        assert!(particle.starts_with("gh"), "{error}");
+        let text = error.to_string();
+        assert!(text.contains("external ghost") && text.contains(particle), "{text}");
+    }
+}
+
 #[test]
 fn scalar_couplings_are_conjugated_without_assuming_they_are_real() {
     let model = Arc::new(
