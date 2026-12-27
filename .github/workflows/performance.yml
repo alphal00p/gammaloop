@@ -113,7 +113,7 @@ jobs:
           no-closure: true
           upstream-cache-filter: true
       - id: binaries
-        name: Reuse or build the CLI packages and idenso producers
+        name: Reuse or build the CLI packages and native producers
         env:
           ALLOW_IDENTICAL_SKIP: ${{ inputs.allow_identical_skip }}
           BASELINE: ${{ steps.revisions.outputs.baseline }}
@@ -129,13 +129,17 @@ jobs:
                 .github/scripts/performance_metadata.py .github/scripts/performance_summary.py; then
             baseline=$(nix eval --accept-flake-config --raw ./baseline#packages.x86_64-linux.gammaloop.outPath)
             candidate=$(nix eval --accept-flake-config --raw ./candidate#packages.x86_64-linux.gammaloop.outPath)
-            # The native producers extend the separately built idenso crate.
+            # The native producers extend the separately built idenso and
+            # spenso crates.
             baseline_idenso=$(nix eval --accept-flake-config --raw ./baseline#legacyPackages.x86_64-linux.crate-idenso.outPath)
             candidate_idenso=$(nix eval --accept-flake-config --raw ./candidate#legacyPackages.x86_64-linux.crate-idenso.outPath)
-            if [[ "$baseline" == "$candidate" && "$baseline_idenso" == "$candidate_idenso" ]]; then
+            baseline_spenso=$(nix eval --accept-flake-config --raw ./baseline#legacyPackages.x86_64-linux.crate-spenso.outPath)
+            candidate_spenso=$(nix eval --accept-flake-config --raw ./candidate#legacyPackages.x86_64-linux.crate-spenso.outPath)
+            if [[ "$baseline" == "$candidate" && "$baseline_idenso" == "$candidate_idenso" &&
+              "$baseline_spenso" == "$candidate_spenso" ]]; then
               echo 'identical=true' >> "$GITHUB_OUTPUT"
-              printf '%s\n' "$candidate" "$candidate_idenso" > "$RUNNER_TEMP/gammabench-identical.txt"
-              echo "Skipped performance comparison because both revisions use \`$candidate\` and \`$candidate_idenso\`, and the benchmark inputs match." >> "$GITHUB_STEP_SUMMARY"
+              printf '%s\n' "$candidate" "$candidate_idenso" "$candidate_spenso" > "$RUNNER_TEMP/gammabench-identical.txt"
+              echo "Skipped performance comparison because both revisions use \`$candidate\`, \`$candidate_idenso\` and \`$candidate_spenso\`, and the benchmark inputs match." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           fi
@@ -147,15 +151,17 @@ jobs:
             echo "$revision=$output/bin/gammaloop" >> "$GITHUB_OUTPUT"
             echo "$revision-package=$output" >> "$GITHUB_OUTPUT"
           done
-          # The candidate's producer source measures both revisions' idenso.
-          for revision in baseline candidate; do
-            commit=$(git -C "$revision" rev-parse HEAD)
-            output=$(nix --option post-build-hook "" build --impure --accept-flake-config \
-              --file candidate/benchmarks/performance/idenso_sample.nix \
-              --argstr revisionRoot "$PWD/$revision" --argstr revision "$commit" \
-              --out-link "$RUNNER_TEMP/performance-idenso-$revision" --print-out-paths)
-            test -x "$output/bin/idenso_sample"
-            echo "$revision-idenso-producer=$output/bin/idenso_sample" >> "$GITHUB_OUTPUT"
+          # The candidate's producer sources measure both revisions' crates.
+          for family in idenso spenso; do
+            for revision in baseline candidate; do
+              commit=$(git -C "$revision" rev-parse HEAD)
+              output=$(nix --option post-build-hook "" build --impure --accept-flake-config \
+                --file "candidate/benchmarks/performance/${family}_sample.nix" \
+                --argstr revisionRoot "$PWD/$revision" --argstr revision "$commit" \
+                --out-link "$RUNNER_TEMP/performance-$family-$revision" --print-out-paths)
+              test -x "$output/bin/${family}_sample"
+              echo "$revision-$family-producer=$output/bin/${family}_sample" >> "$GITHUB_OUTPUT"
+            done
           done
       - name: Record the identical CLI comparison
         if: steps.binaries.outputs.identical == 'true'
@@ -201,6 +207,8 @@ jobs:
           CANDIDATE_BINARY: ${{ steps.binaries.outputs.candidate }}
           BASELINE_IDENSO_PRODUCER: ${{ steps.binaries.outputs.baseline-idenso-producer }}
           CANDIDATE_IDENSO_PRODUCER: ${{ steps.binaries.outputs.candidate-idenso-producer }}
+          BASELINE_SPENSO_PRODUCER: ${{ steps.binaries.outputs.baseline-spenso-producer }}
+          CANDIDATE_SPENSO_PRODUCER: ${{ steps.binaries.outputs.candidate-spenso-producer }}
         run: |
           set -euo pipefail
           # Only compiled products are cached. Timings execute afresh on this
@@ -208,7 +216,8 @@ jobs:
           # Let each binary resolve its own pinned libraries rather than
           # loading candidate libraries into the baseline through LD paths.
           # The producers' licensed tests cannot run inside their Nix builds.
-          for producer in "$BASELINE_IDENSO_PRODUCER" "$CANDIDATE_IDENSO_PRODUCER"; do
+          for producer in "$BASELINE_IDENSO_PRODUCER" "$CANDIDATE_IDENSO_PRODUCER" \
+            "$BASELINE_SPENSO_PRODUCER" "$CANDIDATE_SPENSO_PRODUCER"; do
             env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH "${producer}_tests" --test-threads 1
           done
           # The runner measures the manifest's cases sequentially, with separate
@@ -222,6 +231,8 @@ jobs:
             --baseline-binary "$BASELINE_BINARY" --candidate-binary "$CANDIDATE_BINARY" \
             --baseline-idenso-producer "$BASELINE_IDENSO_PRODUCER" \
             --candidate-idenso-producer "$CANDIDATE_IDENSO_PRODUCER" \
+            --baseline-spenso-producer "$BASELINE_SPENSO_PRODUCER" \
+            --candidate-spenso-producer "$CANDIDATE_SPENSO_PRODUCER" \
             --baseline-commit "$BASELINE_COMMIT" --candidate-commit "$CANDIDATE_COMMIT" \
             --work-dir "$RUNNER_TEMP/performance-private-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --output-dir "$PWD/target/performance" \

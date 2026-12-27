@@ -13,7 +13,7 @@ import unittest
 from argparse import Namespace
 from fractions import Fraction
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -138,33 +138,50 @@ class ProducerTests(unittest.TestCase):
     IDENSO_CASE = "bmhv-settled-summands"
 
     # The operations which each registered `idenso_sample.rs` case times.
-    IDENSO_OPERATIONS = {
-        "bmhv-settled-summands": ("simplify", "projection"),
-        "colour-first-scheduling": ("colour_zero", "fierz_trace", "bmhv_spectator"),
-    }
+    IDENSO_OPERATIONS = MappingProxyType(
+        {
+            "bmhv-settled-summands": ("simplify", "projection"),
+            "colour-first-scheduling": ("colour_zero", "fierz_trace", "bmhv_spectator"),
+        }
+    )
 
     IDENSO_SLOTS = ("PRIVATE-SLOT-mu", "PRIVATE-SLOT-nu")
 
-    def synthetic_idenso_producer(
-        self,
-        name,
-        commit,
-        digest="canonical",
-        seconds=0.05,
-        slots=IDENSO_SLOTS,
-        case=IDENSO_CASE,
-    ):
-        """An executable with the report contract of idenso_sample.rs.
+    SPENSO_CASE = "param-contraction"
 
-        It answers every registered case and returns the report of `case`.
+    SPENSO_OPERATIONS = (
+        "grouped_single_dense",
+        "grouped_interleaved_dense",
+        "selector_dense",
+        "selector_sparse",
+    )
+
+    SPENSO_SLOTS = ("PRIVATE-SLOT-euc-4", "PRIVATE-SLOT-euc-7", "PRIVATE-SLOT-euc-9")
+
+    SPENSO_SHAPE = MappingProxyType(
+        {
+            "storage": "dense",
+            "components": 64,
+            "nonzero_components": 48,
+            "repetitions": 8,
+        }
+    )
+
+    def synthetic_native_producer(
+        self, family, operations, case, name, commit, digest, seconds, slots, shape
+    ):
+        """An executable with the report contract of `<family>_sample.rs`.
+
+        It answers every case registered in `operations` and returns the report
+        of `case`.
         """
         reports = {
-            registered: self.synthetic_idenso_report(
-                registered, commit, digest, seconds, slots
+            registered: self.synthetic_native_report(
+                family, registered, timed, commit, digest, seconds, slots, shape
             )
-            for registered in self.IDENSO_OPERATIONS
+            for registered, timed in operations.items()
         }
-        iterations = self.suite["idenso"]["iterations"]
+        iterations = self.suite[family]["iterations"]
         path = self.directory / name
         path.write_text(
             f"#!{sys.executable}\n"
@@ -177,17 +194,19 @@ class ProducerTests(unittest.TestCase):
         path.chmod(0o755)
         return path, reports[case]
 
-    def synthetic_idenso_report(self, case, commit, digest, seconds, slots):
-        iterations = self.suite["idenso"]["iterations"]
+    def synthetic_native_report(
+        self, family, case, operations, commit, digest, seconds, slots, shape
+    ):
+        iterations = self.suite[family]["iterations"]
         encoded = b"".join(
             len(slot).to_bytes(8, "big") + slot.encode() for slot in slots
         )
         slots_digest = producer.hashlib.sha256(encoded).hexdigest()
-        operations = []
-        for operation in self.IDENSO_OPERATIONS[case]:
+        reported = []
+        for operation in operations:
             sha256 = producer.hashlib.sha256(f"{operation}:{digest}".encode())
             words = [int(sha256.hexdigest()[i : i + 8], 16) for i in range(0, 64, 8)]
-            operations.append(
+            reported.append(
                 {
                     "name": operation,
                     "seconds_per_sample": seconds,
@@ -202,6 +221,7 @@ class ProducerTests(unittest.TestCase):
                         int(slots_digest[i : i + 8], 16) for i in range(0, 64, 8)
                     ],
                     "canonical_slots": list(slots),
+                    **shape,
                 }
             )
         return {
@@ -209,23 +229,80 @@ class ProducerTests(unittest.TestCase):
             "case": case,
             "warmup_iterations": 1,
             "timed_iterations": iterations,
-            "operations": operations,
+            "operations": reported,
         }
 
-    def run_idenso_case(self, name, baseline, candidate, build=None, case=IDENSO_CASE):
+    def synthetic_idenso_producer(
+        self,
+        name,
+        commit,
+        digest="canonical",
+        seconds=0.05,
+        slots=IDENSO_SLOTS,
+        case=IDENSO_CASE,
+    ):
+        """An executable with the report contract of idenso_sample.rs."""
+        return self.synthetic_native_producer(
+            "idenso",
+            self.IDENSO_OPERATIONS,
+            case,
+            name,
+            commit,
+            digest,
+            seconds,
+            slots,
+            {},
+        )
+
+    def synthetic_spenso_producer(
+        self,
+        name,
+        commit,
+        digest="canonical",
+        seconds=0.05,
+        slots=SPENSO_SLOTS,
+        shape=SPENSO_SHAPE,
+    ):
+        """An executable with the report contract of spenso_sample.rs."""
+        return self.synthetic_native_producer(
+            "spenso",
+            {self.SPENSO_CASE: self.SPENSO_OPERATIONS},
+            self.SPENSO_CASE,
+            name,
+            commit,
+            digest,
+            seconds,
+            slots,
+            shape,
+        )
+
+    def run_native_case(self, family, case, name, baseline, candidate, build):
         args = Namespace(
             baseline_commit="a" * 40,
             candidate_commit="b" * 40,
             baseline_binary=None,
             candidate_binary=None,
-            baseline_idenso_producer=baseline,
-            candidate_idenso_producer=candidate,
+            **{
+                f"{side}_{native}_producer": None
+                for side in ("baseline", "candidate")
+                for native in producer.NATIVE_FIXTURES
+            },
             input_root=self.repository,
             work_dir=self.directory / f"{name}-private",
             output_dir=self.directory / f"{name}-public",
             build=build or {},
         )
+        setattr(args, f"baseline_{family}_producer", baseline)
+        setattr(args, f"candidate_{family}_producer", candidate)
         return producer.run_case(args, self.suite, case), args.output_dir
+
+    def run_idenso_case(self, name, baseline, candidate, build=None, case=IDENSO_CASE):
+        return self.run_native_case("idenso", case, name, baseline, candidate, build)
+
+    def run_spenso_case(self, name, baseline, candidate, build=None):
+        return self.run_native_case(
+            "spenso", self.SPENSO_CASE, name, baseline, candidate, build
+        )
 
     def read_result(self, value):
         path = self.directory / "bench.json"
@@ -707,6 +784,7 @@ class ProducerTests(unittest.TestCase):
                 "paper-massless-soft-cff4d-arb",
                 "bmhv-settled-summands",
                 "colour-first-scheduling",
+                "param-contraction",
                 "gl04-q1-squared-ltd-vs-cff-4d",
                 "ew-diagram-grouping",
             },
@@ -1341,6 +1419,10 @@ else:
         binary.chmod(0o755)
         baseline_producer, _ = self.synthetic_idenso_producer("baseline", "a" * 40)
         candidate_producer, _ = self.synthetic_idenso_producer("candidate", "b" * 40)
+        baseline_spenso, _ = self.synthetic_spenso_producer("baseline-spenso", "a" * 40)
+        candidate_spenso, _ = self.synthetic_spenso_producer(
+            "candidate-spenso", "b" * 40
+        )
         arguments = [
             "run_performance.py",
             "--input-root",
@@ -1353,6 +1435,10 @@ else:
             str(baseline_producer),
             "--candidate-idenso-producer",
             str(candidate_producer),
+            "--baseline-spenso-producer",
+            str(baseline_spenso),
+            "--candidate-spenso-producer",
+            str(candidate_spenso),
             "--baseline-commit",
             "a" * 40,
             "--candidate-commit",
@@ -1367,7 +1453,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 21)
+        self.assertEqual(len(main_cases), 22)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -1379,7 +1465,7 @@ else:
             records = load(snapshot)["records"]
             self.assertEqual(len(records), 10)
             generations = list((snapshot / "records").glob("*-generation.json"))
-            if main_cases[case][0]["family"] == "idenso":
+            if main_cases[case][0]["family"] in producer.NATIVE_FIXTURES:
                 self.assertEqual(generations, [])
                 continue
             self.assertEqual(len(generations), 10)
@@ -1407,7 +1493,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 22)
+        self.assertEqual(len(names), 23)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -2334,7 +2420,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 22), ("slow", 1), ("all", 23)):
+        for lane, count in (("fast", 23), ("slow", 1), ("all", 24)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
@@ -2366,6 +2452,7 @@ disable_threshold_subtraction = false
                 "paper-massless-soft-cff4d-arb" in selected, lane != "fast"
             )
             self.assertEqual(self.IDENSO_CASE in selected, lane != "slow")
+            self.assertEqual(self.SPENSO_CASE in selected, lane != "slow")
             self.assertTrue(set(selected) <= cases.keys())
 
     def test_idenso_suite_declares_a_fast_exact_gate_on_both_producers(self):
@@ -2668,6 +2755,235 @@ disable_threshold_subtraction = false
             )
             # Sixteen digest words, the term and the slot count per operation.
             self.assertEqual(len(result["outputs"]["canonical"]), 18 * len(operations))
+
+    def test_spenso_suite_declares_a_fast_exact_gate_on_both_producers(self):
+        from gammabench.gate import validate_policy
+
+        baseline, _ = self.synthetic_spenso_producer("baseline", "a" * 40)
+        candidate, _ = self.synthetic_spenso_producer("candidate", "b" * 40)
+        context = {"system": "x86_64-linux"}
+        build = {
+            side: {"package": "/nix/store/cli", "store": {}, "context": context}
+            for side in ("baseline", "candidate")
+        }
+        with patch("gammabench.gate.run", return_value=0) as run:
+            self.assertEqual(
+                self.run_spenso_case("policy", baseline, candidate, build)[0], 0
+            )
+        definition = json.loads(run.call_args.args[0].read_text())
+        policy = json.loads(run.call_args.kwargs["policy_path"].read_text())
+        self.assertEqual(validate_policy(policy, definition), policy)
+        self.assertEqual((policy["pairs"], policy["budget_seconds"]), (5, 120))
+        self.assertEqual(
+            policy["correctness_tolerance"], {"absolute": 0, "relative": 0}
+        )
+        self.assertEqual(
+            policy["thresholds"],
+            {
+                f"{operation}_seconds_per_sample": [0.15, 1e-3]
+                for operation in self.SPENSO_OPERATIONS
+            },
+        )
+        self.assertEqual(policy["output_groups"], [policy["reference_group"]])
+        self.assertEqual(list(definition["contracts"]), ["exact-expanded-tensor-v1"])
+        self.assertEqual(
+            definition["build"],
+            {side: {"context": context} for side in ("baseline", "candidate")},
+        )
+        for side, path in (("baseline", baseline), ("candidate", candidate)):
+            self.assertEqual(definition["tools"][side]["path"], str(path))
+        for task in definition["tasks"]:
+            self.assertNotIn("process_measurements", task)
+            self.assertEqual(task["tool_ids"], [task["variant"], "python"])
+            self.assertEqual(
+                set(task["inputs"].values()),
+                {
+                    "fixture.json",
+                    "inputs/benchmarks/performance/spenso_sample.rs",
+                    "inputs/benchmarks/performance/spenso_sample.nix",
+                },
+            )
+
+    def test_spenso_gate_compares_storage_counts_and_expanded_components(self):
+        from gammabench.gate import numeric_tree
+        from gammabench.snapshot import load, verify
+
+        baseline, report = self.synthetic_spenso_producer("baseline", "a" * 40)
+        same, _ = self.synthetic_spenso_producer("same", "b" * 40)
+        status, output = self.run_spenso_case("same", baseline, same)
+        self.assertEqual(status, 0)
+        verify(output / "discovery")
+        records = load(output / "discovery")["records"]
+        self.assertEqual(len(records), 10)
+        expected = [
+            component
+            for operation in report["operations"]
+            for component in (
+                *operation["canonical_sha256_words"],
+                operation["canonical_terms"],
+                operation["slot_count"],
+                *operation["canonical_slots_sha256_words"],
+                0,
+                operation["components"],
+                operation["nonzero_components"],
+                operation["repetitions"],
+            )
+        ]
+        for record in records:
+            result = record["result"]
+            self.assertEqual(result["outputs"], {"canonical": expected})
+            self.assertEqual(
+                result["metadata"]["selector_sparse"]["repetitions"],
+                self.SPENSO_SHAPE["repetitions"],
+            )
+            for key in ("metrics", "outputs", "metadata"):
+                self.assertTrue(numeric_tree(result[key]))
+        public = "".join(p.read_text() for p in output.rglob("*.json"))
+        self.assertNotIn("PRIVATE-SLOT", public)
+        for operation in report["operations"]:
+            self.assertNotIn(operation["canonical_sha256"], public)
+
+        # Each change differs in every operation of the five candidate samples:
+        # eight digest words, or one storage, count or repetition component.
+        for name, change, mismatches in (
+            ("expanded", {"digest": "changed"}, 8 * 4 * 5),
+            ("storage", {"shape": self.SPENSO_SHAPE | {"storage": "sparse"}}, 20),
+            ("nonzero", {"shape": self.SPENSO_SHAPE | {"nonzero_components": 47}}, 20),
+            # Fewer contractions per sample would otherwise pass as a speedup.
+            (
+                "repetitions",
+                {"shape": self.SPENSO_SHAPE | {"repetitions": 2}, "seconds": 0.0125},
+                20,
+            ),
+            ("reordered", {"slots": self.SPENSO_SLOTS[::-1]}, 8 * 4 * 5),
+        ):
+            with self.subTest(change=name):
+                changed, _ = self.synthetic_spenso_producer(name, "b" * 40, **change)
+                status, output = self.run_spenso_case(name, baseline, changed)
+                self.assertEqual(status, 1)
+                gate = json.loads((output / "gate.json").read_text())
+                self.assertEqual(gate["report"]["invalid_input"], 0)
+                self.assertEqual(gate["report"]["correctness_mismatches"], mismatches)
+
+    def test_spenso_gate_confirms_a_slower_contraction(self):
+        baseline, _ = self.synthetic_spenso_producer("baseline", "a" * 40)
+        slower, _ = self.synthetic_spenso_producer("slower", "b" * 40, seconds=0.07)
+        status, output = self.run_spenso_case("slower", baseline, slower)
+        self.assertEqual(status, 1)
+        report = json.loads((output / "gate.json").read_text())["report"]
+        self.assertEqual(report["correctness_mismatches"], 0)
+        self.assertEqual(
+            {metric["status"] for metric in report["metrics"].values()}, {1}
+        )
+
+    def test_spenso_report_contract_rejects_an_invalid_tensor_shape(self):
+        fixture = producer.Fixture.from_suite(
+            self.suite, self.SPENSO_CASE, self.repository
+        )
+        self.assertIsInstance(fixture, producer.SpensoFixture)
+        self.assertEqual(fixture.operations, list(self.SPENSO_OPERATIONS))
+        self.assertEqual(fixture.iterations, self.suite["spenso"]["iterations"])
+        _, report = self.synthetic_spenso_producer("baseline", "a" * 40)
+        path = self.directory / "report.json"
+
+        def read(value):
+            path.write_text(json.dumps(value))
+            return fixture.result(path, "a" * 40)
+
+        metrics, outputs, metadata = read(report)
+        self.assertEqual(
+            metrics,
+            {
+                f"{operation}_seconds_per_sample": 0.05
+                for operation in self.SPENSO_OPERATIONS
+            },
+        )
+        self.assertEqual(len(outputs["canonical"]), 4 * (8 + 2 + 8 + 4))
+        self.assertEqual(
+            metadata["selector_dense"],
+            {
+                "admit_seconds_per_sample": 0.01,
+                "canonical_terms": 324,
+                "slot_count": 3,
+                "storage_is_sparse": 0,
+                "components": 64,
+                "nonzero_components": 48,
+                "repetitions": 8,
+            },
+        )
+        for key, wrong in (
+            ("storage", "Dense"),
+            ("storage", 0),
+            ("components", 0),
+            ("components", 64.0),
+            ("components", True),
+            ("nonzero_components", 0),
+            ("nonzero_components", 65),
+            # An expanded nonzero component has at least one term.
+            ("nonzero_components", 325),
+            ("nonzero_components", True),
+            ("repetitions", 0),
+            ("repetitions", 8.0),
+            ("repetitions", True),
+        ):
+            with self.subTest(key=key, wrong=wrong), self.assertRaises(ValueError):
+                changed = copy.deepcopy(report)
+                changed["operations"][2][key] = wrong
+                read(changed)
+        with self.assertRaisesRegex(ValueError, "Spenso producer changed"):
+            read(report | {"case": self.IDENSO_CASE})
+        _, idenso = self.synthetic_idenso_producer("idenso", "a" * 40)
+        with self.assertRaisesRegex(ValueError, "Spenso producer changed"):
+            read(idenso)
+
+    def test_native_cases_need_their_own_family_producers_but_no_cli(self):
+        idenso = [
+            self.synthetic_idenso_producer(side, commit)[0]
+            for side, commit in (("idenso-baseline", "a" * 40), ("idenso", "b" * 40))
+        ]
+        spenso = [
+            self.synthetic_spenso_producer(side, commit)[0]
+            for side, commit in (("spenso-baseline", "a" * 40), ("spenso", "b" * 40))
+        ]
+        with self.assertRaisesRegex(ValueError, "spenso case requires both"):
+            self.run_spenso_case("one-sided", spenso[0], None)
+
+        def run(name, *extra):
+            arguments = [
+                "run_performance.py",
+                "--input-root",
+                str(self.repository),
+                "--baseline-commit",
+                "a" * 40,
+                "--candidate-commit",
+                "b" * 40,
+                "--work-dir",
+                str(self.directory / name / "private"),
+                "--output-dir",
+                str(self.directory / name / "public"),
+                *extra,
+            ]
+            with patch.object(sys, "argv", arguments):
+                return producer.main()
+
+        def producers(family, paths):
+            return [
+                argument
+                for side, path in zip(("baseline", "candidate"), paths)
+                for argument in (f"--{side}-{family}-producer", str(path))
+            ]
+
+        case = ["--case", self.SPENSO_CASE]
+        self.assertEqual(run("complete", *case, *producers("spenso", spenso)), 0)
+        # The other family's producers do not measure this case.
+        self.assertEqual(run("idenso-only", *case, *producers("idenso", idenso)), 2)
+        failure = (
+            self.directory / "idenso-only/public" / self.SPENSO_CASE / "failure.json"
+        )
+        self.assertEqual(json.loads(failure.read_text())["status"], 2)
+        self.assertEqual(
+            run("absent", *case, *producers("spenso", [spenso[0], "/absent"])), 2
+        )
 
     def test_multigraph_scalar_fixture_hashes_all_inputs_and_combines_dot(self):
         for route in ("orientation-3d", "explicit-3d", "projected-4d"):

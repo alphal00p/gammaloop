@@ -111,6 +111,8 @@ class PerformanceChangesTests(unittest.TestCase):
             "benchmarks/performance/scalar.toml",
             "benchmarks/performance/idenso_sample.rs",
             "benchmarks/performance/idenso_sample.nix",
+            "benchmarks/performance/spenso_sample.rs",
+            "benchmarks/performance/spenso_sample.nix",
             "benchmarks/performance/gg-hhh-gl15.toml",
             "benchmarks/performance/scalar-3l-gl04-q1-squared.dot",
             ".github/scripts/performance_changes.py",
