@@ -25,6 +25,10 @@ Edit the DOT source or drag the drawing, and Linnest lays the graph out live.
 With ImPrEd, Force, or Anneal, drag a vertex, an edge, or a leg while the solver runs, and
 double-click a vertex to pin it. ImPrEd keeps every move free of new crossings.
 
+A source can hold several graphs, such as a DOT file of GammaLoop diagrams. The _Graph_ bar then
+switches between them, keeping the solver and its settings, and the exports hold only the graph
+shown.
+
 The page runs Linnest's Rust code as WebAssembly in your browser. Your graph never leaves the
 page, and there is no Python runtime to download.
 

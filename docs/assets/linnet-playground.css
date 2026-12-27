@@ -81,7 +81,11 @@ body:has(.linnet-playground) .docs-toc { display: none; }
 .linnet-playground select:hover { background-color: var(--accent-soft); }
 .linnet-playground select option { background: var(--surface); color: var(--ink); }
 /* The site's product select: the bar is its frame. */
-.linnet-playground .lp-example select { flex: 1; min-width: 0; height: 100%; padding: 0 2rem 0 .7rem; border: 0; outline-offset: -2px; background-position: right var(--lp-inset) center; font-size: .875rem; }
+.linnet-playground :is(.lp-example, .lp-graph-bar) select { flex: 1; min-width: 0; height: 100%; padding: 0 2rem 0 .7rem; border: 0; outline-offset: -2px; background-position: right var(--lp-inset) center; font-size: .875rem; }
+/* The graphs of a source with several: previous, pick one, next. */
+.lp-graph-label { display: flex; align-items: center; padding: 0 var(--lp-inset); color: var(--ink-muted); }
+.lp-graph-bar .lp-button { width: var(--lp-bar-h); height: 100%; padding: 0; border-left: 1px solid var(--hairline); outline-offset: -2px; font-size: 1rem; }
+.lp-graph-bar .lp-button + select { border-left: 1px solid var(--hairline); }
 /* A caption that opens the source below it. */
 .linnet-playground .lp-summary { overflow: hidden; padding: .6rem var(--lp-inset) 0; color: var(--ink-muted); text-overflow: ellipsis; white-space: nowrap; }
 
@@ -234,7 +238,9 @@ body:has(.linnet-playground) .docs-toc { display: none; }
   .linnet-playground { --lp-float: 1.625rem; --lp-bar-h: 2.25rem; --lp-inset: .6rem; }
   .lp-preset-bar .lp-example { padding-left: 0; }
   .lp-preset-bar .lp-example > span { display: none; }
-  .linnet-playground .lp-example select { padding-left: var(--lp-inset); }
+  .linnet-playground :is(.lp-example, .lp-graph-bar) select { padding-left: var(--lp-inset); }
+  .lp-graph-label { display: none; }
+  .lp-graph-bar .lp-button:first-of-type { border-left: 0; }
   .lp-summary { display: none; }
   .lp-controls, .lp-unpin { top: auto; bottom: .25rem; font-size: .72rem; }
   .lp-editor { font: 400 .8125rem/1.25rem var(--font-mono); }

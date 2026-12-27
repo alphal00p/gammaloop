@@ -2,7 +2,8 @@ use kurbo::{BezPath, ParamCurve, ParamCurveNearest, PathSeg, Point};
 use roxmltree::Document;
 
 use super::*;
-use crate::overlays::{COLOR_CUT, COLOR_SEAM};
+use crate::overlays::{COLOR_CUT, COLOR_SEAM, SEAM_CLEARANCE};
+use crate::svg::overlays;
 
 const TRIANGLE: &str = r#"digraph {
   ext [style=invis];
@@ -1055,7 +1056,6 @@ fn mistakes_are_explained() {
     );
     assert!(error("// nothing yet").contains("expected `digraph` or `graph`"));
     assert!(error("digraph { }").contains("empty"));
-    assert!(error("digraph { a; } digraph { b; }").contains("one graph"));
     let long: String = (0..300).map(|i| format!("n{i} -> n{};", i + 1)).collect();
     assert!(error(&format!("digraph {{ {long} }}")).contains("400"));
 
@@ -2759,5 +2759,524 @@ fn edge_repulsion_widens_bubbles() {
             widths[0] < widths[1] && widths[1] < widths[2],
             "{solver} {base}: {widths:?}"
         );
+    }
+}
+
+/// A cross-section whose four parallel gluons from `a` to `u` fan out beyond
+/// `a`, the leftmost one even beyond the seam tips of its strip.
+const FOUR_COILS_LEFT: &str = r#"digraph cross_section {
+  ext [style=invis];
+
+  ext -> a [is_cut=1, label="p_1"];
+  ext -> b [is_cut=2, label="p_2"];
+  c -> ext [is_cut=1, label="p_1"];
+  d -> ext [is_cut=2, label="p_2"];
+
+  a -> c [cut=R, label="k_1"];
+  b -> d [cut=R, label="k_2"];
+  u -> v [cut=R, label="k_3", style=coil];
+
+  a -> u [style=coil];
+  a -> u [style=coil];
+  a -> u [style=coil];
+  a -> u [style=coil];
+  u -> b [style=coil];
+  c -> v [style=coil];
+  v -> d [style=coil];
+}"#;
+
+/// The same cross-section with its four parallel gluons on the right.
+const FOUR_COILS_RIGHT: &str = r#"digraph cross_section {
+  ext [style=invis];
+
+  ext -> a [is_cut=1, label="p_1"];
+  ext -> b [is_cut=2, label="p_2"];
+  c -> ext [is_cut=1, label="p_1"];
+  d -> ext [is_cut=2, label="p_2"];
+
+  a -> c [cut=R, label="k_1"];
+  b -> d [cut=R, label="k_2"];
+  u -> v [cut=R, label="k_3", style=coil];
+
+  a -> u [style=coil];
+  u -> b [style=coil];
+  c -> v [style=coil];
+  c -> v [style=coil];
+  c -> v [style=coil];
+  c -> v [style=coil];
+  v -> d [style=coil];
+}"#;
+
+/// Least angle, in degrees, between an internal edge and the seam ray.
+const SEAM_MARGIN: f64 = 10.0;
+
+/// The angle swept from the seam ray to `point` in the annulus' direction, in
+/// `[0, 360)` degrees.
+fn seam_turn(transform: &AnnulusTransform, [x, y]: [f64; 2]) -> f64 {
+    let angle = y.atan2(x).to_degrees() - transform.seam_angle_deg;
+    (angle * f64::from(transform.direction)).rem_euclid(360.0)
+}
+
+/// `points`, in order along an internal edge, stay clear of the seam ray and
+/// sweep around the annulus without jumping across it.
+fn assert_clear_of_seam(transform: &AnnulusTransform, points: &[[f64; 2]], context: &str) {
+    let turns: Vec<_> = points.iter().map(|&p| seam_turn(transform, p)).collect();
+    for (&turn, point) in turns.iter().zip(points) {
+        assert!(
+            (SEAM_MARGIN..=360.0 - SEAM_MARGIN).contains(&turn),
+            "{context}: {point:?} lies {turn} degrees past the seam"
+        );
+    }
+    for pair in turns.windows(2) {
+        assert!(
+            (pair[1] - pair[0]).abs() < 60.0,
+            "{context}: jumps from {} to {} degrees",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
+/// Points sampled along every segment of an SVG path.
+fn path_points(d: &str) -> Vec<[f64; 2]> {
+    (BezPath::from_svg(d).unwrap().segments())
+        .flat_map(|segment| (0..=8).map(move |step| segment.eval(f64::from(step) / 8.0)))
+        .map(|point| [point.x, point.y])
+        .collect()
+}
+
+fn is_internal(playground: &Playground, edge: usize) -> bool {
+    let record = &playground.strip.edges[edge];
+    record.source.is_some() && record.sink.is_some()
+}
+
+/// Both copies of every initial-state leg end at one point on the seam ray.
+fn assert_seam_closed(transform: &AnnulusTransform, seams: &[[usize; 2]], tips: &[[f64; 2]]) {
+    let (sin, cos) = transform.seam_angle_deg.to_radians().sin_cos();
+    for &[left, right] in seams {
+        let (a, b) = (tips[left], tips[right]);
+        assert!(
+            distance(a, b) < 1e-6,
+            "legs {left} and {right}: {a:?} != {b:?}"
+        );
+        let along = a[0] * cos + a[1] * sin;
+        let across = a[1] * cos - a[0] * sin;
+        assert!(
+            along > 0.0 && across.abs() < 1e-6,
+            "{a:?} is off the seam ray"
+        );
+    }
+}
+
+/// Internal edges that bulge beyond the outermost vertex, and even beyond the
+/// seam tips of the strip, stay inside the annulus without wrapping across its
+/// seam, in the live view and in the exported drawing alike, and the seam legs
+/// still meet on the seam ray. Layered layouts, which end their legs at the
+/// outermost vertices and run an internal edge right along them, move the
+/// seam out beyond every vertex and edge.
+#[test]
+fn bulging_edges_stay_clear_of_the_annulus_seam() {
+    for dot in [FOUR_COILS_LEFT, FOUR_COILS_RIGHT] {
+        for solver in ["impred", "layered"] {
+            let mut playground = open(dot, solver, json!({})).unwrap();
+            settle(&mut playground);
+            assert_clear_annulus(&mut playground, &format!("{solver} {dot}"));
+        }
+    }
+}
+
+/// The checks of [`bulging_edges_stay_clear_of_the_annulus_seam`] on a settled
+/// drawing with an annulus.
+fn assert_clear_annulus(playground: &mut Playground, context: &str) {
+    let annulus = playground.annulus().unwrap().clone();
+    let fitted = overlays::resolve_annulus(&playground.strip, &annulus).unwrap();
+    let [left, right] = fitted.seam_xs();
+    let strip_xs = (playground.strip.carriers.iter().enumerate())
+        .filter(|&(edge, _)| is_internal(playground, edge))
+        .flat_map(|(_, carrier)| carrier.iter().map(|point| point[0]))
+        .chain((0..playground.strip.nodes.len()).map(|node| playground.strip.node(node)[0]));
+    for x in strip_xs {
+        assert!(
+            left < x && x < right,
+            "{context}: {x} lies outside ({left}, {right})"
+        );
+        assert!((fitted.x_core_left..=fitted.x_core_right).contains(&x));
+    }
+
+    // The exported drawing.
+    let (laid, transform) =
+        overlays::transform_laid_to_annulus(&playground.strip, &annulus).unwrap();
+    for (edge, carrier) in laid.carriers.iter().enumerate() {
+        if is_internal(playground, edge) {
+            let context = format!("{context}: exported edge {edge}");
+            assert_clear_of_seam(&transform, carrier, &context);
+        }
+    }
+    for (node, at) in laid.nodes.iter().enumerate() {
+        let at = at.pos.as_ref().map(|pos| [pos.x, pos.y]).unwrap();
+        assert_clear_of_seam(
+            &transform,
+            &[at],
+            &format!("{context}: exported node {node}"),
+        );
+    }
+    let tips: Vec<_> = (laid.edges.iter())
+        .map(|edge| edge.pos.as_ref().map_or([0.0; 2], |pos| [pos.x, pos.y]))
+        .collect();
+    assert_seam_closed(&transform, &playground.seams, &tips);
+    let svg = playground
+        .render_svg(SvgOptions {
+            annulus: true,
+            interactive: false,
+        })
+        .unwrap();
+    Document::parse(&svg).unwrap();
+
+    // The live view.
+    playground.set_roll(1.0);
+    let (frame, _) = settled_frame(playground);
+    let transform = playground.transform.clone().unwrap();
+    let ends = [transform.seam_xs(), fitted.seam_xs()];
+    assert!(
+        distance(ends[0], ends[1]) < 1e-9,
+        "the live fit is the exported one"
+    );
+    for (edge, path) in frame.paths.iter().enumerate() {
+        if is_internal(playground, edge) {
+            let points = path_points(path.hit.as_deref().unwrap_or(&path.d));
+            let context = format!("{context}: live edge {edge}");
+            assert_clear_of_seam(&transform, &points, &context);
+        }
+    }
+    assert_seam_closed(&transform, &playground.seams, &frame.edges);
+    // Frames round their coordinates, and layered vertices sit on the rails.
+    let [inner, outer] = [transform.r_in, transform.r_out];
+    for (node, &[x, y]) in frame.nodes.iter().enumerate() {
+        assert!(
+            (inner - 1e-3..=outer + 1e-3).contains(&x.hypot(y)),
+            "{context}: live node {node} at {x}, {y} lies outside radii {inner}..{outer}"
+        );
+        assert_clear_of_seam(
+            &transform,
+            &[[x, y]],
+            &format!("{context}: live node {node}"),
+        );
+    }
+}
+
+/// Rolling such a strip into its annulus moves every vertex, edge handle and
+/// path continuously, without NaNs, and ends with the seam closed.
+#[test]
+fn bulging_edges_roll_continuously() {
+    let solvers = [FOUR_COILS_LEFT, FOUR_COILS_RIGHT]
+        .map(|dot| ["impred", "layered"].map(|solver| (dot, solver)));
+    for (dot, solver) in solvers.into_iter().flatten() {
+        let mut playground = open(dot, solver, json!({})).unwrap();
+        let strip = settle(&mut playground);
+        let mut previous = strip;
+        for step in 1..=50 {
+            playground.set_roll(f64::from(step) / 50.0);
+            let (frame, _) = settled_frame(&mut playground);
+            for path in &frame.paths {
+                assert!(!path.d.contains("NaN") && BezPath::from_svg(&path.d).is_ok());
+            }
+            let moved = (frame.nodes.iter().zip(&previous.nodes))
+                .chain(frame.edges.iter().zip(&previous.edges))
+                .map(|(next, last)| distance(*next, *last))
+                .fold(0.0, f64::max);
+            assert!(moved < 1.0, "{solver}: step {step} jumps by {moved}");
+            previous = frame;
+        }
+        let transform = playground.transform.clone().unwrap();
+        assert_seam_closed(&transform, &playground.seams, &previous.edges);
+    }
+}
+
+/// A plain graph, the cross-section with four parallel gluons, and an unnamed
+/// undirected graph, in one source.
+fn three_graphs() -> String {
+    format!("digraph first {{ a -> b; b -> c; c -> a; }}\n{FOUR_COILS_LEFT}\ngraph {{ x -- y; }}\n")
+}
+
+fn open_graph(dot: &str, graph: usize) -> Result<Playground> {
+    let request = json!({ "dot": dot, "graph": graph, "solver": "impred" });
+    Playground::from_json(request.to_string().as_bytes())
+}
+
+#[test]
+fn sources_with_several_graphs_list_them_and_draw_the_selected_one() {
+    let dot = three_graphs();
+    let description =
+        |playground: &Playground| serde_json::to_value(playground.describe()).unwrap();
+    let first = description(&open(&dot, "impred", json!({})).unwrap());
+    assert_eq!(first["graph_index"], 0);
+    assert_eq!(
+        first["graphs"],
+        json!([
+            { "index": 0, "name": "first", "nodes": 3, "edges": 3 },
+            { "index": 1, "name": "cross_section", "nodes": 6, "edges": 14 },
+            { "index": 2, "name": null, "nodes": 2, "edges": 1 },
+        ])
+    );
+    assert_eq!(first["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(first["supports_annulus"], false);
+
+    let second = open_graph(&dot, 1).unwrap();
+    let described = description(&second);
+    assert_eq!(described["graph_index"], 1);
+    assert_eq!(described["graphs"], first["graphs"]);
+    assert_eq!(described["nodes"].as_array().unwrap().len(), 6);
+    assert_eq!(described["supports_annulus"], true);
+    assert_eq!(second.seams.len(), 2);
+
+    // Editing out a trailing graph never selects one that is gone.
+    let past = description(&open_graph(&dot, 7).unwrap());
+    assert_eq!(past["graph_index"], 2);
+    assert_eq!(past["edges"].as_array().unwrap().len(), 1);
+
+    // A source with one graph lists just that one.
+    let single = description(&open(TRIANGLE, "impred", json!({})).unwrap());
+    assert_eq!(single["graph_index"], 0);
+    assert_eq!(single["graphs"].as_array().unwrap().len(), 1);
+}
+
+/// The exports of a drawing from a source with several graphs hold only the
+/// drawn one, so they reopen and typeset on their own.
+#[test]
+fn exports_of_one_of_several_graphs_hold_only_that_graph() {
+    let dot = three_graphs();
+    let mut playground = open_graph(&dot, 1).unwrap();
+    settle(&mut playground);
+    let pinned = playground.export_dot(Positions::Pinned).unwrap();
+    let frozen = playground.export_dot(Positions::All).unwrap();
+    let typst = playground.export_typst(true).unwrap();
+    for source in [pinned.as_str(), frozen.as_str(), embedded_dot(&typst)] {
+        let graphs = DotGraphSet::from_string(source).unwrap();
+        assert_eq!(graphs.set.len(), 1, "{source}");
+        assert_eq!(graphs.set[0].n_live(), 6, "{source}");
+    }
+    assert!(typst.contains("draw-annulus"), "{typst}");
+    let reopened = open(&frozen, "impred", json!({})).unwrap();
+    assert_eq!(reopened.seams, playground.seams);
+
+    for annulus in [false, true] {
+        let svg = (playground.render_svg(SvgOptions {
+            annulus,
+            interactive: false,
+        }))
+        .unwrap();
+        Document::parse(&svg).unwrap();
+    }
+    let mut plain = open_graph(&dot, 2).unwrap();
+    settle(&mut plain);
+    assert!(!plain.export_typst(false).unwrap().contains("cross_section"));
+}
+
+#[test]
+fn graphs_that_cannot_be_drawn_still_list_the_others() {
+    let long: String = (0..300).map(|i| format!("n{i} -> n{};", i + 1)).collect();
+    let dot = format!("digraph {{ a -> b; }} digraph {{ }} digraph {{ {long} }}");
+    let outline = |graph: usize| {
+        let request = json!({ "dot": dot, "graph": graph });
+        Outline::of_request(request.to_string().as_bytes()).unwrap()
+    };
+    assert!(open_graph(&dot, 0).is_ok());
+    let empty = open_graph(&dot, 1).err().unwrap().to_string();
+    assert!(empty.contains("empty"), "{empty}");
+    assert_eq!(outline(1).graph_index, 1);
+    assert_eq!(outline(1).graphs.len(), 3);
+    let large = open_graph(&dot, 2).err().unwrap().to_string();
+    assert!(large.contains("400"), "{large}");
+    assert_eq!(outline(2).graphs[2].nodes, 301);
+
+    // Sources that do not parse have no graphs to list.
+    for broken in ["", "// nothing yet", "digraph { a -> ; } digraph { b; }"] {
+        assert!(open_graph(broken, 0).is_err());
+        let request = json!({ "dot": broken });
+        assert_eq!(Outline::of_request(request.to_string().as_bytes()), None);
+    }
+}
+
+/// The source of one of several graphs is its own text, comments included, so
+/// that it never takes names that writing it out would give its legs.
+#[test]
+fn selected_graphs_keep_their_source_as_typed() {
+    let first = "digraph first { ext [style=invis]; ext -> ext0; ext0 -> z; }";
+    let second = "digraph second { /* kept } */ a [label=<<B>{</B>>]; // kept\n}";
+    let dot = format!("// before\n{first}\n# between {{\n{second}\n");
+    assert_eq!(open(first, "impred", json!({})).unwrap().dot, first);
+    let mut playground = open_graph(&dot, 0).unwrap();
+    assert_eq!(playground.dot, first);
+    assert_eq!(playground.strip.nodes.len(), 2);
+    assert_eq!(open_graph(&dot, 1).unwrap().dot, second);
+
+    // Exports, and extra edge attributes, write the graph out, legs and all.
+    settle(&mut playground);
+    for positions in [Positions::Pinned, Positions::All] {
+        let exported = playground.export_dot(positions).unwrap();
+        let reopened = open(&exported, "impred", json!({})).unwrap();
+        assert_eq!(reopened.strip.nodes.len(), 2, "{exported}");
+        assert_eq!(reopened.strip.edges.len(), 2, "{exported}");
+    }
+    let request = json!({
+        "dot": dot,
+        "graph": 0,
+        "edge_attributes": { "1": { "color": "red" } },
+    });
+    let attributed = Playground::from_json(request.to_string().as_bytes()).unwrap();
+    assert_eq!(attributed.strip.nodes.len(), 2, "{}", attributed.dot);
+}
+
+/// A leg moved off the seam by its own `shift` still meets its glued copy on
+/// the seam ray, in the exported drawing and in the live view.
+#[test]
+fn shifted_seam_legs_meet_their_copies_on_the_seam() {
+    let dot = FOUR_COILS_RIGHT.replace(
+        r#"ext -> b [is_cut=2, label="p_2"]"#,
+        r#"ext -> b [is_cut=2, label="p_2", shift="0.5,0"]"#,
+    );
+    for solver in ["impred", "layered"] {
+        let mut playground = open(&dot, solver, json!({})).unwrap();
+        settle(&mut playground);
+        let tip = |edge: usize| {
+            let pos = playground.strip.edges[edge].pos.as_ref().unwrap();
+            [pos.x, pos.y]
+        };
+        let left: Vec<_> = (playground.seams.iter())
+            .map(|&[a, b]| tip(a)[0].min(tip(b)[0]))
+            .collect();
+        assert!(
+            (left[0] - left[1]).abs() > 0.25,
+            "{solver}: the shifted leg ends off the seam: {left:?}"
+        );
+
+        let annulus = playground.annulus().unwrap().clone();
+        let (laid, transform) =
+            overlays::transform_laid_to_annulus(&playground.strip, &annulus).unwrap();
+        let tips: Vec<_> = (laid.edges.iter())
+            .map(|edge| edge.pos.as_ref().map_or([0.0; 2], |pos| [pos.x, pos.y]))
+            .collect();
+        assert_seam_closed(&transform, &playground.seams, &tips);
+
+        playground.set_roll(1.0);
+        let (frame, _) = settled_frame(&mut playground);
+        let transform = playground.transform.clone().unwrap();
+        assert_seam_closed(&transform, &playground.seams, &frame.edges);
+    }
+}
+
+/// A declared seam pair of an incoming and an outgoing leg ends incoming on
+/// the left seam and outgoing on the right one, as in Typst, however far a
+/// `shift` moves one tip past the other, and the fit moves continuously as it
+/// does.
+#[test]
+fn shifted_seam_pairs_keep_incoming_legs_on_the_left() {
+    for base in [FOUR_COILS_LEFT, FOUR_COILS_RIGHT] {
+        let mut previous: Option<[f64; 2]> = None;
+        for shift in ["1.285", "1.287", "1.5", "3"] {
+            let dot = base.replace(
+                r#"ext -> b [is_cut=2, label="p_2"]"#,
+                &format!(r#"ext -> b [is_cut=2, label="p_2", shift="{shift},0"]"#),
+            );
+            let mut playground = open(&dot, "layered", json!({})).unwrap();
+            settle(&mut playground);
+            let context = format!("layered shift {shift}: {base}");
+            let [left, right] = overlays::seam_legs(&playground.strip, &playground.seams);
+            for &[a, b] in &playground.seams {
+                let incoming = |edge: usize| playground.strip.edges[edge].source.is_none();
+                let (into, out) = if incoming(a) { (a, b) } else { (b, a) };
+                assert!(incoming(into) && !incoming(out), "{context}");
+                assert!(left.contains(&into) && right.contains(&out), "{context}");
+            }
+            let annulus = playground.annulus().unwrap().clone();
+            let seam = overlays::resolve_annulus(&playground.strip, &annulus)
+                .unwrap()
+                .seam_xs();
+            if let (Some(last), "1.287") = (previous, shift) {
+                assert!(
+                    distance(last, seam) < 0.05,
+                    "{context}: {last:?} -> {seam:?}"
+                );
+            }
+            previous = Some(seam);
+            assert_clear_annulus(&mut playground, &context);
+        }
+    }
+}
+
+/// A layered cross-section whose incoming and outgoing legs are pinned at
+/// `in_x` and `out_x`, with an internal gluon running straight along both
+/// vertices.
+fn pinned_legs(in_x: &str, out_x: &str) -> String {
+    format!(
+        r#"digraph {{
+  ext [style=invis];
+  a [pos="-1,0!"]; b [pos="-1,1!"];
+  ext -> a [is_cut=1, pos="{in_x},-1!"];
+  b -> ext [is_cut=1, pos="{out_x},-1!"];
+  a -> b [style=coil, pos="-1,0.5!"];
+}}"#
+    )
+}
+
+/// The seam keeps its clearance from an internal edge along the outermost
+/// vertex whether the seam tip ends on that vertex or just beyond it, and the
+/// drawing does not jump between the two.
+#[test]
+fn seam_tips_just_beyond_a_vertex_keep_the_edges_clear() {
+    let fits = ["-1", "-1.000001"].map(|leg_x| {
+        let mut playground = open(&pinned_legs(leg_x, "2"), "layered", json!({})).unwrap();
+        settle(&mut playground);
+        let annulus = playground.annulus().unwrap().clone();
+        let fitted = overlays::resolve_annulus(&playground.strip, &annulus).unwrap();
+        let [left, _] = fitted.seam_xs();
+        let coil = (playground.strip.carriers.iter().enumerate())
+            .filter(|&(edge, _)| is_internal(&playground, edge))
+            .flat_map(|(_, carrier)| carrier.iter().map(|point| point[0]))
+            .reduce(f64::min)
+            .unwrap();
+        assert!(
+            coil - left >= SEAM_CLEARANCE - 1e-9,
+            "{leg_x}: the coil at {coil} is within {} of the seam at {left}",
+            coil - left
+        );
+        assert_clear_annulus(&mut playground, leg_x);
+        let (laid, _) = overlays::transform_laid_to_annulus(&playground.strip, &annulus).unwrap();
+        (fitted.seam_xs(), laid.carriers)
+    });
+    let [(seam_on, carriers_on), (seam_beyond, carriers_beyond)] = fits;
+    assert!(
+        distance(seam_on, seam_beyond) < 1e-5,
+        "{seam_on:?} -> {seam_beyond:?}"
+    );
+    for (on, beyond) in carriers_on.iter().zip(&carriers_beyond) {
+        for (&p, &q) in on.iter().zip(beyond) {
+            assert!(distance(p, q) < 1e-4, "{p:?} -> {q:?}");
+        }
+    }
+}
+
+/// Seam tips that coincide fit the same strip as tips that nearly do: the
+/// strip falls back to a unit half-width only when nothing separates its ends.
+#[test]
+fn coinciding_seam_tips_fit_continuously() {
+    let fits = ["0", "0.000002"].map(|out_x| {
+        let mut playground = open(&pinned_legs("0", out_x), "layered", json!({})).unwrap();
+        settle(&mut playground);
+        let annulus = playground.annulus().unwrap().clone();
+        let fitted = overlays::resolve_annulus(&playground.strip, &annulus).unwrap();
+        assert_clear_annulus(&mut playground, out_x);
+        let (laid, _) = overlays::transform_laid_to_annulus(&playground.strip, &annulus).unwrap();
+        (fitted.seam_xs(), laid.carriers)
+    });
+    let [(seam_on, carriers_on), (seam_beside, carriers_beside)] = fits;
+    assert!(
+        distance(seam_on, seam_beside) < 1e-5,
+        "{seam_on:?} -> {seam_beside:?}"
+    );
+    for (on, beside) in carriers_on.iter().zip(&carriers_beside) {
+        for (&p, &q) in on.iter().zip(beside) {
+            assert!(distance(p, q) < 1e-4, "{p:?} -> {q:?}");
+        }
     }
 }

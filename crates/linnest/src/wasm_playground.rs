@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::svg::playground::{
-    catalog, Description, Frame, Playground, PlaygroundError, Positions, SvgOptions,
+    catalog, Description, Frame, Outline, Playground, PlaygroundError, Positions, SvgOptions,
 };
 
 thread_local! {
@@ -42,6 +42,15 @@ struct Created<'a> {
     #[serde(flatten)]
     description: Description<'a>,
     frame: Frame,
+}
+
+/// The reply of a failed `pg_create`, with the graphs of its source.
+#[derive(Serialize)]
+struct Refused {
+    ok: bool,
+    error: String,
+    #[serde(flatten)]
+    outline: Option<Outline>,
 }
 
 fn write_output(bytes: Vec<u8>) -> i32 {
@@ -110,10 +119,12 @@ pub extern "C" fn pg_catalog() -> i32 {
     write_json(&catalog())
 }
 
-/// Open a drawing from `{"dot", "solver", "options", "pins"}` JSON.
+/// Open a drawing from `{"dot", "graph", "solver", "options", "pins"}` JSON.
 ///
 /// The reply holds a nonzero `handle`, the drawing's description and its
-/// initial frame, or a message for the editor.
+/// initial frame, or a message for the editor. A failed reply still lists
+/// the graphs of the source, where it has any, so the reader can switch away
+/// from one that cannot be drawn.
 ///
 /// # Safety
 /// `pointer` must address `length` initialized bytes.
@@ -132,7 +143,13 @@ pub unsafe extern "C" fn pg_create(pointer: *const u8, length: usize) -> i32 {
     });
     let (playground, frame) = match opened {
         Ok(opened) => opened,
-        Err(error) => return write_error(&error),
+        Err(error) => {
+            return write_json(&Refused {
+                ok: false,
+                error: error.to_string(),
+                outline: Outline::of_request(request),
+            })
+        }
     };
     SESSIONS.with_borrow_mut(|sessions| {
         let index = sessions
