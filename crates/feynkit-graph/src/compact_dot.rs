@@ -10,6 +10,7 @@ use super::{
     Orientation, PartialStructure, ParticleId, SuBitGraph, SymbolicTensor, VertexId, VertexRuleId,
     VertexSlot, is_unit, symbols,
 };
+use feynkit_model::{VertexRole, VertexRule};
 use linnet::half_edge::subgraph::Inclusion;
 use std::sync::LazyLock;
 use symbolica::atom::AtomCore;
@@ -1159,24 +1160,31 @@ impl FeynmanDiagram {
         Ok(requested.map(|(_, rule)| rule))
     }
 
+    /// The model interactions, by index, whose particles are `signature`, sorted.
+    fn interactions_of<'a>(
+        model: &'a Model,
+        signature: &'a [ParticleId],
+    ) -> impl Iterator<Item = (usize, &'a VertexRule)> {
+        (model.vertex_rules().iter().enumerate()).filter(move |(_, rule)| {
+            let mut particles = rule.particles.clone();
+            particles.sort();
+            particles == signature
+        })
+    }
+
     /// The model interactions, by index, whose particles are `signature`, sorted, and
-    /// that `requested` allows.
+    /// that `requested` allows. A counterterm is never meant unless it is requested.
     pub(crate) fn compact_interaction_matches(
         model: &Model,
         signature: &[ParticleId],
         requested: Option<VertexRuleId>,
     ) -> Vec<usize> {
-        model
-            .vertex_rules()
-            .iter()
-            .enumerate()
-            .filter_map(|(id, rule)| {
-                let mut particles = rule.particles.clone();
-                particles.sort();
-                (particles == signature
-                    && requested.is_none_or(|requested| requested.index() == id))
-                .then_some(id)
+        Self::interactions_of(model, signature)
+            .filter(|(id, rule)| match requested {
+                Some(requested) => requested.index() == *id,
+                None => rule.role == VertexRole::Tree,
             })
+            .map(|(id, _)| id)
             .collect()
     }
 
@@ -1244,12 +1252,22 @@ impl FeynmanDiagram {
                     slots.extend(incident.into_iter().map(|(edge, source, _)| (edge, source)));
                 }
                 _ => {
+                    // The rules without a request that are no match are counterterms.
+                    let counterterms: Vec<_> = Self::interactions_of(model, &signature)
+                        .filter(|_| matches.is_empty() && requested.is_none())
+                        .map(|(_, rule)| format!("'{}'", rule.name))
+                        .collect();
+                    let found = if counterterms.is_empty() {
+                        format!("match {} model interactions", matches.len())
+                    } else {
+                        let names = counterterms.join(", ");
+                        format!("match no tree interaction (matching counterterms: {names})")
+                    };
                     return Err(DiagramError::InvalidDotAttribute {
                         target,
                         attribute: DotKeys::INT_ID,
                         value: format!(
-                            "incident particles match {} model interactions; specify a matching int_id{}",
-                            matches.len(),
+                            "incident particles {found}; specify a matching int_id{}",
                             if matches.is_empty() {
                                 " or the vertex numerator"
                             } else {

@@ -3689,7 +3689,7 @@ mod tests {
     use linnet::half_edge::remap::HedgeRemap;
     use linnet::half_edge::subgraph::{InternalSubGraph, ModifySubSet};
     use linnet::permutation::Permutation;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use spenso::network::library::symbolic::ETS;
     use spenso::network::parsing::ParseSettings as TensorParseSettings;
     use spenso::structure::abstract_index::AbstractIndex;
@@ -4351,6 +4351,88 @@ mod tests {
                 "{ambiguous_or_unknown}"
             );
         }
+    }
+
+    #[test]
+    fn compact_dot_takes_a_counterterm_only_if_it_is_named() {
+        let mut definition: Value = serde_json::from_str(PHI3).unwrap();
+        definition["schema_version"] = json!(2);
+        definition["orders"] = json!([
+            {"name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"}
+        ]);
+        definition["couplings"] =
+            json!([{"name": "GC", "expression": "2", "orders": [["CT", 1]], "value": null}]);
+        let lorentz = json!({"name": "L2", "spins": [1, 1], "structure": "1"});
+        definition["lorentz_structures"]
+            .as_array_mut()
+            .unwrap()
+            .push(lorentz);
+        let counterterm = |name: &str, legs: usize, lorentz: &str| {
+            json!({
+                "name": name, "particles": vec!["phi"; legs], "color_structures": ["1"],
+                "lorentz_structures": [lorentz], "couplings": [["GC"]],
+                "role": "ct_finite", "loop_order": 1
+            })
+        };
+        let rules = definition["vertex_rules"].as_array_mut().unwrap();
+        rules.insert(0, counterterm("CUBIC", 3, "L1"));
+        rules.push(counterterm("MASS", 2, "L2"));
+        let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let import = |[a, b, c]: [&str; 3]| {
+            let dot = format!(
+                r#"digraph insertion {{
+                    ext [style=invis];
+                    a [{a}]; b [{b}]; c [{c}];
+                    ext -> a [particle="phi"];
+                    a -> b [particle="phi"];
+                    a -> c [particle="phi"];
+                    c -> b [particle="phi"];
+                    b -> ext [particle="phi"];
+                }}"#
+            );
+            FeynmanDiagram::from_dot(model.clone(), &dot)
+        };
+        let rules = |diagram: &FeynmanDiagram| {
+            (diagram.vertices())
+                .map(|(_, vertex)| {
+                    let rule = model
+                        .vertex_rule_by_id(vertex.interaction.unwrap())
+                        .unwrap();
+                    rule.name.clone()
+                })
+                .collect::<Vec<_>>()
+        };
+        for (named, expected) in [
+            (["", "", "int_id=MASS"], ["V_1", "V_1", "MASS"]),
+            (
+                ["int_id=CUBIC", "", "int_id=MASS"],
+                ["CUBIC", "V_1", "MASS"],
+            ),
+            (["int_id=V_1", "", "int_id=MASS"], ["V_1", "V_1", "MASS"]),
+        ] {
+            let diagram = import(named).unwrap();
+            assert_eq!(rules(&diagram), expected);
+            // Written again, only the counterterms are named.
+            let short = (diagram.to_compact_dot_graph(&ExplicitFactors::default()))
+                .unwrap()
+                .debug_dot();
+            for (rule, count) in [("V_1", 0), ("CUBIC", 1), ("MASS", 1)] {
+                let count = count * expected.iter().filter(|name| **name == rule).count();
+                assert_eq!(short.matches(rule).count(), count, "{short}");
+            }
+            let read = FeynmanDiagram::from_dot(model.clone(), &short).unwrap();
+            assert_eq!(rules(&read), expected);
+        }
+
+        // No tree rule has two legs.
+        let error = import(["", "", ""]).unwrap_err().to_string();
+        for part in ["no tree interaction", "counterterms: 'MASS'); specify"] {
+            assert!(error.contains(part), "{error}");
+        }
+        let error = import(["", "", "int_id=CUBIC"]).unwrap_err().to_string();
+        assert!(error.contains("specify a matching int_id"), "{error}");
+        let numerator = import(["", "", r#"num="3""#]).unwrap();
+        assert_eq!(numerator.vertex(VertexId(2)).unwrap().interaction, None);
     }
 
     #[test]
