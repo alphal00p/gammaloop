@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use miniz_oxide::inflate::decompress_to_vec_zlib;
+use serde::de::IgnoredAny;
 
+use super::format::SCHEMA_VERSION;
 use super::{
     CouplingDefinition as Coupling, LorentzStructureDefinition as LorentzStructure, Model,
     ModelDefinition, Order, ParameterDefinition as Parameter, ParameterNature, ParameterType,
@@ -375,6 +377,9 @@ impl Model {
             }],
             functions: vec![],
             form_factors: vec![],
+            schema_version: SCHEMA_VERSION,
+            raw_ufo: IgnoredAny,
+            raw_ufo_error: IgnoredAny,
         };
         Self::new(definition).expect("built-in real scalar model must be valid")
     }
