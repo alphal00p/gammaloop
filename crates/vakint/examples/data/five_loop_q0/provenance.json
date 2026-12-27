@@ -1,70 +1,70 @@
 {
   "schema": "vakint.q0-coefficient-artifact-provenance.v1",
   "input": {
-    "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/physics/capture-enabled-physical-user-units-20261025/q0-optimized-capture-run1/run/result.symbolica",
+    "path": "result.symbolica",
     "sha256": "da909dc0b8f199a9ce46c27368bd2d1c88b277d72e765ab70f9a83680caa1212",
     "bytes": 6683821
   },
   "scientific_cold_completion": {
-    "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-cold-completion-parent-acceptance-20261027.json",
+    "path": "q0-cold-completion-parent-acceptance-20261027.json",
     "sha256": "c7f867c9d21562e99eb53232887ddcd115dbc3cbce12119bf372f3f25242a429",
     "bytes": 3432
   },
   "export_repair_plan": {
-    "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/export-metadata-repair1/plan.json",
+    "path": "export-metadata-repair1/plan.json",
     "sha256": "be8b021abab680b9e30f494b60a9e117321d8d989fb3e2370612e0dddfd9b4fa"
   },
   "export_repair_sources": [
     {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/export-metadata-repair1/finalize_exports.py",
+      "path": "finalize_exports.py",
       "sha256": "7cb104343e758867160a8b9aba40efe288ee152cb909e6eebcfeaa13023f42c9",
       "bytes": 13183
     },
     {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/export-metadata-repair1/control_exports.py",
+      "path": "control_exports.py",
       "sha256": "d6e8d0c49adbe70bd9c59d674802f4976d05de856b6762f1cff6094b1c5c7e63",
       "bytes": 8627
     },
     {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/export-metadata-repair1/checked_number.py",
+      "path": "checked_number.py",
       "sha256": "a10a24034d20ca0851bef20c2066b2ed27514f38b392043b5fce5394900852cd",
       "bytes": 13543
     },
     {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/export-metadata-repair1/lossless_json.py",
+      "path": "lossless_json.py",
       "sha256": "9f434160e2ad18adb745aa12d286454e890064a4feb24543ef1998080e547d9f",
       "bytes": 8081
     },
     {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/export-metadata-repair1/validate_actual.py",
+      "path": "validate_actual.py",
       "sha256": "d4e9758a03ce3a44315aa5d67802f5c99cffc0a63ef487de75e403c99f4d54c1",
       "bytes": 15054
     }
   ],
   "corrected_reproducible_generator_sources": [
     {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/export-metadata-repair1/generate_corrected_zero_storage.py",
+      "path": "generate_corrected_zero_storage.py",
       "sha256": "3e3fddf114ea743f0e6319f850034e76c46f0389f52ce38168cd75aa4ba9f37b",
       "bytes": 15133
     },
     {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/export-metadata-repair1/factorwise_series.py",
+      "path": "factorwise_series.py",
       "sha256": "1e5037aea8af8421b80d5af55dcdc71a7223ef9bd36ee2400630b156d2148af6",
       "bytes": 21497
     },
     {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/export-metadata-repair1/lossless_json.py",
+      "path": "lossless_json.py",
       "sha256": "9f434160e2ad18adb745aa12d286454e890064a4feb24543ef1998080e547d9f",
       "bytes": 8081
     }
   ],
   "actual_postprocess_host": {
-    "path": "/shared/codex-1/vakint_rustred/workspace/build/vakint-combined-cache-monitor-a7f/ci-optim/libvakint_hepkit_standalone.so",
+    "path": "libvakint_hepkit_standalone.so",
     "sha256": "67937cb5291d0470f9f6475fc856240584af7ac7c3f2ef109c452adcd59209bb",
     "bytes": 211219392
   },
   "host_literal03_proof": {
-    "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/combined-vakint-cache-monitor-20261027/native-API-literal-03-successor-proof.json",
+    "path": "native-API-literal-03-successor-proof.json",
     "sha256": "3594051153ec57b23122f11d58350a8a5d5bbba31e3b96fa548f0f0448b88d2f",
     "bytes": 112947
   },
@@ -79,22 +79,22 @@
   "scientific_coefficient_evaluations_repeated": 0,
   "original_scientific_producer": {
     "plan": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/factorwise-successor1/plan.json",
+      "path": "factorwise-successor1/plan.json",
       "sha256": "72bc3196773bfaca0b956b4d66f9dec6a91c1a46d8e7b627956498a0fcb2646e",
       "bytes": 19413
     },
     "root_go": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/factorwise-successor1/root-go.json",
+      "path": "root-go.json",
       "sha256": "2b8b5d87e5a0701eada4789339ed3b50e2462d2952e87d5e25f0197801b322ca",
       "bytes": 1194
     },
     "receipt": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/factorwise-successor1/control-run1/receipt.json",
+      "path": "receipt.json",
       "sha256": "20023e29ef99d5778bf265a23d92b2eaabd6a3d7be36bbe8f1be4c476a66b2b6",
       "bytes": 1597
     },
     "log": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/factorwise-successor1/control-run1/run.log",
+      "path": "run.log",
       "sha256": "c32661b59eec350666778ecfaee58aaa5abf5ec85875eb407363d816a9d8daa7",
       "bytes": 6013
     },
@@ -8682,7 +8682,7 @@
       "meaning": "checked nonzero 998-bit export accuracy plus decimal formatting; not the unsaved raw332-digit ball"
     },
     "EulerGamma_display_source": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/validation/q0-master-coefficient-artifacts-20261027/tiny-api-probe1/result.json",
+      "path": "result.json",
       "sha256": "da8165c62edc12adc34ac747a92fff645423f2e588ed08b4e63f6c99920a2883",
       "bytes": 4778
     },

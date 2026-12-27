@@ -9536,8 +9536,8 @@
       "bytes": 1245099
     },
     "producer-update.json": {
-      "sha256": "57115589cc5c12dbc3500660c94bb4675736cec6244f932f5efc9c39b98669b3",
-      "bytes": 259862
+      "sha256": "7baa8af7871b47e75d151063a4e9090f60f94eb7a15a241f71a91d5239a413c2",
+      "bytes": 230203
     }
   },
   "producer_update": "producer-update.json",

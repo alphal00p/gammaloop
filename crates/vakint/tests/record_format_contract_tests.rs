@@ -3505,13 +3505,16 @@ fn a_marked_three_loop_massive_tadpole_through_the_vacuum_entry() {
 
 /// Every unique v3 record under the roots of `VAKINT_TEST_RECORD_ROOTS`
 /// (colon-separated; files `*.record.txt` and `input.txt`) through
-/// validation only (`from_text`), on the roots
-/// `/common/build-cache/ben/consol:/common/ben/beta/results/consolidation/wh-fixtures`
+/// validation only (`from_text`), on two roots: the producer's record
+/// directory, then its fixture export
 /// (LIVE: 2,633 unique v3 records on 2026-11-21, 3,126 later the same day;
 /// the total is printed, not pinned; files under a directory named
 /// `controls`, the producer's control inputs, are validated apart, each
 /// against its pinned outcome in `CONTROLS`: exactly those 4 files, 2
-/// accepted and 2 refused by the named rules). The 22 records of `REFUSED`
+/// accepted and 2 refused by the named rules). The first root is the folder
+/// that contains `u7b/` (and `pick8/`, as FIXTURE_MANIFEST.tsv expects),
+/// because the records of `REFUSED` are looked up below the roots. The 22
+/// records of `REFUSED`
 /// (one-loop remainders whose only line left is the closing massive line: a
 /// massive tadpole, the producer's designed decline vakint:all_massive,
 /// dumped before the vakint call) are, while present, refused with the
@@ -3535,30 +3538,30 @@ fn every_production_record_validates() {
     };
     // the 22 all-massive tadpoles of 2026-11-21 (dumps written before the
     // vakint call): each, while present, must be refused with ALL_MASSIVE;
-    // no other record may be refused
+    // no other record may be refused (paths relative to a record root)
     const REFUSED: [&str; 22] = [
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/child/B_self_energy_L3_169-id2-3472259-001081.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/child/B_self_energy_L3_169-id2-3472259-001106.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_032-id4-3472259-000277.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_072-id4-3472259-000467.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_072-id4-3472259-000507.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_101-id4-3472259-000731.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_105-id4-3472259-000732.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_163-id3-3472259-001044.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_164-id3-3472259-001045.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_266-id4-3472259-001483.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_266-id4-3472259-001552.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_271-id3-3472259-001539.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_272-id3-3472259-001540.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_273-id3-3472259-001555.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_274-id3-3472259-001559.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_275-id3-3472259-001575.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_276-id3-3472259-001576.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_353-id3-3472259-001874.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_354-id3-3472259-001875.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/rv-b-L4-check/records/root/B_self_energy_L4_0049-id8-1914352-000159.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/rv-b-L4-check/records/root/B_self_energy_L4_0100-id8-1914352-000216.record.txt",
-        "/common/build-cache/ben/consol/u7b/runs/rv-b-L4-check/records/root/B_self_energy_L4_0100-id8-1914352-000274.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/child/B_self_energy_L3_169-id2-3472259-001081.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/child/B_self_energy_L3_169-id2-3472259-001106.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_032-id4-3472259-000277.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_072-id4-3472259-000467.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_072-id4-3472259-000507.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_101-id4-3472259-000731.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_105-id4-3472259-000732.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_163-id3-3472259-001044.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_164-id3-3472259-001045.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_266-id4-3472259-001483.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_266-id4-3472259-001552.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_271-id3-3472259-001539.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_272-id3-3472259-001540.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_273-id3-3472259-001555.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_274-id3-3472259-001559.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_275-id3-3472259-001575.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_276-id3-3472259-001576.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_353-id3-3472259-001874.record.txt",
+        "u7b/runs/b2-a-L3-check-dump/records/root/B_self_energy_L3_354-id3-3472259-001875.record.txt",
+        "u7b/runs/rv-b-L4-check/records/root/B_self_energy_L4_0049-id8-1914352-000159.record.txt",
+        "u7b/runs/rv-b-L4-check/records/root/B_self_energy_L4_0100-id8-1914352-000216.record.txt",
+        "u7b/runs/rv-b-L4-check/records/root/B_self_energy_L4_0100-id8-1914352-000274.record.txt",
     ];
     let roots =
         wh_fixtures::required_env("VAKINT_TEST_RECORD_ROOTS", "the producer's record roots");
@@ -3644,7 +3647,12 @@ fn every_production_record_validates() {
         CONTROLS.len(),
         "the control records: {controls:?}"
     );
-    let pinned = REFUSED
+    let refused_paths = roots
+        .to_string_lossy()
+        .split(':')
+        .flat_map(|root| REFUSED.map(|p| PathBuf::from(root).join(p)))
+        .collect::<Vec<_>>();
+    let pinned = refused_paths
         .iter()
         .filter_map(|p| std::fs::read_to_string(p).ok())
         .collect::<std::collections::BTreeSet<_>>();
@@ -3767,11 +3775,14 @@ fn every_production_record_validates() {
         unexpected.is_empty(),
         "a refusal other than the pinned all-massive tadpoles: {unexpected:?}"
     );
-    for p in REFUSED {
+    for p in &refused_paths {
         if let Ok(text) = std::fs::read_to_string(p) {
             match FactorizedNumerator::from_text(&text) {
                 Err(FactorizedError::Closure { detail }) if detail.starts_with(ALL_MASSIVE) => {}
-                other => panic!("{p}: no longer the all-massive refusal: {other:?}"),
+                other => panic!(
+                    "{}: no longer the all-massive refusal: {other:?}",
+                    p.display()
+                ),
             }
         }
     }

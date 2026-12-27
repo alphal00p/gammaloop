@@ -1,7 +1,7 @@
 {
  "schema": "vakint.benchmark-receipt.v4",
  "installed_utc": "2026-11-13T03:03:13+00:00",
- "data_root": "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/bench-refresh-xd",
+ "data_root": "bench-refresh-xd",
  "data_git": {
   "commit": "1be01449faa147961261d805280fc207afe5293e",
   "branch": "HEAD",
@@ -36,7 +36,7 @@
  "neutral_paths": "^(crates/vakint/docs/.+|crates/vakint/external_data\\.typ|crates/vakint/AGENTS\\.md|nix/rust-workspace\\.nix|crates/vakint/data/(?![0-9]+L/ibps/).+)$",
  "value_files": "^(masters/[^/]+/(numerical|symbolic)\\.json|constants\\.json|coefficient-supplement\\.json|numerical-precision-supplement\\.json|coverage\\.json|producer-update\\.json|README\\.md|ibps/README\\.md|provenance/(?!refinement-layer\\.json$).+)$",
  "host": {
-  "hostname": "itphlies",
+  "hostname": "benchmark-host",
   "cpu_model": "AMD EPYC 9754 128-Core Processor",
   "logical_cpus": 384,
   "cpus_used": [
@@ -108,10 +108,10 @@
   "5L-P105-dot rustred.full.default"
  ],
  "pending_exception": null,
- "suite_sha256": "7b3cb7d4e806198f4b787d8caddcc346302445c39712bfb056afefb34205cdbc",
- "graphs_sha256": "4f491de85dd8d9d116230ef0b509d5e5b88ee3d40f62fae7ad1e40ce35f0be3d",
- "tables_sha256": "c24ad71829da4b9dcdc08a666c461c3a0717a8ef198194a43cc087ea0b4ea21f",
+ "suite_sha256": "23f8a9562c085eff5c9aae57654b8547f7e3f99482cecabfdee147502f09c374",
+ "graphs_sha256": "24385f36c52ac2f65ee1fe4f486d250f9cbb7a3428dd383cabe37a48280af390",
+ "tables_sha256": "eeab8cc3b2c790decce477099225327295a8255794eb643e5d53f9b014b9fa39",
  "tables_content_sha256": "80266da44069c73497bb80a57afae66127c75e1f73f55859354a383b91961ad6",
- "tables_md_sha256": "a96fc6d5778d4a4506c16ac18f3944552ccd34be6de1fa5a593dc877fbfec757",
- "pdf_sha256": "65125e719cdb200c48989b7997f258c761c17126e6a7e3cf043931ed1aa92a3b"
+ "tables_md_sha256": "d943022e8bd6e29bf4764ae7d023822df636f52940469d07c3fdaaab3c4e6111",
+ "pdf_sha256": "9389a5f46d5b7a57460ac5e383dd7ba25c9a23c9d9eb94285c4803bfbe3a0b97"
 }

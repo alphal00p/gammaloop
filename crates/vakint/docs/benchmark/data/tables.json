@@ -12700,7 +12700,7 @@
  "content_sha256": "80266da44069c73497bb80a57afae66127c75e1f73f55859354a383b91961ad6",
  "status": "final",
  "generated_utc": "2026-11-13T03:03:07Z",
- "data_root": "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/bench-refresh-xd",
+ "data_root": "bench-refresh-xd",
  "data_git": {
   "commit": "1be01449faa147961261d805280fc207afe5293e",
   "tree": "e1fefefae5d037946a85b6fbee4f44290929899c",

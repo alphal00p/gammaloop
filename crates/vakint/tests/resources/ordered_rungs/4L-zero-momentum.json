@@ -12,7 +12,7 @@
   },
   "data": {
     "manifest_sha256": "028b4e66affca59138c7913c0ee718de6a4d07913e9a88bd905bd5d850e902f2",
-    "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/external-light-profile-v2-20261027",
+    "path": "external-light-profile-v2-20261027",
     "version": "v0.1.2"
   },
   "numerical_reference": {
@@ -365,7 +365,7 @@
     "status": "qualified scientific source reference: final-source optimized full CI pair passed with fresh graph preparation and exact retained/numerical/golden assertions; independent performance qualification remains a separate scope",
     "selection": "first completed Ordered report; deterministic recorded values, with no reevaluation or selection by speed or precision",
     "collector_report": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-zero-asymmetric-release-01/sample-01/ordered/work/L4-zero-momentum-ordered/report.json",
+      "path": "L4-zero-momentum-ordered/report.json",
       "bytes": 28024,
       "sha256": "55f82aa48d8ced49dac61aeeeb94cf764a6cf11bbcd3ee1ca9fbc75354706715"
     },
@@ -387,17 +387,17 @@
     "precision_floor": "214 is the observed conservative regression floor, distinct from the requested 215 source cap; runtime source-aware capping remains based on the selected request rather than achieved digits",
     "prepared_input": {
       "manifest": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-zero-prepare-01/work/input-L4-zero-momentum/prepared-input.json",
+        "path": "input-L4-zero-momentum/prepared-input.json",
         "bytes": 2207,
         "sha256": "dc729bc3ce5863bc762e3e98c2f73494e4c5c4edc9ac8344457018bf2e485d9e"
       },
       "input": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-zero-prepare-01/work/input-L4-zero-momentum/vakint-input.symbolica",
+        "path": "input-L4-zero-momentum/vakint-input.symbolica",
         "bytes": 36095,
         "sha256": "1b2d0500b557a43def79b51b1a583a0126dfad3308bdb5c56908bc2419639d4e"
       },
       "nonzero_conditions": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-zero-prepare-01/work/input-L4-zero-momentum/projector-conditions.symbolica",
+        "path": "input-L4-zero-momentum/projector-conditions.symbolica",
         "bytes": 0,
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       }
@@ -406,13 +406,13 @@
     "initial_completed_reference_reports": [
       {
         "arm": "dfs",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-zero-asymmetric-release-01/sample-01/dfs/work/L4-zero-momentum-dfs/report.json",
+        "path": "L4-zero-momentum-dfs/report.json",
         "bytes": 27521,
         "sha256": "3abfd744ce7acf1b7793ccc51f6aaa63c1e49ff3b8db83d236198bb6af0d1cc5"
       },
       {
         "arm": "ordered",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-zero-asymmetric-release-01/sample-01/ordered/work/L4-zero-momentum-ordered/report.json",
+        "path": "L4-zero-momentum-ordered/report.json",
         "bytes": 28024,
         "sha256": "55f82aa48d8ced49dac61aeeeb94cf764a6cf11bbcd3ee1ca9fbc75354706715"
       }
@@ -426,54 +426,54 @@
       "actual_guarded_case_worker_count": 1,
       "engine_reports": {
         "dfs": {
-          "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-functional-ci-b457-01/evidence/L4-ZeroMomentumMetric/dfs/report.json",
+          "path": "dfs/report.json",
           "bytes": 26808,
           "sha256": "a75f9d628e381a9dbfdbc1fb928b1b9fd2fcfbc6ebd9a07ba002daef460d7bc1"
         },
         "ordered": {
-          "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-functional-ci-b457-01/evidence/L4-ZeroMomentumMetric/ordered/report.json",
+          "path": "ordered/report.json",
           "bytes": 26803,
           "sha256": "78ea755e5cb8118dd7bb025ec5253bdcfb410bf9a3e5496689097beae9e5dec2"
         }
       },
       "build_receipt": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/build/release-b457b1edb-tests/build-receipt.json",
+        "path": "release-b457b1edb-tests/build-receipt.json",
         "bytes": 5232,
         "sha256": "77a89de0bafdc12b9db93dce7e6f605c7f558c6cef724adfdea8a6f30ff7076d"
       },
       "launch": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-functional-ci-b457-01/zero/guard/launch.json",
+        "path": "zero/guard/launch.json",
         "bytes": 1147,
         "sha256": "d8f6c4b9d8bb1d0a83091f52a8bea8efa02f19429d036b9c04eb0a1cf256561f"
       },
       "completion": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-functional-ci-b457-01/zero/guard/completion.json",
+        "path": "zero/guard/completion.json",
         "bytes": 183,
         "sha256": "7e4467ec9e07f59231f80fe62a189b9140c866b80496103b228680a5225106a6"
       },
       "stdout": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-functional-ci-b457-01/zero/guard/stdout.log",
+        "path": "stdout.log",
         "bytes": 169,
         "sha256": "273792bc35152f46c8e21a0ed84691beda22801e98a7cc0c6d9bea5bed8b550d"
       },
       "functional_summary": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-functional-ci-b457-01/zero/functional-summary.json",
+        "path": "functional-summary.json",
         "bytes": 7158,
         "sha256": "7cb86b4c87086826b424b1d59e7ad9dc17a90fc83ad9b0485c9a7c902e5e9172"
       },
       "prepared_input": {
         "manifest": {
-          "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-functional-ci-b457-01/evidence/L4-ZeroMomentumMetric/input/prepared-input.json",
+          "path": "input/prepared-input.json",
           "bytes": 2207,
           "sha256": "5bc23d43ea61cee38500f40e973d82a2a66d5602e399f4a8014ca46a26129e2b"
         },
         "input": {
-          "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-functional-ci-b457-01/evidence/L4-ZeroMomentumMetric/input/vakint-input.symbolica",
+          "path": "input/vakint-input.symbolica",
           "bytes": 36095,
           "sha256": "1b2d0500b557a43def79b51b1a583a0126dfad3308bdb5c56908bc2419639d4e"
         },
         "nonzero_conditions": {
-          "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-functional-ci-b457-01/evidence/L4-ZeroMomentumMetric/input/projector-conditions.symbolica",
+          "path": "input/projector-conditions.symbolica",
           "bytes": 0,
           "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         }

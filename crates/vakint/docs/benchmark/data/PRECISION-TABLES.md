@@ -1,6 +1,6 @@
 # Precision of vakint’s master coefficients and results
 
-**FINAL** · data tree /shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/bench-refresh-xd (git 1be01449faa1, tree e1fefefae5d0) · v0.2.3 root manifest `d2a1c58217e732f7` · 4L constants `1338cfe501ffb516` · 5L values build 2026-11-10T07:24:14Z (producer-update `7123159fa77a963d`) · generated 2026-11-13T03:03:07Z · tables `80266da44069c734`
+**FINAL** · data tree bench-refresh-xd (git 1be01449faa1, tree e1fefefae5d0) · v0.2.3 root manifest `d2a1c58217e732f7` · 4L constants `1338cfe501ffb516` · 5L values build 2026-11-10T07:24:14Z (producer-update `7123159fa77a963d`) · generated 2026-11-13T03:03:07Z · tables `80266da44069c734`
 
 🟢 **S** exact, in periods vakint evaluates at any requested precision · 🟠 **S\*(X)** exact, but contains periods vakint has to at most X digits · 🔴 **N(X)** numerical only, at most X digits · — not available. X = worst-case digits, rounded down.
 

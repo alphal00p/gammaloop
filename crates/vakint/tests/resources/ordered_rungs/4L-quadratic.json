@@ -12,7 +12,7 @@
   },
   "data": {
     "manifest_sha256": "028b4e66affca59138c7913c0ee718de6a4d07913e9a88bd905bd5d850e902f2",
-    "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/external-light-profile-v2-20261027",
+    "path": "external-light-profile-v2-20261027",
     "version": "v0.1.2"
   },
   "numerical_reference": {
@@ -353,7 +353,7 @@
     "status": "scientific reference validated by completed Ordered numerical evaluation and exact saved DFS retained-expression equality; fresh full Ordered CI wall qualification remains pending",
     "selection": "the single authorized current-source Ordered numerical run; values copied verbatim without numerical reevaluation or choice by performance",
     "collector_report": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-ordered-numeric-222-01/work/L4-quadratic-ordered/report.json",
+      "path": "L4-quadratic-ordered/report.json",
       "bytes": 27703,
       "sha256": "8c90946e04b6a2b50684cc5ae62779b6bfc7e1e34da3b2f1e454239bad2b8fb5"
     },
@@ -370,43 +370,43 @@
       "profile_contract": "caller must build --release with no profile overrides; debug_assertions is not compiler-profile introspection"
     },
     "build_receipt": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/build/release-222df4cb1/example/build-receipt.json",
+      "path": "example/build-receipt.json",
       "bytes": 5761,
       "sha256": "fe6a42fe1f793ee38f2ab77509da3c63ebf46020237bc71bf869a2c733b76b42"
     },
     "launch": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-ordered-numeric-222-01/guard/launch.json",
+      "path": "L4-quadratic-ordered-numeric-222-01/guard/launch.json",
       "bytes": 1619,
       "sha256": "d912717daad4d9ebabf9cee8a22d5a4711afad9c31007a672599d232afae3529"
     },
     "completion": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-ordered-numeric-222-01/guard/completion.json",
+      "path": "L4-quadratic-ordered-numeric-222-01/guard/completion.json",
       "bytes": 184,
       "sha256": "27c29ec6ab177524b1f21e7014f0f398dc9a59f15aff5e09ccee86fa704d0506"
     },
     "completion_validation": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-ordered-numeric-222-01/completion-validation.json",
+      "path": "completion-validation.json",
       "bytes": 2876,
       "sha256": "c19f05d5f85db6e0a5562f0176362f4f94cf0f3df3ab0c665b22ad93e8aa9719"
     },
     "exact_saved_depth_first_reference": {
       "proof": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-saved-pair-current222-proof-01/proof/functional-pair.json",
+        "path": "functional-pair.json",
         "bytes": 1342,
         "sha256": "56f6cf733474741f913cf4d1508b08b7c42857ca54cf7ab53adfad5ec5136f45"
       },
       "depth_first_report": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-dfs-manual-reference-047-01/work/L4-quadratic-dfs/report.json",
+        "path": "L4-quadratic-dfs/report.json",
         "bytes": 4333,
         "sha256": "5152f228b54518f615815be6e925e8d0cc726de0afb45c41b00cb569ace4e2c8"
       },
       "depth_first_retained": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-dfs-manual-reference-047-01/work/L4-quadratic-dfs/retained.symbolica",
+        "path": "L4-quadratic-dfs/retained.symbolica",
         "bytes": 22078,
         "sha256": "6986f629362956bf28bfbb3bf5a941e5d1f4df667a626d93395dbde8059a8f77"
       },
       "ordered_retained": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-ordered-numeric-222-01/work/L4-quadratic-ordered/retained.symbolica",
+        "path": "L4-quadratic-ordered/retained.symbolica",
         "bytes": 22078,
         "sha256": "6986f629362956bf28bfbb3bf5a941e5d1f4df667a626d93395dbde8059a8f77"
       },
@@ -417,17 +417,17 @@
     "precision_floor": "213 is this quadratic case's conservative observed regression floor. The separate zero-momentum reference and 214-digit floor are unchanged; future source caps use the selected request, never achieved digits, when capping the regression target.",
     "prepared_input": {
       "manifest": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-prepare-01/work/input-L4-quadratic/prepared-input.json",
+        "path": "input-L4-quadratic/prepared-input.json",
         "bytes": 2375,
         "sha256": "c38ad4bf9f14b51ecbfea62d8552ea5b73f0f430f5154604422981c9fe6c474d"
       },
       "input": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-prepare-01/work/input-L4-quadratic/vakint-input.symbolica",
+        "path": "input-L4-quadratic/vakint-input.symbolica",
         "bytes": 1672532,
         "sha256": "050c3d0fbd9b87046986de5f458b6626bdd5652aea464cd932fbe6c43f2abaa8"
       },
       "nonzero_conditions": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L4-quadratic-prepare-01/work/input-L4-quadratic/projector-conditions.symbolica",
+        "path": "input-L4-quadratic/projector-conditions.symbolica",
         "bytes": 103,
         "sha256": "bc23ecdd82b5c54269b27c5b39b3769f3500cbe62c5f93c2e391267cd1035af9"
       }

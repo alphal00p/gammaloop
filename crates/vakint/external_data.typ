@@ -296,6 +296,11 @@ user's own runs is separate); the vendored snapshot has no shipped-cache path, a
 its cold 1L–3L reductions take well under a second. The copied root
 manifest keeps the release version, which also selects the test release above.
 
+In the three `producer-update.json` files of the snapshot, the folders of paths
+were shortened after the copy, so these files and the manifests that hold their
+digests differ from release v0.2.3. A new copy from a release that still has the
+long paths brings them back.
+
 The vakint-external-data branch `p_integral` (not released) adds a top-level
 `p_integral/` area, declared by the root-manifest key `p_integral`, with a light
 Ordered step cache of Vakint's built-in 1L–3L p-integral library. It is the

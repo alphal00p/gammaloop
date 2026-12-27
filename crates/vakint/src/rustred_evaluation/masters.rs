@@ -3036,7 +3036,7 @@ mod tests {
         let provenance = include_bytes!("../../examples/data/five_loop_q0/provenance.json");
         checked_bytes(
             provenance,
-            "941d5a2e888557e8cabd8e8ab118935e95631be0a16110bd28a41e49436db36a",
+            "18ba227929d58c7455507ddd3d2402fed9b4dea541ea0211fbb87a297a664bab",
         )
         .unwrap();
         let provenance: serde_json::Value = serde_json::from_slice(provenance).unwrap();
@@ -3050,14 +3050,14 @@ mod tests {
             include_bytes!("../../tests/resources/rustred/q0-retained.raw.provenance.json");
         checked_bytes(
             raw_provenance,
-            "c24527713afb4035f2223743aec4b7700b897fd17793dce00b5260bb259ed144",
+            "bd9fc1504a2943ab8dc9ede17a483d739167f5d418d46cf3de12ecab4d2d4aff",
         )
         .unwrap();
         let raw_provenance: serde_json::Value = serde_json::from_slice(raw_provenance).unwrap();
         assert_eq!(&raw_provenance["source_archive_identity"], identity);
         assert_eq!(
             raw_provenance["source_provenance_sha256"].as_str(),
-            Some("941d5a2e888557e8cabd8e8ab118935e95631be0a16110bd28a41e49436db36a")
+            Some("18ba227929d58c7455507ddd3d2402fed9b4dea541ea0211fbb87a297a664bab")
         );
         let bytes = include_bytes!("../../tests/resources/rustred/q0-retained.raw.atom");
         let raw_identity = &raw_provenance["output"];

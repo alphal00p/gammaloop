@@ -190,7 +190,7 @@
    "experimental_rustred": true,
    "profile": "release"
   },
-  "data_root": "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/bench-refresh-xd",
+  "data_root": "bench-refresh-xd",
   "debug_assertions": false,
   "default_n_cores": 8,
   "default_ordered_weight_arithmetic": "modular_polynomial",
@@ -243,9 +243,9 @@
     ]
    },
    "load1": 260.76220703125,
-   "hostname": "itphlies",
+   "hostname": "benchmark-host",
    "form_version": "FORM 5.0.0",
-   "form_path": "/nix/store/c2x9lj2l3x99xrdx1ba1a63lxyxq6ji0-form-5.0.0/bin/form",
+   "form_path": "c2x9lj2l3x99xrdx1ba1a63lxyxq6ji0-form-5.0.0/bin/form",
    "form_sha256": "2b3de22e575b20328ed1d848d1821129b550f885ac32785aa73728a7fec408fd"
   },
   "source": {
@@ -287,13 +287,13 @@
    {
     "started_utc": "2026-11-12T20:33:30Z",
     "argv": [
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/m5-batch4-gl-pdf/crates/vakint/docs/benchmark/tools/run_benchmarks.py",
+     "tools/run_benchmarks.py",
      "--binary",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/SCRATCHPAD/bench-b4p/vacbin/benchmark_suite-release-da7e31d5794a",
+     "benchmark_suite-release-da7e31d5794a",
      "--data-root",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/bench-refresh-xd",
+     "bench-refresh-xd",
      "--out-dir",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/SCRATCHPAD/bench-b4p/vac/out",
+     "vac/out",
      "--only",
      "5L-rung-q0",
      "--heavy-n-cores",
@@ -317,13 +317,13 @@
    {
     "started_utc": "2026-11-12T21:11:14Z",
     "argv": [
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/m5-batch4-gl-pdf/crates/vakint/docs/benchmark/tools/run_benchmarks.py",
+     "tools/run_benchmarks.py",
      "--binary",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/SCRATCHPAD/bench-b4p/vacbin/benchmark_suite-release-da7e31d5794a",
+     "benchmark_suite-release-da7e31d5794a",
      "--data-root",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/bench-refresh-xd",
+     "bench-refresh-xd",
      "--out-dir",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/SCRATCHPAD/bench-b4p/vac/out",
+     "vac/out",
      "--only",
      "5L-rung-q2",
      "--heavy-n-cores",
@@ -347,13 +347,13 @@
    {
     "started_utc": "2026-11-12T22:47:07Z",
     "argv": [
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/m5-batch4-gl-pdf/crates/vakint/docs/benchmark/tools/run_benchmarks.py",
+     "tools/run_benchmarks.py",
      "--binary",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/SCRATCHPAD/bench-b4p/vacbin/benchmark_suite-release-da7e31d5794a",
+     "benchmark_suite-release-da7e31d5794a",
      "--data-root",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/bench-refresh-xd",
+     "bench-refresh-xd",
      "--out-dir",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/SCRATCHPAD/bench-b4p/vac/out",
+     "vac/out",
      "--assemble-only",
      "--heavy-n-cores",
      "8",
@@ -369,13 +369,13 @@
    {
     "started_utc": "2026-11-13T03:03:02Z",
     "argv": [
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/m5-batch4-gl-pdf/crates/vakint/docs/benchmark/tools/run_benchmarks.py",
+     "tools/run_benchmarks.py",
      "--binary",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/SCRATCHPAD/bench-b4p/vacbin/benchmark_suite-release-da7e31d5794a",
+     "benchmark_suite-release-da7e31d5794a",
      "--data-root",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/bench-refresh-xd",
+     "bench-refresh-xd",
      "--out-dir",
-     "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/SCRATCHPAD/bench-b4p/vac/out",
+     "vac/out",
      "--assemble-only",
      "--heavy-n-cores",
      "8",

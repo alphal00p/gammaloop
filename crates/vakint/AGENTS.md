@@ -87,3 +87,8 @@ does live here, by the user's ruling, separate from the vacuum report above:
 `data/p_results.json` (written by `examples/benchmark_p_integrals.rs`, built by
 `just vakint-p-benchmark-build`, append-only, never hand-edited) and
 `data/p_exact.json` with `just vakint-p-benchmark-pdf`.
+
+One exception to "never hand-edited" in both reports: on 2026-12-27 folders of
+paths and the name of the machine were replaced in the recorded benchmark data,
+the PDFs were built again and the digests in the receipts renewed; no measured
+value changed.

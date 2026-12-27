@@ -1,6 +1,7 @@
 // vakint p-integrals: RustRed vs Forcer, the clean benchmark (bench-clean v1).
 // Every number is read from data/p_clean.json (one harness, one build, 1L-4L,
-// 1 and 16 threads; artefact bench-clean.v1 copied verbatim). data/p_results.json
+// 1 and 16 threads; artefact bench-clean.v1 copied with every value unchanged,
+// only folders of paths and the name of the host are replaced). data/p_results.json
 // (benchmark M3, gammaloop fd8b44641) is read only for its pinned outputs, and
 // data/p_exact.json (M3 exact-agreement tier) for the agreement marks.
 // Build: `just vakint-p-benchmark-pdf` in the dev shell (Typst 0.15.1).
@@ -476,7 +477,7 @@ warm-process (in the cold process, after the save); Forcer cold (private empty m
 }). OS pages are not flushed. Physics row: massless-quark (L−1)-rung gluon self-energy, Feynman gauge,
 transverse projector, external momentum kept.
 
-*Provenance.* `data/p_clean.json` = artefact #raw(data.id), written #raw(data.written_utc), copied verbatim; host #data.host.join(", ") (#data.cpu_model.join(", ")),
+*Provenance.* `data/p_clean.json` = artefact #raw(data.id), written #raw(data.written_utc), copied with every value unchanged (only folders of paths and the name of the host are replaced); host #data.host.join(", ") (#data.cpu_model.join(", ")),
 #raw(data.form.first().split(" (").first()), Forcer #raw(data.forcer_commit.first().slice(0, 7))\; RustRed at 1L–3L with the
 built-in `p-library-1-3`, at 4L with `p-library-1-4` listed by external data. Outputs compared with the #data.reference.
 Exact tier: `data/p_exact.json` (gammaloop #raw(exact.gammaloop_sha.slice(0, 9)), rustred #raw(exact.rustred_sha.slice(0, 8)),

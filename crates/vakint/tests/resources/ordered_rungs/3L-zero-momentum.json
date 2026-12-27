@@ -12,7 +12,7 @@
   },
   "data": {
     "manifest_sha256": "028b4e66affca59138c7913c0ee718de6a4d07913e9a88bd905bd5d850e902f2",
-    "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/external-light-profile-v2-20261027",
+    "path": "external-light-profile-v2-20261027",
     "version": "v0.1.2"
   },
   "numerical_reference": {
@@ -159,7 +159,7 @@
   "provenance": {
     "selection": "first Ordered report in the first completed qualified sample; deterministic, not selected by value, precision or performance",
     "collector_report": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-01/ordered/work/L3-zero-momentum-ordered/report.json",
+      "path": "sample-01/ordered/work/L3-zero-momentum-ordered/report.json",
       "bytes": 16313,
       "sha256": "581818b203c7f5648f949e3f28a97e3585d18e585cbc16eb4f4b7770f1382088"
     },
@@ -176,84 +176,84 @@
       "profile_contract": "caller must build --release with no profile overrides; debug_assertions is not compiler-profile introspection"
     },
     "qualified_protocol": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/protocol.json",
+      "path": "L3-zero-three-arm-release-01/protocol.json",
       "bytes": 9641,
       "sha256": "24a3e52253668575b22836cd386f25b5a426506a1201b858d7ba5d6e0d2970df"
     },
     "qualified_summary": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/summary.json",
+      "path": "L3-zero-three-arm-release-01/summary.json",
       "bytes": 13823,
       "sha256": "11d922b0fa05fa196ee6e8785bca89f7ed88b8178c0c9cd2a0efa3b9eb13e36c"
     },
     "all_nine_executed_reports": [
       {
         "arm": "dfs",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-01/dfs/work/L3-zero-momentum-dfs/report.json",
+        "path": "sample-01/dfs/work/L3-zero-momentum-dfs/report.json",
         "bytes": 15807,
         "sha256": "2711d18d96d838fd7df1bf00377910de18f00add91e94833664115fa940e26da"
       },
       {
         "arm": "dfs_no_memo",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-01/dfs_no_memo/work/L3-zero-momentum-dfs-no-memo/report.json",
+        "path": "sample-01/dfs_no_memo/work/L3-zero-momentum-dfs-no-memo/report.json",
         "bytes": 15828,
         "sha256": "caff627bd6eba445b31dccb31730cb2862f09f285585b8090cda1cb25e53799e"
       },
       {
         "arm": "ordered",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-01/ordered/work/L3-zero-momentum-ordered/report.json",
+        "path": "sample-01/ordered/work/L3-zero-momentum-ordered/report.json",
         "bytes": 16313,
         "sha256": "581818b203c7f5648f949e3f28a97e3585d18e585cbc16eb4f4b7770f1382088"
       },
       {
         "arm": "dfs",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-02/dfs/work/L3-zero-momentum-dfs/report.json",
+        "path": "sample-02/dfs/work/L3-zero-momentum-dfs/report.json",
         "bytes": 15807,
         "sha256": "f08488f347d54ba5de3c504a63cb0dae4fd47ec850ee6e7f2ce7d1526826d8eb"
       },
       {
         "arm": "dfs_no_memo",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-02/dfs_no_memo/work/L3-zero-momentum-dfs-no-memo/report.json",
+        "path": "sample-02/dfs_no_memo/work/L3-zero-momentum-dfs-no-memo/report.json",
         "bytes": 15825,
         "sha256": "a16634dd7d264649c24cc38a7bd793cda2733dffe9e160b90ba42adc34eb79f4"
       },
       {
         "arm": "ordered",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-02/ordered/work/L3-zero-momentum-ordered/report.json",
+        "path": "sample-02/ordered/work/L3-zero-momentum-ordered/report.json",
         "bytes": 16313,
         "sha256": "c504512f6fc4dd0b399c7282d74461fa221143cdc2f477bfba963eb0bf512e68"
       },
       {
         "arm": "dfs",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-03/dfs/work/L3-zero-momentum-dfs/report.json",
+        "path": "sample-03/dfs/work/L3-zero-momentum-dfs/report.json",
         "bytes": 15806,
         "sha256": "902307d1fefbbafa3661438092b9e4a7d605a2c9599da6e9afd113c35ef80f31"
       },
       {
         "arm": "dfs_no_memo",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-03/dfs_no_memo/work/L3-zero-momentum-dfs-no-memo/report.json",
+        "path": "sample-03/dfs_no_memo/work/L3-zero-momentum-dfs-no-memo/report.json",
         "bytes": 15835,
         "sha256": "38b3bff912d4dc9185a83d4b88266a57578862203813631228e2489bb58d9b2d"
       },
       {
         "arm": "ordered",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-03/ordered/work/L3-zero-momentum-ordered/report.json",
+        "path": "sample-03/ordered/work/L3-zero-momentum-ordered/report.json",
         "bytes": 16313,
         "sha256": "c11718cadb9f500345d89dbd24ccd6811ced8af0932316ec454c4421f299a884"
       }
     ],
     "all_three_exact_parity_receipts": [
       {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-01/comparison/work/parity.json",
+        "path": "L3-zero-three-arm-release-01/sample-01/comparison/work/parity.json",
         "bytes": 2126,
         "sha256": "564e034a546cb3b85c172465ab0ec75487039b4ec0b39b6fa11d5325086adadb"
       },
       {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-02/comparison/work/parity.json",
+        "path": "L3-zero-three-arm-release-01/sample-02/comparison/work/parity.json",
         "bytes": 2126,
         "sha256": "1cd87c9a20801762cff91a001c959b67635b761c19e2116cca8474f199287d8e"
       },
       {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-zero-three-arm-release-01/sample-03/comparison/work/parity.json",
+        "path": "L3-zero-three-arm-release-01/sample-03/comparison/work/parity.json",
         "bytes": 2126,
         "sha256": "3782620234e3bb2f8e2dbddc70b8c4f75cafe43050be63414aab7b88f52af1cb"
       }

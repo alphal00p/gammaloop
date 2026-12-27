@@ -12,7 +12,7 @@
   },
   "data": {
     "manifest_sha256": "028b4e66affca59138c7913c0ee718de6a4d07913e9a88bd905bd5d850e902f2",
-    "path": "/shared/codex-1/vakint_rustred/workspace/5l-push/external-light-profile-v2-20261027",
+    "path": "external-light-profile-v2-20261027",
     "version": "v0.1.2"
   },
   "numerical_reference": {
@@ -159,7 +159,7 @@
   "provenance": {
     "selection": "first Ordered report in the first completed sample; deterministic, not selected by value, precision or performance",
     "collector_report": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/sample-01/ordered/work/L3-quadratic-ordered/report.json",
+      "path": "sample-01/ordered/work/L3-quadratic-ordered/report.json",
       "bytes": 16518,
       "sha256": "e8f57b8b8c46a336eb137144cd3cbb25b0303b1d040879e3b10d4a632604e704"
     },
@@ -176,7 +176,7 @@
       "profile_contract": "caller must build --release with no profile overrides; debug_assertions is not compiler-profile introspection"
     },
     "build_receipt": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/build/release-047e5ccd7/build-receipt.json",
+      "path": "release-047e5ccd7/build-receipt.json",
       "bytes": 4328,
       "sha256": "7165a7bc0d089755f9d0782242254586b69792674b5b0086379ecb3b36c14a79"
     },
@@ -188,48 +188,48 @@
     "all_five_unique_executed_reports": [
       {
         "arm": "dfs",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/sample-01/dfs/work/L3-quadratic-dfs/report.json",
+        "path": "L3-quadratic-dfs/report.json",
         "bytes": 16013,
         "sha256": "7d17195623bd90d5c3c4ee2fa0b425ac2909aef3557e2e07b5195dd8a4fd43ce"
       },
       {
         "arm": "dfs_no_memo",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/sample-01/dfs_no_memo/work/L3-quadratic-dfs-no-memo/report.json",
+        "path": "L3-quadratic-dfs-no-memo/report.json",
         "bytes": 16040,
         "sha256": "93e1be6fb6c238feb56c57087ea552d3c55a8332cd39b1fb7826b8c79614f919"
       },
       {
         "arm": "ordered",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/sample-01/ordered/work/L3-quadratic-ordered/report.json",
+        "path": "sample-01/ordered/work/L3-quadratic-ordered/report.json",
         "bytes": 16518,
         "sha256": "e8f57b8b8c46a336eb137144cd3cbb25b0303b1d040879e3b10d4a632604e704"
       },
       {
         "arm": "ordered",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/sample-02/ordered/work/L3-quadratic-ordered/report.json",
+        "path": "sample-02/ordered/work/L3-quadratic-ordered/report.json",
         "bytes": 16514,
         "sha256": "228cf8c6f58e8a03bcdda58863069e66c8a6ba0d6efdee46d800c5754532b3a8"
       },
       {
         "arm": "ordered",
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/sample-03/ordered/work/L3-quadratic-ordered/report.json",
+        "path": "sample-03/ordered/work/L3-quadratic-ordered/report.json",
         "bytes": 16511,
         "sha256": "76b8e54d71adaf8b97eb8a341355a3548c323fb1d3002a50bd862e16eb8091f4"
       }
     ],
     "all_three_exact_parity_receipts": [
       {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/sample-01/comparison/work/parity.json",
+        "path": "L3-quadratic-three-arm-release-01/sample-01/comparison/work/parity.json",
         "bytes": 2129,
         "sha256": "2766d579df2422f7007b88b758f1903043973233f26f00fbe91651920441c1b5"
       },
       {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/sample-02/comparison/work/parity.json",
+        "path": "L3-quadratic-three-arm-release-01/sample-02/comparison/work/parity.json",
         "bytes": 2129,
         "sha256": "3c1de20df8a41108d21e034cf3edb671b339b84469aa10e5f126d5a35d956e43"
       },
       {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/sample-03/comparison/work/parity.json",
+        "path": "L3-quadratic-three-arm-release-01/sample-03/comparison/work/parity.json",
         "bytes": 2129,
         "sha256": "6fc44321aebb0b33fb2256f57529c944b44bfd6a6c3a96acd2899047e0da86fd"
       }
@@ -239,28 +239,28 @@
     "source_capability": "all surviving sources are arbitrary precision; 300 is the explicit comparison target, never a source-data maximum",
     "comparison_role": "immutable MSbar scientific numerical reference at mUV=mu_r_squared=UFO_G=1; runtime regression accepts scientifically equivalent authenticated data snapshots without demanding identical paths or versions",
     "qualified_protocol": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/protocol.json",
+      "path": "L3-quadratic-three-arm-release-01/protocol.json",
       "bytes": 6110,
       "sha256": "bc80769c4ea354480adbd7a98a00ecf5aba4d41372d7c610e10c32c3fefbf3bf"
     },
     "qualified_collection": {
-      "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-three-arm-release-01/collection-v3.json",
+      "path": "collection-v3.json",
       "bytes": 3045,
       "sha256": "4346b77f8c1adef1478eb5ac1c2a91fd1f7e7b6e52682579f0cb76980921f7be"
     },
     "prepared_input": {
       "manifest": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-prepare-01/work/input-L3-quadratic/prepared-input.json",
+        "path": "input-L3-quadratic/prepared-input.json",
         "bytes": 2374,
         "sha256": "829b6c4b9d55d75045b09d33791d1e597834588eb086cdbc7b75f6a6aa52bb04"
       },
       "input": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-prepare-01/work/input-L3-quadratic/vakint-input.symbolica",
+        "path": "input-L3-quadratic/vakint-input.symbolica",
         "bytes": 122849,
         "sha256": "ae62eeb11d6ef31928c480b8fd03daee9c2d5649d47b22c0ac7abe558d68fc05"
       },
       "nonzero_conditions": {
-        "path": "/shared/codex-1/vakint_rustred/workspace/ordered-reduction-implementation-20261029/validation/rungs/L3-quadratic-prepare-01/work/input-L3-quadratic/projector-conditions.symbolica",
+        "path": "input-L3-quadratic/projector-conditions.symbolica",
         "bytes": 103,
         "sha256": "bc23ecdd82b5c54269b27c5b39b3769f3500cbe62c5f93c2e391267cd1035af9"
       }

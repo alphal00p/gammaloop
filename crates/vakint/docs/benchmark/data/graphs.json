@@ -4192,6 +4192,6 @@
    }
   }
  },
- "data_root": "/shared/vhirschi/t3code/vakint_dev/p_integral_dev/wt/bench-refresh-xd",
+ "data_root": "bench-refresh-xd",
  "root_manifest_sha256": "d2a1c58217e732f7fc7f3b90f2ad3a0765b9c4c2018a60c9f4838ebba0f9cd13"
 }

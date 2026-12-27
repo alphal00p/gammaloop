@@ -188,7 +188,7 @@ class SavedQ0Result:
         "numerical": "q0-coefficients-300digits-through-epsilon5",
     }
     _BUNDLED_PROVENANCE_SHA256 = (
-        "941d5a2e888557e8cabd8e8ab118935e95631be0a16110bd28a41e49436db36a"
+        "18ba227929d58c7455507ddd3d2402fed9b4dea541ea0211fbb87a297a664bab"
     )
 
     def __init__(self, directory, api, provenance, table):

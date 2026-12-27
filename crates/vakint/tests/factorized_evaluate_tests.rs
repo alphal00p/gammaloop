@@ -11,7 +11,7 @@
 //!
 //! Data: the DOT root (`VAKINT_TEST_FACTORIZED_DOT_ROOT`, default
 //! `/common/ben/beta/results/prepared`), the archive root
-//! (`VAKINT_TEST_REFPATH_REFERENCE`, default lane refpath's), the p library of
+//! (`VAKINT_TEST_REFPATH_REFERENCE`, lane refpath's), the p library of
 //! the archive (`VAKINT_TEST_P_LIBRARY_1_4`, else the built-in one). Without
 //! the DOT data the test prints SKIP and passes; without an archive it checks
 //! the live comparison only.
@@ -35,8 +35,6 @@ use vakint::refpath::{self, Projection, RunOptions};
 use vakint::rustred_evaluation::p_gate::{self, GateView};
 
 const DEFAULT_ROOT: &str = "/common/ben/beta/results/prepared";
-const DEFAULT_REFERENCE: &str =
-    "/common/build-cache/vhirschi/p_integral_helper_VH/num-refpath/reference";
 
 fn root() -> Option<PathBuf> {
     let root = std::env::var("VAKINT_TEST_FACTORIZED_DOT_ROOT")
@@ -67,9 +65,10 @@ fn dots(dir: &Path) -> Vec<PathBuf> {
 /// The archived values of one set (`graph number -> projection -> atom`), or
 /// `None` when the archive is not readable.
 fn archived(set: &str) -> Option<BTreeMap<String, BTreeMap<String, Atom>>> {
-    let reference = std::env::var("VAKINT_TEST_REFPATH_REFERENCE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(DEFAULT_REFERENCE));
+    let Ok(reference) = std::env::var("VAKINT_TEST_REFPATH_REFERENCE").map(PathBuf::from) else {
+        eprintln!("NOTE: VAKINT_TEST_REFPATH_REFERENCE is not set");
+        return None;
+    };
     let archive = reference.join(format!("{set}.values.tar.zst"));
     if !archive.is_file() {
         eprintln!("NOTE: no archive {}", archive.display());

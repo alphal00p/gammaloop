@@ -14,10 +14,11 @@
 #   gammalooprs taylor_record_tests::regenerate_fixtures_for_the_removal_of_vakints_taylor_step; the hashes of those 27 files are the new bytes.
 # lane-taylor3 2026-11-28 (compact factors, main 51c438f0fe): those records regenerated from the same pre-step texts (704e52d18b) by R*
 #   as it hands them over now (a factor of λ-degree ≤ w written as itself with λ -> τ); 29 records changed, values untouched.
+# local paths 2026-12-27: the cross_check line of wh-k1-root-rc.value.txt names one file by a shorter path; values untouched.
 src/p_integral/factorized/fixtures/wh-k1-root.record.txt	8abff9c38f59c6396b7dfa3b83874310defb2d677544c8155f9cd27e0ed001e7	wh-fixtures:k1-root/input.txt
 src/p_integral/factorized/fixtures/wh-k1-root.value.txt	82938d5b315a0594ad7502f4353d100a3e39ccd332f57f0c6b1a67afbf8f111b	wh-fixtures:k1-root/value.txt
 src/p_integral/factorized/fixtures/wh-k1-root-rc.record.txt	ce4c96a54d7110528928c623f349ecad2704653f58fdd1403365ad2aa84ea766	wh-fixtures:k1-root-rc/input.txt
-src/p_integral/factorized/fixtures/wh-k1-root-rc.value.txt	81407b2837c73347af04324ad3238d6183bd2da34f00f0ef5305a0ff77a5569b	wh-fixtures:k1-root-rc/value.txt
+src/p_integral/factorized/fixtures/wh-k1-root-rc.value.txt	a5f5f797ba16ae17256f9409e5a2cff688cba4aa8b0b12b44b96e3bbedc4ffdb	wh-fixtures:k1-root-rc/value.txt
 src/p_integral/factorized/fixtures/wh-k2-child.record.txt	ac691c45b5c77e92cfbe28e8958fddbc1b2981f352bc49b57edc8b271b98b868	wh-fixtures:k2-child/input.txt
 src/p_integral/factorized/fixtures/wh-k2-child.value.txt	6b2d6e131d318f6bf10ab2f8a88a91802b0a007d6c1aad7c43487832a5f764a6	wh-fixtures:k2-child/value.txt
 src/p_integral/factorized/fixtures/wh-k2-child-ins.record.txt	daef523037a45acbca67a37aeca7cb12a45976a23086bd8e8614abc1b2db92ed	wh-fixtures:k2-child-ins/input.txt
