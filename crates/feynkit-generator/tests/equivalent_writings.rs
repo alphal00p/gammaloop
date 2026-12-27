@@ -2,10 +2,10 @@
 //!
 //! The couplings of a vertex rule with anticommuting legs are the coefficients
 //! of the monomial with its odd fields in the order of `grassmann_order`, the
-//! first field differentiated first. A rule that declares no order and whose
-//! two odd legs are one particle and one antiparticle is meant antiparticle
-//! first, whether the two are conjugates of each other or not. The same model
-//! can then be written in other ways:
+//! first field differentiated first. A rule that declares no order and has two
+//! odd legs is meant in the order antiparticle, self-conjugate, particle,
+//! whether the two are conjugates of each other or not. The same model can
+//! then be written in other ways:
 //!
 //! 1. `grassmann_order` permuted, every coefficient of the rule's couplings
 //!    multiplied by the sign of the permutation;
@@ -200,9 +200,9 @@ fn odd_legs(model: &Model, rule: &Value) -> Vec<usize> {
         .collect()
 }
 
-/// The order of the odd legs a rule means: its declaration; otherwise, for one
-/// particle and one antiparticle, the antiparticle first; otherwise the order
-/// of its legs.
+/// The order of the odd legs a rule means: its declaration; otherwise, for two
+/// odd legs, antiparticle, self-conjugate, particle; otherwise, and for two
+/// legs of the same kind, the order of its legs.
 fn meant_order(model: &Model, rule: &Value) -> Option<Vec<usize>> {
     if let Some(order) = rule.get("grassmann_order") {
         return Some(positions(order));
@@ -213,13 +213,18 @@ fn meant_order(model: &Model, rule: &Value) -> Option<Vec<usize>> {
     }
     let legs = strings(&rule["particles"]);
     if let [first, second] = odd[..] {
-        match (
-            particle_is_anti(model, &legs[first]),
-            particle_is_anti(model, &legs[second]),
-        ) {
-            (false, true) => return Some(vec![second, first]),
-            (true, false) => return Some(vec![first, second]),
-            _ => {}
+        let step = |position: usize| {
+            let name = &legs[position];
+            if model.particle_is_self_conjugate(model.particle_id(name).unwrap()) {
+                1
+            } else if particle_is_anti(model, name) {
+                0
+            } else {
+                2
+            }
+        };
+        if step(second) < step(first) {
+            return Some(vec![second, first]);
         }
     }
     Some(odd)
@@ -1791,10 +1796,9 @@ fn permuted_rule_legs_give_the_same_results() {
 }
 
 /// Change 2 on the fixture as written, where no order is declared: how the odd
-/// legs of an undeclared rule are listed must not decide what the rule means
-/// (at this commit it decides for two odd legs that are no conjugates). With
-/// the draws asserted above, the three ghost rules of the ghost process list
-/// the antighost first, where the fixture lists it second.
+/// legs of an undeclared rule are listed must not decide what the rule means.
+/// With the draws asserted above, the three ghost rules of the ghost process
+/// list the antighost first, where the fixture lists it second.
 #[test]
 fn permuted_legs_of_the_fixture_give_the_same_results() {
     let fixture = Writing::new("fixture", fixture());
