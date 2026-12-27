@@ -514,6 +514,23 @@ class Model:
         >>> model_name = model.name
         """
     @property
+    def schema_version(self) -> builtins.int:
+        r"""
+        Return the version of the model file format that this model is written in.
+
+        It is the version of the file from which the model was read. A model that is made from
+        another one keeps its version. Built-in models and files that name no version have
+        version 1. ``to_json`` writes a version above 1 as the first key, ``schema_version``.
+
+        Examples
+        --------
+        >>> from symbolica.community import hepkit as hep
+        >>> model = hep.Model.phi4()
+        >>> assert model.schema_version == 1
+        >>> newer = hep.Model.from_json(model.to_json().replace("{", '{"schema_version": 2,', 1))
+        >>> assert newer.schema_version == 2
+        """
+    @property
     def restriction(self) -> typing.Optional[builtins.str]:
         r"""
         Return the applied restriction name, when present.
@@ -2477,6 +2494,53 @@ class VertexRule:
         >>> vertex = model.vertex_rules[0]
         >>> names = [name for row in vertex.couplings for name in row if name is not None]
         >>> couplings = [model.coupling(name) for name in names]
+        """
+    @property
+    def grassmann_order(self) -> typing.Optional[builtins.list[builtins.int]]:
+        r"""
+        Return the order of the anticommuting legs for which this rule states its coefficient.
+
+        The entries are positions in ``particles``, counted from 0, of the fermions and ghosts.
+        A rule with the legs ``["e+", "e-", "a"]`` and the order ``[1, 0]`` states the
+        coefficient of the monomial with the leg ``e-`` before the leg ``e+``. Only a model file
+        of version 2 states orders. The value is None for a rule that states none.
+
+        Examples
+        --------
+        Using the setup in the ``VertexRule`` class example:
+
+        >>> assert vertex.grassmann_order is None
+        """
+    @property
+    def coupling_sign(self) -> builtins.int:
+        r"""
+        Return the factor, 1 or -1, that belongs to every coupling of this rule.
+
+        The coefficient of a rule is used for one fixed order of its anticommuting legs: the
+        antiparticles first, then the self-conjugate legs, then the particles, and legs of one
+        kind as they stand in ``particles``. The labels in ``particles`` say what a leg is. First
+        the self-conjugate legs are set apart. Of the others, those with a negative PDG code are
+        antiparticles, and the rest are particles. For ghosts whose propagator is the contraction
+        of the ghost with the antighost, as ``i/(p^2-M^2)`` is for the quadratic term
+        ``cbar*(p^2-M^2)*c``, this order goes with the coefficient of the monomial
+        "antighost, ghost", whichever of the two has the negative code.
+
+        The factor is the sign of the permutation from ``grassmann_order`` to that order, since
+        these fields anticommute. It is 1 for a rule that states no order.
+
+        The numerator that FeynKit builds for a vertex contains the factor already.
+        ``couplings``, the fermion sign of a graph, its overall factor and the weight of a count
+        do not: if you multiply one of these signs or factors with the ``couplings`` of the
+        graph, multiply with this factor too. After grouping, the overall factor also contains
+        the numerators of the other graphs of the group, divided by the numerator that is kept.
+        The signs in these ratios are right, and the ``couplings`` of the graph that is kept
+        still need this factor.
+
+        Examples
+        --------
+        Using the setup in the ``VertexRule`` class example:
+
+        >>> assert vertex.coupling_sign == 1
         """
     def coupling_orders(self) -> builtins.dict[builtins.str, builtins.int]:
         r"""
