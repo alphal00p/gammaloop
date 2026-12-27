@@ -1,0 +1,37 @@
+{
+"extensions": {"hepkit_renorm": {"index_model": {
+  "format": "gamma5-index-model/1",
+  "conventions": {"matrix_slots": "(adjoint, row = barred leg, column = unbarred leg)", "chain": "column to row"},
+  "index_spaces": [ {"name": "adj", "dim": "nA", "dual": "self"},
+                    {"name": "F", "dim": "nF", "dual": "Fbar"}, {"name": "Fbar", "dim": "nF", "dual": "F"},
+                    {"name": "S", "dim": "nS", "dual": "self"} ],
+  "gradings": [ {"name": "Z4", "modulus": 4, "charges": {"Psi": 1, "R": 1, "phi": 2, "sigma": 2}} ],
+  "tensors": [
+    {"name": "fg",     "slots": ["adj","adj","adj"], "antisymmetric": [[0,1,2]], "orders": [["G",1]]},
+    {"name": "Tg",     "slots": ["adj","Fbar","F"],  "conjugate": {"tensor":"Tg","perm":[0,2,1],"factor":"1"}, "orders": [["G",1]]},
+    {"name": "th",     "slots": ["adj","S","S"],     "antisymmetric": [[1,2]], "orders": [["G",1]]},
+    {"name": "Yc",     "slots": ["S","F","F"],       "symmetric": [[1,2]], "conjugate": {"tensor":"Ybar","perm":[0,1,2],"factor":"1"}, "orders": [["Y",1]]},
+    {"name": "Ybar",   "slots": ["S","Fbar","Fbar"], "symmetric": [[1,2]], "orders": [["YB",1]]},
+    {"name": "lambda", "slots": ["S","S","S","S"],   "symmetric": [[0,1,2,3]], "orders": [["LAM",1]]} ],
+  "particles": {"A": {"slots": ["adj"]}, "gh": {"slots": ["adj"]}, "Psi": {"slots": ["F"]}, "phi": {"slots": ["S"]},
+                "rho": {"slots": ["adj"], "source_of": "A"}, "zeta": {"slots": ["adj"], "source_of": "gh"},
+                "R": {"slots": ["F"], "source_of": "Psi~"}, "sigma": {"slots": ["S"], "source_of": "phi"}},
+  "rules": {
+    "S0_A_Psi~_Psi":        {"rank": 1, "rows": [{"label": null, "network": "Tg(leg(1),leg(2),leg(3))"}]},
+    "S0_Psi_Psi_phi":       {"rank": 1, "rows": [{"label": null, "network": "Yc(leg(3),leg(1),leg(2))"}]},
+    "S0_Psi~_Psi~_phi":     {"rank": 1, "rows": [{"label": null, "network": "Ybar(leg(3),leg(1),leg(2))"}]},
+    "S0_rho_gh":            {"rank": 1, "rows": [{"label": null, "network": "delta[adj](leg(1),leg(2))"}]},
+    "S0_A_A_phi_phi":       {"rank": 1, "rows": [{"label": null, "network": "th(leg(1),leg(3),sum(1))*th(leg(2),sum(1),leg(4)) + th(leg(2),leg(3),sum(1))*th(leg(1),sum(1),leg(4))"}]},
+    "S0_phi_phi_phi_phi":   {"rank": 1, "rows": [{"label": null, "network": "lambda(leg(1),leg(2),leg(3),leg(4))"}]},
+    "S0_A_A_A_A":           {"rank": 2, "rows": [
+       {"label": 1, "network": "fg(sum(1),leg(1),leg(3))*fg(sum(1),leg(2),leg(4)) + fg(sum(1),leg(1),leg(4))*fg(sum(1),leg(2),leg(3))"},
+       {"label": 2, "network": "fg(sum(1),leg(1),leg(2))*fg(sum(1),leg(3),leg(4)) - fg(sum(1),leg(1),leg(4))*fg(sum(1),leg(2),leg(3))"} ]},
+    "deltaS1_A_Psi~_Psi":   {"rank": 3, "rows": [
+       {"label": 11, "network": "Tg(sum(1),leg(2),sum(2))*Tg(leg(1),sum(2),sum(3))*Tg(sum(1),sum(3),leg(3))"},
+       {"label": 12, "network": "fg(leg(1),sum(1),sum(2))*Tg(sum(1),leg(2),sum(3))*Tg(sum(2),sum(3),leg(3))"},
+       {"label": 13, "network": "Tg(leg(1),sum(2),sum(3))*Tg(sum(1),sum(3),sum(2))*Tg(sum(1),leg(2),leg(3))"} ]},
+    "deltaS1_Psi~_Psi_G2":  {"rank": 1, "rows": [
+       {"label": null, "network": "Tg(sum(1),leg(1),sum(2))*Tg(sum(1),sum(2),leg(2))"} ]},
+    "deltaS1_Psi~_Psi_YYB": {"rank": 1, "rows": [
+       {"label": null, "network": "Ybar(sum(3),leg(1),sum(4))*Yc(sum(3),leg(2),sum(4))"} ]} } } } }
+}

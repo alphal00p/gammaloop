@@ -1,0 +1,95 @@
+{
+ "format": "gamma5-index-model/1",
+ "conventions": {
+  "origin": "rewritten from the tree-level models of the generic theory (generic_A0*.json) with other names of fields, tensors and rules; its tensors have no values",
+  "matrix_slots": "(adjoint, row = barred leg, column = unbarred leg)",
+  "chain": "column to row",
+  "momenta": "incoming; a rule is i times the differentiated action, its odd legs in the order of grassmann_order"
+ },
+ "index_spaces": [
+  {"name": "adj", "dim": "nA", "dual": "self"},
+  {"name": "F", "dim": "nF", "dual": "Fbar"},
+  {"name": "Fbar", "dim": "nF", "dual": "F"},
+  {"name": "S", "dim": "nS", "dual": "self"}
+ ],
+ "gradings": [{"name": "Z4", "modulus": 4, "charges": {"Psi": 1, "R": 1, "phi": 2, "sigma": 2}}],
+ "tensors": [
+  {
+   "name": "fg",
+   "slots": ["adj", "adj", "adj"],
+   "antisymmetric": [[0, 1, 2]],
+   "conjugate": {"tensor": "fg", "perm": [0, 1, 2], "factor": "1"},
+   "mass_dimension": 0,
+   "orders": [["G", 1]]
+  },
+  {
+   "name": "Tg",
+   "slots": ["adj", "Fbar", "F"],
+   "conjugate": {"tensor": "Tg", "perm": [0, 2, 1], "factor": "1"},
+   "mass_dimension": 0,
+   "orders": [["G", 1]]
+  },
+  {
+   "name": "th",
+   "slots": ["adj", "S", "S"],
+   "antisymmetric": [[1, 2]],
+   "conjugate": {"tensor": "th", "perm": [0, 1, 2], "factor": "-1"},
+   "mass_dimension": 0,
+   "orders": [["G", 1]]
+  },
+  {
+   "name": "lambda",
+   "slots": ["S", "S", "S", "S"],
+   "symmetric": [[0, 1, 2, 3]],
+   "conjugate": {"tensor": "lambda", "perm": [0, 1, 2, 3], "factor": "1"},
+   "mass_dimension": 0,
+   "orders": [["LAM", 1]]
+  }
+ ],
+ "particles": {
+  "A": {"slots": ["adj"], "mass_dimension": 1},
+  "gh": {"slots": ["adj"], "mass_dimension": 1},
+  "Psi": {"slots": ["F"], "chirality": "L", "mass_dimension": "3/2"},
+  "phi": {"slots": ["S"], "mass_dimension": 1},
+  "rho": {"slots": ["adj"], "source_of": "A", "mass_dimension": 2},
+  "zeta": {"slots": ["adj"], "source_of": "gh", "mass_dimension": 2},
+  "R": {"slots": ["F"], "source_of": "Psi~", "mass_dimension": "3/2"},
+  "sigma": {"slots": ["S"], "source_of": "phi", "mass_dimension": 2}
+ },
+ "rules": {
+  "S0_A_A_A": {"rank": 1, "rows": [{"label": null, "network": "fg(leg(1),leg(2),leg(3))"}]},
+  "S0_A_A_A_A": {
+   "rank": 2,
+   "rows": [
+    {
+     "label": 1,
+     "network": "fg(sum(1),leg(1),leg(3))*fg(sum(1),leg(2),leg(4)) + fg(sum(1),leg(1),leg(4))*fg(sum(1),leg(2),leg(3))"
+    },
+    {
+     "label": 2,
+     "network": "fg(sum(1),leg(1),leg(2))*fg(sum(1),leg(3),leg(4)) - fg(sum(1),leg(1),leg(4))*fg(sum(1),leg(2),leg(3))"
+    }
+   ]
+  },
+  "S0_A_gh_ghbar": {"rank": 1, "rows": [{"label": null, "network": "fg(leg(1),leg(2),leg(3))"}]},
+  "S0_A_Psi_Psibar": {"rank": 1, "rows": [{"label": null, "network": "Tg(leg(1),leg(3),leg(2))"}]},
+  "S0_A_phi_phi": {"rank": 1, "rows": [{"label": null, "network": "th(leg(1),leg(2),leg(3))"}]},
+  "S0_A_A_phi_phi": {
+   "rank": 1,
+   "rows": [
+    {
+     "label": null,
+     "network": "th(leg(1),leg(3),sum(1))*th(leg(2),sum(1),leg(4)) + th(leg(2),leg(3),sum(1))*th(leg(1),sum(1),leg(4))"
+    }
+   ]
+  },
+  "S0_phi_phi_phi_phi": {"rank": 1, "rows": [{"label": null, "network": "lambda(leg(1),leg(2),leg(3),leg(4))"}]},
+  "Delta1_gh_Psi_Psibar": {"rank": 1, "rows": [{"label": null, "network": "Tg(leg(1),leg(3),leg(2))"}]},
+  "S0_gh_rho": {"rank": 1, "rows": [{"label": null, "network": "delta[adj](leg(1),leg(2))"}]},
+  "S0_A_gh_rho": {"rank": 1, "rows": [{"label": null, "network": "fg(leg(1),leg(2),leg(3))"}]},
+  "S0_gh_gh_zeta": {"rank": 1, "rows": [{"label": null, "network": "fg(leg(1),leg(2),leg(3))"}]},
+  "S0_gh_Psi_Rbar": {"rank": 1, "rows": [{"label": null, "network": "Tg(leg(1),leg(3),leg(2))"}]},
+  "S0_gh_Psibar_R": {"rank": 1, "rows": [{"label": null, "network": "Tg(leg(1),leg(2),leg(3))"}]},
+  "S0_gh_phi_sigma": {"rank": 1, "rows": [{"label": null, "network": "th(leg(1),leg(3),leg(2))"}]}
+ }
+}

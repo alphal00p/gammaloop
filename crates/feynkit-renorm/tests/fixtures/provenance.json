@@ -734,6 +734,22 @@
    "section": "golden",
    "origin": "verbatim copy of python/hepkit_renorm/tests/data/toy_flavour_order_data.json.gz"
   },
+  "index_model/MANIFEST.sha256": {
+   "sha256": "5a42005cc1b6ac609785ef413d094dbe1eafeafc2c8b6365e88bf023e0ca48d5",
+   "content_sha256": "5a42005cc1b6ac609785ef413d094dbe1eafeafc2c8b6365e88bf023e0ca48d5",
+   "bytes": 912,
+   "what": "the sha256 of the ten files of a generic theory",
+   "section": "index_model",
+   "origin": "sha256sum"
+  },
+  "index_model/fragment_generic.json": {
+   "sha256": "01e1b4312100a97a1207d2a5ffa12d7563bd9286d9e833df283a98c2b56a502f",
+   "content_sha256": "01e1b4312100a97a1207d2a5ffa12d7563bd9286d9e833df283a98c2b56a502f",
+   "bytes": 3341,
+   "what": "entries of the models of the generic theory under other names, the index_model block only",
+   "section": "index_model",
+   "origin": "rewritten from the models generic_A0*.json beside it, with other names of fields, tensors and rules; its sha256 is in MANIFEST.sha256"
+  },
   "index_model/fragment_multiplets.json": {
    "sha256": "d4ad49acd47cfc2cd8a80acb1b585ee9847b9bc7b3d3981686f31c891e55b84a",
    "content_sha256": "d4ad49acd47cfc2cd8a80acb1b585ee9847b9bc7b3d3981686f31c891e55b84a",
@@ -741,6 +757,78 @@
    "what": "the index_model block of a part of the Standard Model in multiplets, wrapped in {\"extensions\": ...}",
    "section": "index_model",
    "origin": "written by hand for the format of the index model"
+  },
+  "index_model/generic_A0.json": {
+   "sha256": "059fe0e49bdaac60f41c5d32ae7845ff7767e199cb5cd6c48bc1aba094a640ba",
+   "content_sha256": "059fe0e49bdaac60f41c5d32ae7845ff7767e199cb5cd6c48bc1aba094a640ba",
+   "bytes": 57981,
+   "what": "the tree-level model file generic_A0.json of a generic theory",
+   "section": "index_model",
+   "origin": "written by hand; its sha256 is in MANIFEST.sha256"
+  },
+  "index_model/generic_A0_massless.json": {
+   "sha256": "52c0b10a20c8b2d301e2eaac10ec8df3bc9f9552f18d7ff7a00b7690e5098844",
+   "content_sha256": "52c0b10a20c8b2d301e2eaac10ec8df3bc9f9552f18d7ff7a00b7690e5098844",
+   "bytes": 47072,
+   "what": "the tree-level model file generic_A0_massless.json of a generic theory",
+   "section": "index_model",
+   "origin": "written by hand; its sha256 is in MANIFEST.sha256"
+  },
+  "index_model/generic_A0_massless_ins.json": {
+   "sha256": "c7eec95092903eddecce81229989516755faaf21f6835549c6d14031299f6ecf",
+   "content_sha256": "c7eec95092903eddecce81229989516755faaf21f6835549c6d14031299f6ecf",
+   "bytes": 58516,
+   "what": "tree-level model with three illustrative one-loop insertions, coefficients are placeholders",
+   "section": "index_model",
+   "origin": "written by hand; its sha256 is in MANIFEST.sha256"
+  },
+  "index_model/generic_A0_massless_noC.json": {
+   "sha256": "689821fae09b7c470085fd0bbb65b66545e37a30c10f279430a9d28cfe991d99",
+   "content_sha256": "689821fae09b7c470085fd0bbb65b66545e37a30c10f279430a9d28cfe991d99",
+   "bytes": 42133,
+   "what": "the tree-level model file generic_A0_massless_noC.json of a generic theory",
+   "section": "index_model",
+   "origin": "written by hand; its sha256 is in MANIFEST.sha256"
+  },
+  "index_model/generic_A0_noC.json": {
+   "sha256": "9f302c07c2f0a2cbaa9eaa4638e4092cad3ddcea89c1604c780b763ff2ba3a5c",
+   "content_sha256": "9f302c07c2f0a2cbaa9eaa4638e4092cad3ddcea89c1604c780b763ff2ba3a5c",
+   "bytes": 48501,
+   "what": "the tree-level model file generic_A0_noC.json of a generic theory",
+   "section": "index_model",
+   "origin": "written by hand; its sha256 is in MANIFEST.sha256"
+  },
+  "index_model/rewritten_gauge_theory.json": {
+   "sha256": "2adcec17225bbdbf24646bffa55f07d2a9b0a3ff89f45b6b9fcf0b2e36b4de66",
+   "content_sha256": "2adcec17225bbdbf24646bffa55f07d2a9b0a3ff89f45b6b9fcf0b2e36b4de66",
+   "bytes": 24024,
+   "what": "entries of the models of the generic theory under other names",
+   "section": "index_model",
+   "origin": "rewritten from the models generic_A0*.json beside it, with other names of fields, tensors and rules; its sha256 is in MANIFEST.sha256"
+  },
+  "index_model/rewritten_guard_block.json": {
+   "sha256": "bf17194dd975de82e23336a88061406b0079fab2697f2a3e6973e41d6282b918",
+   "content_sha256": "bf17194dd975de82e23336a88061406b0079fab2697f2a3e6973e41d6282b918",
+   "bytes": 3863,
+   "what": "entries of the models of the generic theory under other names, the index_model block only",
+   "section": "index_model",
+   "origin": "rewritten from the models generic_A0*.json beside it, with other names of fields, tensors and rules; its sha256 is in MANIFEST.sha256"
+  },
+  "index_model/rewritten_insertions.json": {
+   "sha256": "53c2b8b176aff99c67847b2aea1da0f63b23a0ec862d158d8d94bec3873a72de",
+   "content_sha256": "53c2b8b176aff99c67847b2aea1da0f63b23a0ec862d158d8d94bec3873a72de",
+   "bytes": 32968,
+   "what": "entries of the models of the generic theory under other names",
+   "section": "index_model",
+   "origin": "rewritten from the models generic_A0*.json beside it, with other names of fields, tensors and rules; its sha256 is in MANIFEST.sha256"
+  },
+  "index_model/rewritten_massive_theory.json": {
+   "sha256": "930a92448ba9c109234a3b8e8183907f7d2bdb45db0feb42fe844059493ab965",
+   "content_sha256": "930a92448ba9c109234a3b8e8183907f7d2bdb45db0feb42fe844059493ab965",
+   "bytes": 32116,
+   "what": "entries of the models of the generic theory under other names",
+   "section": "index_model",
+   "origin": "rewritten from the models generic_A0*.json beside it, with other names of fields, tensors and rules; its sha256 is in MANIFEST.sha256"
   },
   "index_model/sm_colour_sector.json": {
    "sha256": "cb71be4ac9d7f0eb484d2a2140cac6866953320c53ebfe31822d7a4a61c23ce7",
