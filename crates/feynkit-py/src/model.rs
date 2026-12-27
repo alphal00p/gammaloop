@@ -8,8 +8,8 @@ use feynkit_model::{
     ComplexValue, Coupling, CouplingId, EvaluatedValues, EvaluationRequest, LorentzStructure,
     LorentzStructureId, Model, ModelError, ModelEvaluator, ModelExpression, ModelFormFactor,
     ModelFormFactorId, ModelFunction, ModelFunctionId, Parameter, ParameterCard, ParameterId,
-    ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId, VertexRule,
-    VertexRuleId,
+    ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId, VertexRole,
+    VertexRule, VertexRuleId,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::Bound;
@@ -1484,6 +1484,37 @@ impl PyVertexRule {
             .map_err(error::model)
     }
 
+    /// Return the role of this rule: ``"tree"``, or ``"ct_finite"`` for a finite counterterm.
+    ///
+    /// A request leaves counterterm rules out unless it names the coupling order that counts
+    /// their loops, as in ``orders={"CT": 1}`` for an order ``CT``. Only a model file of version 2
+    /// states roles.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``VertexRule`` class example:
+    ///
+    /// >>> assert vertex.role == "tree"
+    #[getter]
+    fn role(&self) -> &'static str {
+        self.inner().role.as_str()
+    }
+
+    /// Return the loop order of a counterterm: the number of loops of the diagrams it belongs to.
+    ///
+    /// It is 0 for the role ``"tree"``, and otherwise the power of the coupling order that counts
+    /// the loops of counterterms. It is not added to the number of loops of a graph.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``VertexRule`` class example:
+    ///
+    /// >>> assert vertex.loop_order == 0
+    #[getter]
+    fn loop_order(&self) -> usize {
+        self.inner().loop_order
+    }
+
     /// Combine the coupling-order powers referenced by this vertex.
     ///
     /// Examples
@@ -1539,8 +1570,12 @@ impl PyVertexRule {
             .collect::<Vec<_>>();
         let order = (self.inner().grassmann_order.as_ref())
             .map_or_else(String::new, |order| format!(", grassmann_order={order:?}"));
+        let role = match self.inner().role {
+            VertexRole::Tree => String::new(),
+            role => format!(", role=\"{role}\", loop_order={}", self.inner().loop_order),
+        };
         format!(
-            "VertexRule({:?}, particles={:?}{order}, color=[{}], lorentz=[{}], couplings=[{}])",
+            "VertexRule({:?}, particles={:?}{order}{role}, color=[{}], lorentz=[{}], couplings=[{}])",
             self.name(),
             self.particles(),
             colors.join(", "),
@@ -1630,6 +1665,10 @@ impl PyVertexRule {
             let order = order.iter().map(|leg| (leg + 1).to_string());
             let order = order.collect::<Vec<_>>().join(", ");
             rows.insert(1, ("Grassmann order (legs as above)", order));
+        }
+        if self.inner().role != VertexRole::Tree {
+            let role = format!("{}, loop order {}", self.role(), self.loop_order());
+            rows.push(("Role", role));
         }
         Ok(display::record_html("Vertex rule", self.name(), &rows))
     }

@@ -624,6 +624,9 @@ class AmplitudeRequest:
         complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
         ``generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
 
+        A ``UserWarning`` shows up to five of the counterterm rules that the request leaves out,
+        and the number of the others; ``GenerationReport.omitted_counterterms`` lists them all.
+
         Examples
         --------
         Using the setup in this class example:
@@ -1256,6 +1259,20 @@ class Counts:
         Using the setup in this class example:
 
         >>> assert sum(c.diagrams for c in counts.per_loop.values()) == counts.diagrams
+        """
+    @property
+    def omitted_counterterms(self) -> builtins.list[builtins.str]:
+        r"""
+        The names of the counterterm rules that the request leaves out.
+
+        It leaves them out by not naming the coupling order that counts their loops. The list
+        is empty if there are none.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert counts.omitted_counterterms == []
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -2352,7 +2369,8 @@ class CutAmplitude:
         ----------
         orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None
             Coupling-order constraints for each cut amplitude; a mapping gives plain orders,
-            exactly as Orders(plain=...).
+            exactly as Orders(plain=...). The order that counts the loops of counterterms is 0
+            unless it is named here or in the orders of the request.
         loops : Range | int | tuple[int, int | None] | None
             Loop interval for each cut amplitude; an int is exact, a pair matches Range.between
             (Range.at_least for a None maximum), and None is unrestricted.
@@ -5740,6 +5758,9 @@ class FeynmanDiagramSet:
         terms are constructed lazily when indexed, rendered, or summed via
         ``terms``, ``expression``, or ``squared``.
 
+        A ``UserWarning`` shows up to five of the counterterm rules that the request left out,
+        and the number of the others; ``GenerationReport.omitted_counterterms`` lists them all.
+
         Examples
         --------
         Using the setup in this class example:
@@ -5978,6 +5999,20 @@ class GenerationReport:
         Using the setup in this class example:
 
         >>> assert report.zero_numerator_count == 0
+        """
+    @property
+    def omitted_counterterms(self) -> builtins.list[builtins.str]:
+        r"""
+        The names of the counterterm rules that the request leaves out.
+
+        It leaves them out by not naming the coupling order that counts their loops. The list
+        is empty if there are none.
+
+        Examples
+        --------
+        Using the setup in this class example:
+
+        >>> assert report.omitted_counterterms == []
         """
     @property
     def completed(self) -> builtins.bool:
@@ -7756,7 +7791,8 @@ class Process:
             both mean ``Loops.total(...)``. An explicit Loops must count total loops.
         orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
             Coupling-order constraints. A mapping such as ``{"QED": 2}`` constrains plain
-            orders, exactly as ``Orders(plain=...)``; use Orders for squared orders.
+            orders, exactly as ``Orders(plain=...)``; use Orders for squared orders. The order
+            that counts the loops of counterterms is 0 unless it is named.
         restrict : Restrict or None, optional
             Allowed or excluded particles and vertices, checked against the model. Mutually
             exclusive with the four restriction keywords below.
@@ -7836,6 +7872,9 @@ class Process:
         ``dimension=`` and ``real=``, and numerator settings as in ``generate_diagrams``. For
         complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
         ``amplitude_request(...).generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
+
+        A ``UserWarning`` shows up to five of the counterterm rules that the request leaves out,
+        and the number of the others; ``GenerationReport.omitted_counterterms`` lists them all.
 
         Examples
         --------
@@ -7924,8 +7963,10 @@ class Process:
             Number of loops of the forward graph, or an inclusive ``(minimum, maximum)``
             range; both mean ``Loops.forward(...)``. An explicit Loops must be forward.
         orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-            Plain, squared, and perturbative coupling-order constraints. A mapping such as
-            ``{"QED": 2}`` constrains plain orders, exactly as ``Orders(plain=...)``.
+            Plain, squared, and perturbative coupling-order constraints of the whole forward
+            graph; ``CutAmplitude`` has those of each side of a cut. A mapping such as
+            ``{"QED": 2}`` constrains plain orders, exactly as ``Orders(plain=...)``. The order
+            that counts the loops of counterterms is 0 unless one of the two names it.
         restrict : Restrict or None, optional
             Allowed or excluded particles and vertices, checked against the model. Mutually
             exclusive with the four restriction keywords below.
@@ -9526,6 +9567,11 @@ class TopologyRules:
     momentum. ``leg_insertions`` follows QGRAF's ``onshell`` and vetoes every such
     insertion, including snails and tadpoles cut off with the leg; a snail at a vertex
     holding two legs, or a tadpole on a propagator between legs, is not one.
+
+    Both keep a counterterm with two legs on an external leg, because it has no loop; the
+    propagator next to it carries the momentum of the leg, so it diverges on shell if the
+    masses agree. To leave out such a rule, name it in ``exclude_vertices``, which removes
+    it from internal lines as well, or drop only these diagrams with a ``select`` hook.
 
     ``TopologyRules.qgraf(...)`` translates QGRAF ``options`` keywords:
 

@@ -965,7 +965,8 @@ impl PyProcess {
     ///     both mean ``Loops.total(...)``. An explicit Loops must count total loops.
     /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
     ///     Coupling-order constraints. A mapping such as ``{"QED": 2}`` constrains plain
-    ///     orders, exactly as ``Orders(plain=...)``; use Orders for squared orders.
+    ///     orders, exactly as ``Orders(plain=...)``; use Orders for squared orders. The order
+    ///     that counts the loops of counterterms is 0 unless it is named.
     /// restrict : Restrict or None, optional
     ///     Allowed or excluded particles and vertices, checked against the model. Mutually
     ///     exclusive with the four restriction keywords below.
@@ -1194,6 +1195,9 @@ impl PyProcess {
     /// complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
     /// ``amplitude_request(...).generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
     ///
+    /// A ``UserWarning`` shows up to five of the counterterm rules that the request leaves out,
+    /// and the number of the others; ``GenerationReport.omitted_counterterms`` lists them all.
+    ///
     /// Examples
     /// --------
     /// Using the setup in the ``Process`` class example:
@@ -1361,8 +1365,10 @@ impl PyProcess {
     ///     Number of loops of the forward graph, or an inclusive ``(minimum, maximum)``
     ///     range; both mean ``Loops.forward(...)``. An explicit Loops must be forward.
     /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-    ///     Plain, squared, and perturbative coupling-order constraints. A mapping such as
-    ///     ``{"QED": 2}`` constrains plain orders, exactly as ``Orders(plain=...)``.
+    ///     Plain, squared, and perturbative coupling-order constraints of the whole forward
+    ///     graph; ``CutAmplitude`` has those of each side of a cut. A mapping such as
+    ///     ``{"QED": 2}`` constrains plain orders, exactly as ``Orders(plain=...)``. The order
+    ///     that counts the loops of counterterms is 0 unless one of the two names it.
     /// restrict : Restrict or None, optional
     ///     Allowed or excluded particles and vertices, checked against the model. Mutually
     ///     exclusive with the four restriction keywords below.
@@ -1913,7 +1919,18 @@ fn request_card_html(request: &Request, model: &Model, hooks: &[&str]) -> String
     );
     let order_chips = order_texts(request.orders());
     if order_chips.is_empty() {
-        chip(&mut html, "order", "Orders", "unrestricted");
+        let per_side = &request.cuts().amplitude.orders.plain;
+        let default = model
+            .loop_counterterm_order()
+            .filter(|order| !per_side.contains_key(&order.name));
+        let orders = default.map_or_else(
+            || "unrestricted".to_owned(),
+            |order| {
+                let name = display::escape_html(&order.name);
+                format!("unrestricted, but {name} = 0 unless named")
+            },
+        );
+        chip(&mut html, "order", "Orders", &orders);
     }
     for order in &order_chips {
         let value = format!("<code>{}</code>", display::escape_html(order));

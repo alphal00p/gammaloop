@@ -1540,6 +1540,9 @@ impl PyFeynmanDiagramSet {
     /// terms are constructed lazily when indexed, rendered, or summed via
     /// ``terms``, ``expression``, or ``squared``.
     ///
+    /// A ``UserWarning`` shows up to five of the counterterm rules that the request left out,
+    /// and the number of the others; ``GenerationReport.omitted_counterterms`` lists them all.
+    ///
     /// Examples
     /// --------
     /// Using the setup in this class example:
@@ -1725,12 +1728,17 @@ impl PyFeynmanDiagramSet {
         }
     }
 }
-/// Sum `set` coherently into an amplitude, cloning it only while other references remain.
+/// Sum `set` coherently into an amplitude, cloning it only while other references remain. The
+/// amplitude has no generation report, so a warning shows the counterterm rules left out.
 pub(super) fn amplitude_of(
     py: Python<'_>,
     set: Arc<BuiltDiagramSet>,
     options: AmplitudeOptions,
 ) -> PyResult<PyAmplitude> {
+    if let Some(omitted) = &set.report().omitted_counterterms {
+        let warning = CString::new(omitted.to_string())?;
+        PyErr::warn(py, &py.get_type::<PyUserWarning>(), &warning, 1)?;
+    }
     py.detach(move || Arc::unwrap_or_clone(set).into_amplitude(options))
         .map(|inner| PyAmplitude { inner })
         .map_err(|err| match err {

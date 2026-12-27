@@ -1608,6 +1608,9 @@ impl PyAmplitudeRequest {
     /// complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
     /// ``generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
     ///
+    /// A ``UserWarning`` shows up to five of the counterterm rules that the request leaves out,
+    /// and the number of the others; ``GenerationReport.omitted_counterterms`` lists them all.
+    ///
     /// Examples
     /// --------
     /// Using the setup in this class example:

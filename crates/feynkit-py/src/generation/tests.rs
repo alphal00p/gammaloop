@@ -1437,6 +1437,117 @@ for diagram in built:
 }
 
 #[test]
+fn python_requests_name_the_order_of_counterterms() {
+    Python::initialize();
+    Python::attach(|py| {
+        let module = PyModule::new(py, "symbolica.community.hepkit").unwrap();
+        crate::initialize_feynkit(&module).unwrap();
+        let locals = PyDict::new(py);
+        locals.set_item("fk", &module).unwrap();
+        let code = CString::new(
+            r#"
+import json
+import warnings
+
+file = json.loads(fk.Model.phi4().to_json())
+file["schema_version"] = 2
+file["orders"].append(
+    {"name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"}
+)
+file["couplings"].append(
+    {
+        "name": "GC_CT",
+        "expression": "-1𝑖*lam^2",
+        "value": None,
+        "orders": [["SCALAR", 2], ["CT", 1]],
+    }
+)
+[tree] = file["vertex_rules"]
+file["vertex_rules"].append(
+    {**tree, "name": "V_CT", "couplings": [["GC_CT"]], "role": "ct_finite", "loop_order": 1}
+)
+model = fk.Model.from_json(json.dumps(file))
+
+tree, counterterm = model.vertex_rules
+assert (tree.role, tree.loop_order) == ("tree", 0)
+assert (counterterm.role, counterterm.loop_order) == ("ct_finite", 1)
+assert "role" not in repr(tree) and "Role" not in tree._repr_html_()
+assert 'role="ct_finite", loop_order=1' in repr(counterterm)
+assert "ct_finite, loop order 1" in counterterm._repr_html_()
+
+
+def rules(diagrams):
+    return [[vertex.interaction for vertex in diagram.vertices] for diagram in diagrams]
+
+
+particle = tree.particles[0]
+process = model.process([particle, particle], [particle, particle])
+request = process.amplitude_request(loops=0)
+assert "unrestricted, but CT = 0 unless named" in request._repr_html_()
+diagrams = request.generate_diagrams()
+assert rules(diagrams) == [[tree.name]]
+assert diagrams.report.omitted_counterterms == ["V_CT"]
+assert "V_CT" in diagrams.report._repr_html_()
+diagrams = process.generate_diagrams(loops=0, orders={"CT": 1})
+assert rules(diagrams) == [["V_CT"]]
+assert diagrams.report.omitted_counterterms == []
+assert "left out" not in diagrams.report._repr_html_()
+
+# The counts have the entry of the report, and an amplitude, which has no report, warns.
+counts = request.count()
+assert counts.omitted_counterterms == ["V_CT"]
+assert "V_CT" in counts._repr_html_()
+assert repr(counts).endswith('complete=true, omitted_counterterms=["V_CT"])')
+counts = request.orders({"CT": 0}).count()
+assert counts.omitted_counterterms == []
+assert "V_CT" not in counts._repr_html_()
+assert repr(counts).endswith("complete=true)")
+for orders, expected in (({}, True), ({"CT": 0}, False), ({"CT": 1}, False)):
+    for amplitude in (
+        lambda: process.amplitude(loops=0, orders=orders),
+        lambda: request.orders(orders).amplitude(),
+        process.generate_diagrams(loops=0, orders=orders).to_amplitude,
+    ):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            amplitude()
+        assert [warning.category for warning in caught] == [UserWarning] * expected
+        assert all("1 counterterm rule: 'V_CT'" in str(warning.message) for warning in caught)
+
+# A selection of the rule asks for it together with its order, in either sequence.
+selected = request.only_vertices([counterterm])
+for both in (selected.orders({"CT": 1}), request.orders({"CT": 1}).only_vertices([counterterm])):
+    assert rules(both.generate_diagrams()) == [["V_CT"]]
+try:
+    selected.generate_diagrams()
+except fk.diagram.GenerationError as error:
+    assert "'V_CT'" in str(error) and "power of 'CT'" in str(error)
+else:
+    raise AssertionError("a selection of a rule that is left out was accepted")
+
+# A plain order bounds the forward graph, and one of the cut amplitude each side of the cut.
+forward = process.cross_section_request(loops=1)
+side = fk.diagram.CutAmplitude(orders={"CT": 1})
+assert rules(forward.generate_diagrams()) == [[tree.name] * 2]
+found = rules(forward.orders({"CT": 1}).generate_diagrams())
+assert found and all(sorted(names) == ["V_CT", tree.name] for names in found)
+both = forward.cuts(fk.diagram.Cuts(amplitude=side))
+assert rules(both.generate_diagrams()) == [["V_CT"] * 2]
+assert "0 unless named" in forward._repr_html_() and "0 unless named" not in both._repr_html_()
+try:
+    forward.orders(fk.diagram.Orders(perturbative={"CT": 1}))
+except fk.diagram.GenerationError as error:
+    assert "'CT' counts the loops of counterterms" in str(error)
+else:
+    raise AssertionError("the order of counterterms was accepted as a perturbative one")
+"#,
+        )
+        .unwrap();
+        py.run(&code, Some(&locals), Some(&locals)).unwrap();
+    });
+}
+
+#[test]
 fn staged_python_selection_uses_run_progress_cancellation_and_errors() {
     Python::initialize();
     Python::attach(|py| {

@@ -1409,6 +1409,11 @@ impl PyVeto {
 /// insertion, including snails and tadpoles cut off with the leg; a snail at a vertex
 /// holding two legs, or a tadpole on a propagator between legs, is not one.
 ///
+/// Both keep a counterterm with two legs on an external leg, because it has no loop; the
+/// propagator next to it carries the momentum of the leg, so it diverges on shell if the
+/// masses agree. To leave out such a rule, name it in ``exclude_vertices``, which removes
+/// it from internal lines as well, or drop only these diagrams with a ``select`` hook.
+///
 /// ``TopologyRules.qgraf(...)`` translates QGRAF ``options`` keywords:
 ///
 /// - ``"onepi"``: ``bridges=Bridges.one_pi()``.
@@ -2120,7 +2125,8 @@ impl PyCutAmplitude {
     /// ----------
     /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None
     ///     Coupling-order constraints for each cut amplitude; a mapping gives plain orders,
-    ///     exactly as Orders(plain=...).
+    ///     exactly as Orders(plain=...). The order that counts the loops of counterterms is 0
+    ///     unless it is named here or in the orders of the request.
     /// loops : Range | int | tuple[int, int | None] | None
     ///     Loop interval for each cut amplitude; an int is exact, a pair matches Range.between
     ///     (Range.at_least for a None maximum), and None is unrestricted.
