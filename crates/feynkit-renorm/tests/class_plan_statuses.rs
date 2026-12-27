@@ -11,6 +11,7 @@ use feynkit_renorm::classes::candidate_classes;
 use feynkit_renorm::empty_groups::RuleSet;
 use feynkit_renorm::group_graphs::{Bookkeeping, ParticleInfo, Role, RuleInfo, Scheme};
 use feynkit_renorm::group_plan::GroupCount;
+use feynkit_renorm::group_plan::vertex_cut::whole_order_plan;
 use feynkit_renorm::group_plan::plan3::{
     ClassStatus, Plan3, Plan3Class, Plan3Header, PlanLeg, ProofContext, decide, structure_route,
 };
@@ -534,6 +535,34 @@ fn plan_of_four() -> Plan3 {
     Plan3 {
         header: h,
         classes: vec![a, b, c, d],
+    }
+}
+
+/// A name written twice in one object, at any depth: serde_json keeps the last one, both readers of a plan refuse it.
+#[test]
+fn a_name_written_twice_in_a_plan_is_refused() {
+    let mut plan = plan_of_four();
+    plan.header.stages = json!({"labels": {"1": "one", "2a": "two"}});
+    let text = plan.to_json().to_string();
+    assert_eq!(Plan3::read(&text).unwrap().to_json().to_string(), text);
+    assert!(whole_order_plan(&text, "the plan").is_ok());
+    let order = format!("\"order\":{}", plan.header.order);
+    for (once, second, at) in [
+        ("\"1\":\"one\"", "\"1\":\"another\"", "/stages/labels/1"),
+        ("\"1\":\"one\"", "\"1\":\"one\"", "/stages/labels/1"),
+        (&order, &order, "/order"),
+    ] {
+        assert_eq!(text.matches(once).count(), 1, "{once} in {text}");
+        let twice = text.replacen(once, &format!("{once},{second}"), 1);
+        let last: Value = serde_json::from_str(&twice).unwrap();
+        assert!(last.is_object(), "a reader that keeps the last one takes it");
+        let wanted = format!("duplicate_member at {at:?}");
+        for e in [
+            Plan3::read(&twice).unwrap_err().to_string(),
+            whole_order_plan(&twice, "the plan").unwrap_err(),
+        ] {
+            assert!(e.contains(&wanted), "{e}");
+        }
     }
 }
 

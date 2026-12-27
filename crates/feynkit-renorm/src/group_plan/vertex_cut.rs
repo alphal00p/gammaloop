@@ -411,9 +411,9 @@ fn loops(g: &Graph) -> Result<usize, String> {
 ///
 /// # Errors
 ///
-/// A text that is not JSON; [`VERTEX_CUT_ALONE`] for a plan with a cut, [`UNKNOWN_VERTEX_CUT`] for a malformed one.
+/// A text that is not JSON or writes a name twice in one object; [`VERTEX_CUT_ALONE`] for a plan with a cut, [`UNKNOWN_VERTEX_CUT`] for a malformed one.
 pub fn whole_order_plan(text: &str, what: &str) -> Result<Value, String> {
-    let doc: Value = serde_json::from_str(text).map_err(|e| format!("{what}: {e}"))?;
+    let doc: Value = json_strict::parse(text).map_err(|e| format!("{what}: {e}"))?;
     VertexCut::read_stamp(&doc).and_then(|cut| cut.require_uncut(what))?;
     Ok(doc)
 }

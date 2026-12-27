@@ -623,11 +623,12 @@ fn the_labels_of_the_stages_are_not_compared_and_the_verdict_says_so() {
         assert_eq!((&v["verdict"], &v["differences"]), (&json!("pass"), &json!([])));
         assert_eq!(v["not_checked"], "the labels of the stages");
     }
-    let stages: [(&str, &dyn Fn(&mut Value)); 7] = [
+    let stages: [(&str, &dyn Fn(&mut Value)); 8] = [
         ("another id in the order", &|s| s["order"][1] = json!("2b")),
         ("another order", &|s| s["order"] = json!(["2a", "1", "5"])),
         ("another table", &|s| s["file_sha256"] = json!("u")),
         ("a label of another stage", &|s| s["labels"] = json!({"1": "one", "2b": "two", "5": "five"})),
+        ("a label more", &|s| s["labels"]["7"] = json!("seven")),
         ("a stage without a label", &|s| s["labels"] = json!({"1": "one", "2a": "two"})),
         ("a label that is no text", &|s| s["labels"]["1"] = json!(1)),
         ("no labels", &|s| drop(s.as_object_mut().unwrap().remove("labels"))),

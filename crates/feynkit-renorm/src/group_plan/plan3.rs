@@ -991,7 +991,7 @@ impl Plan3 {
     /// [`FormatError`] naming the first defect.
     pub fn read_with_cut(text: &str) -> Result<Self, FormatError> {
         let bad = |s: String| FormatError(format!("plan /3: {s}"));
-        let doc: Value = serde_json::from_str(text).map_err(|e| bad(format!("not JSON: {e}")))?;
+        let doc: Value = json_strict::parse(text).map_err(|e| bad(format!("not JSON: {e}")))?;
         // the stage scope: an optional key, read by the one filter's own reader
         let stage_scope = super::StageScope::read_stamp(&doc).map_err(bad)?;
         let scoped = doc.get(super::STAGE_SCOPE_FIELD).is_some();
