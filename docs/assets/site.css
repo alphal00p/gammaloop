@@ -1358,6 +1358,11 @@ html:not(.js) .portal-showcase { display: none; }
   touch-action: inherit;
 }
 .hero-slice-stage .g-unit { transition: opacity 160ms ease; }
+/* Under the copy's lines the pile shows at a quarter of its strength. */
+.hero-slice-stage .copy-scrim { fill: var(--canvas); opacity: 0.76; pointer-events: none; }
+/* The still scrim and the moving blade keep layers of their own, so that
+   neither redraws the pile under it. */
+.hero-slice-stage :is(.scrim-layer, .blade-layer) { will-change: transform; }
 /* A diagram focused from the keyboard shows a ring around itself instead of
    the outline, which SVG groups draw unreliably. */
 .hero-slice-stage .g-unit:focus { outline: none; }
