@@ -5,10 +5,19 @@ on:
     branches:
       - main
     paths:
+      - '.github/scripts/typst_packages.py'
       - '.github/workflows/mirror-typst-packages.yml'
       - 'crates/kurvst/typst/**'
       - 'crates/linnest/typst/**'
   workflow_dispatch:
+    inputs:
+      tag_packages:
+        description: >-
+          Released packages to tag vVERSION in their mirrors, separated by spaces;
+          dispatch on the release tag. Leave blank to mirror the selected branch.
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -40,8 +49,17 @@ jobs:
         shell: bash
         env:
           SOURCE_BRANCH: ${{ github.ref_name }}
+          TAG_PACKAGES: ${{ inputs.tag_packages }}
         run: |
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
+          set -euo pipefail
+          if [ -n "$TAG_PACKAGES" ]; then
+            if [ "$GITHUB_REF_TYPE" != tag ]; then
+              echo '::error::tag_packages tags a release; dispatch the workflow on its tag'
+              exit 1
+            fi
+            # A release snapshot is only tagged; the mirror branches keep following main.
+            branch=
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
             branch=main
           else
             branch="mirror-test/$SOURCE_BRANCH"
@@ -74,7 +92,7 @@ jobs:
           token: ${{ secrets.TYPST_MIRROR_TOKEN }}
 
       - name: Check out mirror test branches
-        if: steps.target.outputs.branch != 'main'
+        if: steps.target.outputs.branch != 'main' && steps.target.outputs.branch != ''
         shell: bash
         env:
           TARGET_BRANCH: ${{ steps.target.outputs.branch }}
@@ -102,20 +120,26 @@ jobs:
               --exclude='.git/' \
               "source/crates/$package/typst/" \
               "mirrors/$package/"
+            # The monorepo uses sibling source imports; a standalone package
+            # imports the matching mirrored package from @local instead.
+            python3 source/.github/scripts/typst_packages.py rewrite-imports \
+              --root source \
+              --package "$package" \
+              --namespace local \
+              --directory "mirrors/$package"
           done
 
-          # The monorepo uses a sibling source import; the standalone package
-          # resolves the matching mirrored Kurvst package instead.
-          kurvst_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' source/crates/kurvst/typst/typst.toml)
-          test -n "$kurvst_version"
-          sed -i \
-            "s|\"../../../kurvst/typst/src/lib.typ\"|\"@local/kurvst:$kurvst_version\"|" \
-            mirrors/linnest/src/curve.typ
-          grep -Fqx \
-            "#import \"@local/kurvst:$kurvst_version\": *" \
-            mirrors/linnest/src/curve.typ
+      - name: Configure mirror commit identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          for package in kurvst linnest; do
+            git -C "mirrors/$package" config user.name 'github-actions[bot]'
+            git -C "mirrors/$package" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          done
 
       - name: Push mirror snapshots
+        if: steps.target.outputs.branch != ''
         shell: bash
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
@@ -131,10 +155,44 @@ jobs:
               continue
             fi
 
-            git -C "$mirror" config user.name 'github-actions[bot]'
-            git -C "$mirror" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git -C "$mirror" commit \
               -m "mirror from $SOURCE_REPOSITORY@${SOURCE_SHA:0:12}" \
               -m "Source: https://github.com/$SOURCE_REPOSITORY/commit/$SOURCE_SHA"
             git -C "$mirror" push origin "HEAD:$TARGET_BRANCH"
+          done
+
+      - name: Tag released snapshots
+        if: steps.target.outputs.branch == ''
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          TAG_PACKAGES: ${{ inputs.tag_packages }}
+        run: |
+          set -euo pipefail
+          for package in kurvst linnest; do
+            if [[ " $TAG_PACKAGES " != *" $package "* ]]; then
+              continue
+            fi
+            mirror="mirrors/$package"
+            version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' "$mirror/typst.toml")"
+            tag="v$version"
+            # The release snapshot builds on the mirror branch without moving it.
+            git -C "$mirror" add --all
+            if ! git -C "$mirror" diff --cached --quiet; then
+              git -C "$mirror" commit \
+                -m "$package $version from $SOURCE_REPOSITORY@${SOURCE_SHA:0:12}" \
+                -m "Source: https://github.com/$SOURCE_REPOSITORY/commit/$SOURCE_SHA"
+            fi
+            if git -C "$mirror" ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+              git -C "$mirror" fetch --force origin "refs/tags/$tag:refs/tags/$tag"
+              if [ "$(git -C "$mirror" rev-parse "$tag^{tree}")" != "$(git -C "$mirror" rev-parse 'HEAD^{tree}')" ]; then
+                echo "::error::$package mirror tag $tag holds other contents; advance the $package version"
+                exit 1
+              fi
+              echo "$package mirror already tags $tag"
+              continue
+            fi
+            git -C "$mirror" tag -a "$tag" -m "$package $version"
+            git -C "$mirror" push origin "refs/tags/$tag"
           done

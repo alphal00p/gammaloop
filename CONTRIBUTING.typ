@@ -1452,6 +1452,10 @@ rather than leaving all cleanup until the final handoff.
   `publish = false` and joins the private set of the release validator and
   `release-plz.toml`. Give every internal dependency a `version` next to its
   `path`. Add the crate to its Zenodo family in `.zenodo/records.json`.
+- `PACKAGES` in `.github/scripts/typst_packages.py` describes every Typst
+  package: its source, version manifest, plugins, releasing crates and mirror.
+  Change a package version through its Cargo manifest and run
+  `typst_packages.py sync-versions`.
 
 == Internal API Policy
 

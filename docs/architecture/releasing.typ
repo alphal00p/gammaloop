@@ -17,14 +17,16 @@ on `main`: either a pushed tag or one that a manual run creates once the
 package gates pass. A full release runs these steps in order:
 
 + Validate the release source.
-+ Build and check the Rust packages and Python distributions without registry
-  credentials.
++ Build and check the Rust packages, Typst packages and Python distributions
+  without registry credentials.
 + Create the annotated `vX.Y.Z` tag.
 + Publish every public crate to crates.io in dependency order.
 + Create the component tags and the immutable GitHub release.
 + Publish the `gammaloop` Python distribution to PyPI from that release.
 + Archive the citable software families on Zenodo, as described in the
   #link("software-citation.typ")[software citation note].
++ Tag the standalone Typst package mirrors and submit the Typst packages to
+  Typst Universe, as described under _Typst packages_ below.
 
 A tag created with the workflow token starts no other workflow, so a manual run
 starts the `Documentation Pages` workflow for its tag's documentation snapshot
@@ -163,6 +165,80 @@ The workflow selects nothing for them and skips every job, so they leave no
 failed run. A manual run with any other crate name fails. The package tags that
 a full release creates use the workflow token and start no workflow, so they
 never start single-crate releases.
+
+== Typst packages
+
+The repository develops three Typst packages: Kurvst (`crates/kurvst/typst`),
+Linnest (`crates/linnest/typst`) and Tydenso (`tydenso/typst`).
+#link("../../.github/scripts/typst_packages.py")[`typst_packages.py`] describes
+them once: their sources, the Cargo manifests that version them, their plugin
+assets, the public crates that release them and their standalone mirrors. The
+workflows below call it instead of repeating these facts.
+
+Each `typst.toml` version equals the version of the crate that builds the
+package's plugin, or of Tydenso's nested Cargo workspace. After release-plz
+updates the release pull request, `Prepare release` runs
+`typst_packages.py sync-versions` on its branch and commits the changed
+manifests. Validation rejects a mismatch, so run the same command after bumping
+Tydenso by hand.
+
+`typst_packages.py validate` also checks the Typst Universe requirements: the
+manifest fields, a `README.md` and `LICENSE` that `exclude` keeps in the
+bundle, non-empty plugin assets below 10 MiB, of which raw `.wasm` files start
+with the WebAssembly header, a bundle below 15 MiB, an archive below 30 MiB, and
+Linnest's sibling import of Kurvst. `Validate release source` runs it for every
+package of a full release. A single-crate release validates the packages that
+its crate builds or embeds, with the packages they import: Kurvst for `kurvst`,
+and Kurvst and Linnest for `linnest`, `clinnet` and `gammaloop-api`.
+
+The `Gate Typst packages` job stages those packages for the `@local` and
+`@preview` namespaces, builds their plugin crates for `wasm32-unknown-unknown`,
+and compiles, with Typst 0.15.1, a document per package and namespace that
+imports the staged package and calls its plugin. The release tag waits for this
+gate, which a crate without a Typst package skips. Staging leaves out `tests`
+and `benches`, which Typst Universe does not accept, keeps the documentation
+that the `exclude` list leaves out of the downloaded bundle, and rewrites
+Linnest's `#import "../../../kurvst/typst/src/lib.typ": *` to import Kurvst from
+the target namespace.
+
+`Mirror Typst packages` copies Kurvst and Linnest, with their manuals, examples
+and tests, to the standalone `lcnbr/kurvst` and `lcnbr/linnest` repositories on
+every change on `main`, where Linnest imports `@local/kurvst`. After the GitHub
+release, `Release` dispatches it on the release tag with the released packages.
+It then tags their snapshots `vX.Y.Z` in the mirrors without moving the mirror
+branches; an existing tag must hold the same files.
+
+Typst Universe publishes a package when its pull request to
+#link("https://github.com/typst/packages")[`typst/packages`] merges.
+`Publish Typst packages`
+(#link("../../.github/workflows/publish-typst.yml")[`publish-typst.yml`]) takes
+the packages, a GammaLoop ref, an optional Kurvst version for Linnest to import
+and a dry-run switch. It stages each package at
+`packages/preview/<name>/<version>` of a sparse `typst/packages` checkout,
+compiles it, pushes `gammaloop-release/<name>-<version>` to the fork and opens a
+pull request. A package's first submission opens as a draft, so that the
+maintainer can explain its name. A rerun updates the branch and keeps an open
+pull request's description. A version that `typst/packages` already contains is
+skipped if its files match and fails the run otherwise. When the
+`TYPST_PACKAGES_FORK` variable is set, `Release` dispatches the workflow after a
+full release and after a `kurvst` or `linnest` release.
+
+Linnest imports a published Kurvst, so Kurvst is submitted first. While
+`typst/packages` lacks the Kurvst version that Linnest imports, Linnest waits:
+the run succeeds and its summary says so. Once the Kurvst pull request merges,
+rerun `Publish Typst packages` with `packages=linnest`, or set
+`kurvst_preview_version` to import a Kurvst version that is already published.
+
+One-time setup:
+
++ Fork `typst/packages` and set the repository variable `TYPST_PACKAGES_FORK`
+  to the fork, such as `lcnbr/packages`.
++ Create the `typst-universe` environment, restricted to `main`, with the
+  `TYPST_UNIVERSE_TOKEN` secret: a token of the fork's owner that can push to
+  the fork and open pull requests on `typst/packages`, such as a classic token
+  with the `public_repo` scope.
++ Give the `TYPST_MIRROR_TOKEN` repository secret read and write access to the
+  contents of `lcnbr/kurvst` and `lcnbr/linnest`.
 
 == Symbolica licensing
 

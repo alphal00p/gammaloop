@@ -15,6 +15,8 @@ on:
       - release-plz.toml
       - uv.lock
       - "crates/**"
+      # Tydenso's Typst package version follows its nested Cargo workspace.
+      - "tydenso/**"
 
 permissions:
   contents: read
@@ -47,9 +49,35 @@ jobs:
           cargo --version
 
       - name: Prepare release pull request
+        id: release-plz
         uses: release-plz/action@2eb1d8bcb770b4c48ccfaad919734b38b51958c9 # v0.5.131
         with:
           command: release-pr
           version: 0.3.160
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+      # release-plz bumps the Cargo versions of the crates that build Typst
+      # plugins, whose typst.toml versions must follow them.
+      - name: Sync Typst package versions on the release pull request
+        if: steps.release-plz.outputs.prs_created == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_PR: ${{ steps.release-plz.outputs.pr }}
+        run: |
+          set -euo pipefail
+          branch="$(jq --raw-output .head_branch <<< "${RELEASE_PR}")"
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --force "${remote}" "refs/heads/${branch}"
+          git switch --discard-changes --force-create "${branch}" FETCH_HEAD
+          mapfile -t changed < <(python3 .github/scripts/typst_packages.py sync-versions)
+          if (( ${#changed[@]} == 0 )); then
+            echo "Typst package versions already match on ${branch}"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "${changed[@]}"
+          git commit -m "sync Typst package versions"
+          git push "${remote}" "HEAD:refs/heads/${branch}"

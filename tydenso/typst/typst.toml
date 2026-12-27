@@ -10,3 +10,9 @@ keywords = ["tensor-algebra", "symbolic-computation", "symbolica"]
 categories = ["integration", "scripting"]
 disciplines = ["mathematics", "physics"]
 compiler = "0.15.0"
+exclude = [
+  "examples",
+  "tests",
+  "manual.typ",
+  "manual.pdf",
+]

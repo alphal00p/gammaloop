@@ -86,6 +86,8 @@ jobs:
       tag: ${{ steps.release.outputs.tag }}
       tag-exists: ${{ steps.release.outputs.tag-exists }}
       target-crates: ${{ steps.release.outputs.target-crates }}
+      typst-packages: ${{ steps.release.outputs.typst-packages }}
+      typst-submissions: ${{ steps.release.outputs.typst-submissions }}
       version: ${{ steps.release.outputs.version }}
     steps:
       - name: Check out release source
@@ -303,6 +305,91 @@ jobs:
           )
           rm -rf "${build_root}"
 
+  typst-packages:
+    name: Gate Typst packages
+    needs: resolve
+    # Releases of crates that neither build nor embed a Typst package skip this gate.
+    if: needs.resolve.outputs.should-run == 'true' && needs.resolve.outputs.typst-packages != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      # Every Typst package for a full release; those a single crate carries otherwise.
+      TYPST_PACKAGES: ${{ needs.resolve.outputs.typst-packages }}
+    steps:
+      - name: Check out validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
+
+      - name: Install Rust with the WebAssembly target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustup default stable
+          cargo --version
+
+      - name: Install Typst
+        uses: typst-community/setup-typst@48aeee7543d37f01afd1ffb27307dc277387ba13 # v4
+        with:
+          typst-version: 0.15.1
+
+      - name: Stage the packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -ra packages <<< "${TYPST_PACKAGES}"
+          for namespace in local preview; do
+            python3 .github/scripts/typst_packages.py stage \
+              --namespace "${namespace}" \
+              --output "${RUNNER_TEMP}/typst-packages" \
+              "${packages[@]}"
+          done
+
+      - name: Build the plugins for WebAssembly
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The packages ship their committed plugins; this proves that the
+          # plugin sources still build for Typst's WebAssembly target.
+          read -ra packages <<< "${TYPST_PACKAGES}"
+          cargo_args=()
+          for package in "${packages[@]}"; do
+            case "${package}" in
+              kurvst | linnest)
+                cargo_args+=(--package "${package}" --features "${package}/typst-plugin")
+                ;;
+              tydenso)
+                # Cargo reads Tydenso's .cargo/config.toml, which sets the
+                # Wasm linker and getrandom backend, only from inside tydenso/.
+                (
+                  cd tydenso
+                  cargo build --locked --release --target wasm32-unknown-unknown \
+                    --package tydenso-plugin \
+                    --package tydenso-inflate-plugin \
+                    --lib
+                )
+                ;;
+            esac
+          done
+          if (( ${#cargo_args[@]} )); then
+            cargo build --locked --release --target wasm32-unknown-unknown "${cargo_args[@]}"
+          fi
+
+      - name: Compile the staged packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Linnest imports Kurvst from the same namespace, which also holds it.
+          read -ra packages <<< "${TYPST_PACKAGES}"
+          for namespace in local preview; do
+            python3 .github/scripts/typst_packages.py smoke-test \
+              --namespace "${namespace}" \
+              --package-path "${RUNNER_TEMP}/typst-packages" \
+              "${packages[@]}"
+          done
+
   python-distributions:
     name: Gate Python (${{ matrix.platform }})
     needs: resolve
@@ -420,7 +507,8 @@ jobs:
 
   create-tag:
     name: Create annotated release tag
-    # A single-crate release builds no Python distributions, so that job is skipped.
+    # A single-crate release builds no Python distributions, so that job is
+    # skipped, as is the Typst gate for a crate that carries no Typst package.
     if: >-
       ${{
         !cancelled() &&
@@ -428,6 +516,7 @@ jobs:
         needs.resolve.result == 'success' &&
         needs.resolve.outputs.tag-exists != 'true' &&
         needs.rust-packages.result == 'success' &&
+        contains(fromJSON('["success", "skipped"]'), needs.typst-packages.result) &&
         (needs.python-distributions.result == 'success' ||
           (needs.resolve.outputs.mode == 'single-crate' &&
             needs.python-distributions.result == 'skipped'))
@@ -435,6 +524,7 @@ jobs:
     needs:
       - resolve
       - rust-packages
+      - typst-packages
       - python-distributions
     runs-on: ubuntu-24.04
     environment: release-tag
@@ -479,6 +569,7 @@ jobs:
         !cancelled() &&
         needs.resolve.result == 'success' &&
         needs.rust-packages.result == 'success' &&
+        contains(fromJSON('["success", "skipped"]'), needs.typst-packages.result) &&
         (needs.python-distributions.result == 'success' ||
           (needs.resolve.outputs.mode == 'single-crate' &&
             needs.python-distributions.result == 'skipped')) &&
@@ -487,6 +578,7 @@ jobs:
     needs:
       - resolve
       - rust-packages
+      - typst-packages
       - python-distributions
       - create-tag
     runs-on: ubuntu-24.04
@@ -1064,6 +1156,57 @@ jobs:
             --raw-field channel=snapshot \
             --raw-field snapshot_tag="${RELEASE_TAG}" \
             --raw-field publish=true
+
+  typst-release:
+    name: Tag and submit Typst packages
+    # Neither workflow starts from a release tag, so the release dispatches
+    # both for the Typst packages it submits. The mirrors keep existing tags
+    # and publish-typst.yml skips versions that typst/packages contains, so a
+    # retry changes nothing that is already done.
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.resolve.outputs.typst-submissions != '' &&
+        needs.github-release.result == 'success'
+      }}
+    needs:
+      - resolve
+      - github-release
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      TYPST_SUBMISSIONS: ${{ needs.resolve.outputs.typst-submissions }}
+    steps:
+      - name: Tag the standalone mirrors
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh workflow run mirror-typst-packages.yml \
+            --repo "${GITHUB_REPOSITORY}" \
+            --ref "${RELEASE_TAG}" \
+            --raw-field tag_packages="${TYPST_SUBMISSIONS}"
+
+      - name: Submit to Typst Universe
+        if: vars.TYPST_PACKAGES_FORK != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh workflow run publish-typst.yml \
+            --repo "${GITHUB_REPOSITORY}" \
+            --ref main \
+            --raw-field packages="${TYPST_SUBMISSIONS}" \
+            --raw-field ref="${RELEASE_TAG}" \
+            --raw-field dry_run=false
+
+      - name: Report unconfigured Typst Universe submission
+        if: vars.TYPST_PACKAGES_FORK == ''
+        shell: bash
+        run: |
+          echo "::notice::TYPST_PACKAGES_FORK is not set; submit ${TYPST_SUBMISSIONS} with publish-typst.yml"
 
   prepare-zenodo:
     name: Prepare Zenodo deposits

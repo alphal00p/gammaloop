@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 import release_source
+import typst_packages
 from release_source import (
     MONOREPO,
     PRIVATE_CRATES,
@@ -14,6 +15,7 @@ from release_source import (
     RegistryVersion,
     ReleaseSourceError,
 )
+from test_typst_packages import LINNEST, TypstFixture
 
 ROOT = Path(__file__).resolve().parents[2]
 MIT = (
@@ -62,6 +64,8 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(outputs["release-name"], "GammaLoop 1.2.3")
         self.assertEqual(outputs["target-crates"], " ".join(release_publish_crates()))
         self.assertEqual(outputs["docs-snapshot"], "true")
+        self.assertEqual(outputs["typst-packages"], "kurvst linnest tydenso")
+        self.assertEqual(outputs["typst-submissions"], "kurvst linnest tydenso")
 
     def test_a_crate_tag_selects_that_crate(self):
         for tag, crate, docs in [
@@ -84,6 +88,19 @@ class SelectTests(unittest.TestCase):
                 self.assertEqual(selection.release_name, f"{crate} {selection.version}")
                 self.assertEqual(selection.outputs()["target-crates"], crate)
                 self.assertEqual(selection.docs_snapshot, docs)
+
+    def test_a_crate_release_selects_the_typst_packages_it_carries(self):
+        for tag, checked, submitted in [
+            ("kurvst-v0.1.0", "kurvst", "kurvst"),
+            ("linnest-v0.1.0", "kurvst linnest", "linnest"),
+            ("clinnet-v0.1.9", "kurvst linnest", ""),
+            ("gammaloop-api-v0.3.5", "kurvst linnest", ""),
+            ("spenso-v0.7.0", "", ""),
+        ]:
+            with self.subTest(tag=tag):
+                outputs = select(ref_name=tag).outputs()
+                self.assertEqual(outputs["typst-packages"], checked)
+                self.assertEqual(outputs["typst-submissions"], submitted)
 
     def test_tags_of_unpublished_names_select_nothing(self):
         for tag in [
@@ -418,6 +435,48 @@ class SingleCrateTests(unittest.TestCase):
         self.assertEqual(registry.lookups, [])
 
 
+class SingleCrateTypstTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.typst = TypstFixture(self.root)
+        self.workspace = FixtureWorkspace(self.root)
+        for crate in ("kurvst", "linnest", "clinnet"):
+            self.workspace.crate(crate, "0.1.0")
+        self.publish = (*FixtureWorkspace.PUBLISH, "kurvst", "linnest", "clinnet")
+
+    def validate(self, crate):
+        version = "0.3.5" if crate == "gammaloop-api" else "0.1.0"
+        return self.workspace.validate(crate, version, publish=self.publish)
+
+    def test_validates_the_typst_packages_a_crate_carries(self):
+        for crate in ("kurvst", "linnest", "clinnet", "gammaloop-api", "beta"):
+            with self.subTest(crate=crate):
+                self.validate(crate)
+        # Linnest's Typst package imports Kurvst, so every crate that carries
+        # Linnest also requires a valid Kurvst package.
+        (self.root / "crates/kurvst/typst/LICENSE").unlink()
+        for crate in ("kurvst", "linnest", "clinnet", "gammaloop-api"):
+            with (
+                self.subTest(crate=crate),
+                self.assertRaisesRegex(ReleaseSourceError, "kurvst has no LICENSE"),
+            ):
+                self.validate(crate)
+        self.validate("beta")
+
+    def test_checks_typst_packages_before_querying_crates_io(self):
+        self.typst.write(LINNEST.source / "src/curve.typ", "#let curve = none\n")
+        registry = Registry()
+        with self.assertRaisesRegex(
+            ReleaseSourceError, "src/curve.typ must import kurvst exactly once"
+        ):
+            self.workspace.validate(
+                "clinnet", "0.1.0", registry=registry, publish=self.publish
+            )
+        self.assertEqual(registry.lookups, [])
+
+
 class IntegrationFeatureTests(unittest.TestCase):
     def test_selects_features_that_enable_optional_public_crates(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -498,6 +557,7 @@ class MonorepoTests(unittest.TestCase):
             ["feynkit", "idenso", "linnet", "spenso", "vakint"],
         )
         release_source.check_package_metadata(workspace, crates)
+        release_source.check_typst_packages(ROOT, typst_packages.checked_by(None))
 
 
 def git(root: Path, *arguments: str) -> str:
@@ -593,15 +653,25 @@ class ComponentFamilyTests(unittest.TestCase):
 class UnrelatedPackageTagTests(unittest.TestCase):
     """Tags of other packages that share a family's prefix are not its tags."""
 
-    PUBLISH = (*FixtureWorkspace.PUBLISH, "gammalooprs", "feynkit")
+    PUBLISH = (
+        *FixtureWorkspace.PUBLISH,
+        "gammalooprs",
+        "feynkit",
+        "kurvst",
+        "linnest",
+    )
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        # A full release validates every Typst package.
+        TypstFixture(self.root)
         workspace = FixtureWorkspace(self.root)
         workspace.crate("gammalooprs", "0.3.5")
         workspace.crate("feynkit", "0.1.0")
+        workspace.crate("kurvst", "0.1.0")
+        workspace.crate("linnest", "0.1.0")
         workspace.write(
             "pyproject.toml",
             '[project]\nname = "gammaloop"\ndynamic = ["version"]\n'
@@ -677,6 +747,11 @@ class UnrelatedPackageTagTests(unittest.TestCase):
     def test_a_full_release_ignores_them(self):
         release_source.validate_monorepo(self.root, "0.3.5", self.PUBLISH)
 
+    def test_a_full_release_validates_every_typst_package(self):
+        (self.root / "tydenso/typst/README.md").unlink()
+        with self.assertRaisesRegex(ReleaseSourceError, "tydenso has no README.md"):
+            release_source.validate_monorepo(self.root, "0.3.5", self.PUBLISH)
+
     def test_a_family_crate_release_ignores_them(self):
         git(self.root, "tag", "-a", "feynkit-v0.1.0", "-m", "feynkit 0.1.0")
         registry = Registry()
@@ -726,6 +801,8 @@ class CommandLineTests(unittest.TestCase):
                 "target-crates=linnet",
                 "release-name=linnet 0.18.0",
                 "docs-snapshot=true",
+                "typst-packages=",
+                "typst-submissions=",
             ],
         )
 

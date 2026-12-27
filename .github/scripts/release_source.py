@@ -14,7 +14,8 @@ the workflow outputs as ``key=value`` lines. A pushed tag that names no crate of
 ``PUBLISH_CRATES``, such as a documentation-only tag, selects nothing. Invalid
 dispatch inputs and malformed release tags fail.
 
-``validate`` checks the checked-out release commit before anything is built.
+``validate`` checks the checked-out release commit before anything is built,
+including the Typst packages that the release carries.
 
 ``integration-features`` prints, comma-separated, the optional features of a
 crate that enable optional dependencies on other crates of ``PUBLISH_CRATES``.
@@ -44,6 +45,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import typst_packages
 import zenodo
 
 MONOREPO = "monorepo"
@@ -84,6 +86,9 @@ class Selection:
     crate: str
     target_crates: tuple[str, ...]
     docs_snapshot: bool
+    # Typst packages that the release checks, and those it submits to Typst Universe.
+    typst_packages: tuple[str, ...] = ()
+    typst_submissions: tuple[str, ...] = ()
 
     @property
     def tag(self) -> str:
@@ -108,6 +113,8 @@ class Selection:
             "target-crates": " ".join(self.target_crates),
             "release-name": self.release_name,
             "docs-snapshot": "true" if self.docs_snapshot else "false",
+            "typst-packages": " ".join(self.typst_packages),
+            "typst-submissions": " ".join(self.typst_submissions),
         }
 
 
@@ -233,7 +240,16 @@ def select(
 
     def selection(mode: str, version: str, crate: str) -> Selection:
         target = tuple(publish_crates) if mode == MONOREPO else (crate,)
-        partial = Selection(mode, version, crate, target, docs_snapshot=False)
+        released = None if mode == MONOREPO else crate
+        partial = Selection(
+            mode,
+            version,
+            crate,
+            target,
+            docs_snapshot=False,
+            typst_packages=_names(typst_packages.checked_by(released)),
+            typst_submissions=_names(typst_packages.submitted_by(released)),
+        )
         docs = any(matches_tag_filter(partial.tag, pattern) for pattern in docs_filters)
         return dataclasses.replace(partial, docs_snapshot=docs)
 
@@ -276,6 +292,10 @@ def select(
             f"{crate} release tags must be stable SemVer tags such as {crate}-v1.2.3"
         )
     return selection(SINGLE_CRATE, version, crate)
+
+
+def _names(packages: Iterable[typst_packages.TypstPackage]) -> tuple[str, ...]:
+    return tuple(package.name for package in packages)
 
 
 def _load_toml(path: Path) -> dict[str, Any]:
@@ -493,6 +513,17 @@ def check_package_metadata(workspace: Workspace, crates: Iterable[str]) -> None:
         "Permission is hereby granted, free of charge" not in license_text
     ):
         raise ReleaseSourceError("LICENSE must contain the MIT license text")
+
+
+def check_typst_packages(
+    root: Path, packages: Iterable[typst_packages.TypstPackage]
+) -> None:
+    """Validate the Typst packages that a release carries, as staging them will."""
+    for package in packages:
+        try:
+            package.validate(root)
+        except typst_packages.TypstPackageError as error:
+            raise ReleaseSourceError(str(error)) from None
 
 
 def check_python_distribution(workspace: Workspace, release_version: str) -> None:
@@ -832,6 +863,7 @@ def validate_monorepo(
         root, families, workspace.versions(), component_families(families)
     )
     check_package_metadata(workspace, publish_order)
+    check_typst_packages(root, typst_packages.checked_by(None))
 
 
 def validate_single_crate(
@@ -857,6 +889,7 @@ def validate_single_crate(
     check_workspace_dependency_versions(workspace)
     dependencies = check_dependencies(workspace, [crate])[crate]
     check_package_metadata(workspace, [crate])
+    check_typst_packages(root, typst_packages.checked_by(crate))
     families = json.loads((root / ".zenodo/records.json").read_text(encoding="utf-8"))[
         "families"
     ]

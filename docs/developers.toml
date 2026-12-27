@@ -3466,7 +3466,7 @@ digest = "6f841f176b4d76719aaaaf4f1a0e32c0ff7eb405"
 [[section.note]]
 id = "releasing"
 title = "Releasing workspace software"
-summary = "The release pull request, the protected crates.io, PyPI, GitHub and Zenodo workflow, its one-time setup, and the first-release bootstrap for new crate names."
+summary = "The release pull request, the protected crates.io, PyPI, GitHub and Zenodo workflow, Typst package mirrors and Typst Universe submissions, its one-time setup, and the first-release bootstrap for new crate names."
 source = "docs/architecture/releasing.typ"
 kind = "Release engineering"
 status = "Current guide"
@@ -3476,7 +3476,7 @@ reviewed_at = "2026-12-25"
 review_ref = "6f218a3535c04bd32f7cae93be612b00a727b306"
 products = ["gammaloop", "linnet", "spenso", "idenso", "vakint", "feynkit"]
 topics = ["release", "ci", "packaging"]
-review_triggers = [".github/workflows/release.yml", ".github/workflows/release-prepare.yml", ".github/workflows/zenodo-*.yml", ".github/workflows/docs-pages.yml", ".github/scripts/release_source.py", ".github/scripts/crates_index.py", ".github/scripts/zenodo*.py", ".github/scripts/strip_workspace_hack.py", ".zenodo/**", "release-plz.toml", "pyproject.toml", "LICENSE", "crates/*/Cargo.toml"]
+review_triggers = [".github/workflows/release.yml", ".github/workflows/release-prepare.yml", ".github/workflows/zenodo-*.yml", ".github/workflows/docs-pages.yml", ".github/scripts/release_source.py", ".github/scripts/crates_index.py", ".github/scripts/zenodo*.py", ".github/scripts/strip_workspace_hack.py", ".github/scripts/typst_packages.py", ".github/workflows/mirror-typst-packages.yml", ".github/workflows/publish-typst.yml", ".zenodo/**", "release-plz.toml", "pyproject.toml", "LICENSE", "crates/*/Cargo.toml", "crates/*/typst/typst.toml", "tydenso/typst/typst.toml"]
 
 [[section.note.scope]]
 path = ".github/workflows/release.yml"
@@ -3500,7 +3500,9 @@ end_anchor = "def _load_toml("
 # Reviewed 2026-12-26: a pushed tag names the crate before its final -v, as
 # documentation snapshots read it, so a tag whose prefix only starts with a
 # public crate's name selects nothing; releasing documents the rule.
-digest = "f0543178dfbe1ded9b422d3f7b4995d27eb83904"
+# Reviewed 2026-12-27 (pending owner confirmation): a selection also names the
+# Typst packages that the release checks and submits; releasing documents them.
+digest = "c834837c5622f724ec8f80a55e618ea7d5538283"
 
 [[section.note.scope]]
 path = ".github/scripts/release_source.py"
@@ -3508,6 +3510,13 @@ symbol = "release_source.check_published_dependencies"
 anchor = "def check_published_dependencies("
 end_anchor = "def validate_monorepo("
 digest = "e4b87fccf70ea309b6a9b60f713fb44b27bba7ac"
+
+[[section.note.scope]]
+path = ".github/scripts/typst_packages.py"
+symbol = "typst_packages.PACKAGES"
+anchor = "PACKAGES = ("
+end_anchor = "def find("
+digest = "818801c0254ae17d9d719a93ca5522b89a75dae5"
 
 [[section.note.scope]]
 path = ".github/scripts/strip_workspace_hack.py"
