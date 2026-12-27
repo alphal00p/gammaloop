@@ -652,6 +652,23 @@ impl PyDiagramView {
     /// has the font inline and a five-second measurement deadline; expiry raises
     /// Python `TimeoutError`. Widgets retain static output on either timeout.
     ///
+    /// Parameters
+    /// ----------
+    /// measurements : dict or None, optional
+    ///     Receipt for this view's `measurement_request()`: a dictionary with the request's
+    ///     `"id"` and a `"metrics"` list holding one `{"id", "width", "height", "baseline"}`
+    ///     entry per requested label, in request order, in SVG user units. Sizes are finite
+    ///     and non-negative and `baseline` is at most `height`. `None` uses an earlier
+    ///     completion or `browser`.
+    /// browser : {'chromium'} or None, optional
+    ///     Measure pending labels in headless Chromium. It cannot be combined with
+    ///     `measurements`.
+    ///
+    /// Returns
+    /// -------
+    /// DiagramRender
+    ///     The completed snapshot; later calls return the same snapshot.
+    ///
     /// # Errors
     /// Returns `ValueError` for conflicting arguments, an unsupported browser,
     /// stale/malformed receipts, changed measurements, or invalid label sources.
@@ -727,6 +744,18 @@ impl PyDiagramView {
     /// Estimates use [`LabelSource::estimated_metrics`] at the request's fixed
     /// 9px STIX style. They never complete measurement; a later receipt replaces
     /// them. See [`Self::to_svg`] for an export example.
+    ///
+    /// Parameters
+    /// ----------
+    /// browser : {'chromium'} or None, optional
+    ///     Measure pending labels in headless Chromium, as `measured(browser=...)` does.
+    ///     `None` uses a completed measurement, then outlined Typst labels when the optional
+    ///     `typst` package is available, then estimated label sizes.
+    ///
+    /// Returns
+    /// -------
+    /// DiagramRender
+    ///     The static snapshot.
     ///
     /// # Errors
     /// Propagates label validation, optional compiler, and rendering errors.
@@ -814,6 +843,17 @@ impl PyDiagramView {
     /// >>> from symbolica.community.graph import DotCodec, Graph
     /// >>> view = Graph.from_dot("graph { a -- b }", DotCodec.topology()).render()
     /// >>> path = view.save("diagram.svg")
+    ///
+    /// Parameters
+    /// ----------
+    /// output : str or os.PathLike[str]
+    ///     Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects
+    ///     the format, as in `DiagramRender.save`.
+    ///
+    /// Returns
+    /// -------
+    /// pathlib.Path
+    ///     The written path, `output`.
     ///
     /// # Errors
     /// Propagates [`Self::snapshot`] errors, filesystem/export errors, and

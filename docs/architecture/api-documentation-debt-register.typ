@@ -434,6 +434,16 @@ tadpole queries, cut orientation/winding access, and non-mutating transitive red
 real-wheel regressions exercise both node stores; a complete runnable callback-failure journey
 remains open.
 
+*Progress (`docs/linnet-python-docstrings`):* every public class, member, constructor and
+function of the `linnet-py` and `linnet-render-py` bindings now has a NumPy docstring with one
+`Parameters` entry per signature parameter. Hand-written `**kwargs` stub signatures share their
+docstrings with the runtime members, so `help()` and the stubs cannot drift. Raises sections
+separate stale views and selections (`ReferenceError`) from live views of another graph
+(`ValueError`), and callback signatures, buffered generation lookahead and mutation failures are
+stated locally. The exporter's linnet tests parse `linnet-graph.pyi` and fail on missing
+docstrings, undocumented or duplicate parameter sections, grouped entries and cross-reference
+entries. The summary table keeps the original audit's counts. Runnable examples remain open.
+
 *Complete when:* DOT parse/build → indexing → components/cycle basis → checked result
 is runnable, and compound returns, callbacks, proxies, and mutation behavior have
 local semantic contracts.
