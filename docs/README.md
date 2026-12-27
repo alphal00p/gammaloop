@@ -33,7 +33,7 @@ Idenso owns representation and algebra identities.
 just docs-check
 just docs-site gammaloop
 just docs-site all
-just docs-site all snapshot v0.3.4
+just docs-site all snapshot v0.3.5
 just docs-watch gammaloop
 ```
 

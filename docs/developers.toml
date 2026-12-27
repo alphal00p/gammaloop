@@ -3401,7 +3401,11 @@ end_anchor = "\nin\n{\n  inherit"
 # No-impact attestation 2026-12-26: the publication check also requires the
 # feynkit-tropical Rustdoc page, which the FeynKit product now registers; producer
 # ownership and publication policy are unchanged.
-digest = "1cfa83567f7b6070d09451bd21675ea239f50593"
+# No-impact attestation 2026-12-27 (pending owner confirmation): the snapshot fixture and
+# publication check take their snapshot tag from the gammaloop-api version instead of a
+# fixed v0.3.4, so a version bump cannot fail the builder's tag check; producer ownership
+# and publication policy are unchanged.
+digest = "6413964f733b1025bc7589dc1b3970b4bf748904"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
