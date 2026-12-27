@@ -521,3 +521,100 @@ fn a_version_1_file_may_write_every_entry_as_an_array() {
         }
     }
 }
+
+/// `Bar` and `Hat` have no meaning in a model file. Without this check, `Gamma(-1,1,2)*Metric(Bar(-1),3)`
+/// is read as a chain through an index that has the name `Bar(-1)`.
+#[test]
+fn a_split_index_is_refused_in_every_version() {
+    let definition: Value = serde_json::from_str(STANDARD_MODEL).unwrap();
+    let position = |list: &str, name: &str| {
+        let mut entries = definition[list].as_array().unwrap().iter();
+        entries.position(|entry| entry["name"] == name).unwrap()
+    };
+    let structure = position("lorentz_structures", "FFV1");
+    let rule = position("vertex_rules", "V_98");
+    let changed = |list: &str, index: usize, key: &str, text: Value| {
+        let mut changed = definition.clone();
+        changed[list][index][key] = text;
+        changed
+    };
+    let photon = (definition["propagators"].as_array().unwrap().iter())
+        .position(|propagator| propagator["particle"] == "a")
+        .unwrap();
+    let propagator = &definition["propagators"][photon]["name"];
+    let propagator = format!("propagator '{}'", propagator.as_str().unwrap());
+    let structure = ("lorentz_structures", structure, "structure");
+    let cases = [
+        (structure, "Gamma(?(3),1,2)", "Lorentz structure 'FFV1'"),
+        (
+            structure,
+            "2*Gamma(-1,1,2)*(Metric(-1,3)+Metric(?(-1),idx(1,3)))",
+            "Lorentz structure 'FFV1'",
+        ),
+        (
+            ("propagators", photon, "numerator"),
+            "-1𝑖*Metric(?(1),?(2))",
+            &propagator,
+        ),
+        (
+            ("propagators", photon, "denominator"),
+            "P(?(-1))**2",
+            &propagator,
+        ),
+        (
+            ("vertex_rules", rule, "color_structures"),
+            "?(1)",
+            "vertex rule 'V_98'",
+        ),
+    ];
+    for function in ["Bar", "Hat"] {
+        for ((list, index, key), text, place) in cases {
+            let text = text.replace('?', function);
+            let text = if key == "color_structures" {
+                json!([text])
+            } else {
+                json!(text)
+            };
+            let candidate = changed(list, index, key, text);
+            let json = candidate.to_string();
+            for error in [
+                Model::from_json(&json).unwrap_err().to_string(),
+                from_binary(&json).unwrap_err(),
+                refused_by_deserialize(&json),
+            ] {
+                let expected = format!("{place} contains `{function}(...)`");
+                assert!(error.contains(&expected), "{error}");
+            }
+            // The file may declare the function, or a form factor, itself.
+            for (list, entry) in [
+                (
+                    "functions",
+                    json!({"name": function, "arguments": ["x"], "expression": "x"}),
+                ),
+                (
+                    "form_factors",
+                    json!({"name": function, "type": "real", "value": "1"}),
+                ),
+            ] {
+                let mut declared = candidate.clone();
+                declared[list] = json!([entry]);
+                Model::from_json(&declared.to_string()).unwrap();
+            }
+        }
+    }
+    // Only a call of exactly these two names is meant.
+    for text in ["EpsilonBar(1,2,3)", "Bar*Identity(1,2)", "other::Bar(1)"] {
+        let model = changed("vertex_rules", rule, "color_structures", json!([text]));
+        Model::from_json(&model.to_string()).unwrap();
+    }
+    // A model with version 2 obeys the same rule.
+    let mut model = json!({"schema_version": 2});
+    let scalar: Value = serde_json::from_str(SCALARS).unwrap();
+    (model.as_object_mut().unwrap()).extend(scalar.as_object().unwrap().clone());
+    Model::from_json(&model.to_string()).unwrap();
+    model["lorentz_structures"][0]["structure"] = json!("Bar(1)");
+    let error = Model::from_json(&model.to_string())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("contains `Bar(...)`"), "{error}");
+}

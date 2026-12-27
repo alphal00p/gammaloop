@@ -111,6 +111,14 @@ pub enum ModelValidationError {
         actual: usize,
     },
     #[error(
+        "{kind} '{name}' contains `{function}(...)`, which has no meaning in a model file: an index cannot be split there, and the file declares no function or form factor '{function}'"
+    )]
+    SplitIndex {
+        kind: EntityKind,
+        name: String,
+        function: &'static str,
+    },
+    #[error(
         "`grassmann_order` of vertex rule '{rule}' must name each of its anticommuting legs once, at the positions {legs:?}, but is {order:?}"
     )]
     InvalidGrassmannOrder {
