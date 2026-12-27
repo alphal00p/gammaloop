@@ -18,6 +18,8 @@ Absolute local paths, user and host names were removed from the copies: paths ar
 
 The report itself is `../report/one_loop_gamma5.pdf`. Third-party documents (papers, preprints) are not included.
 
+The two models of `run_sm_one_family/` (`sm_one_family_tree.json`, `sm_one_family_renormalised.json`) have no `schema_version`. They are made for `hepkit_renorm`, which works out the signs of diagrams itself. FeynKit and GammaLoop read such a file as version 1: they ignore the declared order of two anticommuting fields (`grassmann_order`) and take the ghosts as commuting fields, so they give wrong signs. For these two programs take `python/hepkit_renorm/models/generated/sm_one_family_bmhv.json` of this repository. It is a model in version 2 with 912 rules of the same names, legs and declared orders. Its couplings and Lorentz structures are written in another form; whether the values are equal is not checked.
+
 ## Files
 
 ### Report
@@ -32,9 +34,9 @@ The report itself is `../report/one_loop_gamma5.pdf`. Third-party documents (pap
 - `run_sm_one_family/run_report.json` (31.2 kB): Every step, check and result of the run: graph counts per class, renormalisation constants, beta functions, breaking and restoring coefficients.
 - `run_sm_one_family/run_report.txt` (9.5 kB): Readable summary of the run report: steps with timings, the fifteen checks and the results of order one.
 - `run_sm_one_family/sm_one_family_order_data.json` (478.7 kB): Matched loop data of order one as exact local functionals: the pole coefficients and the finite breaking.
-- `run_sm_one_family/sm_one_family_renormalised.json` (1.24 MB): The renormalised model: classical action, breaking, singular and finite restoring counterterms and their breaking insertions, as a HepKIT model.
+- `run_sm_one_family/sm_one_family_renormalised.json` (1.24 MB): The renormalised model: classical action, breaking, singular and finite restoring counterterms and their breaking insertions, as a HepKIT model. Made for hepkit_renorm, which works out the signs of diagrams itself. The file has no schema_version, so FeynKit and GammaLoop ignore its declared orders of anticommuting fields and give wrong signs.
 - `run_sm_one_family/sm_one_family_store.json` (1.35 MB): Exact order store of the run (all functionals of order one), the input of the next loop order.
-- `run_sm_one_family/sm_one_family_tree.json` (236.3 kB): Regularised classical action with ghosts, sources and the breaking insertion, in the Feynman gauge, as a HepKIT model.
+- `run_sm_one_family/sm_one_family_tree.json` (236.3 kB): Regularised classical action with ghosts, sources and the breaking insertion, in the Feynman gauge, as a HepKIT model. Made for hepkit_renorm, which works out the signs of diagrams itself. The file has no schema_version, so FeynKit and GammaLoop ignore its declared orders of anticommuting fields and give wrong signs.
 
 ### Final numbers of the report
 

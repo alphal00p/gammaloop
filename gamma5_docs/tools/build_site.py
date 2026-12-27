@@ -266,9 +266,9 @@ RES_INFO = {
     "resources/automation/sm_one_family.toml": ("automation", "Model specification (TOML)",
                                                 "Input of the automation: gauge group, chiral multiplets, scalar doublet, classical four-dimensional Lagrangian, gauge fixing and regularisation of the one-family Standard Model."),
     "resources/run_sm_one_family/sm_one_family_tree.json": ("automation", "Tree-level model (HepKIT JSON)",
-                                                            "Regularised classical action with ghosts, sources and the breaking insertion, in the Feynman gauge, as a HepKIT model."),
+                                                            "Regularised classical action with ghosts, sources and the breaking insertion, in the Feynman gauge, as a HepKIT model. Made for hepkit_renorm, which works out the signs of diagrams itself. The file has no schema_version, so FeynKit and GammaLoop ignore its declared orders of anticommuting fields and give wrong signs."),
     "resources/run_sm_one_family/sm_one_family_renormalised.json": ("automation", "Renormalised model (HepKIT JSON)",
-                                                                    "The renormalised model: classical action, breaking, singular and finite restoring counterterms and their breaking insertions, as a HepKIT model."),
+                                                                    "The renormalised model: classical action, breaking, singular and finite restoring counterterms and their breaking insertions, as a HepKIT model. Made for hepkit_renorm, which works out the signs of diagrams itself. The file has no schema_version, so FeynKit and GammaLoop ignore its declared orders of anticommuting fields and give wrong signs."),
     "resources/run_sm_one_family/sm_one_family_store.json": ("automation", "Order store",
                                                              "Exact order store of the run (all functionals of order one), the input of the next loop order."),
     "resources/run_sm_one_family/sm_one_family_order_data.json": ("automation", "Order data",
@@ -434,7 +434,15 @@ def _resources_readme(entries: list, total: int) -> str:
              "| `toolkit/` | interface and validation notes of the stand-alone toolkit `bmhvkit` | `SCRATCHPAD/toolkit/` |",
              "| `report_src/` | Typst sources of the report, its bibliography and its build script | `report/`, `SCRATCHPAD/scripts/build_report.py` |",
              "", "The report itself is `../report/one_loop_gamma5.pdf`. Third-party documents (papers, preprints) are "
-             "not included.", "", "## Files"]
+             "not included.", "",
+             "The two models of `run_sm_one_family/` (`sm_one_family_tree.json`, `sm_one_family_renormalised.json`) "
+             "have no `schema_version`. They are made for `hepkit_renorm`, which works out the signs of diagrams "
+             "itself. FeynKit and GammaLoop read such a file as version 1: they ignore the declared order of two "
+             "anticommuting fields (`grassmann_order`) and take the ghosts as commuting fields, so they give wrong "
+             "signs. For these two programs take `python/hepkit_renorm/models/generated/sm_one_family_bmhv.json` of "
+             "this repository. It is a model in version 2 with 912 rules of the same names, legs and declared "
+             "orders. Its couplings and Lorentz structures are written in another form; whether the values are "
+             "equal is not checked.", "", "## Files"]
     group = None
     for e in entries:
         if e["group"] != group:

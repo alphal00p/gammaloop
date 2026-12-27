@@ -51,7 +51,7 @@
  {
   "path": "resources/run_sm_one_family/sm_one_family_renormalised.json",
   "title": "Renormalised model (HepKIT JSON)",
-  "description": "The renormalised model: classical action, breaking, singular and finite restoring counterterms and their breaking insertions, as a HepKIT model.",
+  "description": "The renormalised model: classical action, breaking, singular and finite restoring counterterms and their breaking insertions, as a HepKIT model. Made for hepkit_renorm, which works out the signs of diagrams itself. The file has no schema_version, so FeynKit and GammaLoop ignore its declared orders of anticommuting fields and give wrong signs.",
   "bytes": 1238690,
   "group": "Automation: model specification and run outputs"
  },
@@ -65,7 +65,7 @@
  {
   "path": "resources/run_sm_one_family/sm_one_family_tree.json",
   "title": "Tree-level model (HepKIT JSON)",
-  "description": "Regularised classical action with ghosts, sources and the breaking insertion, in the Feynman gauge, as a HepKIT model.",
+  "description": "Regularised classical action with ghosts, sources and the breaking insertion, in the Feynman gauge, as a HepKIT model. Made for hepkit_renorm, which works out the signs of diagrams itself. The file has no schema_version, so FeynKit and GammaLoop ignore its declared orders of anticommuting fields and give wrong signs.",
   "bytes": 236296,
   "group": "Automation: model specification and run outputs"
  },
