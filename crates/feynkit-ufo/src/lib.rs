@@ -363,8 +363,11 @@ fn load_model(
     })
 }
 
-/// `ufo_model_loader` reads a JSON model too, and writes the keys that it knows,
-/// those of version 1.
+/// `ufo_model_loader` reads a JSON model too, and writes only keys of version 1.
+/// Not all of them: version 1.0.1 drops `covariant_cut_multiplets` and the
+/// `typstname` and `antitypstname` of a particle, and writes
+/// `goldstoneboson: false` for a particle marked with `goldstone` or
+/// `GoldstoneBoson`. This function does not refuse a model with these.
 fn refuse_beyond_version_one(path: &Path, json_model: &str) -> Result<(), UfoLoadError> {
     let model = serde_json::from_str(json_model).map_err(|source| UfoLoadError::ModelJson {
         source: source.into(),

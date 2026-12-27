@@ -59,9 +59,13 @@ with `UnsupportedSchemaVersion`, before reading the rest of the file.
   that a wrapped vertex index is not contracted with its propagator. Read
   version-2 files only with a version-2 reader.
 - In Python, `UfoLoader` is for UFO models. A `.json` file given to it passes
-  through `ufo_model_loader`, which writes only the keys of version 1. A JSON
+  through `ufo_model_loader`, which writes only keys of version 1, and not all
+  of them: `covariant_cut_multiplets` and the `typstname` and `antitypstname` of
+  a particle are lost, and a Goldstone boson marked with `goldstone` or
+  `GoldstoneBoson` in place of `goldstoneboson` is read as an ordinary particle,
+  all without a message (version 1.0.1 of the loader). A JSON
   model with a `schema_version` other than `1`, or with a key of a version-2
-  declaration, is therefore refused. Read a JSON model with `hep.Model(path)` or
+  declaration, is refused. Read a JSON model with `hep.Model(path)` or
   `hep.Model.from_json(text)`; GammaLoop's `import model FILE.json` reads it
   directly as well.
 
