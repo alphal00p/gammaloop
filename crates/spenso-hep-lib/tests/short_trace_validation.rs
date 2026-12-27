@@ -1,36 +1,33 @@
-//! Compare scalar values after contracting actual HEP gamma matrices. Four-
-//! dimensional metric/epsilon expressions need not have a unique normal form.
+//! Compare scalar values, and every spinor component of open chains, after
+//! contracting actual HEP gamma matrices. Four-dimensional metric/epsilon
+//! expressions need not have a unique normal form.
 
-use std::{cell::RefCell, collections::HashMap, sync::Once};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Once;
 
-use idenso::{
-    epsilon::EPSILON_SYMBOL,
-    representations::{Bispinor, initialize},
-    tensor::{ContractSettings, SymbolicTensor},
-};
-use spenso::{
-    network::{
-        ExecutionResult, Sequential, SmallestDegree,
-        library::symbolic::{ETS, ExplicitKey, TensorLibrary},
-        parsing::{AtomStructureExt, ParseSettings, StrictTensorFilter},
-    },
-    structure::{
-        abstract_index::AbstractIndex,
-        representation::{Minkowski, RepName},
-        slot::IsAbstractSlot,
-    },
-    symbolic_parallelism::{SymbolicParallelism, set_symbolica_rayon_enabled},
-    tensors::{
-        data::DenseTensor,
-        parametric::{MixedTensor, ParamTensor},
-    },
-};
-use spenso_hep_lib::{FUN_LIB, HepNet, hep_lib_atom};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView},
-    coefficient::CoefficientView,
-    function,
-};
+use idenso::dirac::GammaSimplifySettings;
+use idenso::epsilon::EPSILON_SYMBOL;
+use idenso::representations::{self, Bispinor};
+use idenso::tensor::{AlgebraSettings, ContractSettings, SymbolicTensor};
+use idenso::{gamma, gamma5};
+use spenso::algebra::upgrading_arithmetic::FallibleSub;
+use spenso::iterators::IteratableTensor;
+use spenso::network::library::symbolic::{ETS, ExplicitKey, TensorLibrary};
+use spenso::network::parsing::{AtomStructureExt, ParseSettings, StrictTensorFilter};
+use spenso::network::tags::SPENSO_TAG;
+use spenso::network::{ExecutionResult, MinIntermediateCost, Sequential};
+use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::representation::{Minkowski, RepName};
+use spenso::structure::slot::IsAbstractSlot;
+use spenso::symbolic_parallelism::{self, SymbolicParallelism};
+use spenso::tensors::data::{DenseTensor, SparseOrDense};
+use spenso::tensors::parametric::{MixedTensor, ParamTensor};
+use spenso::{chain, trace};
+use spenso_hep_lib::{FUN_LIB, HepNet, HepTensor};
+use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::coefficient::CoefficientView;
+use symbolica::{function, symbol};
 
 type Library = TensorLibrary<MixedTensor<f64, ExplicitKey<AbstractIndex>>, AbstractIndex>;
 
@@ -76,13 +73,15 @@ impl TraceEvaluation {
     fn with_components(component: impl Fn(usize, usize) -> i64) -> Self {
         static INITIALIZE: Once = Once::new();
         INITIALIZE.call_once(|| {
-            initialize();
+            representations::initialize();
             // Tiny component contractions do not benefit from waking the
             // machine-wide Rayon pool for each metric or epsilon tensor.
-            set_symbolica_rayon_enabled(SymbolicParallelism::Serial);
+            symbolic_parallelism::set_symbolica_rayon_enabled(SymbolicParallelism::Serial);
         });
-        let mut library =
-            hep_lib_atom::<AbstractIndex, MixedTensor<f64, ExplicitKey<AbstractIndex>>>();
+        let mut library = spenso_hep_lib::hep_lib_atom::<
+            AbstractIndex,
+            MixedTensor<f64, ExplicitKey<AbstractIndex>>,
+        >();
         let mink = Minkowski {}.new_rep(4);
         let mut momenta = Vec::new();
         for index in 0..14 {
@@ -107,25 +106,31 @@ impl TraceEvaluation {
         }
         // Explicit metrics in the input must also stay exact: the mixed
         // library's generic metric factory otherwise supplies f64 constants.
-        let key = ExplicitKey::from_iter([mink.to_lib(); 2], ETS.metric, None);
-        let components = (0..16)
-            .map(|flat| {
-                Atom::num(if flat / 4 != flat % 4 {
-                    0
-                } else if flat == 0 {
-                    1
-                } else {
-                    -1
+        // Simplified open chains can carry the spinor identity as a metric.
+        for (representation, lorentzian) in [
+            (mink.to_lib(), true),
+            (Bispinor {}.new_rep(4).to_lib(), false),
+        ] {
+            let key = ExplicitKey::from_iter([representation; 2], ETS.metric, None);
+            let components = (0..16)
+                .map(|flat| {
+                    Atom::num(if flat / 4 != flat % 4 {
+                        0
+                    } else if lorentzian && flat > 0 {
+                        -1
+                    } else {
+                        1
+                    })
                 })
-            })
-            .collect();
-        library.insert_explicit(key.map_canonical(|structure| {
-            MixedTensor::Param(ParamTensor::param(
-                DenseTensor::from_storage_data(components, structure)
-                    .unwrap()
-                    .into(),
-            ))
-        }));
+                .collect();
+            library.insert_explicit(key.map_canonical(|structure| {
+                MixedTensor::Param(ParamTensor::param(
+                    DenseTensor::from_storage_data(components, structure)
+                        .unwrap()
+                        .into(),
+                ))
+            }));
+        }
         // Idenso's epsilon includes -i: epsilon(0,1,2,3) = -i for the
         // (+---) metric and HEP library's gamma5 = i gamma0 gamma1 gamma2 gamma3.
         let key = ExplicitKey::from_iter([mink.to_lib(); 4], *EPSILON_SYMBOL, None);
@@ -206,8 +211,10 @@ impl TraceEvaluation {
         let mut network =
             HepNet::<AbstractIndex>::try_from_view(expression.as_view(), &self.library, &settings)
                 .unwrap();
+        // Exact components make the value independent of contraction order;
+        // cost-aware ordering keeps shared-index trace products fast.
         network
-            .execute::<Sequential, SmallestDegree, _, _, _>(&self.library, &*FUN_LIB)
+            .execute::<Sequential, MinIntermediateCost, _, _, _>(&self.library, &*FUN_LIB)
             .unwrap();
         let value = match network.result_scalar().unwrap() {
             ExecutionResult::One => Atom::one(),
@@ -222,17 +229,40 @@ impl TraceEvaluation {
         value
     }
 
-    #[track_caller]
-    fn assert_simplification(&self, expression: &Atom, simplified: &Atom, label: &str) -> Atom {
-        let original = self.evaluate(expression);
-        // Each closed metric/epsilon subnetwork is independent. Contract it
-        // once through HEP and reuse its exact value across the polynomial,
-        // avoiding thousands of duplicate network constructions.
-        let simplified = simplified.replace_map(|atom, _, output| {
+    /// Evaluate an open spinor expression to its dense 4x4 HEP components.
+    fn evaluate_components(&self, expression: &Atom) -> HepTensor<AbstractIndex> {
+        let settings =
+            ParseSettings::default().with_strict_tensor_filter(StrictTensorFilter::ContainsReps);
+        let mut network =
+            HepNet::<AbstractIndex>::try_from_view(expression.as_view(), &self.library, &settings)
+                .unwrap();
+        network
+            .execute::<Sequential, MinIntermediateCost, _, _, _>(&self.library, &*FUN_LIB)
+            .unwrap();
+        let ExecutionResult::Val(tensor) = network.result_tensor(&self.library).unwrap() else {
+            panic!("an open spinor expression must evaluate to a component tensor");
+        };
+        tensor.into_owned().to_dense()
+    }
+
+    /// Replace each closed metric/epsilon subnetwork, whose arguments are all
+    /// sample momenta, by its exact HEP value. Each such subnetwork is
+    /// independent: contracting it once and reusing its value across the
+    /// polynomial avoids thousands of duplicate network constructions.
+    fn close_scalar_subnetworks(&self, simplified: &Atom) -> Atom {
+        simplified.replace_map(|atom, _, output| {
             let AtomView::Fun(function) = atom else {
                 return;
             };
             if ![ETS.metric, *EPSILON_SYMBOL].contains(&function.get_symbol()) {
+                return;
+            }
+            let closed = function.iter().all(|argument| {
+                matches!(argument, AtomView::Fun(vector) if self.momenta.iter().any(
+                    |momentum| momentum.get_symbol() == Some(vector.get_symbol())
+                ))
+            });
+            if !closed {
                 return;
             }
             let mut tensors = self.scalar_tensors.borrow_mut();
@@ -240,10 +270,56 @@ impl TraceEvaluation {
                 .entry(atom.to_owned())
                 .or_insert_with(|| self.evaluate(&atom.to_owned()));
             **output = value.clone();
-        });
-        let simplified = self.evaluate(&simplified);
+        })
+    }
+
+    #[track_caller]
+    fn assert_simplification(&self, expression: &Atom, simplified: &Atom, label: &str) -> Atom {
+        let original = self.evaluate(expression);
+        let simplified = self.evaluate(&self.close_scalar_subnetworks(simplified));
         assert_eq!(original, simplified, "HEP component mismatch for {label}");
         original
+    }
+
+    /// Compare all 16 spinor components of an open chain expression with
+    /// those of its simplification. Returns whether any component is nonzero.
+    #[track_caller]
+    fn assert_open_simplification(
+        &self,
+        expression: &Atom,
+        simplified: &Atom,
+        label: &str,
+    ) -> bool {
+        let original = self.evaluate_components(expression);
+        let simplified = self.evaluate_components(&self.close_scalar_subnetworks(simplified));
+        // Subtraction aligns the two results' spinor slot orders.
+        let mut difference = original
+            .sub_fallible(&simplified)
+            .expect("HEP components subtract");
+        difference.to_param();
+        let difference = difference.try_into_parametric().unwrap();
+        for (index, component) in difference.iter_flat() {
+            assert!(
+                component.is_zero(),
+                "HEP component {index} mismatch for {label}: {component}"
+            );
+        }
+        let mut original = original;
+        original.to_param();
+        let original = original.try_into_parametric().unwrap();
+        let mut components = 0;
+        let mut nonzero = false;
+        for (_, component) in original.iter_flat() {
+            assert!(
+                matches!(component, AtomView::Num(number)
+                if matches!(number.get_coeff_view(), CoefficientView::Natural(_, 1, _, 1))),
+                "component contraction must produce an exact Gaussian integer, got {component}"
+            );
+            components += 1;
+            nonzero |= !component.is_zero();
+        }
+        assert_eq!(components, 16, "{label} must have 4x4 spinor components");
+        nonzero
     }
 
     fn evaluate_free_trace_result(
@@ -673,6 +749,326 @@ impl TraceEvaluation {
     }
 }
 
+/// Whether a sharing trace starts with `gamma5`.
+#[derive(Clone, Copy, Debug)]
+enum Chirality {
+    Vector,
+    Axial,
+}
+
+/// The Lorentz dimension of the sharing words' indices and slashes.
+#[derive(Clone, Copy, Debug)]
+enum Dimension {
+    Four,
+    /// Simplified with a symbolic dimension `D`, then specialized to four
+    /// for the HEP oracle so the generic recurrence is checked too.
+    Symbolic,
+}
+
+/// Order in which a word carries its shared dummy indices.
+#[derive(Clone, Copy, Debug)]
+enum IndexOrder {
+    Forward,
+    /// The second word of a product carries the indices in reverse order.
+    Reversed,
+}
+
+impl Dimension {
+    fn symbol() -> Atom {
+        Atom::var(symbol!("spenso::sharing_validation_dimension"))
+    }
+
+    fn atom(self) -> Atom {
+        match self {
+            Self::Four => Atom::num(4),
+            Self::Symbolic => Self::symbol(),
+        }
+    }
+
+    fn specialize(self, expression: &Atom) -> Atom {
+        match self {
+            Self::Four => expression.clone(),
+            Self::Symbolic => {
+                let dimension = Self::symbol();
+                expression.replace_map(|atom, _, output| {
+                    if atom == dimension.as_view() {
+                        **output = Atom::num(4);
+                    }
+                })
+            }
+        }
+    }
+}
+
+/// Words sharing contracted Lorentz dummies across a trace product or a
+/// trace and an open chain, built on `bis(4)` so `Tr 1 = 4` in every
+/// dimension.
+impl TraceEvaluation {
+    const SECOND_WORD_MOMENTA: usize = 7;
+
+    fn simplify(expression: &Atom) -> Atom {
+        SymbolicTensor::infer(expression.clone())
+            .unwrap()
+            .simplify_algebra(&AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default()),
+                epsilon: true,
+                ..Default::default()
+            })
+            .unwrap()
+            .contract(ContractSettings {
+                collect_chains: false,
+                collect_traces: false,
+                ..Default::default()
+            })
+            .unwrap()
+            .into_expression()
+    }
+
+    /// Spread `shared` dummies evenly over `length` gammas; the remaining
+    /// gammas are slashed by consecutive momenta from `first_momentum`.
+    fn sharing_word(
+        &self,
+        dimension: Dimension,
+        [length, shared]: [usize; 2],
+        first_momentum: usize,
+        order: IndexOrder,
+    ) -> Vec<Atom> {
+        let dimension = dimension.atom();
+        let mink = symbol!("spenso::mink");
+        let shared_positions: Vec<_> = (0..shared).map(|k| k * length / shared).collect();
+        let mut momenta = self.momenta[first_momentum..].iter();
+        (0..length)
+            .map(
+                |position| match shared_positions.iter().position(|&p| p == position) {
+                    Some(k) => {
+                        let label = match order {
+                            IndexOrder::Forward => k,
+                            IndexOrder::Reversed => shared - 1 - k,
+                        };
+                        let index = symbol!(format!("sharing_validation_mu{label}"));
+                        gamma!(function!(mink, &dimension, Atom::var(index)))
+                    }
+                    None => {
+                        let momentum = momenta.next().expect("enough validation momenta");
+                        gamma!(function!(
+                            momentum.get_symbol().unwrap(),
+                            function!(mink, &dimension)
+                        ))
+                    }
+                },
+            )
+            .collect()
+    }
+
+    /// `Tr(A) Tr(B)`, where `B` carries the shared dummies of `A` reversed.
+    fn coupled_traces(
+        &self,
+        shape: [usize; 2],
+        chirality: Chirality,
+        dimension: Dimension,
+    ) -> Atom {
+        let spin = Bispinor {}.new_rep(4);
+        let [first, second] = [
+            (0, IndexOrder::Forward),
+            (Self::SECOND_WORD_MOMENTA, IndexOrder::Reversed),
+        ]
+        .map(|(first_momentum, order)| {
+            let mut word = self.sharing_word(dimension, shape, first_momentum, order);
+            if let Chirality::Axial = chirality {
+                word.insert(0, gamma5!());
+            }
+            trace!(&spin; word)
+        });
+        first * second
+    }
+
+    fn spinor_endpoints() -> [Atom; 2] {
+        ["sharing_validation_i", "sharing_validation_j"].map(|name| {
+            Bispinor {}
+                .new_rep(4)
+                .slot::<AbstractIndex, _>(symbol!(name))
+                .to_atom()
+        })
+    }
+
+    /// `Tr(A) chain(B)`, where the open chain `B` carries the shared dummies
+    /// of `A` reversed.
+    fn trace_chain(
+        &self,
+        [trace_length, chain_length, shared]: [usize; 3],
+        dimension: Dimension,
+    ) -> Atom {
+        let [start, end] = Self::spinor_endpoints();
+        let closed = trace!(&Bispinor {}.new_rep(4); self.sharing_word(
+            dimension,
+            [trace_length, shared],
+            0,
+            IndexOrder::Forward,
+        ));
+        let open = chain!(start, end; self.sharing_word(
+            dimension,
+            [chain_length, shared],
+            Self::SECOND_WORD_MOMENTA,
+            IndexOrder::Reversed,
+        ));
+        closed * open
+    }
+
+    #[track_caller]
+    fn assert_rewritten(expression: &Atom, simplified: &Atom, label: &str) {
+        assert_ne!(expression, simplified, "{label} must be rewritten");
+        assert!(
+            !simplified.contains_symbol(SPENSO_TAG.trace),
+            "traces must be evaluated for {label}: {simplified}"
+        );
+        assert!(
+            !simplified.has_repeated_explicit_indices(),
+            "contraction must complete for {label}: {simplified}"
+        );
+    }
+
+    fn assert_coupled_traces((shape, chirality, dimension): ([usize; 2], Chirality, Dimension)) {
+        let evaluations = [0, 1, 2].map(Self::generic);
+        let expression = evaluations[0].coupled_traces(shape, chirality, dimension);
+        let simplified = Self::simplify(&expression);
+        let [length, shared] = shape;
+        let label =
+            format!("traces {length}x{length}, shared {shared}, {chirality:?}, {dimension:?}");
+        Self::assert_rewritten(&expression, &simplified, &label);
+        let expression = dimension.specialize(&expression);
+        let simplified = dimension.specialize(&simplified);
+        let mut nonzero = false;
+        for (sample, evaluation) in evaluations.iter().enumerate() {
+            let value = evaluation.assert_simplification(
+                &expression,
+                &simplified,
+                &format!("{label}, sample {sample}"),
+            );
+            nonzero |= !value.is_zero();
+        }
+        assert!(nonzero, "{label} must be nontrivial");
+    }
+
+    /// Compare every spinor component of the open chain, not scalar
+    /// closures of it, so no matrix error can hide orthogonally to a probe.
+    fn assert_trace_chain((shape, dimension): ([usize; 3], Dimension)) {
+        let evaluations = [0, 1, 2].map(Self::generic);
+        let expression = evaluations[0].trace_chain(shape, dimension);
+        let simplified = Self::simplify(&expression);
+        let [trace_length, chain_length, shared] = shape;
+        let label =
+            format!("trace {trace_length} x chain {chain_length}, shared {shared}, {dimension:?}");
+        Self::assert_rewritten(&expression, &simplified, &label);
+        let expression = dimension.specialize(&expression);
+        let simplified = dimension.specialize(&simplified);
+        let mut nonzero = false;
+        for (sample, evaluation) in evaluations.iter().enumerate() {
+            nonzero |= evaluation.assert_open_simplification(
+                &expression,
+                &simplified,
+                &format!("{label}, sample {sample}"),
+            );
+        }
+        assert!(nonzero, "{label} must be nontrivial");
+    }
+}
+
+/// Fully contracted coupled products are pure polynomials in `D`. Each
+/// reference sums `16 sign(P) sign(Q) D^loops` over the Wick pairings `P` and
+/// `Q` of the two traces, where `loops` counts the index cycles that the
+/// pairings close; at `D = 4` the references match explicit gamma matrices
+/// (640 and 8704). The 4x4 case is also the textbook
+/// `Tr(γ^μγ^νγ^ργ^σ) Tr(γ_σγ_ργ_νγ_μ) = 16 (3D^2 - 2D)`.
+#[test]
+fn coupled_symbolic_dimension_traces_match_exact_polynomials() {
+    let evaluation = TraceEvaluation::generic(0);
+    let d = Dimension::symbol();
+    for (length, expected) in [
+        (
+            4,
+            Atom::num(16) * (Atom::num(3) * d.pow(2) - Atom::num(2) * &d),
+        ),
+        (
+            6,
+            Atom::num(16)
+                * (Atom::num(15) * d.pow(3) - Atom::num(30) * d.pow(2) + Atom::num(16) * &d),
+        ),
+    ] {
+        let expression =
+            evaluation.coupled_traces([length, length], Chirality::Vector, Dimension::Symbolic);
+        let simplified = TraceEvaluation::simplify(&expression);
+        assert_eq!(
+            (&simplified - &expected).expand(),
+            Atom::Zero,
+            "fully contracted {length}x{length} traces: {simplified}"
+        );
+    }
+}
+
+/// A mixed symbolic-D coupled trace retains explicit `(D - 4)` dependence:
+/// `Tr(γ^μ p̸ γ^ν q̸) Tr(γ_ν r̸ γ_μ s̸) = 16 [2 (p·r)(q·s) + 2 (p·s)(q·r) + (D - 4)(p·q)(r·s)]`.
+#[test]
+fn coupled_symbolic_dimension_mixed_trace_matches_exact_polynomial() {
+    let evaluation = TraceEvaluation::generic(0);
+    let d = Dimension::symbol();
+    let mink = symbol!("spenso::mink");
+    let momentum = |index: usize| {
+        function!(
+            evaluation.momenta[index].get_symbol().unwrap(),
+            function!(mink, &d)
+        )
+    };
+    let dot = |left: &Atom, right: &Atom| function!(ETS.metric, left, right);
+    let p = momentum(0);
+    let q = momentum(1);
+    let r = momentum(TraceEvaluation::SECOND_WORD_MOMENTA);
+    let s = momentum(TraceEvaluation::SECOND_WORD_MOMENTA + 1);
+    let expected = Atom::num(16)
+        * (Atom::num(2) * dot(&p, &r) * dot(&q, &s)
+            + Atom::num(2) * dot(&p, &s) * dot(&q, &r)
+            + (&d - Atom::num(4)) * dot(&p, &q) * dot(&r, &s));
+
+    let expression = evaluation.coupled_traces([4, 2], Chirality::Vector, Dimension::Symbolic);
+    let simplified = TraceEvaluation::simplify(&expression);
+    assert_eq!(
+        (&simplified - &expected).expand(),
+        Atom::Zero,
+        "mixed 4x4 shared-2 traces: {simplified}"
+    );
+}
+
+/// A fully contracted trace times chain is a multiple of the spinor
+/// identity: by hand, `Tr(γ^μγ^νγ^ργ^σ) γ_σγ_ργ_νγ_μ = 4 (D^2 - (2 - D) D +
+/// D^2) = 4 (3D^2 - 2D)`, using `γ_ρ γ^σ γ^ρ = (2 - D) γ^σ`. Closing the
+/// chain gives the coupled trace polynomial above, which also fixes the 6x6
+/// coefficient `4 (15D^3 - 30D^2 + 16D)`.
+#[test]
+fn trace_chain_symbolic_dimension_matches_exact_polynomials() {
+    let evaluation = TraceEvaluation::generic(0);
+    let d = Dimension::symbol();
+    let [start, end] = TraceEvaluation::spinor_endpoints();
+    let identity = TraceEvaluation::simplify(&chain!(start, end));
+    for (length, coefficient) in [
+        (
+            4,
+            Atom::num(4) * (Atom::num(3) * d.pow(2) - Atom::num(2) * &d),
+        ),
+        (
+            6,
+            Atom::num(4)
+                * (Atom::num(15) * d.pow(3) - Atom::num(30) * d.pow(2) + Atom::num(16) * &d),
+        ),
+    ] {
+        let expression = evaluation.trace_chain([length, length, length], Dimension::Symbolic);
+        let simplified = TraceEvaluation::simplify(&expression);
+        assert_eq!(
+            (&simplified - coefficient * &identity).expand(),
+            Atom::Zero,
+            "fully contracted trace {length} x chain {length}: {simplified}"
+        );
+    }
+}
+
 #[test]
 fn late_metrics_contract_four_dimensional_trace_polynomials() {
     TraceEvaluation::assert_late_metric(4, false, false);
@@ -710,13 +1106,47 @@ trace_cases!(assert_repeated_indices;
 );
 trace_cases!(assert_free_axial_trace;
     explicit_free_axial_trace_4: 4,
+    explicit_free_axial_trace_6: 6,
     explicit_free_axial_trace_8: 8,
+    explicit_free_axial_trace_10: 10,
     explicit_free_axial_trace_12: 12,
 );
 trace_cases!(assert_symbolic_dimension_free_trace;
     symbolic_dimension_free_trace_4: 4,
     symbolic_dimension_free_trace_8: 8,
     symbolic_dimension_free_trace_12: 12,
+);
+trace_cases!(assert_coupled_traces;
+    coupled_traces_4x4_shared_2: ([4, 2], Chirality::Vector, Dimension::Four),
+    coupled_traces_4x4_shared_4: ([4, 4], Chirality::Vector, Dimension::Four),
+    coupled_traces_6x6_shared_2: ([6, 2], Chirality::Vector, Dimension::Four),
+    coupled_traces_6x6_shared_4: ([6, 4], Chirality::Vector, Dimension::Four),
+    coupled_traces_6x6_shared_6: ([6, 6], Chirality::Vector, Dimension::Four),
+    coupled_traces_8x8_shared_4: ([8, 4], Chirality::Vector, Dimension::Four),
+    coupled_traces_8x8_shared_6: ([8, 6], Chirality::Vector, Dimension::Four),
+    disjoint_traces_6x6: ([6, 0], Chirality::Vector, Dimension::Four),
+    coupled_axial_traces_4x4_shared_2: ([4, 2], Chirality::Axial, Dimension::Four),
+    coupled_axial_traces_6x6_shared_4: ([6, 4], Chirality::Axial, Dimension::Four),
+    coupled_axial_traces_6x6_shared_6: ([6, 6], Chirality::Axial, Dimension::Four),
+    disjoint_axial_traces_6x6: ([6, 0], Chirality::Axial, Dimension::Four),
+    symbolic_dimension_coupled_traces_4x4_shared_2: ([4, 2], Chirality::Vector, Dimension::Symbolic),
+    symbolic_dimension_coupled_traces_4x4_shared_4: ([4, 4], Chirality::Vector, Dimension::Symbolic),
+    symbolic_dimension_coupled_traces_6x6_shared_2: ([6, 2], Chirality::Vector, Dimension::Symbolic),
+    symbolic_dimension_coupled_traces_6x6_shared_4: ([6, 4], Chirality::Vector, Dimension::Symbolic),
+    symbolic_dimension_coupled_traces_6x6_shared_6: ([6, 6], Chirality::Vector, Dimension::Symbolic),
+    symbolic_dimension_coupled_traces_8x8_shared_4: ([8, 4], Chirality::Vector, Dimension::Symbolic),
+    symbolic_dimension_coupled_traces_8x8_shared_6: ([8, 6], Chirality::Vector, Dimension::Symbolic),
+    symbolic_dimension_disjoint_traces_6x6: ([6, 0], Chirality::Vector, Dimension::Symbolic),
+);
+trace_cases!(assert_trace_chain;
+    trace_chain_4_3_shared_2: ([4, 3, 2], Dimension::Four),
+    trace_chain_6_4_shared_2: ([6, 4, 2], Dimension::Four),
+    trace_chain_6_5_shared_4: ([6, 5, 4], Dimension::Four),
+    trace_chain_8_6_shared_4: ([8, 6, 4], Dimension::Four),
+    symbolic_dimension_trace_chain_4_3_shared_2: ([4, 3, 2], Dimension::Symbolic),
+    symbolic_dimension_trace_chain_6_4_shared_2: ([6, 4, 2], Dimension::Symbolic),
+    symbolic_dimension_trace_chain_6_5_shared_4: ([6, 5, 4], Dimension::Symbolic),
+    symbolic_dimension_trace_chain_8_6_shared_4: ([8, 6, 4], Dimension::Symbolic),
 );
 
 #[test]

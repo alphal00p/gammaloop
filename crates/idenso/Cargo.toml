@@ -48,6 +48,14 @@ harness = false
 name = "vertex_algebra_once"
 harness = false
 
+[[bench]]
+name = "dirac_trace_time"
+harness = false
+
+[[bench]]
+name = "dirac_trace_once"
+harness = false
+
 [[example]]
 name = "metric_contraction_benchmark"
 required-features = ["reference-cases"]
