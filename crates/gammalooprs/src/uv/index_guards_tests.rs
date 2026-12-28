@@ -646,7 +646,7 @@ fn a_label_put_back_onto_a_standing_one_is_refused() -> Result<()> {
     assert_eq!(value, line(&a, &a));
     assert_eq!(
         counts().put_back,
-        [(Store::Monomial, PutBack { asked: 2, slots: 4 })].into()
+        BTreeMap::from([(Store::Monomial, PutBack { asked: 2, slots: 4 })])
     );
     watch.finish()
 }
