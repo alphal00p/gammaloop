@@ -334,6 +334,16 @@ impl Spensor {
 
     /// Apply a scalar function to component values.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> tensor.map_components(lambda value: value * 2)[1, 0]
+    /// 6.0
+    ///
     /// Parameters
     /// ----------
     /// callback : callable
@@ -353,16 +363,6 @@ impl Spensor {
     /// Sparse storage remains sparse when the implicit zero maps to zero.
     /// If it maps to a nonzero value, the result becomes dense. The implicit
     /// zero is mapped once; avoid relying on callback invocation counts.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> tensor.map_components(lambda value: value * 2)[1, 0]
-    /// 6.0
     #[pyo3(signature = (callback, *, dtype=None))]
     fn map_components(
         &self,
@@ -468,6 +468,16 @@ impl Spensor {
 
     /// Copy a numerical array into a named tensor.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.from_numpy(A, [[1.0, 2.0], [3.0, 4.0]])
+    /// >>> tensor[1, 0]
+    /// 3.0
+    ///
     /// Parameters
     /// ----------
     /// structure : TensorExpression
@@ -479,16 +489,6 @@ impl Spensor {
     /// -------
     /// Tensor
     ///     Dense tensor with float or complex components.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.from_numpy(A, [[1.0, 2.0], [3.0, 4.0]])
-    /// >>> tensor[1, 0]
-    /// 3.0
     #[staticmethod]
     fn from_numpy(
         structure: TensorDataDescriptor,

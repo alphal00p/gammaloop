@@ -9,7 +9,7 @@ use pyo3::{pyclass, pymethods, PyResult};
 
 use crate::typst_export;
 
-/// An immutable native SVG rendering with file exports and notebook display.
+/// A rendered SVG diagram with file export and notebook display helpers.
 /// Geometry and typeset labels are captured when the result is created.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(

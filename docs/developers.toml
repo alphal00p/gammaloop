@@ -441,7 +441,9 @@ anchor = "pub struct PyObservableSnapshot {"
 # symbolica.community.hepkit.observables, moves doctest and reference-example paths to
 # hep.observables and registers the whole package in the unit test; bindings, errors and
 # reference-example prerequisites are unchanged.
-digest = "5bd48937e071ea07f49467a97f9a9f8ca66d4e2e"
+# Reviewed 2026-12-28: docstring wording only (replaced Rust settings schema phrasing with
+# GammaLoop settings schema); bindings, errors and reference-example prerequisites are unchanged.
+digest = "eccb19b290aa1035155814d1f37547c988273fdb"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/observables.rs"
@@ -556,7 +558,8 @@ anchor = "struct GammaLoopAPI {"
 # Reviewed 2026-12-09: HistogramAccumulator.continuous accepts include_upper_edge and HistogramSnapshot exposes it; the API boundary is otherwise unchanged.
 # Reviewed 2026-12-16: add_sample and prepare_sample use the native events of the evaluation; signatures are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renders dotted Python names through RenderOptions::file().hide_namespace; the Python bindings are otherwise unchanged.
-digest = "704eb8c3f4f80aa0e9d9495e0b6cd4fdd3b40748"
+# Reviewed 2026-12-28: docstring section order only (moved Examples sections before Parameters); Python bindings and runtime behavior are unchanged.
+digest = "db2f720a67b4444cd948cc0294f121469f41a82a"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/evaluate_samples.rs"

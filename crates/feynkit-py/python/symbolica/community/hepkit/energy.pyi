@@ -176,7 +176,7 @@ class CffOrientation:
         r"""
         Build a static gallery of this orientation's families.
 
-        Each card draws one family natively: orientation arrowheads, boundary
+        Each card draws one family: orientation arrowheads, boundary
         bands on the edges each surface cuts, and nested vector outlines.
 
         Examples
@@ -432,7 +432,7 @@ class CffRepresentation:
     @property
     def diagram(self) -> FeynmanDiagram:
         r"""
-        Originating diagram or selected subgraph, retaining its routing and owner.
+        The diagram (or subgraph) this CFF representation was built from, with its momentum routing.
 
         Examples
         --------
@@ -584,7 +584,7 @@ class CffRepresentation:
         r"""
         Build a static gallery of cross-free families, grouped by orientation.
 
-        Each card draws one family natively: orientation arrowheads, boundary
+        Each card draws one family: orientation arrowheads, boundary
         bands on the edges each surface cuts, and nested vector outlines. Cards
         are tagged with the family index and its surfaces for searching.
 
@@ -615,7 +615,7 @@ class CffRepresentation:
         r"""
         Export a self-contained HTML gallery of cross-free families.
 
-        Shorthand for ``gallery(...).to_html()``.
+        Equivalent to ``gallery(...).to_html()``, taking the same arguments.
 
         Examples
         --------
@@ -641,7 +641,7 @@ class CffRepresentation:
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
-        Explore orientations, factored families and surface regions on the native graph.
+        Explore orientations, factored families, and surface regions on the diagram graph.
 
         Arrowhead clicks select another retained orientation; they never change the result.
         Shift-click surface factors to inspect several circlings together. The displayed
@@ -687,7 +687,7 @@ class CffRepresentation:
         """
     def _repr_pretty_(self, pretty: typing.Any, cycle: builtins.bool) -> None:
         r"""
-        Write a summary with Symbolica's native expression formatting.
+        Write a summary formatted with Symbolica's expression printer.
 
         Examples
         --------
@@ -878,7 +878,7 @@ class CrossFreeFamily:
         """
     def to_svg(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
         r"""
-        Export this family as a static native SVG, for papers and slides.
+        Export this family as a static SVG image, for papers and slides.
 
         The drawing shows the orientation's arrowheads, a boundary band on each
         edge a surface cuts (on the half inside it), and nested vector outlines
@@ -1286,7 +1286,7 @@ class LtdRepresentation:
     @property
     def diagram(self) -> FeynmanDiagram:
         r"""
-        Originating diagram, retaining the ordered momentum routing and owner.
+        The diagram this LTD representation was built from, with its momentum routing.
 
         Examples
         --------
@@ -1351,7 +1351,7 @@ class LtdRepresentation:
         """
     def __repr__(self) -> builtins.str:
         r"""
-        Summarize the native LTD result.
+        Summarize the LTD representation: its numbers of residues, terms and linear surfaces.
 
         Examples
         --------
@@ -1381,7 +1381,7 @@ class LtdRepresentation:
         r"""
         Build a static gallery of residues, sectioned by their cut edges.
 
-        Each card draws one residue natively: the first inspected tree edge's
+        Each card draws one residue: the first inspected tree edge's
         spanning-tree partition as a vector region, split cut and surface-pole
         markers pointing out of (positive) or into (negative) that region, and
         momentum arrows. Cards are tagged with the residue and its cut edges.
@@ -1413,7 +1413,7 @@ class LtdRepresentation:
         r"""
         Export a self-contained HTML gallery of residues.
 
-        Shorthand for ``gallery(...).to_html()``.
+        Equivalent to ``gallery(...).to_html()``, taking the same arguments.
 
         Examples
         --------
@@ -1439,7 +1439,7 @@ class LtdRepresentation:
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
-        Explore native residues, surface pairs, and region-relative pole signs.
+        Explore residues, surface pairs, and region-relative pole signs.
 
         Click cuts to navigate residues, tree edges to switch their pair, and
         hover cuts to trace the cycle fixing their signs in the ordered routing.
@@ -1632,7 +1632,7 @@ class LtdResidue:
         """
     def to_svg(self, *, config: typing.Optional[RenderSettings] = None, style: typing.Optional[DiagramStyle] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
         r"""
-        Export this residue as a static native SVG, for papers and slides.
+        Export this residue as a static SVG image, for papers and slides.
 
         The drawing shows the first inspected tree edge's spanning-tree
         partition as a vector region, each cut and that tree edge split by a
@@ -1720,7 +1720,7 @@ class OnShellEnergy:
     @property
     def edge_id(self) -> builtins.int:
         r"""
-        Physical diagram edge owning this energy.
+        The diagram edge corresponding to this energy.
 
         Examples
         --------
@@ -1911,7 +1911,7 @@ class SurfacePair:
         """
     def _repr_html_(self) -> builtins.str:
         r"""
-        Render the minus/plus factors evaluated at the owning residue.
+        Render the minus/plus factors evaluated at this residue.
 
         Examples
         --------

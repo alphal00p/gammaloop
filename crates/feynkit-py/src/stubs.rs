@@ -351,9 +351,24 @@ fn normalize_stub_source(source: &str, reexports_graph_classes: bool) -> String 
 fn validate_stub_documentation(source: &str) -> PyResult<()> {
     const DOCUMENTATION_AUDIT: &str = r#"
 import ast
+import re
 
 tree = ast.parse(source)
 errors = []
+
+INTERNAL_JARGON = (
+    r"Inline topology",
+    r"Inline NumeratorOptions",
+    r"Inline AmplitudeOptions",
+    r"Inline ``Restrict``",
+    r"NumeratorOptions field:",
+    r"AmplitudeOptions field:",
+    r"of the start\b",
+    r"(?:overrides its field )?of that start\b",
+    r"shared with Rust",
+    r"native (?:Structure )?defaults",
+    r"Shorthand for",
+)
 
 def section_body(doc, heading):
     lines = doc.splitlines()
@@ -411,6 +426,11 @@ def audit_parameter_entries(owner, doc):
     for shortcut in ("Further inline", "Same as "):
         if shortcut in doc:
             errors.append(f"{owner} refers elsewhere with {shortcut.strip()!r}")
+    # User documentation explains each keyword directly, without the binding structures behind
+    # it; "propagators that start and end at a vertex" is ordinary prose.
+    for jargon in INTERNAL_JARGON:
+        for found in sorted({match.group(0) for match in re.finditer(jargon, doc)}):
+            errors.append(f"{owner} describes internal structure with {found!r}")
 
 # Private protocol helpers, such as ``_DiagramExplorer``, are not public API.
 private = {
@@ -449,7 +469,7 @@ for node in ast.walk(tree):
         if "Examples\n--------" not in doc:
             errors.append(f"class {node.name} has no Examples section")
         if "Examples\n--------" in doc and "Parameters\n----------" in doc:
-            if doc.index("Examples\n--------") > doc.index("Parameters\n----------"):
+            if doc.rindex("Examples\n--------") > doc.index("Parameters\n----------"):
                 errors.append(f"class {node.name} puts Parameters before Examples")
         parameters = section_body(doc, "Parameters")
         if parameters is not None and (not parameters or parameters == ["None"]):
@@ -504,7 +524,7 @@ for node in ast.walk(tree):
         errors.append(f"callable {node.name} has an empty Parameters section")
     if parameters is not None and (not parameters or parameters == ["None"]):
         errors.append(f"callable {node.name} has an empty Parameters section")
-    if has_examples and has_parameters and doc.index("Examples\n--------") > doc.index("Parameters\n----------"):
+    if has_examples and has_parameters and doc.rindex("Examples\n--------") > doc.index("Parameters\n----------"):
         errors.append(f"callable {node.name} puts Parameters before Examples")
     if "isinstance(" in doc or "is None or" in doc:
         errors.append(f"callable {node.name} uses a type-check-only example")
@@ -751,6 +771,76 @@ class Cuts:
                 "{expected:?} missing from {error}"
             );
         }
+    }
+
+    #[test]
+    fn documentation_audit_rejects_internal_structure_jargon() {
+        let error = validate_stub_documentation(
+            r#"
+class Structure:
+    """Restrictions. Defaults are the native Structure defaults.
+
+    Examples
+    --------
+    >>> structure = Structure()
+    """
+
+    def generate(self, one_pi: object, name_prefix: object, threads: object) -> object:
+        """Generate diagrams; omitted arguments keep the native defaults.
+
+        Examples
+        --------
+        >>> structure.generate(True, "D", 1)
+
+        Parameters
+        ----------
+        one_pi : bool
+            Inline topology field for one-particle irreducibility (1PI). None keeps the
+            value of the start, shared with Rust's ``TopologyRules::one_pi()``.
+        name_prefix : str
+            NumeratorOptions field: diagram names; each keyword overrides its field of that start.
+        threads : int
+            Shorthand for ``run=Run(threads=threads)``.
+        """
+        ...
+
+    def refine(self, self_loops: bool) -> object:
+        """Allow propagators that start and end at the same vertex.
+
+        Examples
+        --------
+        >>> structure.refine(True)
+
+        Parameters
+        ----------
+        self_loops : bool
+            Whether propagators that start at a vertex and return to it are allowed.
+        """
+        ...
+"#,
+        )
+        .unwrap_err()
+        .to_string();
+
+        for expected in [
+            "class Structure describes internal structure with 'native Structure defaults'",
+            "callable generate describes internal structure with 'native defaults'",
+            "callable generate describes internal structure with 'Inline topology'",
+            "callable generate describes internal structure with 'NumeratorOptions field:'",
+            "callable generate describes internal structure with 'of the start'",
+            "callable generate describes internal structure with 'overrides its field of that start'",
+            "callable generate describes internal structure with 'shared with Rust'",
+            "callable generate describes internal structure with 'Shorthand for'",
+        ] {
+            assert!(
+                error.contains(expected),
+                "{expected:?} missing from {error}"
+            );
+        }
+        assert!(
+            !error.contains("callable refine"),
+            "ordinary prose was rejected: {error}"
+        );
     }
 
     #[test]

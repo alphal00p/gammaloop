@@ -624,7 +624,7 @@ impl PyRange {
         self.inner.contains(value)
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the allowed range of counts.
     ///
     /// Examples
     /// --------
@@ -713,7 +713,7 @@ impl PyLoops {
         *self.inner.range().end()
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the loop order and whether it counts total or forward-graph loops.
     ///
     /// Examples
     /// --------
@@ -1037,7 +1037,7 @@ impl PyOrders {
         self.inner.is_empty()
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the coupling-order constraints.
     ///
     /// Examples
     /// --------
@@ -1090,18 +1090,21 @@ macro_rules! restrict_constructor_doc {
         r#"Parameters
 ----------
 only_particles : sequence[Particle | ParticleSelector | str | int] | None
-    Particle species, with their antiparticles, that the diagrams may contain. Only
-    vertex rules whose particles all belong to the set are used, so the external
-    particles must be listed too. An empty list allows none.
+    The only particle species the diagrams may contain, given as particles, selectors,
+    names or PDG codes; antiparticles are included. Only vertex rules whose particles
+    all belong to this set are used, so the external particles must be listed too. An
+    empty list allows no particle. None, the default, allows every particle.
 exclude_particles : sequence[Particle | ParticleSelector | str | int] | None
     Particle species, with their antiparticles, that no diagram may contain: every
     vertex rule involving one is dropped, and excluding an external particle leaves
-    no diagram.
+    no diagram. None, the default, excludes nothing.
 only_vertices : sequence[VertexRule | str] | None
-    Vertex rules, given as records or model rule names, that the diagrams may use.
-    An empty list allows none.
+    The only vertex rules the diagrams may use, given as ``VertexRule`` records or
+    model rule names. An empty list allows no vertex. None, the default, allows every
+    vertex rule.
 exclude_vertices : sequence[VertexRule | str] | None
-    Vertex rules, given as records or model rule names, that no diagram may use."#
+    Vertex rules, given as ``VertexRule`` records or model rule names, that no diagram
+    may use. None, the default, excludes nothing."#
     };
 }
 
@@ -1110,12 +1113,14 @@ macro_rules! restrict_class_doc {
         concat!(
             r#"Restrict which particles and vertices may appear inside generated diagrams.
 
-Construct a restriction from keyword clauses, such as
-``hep.diagram.Restrict(exclude_particles=["H"])``, and pass it as ``restrict=`` to a
-``Process`` generation method such as ``Process.generate_diagrams`` or
-``Process.amplitude_request``; they also accept the same clauses directly as keywords, and
-requests extend theirs with ``restrict()`` or ``exclude_particles()``. Names are checked against the request's model. The ``only_*`` and
-``exclude_*`` methods return extended restrictions: several allow lists intersect,
+Create a restriction such as ``hep.diagram.Restrict(exclude_particles=["H"])`` and pass
+it as ``restrict=`` to a ``Process`` generation method such as
+``Process.generate_diagrams`` or ``Process.amplitude_request``. Those methods also accept
+``only_particles=``, ``exclude_particles=``, ``only_vertices=`` and ``exclude_vertices=``
+directly, so a ``Restrict`` object is mainly useful for reusing one restriction across
+several requests; requests can be narrowed further with ``restrict()`` or
+``exclude_particles()``. Names are checked against the request's model. The ``only_*``
+and ``exclude_*`` methods return extended restrictions: several allow lists intersect,
 exclusions accumulate, and an explicit empty allow list selects nothing.
 
 Examples
@@ -1124,8 +1129,8 @@ Examples
 >>> model = hep.Model.standard_model()
 >>> restriction = hep.diagram.Restrict(only_particles=[11, 22])
 >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=restriction)
->>> inline = model.process([11, -11], [22, 22]).amplitude_request(loops=0, only_particles=[11, 22])
->>> assert repr(inline.restrict()) == repr(request.restrict())"#,
+>>> direct = model.process([11, -11], [22, 22]).amplitude_request(loops=0, only_particles=[11, 22])
+>>> assert repr(direct.restrict()) == repr(request.restrict())"#,
             "\n\n",
             restrict_constructor_doc!()
         )
@@ -1137,7 +1142,7 @@ macro_rules! restrict_new_doc {
         concat!(
             r#"Restrict the particles and vertices allowed inside generated diagrams.
 
-Each keyword adds one clause; omitted or None clauses leave particles and vertices
+Each keyword adds one restriction; omitted keywords leave particles and vertices
 unrestricted, so ``Restrict()`` allows everything.
 
 Examples
@@ -1248,7 +1253,7 @@ impl PyRestrict {
         }
     }
 
-    /// Intersect the allowed particle species with this clause. Return a new restriction.
+    /// Narrow the allowed particle species by intersecting with ``particles``. Return a new restriction.
     ///
     /// Examples
     /// --------
@@ -1286,7 +1291,7 @@ impl PyRestrict {
         }
     }
 
-    /// Intersect the allowed vertex rules with this clause. Return a new restriction.
+    /// Narrow the allowed vertex rules by intersecting with ``vertices``. Return a new restriction.
     ///
     /// Examples
     /// --------
@@ -1339,7 +1344,7 @@ impl PyRestrict {
         }
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the particle and vertex restrictions.
     ///
     /// Examples
     /// --------
@@ -1436,7 +1441,7 @@ impl PyVeto {
         self.inner.enabled()
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show which masses are vetoed.
     ///
     /// Examples
     /// --------
@@ -1453,20 +1458,24 @@ macro_rules! topology_rules_constructor_doc {
         r#"Parameters
 ----------
 one_pi : bool | 'loops' | None
-    One-particle irreducibility (1PI) shorthand: True means ``Bridges.one_pi()``,
-    ``"loops"`` means ``Bridges.one_pi_in_loops()``, and False or None allows any
-    number of bridges. Mutually exclusive with bridges.
+    Require one-particle-irreducible (1PI) diagrams — diagrams that cannot be
+    disconnected by cutting any single internal propagator. Pass ``True`` to require 1PI
+    at all loop orders, ``"loops"`` to keep tree diagrams while requiring 1PI from one
+    loop onward, or ``False`` for no 1PI restriction. Defaults to ``None`` (no 1PI
+    restriction). Cannot be combined with ``bridges``.
 bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int | None
-    One-particle irreducibility (1PI) policy, such as ``Bridges.one_pi()`` or its
-    string name; an int ``n`` means ``Bridges.at_most(n)``, and None allows any number
-    of bridges.
+    Maximum number of bridges (internal propagators whose removal disconnects the
+    diagram; external legs never count). Pass ``"any"`` for no limit, ``"one_pi"`` for
+    zero bridges (1PI), ``"one_pi_in_loops"`` for zero bridges from one loop onward, a
+    non-negative integer ``n`` for at most ``n`` bridges, or a ``Bridges`` value.
+    Defaults to ``None`` (any number of bridges). Cannot be combined with ``one_pi``.
 self_loops : bool
     Allow propagators that start and end at the same vertex, one-edge loops such as
-    the snail of a quartic vertex.
+    the snail of a quartic vertex. Default True.
 zero_flow_edges : bool
     Allow bridges with no external leg beyond them, which carry identically zero
     momentum, such as tadpole stems and the bridges of vacuum diagrams; QGRAF keeps
-    them.
+    them. Default False, which also removes the tadpoles hanging from such bridges.
 max_vertices : int | None
     Largest number of internal interaction vertices, None for no bound. Models with
     one- or two-point vertex rules need a bound to keep the search finite.
@@ -1806,17 +1815,17 @@ impl PyTopologyRules {
         Ok(Self { inner })
     }
 
-    /// Amputated-amplitude preset shared with Rust's ``TopologyRules::amputated()``.
+    /// Topology rules for amputated Green's functions.
     ///
-    /// Enables the self_energies, tadpoles and snails vetoes for both massive and massless
-    /// insertions (``Veto.all()``) while keeping one-particle reducible diagrams such as
-    /// tree-level exchanges. All other fields retain their ``TopologyRules()`` defaults; use
-    /// ``TopologyRules.one_pi()`` for one-particle irreducible (1PI) diagrams instead.
+    /// Removes self-energy insertions on external legs, tadpoles and snails on both massive
+    /// and massless lines, while keeping one-particle-reducible diagrams such as tree-level
+    /// exchanges, as GammaLoop's ``--filter-selfenergies --filter-tadpoles --filter-snails``
+    /// do. Every other rule has the same default as in ``TopologyRules()``; use
+    /// ``TopologyRules.one_pi()`` for one-particle-irreducible (1PI) diagrams instead.
     ///
-    /// The keywords match the constructor. Omitted or None self_energies, tadpoles and snails
-    /// keep the preset's ``Veto.all()``; an explicit veto, such as ``"none"``, ``Veto()`` or
-    /// ``"massless"``, replaces it. The preset leaves ``leg_insertions``, QGRAF's ``onshell``,
-    /// disabled.
+    /// The keywords match the constructor. Here self_energies, tadpoles and snails default
+    /// to ``"all"``; pass another value, such as ``"none"`` or ``"massless"``, to relax one
+    /// of them. ``leg_insertions``, QGRAF's ``onshell``, stays off unless given.
     ///
     /// Examples
     /// --------
@@ -1845,7 +1854,8 @@ impl PyTopologyRules {
     ///     Veto of self-energy insertions on external legs, cut off with exactly one leg by
     ///     an internal bridge and with a loop carrying that leg's momentum, by the mass of
     ///     the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
-    ///     massive legs, ``"all"`` both and ``"none"`` neither. None keeps ``Veto.all()``.
+    ///     massive legs, ``"all"`` both and ``"none"`` neither. None, the default, means
+    ///     ``"all"``.
     /// leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
     ///     Veto of every loop insertion on an external leg, as QGRAF's ``onshell``: self-
     ///     energy insertions and the snails and tadpoles cut off with the leg, by the mass
@@ -1855,14 +1865,14 @@ impl PyTopologyRules {
     ///     Veto of tadpoles, loops without external momentum that hang from the rest of the
     ///     diagram through bridges, by the mass of the lines they hang from (massive if any
     ///     is massive): ``"massless"`` vetoes those on massless lines, ``"massive"`` those
-    ///     on massive lines, ``"all"`` both and ``"none"`` neither. None keeps
-    ///     ``Veto.all()``.
+    ///     on massive lines, ``"all"`` both and ``"none"`` neither. None, the default,
+    ///     means ``"all"``.
     /// snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
     ///     Veto of snails, loops without external momentum that touch the rest of the
     ///     diagram at a single vertex, such as a self-loop at a quartic vertex, by the mass
     ///     of the lines at that vertex (massive if any is massive): ``"massless"`` vetoes
     ///     those on massless lines, ``"massive"`` those on massive lines, ``"all"`` both
-    ///     and ``"none"`` neither. None keeps ``Veto.all()``.
+    ///     and ``"none"`` neither. None, the default, means ``"all"``.
     /// fermion_loops : Range | int | tuple[int, int | None] | None
     ///     Allowed number of closed fermion loops, fermion lines that close on themselves
     ///     and each contribute a factor of -1 and a spinor trace; ghost loops do not count.
@@ -1911,13 +1921,14 @@ impl PyTopologyRules {
         Ok(Self { inner })
     }
 
-    /// One-particle irreducible (1PI) preset shared with Rust's ``TopologyRules::one_pi()``.
+    /// Topology rules that keep only one-particle-irreducible (1PI) diagrams, equivalent to
+    /// ``TopologyRules(one_pi=True)``.
     ///
     /// Forbids every bridge with ``Bridges.one_pi()``: no internal propagator may disconnect
     /// the diagram when cut, at any loop order. External legs never count as bridges, so
     /// bridge-attached tadpoles and self-energy insertions on external legs are already
-    /// excluded. Snails and self-loops create no bridge and remain configurable. All other
-    /// fields keep their ``TopologyRules()`` defaults.
+    /// excluded. Snails and self-loops create no bridge and remain configurable. Every other
+    /// rule has the same default as in ``TopologyRules()``.
     ///
     /// Strict 1PI also removes tree-level exchanges and the forward s-channel bridges of
     /// cross-section graphs. Use ``TopologyRules(one_pi="loops")`` to keep tree diagrams in
@@ -2016,14 +2027,14 @@ impl PyTopologyRules {
         Ok(Self { inner })
     }
 
-    /// Translate QGRAF ``options`` keywords, shared with Rust's ``TopologyRules::from_qgraf``.
+    /// Topology rules matching QGRAF ``options`` keywords.
     ///
     /// ``"onepi"`` forbids bridges; ``"onshell"`` vetoes every loop insertion on an external
     /// leg (``leg_insertions``), snails and tadpoles cut off with the leg included;
     /// ``"notadpole"`` vetoes tadpoles; and ``"nosnail"`` vetoes snails and tadpoles, which
-    /// QGRAF counts as snails at the end of a stem. Each veto applies to every mass. Keywords
-    /// commute and repeats have no further effect. The keyword fields then override the
-    /// translated rules; None keeps the field the options set.
+    /// QGRAF counts as snails at the end of a stem. Each veto applies to every mass. Options
+    /// can be given in any order and repeats have no further effect. The other keywords then
+    /// adjust the result; a keyword left at None keeps what the options set.
     ///
     /// ``"onshell"`` differs from ``self_energies``, GammaLoop's veto, which keeps the snails
     /// and tadpoles on external legs. Compare QGRAF's counts with ``zero_flow_edges=True``,
@@ -2276,7 +2287,7 @@ impl PyTopologyRules {
         }
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show every topology rule with its current value.
     ///
     /// Examples
     /// --------
@@ -2394,7 +2405,7 @@ impl PyCutAmplitude {
         }
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the loop and coupling-order constraints on each cut amplitude.
     ///
     /// Examples
     /// --------
@@ -2566,7 +2577,7 @@ impl PyCuts {
         self.inner.symmetrize_left_right
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the physical-cut constraints.
     ///
     /// Examples
     /// --------
@@ -2770,7 +2781,7 @@ impl PySymmetrize {
         }
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the enabled symmetrization flags.
     ///
     /// Examples
     /// --------
@@ -2832,7 +2843,7 @@ impl PyNaming {
         }
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the naming scheme as the call that creates it, such as ``Naming.named("D")``.
     ///
     /// Examples
     /// --------
@@ -2885,28 +2896,10 @@ impl PyStubType for NamingInput {
 // and by its `__new__` docstring; see `ConstructorDoc`.
 macro_rules! numerator_options_constructor_doc {
     () => {
-        r#"Parameters
-----------
-prefactor : Expression | None
-    Overall factor multiplied into the numerator of every diagram, such as a
-    coupling or normalization convention; None uses 1.
-projector : Expression | None
-    Replacement for the automatically generated external-state projector, the
-    product of the external spinors and polarization vectors in each numerator;
-    ``E("1")`` disables the external wavefunctions. None generates the physical
-    wavefunction of every external leg.
-name_prefix : Naming | str | None
-    Diagram names: a prefix such as ``"D"`` names them ``D0``, ``D1``, ... exactly as
-    ``Naming.named("D")``, and None requests no names.
-filter_zero_color : bool
-    True removes every diagram whose color factor vanishes exactly, such as one with
-    a single gluon attached to a closed quark loop, where the trace of one generator
-    is zero. False, the default, keeps them.
-loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    Explicit loop-momentum bases, as pairs of a diagram (a ``FeynmanDiagram``, its
-    stable ID string or its name) and the indices of the edges whose momenta become
-    its independent loop momenta, one edge per loop. Unlisted diagrams keep their
-    automatically chosen basis."#
+        concat!(
+            "Parameters\n----------\n",
+            numerator_option_parameters_doc!("")
+        )
     };
 }
 
@@ -2916,8 +2909,12 @@ macro_rules! numerator_options_class_doc {
             r#"Options for applying Feynman rules: numerator prefactor and projector, diagram names,
 zero-color filtering and loop-momentum bases. Generation alone does not use them.
 
-Every method that applies Feynman rules, such as ``Process.generate_diagrams`` or
-``DiagramSet.apply_feynman_rules``, also accepts these fields directly as keywords.
+Methods that construct or route diagrams with Feynman rules — such as
+``Process.generate_diagrams``, ``Process.amplitude``, ``Process.cross_section``,
+``DiagramSet.route``, and ``DiagramSet.apply_feynman_rules`` — also accept these settings
+directly as keyword arguments (``RoutedSet.apply_feynman_rules`` reuses the options already
+supplied to ``route()``). A ``NumeratorOptions`` object is mainly useful for reusing one
+set of settings across calls.
 
 Examples
 --------
@@ -3277,7 +3274,7 @@ impl PySelection {
         Ok(Self { inner })
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the selection criteria.
     ///
     /// Examples
     /// --------
@@ -3550,7 +3547,7 @@ impl PyGrouping {
         })
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the grouping mode and comparison settings.
     ///
     /// Examples
     /// --------
@@ -3564,16 +3561,10 @@ impl PyGrouping {
 // and by its `__new__` docstring; see `ConstructorDoc`.
 macro_rules! amplitude_options_constructor_doc {
     () => {
-        r#"Parameters
-----------
-dimension : int | Expression | None
-    Spacetime dimension of the Lorentz indices of the amplitude: a non-negative
-    integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or
-    a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.
-real : sequence[Expression] | None
-    Further expressions, such as masses or couplings, that complex conjugation
-    treats as real, for example when ``Amplitude.squared()`` multiplies the
-    amplitude by its conjugate."#
+        concat!(
+            "Parameters\n----------\n",
+            amplitude_option_parameters_doc!("")
+        )
     };
 }
 
@@ -3698,7 +3689,7 @@ impl PyAmplitudeOptions {
             .collect()
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the spacetime dimension and the expressions treated as real.
     ///
     /// Examples
     /// --------

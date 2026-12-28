@@ -7615,6 +7615,14 @@ fn render_python_item_page(
         render_member_parameters(&constructor.members, 2, &item_links, &mut body);
         body.push_str("</section>");
     }
+    for example in &item.examples {
+        body.push_str(&format!(
+            "<h2>{}</h2><pre><code data-lang=\"{}\">{}</code></pre>",
+            escape_html(&example.title),
+            escape_html(&example.language),
+            escape_html(&example.code),
+        ));
+    }
     if !item.params.is_empty() {
         body.push_str("<h2>Parameters</h2><div class=\"reference-table-wrap\"><table class=\"api-parameter-table\" role=\"table\"><thead role=\"rowgroup\"><tr role=\"row\"><th scope=\"col\">Name</th><th scope=\"col\">Type</th><th scope=\"col\">Default</th><th scope=\"col\">Description</th></tr></thead><tbody role=\"rowgroup\">");
         for parameter in &item.params {
@@ -7648,14 +7656,6 @@ fn render_python_item_page(
     if let Some(returns) = &item.returns {
         body.push_str("<h2>Returns</h2>");
         body.push_str(&render_doc_text(returns, 3));
-    }
-    for example in &item.examples {
-        body.push_str(&format!(
-            "<h2>{}</h2><pre><code data-lang=\"{}\">{}</code></pre>",
-            escape_html(&example.title),
-            escape_html(&example.language),
-            escape_html(&example.code),
-        ));
     }
     let has_member_details = item
         .members
@@ -8386,6 +8386,7 @@ fn render_doc_text_omitting_parameters(
                 | "raises"
                 | "warns"
                 | "examples"
+                | "example"
                 | "notes"
                 | "see also"
         );
@@ -8415,6 +8416,36 @@ fn render_doc_text_omitting_parameters(
         sections.push((title, &lines[start..], numpy_section));
     } else if let Some(title) = title {
         sections.push((Some(title), &lines[lines.len()..], numpy_section));
+    }
+
+    if let Some(first_param_index) = sections.iter().position(|(title, _, _)| {
+        title.is_some_and(|heading| {
+            matches!(
+                heading.to_ascii_lowercase().as_str(),
+                "parameters" | "arguments" | "other parameters" | "keyword arguments"
+            )
+        })
+    }) {
+        let mut before_params = Vec::with_capacity(sections.len());
+        let mut examples_after_params = Vec::new();
+        let mut from_params = Vec::new();
+        for (index, section) in sections.into_iter().enumerate() {
+            if index < first_param_index {
+                before_params.push(section);
+            } else if section.0.is_some_and(|heading| {
+                matches!(
+                    heading.to_ascii_lowercase().as_str(),
+                    "examples" | "example"
+                )
+            }) {
+                examples_after_params.push(section);
+            } else {
+                from_params.push(section);
+            }
+        }
+        sections = before_params;
+        sections.extend(examples_after_params);
+        sections.extend(from_params);
     }
 
     let mut rendered = String::from("<div class=\"api-docstring\">");
@@ -8775,6 +8806,116 @@ fn append_member_search(
     }
 }
 
+/// Move any Python docstring `Examples` sections ahead of the first `Parameters` section
+/// so raw Typst export matches the HTML section ordering.
+fn reorder_python_docstring_sections(body: &str) -> String {
+    let lines = body.lines().collect::<Vec<_>>();
+    let mut sections: Vec<(Option<&str>, usize, usize)> = Vec::new();
+    let mut start = 0usize;
+    let mut title = None;
+    let mut index = 0usize;
+    while index < lines.len() {
+        let raw_heading = lines[index].trim();
+        let heading = raw_heading
+            .trim_start_matches('#')
+            .trim()
+            .trim_end_matches(':');
+        let common_heading = matches!(
+            heading.to_ascii_lowercase().as_str(),
+            "parameters"
+                | "arguments"
+                | "other parameters"
+                | "keyword arguments"
+                | "attributes"
+                | "variants"
+                | "returns"
+                | "yields"
+                | "raises"
+                | "warns"
+                | "examples"
+                | "example"
+                | "notes"
+                | "see also"
+        );
+        let numpy_heading = index + 1 < lines.len()
+            && !heading.is_empty()
+            && lines[index + 1].trim().len() >= 3
+            && lines[index + 1]
+                .trim()
+                .chars()
+                .all(|character| character == '-');
+        let markdown_heading = raw_heading.starts_with('#') && common_heading;
+        let labeled_heading = raw_heading.ends_with(':') && common_heading;
+        if numpy_heading || markdown_heading || labeled_heading {
+            if start < index {
+                sections.push((title.take(), start, index));
+            }
+            title = Some(heading);
+            start = index;
+            index += if numpy_heading { 2 } else { 1 };
+        } else {
+            index += 1;
+        }
+    }
+    if start < lines.len() {
+        sections.push((title, start, lines.len()));
+    }
+    let Some(first_param_index) = sections.iter().position(|(heading, _, _)| {
+        heading.is_some_and(|heading| {
+            matches!(
+                heading.to_ascii_lowercase().as_str(),
+                "parameters" | "arguments" | "other parameters" | "keyword arguments"
+            )
+        })
+    }) else {
+        return body.to_owned();
+    };
+    let mut before_params = Vec::with_capacity(sections.len());
+    let mut examples_after_params = Vec::new();
+    let mut from_params = Vec::new();
+    for (idx, section) in sections.into_iter().enumerate() {
+        if idx < first_param_index {
+            before_params.push(section);
+        } else if section.0.is_some_and(|heading| {
+            matches!(
+                heading.to_ascii_lowercase().as_str(),
+                "examples" | "example"
+            )
+        }) {
+            examples_after_params.push(section);
+        } else {
+            from_params.push(section);
+        }
+    }
+    if examples_after_params.is_empty() {
+        return body.to_owned();
+    }
+    let mut reordered = Vec::with_capacity(lines.len());
+    for (_, s, e) in before_params
+        .into_iter()
+        .chain(examples_after_params)
+        .chain(from_params)
+    {
+        let mut slice = &lines[s..e];
+        while slice.last().is_some_and(|line| line.trim().is_empty()) {
+            slice = &slice[..slice.len() - 1];
+        }
+        if !reordered.is_empty() && !slice.is_empty() {
+            reordered.push("");
+        }
+        reordered.extend_from_slice(slice);
+    }
+    reordered.join("\n")
+}
+
+fn typst_doc_raw_body(docs: &alphal00p_docs_schema::DocText) -> String {
+    if docs.format == DocFormat::PythonDocstring {
+        reorder_python_docstring_sections(&docs.body)
+    } else {
+        docs.body.clone()
+    }
+}
+
 fn append_scope_typst(
     catalog: &DocCatalog,
     scope: &DocScope,
@@ -8791,7 +8932,7 @@ fn append_scope_typst(
             DocFormat::RustMarkdown | DocFormat::PythonDocstring | DocFormat::PlainText => {
                 output.push_str(&format!(
                     "#raw(\"{}\", block: true)\n\n",
-                    typst_string(&docs.body)
+                    typst_string(&typst_doc_raw_body(docs))
                 ));
             }
         }
@@ -8810,7 +8951,7 @@ fn append_scope_typst(
                 DocFormat::RustMarkdown | DocFormat::PythonDocstring | DocFormat::PlainText => {
                     output.push_str(&format!(
                         "#raw(\"{}\", block: true)\n\n",
-                        typst_string(&docs.body)
+                        typst_string(&typst_doc_raw_body(docs))
                     ))
                 }
             }
@@ -8832,6 +8973,19 @@ fn append_scope_typst(
                 typst_string(&catalog.component.features.join(", "))
             ));
         }
+        let render_examples_typst = |output: &mut String| {
+            for example in &item.examples {
+                output.push_str(&format!(
+                    "*{}*\n#raw(\"{}\", block: true, lang: \"{}\")\n\n",
+                    typst_string(&example.title),
+                    typst_string(&example.code),
+                    typst_string(&example.language),
+                ));
+            }
+        };
+        if catalog.component.language == ApiLanguage::Python {
+            render_examples_typst(output);
+        }
         if !item.params.is_empty() {
             let mut params = String::new();
             for param in &item.params {
@@ -8851,13 +9005,8 @@ fn append_scope_typst(
                 typst_string(&returns.body)
             ));
         }
-        for example in &item.examples {
-            output.push_str(&format!(
-                "*{}*\n#raw(\"{}\", block: true, lang: \"{}\")\n\n",
-                typst_string(&example.title),
-                typst_string(&example.code),
-                typst_string(&example.language),
-            ));
+        if catalog.component.language != ApiLanguage::Python {
+            render_examples_typst(output);
         }
         append_members_typst(&item.members, 4, output);
         let reference = match catalog.component.language {
@@ -8917,7 +9066,7 @@ fn append_members_typst(members: &[DocMember], depth: usize, output: &mut String
                 DocFormat::RustMarkdown | DocFormat::PythonDocstring | DocFormat::PlainText => {
                     output.push_str(&format!(
                         "#raw(\"{}\", block: true)\n\n",
-                        typst_string(&docs.body)
+                        typst_string(&typst_doc_raw_body(docs))
                     ));
                 }
             }
@@ -13189,6 +13338,89 @@ mod tests {
                 "<pre><code data-lang=\"python\"># This stays source.\nvalue = 1 &lt; 2</code></pre>"
             ));
         }
+    }
+
+    #[test]
+    fn python_examples_render_before_parameters() {
+        use alphal00p_docs_schema::{
+            DocComponent, DocExample, DocParam, DocProduct, DocText, SCHEMA_VERSION,
+        };
+
+        // Docstring sections with Parameters before Examples still render Examples first.
+        let docstring = DocText::new(
+            DocFormat::PythonDocstring,
+            "Build a value.\n\nParameters\n----------\nvalue : int\n    Input value.\n\nExamples\n--------\n>>> build(1)\n1",
+        );
+        let rendered = render_doc_text(&docstring, 2);
+        let examples_pos = rendered
+            .find("<h2>Examples</h2>")
+            .expect("Examples heading");
+        let params_pos = rendered
+            .find("<h2>Parameters</h2>")
+            .expect("Parameters heading");
+        assert!(
+            examples_pos < params_pos,
+            "Examples must appear before Parameters:\n{rendered}"
+        );
+
+        // Top-level Python items with structured examples and params also render Examples first.
+        let mut root = DocScope::new("module", "Module exports");
+        let mut item = DocItem::new(
+            "build",
+            "build",
+            "build",
+            alphal00p_docs_schema::DocItemKind::PythonFunction,
+        );
+        let mut param = DocParam::new("value");
+        param.ty = Some("int".to_owned());
+        item.params.push(param);
+        item.examples
+            .push(DocExample::new("Examples", "python", "build(1)"));
+        root.define_item(item).unwrap();
+        let catalog = DocCatalog {
+            schema_version: SCHEMA_VERSION,
+            product: DocProduct::new("example", "Example"),
+            component: DocComponent::new(
+                "example-python",
+                "example",
+                "Example Python",
+                "1.0.0",
+                ApiLanguage::Python,
+            ),
+            root,
+        };
+        let routes = python_item_routes(&catalog);
+        let supported = catalog_surface_items(&catalog.root, true);
+        let (path, item) = supported
+            .iter()
+            .find(|(_, item)| item.name == "build")
+            .map(|(path, item)| (path.as_slice(), *item))
+            .expect("build item");
+        let page = render_python_item_page(
+            &catalog,
+            "example",
+            (path, item),
+            "demo.pyi",
+            "deadbeef",
+            &routes,
+            (None, None),
+        );
+        let page_examples_pos = page.find("<h2>Examples</h2>").expect("Examples heading");
+        let page_params_pos = page
+            .find("<h2>Parameters</h2>")
+            .expect("Parameters heading");
+        assert!(
+            page_examples_pos < page_params_pos,
+            "Examples must appear before Parameters on item pages:\n{page}"
+        );
+
+        // Typst export also places Examples before Parameters in Python docstrings.
+        let typst_reordered = reorder_python_docstring_sections(&docstring.body);
+        assert!(
+            typst_reordered.find("Examples\n").expect("Examples")
+                < typst_reordered.find("Parameters\n").expect("Parameters"),
+            "Typst export must place Examples before Parameters:\n{typst_reordered}"
+        );
     }
 
     #[test]

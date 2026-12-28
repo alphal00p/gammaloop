@@ -618,7 +618,7 @@ macro_rules! typed_view {
                 })
             }
 
-            /// Materialize the current state, omitting open slots and using None for unknown keys.
+            /// Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.
             ///
             /// Edges carry their resolved particle field or None (also for a class), nodes
             /// carry their rule once it is unique, and leg half-edges carry their label.
@@ -639,7 +639,7 @@ macro_rules! typed_view {
                 })
             }
 
-            /// Materialize a fully assigned graph; None before the Complete stage.
+            /// Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.
             ///
             /// The graph has the same data layout as `Diagram.graph()`.
             ///
@@ -678,7 +678,7 @@ macro_rules! typed_view {
 }
 
 typed_view!(
-    /// An untyped topology, borrowed during a callback or retained as compact owned data.
+    /// An untyped diagram topology.
     PySkeletonView, "SkeletonView", SkeletonView, SkeletonSource, skeleton,
     Snapshot(generate::SkeletonSnapshot<u32, u32>) => view,
     Diagram(Arc<generate::Diagram<u32, u32>>) => skeleton,

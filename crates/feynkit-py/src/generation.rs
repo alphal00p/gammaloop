@@ -562,11 +562,12 @@ coupling ``orders`` (for example ``{"QED": 2}``), restrict the particles and ver
 ``amputated=True``, or QGRAF options such as ``qgraf=["onepi", "nosnail"]``).
 A process with no external particles, ``model.process([], [])``, yields vacuum diagrams.
 
-The restriction and topology keywords build the ``Restrict`` and ``TopologyRules``
-that ``restrict=`` and ``topology=`` otherwise take; pass each group in one form only.
-Inline topology keywords start from ``TopologyRules.qgraf(qgraf)``, from
-``TopologyRules.amputated()`` for ``amputated=True``, or from ``TopologyRules()``, and
-the field keywords override that start.
+Restrictions and topology rules can be passed directly as keyword arguments (such as
+``exclude_particles=["H"]`` or ``tadpoles="all"``) or as reusable ``Restrict`` /
+``TopologyRules`` objects via ``restrict=`` or ``topology=`` (do not mix both forms within
+the same group; for example, ``restrict=restriction, one_pi=True`` is valid). Preset options like ``amputated=True`` or ``qgraf=...`` can be combined
+with individual overrides: for example, ``amputated=True, snails="massive"`` removes
+external-leg self-energies, tadpoles, and massive snails while keeping massless snails.
 
 Creating the request does no work. Refine it with chained methods such as
 ``snails()`` or ``exclude_particles([...])``, each returning a new request, then call
@@ -656,12 +657,10 @@ macro_rules! process_amplitude_doc {
             r#"Generate this process's amplitude diagrams, apply the Feynman rules and sum them
 coherently into an ``Amplitude``.
 
-Equal to ``amplitude_request(...).amplitude(...)``, or to
-``generate_diagrams(...).to_amplitude(...)`` under one Run. The keywords describing
-what to generate are those of ``amplitude_request``; amplitude settings go inline as
-``dimension=`` and ``real=``, and numerator settings as in ``generate_diagrams``. For
-complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
-``amplitude_request(...).generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
+Equal to ``amplitude_request(...).amplitude(...)`` or
+``generate_diagrams(...).to_amplitude(...)``. Accepts all diagram-generation options of
+``amplitude_request``, numerator options of ``generate_diagrams``, and amplitude options
+``dimension`` and ``real``.
 
 Examples
 --------
@@ -676,7 +675,7 @@ Parameters
 "#,
             amplitude_request_parameters_doc!(),
             "\n",
-            amplitude_option_parameters_doc!(),
+            amplitude_option_parameters_doc!(""),
             "\n",
             numerator_option_parameters_doc!(""),
             "\n",
@@ -847,7 +846,7 @@ impl PyProcess {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyProcess {
-    /// Model owning these external states.
+    /// Model this process belongs to.
     ///
     /// Examples
     /// --------
@@ -889,7 +888,8 @@ impl PyProcess {
             .map(|s| s.iter().cloned().map(Into::into).collect())
             .collect()
     }
-    /// Describe the current value.
+    /// Show the model name and the incoming and outgoing particles, with alternative final
+    /// states separated by ``|``.
     ///
     /// Examples
     /// --------
@@ -2159,18 +2159,17 @@ macro_rules! run_constructor_doc {
         r#"Parameters
 ----------
 threads : int or None, optional
-    Positive cap on the concurrent native worker threads; ``1`` runs every stage,
-    including numerator construction and grouping, serially without a worker pool,
-    still on the coordinator thread of the execution rather than the calling thread.
-    None uses the native default.
+    Maximum number of worker threads to use (a positive integer). Pass ``1`` to run
+    every stage sequentially. Defaults to ``None`` (uses the default Rayon thread pool
+    size, honoring ``RAYON_NUM_THREADS``).
 classes : hep.diagram.Classes or None, optional
     Flavour-class search policy for this execution: whether interchangeable directed
     lines, such as quark flavours, are first assigned as one flavour class and refined
     into particles afterwards, or every particle is searched directly. The result is
     the same; None uses Classes.auto().
 parallel : bool, optional
-    Permit the native search to run in parallel, default True; WebAssembly always
-    runs inline.
+    Whether the diagram search may run on several threads, default True; under
+    WebAssembly it always runs on one thread.
 check_heredity : bool, optional
     Debugging aid for the pruning hooks: search without pruning partial states, mark
     the ones a hook rejects, and raise an error when a completed diagram grown from a
@@ -2194,19 +2193,13 @@ thread_safe : bool, optional
 macro_rules! run_class_doc {
     () => {
         concat!(
-            r#"Execution controls and an optional invoking-thread progress callback.
-``thread_safe=True`` permits typed predicates to run on one reused callback worker.
-Worker predicates may inspect typed fields, but ``graph()`` and ``complete_graph()``
-raise ``RuntimeError`` because mutable Graph snapshots require the calling thread.
-Progress remains on the invoking thread; WebAssembly always runs callbacks inline.
-This permission makes no parallel acceleration guarantee. Progress accepts None or
-True to continue and False to cancel; other return values raise TypeError.
+            r#"Execution settings for diagram generation, numerator construction, and grouping,
+including thread limits, cancellation, and progress reporting.
 
-Native stages share a worker pool for this Run and its active executions.
-Overlapping executions use temporary pools. A shared-pool initialization failure
-stays cached; construct a new Run to retry. With ``threads=1``, stages run serially
-without creating a pool. Native execution still runs on a coordinator thread that each
-execution spawns, never on the calling thread.
+``progress`` callbacks run on the calling thread and may return ``None`` or ``True`` to
+continue, or ``False`` to cancel. ``thread_safe=True`` allows pruning hooks to run off
+the calling thread when they only inspect lightweight views (``graph()`` and
+``complete_graph()`` require ``thread_safe=False``).
 
 Examples
 --------
@@ -2406,7 +2399,8 @@ impl PyRun {
             inner: self.inner.cancellation().clone(),
         }
     }
-    /// Describe the current value.
+    /// Show the execution settings, the progress display (``auto``, ``callable`` or
+    /// ``None``) and whether callbacks may run on a worker thread.
     ///
     /// Examples
     /// --------

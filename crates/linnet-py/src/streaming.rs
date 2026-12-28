@@ -33,7 +33,7 @@ pub(crate) struct PyLayoutFrame {
     max_movement: f64,
 }
 
-/// A synchronous iterator that advances the native force solver in batches.
+/// A synchronous iterator that advances the force-layout solver in batches.
 ///
 /// Topology is fixed for the lifetime of the stream. Frames contain only
 /// coordinates and progress, so notebook viewers can retain their SVG elements.
@@ -53,7 +53,7 @@ pub(crate) struct PyLayoutStream {
 impl PyLayoutStream {
     /// Start a force-layout preview from a single DOT graph.
     ///
-    /// This preview uses native graph geometry, without Typst label measurement
+    /// This preview uses the built-in graph geometry, without Typst label measurement
     /// or final edge-label relaxation. A new stream restarts from the same seed.
     /// Iterating yields the starting frame first, then one frame every `every`
     /// solver iterations, and stops after the frame whose `done` is true.
@@ -286,9 +286,9 @@ fn to_py_frame(frame: LayoutFrame) -> PyLayoutFrame {
 
 /// Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.
 ///
-/// Backed directly by `linnet::ImpredLayoutSession`, supporting incremental
-/// stepping, live crossing-free vertex dragging (`set_drag` / `clear_drag`),
-/// dynamic vertex pinning (`set_pinned` / `clear_pins`), and cooling reheat.
+/// Supports incremental stepping, live crossing-free vertex dragging
+/// (`set_drag` / `clear_drag`), dynamic vertex pinning (`set_pinned` / `clear_pins`),
+/// and cooling reheat.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(unsendable, name = "ImpredStream")]
 #[pyo3(module = "symbolica.community.graph")]

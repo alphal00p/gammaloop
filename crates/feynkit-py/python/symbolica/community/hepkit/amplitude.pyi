@@ -402,14 +402,14 @@ class AmplitudeOptions:
 
     Parameters
     ----------
-    dimension : int | Expression | None
-        Spacetime dimension of the Lorentz indices of the amplitude: a non-negative
-        integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or
-        a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.
+    dimension : Expression | int | None
+        Spacetime dimension for Lorentz indices: a non-negative integer such as ``4``, a
+        symbol such as ``D`` for dimensional regularization, or an expression such as
+        ``4 - 2*ep``. Defaults to ``None`` (uses ``4``).
     real : sequence[Expression] | None
-        Further expressions, such as masses or couplings, that complex conjugation
-        treats as real, for example when ``Amplitude.squared()`` multiplies the
-        amplitude by its conjugate.
+        Additional expressions (such as masses or couplings) treated as real under complex
+        conjugation, for example in ``Amplitude.squared()``. Physical momenta and parameters
+        declared real in the model are always real. Defaults to ``None``.
     """
     @property
     def real(self) -> builtins.list[Expression]:
@@ -435,18 +435,18 @@ class AmplitudeOptions:
 
         Parameters
         ----------
-        dimension : int | Expression | None
-            Spacetime dimension of the Lorentz indices of the amplitude: a non-negative
-            integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or
-            a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.
+        dimension : Expression | int | None
+            Spacetime dimension for Lorentz indices: a non-negative integer such as ``4``, a
+            symbol such as ``D`` for dimensional regularization, or an expression such as
+            ``4 - 2*ep``. Defaults to ``None`` (uses ``4``).
         real : sequence[Expression] | None
-            Further expressions, such as masses or couplings, that complex conjugation
-            treats as real, for example when ``Amplitude.squared()`` multiplies the
-            amplitude by its conjugate.
+            Additional expressions (such as masses or couplings) treated as real under complex
+            conjugation, for example in ``Amplitude.squared()``. Physical momenta and parameters
+            declared real in the model are always real. Defaults to ``None``.
         """
     def __repr__(self) -> builtins.str:
         r"""
-        Return a compact representation of the configured options.
+        Show the spacetime dimension and the expressions treated as real.
 
         Examples
         --------

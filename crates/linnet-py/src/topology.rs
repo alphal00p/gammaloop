@@ -27,7 +27,7 @@ use crate::{render, PyDiagramView};
 #[pyo3(module = "symbolica.community.graph")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PyDirectionBasis {
-    /// Follow the source/sink roles stored by the half-edge involution.
+    /// Follow each edge's intrinsic source-to-sink direction.
     #[default]
     Underlying,
     /// Apply each edge's superficial orientation and ignore undirected edges.
@@ -201,8 +201,7 @@ impl PySubgraph {
         Ok(!self.subgraph.is_empty() || !self.isolated_nodes.is_empty())
     }
 
-    /// Number of selectable atoms in the owner graph: all of its half-edges plus its nodes
-    /// without incident half-edges.
+    /// Total number of selectable elements in the graph: all half-edges plus isolated nodes.
     ///
     /// This is the universe `complement()` is taken in; `len(subgraph)` counts the selected
     /// atoms instead.
@@ -260,7 +259,7 @@ impl PySubgraph {
         Ok(self.subgraph.included_iter().map(|hedge| hedge.0).collect())
     }
 
-    /// Return the explicitly selected zero-crown node indices.
+    /// Return the indices of explicitly selected isolated nodes.
     fn isolated_node_indices(&self, py: Python<'_>) -> PyResult<Vec<usize>> {
         self.owner(py)?;
         Ok(self.isolated_nodes.iter().copied().collect())
@@ -1180,7 +1179,7 @@ impl PyOrientedCut {
         self.side(py, true)
     }
 
-    /// The involution partners of the left half-edges; for a `CutPartition.boundary`, the
+    /// The opposite half-edges paired with the left half-edges; for a `CutPartition.boundary`, the
     /// target-side halves of the crossing edges. Equivalent to `side(False)`.
     #[getter]
     fn right(&self, py: Python<'_>) -> PyResult<PySubgraph> {
@@ -2151,7 +2150,7 @@ impl PyGraph {
 
     /// Return a deterministic topological order for the selected directed graph.
     ///
-    /// Explicitly selected zero-crown nodes appear first in ascending graph order.
+    /// Explicitly selected isolated nodes appear first in ascending graph order.
     pub(crate) fn topological_order(
         slf: Py<PyGraph>,
         py: Python<'_>,
@@ -2347,7 +2346,7 @@ impl PyGraph {
             .collect())
     }
 
-    /// Find one native inclusion-minimal cutset within an inclusive size range.
+    /// Find one inclusion-minimal cutset within an inclusive size range.
     pub(crate) fn find_bond(
         slf: Py<PyGraph>,
         py: Python<'_>,
@@ -2465,7 +2464,7 @@ impl PyGraph {
             .collect())
     }
 
-    /// Enumerate all native separating partitions between two disjoint, non-empty node groups.
+    /// Enumerate all separating partitions between two disjoint, non-empty node groups.
     pub(crate) fn all_cuts(
         slf: Py<PyGraph>,
         py: Python<'_>,

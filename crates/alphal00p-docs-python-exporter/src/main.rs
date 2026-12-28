@@ -540,6 +540,8 @@ fn scope_symbolica_floats(mut stub_info: StubInfo) -> StubInfo {
 mod tests {
     #[cfg(any(feature = "gammaloop", feature = "linnet"))]
     use std::ffi::CString;
+    use std::fs;
+    use std::path::PathBuf;
 
     #[cfg(feature = "feynkit")]
     use pyo3_stub_gen::TypeInfo;
@@ -998,9 +1000,23 @@ def _parameters_sections(doc):
 
 
 def _checked_parameters_sections(where, doc, problems):
-    sections = _parameters_sections(doc)
+    marks = list(_SECTION.finditer(doc))
+    sections = []
+    first_params = None
+    example_positions = []
+    for index, mark in enumerate(marks):
+        heading = mark.group(1)
+        if heading == "Parameters":
+            if first_params is None:
+                first_params = mark.start()
+            end = marks[index + 1].start() if index + 1 < len(marks) else len(doc)
+            sections.append(doc[mark.end() : end])
+        elif heading in ("Examples", "Example"):
+            example_positions.append(mark.start())
     if len(sections) > 1:
         problems.append(f"{where}: {len(sections)} Parameters sections")
+    if first_params is not None and any(pos > first_params for pos in example_positions):
+        problems.append(f"{where}: Parameters section appears before Examples section")
     return sections
 
 
@@ -1476,5 +1492,178 @@ def standalone(self: int, cls: int) -> None:
             "Single: typing.ClassVar[ExecutionMode]\n    r\"\"\"\n    Select one smallest-degree rewrite per step; without `n_steps`, continue until no work remains\n    \"\"\""
         ));
         assert!(!rendered.contains("Execute one contraction at a time"));
+    }
+
+    fn extract_python_triple_quoted_strings(source: &str) -> Vec<(usize, String)> {
+        let bytes = source.as_bytes();
+        let mut results = Vec::new();
+        let mut i = 0usize;
+        let mut line = 1usize;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => {
+                    line += 1;
+                    i += 1;
+                }
+                b'#' => {
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                b'"' | b'\'' => {
+                    let quote = bytes[i];
+                    let triple =
+                        i + 2 < bytes.len() && bytes[i + 1] == quote && bytes[i + 2] == quote;
+                    let start_line = line;
+                    i += if triple { 3 } else { 1 };
+                    let content_start = i;
+                    while i < bytes.len() {
+                        // In Python, a backslash escapes the following character even inside raw strings.
+                        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                            if bytes[i + 1] == b'\n' {
+                                line += 1;
+                            }
+                            i += 2;
+                            continue;
+                        }
+                        if bytes[i] == b'\n' {
+                            line += 1;
+                            i += 1;
+                            continue;
+                        }
+                        if triple
+                            && i + 2 < bytes.len()
+                            && bytes[i] == quote
+                            && bytes[i + 1] == quote
+                            && bytes[i + 2] == quote
+                        {
+                            results.push((start_line, source[content_start..i].to_owned()));
+                            i += 3;
+                            break;
+                        }
+                        if !triple && bytes[i] == quote {
+                            i += 1;
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        results
+    }
+
+    fn find_examples_after_parameters(label: &str, source: &str) -> Vec<String> {
+        let mut violations = Vec::new();
+        for (line_no, doc) in extract_python_triple_quoted_strings(source) {
+            let lines: Vec<&str> = doc.lines().collect();
+            let mut first_params = None;
+            let mut example_indices = Vec::new();
+            for idx in 0..lines.len().saturating_sub(1) {
+                let heading = lines[idx].trim();
+                let rule = lines[idx + 1].trim();
+                if rule.len() < 3 || !rule.chars().all(|c| c == '-') {
+                    continue;
+                }
+                if matches!(
+                    heading,
+                    "Parameters" | "Arguments" | "Other Parameters" | "Keyword Arguments"
+                ) && first_params.is_none()
+                {
+                    first_params = Some(idx);
+                } else if matches!(heading, "Examples" | "Example") {
+                    example_indices.push(idx);
+                }
+            }
+            if let Some(params_idx) = first_params
+                && example_indices.iter().any(|&ex_idx| ex_idx > params_idx)
+            {
+                violations.push(format!(
+                    "{label}:{line_no}: Examples appears after Parameters"
+                ));
+            }
+        }
+        violations
+    }
+
+    #[test]
+    fn examples_after_parameters_scanner_handles_second_examples_and_quotes() {
+        let bad = r#"
+def foo():
+    '''Summary.
+
+    Examples
+    --------
+    >>> foo()
+
+    Parameters
+    ----------
+    x : int
+        Value.
+
+    Examples
+    --------
+    >>> foo(1)
+    '''
+    ...
+
+def bar():
+    "\"\"\"not a docstring"
+    """Summary with escaped \"\"\" quote.
+
+    Parameters
+    ----------
+    x : int
+        Value.
+
+    Examples
+    --------
+    >>> bar(1)
+    """
+    ...
+def baz():
+    r"""Summary with escaped raw \"\"\" quote.
+
+    Parameters
+    ----------
+    x : int
+        Value.
+
+    Examples
+    --------
+    >>> baz(1)
+    """
+    ...
+"#;
+        let found = find_examples_after_parameters("sample.pyi", bad);
+        assert_eq!(found.len(), 3, "expected 3 violations, got {found:?}");
+    }
+
+    #[test]
+    fn all_published_python_stubs_place_examples_before_parameters() {
+        let stubs_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/api/python");
+        let mut checked = 0usize;
+        let mut violations = Vec::new();
+        for entry in fs::read_dir(&stubs_dir).expect("read docs/api/python") {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("pyi") {
+                continue;
+            }
+            checked += 1;
+            let source = fs::read_to_string(&path).expect("read stub");
+            let label = path.file_name().unwrap().to_string_lossy().into_owned();
+            violations.extend(find_examples_after_parameters(&label, &source));
+        }
+        assert!(
+            checked > 0,
+            "expected .pyi stubs in {}",
+            stubs_dir.display()
+        );
+        assert!(
+            violations.is_empty(),
+            "Python stubs must place Examples before Parameters:\n{}",
+            violations.join("\n")
+        );
     }
 }

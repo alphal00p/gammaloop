@@ -284,6 +284,11 @@ fn validate_typst_length(value: &str, field: &str) -> PyResult<()> {
 impl DisplaySettings {
     /// Choose tensor notation, index labels, and component presentation.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import DisplaySettings
+    /// >>> settings = DisplaySettings(component_style="array", tensor_view="matrix")
+    ///
     /// Parameters
     /// ----------
     /// tensor_layout : str, default "ports"
@@ -332,11 +337,6 @@ impl DisplaySettings {
     /// -----
     /// The tensor_view option affects concrete tensor HTML, not symbolic
     /// TensorExpression algebra or TensorNetwork graph rendering.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import DisplaySettings
-    /// >>> settings = DisplaySettings(component_style="array", tensor_view="matrix")
     #[new]
     #[pyo3(signature = (
         tensor_layout = "ports",
@@ -2862,6 +2862,13 @@ pub(crate) fn format_concrete_tensor_output_rich(
 
 /// Produce compact plain-text tensor notation.
 ///
+/// Examples
+/// --------
+/// >>> from symbolica import S
+/// >>> expression = S("x") + 1
+/// >>> from symbolica.community.tensor import format_tensor
+/// >>> output = format_tensor(expression)
+///
 /// Parameters
 /// ----------
 /// expression : Expression
@@ -2882,13 +2889,6 @@ pub(crate) fn format_concrete_tensor_output_rich(
 /// -----
 /// Only ports layout and default spacing are supported in this source
 /// format. Use to_html() or to_svg() for other layouts and custom gaps.
-///
-/// Examples
-/// --------
-/// >>> from symbolica import S
-/// >>> expression = S("x") + 1
-/// >>> from symbolica.community.tensor import format_tensor
-/// >>> output = format_tensor(expression)
 #[cfg_attr(
     feature = "python-stubs",
     gen_stub_pyfunction(module = "symbolica.community.tensor")
@@ -2912,6 +2912,13 @@ fn format_tensor(
 
 /// Produce static Typst math source.
 ///
+/// Examples
+/// --------
+/// >>> from symbolica import S
+/// >>> expression = S("x") + 1
+/// >>> from symbolica.community.tensor import to_typst
+/// >>> output = to_typst(expression)
+///
 /// Parameters
 /// ----------
 /// expression : Expression
@@ -2934,13 +2941,6 @@ fn format_tensor(
 /// format. Use to_html() or to_svg() for other layouts and custom gaps.
 ///
 /// Static Typst output remains available independently of the HTML explorer.
-///
-/// Examples
-/// --------
-/// >>> from symbolica import S
-/// >>> expression = S("x") + 1
-/// >>> from symbolica.community.tensor import to_typst
-/// >>> output = to_typst(expression)
 #[cfg_attr(
     feature = "python-stubs",
     gen_stub_pyfunction(module = "symbolica.community.tensor")
@@ -2963,6 +2963,12 @@ fn to_typst(
 }
 
 /// Export a customizable Typst project without running a compiler.
+///
+/// Examples
+/// --------
+/// >>> from symbolica import S
+/// >>> from symbolica.community.tensor import to_typst_project
+/// >>> project = to_typst_project(S("x") + 1)
 ///
 /// Parameters
 /// ----------
@@ -2992,12 +2998,6 @@ fn to_typst(
 ///
 /// Returns a Python exception if payload export fails. Registered Python printer
 /// exceptions are logged and decline the override, allowing native fallback.
-///
-/// Examples
-/// --------
-/// >>> from symbolica import S
-/// >>> from symbolica.community.tensor import to_typst_project
-/// >>> project = to_typst_project(S("x") + 1)
 #[cfg_attr(
     feature = "python-stubs",
     gen_stub_pyfunction(module = "symbolica.community.tensor")
@@ -3017,6 +3017,13 @@ fn to_typst_project<'py>(
 }
 
 /// Render the tensor as an HTML fragment.
+///
+/// Examples
+/// --------
+/// >>> from symbolica import S
+/// >>> expression = S("x") + 1
+/// >>> from symbolica.community.tensor import to_html
+/// >>> output = to_html(expression)
 ///
 /// Parameters
 /// ----------
@@ -3047,13 +3054,6 @@ fn to_typst_project<'py>(
 ///
 /// Returns ValueError for Typst notation or incomplete MathML. Registered Python
 /// printer exceptions are logged and decline the override, allowing native fallback.
-///
-/// Examples
-/// --------
-/// >>> from symbolica import S
-/// >>> expression = S("x") + 1
-/// >>> from symbolica.community.tensor import to_html
-/// >>> output = to_html(expression)
 #[cfg_attr(
     feature = "python-stubs",
     gen_stub_pyfunction(module = "symbolica.community.tensor")
@@ -3073,6 +3073,13 @@ fn to_html(
 }
 
 /// Render static mathematical tensor notation to SVG.
+///
+/// Examples
+/// --------
+/// >>> from symbolica import S
+/// >>> expression = S("x") + 1
+/// >>> from symbolica.community.tensor import to_svg
+/// >>> output = to_svg(expression)
 ///
 /// Parameters
 /// ----------
@@ -3103,13 +3110,6 @@ fn to_html(
 /// Returns ImportError if optional typst-py is unavailable, or RuntimeError if
 /// compilation fails. Registered Python printer exceptions are logged and decline
 /// the override, allowing native fallback.
-///
-/// Examples
-/// --------
-/// >>> from symbolica import S
-/// >>> expression = S("x") + 1
-/// >>> from symbolica.community.tensor import to_svg
-/// >>> output = to_svg(expression)
 #[cfg_attr(
     feature = "python-stubs",
     gen_stub_pyfunction(module = "symbolica.community.tensor")
@@ -3129,6 +3129,13 @@ fn to_svg(
 }
 
 /// Create a lazy rich display value for a notebook.
+///
+/// Examples
+/// --------
+/// >>> from symbolica import S
+/// >>> expression = S("x") + 1
+/// >>> from symbolica.community.tensor import formatted
+/// >>> output = formatted(expression)
 ///
 /// Parameters
 /// ----------
@@ -3158,13 +3165,6 @@ fn to_svg(
 ///
 /// Returns ValueError for Typst notation or incomplete MathML. Registered Python
 /// printer exceptions are logged and decline the override, allowing native fallback.
-///
-/// Examples
-/// --------
-/// >>> from symbolica import S
-/// >>> expression = S("x") + 1
-/// >>> from symbolica.community.tensor import formatted
-/// >>> output = formatted(expression)
 #[cfg_attr(
     feature = "python-stubs",
     gen_stub_pyfunction(module = "symbolica.community.tensor")
