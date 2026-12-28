@@ -2335,7 +2335,10 @@ impl TensorExpression {
     ///     Set the other families to False when requesting only one family.
     /// epsilon : bool, default False
     ///     Enable supported Levi-Civita pair contractions and their prerequisites.
-    ///     These can generate determinant sums. Epsilon tensors emitted by gamma
+    ///     These can generate determinant sums. A product of two Minkowski tensors of
+    ///     rank four with an argument that is not four-dimensional ends the Python
+    ///     process: exit status 86 and a line on the error output, no exception.
+    ///     Epsilon tensors emitted by gamma
     ///     reduction do not implicitly enable this option. Intrinsic antisymmetry
     ///     normalization during construction is independent of this setting.
     /// contract : {"fully", "dots", "minimal", "selected", "none"}, default "fully"

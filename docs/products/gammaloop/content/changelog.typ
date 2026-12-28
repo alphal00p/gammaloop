@@ -63,6 +63,14 @@ ultraviolet forest. They also reach calculations that do not use that scheme.
   (`DivergentWithoutBasis`), a product of disjoint loops of which one part is not subtracted
   (`UnionNotFactorized`), and a loop-momentum basis along a guide that leaves out vertices of
   its component (`ForestGuideMismatch`), which only a debug build noticed.
+- *Values that were wrong.* Some older values were wrong, without a message: where two sums of one
+  term had got the same index name; under the BMHV scheme, where a projection onto the
+  four-dimensional or the evanescent part had an index of the other part or two full indices; and
+  where a vertex rule holds `PSlash(i, j, leg)`, whose momentum lacked its sign on a leg that leaves
+  the vertex. The value is now right, or the graph is refused by name. Apart from the points above,
+  we know of no other reason for a changed value. Some graphs with a right value are refused too, for
+  example one with the same index name in two disjoint loops: give every sum in a numerator an index
+  name of its own. Compute again what you rely on.
 - *Memory on Linux.* The program no longer uses transparent huge pages, and the programs it
   starts do not either. This changes memory use and run time, not results. Set
   `MIMALLOC_ALLOW_THP=1` to have them again. Any value other than 0, 1, false, true, off, on, no

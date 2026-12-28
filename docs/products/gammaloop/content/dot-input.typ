@@ -287,18 +287,22 @@ Lorentz scheme refuses as `refused` (below).
 *A run ends at its first graph without a value*, once the record of that graph is written, so that no later graph reads
 what it left in memory. The exit status says how the graph ended: 120 if it was refused, 121 if it failed, 122 if it
 panicked. The journal's last line is `stopped` with the graph's name. Run the command again with `--resume` for the
-graphs behind it: a script that starts `renormalize --records` has to do so after each of 120, 121, 122 and 124 (the
-wall limit, below).
+graphs behind it: a script that starts `renormalize --records` has to do so after each of 86, 120, 121, 122 and 124
+(86 and 124, the wall limit, are explained below).
 
 `--resume` skips every graph that has a record, whatever its status. When all have one, the `finished` line of the
 journal counts the graphs of the file whose last record is refused, failed or timed out, also those that are not in this
 run; the exit status is then 123 if there is such a graph, and 0 only if every graph of the file has a value. With
-`--group-record` it is 1 if a graph of this run has no value, and no group record is written. A graph that started and
+`--group-record` it is 1 if a graph of this run has no value, and no group record is written. A program that starts such a
+group anew each time, and not with `--resume`, ends at the same graph each time: the graphs behind it get no record, and a
+second graph of this kind is seen only when the first one has a value or is taken out. A graph that started and
 has no record, since its process was killed or crashed, is evaluated again; after a second such start it is recorded as
 `failed`. This holds too for exit status 86: the algebra ends the process, with the name of the condition on the error
-output, where an identity of four dimensions meets an argument that is not barred. A graph whose record is deleted from
-the file is evaluated again by the next `--resume`. The command expects the same graphs, model and settings each time: a
-graph that was changed under the same name is not noticed, and its old record stays.
+output, where an identity of four dimensions meets an argument that is not barred. Under the conventional scheme every
+index is written in the full dimension, so a product of two Levi-Civita tensors ends the process there. A graph whose
+record is deleted from the file is evaluated again by the next `--resume`. The command expects the same graphs, model and
+settings each time: a graph that was changed under the same name, and a changed or another model, are not noticed (only a
+changed index-model block is), and the old records stay.
 
 With `bmhv_direct` a run starts on new files, and a stopped run is void and cannot be resumed: a records file, a journal
 or a group file that exists is refused (`DirectRecordsExist`), with or without the flag. Make such a run again on fresh
