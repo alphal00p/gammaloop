@@ -340,8 +340,8 @@ fn node_values_release_the_pipeline_labels() {
     ) * q(1, bar4.to_symbolic([a.clone()]))
         * q(2, bar4.to_symbolic([b.clone()]))
         * q(3, bar4.to_symbolic([open.clone()]));
-    let first = super::prefactor::release_reserved_labels(&value);
-    let second = super::prefactor::release_reserved_labels(&value);
+    let first = super::prefactor::release_reserved_labels(&value).unwrap();
+    let second = super::prefactor::release_reserved_labels(&value).unwrap();
     let text = first.to_canonical_string();
     assert!(!text.contains("65535") && !text.contains("65533"), "{text}");
     assert!(
@@ -383,7 +383,7 @@ fn shows_the_term_of(shown: &str, text: &str, value: &Atom) -> bool {
             && shown.chars().count() == 400
             && unnumbered(&whole).starts_with(&unnumbered(shown))
     };
-    let released = release_reserved_labels(value);
+    let released = release_reserved_labels(value).expect("no name stands for two sums");
     shown.contains(text)
         || match released.as_view() {
             AtomView::Add(sum) => sum.iter().any(|term| starts(term.to_canonical_string())),
@@ -400,6 +400,7 @@ fn shows_the_term_of(shown: &str, text: &str, value: &Atom) -> bool {
 fn unreleased_label_of_a_finished_node_is_refused() -> Result<()> {
     test_initialise()?;
     let direct = crate::uv::open_contractions_tests::direct()?;
+    let none = crate::uv::index_guards::Names::default();
     let tagged = bmhv_ctx()?;
     let restored = |value: Atom| super::integrated::Integrated::restore_numerator(value, 7);
     let open = function!(vakint::symbols::S.p, 1, 3);
@@ -410,7 +411,8 @@ fn unreleased_label_of_a_finished_node_is_refused() -> Result<()> {
     let hidden = q(1, full(&slot(0))) * q(2, full(&label(65_531, 0)));
     let other = q(3, full(&slot(1))) * q(4, full(&slot(2)));
     let excerpt = |value: &Atom| -> String {
-        let released = release_reserved_labels(value).to_canonical_string();
+        let released = release_reserved_labels(value).expect("no name stands for two sums");
+        let released = released.to_canonical_string();
         released.chars().take(400).collect()
     };
     let (text, sum) = (label(65_531, 0).to_canonical_string(), &hidden + &other);
@@ -435,10 +437,12 @@ fn unreleased_label_of_a_finished_node_is_refused() -> Result<()> {
         (q(1, full(&label(65_536, 1))), label(65_536, 1)),
     ] {
         let text = label.to_canonical_string();
-        let error = finish_labels(&value, &direct).expect_err("a label that the release keeps");
+        let error =
+            finish_labels(&value, &direct, &none).expect_err("a label that the release keeps");
         match error.downcast_ref::<LorentzError>() {
             Some(LorentzError::UnreleasedLabel { label, term }) => {
                 assert_eq!(*label, text);
+                // the term is an excerpt of 400 characters, which can end before the label
                 assert!(
                     shows_the_term_of(term, &text, &value) && !term.contains("open_slots_tests"),
                     "{term}"
@@ -447,7 +451,7 @@ fn unreleased_label_of_a_finished_node_is_refused() -> Result<()> {
             _ => panic!("{error:?}"),
         }
         if !value.to_canonical_string().contains("65535") {
-            assert_eq!(finish_labels(&value, &tagged)?, value);
+            assert_eq!(finish_labels(&value, &tagged, &none)?, value);
         }
     }
     Ok(())
@@ -460,6 +464,7 @@ fn unreleased_label_of_a_finished_node_is_refused() -> Result<()> {
 fn unreleased_label_check_accepts_the_four_charts() -> Result<()> {
     test_initialise()?;
     let direct = crate::uv::open_contractions_tests::direct()?;
+    let none = crate::uv::index_guards::Names::default();
     let bar = |label: Atom| Minkowski {}.new_rep(4).to_symbolic([label]);
     let charts = [
         SLOT_CHART,
@@ -495,16 +500,16 @@ fn unreleased_label_check_accepts_the_four_charts() -> Result<()> {
                     .with(function!(GS.dummyaind, n))
             })
     };
-    let before = release_reserved_labels(&value);
-    let after = finish_labels(&value, &direct)?;
+    let before = release_reserved_labels(&value)?;
+    let after = finish_labels(&value, &direct, &none)?;
     assert!(!after.contains_symbol(GS.uvaind), "{after}");
     assert_eq!(counted(&after), counted(&before));
-    assert_eq!(finish_labels(&free, &direct)?, free);
+    assert_eq!(finish_labels(&free, &direct, &none)?, free);
     let pair = external_pair();
     assert!(pair.contains_symbol(GS.uvaind), "{pair}");
     let contracted = direct.after_integration(pair)?;
     assert!(!contracted.is_zero());
-    assert_eq!(finish_labels(&contracted, &direct)?, contracted);
+    assert_eq!(finish_labels(&contracted, &direct, &none)?, contracted);
     Ok(())
 }
 
@@ -865,7 +870,7 @@ fn signed_wl_canonicalization_roundtrip_on_antisymmetric_epsilon() {
     for m in [&orig, &odd] {
         let (wl_sign, unsigned, open_back) = super::open_slots::all_labels_normal_form_signed(m);
         let (rest_sign, restored) =
-            super::open_slots::restore_open_labels_signed(&unsigned, &open_back);
+            super::open_slots::restore_open_labels_signed(&unsigned, &open_back).unwrap();
         let rebuilt = (wl_sign * rest_sign * restored).expand();
         assert!(
             (&rebuilt - m).expand().is_zero(),
@@ -1125,6 +1130,9 @@ fn trace_output_interface_rejects_bar_hat_flip_and_accepts_full_split() {
         ),
         "summand dropping an open port must be refused"
     );
+    // the ports that went from the full space to a part of it are counted: two summands, twice accepted
+    let moved = idenso::watch::counter(super::open_slots::PORT_IN_ANOTHER_SPACE[0]);
+    assert!(moved.load(std::sync::atomic::Ordering::Relaxed) >= 4);
 }
 
 #[test]

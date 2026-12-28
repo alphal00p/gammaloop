@@ -517,6 +517,7 @@ pub(crate) fn expand_in_pieces_by(
     by_estimate: bool,
     sink: &mut dyn FnMut(Atom) -> Result<()>,
 ) -> Result<()> {
+    crate::uv::index_guards::multiplied_out("integrand", expression)?;
     if expansion_size(expression, by_estimate) < limit {
         return sink(expression.expand());
     }

@@ -19,6 +19,11 @@ use crate::utils::GS;
 
 static DUMMYCOUNTER: AtomicUsize = AtomicUsize::new(0);
 
+/// The number that the next name `dummy(N)` of this process gets.
+pub(crate) fn dummy_counter() -> usize {
+    DUMMYCOUNTER.load(Ordering::Relaxed)
+}
+
 /// A type that represents the name of an index in a tensor.
 #[derive(
     Debug,

@@ -2329,7 +2329,7 @@ impl RStarPlan {
                 seconds = started.elapsed().as_secs_f64(),
                 "Computed a proper UV child with R*"
             );
-            Ok(literal_zero_if_vanishing(delta))
+            literal_zero_if_vanishing(delta)
         })?;
         Ok((delta, class))
     }

@@ -431,3 +431,70 @@ fn the_settings_schema_names_the_pin_in_the_direct_variant_only() {
         assert!(document.get("$defs").and_then(|defs| defs.get("Sha256Hex")).is_none(), "{name}: a shared definition");
     }
 }
+
+/// The canonical form numbers the indices of a denominator and those of the text around it from the same beginning,
+/// `dot(p, q)^-1 T(a, b) U(a, b)` as `(p(1) q(1))^-1 T(1, 2) U(1, 2)`. Such a text gets no key, and the key writer
+/// refuses it.
+#[test]
+fn an_index_in_a_denominator_has_no_canonical_form() -> Result<()> {
+    test_initialise()?;
+    let lorentz = direct_ctx()?;
+    let four = || Atom::num(4);
+    let open = |n: i64| p(n, Minkowski {}.to_symbolic([four()]));
+    let tag = &spenso::network::tags::SPENSO_TAG;
+    let heads = ["T", "U", "V", "W"]
+        .map(|name| tag.tensor_symbol(&format!("lorentz_direct_tests::{name}")));
+    let closed = |first: usize, one: &str, other: &str| {
+        let slots = [mink(four(), one), mink(four(), other)];
+        function!(heads[first], &slots[0], &slots[1])
+            * function!(heads[first + 1], &slots[0], &slots[1])
+    };
+    let dot = function!(tag.dot, open(1), open(2));
+    let keys = |value: &Atom| {
+        let _watch = crate::uv::index_guards::Watch::start("G");
+        lorentz.canonical_keys(&std::collections::BTreeMap::from([((0, 0), value.clone())]))
+    };
+
+    let square = closed(0, "a", "b");
+    assert!(matches!(
+        super::canonical_key_full(&square),
+        super::CanonicalKeyResult::Key(..)
+    ));
+    let below = &square * dot.pow(-1);
+    assert!(matches!(
+        super::canonical_key_full(&below),
+        super::CanonicalKeyResult::Unsupported
+    ));
+    assert_eq!(
+        super::refusal_of_the_canonical_form(&below),
+        "an index in a denominator of the canonical form"
+    );
+    // the key writer hides the scalar products; what else stands in a denominator is a scalar product of the result, or
+    // is refused
+    let own = |a: &str| p(1, mink(four(), a)) * p(2, mink(four(), a));
+    keys(&own("a"))?;
+    keys(&(own("a") * dot.pow(-1)))?;
+    let one_slot = p(1, mink(four(), "c")).pow(-1);
+    for inside in [
+        own("a") * (own("c") + s("m")).pow(-1),
+        own("a") * (own("a") + s("m")).pow(-1),
+        own("a") * own("c").pow(-1),
+        own("a") * &one_slot * p(2, mink(four(), "c")).pow(-1),
+        &one_slot * p(2, mink(four(), "c")),
+    ] {
+        let written = keys(&inside);
+        println!("BELOW | {inside} | {written:?}");
+        if let Ok(written) = written {
+            for value in written.values() {
+                assert_eq!(
+                    idenso::copies::in_a_denominator(value.as_view()),
+                    None,
+                    "{value}"
+                );
+            }
+        }
+        let refused = crate::uv::index_guards::no_index_below("canonical labels", inside.as_view());
+        assert!(format!("{:#}", refused.expect_err("an index")).contains("canonical labels"));
+    }
+    Ok(())
+}

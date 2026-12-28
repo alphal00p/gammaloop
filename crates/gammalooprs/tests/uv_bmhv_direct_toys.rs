@@ -668,6 +668,118 @@ fn direct_two_projector_toy() {
     }
 }
 
+/// The barred and the hatted square of a loop momentum, written by two embeddings with full second slots,
+/// `PiHat(a, x) q(a) PiHat(b, x) q(b)` with `x` in `d`, give the keys that they give as scalar products and with `x` in the
+/// space of the embedding. Reduced, such a square is `PiHat(a, b)^2 = dh`, and an engine that leaves it so cuts the poles
+/// of a child without that factor. Both squares stand on one line of a one-loop triangle (`(kbar^2 - khat^2 + m^2) / (k^2 +
+/// m^2)^3`, whose pole is one unit) and on a line of the child of a two-loop graph, with and without the values of the
+/// elements in the record (the writer of those looks at the child too).
+#[test]
+fn direct_embeddings_with_full_second_slots() {
+    test_initialise().unwrap();
+    let model = model();
+    let scalar = |line: usize, dimension: &str| {
+        format!(
+            "spenso::dot(Q({line},spenso::mink({dimension})),Q({line},spenso::mink({dimension})))"
+        )
+    };
+    let embedded = |line: usize, head: &str, dimension: &str| {
+        [4, 5]
+            .map(|index| {
+                format!(
+                    "spenso::{head}(spenso::mink(UFO::d,edge({line},{index})),spenso::mink({dimension},edge({line},6)))*Q({line},spenso::mink(UFO::d,edge({line},{index})))"
+                )
+            })
+            .join("*")
+    };
+    // the barred and the hatted square: as scalar products, and with the second slots in their own spaces and in `d`
+    let writings = |line: usize| {
+        [
+            [scalar(line, "4"), scalar(line, "UFO::dh")],
+            [
+                embedded(line, "PiBar", "4"),
+                embedded(line, "PiHat", "UFO::dh"),
+            ],
+            [
+                embedded(line, "PiBar", "UFO::d"),
+                embedded(line, "PiHat", "UFO::d"),
+            ],
+        ]
+    };
+    let triangle = |numerator: &str| {
+        format!(
+            r#"digraph full_second_slots {{
+  num = "1";
+  overall_factor = "1";
+  overall_factor_evaluated = "1";
+  projector = "1";
+  vA [int_id="V_MMM" dod="0" num="1"];
+  vB [int_id="V_MMM" dod="0" num="1"];
+  vC [int_id="V_MMM" dod="0" num="1"];
+  ext0 [style=invis];
+  ext1 [style=invis];
+  ext2 [style=invis];
+  ext0 -> vA [id=0 dir=none sink="{{ufo_order:0}}" dod="-2" num="1" particle="M"];
+  ext1 -> vB [id=1 dir=none sink="{{ufo_order:0}}" dod="-2" num="1" particle="M"];
+  vC -> ext2 [id=2 dir=none source="{{ufo_order:0}}" dod="-2" num="1" particle="M"];
+  vA -> vB [id=3 dir=none source="{{ufo_order:1}}" sink="{{ufo_order:1}}" dod="0" lmb_id="0" num="{numerator}" particle="M"];
+  vB -> vC [id=4 dir=none source="{{ufo_order:2}}" sink="{{ufo_order:1}}" dod="-2" num="1" particle="M"];
+  vC -> vA [id=5 dir=none source="{{ufo_order:2}}" sink="{{ufo_order:2}}" dod="-2" num="1" particle="M"];
+}}"#
+        )
+    };
+    let square = "Q(5,spenso::mink(UFO::dh,edge(5,1)))*Q(5,spenso::mink(UFO::dh,edge(5,1)))";
+    assert!(MASSIVE_CHILD.contains(square));
+    let child = |numerator: &str| MASSIVE_CHILD.replace(square, numerator);
+    let graphs: [(&str, [String; 3]); 3] = [
+        (
+            "one loop, both squares",
+            writings(3).map(|[barred, hatted]| triangle(&format!("-{barred}+{hatted}+UFO::MM^2"))),
+        ),
+        (
+            "the hatted square in a child",
+            writings(5).map(|[_, hatted]| child(&hatted)),
+        ),
+        (
+            "the barred square in a child",
+            writings(5).map(|[barred, _]| child(&barred)),
+        ),
+    ];
+    for route in ROUTES {
+        let settings = direct(route);
+        for (name, writings) in &graphs {
+            let [reference, own, full] = writings.each_ref().map(|dot| {
+                [RecordLevel::None, RecordLevel::Elements]
+                    .map(|records| evaluate_in(dot, &model, &settings, records).keys)
+            });
+            assert!(!reference[0].is_empty(), "{name} (route {route}): no key");
+            for (level, expected) in reference.iter().enumerate() {
+                for (writing, keys) in [("their own spaces", &own), ("d", &full)] {
+                    by_value::assert_keys(
+                        &settings,
+                        &model,
+                        &keys[level],
+                        expected,
+                        &format!(
+                            "{name} (route {route}, record level {level}): second slots in {writing}"
+                        ),
+                    );
+                }
+            }
+            if name.starts_with("one loop") {
+                let zero = Atom::Zero;
+                by_value::assert_value(
+                    &settings,
+                    &model,
+                    full[0].get(&(0, 1)).unwrap_or(&zero),
+                    &per_loop_factor(),
+                    &format!("{name} (route {route}): the pole"),
+                );
+            }
+        }
+    }
+}
+
 /// `toy_two_loop/eta_squared.dot` in direct A: recorded, not asserted (no
 /// independent direct value; see the module). Locality and completeness are
 /// asserted.

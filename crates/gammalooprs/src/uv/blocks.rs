@@ -22,7 +22,8 @@
 //! Then the scheme's canonical form again (labels). A full Minkowski slot left
 //! outside an embedding (an open fermion line, a gamma matrix with a full
 //! index) is not a building block: it stays as the canonical form writes it
-//! and is reported by [`uncovered`].
+//! and is reported by [`uncovered`]. An embedding that stays, with its second
+//! slot on such a line, is not reported.
 
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
@@ -68,7 +69,9 @@ fn is_dummy(label: AtomView<'_>) -> bool {
     matches!(label, AtomView::Var(v) if v.get_symbol().has_tag(DUMMY_INDEX_TAG))
 }
 
-static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(7_000_000);
+/// The first number of the names given here.
+const START: usize = 7_000_000;
+static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(START);
 
 /// Colour factors whose open slots carry no invariant of the group, reduced
 /// to zero by the colour algebra ([`colour_in_basis`]; process-wide, distinct
@@ -83,7 +86,7 @@ fn fresh() -> Atom {
 }
 
 /// `value` with every full external object written by its barred and hatted
-/// parts (see the module); the canonical form is the caller's.
+/// parts (see the module), every copy of a power with its own names; the canonical form is the caller's.
 pub(crate) fn split_full(value: &Atom, full: Symbol, hat: Symbol) -> Atom {
     let minkowski = Minkowski::selfless_symbol();
     let full_atom = Atom::var(full);
@@ -102,7 +105,15 @@ pub(crate) fn split_full(value: &Atom, full: Symbol, hat: Symbol) -> Atom {
         }
         None
     };
-    value.replace_map(|view, _, out| {
+    let split = value.replace_map(|view, _, out| {
+        if let AtomView::Pow(power) = view {
+            if let Some(copies) = idenso::copies::rewrite_copies(power, &fresh, &mut |base| {
+                split_full(&base.to_owned(), full, hat)
+            }) {
+                **out = copies;
+            }
+            return;
+        }
         let AtomView::Fun(f) = view else {
             return;
         };
@@ -160,7 +171,11 @@ pub(crate) fn split_full(value: &Atom, full: Symbol, hat: Symbol) -> Atom {
             **out =
                 function!(BMHV.bar, f.get(0), f.get(1)) + function!(BMHV.hat, f.get(0), f.get(1));
         }
-    })
+    });
+    idenso::index_watch::check("split_full", split.as_view(), &|label| {
+        idenso::index_watch::spenso_dummy(label).is_some_and(|n| n >= START)
+    });
+    split
 }
 
 /// The heads of the factors of `value` that hold a full Minkowski slot
@@ -432,8 +447,16 @@ pub fn compact_summed_labels(value: &Atom) -> Atom {
 /// part), a momentum `P(i, x)` / `Q(e, x)` the compact vector `P(i, mink(4))`
 /// / `Q(e, mink(4))`; the antisymmetric head sorts the arguments with the
 /// sign, so equal tensors are equal text without a summed label. An
-/// embedding without a partner stays (it is reported by [`uncovered`]
-/// through its full slot), e.g. on an open spinor line.
+/// embedding without a partner stays as it stands, e.g. on an open spinor
+/// line; [`uncovered`] does not report it.
+///
+/// Two slots meet by their name AND their space: a barred slot takes a barred
+/// partner, a hatted slot a hatted one. An open full index may have the name of
+/// a summed barred one, and is left alone. One name once in each of two spaces
+/// is no contraction, and an embedding whose second slot stands in the space
+/// opposite to its head is zero. Neither is joined here. The key writer refuses
+/// both by name before this step; behind it only the direct method looks again,
+/// and only for a name that stands once in each of two spaces.
 pub fn written_blocks(value: &Atom) -> Atom {
     let expanded = value.expand();
     let terms: Vec<AtomView<'_>> = match expanded.as_view() {
@@ -442,6 +465,11 @@ pub fn written_blocks(value: &Atom) -> Atom {
     };
     let minkowski = Minkowski::selfless_symbol();
     let (momentum, edge_momentum) = (crate::utils::GS.external_mom, crate::utils::GS.emr_mom);
+    let (four, full) = (Atom::num(4), Atom::var(crate::utils::GS.dim));
+    let fits = |barred: bool, slot: AtomView<'_>| {
+        matches!(slot, AtomView::Fun(s)
+            if s.get(0) != full.as_view() && barred == (s.get(0) == four.as_view()))
+    };
     let second = |f: AtomView<'_>| -> Option<(Atom, Atom)> {
         // (first slot, second slot's label) of an embedding
         if let AtomView::Fun(e) = f
@@ -450,6 +478,7 @@ pub fn written_blocks(value: &Atom) -> Atom {
             && let AtomView::Fun(s) = e.get(1)
             && s.get_symbol() == minkowski
             && s.get_nargs() == 2
+            && fits(e.get_symbol() == BMHV.bar, e.get(1))
         {
             return Some((e.get(0).to_owned(), s.get(1).to_owned()));
         }
@@ -506,6 +535,7 @@ pub fn written_blocks(value: &Atom) -> Atom {
                         && h.get_nargs() == 2
                         && matches!(h.get(1), AtomView::Fun(s) if s.get_symbol() == minkowski
                             && s.get_nargs() == 2 && s.get(1) == label.as_view())
+                        && fits(true, h.get(1))
                     {
                         return Some((
                             j,
@@ -574,7 +604,8 @@ pub fn written_blocks(value: &Atom) -> Atom {
                         matches!(g.as_view(), AtomView::Fun(v) if (v.get_symbol() == momentum || v.get_symbol() == edge_momentum)
                             && v.get_nargs() == 2
                             && matches!(v.get(1), AtomView::Fun(s) if s.get_symbol() == minkowski
-                                && s.get_nargs() == 2 && s.get(1) == label.as_view()))
+                                && s.get_nargs() == 2 && s.get(1) == label.as_view())
+                            && fits(barred, v.get(1)))
                     })
             });
             if let Some(j) = partner {
@@ -1440,7 +1471,8 @@ pub(crate) fn colour_basis_table(adjoint: usize, pairs: usize, n: u32) -> eyre::
         ..Default::default()
     };
     let number = |closed: &Atom| -> eyre::Result<Option<Atom>> {
-        let reduced = crate::uv::approx::integrated::simplify(&closed.expand(), &algebra)?;
+        let closed = crate::uv::index_guards::expand("colour projection", closed.as_view())?;
+        let reduced = crate::uv::approx::integrated::simplify(&closed, &algebra)?;
         let reduced = numeric_group_invariants(&reduced, group).map_err(|e| eyre::eyre!(e))?;
         Ok(matches!(reduced.as_view(), AtomView::Num(_)).then_some(reduced))
     };
@@ -1531,7 +1563,8 @@ pub fn colour_in_basis(value: &Atom, group: ColourGroup) -> eyre::Result<(Atom, 
         ..Default::default()
     };
     let reduce = |closed: &Atom| -> eyre::Result<Atom> {
-        crate::uv::approx::integrated::simplify(&closed.expand(), &algebra)
+        let closed = crate::uv::index_guards::expand("colour projection", closed.as_view())?;
+        crate::uv::approx::integrated::simplify(&closed, &algebra)
     };
     // a closed network as a number of the group, `None` if it is not one (a
     // network that Idenso leaves unreduced: the term is kept as written and
@@ -1568,6 +1601,7 @@ pub fn colour_in_basis(value: &Atom, group: ColourGroup) -> eyre::Result<(Atom, 
             out.push(term.to_owned());
             continue;
         }
+        crate::uv::index_guards::silent("colour basis", idenso::copies::sums(colour.as_view()));
         let projected = match memo.get(&colour) {
             Some(p) => p.clone(),
             None => {
@@ -1705,7 +1739,11 @@ pub fn colour_in_basis(value: &Atom, group: ColourGroup) -> eyre::Result<(Atom, 
             }
         };
         match projected {
-            Some(p) => out.push(rest * p),
+            Some(p) => {
+                // the summed labels of a basis element beside the open ones of the term
+                crate::uv::index_guards::silent_multiplied_out("colour basis", p.as_view())?;
+                out.push(rest * p);
+            }
             None => out.push(term.to_owned()),
         }
     }

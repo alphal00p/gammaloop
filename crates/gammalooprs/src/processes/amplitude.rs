@@ -817,12 +817,16 @@ impl AmplitudeGraph {
             .map(|orientation| orientation.data.orientation.clone())
             .collect();
 
-        settings.orchestrator.renormalization_part(
+        // A guard that only reports ends this evaluation too: without a watch its refusal would be lost.
+        let index_guards = crate::uv::index_guards::Watch::start(&self.graph.name);
+        let part = settings.orchestrator.renormalization_part(
             &mut self.graph,
             model,
             OrientationProjection::new(&valid_orientations, &OrientationPattern::default()),
             settings,
-        )
+        )?;
+        index_guards.finish()?;
+        Ok(part)
     }
 
     #[allow(dead_code)]

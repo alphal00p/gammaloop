@@ -667,8 +667,18 @@ fn records_disjoint_pair_under_the_role_rule() {
 /// (ii) The numerator record at tag zero on the toy: every ghost-number-one
 /// numerator (graph (a), its child, graph (c')) vanishes after the BMHV
 /// algebra, at `eta = 0` without its hatted terms; the contact graph with the
-/// remainder written "full minus barred" (`q^2 - qbar^2` for `qhat^2`) gives a
-/// non-zero record.
+/// remainder written "full minus barred" (`q^2 - qbar^2` for `qhat^2`) gives the
+/// product of its rules as written.
+///
+/// That bracket sums an index of its own. Two vertices of a hand-written graph
+/// must not sum one name over one space. The graph's file sums edge(3,1) over
+/// `d` at `vA` and over `dh` at `vX`, which is right; `q^2 - qbar^2` with that
+/// name sums it over `d` twice and is refused by name. FeynKit puts the vertex
+/// into every numbered index that a vertex rule sums, so it writes no such graph
+/// for two vertices, unless a model has an index without a number, which is
+/// passed on as it stands. Two sums with one index inside one rule, and a vertex
+/// and a line that both sum an index of the leg between them, are not excluded
+/// by this.
 #[test]
 fn records_numerator_probe() {
     test_initialise().unwrap();
@@ -695,17 +705,48 @@ fn records_numerator_probe() {
             );
         }
     }
-    let full_minus_barred = GRAPH_C_PRIME.replace(
-        "Q(3,spenso::mink(UFO::dh,edge(3,1)))*Q(3,spenso::mink(UFO::dh,edge(3,1)))",
-        "(Q(3,spenso::mink(UFO::d,edge(3,1)))*Q(3,spenso::mink(UFO::d,edge(3,1)))-Q(3,spenso::mink(4,edge(3,1)))*Q(3,spenso::mink(4,edge(3,1))))",
-    );
-    assert_ne!(full_minus_barred, GRAPH_C_PRIME);
-    let evaluation = evaluate(&full_minus_barred, &bmhv(), request);
-    let (_, numerator) = &evaluation.numerators_at_tag_zero[0];
+    let pair = |space: &str, name: &str| {
+        let q = format!("Q(3,spenso::mink({space},{name}))");
+        format!("{q}*{q}")
+    };
+    let hatted = pair("UFO::dh", "edge(3,1)");
+    assert_eq!(GRAPH_C_PRIME.matches(&hatted).count(), 1);
+    let full_minus_barred = |name: &str| {
+        let bracket = format!("({}-{})", pair("UFO::d", name), pair("4", name));
+        GRAPH_C_PRIME.replace(&hatted, &bracket)
+    };
+    let evaluation = evaluate(&full_minus_barred("edge(4,1)"), &bmhv(), request.clone());
+    let (support, numerator) = &evaluation.numerators_at_tag_zero[0];
     eprintln!("full minus barred record: {numerator}");
+    assert_eq!(support, &internal_edges(GRAPH_C_PRIME));
+    let product = |a: i64, b: i64, dimension: Atom| {
+        let slot = Minkowski {}.to_symbolic([dimension]);
+        let (a, b) = (
+            function!(GS.emr_mom, a, &slot),
+            function!(GS.emr_mom, b, &slot),
+        );
+        function!(SPENSO_TAG.dot, &a, &b)
+    };
+    let full = || Atom::var(GS.dim);
+    let expected = Atom::var(ufo("gX"))
+        * product(1, 3, full())
+        * (product(3, 3, full()) - product(3, 3, Atom::num(4)))
+        / Atom::num(6);
+    assert_equal(
+        numerator,
+        &expected,
+        "the remainder written full minus barred",
+    );
+
+    let model = model();
+    let mut shared = graph(&full_minus_barred("edge(3,1)"), &model);
+    let refusal = match evaluate_forest(&mut shared, &model, &bmhv(), &request) {
+        Ok(_) => panic!("one name for the sums of two vertices gave a value"),
+        Err(error) => format!("{error:#}"),
+    };
     assert!(
-        !numerator.is_zero(),
-        "the remainder written full minus barred gives a non-zero record"
+        refusal.contains("index name (split_product_inside): graph toy_c_prime,"),
+        "not the refusal of one name for two sums: {refusal}"
     );
 }
 

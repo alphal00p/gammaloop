@@ -805,6 +805,8 @@ fn debug_text_names_a_non_default_scheme() -> Result<()> {
     Ok(())
 }
 
+/// How the settings of a scheme are written and read again. What a setting does is not asked here: the test passes too if
+/// nobody reads `barred_line_indices`.
 #[test]
 fn lorentz_scheme_serialisation() -> Result<()> {
     test_initialise()?;

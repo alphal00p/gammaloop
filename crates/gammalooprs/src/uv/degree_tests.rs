@@ -40,6 +40,7 @@ use crate::{
         ApproximationType, BmhvSchemeSettings, CTRenormalizationRule, DivergentWithoutBasis,
         RenormalizationPrescriptionSettings, UVgenerationSettings, UltravioletGraph,
         UnionNotFactorized, UvLorentzScheme,
+        bmhv_routing::rule_basis_of,
         evaluation::{ForestRequest, LaurentKeys, RecordLevel, evaluate_forest},
         lorentz::{BmhvDirectSettings, DirectOption, LorentzCtx},
         settings::VakintSettings,
@@ -689,6 +690,122 @@ fn a_box_with_a_cancelled_power_has_its_exact_degree() -> Result<()> {
     Ok(())
 }
 
+/// A triangle, lines 3, 4, 5, with the numerators of its vertices `a` and `b`.
+/// Lines 3 and 4 meet in `b`, so their momenta differ by that of the leg at `b`.
+fn triangle(name: &str, a: &str, b: &str) -> Result<Graph> {
+    scalar_graph(
+        name,
+        &[("a", a), ("b", b), ("c", "1")],
+        &[("a", "b", "1"), ("b", "c", "1"), ("c", "a", "1")],
+        &[("a", true), ("c", false), ("b", true)],
+        &[0],
+    )
+}
+
+/// `Q0.Q1 + 1`, `Q0^2 + 1` and `Q1^2 + 1` of the lines 0 and 1 of [`triangle`],
+/// each summed over `index`.
+fn sums(index: &str) -> [String; 3] {
+    let (q0, q1) = (momentum("#0", index), momentum("#1", index));
+    [
+        format!("({q0}*{q1}+1)"),
+        format!("({q0}^2+1)"),
+        format!("({q1}^2+1)"),
+    ]
+}
+
+/// The rule `(Q0.Q1 + 1)^2 - (Q0^2 + 1)(Q1^2 + 1)` with `Q1 = Q0 + p` is
+/// `(Q0.p)^2 - Q0^2 p^2 - p^2`, so the triangle has the degree `4 + 2 - 6 = 0`.
+/// With one name for all sums the text multiplies out to `-(Q0(x) - Q1(x))^2`,
+/// which is `-p^2`: the degree would be -2, and the subtraction would be lost.
+/// The count stops by name, and no caller goes on without the degree, also not
+/// the loop-momentum rule, which keeps the basis of the graph after an error.
+#[test]
+fn one_name_for_two_sums_of_a_rule_is_refused_by_the_degree() -> Result<()> {
+    test_initialise()?;
+    let model = load_generic_model("scalars");
+    let settings = pole_part();
+    let [both, first, second] = sums("x");
+    let rule = format!("{both}^2-{first}*{second}");
+    let graph = triangle("one name", "1", &rule)?;
+    let root = graph.underlying.full_filter();
+    let lmb = &graph.loop_momentum_basis;
+    let lorentz = LorentzCtx::new(&settings, &model)?;
+    let whole = support(&graph, &[3, 4, 5], true)?;
+    let places: [(&str, &dyn Fn()); 6] = [
+        ("degree", &|| {
+            graph.compute_dod(&whole.filter);
+        }),
+        ("degree of the scheme", &|| {
+            graph.compute_dod_with(&whole.filter, &|numerator| {
+                lorentz.numerator_dimensions(numerator)
+            });
+        }),
+        ("classifier", &|| {
+            let _ = graph.classify_spinney_in(whole.clone(), &root, &model, &settings, lmb);
+        }),
+        ("wood", &|| {
+            let _ = graph.classified_spinneys(&root, &model, &settings, lmb);
+        }),
+        ("loop-momentum rule", &|| {
+            let _ = rule_basis_of(&graph, &model, &direct(true));
+        }),
+        ("forest", &|| {
+            let request = ForestRequest::default();
+            let _ = evaluate_forest(&mut graph.clone(), &model, &settings, &request);
+        }),
+    ];
+    for (place, run) in places {
+        let stop = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).expect_err(place);
+        let message = stop.downcast_ref::<String>().expect(place);
+        assert!(
+            message.starts_with(
+                "REFUSED [OneNameForTwoSums] graph one name: the degree of the subgraph of the lines"
+            ) && message.contains("degree of divergence")
+                && message.contains("degree_tests::{}::x"),
+            "{place}: {message}"
+        );
+    }
+    Ok(())
+}
+
+/// What stands beside the refused rule and is right. The degree is
+/// `4 - 6 + n`, with `n` the power of the loop momentum in the numerator.
+/// - The same rule, times two, with a name for each sum and the last product
+///   written in both orders: `2 (Q0.p)^2 - 2 Q0^2 p^2 - 2 p^2`, `n = 2`.
+/// - With the last product in one order only, the count reads the names as they
+///   are written. `Q0(x)p(x) Q0(y)^2 - Q0(x)^2 Q0(y)p(y)` vanishes only once `x`
+///   and `y` are exchanged, so it counts: `n = 3`, one too high and never too low.
+/// - One square, which is one sum: `n = 2`.
+/// - One name in two rules, which are two factors: `n = 4`.
+/// - Two equal rules, which the product writes as a square: `n = 4`.
+/// A control: every row has its degree without the refusal too.
+#[test]
+fn sums_with_names_of_their_own_are_counted() -> Result<()> {
+    test_initialise()?;
+    let model = load_generic_model("scalars");
+    let ([both_x, first_x, second_x], [both_y, first_y, second_y]) = (sums("x"), sums("y"));
+    let in_both_orders = format!("2*{both_x}*{both_y}-{first_x}*{second_y}-{first_y}*{second_x}");
+    let in_one_order = format!("{both_x}*{both_y}-{first_x}*{second_y}");
+    let mut wrong = Vec::new();
+    for (name, a, b, degree) in [
+        ("both orders", "1", &in_both_orders, 0),
+        ("one order", "1", &in_one_order, 1),
+        ("one square", "1", &first_x, 0),
+        ("two rules", second_x.as_str(), &first_x, 2),
+        ("equal rules", both_x.as_str(), &both_x, 2),
+    ] {
+        let graph = triangle(name, a, b)?;
+        wrong.extend(faults(
+            &graph,
+            &model,
+            &pole_part(),
+            &[(&[3, 4, 5], degree)],
+        )?);
+    }
+    assert_no_faults(&wrong);
+    Ok(())
+}
+
 /// The classifier gives the basis error of a divergent support, and it calls a
 /// support convergent for one reason only: a part with a negative degree. Such
 /// a support needs no basis. The error is forced by a basis without loops.
@@ -826,10 +943,14 @@ fn over_pi_to_the_fourth(number: Atom, product: &str) -> Atom {
 ///
 /// The triangle `e, j, r` and the bubble `c, d` have degree 0. Vertex `j` writes
 /// the difference of its two momenta of the triangle, which is the momentum `l`
-/// of the line to `c`; vertex `d` writes `p`, the momentum of the legs. Every
+/// of the line to `c`; vertex `d` writes `p`, the momentum of the legs. The line
+/// from `j` to `c` joins their two indices, as the line of a vector does. Every
 /// line has the propagator `i/(k^2 - m^2)`. With `a = 1/(16 pi^2 eps)` the two
 /// counterterms are `-a l` and `i a p`, and their product is
 /// `-i l.p/(256 pi^4 eps^2)`.
+///
+/// With one name on both vertices the graph is refused: the values of two
+/// disjoint loops hold no index in common.
 ///
 /// Counted on one momentum basis for both loops, the first order of the lines
 /// gives the pair the degree -2: the product was then left out, and the
@@ -844,20 +965,25 @@ fn a_small_pair_has_the_product_of_its_counterterms() -> Result<()> {
         ("j", format!("{}-{}", q("#0", "n"), q("#1", "n"))),
         ("r", q("#2", "m")),
         ("c", "1".to_owned()),
-        ("d", q("1", "n")),
+        ("d", q("1", "k")),
     ];
-    let vertices = vertices
+    let mut vertices = vertices
         .each_ref()
         .map(|(name, numerator)| (*name, numerator.as_str()));
-    let lines = [
+    let mut lines = [
         ("e", "j", "1𝑖"),
         ("j", "r", "1𝑖"),
         ("r", "e", "1𝑖"),
         ("c", "d", "1𝑖"),
         ("c", "d", "1𝑖"),
-        ("j", "c", "1𝑖"),
+        (
+            "j",
+            "c",
+            "1𝑖*spenso::g(spenso::mink(UFO::d,degree_tests::n),spenso::mink(UFO::d,degree_tests::k))",
+        ),
         ("d", "r", "1𝑖"),
     ];
+    let index = |name: &str| Atom::var(symbol!(format!("degree_tests::{name}")));
     let mut whole = Vec::new();
     for numbers in [[2, 4, 3, 5, 6, 7, 8], [2, 3, 4, 5, 6, 8, 7]] {
         let mut graph = drawn_graph(
@@ -879,10 +1005,14 @@ fn a_small_pair_has_the_product_of_its_counterterms() -> Result<()> {
             .find(|element| element.support == [2, 3, 4, 5, 6])
             .ok_or_else(|| eyre!("{numbers:?}: no pair"))?;
         assert_eq!(pair.dod, 0, "{numbers:?}");
-        let value = pair
+        let value: LaurentKeys = pair
             .value
             .as_ref()
-            .ok_or_else(|| eyre!("{numbers:?}: the pair has no counterterm"))?;
+            .ok_or_else(|| eyre!("{numbers:?}: the pair has no counterterm"))?
+            // both indices are open here: contracted with the metric of the line between the loops
+            .iter()
+            .map(|(key, value)| (*key, value.replace(index("k")).with(index("n"))))
+            .collect();
         let momenta = [
             (0, [0, 1]),
             (1, [0, 1]),
@@ -891,7 +1021,7 @@ fn a_small_pair_has_the_product_of_its_counterterms() -> Result<()> {
         ];
         let expected = over_pi_to_the_fourth(Atom::i() * Atom::num((-1, 256)), "lp");
         assert_eq!(
-            in_scalar_products(value, &momenta),
+            in_scalar_products(&value, &momenta),
             LaurentKeys::from([((0, 2), expected)]),
             "{numbers:?}"
         );
@@ -906,6 +1036,28 @@ fn a_small_pair_has_the_product_of_its_counterterms() -> Result<()> {
         whole.push(keys);
     }
     assert_eq!(whole[0], whole[1]);
+
+    let one_name = q("1", "n");
+    vertices[4].1 = &one_name;
+    lines[5].2 = "1𝑖";
+    let numbers = [2, 4, 3, 5, 6, 7, 8];
+    let mut graph = drawn_graph(
+        &vertices,
+        &lines,
+        &[("e", true), ("d", false)],
+        &[0, 3, 5],
+        &numbers,
+        &|_| "scalar_1",
+        &model,
+    )?;
+    let request = ForestRequest {
+        records: RecordLevel::Elements,
+    };
+    let refused = evaluate_forest(&mut graph, &model, &pole_part(), &request)
+        .map(drop)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("index name (siblings)"), "{refused}");
     Ok(())
 }
 

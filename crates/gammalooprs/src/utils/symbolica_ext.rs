@@ -263,10 +263,9 @@ fn test_dod() {
 /// as for a fractional exponent; the panic message is this refusal's text, `REFUSED [NotExactInteger] at
 /// utils::symbolica_ext::exact_dod: ... for <expression>`.
 ///
-/// In `gammaloop renormalize` the engine catches the panic of each attempt (`catch_unwind`). A panic is not a named
-/// refusal, so the graph is tried again, up to `MAX_ATTEMPTS` = 2; the same input fails the same way. The graph is
-/// then written as a record of status `failed` whose error reads `panic: REFUSED [NotExactInteger] ...`. A value is
-/// never written.
+/// In `gammaloop renormalize` the engine catches the panic of an evaluation (`catch_unwind`). A panic is not a named
+/// refusal: the graph is written as a record of status `failed` whose error reads `panic: REFUSED [NotExactInteger]
+/// ...`, and the process ends. A value is never written.
 pub(crate) fn exact_dod(
     trailing: &symbolica::domains::rational::Rational,
 ) -> Result<i32, feynkit_renorm::exact_int::ExactIntError> {

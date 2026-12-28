@@ -146,14 +146,19 @@ pub(crate) fn is_not_paired(pair: &HedgePair) -> bool {
 /// whenever their `p_k` distribute coefficients differently. Consumers drop
 /// vanishing children by `is_zero`; an R* preparation term that keeps one
 /// also keeps its contracted hard vectors and fails the hard-moment
-/// projection check. Expansion is an identity: a sum that does not expand to
-/// zero is returned unchanged.
-pub(crate) fn literal_zero_if_vanishing(counterterm: Atom) -> Atom {
-    if !counterterm.is_zero() && counterterm.expand().is_zero() {
+/// projection check. Expansion is an identity, if no name stands for two sums
+/// ([`index_guards::expand`]): a sum that does not expand to zero is returned
+/// unchanged.
+pub(crate) fn literal_zero_if_vanishing(counterterm: Atom) -> Result<Atom> {
+    if counterterm.is_zero() {
+        return Ok(counterterm);
+    }
+    let expanded = index_guards::expand("counterterm", counterterm.as_view())?;
+    Ok(if expanded.is_zero() {
         Atom::Zero
     } else {
         counterterm
-    }
+    })
 }
 
 mod counterterm_cache;
@@ -173,6 +178,8 @@ pub mod bmhv_routing;
 pub mod evaluation;
 pub mod external_space;
 pub mod exact_zero;
+pub(crate) mod index_guards;
+pub use index_guards::early_traces;
 pub mod lorentz;
 pub mod multiplet_guard;
 pub mod open_contractions;
@@ -208,11 +215,17 @@ pub mod profile;
 pub use profile::{UVProfile, UVProfileAnalysis, UVProfilePassFail};
 
 #[cfg(test)]
+mod closed_sums_tests;
+#[cfg(test)]
 mod degree_tests;
 #[cfg(test)]
 mod exact_zero_tests;
 #[cfg(test)]
 mod forest_bruteforce_tests;
+#[cfg(test)]
+mod index_guards_tests;
+#[cfg(test)]
+mod index_squares_tests;
 #[cfg(test)]
 mod lorentz_bmhv_tests;
 #[cfg(test)]
@@ -220,6 +233,12 @@ mod lorentz_default_tests;
 #[cfg(test)]
 mod open_contractions_tests;
 #[cfg(test)]
+mod open_places_tests;
+#[cfg(test)]
 mod records_tests;
+#[cfg(test)]
+mod square_entrances_tests;
+#[cfg(test)]
+mod two_spaces_tests;
 #[cfg(test)]
 mod tests;

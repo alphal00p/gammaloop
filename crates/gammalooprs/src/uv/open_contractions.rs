@@ -26,7 +26,12 @@
 //! ([`blocks::levi_civita_symbol`]) also has full slots, each read as its barred part
 //! ([`blocks::written_blocks`]). A path ends there and is barred.
 //!
-//! What the rule does not know (another representation or dimension, an unknown head with an index) is refused.
+//! What the rule does not know (another representation or dimension, an unknown head with an index) is refused. So is a
+//! word over the Lorentz space, `chain(mink(d, a), mink(d, b), ..)` or `trace(mink(d), ..)`: its sums have no index that
+//! could be read here, and `trace(mink(d), PiHat(in, out), PiHat(out, in))` is `dh`.
+//!
+//! A written key holds no closed sum of two-slot objects at all, barred or not, in either BMHV scheme
+//! ([`refuse_closed_sums`]): it is a number that nobody has written as one.
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -40,10 +45,7 @@ use idenso::{
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
     shadowing::{SYM, trace_parts},
-    structure::{
-        representation::{LibraryRep, Lorentz, Minkowski},
-        slot::DummyAind,
-    },
+    structure::representation::{LibraryRep, Lorentz, Minkowski},
 };
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, Symbol, representation::FunView},
@@ -55,9 +57,10 @@ use super::{
     LorentzError,
     approx::{integrated::simplify, open_slots::is_concrete_slot_label},
     blocks,
+    index_guards::{Site, fresh_names, pending},
     lorentz::{holds_tensor, tensor_monomials},
 };
-use crate::{numerator::aind::Aind, utils::GS};
+use crate::utils::GS;
 
 /// What the repeated indices of one tensor monomial are.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,9 +143,60 @@ static HEADS: LazyLock<Heads> = LazyLock::new(|| Heads {
     levi_civita: blocks::levi_civita_symbol(),
 });
 
+/// Whether `function` is a word over the Lorentz space whose sums can hide a dimension: `chain(mink(d, a), mink(d, b), ..)`
+/// with slots or vectors at its ends, or `trace(mink(d), ..)`. A Dirac word has bispinors there, and a word over the
+/// barred space without embeddings hides nothing.
+fn is_lorentz_word(function: FunView<'_>) -> bool {
+    let ends = if function.get_symbol() == SPENSO_TAG.chain {
+        2
+    } else if function.get_symbol() == SPENSO_TAG.trace {
+        1
+    } else {
+        return false;
+    };
+    let mut lorentz = false;
+    let mut hides = false;
+    let mut slot = |view: AtomView<'_>| {
+        if let AtomView::Fun(slot) = view
+            && [HEADS.minkowski, HEADS.lorentz].contains(&slot.get_symbol())
+        {
+            lorentz = true;
+            hides |= slot.iter().next() != Some(Atom::num(4).as_view());
+        }
+    };
+    for end in function.iter().take(ends) {
+        slot(end);
+        if let AtomView::Fun(vector) = end {
+            vector.iter().for_each(&mut slot);
+        }
+    }
+    // the letters are read last: a Dirac word is decided by its ends
+    lorentz
+        && (hides
+            || [BMHV.bar, BMHV.hat]
+                .iter()
+                .any(|head| function.as_view().contains_symbol(*head)))
+}
+
+/// The first [word over the Lorentz space](is_lorentz_word) in `view`.
+fn lorentz_word(view: AtomView<'_>) -> Option<Atom> {
+    let mut found = None;
+    view.visitor(&mut |part| {
+        if found.is_none()
+            && let AtomView::Fun(function) = part
+            && is_lorentz_word(function)
+        {
+            found = Some(part.to_owned());
+        }
+        found.is_none()
+    });
+    found
+}
+
 /// Whether one label stands in two Lorentz slots of one term, in whatever spaces: the quick test in front of the rule.
-/// It sees all that `has_repeated_lorentz_indices` sees and also a label used once in each of two spaces. The terms of
-/// a sum are alternatives; an index inside a power counts as repeated.
+/// It sees all that `has_repeated_lorentz_indices` sees and also a label used once in each of two spaces, and a word over
+/// the Lorentz space, whose summed indices have no label. The terms of a sum are alternatives; an index inside a power
+/// counts as repeated.
 fn repeats_a_label(value: AtomView<'_>) -> bool {
     fn read<'a>(view: AtomView<'a>, labels: &mut Vec<AtomView<'a>>) -> bool {
         match view {
@@ -158,7 +212,9 @@ fn repeats_a_label(value: AtomView<'_>) -> bool {
                 labels.push(label);
                 known
             }
-            AtomView::Fun(function) => function.iter().any(|argument| read(argument, labels)),
+            AtomView::Fun(function) => {
+                is_lorentz_word(function) || function.iter().any(|argument| read(argument, labels))
+            }
             AtomView::Mul(product) => product.iter().any(|factor| read(factor, labels)),
             AtomView::Add(sum) => {
                 let outside = labels.len();
@@ -319,6 +375,9 @@ impl Monomial {
     }
 
     fn factor(&mut self, factor: AtomView<'_>) -> Result<(), Unread> {
+        if let Some(word) = lorentz_word(factor) {
+            return Err(format!("a word over the Lorentz space: {word}"));
+        }
         if !Self::holds_slot(factor) {
             return Ok(());
         }
@@ -511,6 +570,20 @@ impl Monomial {
         None
     }
 
+    /// Whether two-slot objects alone close a sum, in whatever space: `PiBar(a, b)^2`, `gbar(a, b) gbar(a, b)`.
+    fn closes_a_sum(&self) -> bool {
+        let mut paths = Sets::new(self.indices.len());
+        for (a, b, _) in &self.steps {
+            paths.join(*a, *b);
+        }
+        let mut closed = vec![true; self.indices.len()];
+        for (i, index) in self.indices.iter().enumerate() {
+            closed[paths.root(i)] &=
+                index.ends.len() == 2 && index.ends.iter().all(|end| matches!(end, End::Step));
+        }
+        (0..self.indices.len()).any(|i| paths.root(i) == i && closed[i])
+    }
+
     fn verdict(self) -> Verdict {
         if let Some(why) = self.no_contraction() {
             return Verdict::Open(why);
@@ -599,7 +672,9 @@ fn refusal(site: &'static str, reason: String, monomial: &Atom) -> eyre::Report 
 /// is when none does (the usual case, no byte changes); otherwise those monomials are contracted alone and exactly
 /// (closed metric squares by hand, then the same algebra on the expanded monomial) and read again. What still hides a
 /// dimension is refused ([`LorentzError::OpenContraction`]).
+#[track_caller]
 pub(crate) fn settle(value: Atom, hat: Symbol, algebra: &AlgebraSettings) -> Result<Atom> {
+    let _frame = idenso::index_watch::word_powers::frame("settle");
     if !repeats_a_label(value.as_view()) {
         return Ok(value);
     }
@@ -717,12 +792,15 @@ pub(super) fn readable(term: Atom, hat: Symbol) -> Result<Atom, Unread> {
         (label.to_canonical_string(), dimension.to_canonical_string())
     });
     let slot = |dimension: &Atom, label: Atom| function!(HEADS.minkowski, dimension, label);
+    let fresh = fresh_names(Site::TwoSpaces, renamed.len(), [term.as_view()])
+        .map_err(|error| error.to_string())?;
     let replacements: Vec<Replacement> = renamed
         .into_iter()
-        .map(|(dimension, label)| {
+        .zip(fresh)
+        .map(|((dimension, label), fresh)| {
             Replacement::new(
                 slot(dimension, label.clone()).to_pattern(),
-                slot(dimension, Atom::from(Aind::new_dummy())).to_pattern(),
+                slot(dimension, fresh).to_pattern(),
             )
         })
         .collect();
@@ -736,7 +814,10 @@ fn finish(monomial: &Atom, reason: &str, hat: Symbol, algebra: &AlgebraSettings)
     for (coefficient, part) in monomials(&monomial.expand()) {
         let (scalar, rest) = closed_squares(&part);
         let closed = if holds_tensor(rest.as_view()) {
-            let rest = readable(rest, hat).map_err(|why| refusal(BEFORE_CUT, why, monomial))?;
+            let rest = readable(rest, hat);
+            // a name given twice is refused as such
+            pending()?;
+            let rest = rest.map_err(|why| refusal(BEFORE_CUT, why, monomial))?;
             simplify(&rest, algebra)
                 .map_err(|error| {
                     let reason = format!("{reason}; the algebra failed on it: {error:#}");
@@ -772,6 +853,30 @@ fn first_open(value: &Atom, hat: Symbol) -> Option<(String, Atom)> {
 /// Whether a contraction in `value` hides a dimension: where nothing is cut yet, the only case worth a warning.
 pub(crate) fn hides_dimension(value: &Atom, hat: Symbol) -> bool {
     first_open(value, hat).is_some()
+}
+
+/// Refuses, in either BMHV scheme, a written value with a word over the Lorentz space or with a closed sum of metrics and
+/// embeddings: `PiHat(a, b)^2` is `dh`, which the tagged scheme writes with its tag, and `PiBar(a, b)^2` is 4. The text
+/// would be right as a tensor, but a reader of the key takes it for something else. A monomial that this file cannot read
+/// passes here; the direct method refuses it in [`refuse_open`].
+pub(crate) fn refuse_closed_sums(value: &Atom, hat: Symbol, site: &'static str) -> Result<()> {
+    if !repeats_a_label(value.as_view()) {
+        return Ok(());
+    }
+    for (_, monomial) in monomials(value) {
+        if !repeats_a_label(monomial.as_view()) {
+            continue;
+        }
+        let reason = if let Some(word) = lorentz_word(monomial.as_view()) {
+            format!("a word over the Lorentz space: {word}")
+        } else if Monomial::read(monomial.as_view(), hat).is_ok_and(|read| read.closes_a_sum()) {
+            "a closed sum of metrics and embeddings that is not written as a number".to_owned()
+        } else {
+            continue;
+        };
+        return Err(refusal(site, reason, &monomial));
+    }
+    Ok(())
 }
 
 /// Refuses a value in which a contraction hides a dimension.

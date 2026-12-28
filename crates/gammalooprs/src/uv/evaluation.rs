@@ -927,6 +927,7 @@ pub fn evaluate_forest_with_depth(
     crate::uv::approx::prefactor::trace_graph(&graph.name);
     // behind a guard, like the census below: an early return leaves no count on the thread
     let open_contractions = crate::uv::open_contractions::Counting::start();
+    let index_guards = crate::uv::index_guards::Watch::start(&graph.name);
     // option C's instrumentation (and the census when asked for): a fresh one
     // per evaluation, taken at its end
     let census = settings.lorentz_scheme.bmhv_settings().is_some()
@@ -1475,6 +1476,7 @@ pub fn evaluate_forest_with_depth(
         checks_seconds,
         canonical_fallbacks,
     };
+    index_guards.finish()?;
     Ok(ForestEvaluation {
         keys,
         keys_symbolic_colour,
@@ -1678,7 +1680,10 @@ fn root_keys_before_mass_identification(
             .lorentz_scheme
             .root_overall_factor(&graph.overall_factor)
             .as_ref();
-    let assembled = (raw * factor).replace_multiple(&replacements).expand();
+    let assembled = crate::uv::index_guards::expand(
+        "keys",
+        (raw * factor).replace_multiple(&replacements).as_view(),
+    )?;
     let before = lorentz.canonical_keys(&guarded_keys(
         &assembled,
         tag,
@@ -1727,7 +1732,7 @@ fn laurent_keys(value: &Atom, tag: Option<Symbol>, dimensions: &[Symbol]) -> Res
             detail,
         }));
     }
-    let expanded = value.expand();
+    let expanded = crate::uv::index_guards::expand("keys", value.as_view())?;
     if expanded.is_zero() {
         return Ok(LaurentKeys::new());
     }
@@ -2053,6 +2058,27 @@ mod tests {
 
     fn epsilon() -> Atom {
         Atom::var(GS.dim_epsilon)
+    }
+
+    /// The keys of a counterterm with the square of an open sum.
+    #[test]
+    fn one_name_for_two_sums_in_the_keys_is_refused() -> eyre::Result<()> {
+        use crate::uv::{
+            open_contractions_tests::direct,
+            open_places_tests::{Case, algebra, bar, check, square},
+        };
+        test_initialise()?;
+        let lorentz = direct()?;
+        let read = algebra(&lorentz);
+        check(&[Case::new(
+            "the keys of a counterterm",
+            "keys",
+            &read,
+            |one| {
+                let keys = laurent_keys(&(square(one, bar) / epsilon()), None, &[])?;
+                Ok(Atom::add_many(keys.into_values().collect::<Vec<_>>()))
+            },
+        )])
     }
 
     /// The keys split a polynomial in the tag by its powers and the poles.

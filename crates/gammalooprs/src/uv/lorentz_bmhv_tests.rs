@@ -13,6 +13,7 @@
 use std::path::PathBuf;
 
 use eyre::{Result, eyre};
+use idenso::tensor::inference::TensorInferenceError;
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
     structure::representation::{BaseRepName, Minkowski, RepName},
@@ -784,7 +785,10 @@ fn toy_bmhv_settings() -> UVgenerationSettings {
 /// slots, counts `0`, and the support enters the wood with the pole
 /// `(1 + eta/2)/eps` (times the units, `+c` here: three propagators and
 /// two Minkowski squares, no external momentum). Controls: different labels
-/// and the `PiBar`/`PiHat` embedding form give the same.
+/// and the `PiBar`/`PiHat` embedding form give the same, also with a full
+/// second slot in each embedding (`PiHat(a, x) PiHat(b, x) = PiHat(a, b)`).
+/// With the second slot of `PiHat` in four dimensions the graph is refused by
+/// name.
 #[test]
 fn bmhv_classifier_keeps_split_slots() -> Result<()> {
     use crate::uv::{
@@ -833,6 +837,15 @@ fn bmhv_classifier_keeps_split_slots() -> Result<()> {
                 "-{}+{}+UFO::MM^2",
                 embedded("PiBar", "4"),
                 embedded("PiHat", "UFO::dh")
+            ),
+            false,
+        ),
+        (
+            "embeddings with full second slots",
+            format!(
+                "-{}+{}+UFO::MM^2",
+                embedded("PiBar", "UFO::d"),
+                embedded("PiHat", "UFO::d")
             ),
             false,
         ),
@@ -910,6 +923,25 @@ fn bmhv_classifier_keeps_split_slots() -> Result<()> {
             &value,
         );
     }
+    let opposite = format!(
+        "-{}+{}+UFO::MM^2",
+        embedded("PiBar", "4"),
+        embedded("PiHat", "4")
+    );
+    let mut graph = massive_triangle(&opposite, &model)?;
+    let error = evaluate_forest(&mut graph, &model, &settings, &ForestRequest::default())
+        .err()
+        .ok_or_else(|| eyre!("an embedding into the opposite space has a value"))?;
+    let named = error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<TensorInferenceError>(),
+            Some(TensorInferenceError::OppositeEmbedding { .. })
+        ) || matches!(
+            cause.downcast_ref::<LorentzError>(),
+            Some(LorentzError::IndexName { guard, .. }) if guard.starts_with("opposite embedding")
+        )
+    });
+    assert!(named, "{error:#}");
     Ok(())
 }
 
@@ -1045,8 +1077,10 @@ fn bmhv_closed_metric_trace_one_loop() -> Result<()> {
 /// counterterm cache calls) of the massive triangle whose loop edge carries
 /// `eps(a,b,c,e) eps(a,b,c,f) kbar_e kbar_f` (four `mink(4)` slots each) still
 /// holds the pair of epsilons (every term quadratic in them, as
-/// `eps(a,b,c,kbar)^2`) under the BMHV scheme; the conventional scheme
-/// contracts it in the same step.
+/// `eps(a,b,c,kbar)^2`) under the BMHV scheme. The conventional scheme
+/// writes every index in the full dimension and would multiply the two tensors
+/// there, which is no identity of the BMHV scheme: in a process of its own it
+/// is stopped by name.
 #[test]
 fn bmhv_taylor_step_keeps_a_pair_of_four_dimensional_epsilons() -> Result<()> {
     use crate::uv::{
@@ -1083,7 +1117,21 @@ fn bmhv_taylor_step_keeps_a_pair_of_four_dimensional_epsilons() -> Result<()> {
         lorentz_scheme: UvLorentzScheme::default(),
         ..toy_bmhv_settings()
     };
-    for (settings, expected) in [(toy_bmhv_settings(), 2), (conventional, 0)] {
+    const CHILD: &str = "UV_TEST_CONVENTIONAL_PAIR";
+    let (settings, expected) = if std::env::var_os(CHILD).is_some() {
+        (conventional, 0)
+    } else {
+        let child = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "--nocapture"])
+            .arg("uv::lorentz_bmhv_tests::bmhv_taylor_step_keeps_a_pair_of_four_dimensional_epsilons")
+            .env(CHILD, "1")
+            .output()?;
+        let said = String::from_utf8_lossy(&child.stderr);
+        let name = format!("STOPPED BY NAME: {}", idenso::watch::BARRED);
+        assert!(child.status.code() == Some(86) && said.contains(&name), "{said}");
+        (toy_bmhv_settings(), 2)
+    };
+    {
         let graph = massive_triangle(numerator, &model)?;
         let root = graph.full_filter();
         let catalogue =
@@ -1201,7 +1249,7 @@ fn bmhv_components_let_the_rescaling_reach_a_boundary_momentum() -> Result<()> {
     let linear_dot_form = function!(BMHV.bar, &a, q(compact(barred())))
         * (Atom::num(2) * function!(BMHV.hat, &b, q(compact(hatted())))
             - function!(BMHV.hat, &b, p(compact(hatted()))));
-    let components = compact_vectors_in_components(&dot_form);
+    let components = compact_vectors_in_components(&dot_form)?;
     for embedding in [BMHV.bar, BMHV.hat] {
         let mut compact_argument = false;
         components.as_view().visitor(&mut |view| {
@@ -1241,7 +1289,7 @@ fn bmhv_components_let_the_rescaling_reach_a_boundary_momentum() -> Result<()> {
         q(compact(barred())),
         p(compact(barred()))
     );
-    let components = compact_vectors_in_components(&levi_civita);
+    let components = compact_vectors_in_components(&levi_civita)?;
     assert!(
         rescaled(&components)
             .series(GS.rescale, Atom::Zero, 0)
@@ -1257,7 +1305,7 @@ fn bmhv_components_let_the_rescaling_reach_a_boundary_momentum() -> Result<()> {
     let linear =
         idenso::gamma!(q(compact(barred()))) * dot(q(compact(barred())), p(compact(barred())));
     assert!(linear.contains_symbol(AGS.gamma));
-    assert_eq!(compact_vectors_in_components(&linear), linear);
+    assert_eq!(compact_vectors_in_components(&linear)?, linear);
     Ok(())
 }
 
@@ -1460,7 +1508,7 @@ fn bmhv_levi_civita_of_a_rescaled_loop_momentum_reaches_the_taylor_step() -> Res
         refusal.contains("cannot series expand") && refusal.contains("epsilon"),
         "{refusal}"
     );
-    let components = compact_vectors_in_components(&levi_civita);
+    let components = compact_vectors_in_components(&levi_civita)?;
     assert_ne!(components, levi_civita);
     let series = rescaled(&components).series(GS.rescale, Atom::Zero, 0)?;
     assert_eq!(series.get_trailing_exponent(), Rational::from(-1));
@@ -1473,7 +1521,7 @@ fn bmhv_levi_civita_of_a_rescaled_loop_momentum_reaches_the_taylor_step() -> Res
     // Negative control: a head that is not a multilinear tensor keeps its
     // argument, and the series still refuses it by name.
     let opaque = function!(symbol!("uv_bmhv_test::opaque"), q6(compact(barred())));
-    assert_eq!(compact_vectors_in_components(&opaque), opaque);
+    assert_eq!(compact_vectors_in_components(&opaque)?, opaque);
     let Err(refusal) = rescaled(&opaque).series(GS.rescale, Atom::Zero, 0) else {
         panic!("a head that is not multilinear must stay refused");
     };
@@ -2845,6 +2893,176 @@ fn early_traces_skips_pow_and_keeps_disjoint_dummies_across_add_factors() -> Res
             );
         }
     }
+    Ok(())
+}
+
+/// The closed traces do not go into the data of a declared scalar, whether the trace stands there as a word or as separate
+/// matrices: `F(tr(gamma_a gamma_a))` is a label, not `F(4 (4 + dh))`. The same trace beside it is taken: every matrix is
+/// the sum of its barred and its hatted part, so that `gamma_a gamma_a` is `4 + dh`, and the unit matrix has the trace 4.
+#[test]
+fn early_traces_leave_the_data_of_a_scalar() -> Result<()> {
+    use idenso::{dirac::AGS, gamma, gamma5, representations::Bispinor};
+    use spenso::trace;
+    test_initialise()?;
+    let model = load_generic_model("scalars");
+    let ctx = LorentzCtx::new(&bmhv_settings(), &model)?;
+    let name = |name: &str| Atom::var(symbol!(format!("early_trace_test::{name}")));
+    let spin = |end: &str| Bispinor {}.new_rep(4).to_symbolic([name(end)]);
+    let full = Minkowski {}.new_rep(GS.dim).to_symbolic([name("a")]);
+    let barred = Minkowski {}.new_rep(4).to_symbolic([name("x")]);
+    let label = |data: &Atom| function!(symbol!("early_trace_test::F"; Scalar), data);
+
+    let closed = trace!(idenso::bis!(4); [gamma!(full.clone()), gamma!(full.clone())]);
+    let value = ctx.closed_traces_first(&closed)?;
+    let hatted = Atom::var(ctx.hatted_dimension().expect("the BMHV scheme"));
+    let traced = Atom::num(4) * (Atom::num(4) + hatted);
+    assert!(
+        crate::uv::approx::prefactor::difference_is_zero(&ctx, &(value.clone() - traced))?
+            .is_none(),
+        "tr(gamma_a gamma_a) = {value}"
+    );
+    let matrices = function!(AGS.gamma, spin("i"), spin("j"), full.clone())
+        * function!(AGS.gamma, spin("j"), spin("i"), full);
+    let open = function!(AGS.gamma, spin("k"), spin("l"), barred);
+    for data in [closed.clone(), trace!(idenso::bis!(4), gamma5!()), matrices] {
+        let scalar = label(&data);
+        for (text, wanted) in [
+            (scalar.clone(), scalar.clone()),
+            (&scalar * &open, &scalar * &open),
+            (&scalar * &open + &open, &scalar * &open + &open),
+            (&scalar * &closed, &scalar * &value),
+            (scalar.pow(-1) * &closed, scalar.pow(-1) * &value),
+        ] {
+            let came = ctx.closed_traces_first(&text)?;
+            assert!(
+                (came.clone() - wanted).expand().is_zero(),
+                "{text} became {came}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A refusal of the closed traces before the integration leaves the text as it is, and no record shows it: it is counted by
+/// the name of the graph and its own. The planted texts have an open matrix, so that the algebra is asked at all, and
+/// nothing that it could take.
+#[test]
+fn early_traces_count_their_refusals_by_graph_and_name() -> Result<()> {
+    use crate::uv::index_guards::{Watch, early_traces};
+    use idenso::{dirac::AGS, gamma5, representations::Bispinor};
+    use spenso::trace;
+    test_initialise()?;
+    let model = load_generic_model("scalars");
+    let ctx = LorentzCtx::new(&bmhv_settings(), &model)?;
+    let name = |name: &str| Atom::var(symbol!(format!("early_trace_test::{name}")));
+    let spin = |end: &str| Bispinor {}.new_rep(4).to_symbolic([name(end)]);
+    let full = Minkowski {}.new_rep(GS.dim).to_symbolic([name("a")]);
+    let barred = Minkowski {}.new_rep(4).to_symbolic([name("x")]);
+    let label = |data: Atom| function!(symbol!("early_trace_test::F"; Scalar), data);
+    let open = function!(AGS.gamma, spin("i"), spin("j"), barred);
+    for (graph, text, wanted) in [
+        (
+            "an index",
+            label(function!(GS.emr_mom, 0, full)),
+            Some("IndexInScalarData"),
+        ),
+        (
+            "a word",
+            label(trace!(idenso::bis!(4), gamma5!())),
+            Some("WordInScalarData"),
+        ),
+        ("a control", label(Atom::num(1)), None),
+    ] {
+        let text = text * &open;
+        let before = early_traces::seen().0;
+        let watch = Watch::start(graph);
+        assert_eq!(ctx.closed_traces_first(&text)?, text, "{graph}");
+        watch.finish()?;
+        let (asked, refusals) = early_traces::seen();
+        assert!(asked > before, "{graph}: the algebra was not asked");
+        let refusals: Vec<_> = refusals
+            .into_iter()
+            .filter(|((of, _), _)| of == graph)
+            .collect();
+        let wanted: Vec<_> = wanted
+            .map(|name| ((graph.to_owned(), name.to_owned()), 1))
+            .into_iter()
+            .collect();
+        assert_eq!(refusals, wanted, "{graph}");
+    }
+    Ok(())
+}
+
+/// The algebra before the integration leaves the first three arguments of a denominator letter by letter: its line, its
+/// momentum and its squared mass, which are what the integral is made of. The value beside it is the one without it. Two
+/// Levi-Civita tensors with three common indices stand beside it: the algebra writes them as a chain, and it is compared as
+/// the integration reads it, written out again.
+#[test]
+fn the_algebra_leaves_the_denominator_beside_two_epsilon_tensors() -> Result<()> {
+    use crate::uv::approx::{integrated::Integrated, prefactor::difference_is_zero};
+    use idenso::epsilon::EPSILON_SYMBOL;
+    test_initialise()?;
+    let model = load_generic_model("scalars");
+    let ctx = LorentzCtx::new(&bmhv_settings(), &model)?;
+    let algebra = ctx.pre_integration_algebra();
+    let four = |name: &str| {
+        Minkowski {}.to_symbolic([
+            Atom::num(4),
+            Atom::var(symbol!(format!("denominator_test::{name}"))),
+        ])
+    };
+    let volume =
+        |last: &str| function!(*EPSILON_SYMBOL, four("a"), four("b"), four("x"), four(last));
+    let text = volume("c")
+        * volume("e")
+        * function!(GS.emr_mom, 2, four("c"))
+        * function!(GS.emr_mom, 3, four("e"));
+    let momentum = function!(GS.emr_mom, 1, Minkowski {}.to_symbolic([Atom::var(GS.dim)]));
+    let denominator = GS.den(
+        Atom::num(1),
+        momentum.clone(),
+        mass(),
+        function!(SPENSO_TAG.dot, momentum.clone(), momentum.clone()) - mass(),
+    );
+    let first = |value: &Atom| {
+        let mut all = Vec::new();
+        value.visitor(&mut |part| {
+            if let AtomView::Fun(f) = part
+                && f.get_symbol() == GS.den
+            {
+                all.push(
+                    f.iter()
+                        .take(3)
+                        .map(|argument| argument.to_owned())
+                        .collect::<Vec<_>>(),
+                );
+            }
+            true
+        });
+        all
+    };
+    let simplify = |text: &Atom| crate::uv::approx::integrated::simplify(text, &algebra);
+    let beside = simplify(&(&text * denominator.pow(-1)))?;
+    let found = first(&beside);
+    assert!(!found.is_empty(), "{beside}");
+    for arguments in found {
+        assert_eq!(
+            arguments,
+            [Atom::num(1), momentum.clone(), mass()],
+            "{beside}"
+        );
+    }
+    let one = beside.replace_map(|part, _, out| {
+        if matches!(part, AtomView::Fun(f) if f.get_symbol() == GS.den) {
+            **out = Atom::num(1);
+        }
+    });
+    let read = |value: &Atom| Integrated::materialize_tensor_view(value.as_view());
+    let alone = read(&simplify(&text)?)?;
+    let not_zero = difference_is_zero(&ctx, &alone)?;
+    assert!(not_zero.is_some(), "the control has a value: {alone}");
+    let difference = difference_is_zero(&ctx, &(read(&one)? - alone))?;
+    assert!(difference.is_none(), "{difference:?}");
     Ok(())
 }
 

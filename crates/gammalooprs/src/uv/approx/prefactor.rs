@@ -57,7 +57,10 @@ use super::coefficient_alias::{CoefficientAliases, integral_loops, loop_scalar_e
 use super::open_slots::{self, ParsedTable, TableTerm};
 use crate::{
     utils::GS,
-    uv::lorentz::{LorentzCtx, LorentzError},
+    uv::{
+        index_guards,
+        lorentz::{LorentzCtx, LorentzError},
+    },
 };
 
 /// The labels of the pipeline are `uv(SLOT_CHART, i)` (the slots `s_i` and the
@@ -150,7 +153,8 @@ pub(crate) fn memoized_algebra_split(
     ALGEBRA_MEMO_COUNTS.misses.fetch_add(1, Ordering::Relaxed);
     let value = compute(structure)?;
     let mut raw = Vec::new();
-    crate::uv::lorentz::tensor_monomials(value.expand().as_view(), &mut raw);
+    let expanded = index_guards::expand("reduced structure", value.as_view())?;
+    crate::uv::lorentz::tensor_monomials(expanded.as_view(), &mut raw);
     let mut grouped: HashMap<Atom, Vec<Atom>> = HashMap::new();
     for (c, m) in raw {
         if c.is_zero() || open_slots::vanishes_by_antisymmetry(m.as_view()) {
@@ -296,16 +300,25 @@ fn holds_reserved_label(view: AtomView<'_>) -> bool {
     found
 }
 
-/// `value` with every label of the pipeline's charts and every Spenso dummy
+/// Whether `view` is a name that Spenso's parser gave to a sum (`undo_trace`, `undo_chain`, components): it counts from
+/// 1 000 000 in every expression, so the values of two nodes can hold the same one.
+fn is_parser_name(view: AtomView<'_>) -> bool {
+    matches!(view, AtomView::Fun(f) if f.get_symbol() == GS.dummyaind
+        && f.get_nargs() == 1
+        && i64::try_from(f.get(0)).is_ok_and(|n| n >= 1_000_000))
+}
+
+/// `value` with every label of the pipeline's charts, every name of Spenso's
+/// parser and every Spenso dummy
 /// label (bound labels of the canonical forms the algebra ran on) renamed to a
 /// fresh GammaLoop dummy (process-wide counter), so that a node's value can enter an
-/// enclosing node's prefactor without meeting the slots of that node.
-pub(crate) fn release_reserved_labels(value: &Atom) -> Atom {
-    use crate::numerator::aind::Aind;
-    use spenso::structure::slot::DummyAind;
+/// enclosing node's prefactor without meeting the slots of that node. A fresh name that is none is refused
+/// ([`index_guards::fresh_names`]).
+pub(crate) fn release_reserved_labels(value: &Atom) -> Result<Atom> {
     let mut reserved: Vec<Atom> = Vec::new();
     value.as_view().visitor(&mut |part| {
         if is_reserved(part)
+            || is_parser_name(part)
             || matches!(part, AtomView::Var(v) if v.get_symbol().has_tag(spenso::structure::abstract_index::DUMMY_INDEX_TAG))
         {
             let label = part.to_owned();
@@ -317,28 +330,40 @@ pub(crate) fn release_reserved_labels(value: &Atom) -> Atom {
         true
     });
     if reserved.is_empty() {
-        return value.clone();
+        return Ok(value.clone());
     }
+    let fresh = index_guards::fresh_names(
+        index_guards::Site::Release,
+        reserved.len(),
+        [value.as_view()],
+    )?;
     let replacements: Vec<Replacement> = reserved
         .iter()
-        .map(|label| {
-            Replacement::new(
-                label.to_pattern(),
-                Atom::from(Aind::new_dummy()).to_pattern(),
-            )
-        })
+        .zip(&fresh)
+        .map(|(label, fresh)| Replacement::new(label.to_pattern(), fresh.to_pattern()))
         .collect();
-    value.replace_multiple(&replacements)
+    Ok(value.replace_multiple(&replacements))
 }
 
-/// The last step of a node's value: [`release_reserved_labels`], then on the direct method the refusal of a label
+/// The last step of a node's value: on the direct method the refusal of a name `dummy(N)` that did not stand in the
+/// node's integrand before the parser (`written`, [`index_guards::leftover_names`]); then
+/// [`release_reserved_labels`]; then on the direct method the refusal of a label
 /// `uvind(..)` that is still there ([`LorentzError::UnreleasedLabel`]). Such a label comes from
 /// [`super::integrated::Integrated::restore_numerator`] as `uvind(topology order, j)`: [`external_dots_in_components`]
 /// writes every pair of external momenta in components, `j` from 60 000 (tables) and 62 000 (prefactors), with the same
 /// numbers in disjoint components of one union. The algebra after the integration contracts each pair to a scalar
 /// product; a pair that survived it would be summed with the one of a sibling once the two values are multiplied.
-pub(crate) fn finish_labels(value: &Atom, lorentz: &LorentzCtx) -> Result<Atom> {
-    let value = release_reserved_labels(value);
+pub(crate) fn finish_labels(
+    value: &Atom,
+    lorentz: &LorentzCtx,
+    written: &index_guards::Names,
+) -> Result<Atom> {
+    index_guards::pending()?;
+    if lorentz.is_direct() {
+        index_guards::copies("node_value", value.as_view(), &|_| false)?;
+        index_guards::leftover_names(value.as_view(), written)?;
+    }
+    let value = release_reserved_labels(value)?;
     if lorentz.is_direct() && value.contains_symbol(GS.uvaind) {
         let term = match value.as_view() {
             AtomView::Add(sum) => sum.iter().find(|term| term.contains_symbol(GS.uvaind)),
@@ -804,7 +829,7 @@ fn split_monomial(monomial: AtomView<'_>) -> Result<(Atom, usize, Atom)> {
 pub(crate) fn collect(expression: &VakintExpression) -> Result<Vec<CollectedTerm>> {
     let mut out = Vec::new();
     for term in &expression.0 {
-        let expanded = term.numerator.expand();
+        let expanded = index_guards::expand("numerator", term.numerator.as_view())?;
         let monomials: Vec<AtomView<'_>> = match expanded.as_view() {
             AtomView::Add(a) => a.iter().collect(),
             other => vec![other],
@@ -841,7 +866,8 @@ pub(crate) fn collect(expression: &VakintExpression) -> Result<Vec<CollectedTerm
 
 /// The Vakint tensor reduction of `slots(s_1..s_n) * loop_part` for the
 /// term's integral, from the process-wide memo; every label of the table
-/// that is not a slot is moved to the reserved range of tables.
+/// that is not a slot is moved to the reserved range of tables. An index in a
+/// denominator is refused by name before it.
 pub(crate) fn reduced_table(
     vakint: &Vakint,
     settings: &VakintSettings,
@@ -861,6 +887,7 @@ pub(crate) fn reduced_table(
         TENSOR_MEMO_COUNTS.hits.fetch_add(1, Ordering::Relaxed);
         return Ok((Some(key), found.clone()));
     }
+    index_guards::no_index_below("index in a denominator, reduced_table", loop_part.as_view())?;
     TENSOR_MEMO_COUNTS.misses.fetch_add(1, Ordering::Relaxed);
     let full = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
     let minkowski = Minkowski::selfless_symbol();
@@ -929,7 +956,8 @@ pub(crate) fn reduced_table(
 /// Vakint's scalar products of external momenta `dot(p(i), p(j))` (and their
 /// powers) in components, `p(i, dot_dummy_ind(n)) p(j, dot_dummy_ind(n))`
 /// with labels of their own, so that the restoration of GammaLoop's names
-/// writes them as contracted momenta for the scheme's algebra.
+/// writes them as contracted momenta for the scheme's algebra. A power that is no
+/// natural number has no such form: the evaluation refuses it.
 pub(crate) fn external_dots_in_components(table: &Atom, base: i64) -> Atom {
     // labels of their own per summand (bound there): numbered from `base`
     // again in every summand, so the numbers stay small
@@ -970,7 +998,7 @@ fn external_dots_in_summand(table: &Atom, base: i64) -> Atom {
                 let (b, e) = p.get_base_exp();
                 match small_int(e) {
                     Some(n) if n > 0 => (b, n),
-                    _ => return,
+                    _ => (b, 0),
                 }
             }
             other => (other, 1),
@@ -979,6 +1007,13 @@ fn external_dots_in_summand(table: &Atom, base: i64) -> Atom {
             && f.get_symbol() == s.dot
             && f.get_nargs() == 2
         {
+            if power == 0 {
+                if components(f.get(0), f.get(1)).is_some() {
+                    index_guards::refuse_later("power of a scalar product", dot, view);
+                    **out = view.to_owned();
+                }
+                return;
+            }
             let mut product = Atom::num(1);
             for _ in 0..power {
                 match components(f.get(0), f.get(1)) {
@@ -1015,6 +1050,8 @@ pub(crate) fn contract(
             AtomView::Mul(m) => m.iter().collect(),
             other => vec![other],
         };
+        // as in `parse_table`: before the loop momenta are gone
+        index_guards::whole_row("names of a table row", &[], summand)?;
         let mut monomial = Atom::num(1);
         let mut rest = Atom::num(1);
         let mut args: Option<Vec<Atom>> = None;
@@ -1287,6 +1324,8 @@ fn parse_table(
             AtomView::Mul(m) => m.iter().collect(),
             other => vec![other],
         };
+        // before the loop momenta and the names of the reduction are gone
+        index_guards::whole_row("names of a table row", &[], summand)?;
         let mut monomial = Atom::num(1);
         let mut rest = Atom::num(1);
         let mut args: Option<Vec<Atom>> = None;
@@ -1333,6 +1372,14 @@ fn parse_table(
                 ));
             }
         };
+        // the loop momenta become scalar products by themselves, with names of their own
+        index_guards::closed_apart(
+            "loop momenta of a table",
+            monomial.as_view(),
+            [rest.as_view()],
+            &args,
+            summand,
+        )?;
         let monomial = loop_labels_as_dot_dummies(&monomial);
         let exponents = if monomial == Atom::num(1) {
             Vec::new()
@@ -1403,12 +1450,12 @@ fn parse_table(
         .zip(restored)
         .map(|((exponents, args, _), rest)| (exponents, args, rest))
         .collect();
-    Ok(assemble_table(rows, hat))
+    assemble_table(rows, hat)
 }
 
 /// Assemble a [`ParsedTable`] from already-restored `(exponents, args, rest)`
 /// rows (shared by [`parse_table`] and the pure-slot fast vacuum tensor path).
-fn assemble_table(rows: Vec<(LoopExponents, Vec<Atom>, Atom)>, hat: Symbol) -> ParsedTable {
+fn assemble_table(rows: Vec<(LoopExponents, Vec<Atom>, Atom)>, hat: Symbol) -> Result<ParsedTable> {
     let mut out = Vec::with_capacity(rows.len());
     let mut pairings: Vec<usize> = Vec::new();
     let mut pairing_index: HashMap<(Vec<Atom>, Vec<Atom>, bool), usize> = HashMap::new();
@@ -1416,6 +1463,7 @@ fn assemble_table(rows: Vec<(LoopExponents, Vec<Atom>, Atom)>, hat: Symbol) -> P
         if rest.is_zero() {
             continue;
         }
+        idenso::index_watch::check("table_row", rest.as_view(), &|_| false);
         let parts: Vec<AtomView<'_>> = match rest.as_view() {
             AtomView::Mul(m) => m.iter().collect(),
             other => vec![other],
@@ -1424,10 +1472,15 @@ fn assemble_table(rows: Vec<(LoopExponents, Vec<Atom>, Atom)>, hat: Symbol) -> P
         let mut metric_atoms: Vec<Atom> = Vec::new();
         let mut scalars = Vec::new();
         let mut clean = true;
-        for part in parts {
+        for (at, part) in parts.iter().copied().enumerate() {
             // a full vector squared with its label, `q(.., mink(d, x))^2`:
-            // the full scalar product `dot(q(.., mink(d)), q(.., mink(d)))`
+            // the full scalar product `dot(q(.., mink(d)), q(.., mink(d)))`,
+            // if the label stands nowhere else in the row
             if let Some(square) = open_slots::labelled_square(part) {
+                let others = parts.iter().enumerate();
+                let others = others.filter_map(|(i, other)| (i != at).then_some(*other));
+                let place = "squares of a table";
+                index_guards::closed_apart(place, part, others, &args, rest.as_view())?;
                 scalars.push(square);
                 continue;
             }
@@ -1446,6 +1499,7 @@ fn assemble_table(rows: Vec<(LoopExponents, Vec<Atom>, Atom)>, hat: Symbol) -> P
                 metric_atoms.push(part.to_owned());
             }
         }
+        index_guards::whole_row("names of a restored row", &args, rest.as_view())?;
         // the pairing: the slots' labels, the metrics and vectors (and, for a
         // term that is not clean, its other objects)
         let pairing_key_objects = metric_atoms.clone();
@@ -1469,10 +1523,10 @@ fn assemble_table(rows: Vec<(LoopExponents, Vec<Atom>, Atom)>, hat: Symbol) -> P
             objects: Atom::mul_many(pairing_key_objects),
         });
     }
-    ParsedTable {
+    Ok(ParsedTable {
         terms: out,
         pairings,
-    }
+    })
 }
 
 /// What ONE reduced pair of a `PartialContraction::Residual` contribution
@@ -1742,6 +1796,16 @@ pub(crate) fn contracted_coefficients(
             // pushing millions of raw terms into `entry.fallback`).
             if is_routed_present {
                 sizes.routed_present += 1;
+                let kind = if fast_entry.is_some() && !present_path() {
+                    "a loop tensor over the threshold, by the fast reduction"
+                } else {
+                    "a loop tensor over the threshold, LEFT for reduce_prefactor"
+                };
+                idenso::index_watch::word_powers::note(
+                    "reduce_prefactor, its list",
+                    kind.to_owned(),
+                    loop_part.as_view(),
+                );
                 let started = std::time::Instant::now();
                 if let Some(ref fe) = fast_entry
                     && !present_path()
@@ -1815,6 +1879,10 @@ pub(crate) fn contracted_coefficients(
                                         inert,
                                         lorentz_struct,
                                     } => {
+                                        idenso::index_watch::word_powers::words(
+                                            "Residual",
+                                            lorentz_struct.as_view(),
+                                        );
                                         let (factor, pairs) = if let Some(hit) =
                                             local_lorentz_cache.get(&lorentz_struct)
                                         {
@@ -1931,6 +1999,10 @@ pub(crate) fn contracted_coefficients(
                                             inert,
                                             lorentz_struct,
                                         } => {
+                                            idenso::index_watch::word_powers::words(
+                                                "Residual",
+                                                lorentz_struct.as_view(),
+                                            );
                                             let (factor, pairs) = if let Some(hit) =
                                                 local_lorentz_cache.get(&lorentz_struct)
                                             {
@@ -2130,7 +2202,7 @@ pub(crate) fn contracted_coefficients(
                             &fe.terms,
                             *slots,
                         );
-                        let parsed = Arc::new(assemble_table(rows, hat));
+                        let parsed = Arc::new(assemble_table(rows, hat)?);
                         let bytes = memo_key.0.len()
                             + parsed
                                 .terms
@@ -2258,6 +2330,11 @@ pub(crate) fn contracted_coefficients(
                                 }
                             }
                             open_slots::PairOutcome::Fallback => {
+                                idenso::index_watch::word_powers::note(
+                                    "reduce_prefactor, its list",
+                                    "a pairing LEFT for reduce_prefactor".to_owned(),
+                                    r_term.written.as_view(),
+                                );
                                 open_slots::stat(open_slots::STAT_FALLBACK, 1);
                                 let written = open_slots::written_contraction(
                                     r_term,
@@ -2710,6 +2787,11 @@ pub(crate) fn aliased_expression(
     let clock = std::time::Instant::now();
     let fallback_stage =
         vakint::stage_timing::StageSpan::new("gamma.integrated.prefactor_algebra.fallback");
+    idenso::index_watch::word_powers::note(
+        "reduce_prefactor, its list",
+        format!("a node, texts {}", if combined.is_empty() { "none" } else { "SOME" }),
+        Atom::num(combined.len() as i64).as_view(),
+    );
     let reduced = if combined.is_empty() {
         Atom::Zero
     } else {
@@ -3603,3 +3685,97 @@ pub mod optc_audit {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use eyre::Result;
+    use spenso::structure::representation::{Minkowski, RepName};
+    use symbolica::{
+        atom::{Atom, AtomCore},
+        function, symbol,
+    };
+
+    use super::parse_table;
+    use crate::{
+        initialisation::test_initialise,
+        utils::GS,
+        uv::{
+            index_guards::{Silent, Watch, counts},
+            index_guards_tests::refused,
+        },
+    };
+
+    /// A row of a table with `Q1(x)^2` and `x` in two other factors is refused as the reduction wrote it. If the restored
+    /// names make it such a row, it is refused before the square is written as a scalar product, and a row without a
+    /// square behind that. With two labels the row passes, and all count it.
+    #[test]
+    fn a_label_of_a_square_in_another_factor_of_a_table_row_is_refused() -> Result<()> {
+        test_initialise()?;
+        let vector = |n: i64, x: i64| {
+            let slot = Minkowski {}.to_symbolic([Atom::var(GS.dim), function!(GS.hedgeaind, x, 1)]);
+            function!(GS.emr_mom, n, slot)
+        };
+        let row = |x: i64| vector(1, 1).pow(2) * vector(2, x) * vector(3, x);
+        let label = |x: i64| function!(GS.hedgeaind, x, 1);
+        let read = |row: &Atom, joined: bool| {
+            let restore = |value: Atom| match joined {
+                true => value.replace(label(2)).with(label(1)),
+                false => value,
+            };
+            parse_table(row, 0, 1, &restore, symbol!("UFO::dh"))
+        };
+        let one = |refused: u64| Silent {
+            asked: 1,
+            with_summed: 1,
+            refused,
+            ..Silent::default()
+        };
+        let no_square = vector(1, 1) * vector(2, 1) * vector(3, 2) * vector(4, 2);
+        for (row, joined, place) in [
+            (row(1), false, "names of a table row"),
+            (row(2), true, "squares of a table"),
+            (no_square, true, "names of a restored row"),
+        ] {
+            let watch = Watch::start("G");
+            let (guard, _, _, label, _) = refused(read(&row, joined).map(drop));
+            assert_eq!(guard, place);
+            assert!(label.contains("hedge(1,1)"), "{label}");
+            assert_eq!(counts().silent[place], one(1));
+            let seen = idenso::index_watch::seen().expect("a watch");
+            let found = seen.places.get("table_row").map(|own| own.found);
+            assert_eq!(found, joined.then_some(1), "{place}");
+            assert_eq!(refused(watch.finish()).0, place);
+        }
+        let watch = Watch::start("G");
+        read(&row(2), false)?;
+        let seen = idenso::index_watch::seen().expect("a watch");
+        let table_row = &seen.places["table_row"];
+        assert_eq!(
+            (
+                table_row.asked,
+                table_row.powers_of_tensors,
+                table_row.found
+            ),
+            (1, 1, 0)
+        );
+        for place in [
+            "names of a table row",
+            "squares of a table",
+            "names of a restored row",
+        ] {
+            assert_eq!(counts().silent[place], one(0), "{place}");
+        }
+        assert_eq!(
+            counts().silent["loop momenta of a table"],
+            Silent {
+                asked: 1,
+                ..Silent::default()
+            }
+        );
+        watch.finish()
+    }
+}
+
+#[cfg(test)]
+#[path = "table_rows_tests.rs"]
+mod table_rows_tests;

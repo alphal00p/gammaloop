@@ -38,7 +38,8 @@ use crate::{
         blocks,
         lorentz::{BmhvDirectSettings, DirectOption, LorentzCtx},
         open_contractions::{
-            Counting, OpenContractions, Verdict, hides_dimension, readable, refuse_open, verdict,
+            Counting, OpenContractions, Verdict, hides_dimension, readable, refuse_closed_sums,
+            refuse_open, verdict,
         },
         settings::VakintSettings,
     },
@@ -46,6 +47,11 @@ use crate::{
 
 /// The direct method, option A, on the built-in `scalars` model with a regularization block.
 pub(super) fn direct() -> Result<LorentzCtx> {
+    direct_with(BmhvSchemeSettings::default())
+}
+
+/// [`direct`] with settings of its own for the scheme.
+pub(super) fn direct_with(bmhv: BmhvSchemeSettings) -> Result<LorentzCtx> {
     let mut model: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../assets/models/json/scalars/scalars.json"
     ))?;
@@ -58,7 +64,7 @@ pub(super) fn direct() -> Result<LorentzCtx> {
     let settings = UVgenerationSettings {
         lorentz_scheme: UvLorentzScheme::BmhvDirect(BmhvDirectSettings {
             direct_option: DirectOption::A,
-            bmhv: BmhvSchemeSettings::default(),
+            bmhv,
             publication_manifest_sha256: None,
         }),
         vakint: VakintSettings {
@@ -146,6 +152,21 @@ fn p(slot: &Atom) -> Atom {
 /// tensor is contracted with.
 fn chiral_line(a: &Atom, b: &Atom, c: &Atom) -> Atom {
     gamma(0, 1, a) * gamma(1, 2, b) * gamma(2, 3, c) * function!(AGS.projm, s(3), s(4))
+}
+
+/// `head` as a letter of a word over the Lorentz space.
+fn port(head: Symbol) -> Atom {
+    function!(head, SPENSO_TAG.chain_in, SPENSO_TAG.chain_out)
+}
+
+/// `trace(mink(d), first(in, out), second(in, out))`: what the contraction without a scheme writes for a closed sum of two
+/// embeddings with full slots.
+fn closed_word(first: Symbol, second: Symbol) -> Atom {
+    trace!(
+        Minkowski {}.to_symbolic([Atom::var(GS.dim)]),
+        port(first),
+        port(second)
+    )
 }
 
 /// The unit matrix on the line `n`.
@@ -447,6 +468,111 @@ fn open_contraction_full_and_hatted_cycles_are_finished_before_the_cut() -> Resu
     Ok(())
 }
 
+/// Embeddings with two full slots. Their closed sums are numbers, `PiHat(a, b)^2 = dh`, `PiBar(a, b)^2 = 4`, `PiBar(a, b)
+/// PiHat(a, b) = 0`, also written as a word over the Lorentz space. The reducer gives the number. The settlement cannot
+/// read a word and refuses it.
+#[test]
+fn open_contraction_closed_embeddings_are_numbers_before_the_cut() -> Result<()> {
+    test_initialise()?;
+    let lorentz = direct()?;
+    let (hat, bar) = (BMHV.hat, BMHV.bar);
+    let pair = |first: Symbol, second: Symbol| {
+        function!(first, f("a"), f("b")) * function!(second, f("a"), f("b"))
+    };
+    let cycle = |head: Symbol| {
+        function!(head, f("a"), f("b"))
+            * function!(head, f("b"), f("c"))
+            * function!(head, f("c"), f("a"))
+    };
+    let dh = || vec![(0, Atom::num(-2))];
+    let four = || vec![(1, Atom::num(4))];
+    let cases: Vec<(&str, Atom, Vec<(i64, Atom)>)> = vec![
+        ("hatted pair", pair(hat, hat), dh()),
+        ("barred pair", pair(bar, bar), four()),
+        ("one of each", pair(bar, hat), vec![]),
+        ("hatted cycle of 3", cycle(hat), dh()),
+        ("barred cycle of 3", cycle(bar), four()),
+        ("hatted word", closed_word(hat, hat), dh()),
+        ("barred word", closed_word(bar, bar), four()),
+        ("word with one of each", closed_word(bar, hat), vec![]),
+    ];
+    let mut results: Vec<(&str, Result<()>)> = cases
+        .iter()
+        .map(|(name, structure, hand)| (*name, closes_to(&lorentz, structure, 1, hand)))
+        .collect();
+    results.push((
+        "hatted pair, the settlement alone",
+        settles_to(&lorentz, &pair(hat, hat), 1, &dh()),
+    ));
+    for (name, word) in [
+        ("hatted word, the settlement alone", closed_word(hat, hat)),
+        ("barred word, the settlement alone", closed_word(bar, bar)),
+    ] {
+        results.push((
+            name,
+            match lorentz.settled(word * pole(1)) {
+                Err(report) if refused(&report) => Ok(()),
+                Err(report) => Err(report.wrap_err("another error")),
+                Ok(value) => Err(eyre!("not refused: {value}")),
+            },
+        ));
+    }
+    all(results);
+    Ok(())
+}
+
+/// The last look at a written key, in either BMHV scheme: a closed sum of metrics and embeddings in any space and a word
+/// over the Lorentz space are refused by name. What a key may hold passes: an open embedding, two that share one barred
+/// index, a written metric between the gammas of a line, a barred line, a Levi-Civita tensor.
+/// The look itself is called, so the test passes too if the writing of a key does not call it.
+#[test]
+fn open_contraction_closed_sums_in_a_written_key_are_refused() -> Result<()> {
+    test_initialise()?;
+    let (hat_head, bar_head) = (BMHV.hat, BMHV.bar);
+    let written = |head: Symbol| function!(head, f("mu"), f("nu"));
+    for value in [
+        written(hat_head).pow(2),
+        written(bar_head).pow(2),
+        written(bar_head) * written(hat_head),
+        written(blocks::gbar_symbol()).pow(2),
+        written(blocks::gbar_symbol()) * written(blocks::ghat_symbol()),
+        g(&b("a"), &b("b")).pow(2),
+        bar(&f("a"), &b("x")) * bar(&f("a"), &b("x")),
+        closed_word(hat_head, hat_head),
+        closed_word(bar_head, bar_head),
+        chain!(f("a"), f("b"), port(bar_head), port(bar_head)),
+        // beside an open line, and behind another term
+        g(&b("a"), &b("b")).pow(2) * gamma(0, 1, &f("rho")),
+    ] {
+        for text in [value.clone(), barred_metric("x") + &value * coefficient()] {
+            let refusal = refuse_closed_sums(&text, hat(), "test")
+                .err()
+                .ok_or_else(|| eyre!("not refused: {text}"))?;
+            ensure!(refused(&refusal), "{text}: another error: {refusal:?}");
+        }
+    }
+    for value in [
+        written(bar_head),
+        written(hat_head) * coefficient(),
+        barred_metric("x"),
+        written(blocks::gbar_symbol()) * line(0, &f("mu"), &f("nu")),
+        line(0, &b("a"), &b("b")) * line(1, &b("a"), &b("b")),
+        trace!(spin(), letter(&b("a")), letter(&b("b"))) * line(1, &b("a"), &b("b")),
+        function!(
+            blocks::levi_civita_symbol(),
+            f("mu"),
+            b("x"),
+            b("y"),
+            b("z")
+        ) * chiral_line(&b("x"), &b("y"), &b("z")),
+        p(&b("a")) * gamma(0, 1, &b("a")),
+    ] {
+        refuse_closed_sums(&value, hat(), "test")
+            .map_err(|error| error.wrap_err(format!("{value}")))?;
+    }
+    Ok(())
+}
+
 /// Traces that share both indices with another trace or an open line, in one node and across the cut of a child.
 #[test]
 fn open_contraction_traces_across_two_subgraphs_are_finished_before_the_cut() -> Result<()> {
@@ -678,6 +804,10 @@ fn open_contraction_rule_on_monomials() -> Result<()> {
         function!(AGS.gamma, wide(0), wide(1), b("a")) * gamma(3, 4, &b("a")),
         function!(unknown, b("a")) * gamma(0, 1, &b("a")),
         function!(ETS.metric, b("a")) * gamma(0, 1, &b("a")),
+        // words over the Lorentz space, whose summed indices have no label
+        closed_word(BMHV.hat, BMHV.hat),
+        closed_word(BMHV.bar, BMHV.bar),
+        chain!(f("a"), f("b"), port(BMHV.hat), port(BMHV.hat)) * p(&f("a")),
         // used once in each of two spaces, and used three times
         gamma(0, 1, &h("a")) * gamma(3, 4, &f("a")),
         hatted(&f("a"), &h("a")),

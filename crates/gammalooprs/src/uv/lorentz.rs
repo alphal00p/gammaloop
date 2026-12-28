@@ -39,7 +39,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
-    structure::representation::{BaseRepName, Minkowski, RepName},
+    structure::representation::{BaseRepName, LibraryRep, Minkowski, RepName},
 };
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, Symbol},
@@ -438,7 +438,7 @@ pub struct BmhvSchemeSettings {
     /// The space of the TRUE external momenta and of the open Lorentz indices of the external legs: `d_dimensional` (default; not written), or `four_dimensional` (their hatted parts zero from the Feynman rules on; the keys are `P_ext` of the full keys; only for the ghost-number-one classes of an order whose hatted external dependence nothing reads; the records name the space). See [`crate::uv::external_space`].
     #[serde(skip_serializing_if = "crate::uv::external_space::ExternalSpace::is_default")]
     pub external_space: crate::uv::external_space::ExternalSpace,
-    /// Admit a graph with an index of a line or of an external leg in dimension 4 (`mink(4, hedge(n))`): the line or the leg is read as barred, only its four-dimensional part is kept; `false`: such a graph is refused by name. The check is on an index: a momentum written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen.
+    /// Admit a graph with an index of a line or of an external leg in dimension 4 (`mink(4, hedge(n))`): the line or the leg is read as barred, only its four-dimensional part is kept; `false`: such a graph is refused by name. The check is on an index: a momentum written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen. The records of such a run name the switch, and `gammaloop-contract-networks` does not take them.
     #[serde(skip_serializing_if = "is_false")]
     pub barred_line_indices: bool,
 }
@@ -681,6 +681,20 @@ pub enum LorentzError {
         /// The slot.
         slot: String,
     },
+    /// The numerator of a vertex or an edge has a Lorentz or a spinor object, or a slot of another space, in the data of a
+    /// scalar, `F(PiHat(a, a))`, or one of the first two in a denominator. The algebra of the scheme takes such data for a
+    /// label, and its projection cancels no fraction.
+    #[error(
+        "{site}: a tensor, a vector or a scalar product stands in {place}, where the BMHV scheme does not read it: {part}"
+    )]
+    UnreadTensor {
+        /// `vertex NAME` or `edge ID`.
+        site: String,
+        /// `the data of a scalar` or `a denominator, or a power that is no natural number`.
+        place: &'static str,
+        /// The scalar or the power.
+        part: String,
+    },
     /// A Levi-Civita tensor with a slot outside `mink(4)`.
     #[error("a Levi-Civita tensor with a slot outside mink(4): {slot}")]
     ForeignEpsilon {
@@ -784,7 +798,8 @@ pub enum LorentzError {
         why: String,
     },
     /// A contraction that the algebra left in a value of the direct method and that hides a factor of `d` or `dh`
-    /// ([`crate::uv::open_contractions`]): the poles of such a value are not the ones of the contracted value.
+    /// ([`crate::uv::open_contractions`]): the poles of such a value are not the ones of the contracted value. In a
+    /// written key of either BMHV scheme, a closed sum of metrics and embeddings.
     #[error("{site}: a repeated Lorentz index hides a dimension: {reason}; in {term}")]
     OpenContraction {
         /// Where it was found.
@@ -804,6 +819,20 @@ pub enum LorentzError {
         /// The label.
         label: String,
         /// The term that holds it, truncated.
+        term: String,
+    },
+    /// One name for two summed indices, or a name that cannot be told from another node's ([`crate::uv::index_guards`]).
+    #[error("index name ({guard}): graph {graph}, node {node}: {label}; in {term}")]
+    IndexName {
+        /// The guard that refused.
+        guard: &'static str,
+        /// The graph.
+        graph: String,
+        /// The forest node.
+        node: String,
+        /// The label (of a power that shares its names: the power).
+        label: String,
+        /// The term, truncated.
         term: String,
     },
     /// An entry that evaluates the direct method without its records path: the
@@ -1247,17 +1276,37 @@ impl BmhvKind {
     /// equal monomials of different factors would keep different labels and
     /// never cancel. A label is a dummy only within one representation: a
     /// contraction written across two dimensions without an embedding,
-    /// `p(mink(d, x)) p(mink(d, y)) g(mink(4, x), mink(4, y))`, is read as open
-    /// slots and is not identified with `p(mink(4, x))^2` (the forest writes such
-    /// a contraction through `PiBar`, so no key holds it).
+    /// `p(mink(d, x)) p(mink(d, y)) g(mink(4, x), mink(4, y))`, is refused by
+    /// name and not identified with `p(mink(4, x))^2` (the forest writes such a
+    /// contraction through `PiBar`, so no key holds it).
+    #[track_caller]
     fn canonical(&self, value: &Atom) -> eyre::Result<Atom> {
+        let _frame = idenso::index_watch::word_powers::frame("canonical");
+        crate::uv::index_guards::count_two_spaces("canonical", value.as_view());
+        crate::uv::index_guards::opposite_embedding(
+            "opposite embedding, canonical",
+            &self.spaces,
+            value.as_view(),
+        )?;
+        crate::uv::index_guards::open_in_two_spaces(
+            "open in two spaces, canonical",
+            value.as_view(),
+        )?;
         if !needs_tensor_algebra(value.as_view()) {
             return Ok(value.expand());
         }
+        crate::uv::index_guards::no_index_below(
+            "index in a denominator, canonical",
+            value.as_view(),
+        )?;
         let cooking = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);
-        let components = compact_vectors_in_components(&value.expand()).expand();
+        let components = compact_vectors_in_components(&crate::uv::index_guards::expand(
+            "canonical keys",
+            value.as_view(),
+        )?)?
+        .expand();
         let simplified = SymbolicTensor::infer_indexed(cooking.try_cook(components.as_view())?)?
             .simplify_algebra(&self.integrated_algebra())?
             .to_dots()?;
@@ -1294,6 +1343,7 @@ impl BmhvKind {
                 **out = alias(index);
             }
         });
+        crate::uv::index_guards::no_index_below("canonical labels", shielded.as_view())?;
         let canonized = SymbolicTensor::infer_indexed(shielded)?.canonize()?;
         let restored = canonized.expression().replace_multiple(
             products
@@ -1420,6 +1470,7 @@ impl BmhvKind {
     /// filtered by [`crate::uv::approx::open_slots::vanishes_by_antisymmetry`],
     /// and bound-normalized once across the process.
     fn reduce_prefactor_unregulated(&self, prefactor: &Atom) -> eyre::Result<Vec<(Atom, Atom)>> {
+        idenso::index_watch::word_powers::sums("reduce_prefactor_unregulated", prefactor.as_view());
         let structures = collect_structures_fast(prefactor);
         let algebra = self.integrated_algebra();
         let mut grouped: HashMap<Atom, Vec<Atom>> = HashMap::new();
@@ -1516,6 +1567,14 @@ impl BmhvKind {
                 std::sync::Arc::new(vec![(monomial.clone(), Atom::num(1))]),
             ));
         }
+        idenso::index_watch::word_powers::sums(
+            "reduce_lorentz_monomial_cached",
+            monomial.as_view(),
+        );
+        idenso::index_watch::word_powers::words(
+            "reduce_lorentz_monomial_cached",
+            monomial.as_view(),
+        );
         let key_clock = std::time::Instant::now();
         if crate::uv::approx::open_slots::vanishes_by_antisymmetry(monomial.as_view()) {
             crate::uv::approx::prefactor::structure_stat(4, key_clock.elapsed().as_nanos() as usize);
@@ -1528,6 +1587,18 @@ impl BmhvKind {
             return Ok((Atom::Zero, EMPTY.clone()));
         }
         let canon = canonical_key_full_memo(&wl_key);
+        if idenso::index_watch::word_powers::is_on() {
+            let answer = match &canon {
+                CanonicalKeyResult::Zero => "zero".to_owned(),
+                CanonicalKeyResult::Key(..) => "a key".to_owned(),
+                CanonicalKeyResult::Unsupported => refusal_of_the_canonical_form(&wl_key),
+            };
+            idenso::index_watch::word_powers::note(
+                "reduce_lorentz_monomial_cached, the canonical form",
+                answer,
+                wl_key.as_view(),
+            );
+        }
         crate::uv::approx::prefactor::structure_stat(4, key_clock.elapsed().as_nanos() as usize);
         let (factor, memo_key) = match canon {
             CanonicalKeyResult::Zero => return Ok((Atom::Zero, EMPTY.clone())),
@@ -1543,6 +1614,7 @@ impl BmhvKind {
             }
             CanonicalKeyResult::Unsupported => (wl_factor, wl_key),
         };
+        idenso::index_watch::word_powers::words("the key of the monomial", memo_key.as_view());
         let clock = std::time::Instant::now();
         let pairs = crate::uv::approx::prefactor::memoized_algebra_split(
             &memo_key,
@@ -1565,9 +1637,12 @@ impl BmhvKind {
                 red_struct,
                 &open_target_views,
                 false,
-            );
+            )?;
             let (sign, restored_struct) =
-                crate::uv::approx::open_slots::restore_open_labels_signed(&safe_struct, &open_back);
+                crate::uv::approx::open_slots::restore_open_labels_signed(
+                    &safe_struct,
+                    &open_back,
+                )?;
             if sign.is_zero() {
                 continue;
             }
@@ -1587,6 +1662,7 @@ impl BmhvKind {
     /// and `dh`, which the caller applies after the contraction
     /// ([`Self::regulate_reduced`]).
     fn open_slot_algebra(&self, monomial: &Atom) -> eyre::Result<Atom> {
+        idenso::index_watch::word_powers::sums("open_slot_algebra", monomial.as_view());
         self.check_split_cost(monomial)?;
         crate::uv::approx::integrated::simplify(monomial, &self.integrated_algebra())
     }
@@ -1777,6 +1853,10 @@ fn canonical_key_full(monomial: &Atom) -> CanonicalKeyResult {
     if canonical.is_zero() {
         return CanonicalKeyResult::Zero;
     }
+    // the indices of a denominator, `dot(p, q)^-1` written with one, are numbered like those of the text around it
+    if idenso::copies::in_a_denominator(canonical.as_view()).is_some() {
+        return CanonicalKeyResult::Unsupported;
+    }
     let mut parts = Vec::new();
     tensor_monomials(canonical.as_view(), &mut parts);
     match parts.as_slice() {
@@ -1788,6 +1868,41 @@ fn canonical_key_full(monomial: &Atom) -> CanonicalKeyResult {
             CanonicalKeyResult::Key(key.clone(), factor.clone())
         }
         _ => CanonicalKeyResult::Unsupported,
+    }
+}
+
+/// The step of [`canonical_key_full`] at which `monomial` gets no key, with the reason; the names in it are left out.
+fn refusal_of_the_canonical_form(monomial: &Atom) -> String {
+    let without_names = |step: &str, why: String| {
+        let mut depth = 0;
+        let why: String = why
+            .chars()
+            .filter(|c| {
+                depth += i32::from(*c == '(');
+                let outside = depth == 0;
+                depth -= i32::from(*c == ')');
+                outside && !c.is_ascii_digit()
+            })
+            .collect();
+        format!("refused by {step}: {why}")
+    };
+    let cooking = idenso::CookSettings::indices()
+        .with_mode(idenso::CookMode::ReversibleEncoding)
+        .with_representation_payloads(true, true);
+    let cooked = match cooking.try_cook(monomial.as_view()) {
+        Ok(cooked) => cooked,
+        Err(why) => return without_names("try_cook", why.to_string()),
+    };
+    let inferred = match SymbolicTensor::infer_indexed(cooked) {
+        Ok(inferred) => inferred,
+        Err(why) => return without_names("infer_indexed", why.to_string()),
+    };
+    match inferred.canonize() {
+        Err(why) => without_names("canonize", why.to_string()),
+        Ok(form) if idenso::copies::in_a_denominator(form.expression().as_view()).is_some() => {
+            "an index in a denominator of the canonical form".to_owned()
+        }
+        Ok(_) => "no refusal, the canonical form is not a number times one monomial".to_owned(),
     }
 }
 
@@ -1807,24 +1922,35 @@ static PROJECTED_RAW_MEMO: std::sync::LazyLock<
 static PROJECTED_RAW_BUDGET: crate::uv::approx::open_slots::MemoBudget =
     crate::uv::approx::open_slots::MemoBudget::new();
 
+/// For the planted case of [`crate::uv::index_guards::stored_projection`]: every stored projection becomes `change` of it.
+#[cfg(test)]
+pub(crate) fn change_stored_projections(change: &dyn Fn(&Atom) -> Atom) -> usize {
+    let mut memo = PROJECTED_RAW_MEMO.lock().unwrap();
+    memo.values_mut().for_each(|value| *value = change(value));
+    memo.len()
+}
+
 fn projected_raw_monomial_memo(bmhv: &BmhvKind, monomial: &Atom) -> eyre::Result<Atom> {
     if !holds_tensor(monomial.as_view()) {
         return Ok(monomial.clone());
     }
     let key = (bmhv.hat(), monomial.clone());
-    if let Some(found) = PROJECTED_RAW_MEMO.lock().unwrap().get(&key) {
-        return Ok(found.clone());
+    let found = PROJECTED_RAW_MEMO.lock().unwrap().get(&key).cloned();
+    if let Some(found) = found {
+        crate::uv::index_guards::stored_projection(found.as_view(), monomial.as_view(), true)?;
+        return Ok(found);
     }
     let cooking = CookSettings::indices()
         .with_mode(CookMode::ReversibleEncoding)
         .with_representation_payloads(true, true);
     let tensor = SymbolicTensor::infer(cooking.try_cook(monomial.as_view())?)
-        .map_err(|error| LorentzError::Bmhv(format!("physical projection: {error}")))?;
+        .map_err(|error| crate::uv::index_guards::algebra("physical projection", error))?;
     let projected = bmhv
         .spaces
         .physical_projection(&tensor)
-        .map_err(|error| LorentzError::Bmhv(format!("physical projection: {error}")))?;
+        .map_err(|error| crate::uv::index_guards::algebra("physical projection", error))?;
     let result = cooking.uncook(projected.expression().as_view()).expand();
+    crate::uv::index_guards::stored_projection(result.as_view(), monomial.as_view(), false)?;
     let bytes = monomial.as_view().get_byte_size() + result.as_view().get_byte_size() + 64;
     crate::uv::approx::open_slots::insert_within_budget(
         &mut PROJECTED_RAW_MEMO.lock().unwrap(),
@@ -2114,23 +2240,65 @@ fn is_compact_vector(view: AtomView<'_>) -> bool {
 /// head only, so inside an embedding the `1/t` would stay and the Taylor
 /// series in `t` would fail. In components the momentum is a factor of its
 /// own and the rescaling reaches it, as for a momentum of a vertex rule.
-pub(crate) fn compact_vectors_in_components(value: &Atom) -> Atom {
+///
+/// Every copy of a power `n >= 2` has its own `x`. Refused by [`crate::uv::index_guards`]: such a head below another power,
+/// where the sum over the dummy would stand below the power, and a dummy that stands in the value already.
+#[track_caller]
+pub(crate) fn compact_vectors_in_components(value: &Atom) -> eyre::Result<Atom> {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let minkowski = Minkowski::selfless_symbol();
     let component = symbolica::symbol!("gammalooprs_uv_bmhv::component");
+    let split = |view: AtomView<'_>| {
+        let AtomView::Fun(function) = view else {
+            return false;
+        };
+        let head = function.get_symbol();
+        head.has_tag(&SPENSO_TAG.tensor)
+            && !head.has_tag(&SPENSO_TAG.rank1)
+            && !head.is_linear()
+            && head != SPENSO_TAG.dot
+            && function.iter().any(is_compact_vector)
+    };
+    let names = std::cell::RefCell::new(crate::uv::index_guards::component_names(
+        value.as_view(),
+        component,
+        &split,
+    )?);
+    let fresh = || {
+        let index = symbolica::function!(
+            component,
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        names.borrow_mut().drawn(&index);
+        index
+    };
+    let components = in_components(value.as_view(), minkowski, &split, &fresh);
+    names.into_inner().finish(value.as_view())?;
+    Ok(components)
+}
+
+fn in_components(
+    value: AtomView<'_>,
+    minkowski: Symbol,
+    split: &dyn Fn(AtomView<'_>) -> bool,
+    fresh: &dyn Fn() -> Atom,
+) -> Atom {
     value.replace_map(|view, _, out| {
+        if let AtomView::Pow(power) = view {
+            if let Some(copies) = idenso::copies::rewrite_copies(power, fresh, &mut |base| {
+                in_components(base, minkowski, split, fresh)
+            }) {
+                **out = copies;
+            }
+            return;
+        }
         let AtomView::Fun(function) = view else {
             return;
         };
-        let head = function.get_symbol();
-        if !head.has_tag(&SPENSO_TAG.tensor)
-            || head.has_tag(&SPENSO_TAG.rank1)
-            || head.is_linear()
-            || head == SPENSO_TAG.dot
-            || !function.iter().any(is_compact_vector)
-        {
+        if !split(view) {
             return;
         }
+        let head = function.get_symbol();
         let mut components = Atom::one();
         let mut arguments = Vec::with_capacity(function.get_nargs());
         for argument in function.iter() {
@@ -2138,10 +2306,7 @@ pub(crate) fn compact_vectors_in_components(value: &Atom) -> Atom {
                 arguments.push(argument.to_owned());
                 continue;
             }
-            let index = symbolica::function!(
-                component,
-                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            );
+            let index = fresh();
             let mut dimension = None;
             let indexed = argument.replace_map(|part, _, slot| {
                 if let AtomView::Fun(rep) = part
@@ -2359,7 +2524,9 @@ pub(crate) fn embed_loop_momenta(spaces: &BmhvSpaces, numerator: Atom) -> eyre::
             **out = protected.alias(view.to_owned());
         }
     });
-    let tensor = SymbolicTensor::infer(shielded.expand())
+    let expanded = crate::uv::index_guards::expand("embed_loop_momenta", shielded.as_view())
+        .map_err(|error| crate::uv::index_guards::algebra("loop-momentum embedding", error))?;
+    let tensor = SymbolicTensor::infer(expanded)
         .map_err(|error| LorentzError::Bmhv(format!("loop-momentum embedding: {error}")))?;
     let embedded = spaces
         .embed_in_full_space(&tensor, vectors)
@@ -2677,7 +2844,9 @@ impl LorentzCtx {
         match non_zero.as_slice() {
             [] => Ok(Atom::Zero),
             [(full_ports, group)] => {
-                let components = compact_vectors_in_components(group).expand();
+                let components = compact_vectors_in_components(group)
+                    .map_err(|error| format!("{error}"))?
+                    .expand();
                 let embedded = self
                     .embed_barred_ports_of(&components, Some(*full_ports))
                     .map_err(|error| format!("{error}"))?;
@@ -2916,6 +3085,7 @@ impl LorentzCtx {
     /// partners) while leaving denominators, colour factors, and unexpanded
     /// loop-momentum sums (`Q9 = k1 - k2 + k3 - p`) completely untouched.
     pub(crate) fn closed_traces_first(&self, value: &Atom) -> eyre::Result<Atom> {
+        use crate::uv::index_guards::early_traces;
         use idenso::representations::Bispinor;
         static BIS_SYM: std::sync::LazyLock<Symbol> = std::sync::LazyLock::new(|| {
             Bispinor {}
@@ -2934,6 +3104,12 @@ impl LorentzCtx {
         {
             return Ok(value.clone());
         }
+        // where Idenso refuses a product, the steps below leave it as it is: the question stands before them
+        crate::uv::index_guards::opposite_embedding(
+            "opposite embedding, closed traces",
+            &bmhv.spaces,
+            value.as_view(),
+        )?;
         let bis = *BIS_SYM;
         let mink = *MINK_SYM;
         let algebra = bmhv.integrated_algebra();
@@ -2962,7 +3138,7 @@ impl LorentzCtx {
                     trace_count += 1;
                     return false;
                 }
-                true
+                !matches!(n, AtomView::Fun(f) if SPENSO_TAG.is_scalar_metadata(f.get_symbol()))
             });
             let term_limit = if trace_count >= 2 {
                 early_trace_max_multi_terms_raw()
@@ -2994,6 +3170,10 @@ impl LorentzCtx {
                     // Never rewrite a `trace(...)` sitting under a `Pow`: internal dummies
                     // introduced inside the base would repeat across factors of the power.
                     AtomView::Pow(_) => view.to_owned(),
+                    // Nor one in the data of a scalar: they are a label, and `F(trace(..))` is not `F` of its value.
+                    AtomView::Fun(fun) if SPENSO_TAG.is_scalar_metadata(fun.get_symbol()) => {
+                        view.to_owned()
+                    }
                     AtomView::Add(sum) => Atom::add_many(
                         sum.iter()
                             .map(|t| {
@@ -3227,15 +3407,17 @@ impl LorentzCtx {
                 .with_mode(CookMode::ReversibleEncoding)
                 .with_representation_payloads(true, true);
             let eligible_atom = Atom::add_many(&eligible);
-            let cooked = cooking.try_cook(eligible_atom.as_view()).ok()?;
-            let tensor =
-                SymbolicTensor::<spenso::structure::partial::PartialStructure>::infer(cooked)
-                    .ok()?;
-            let traced = bmhv
-                .spaces
-                .evaluate_closed_traces(&tensor, algebra, reserve_extra)
-                .and_then(|t| t.to_dots())
-                .ok()?;
+            // a refusal leaves the text as it is; no record shows it, so it is counted and named in the log
+            early_traces::asked();
+            let cooked = early_traces::left(cooking.try_cook(eligible_atom.as_view()))?;
+            let tensor = early_traces::left(SymbolicTensor::<
+                spenso::structure::partial::PartialStructure,
+            >::infer(cooked))?;
+            let traced = early_traces::left(
+                bmhv.spaces
+                    .evaluate_closed_traces(&tensor, algebra, reserve_extra)
+                    .and_then(|t| t.to_dots()),
+            )?;
             if traced.expression() == tensor.expression() {
                 return None;
             }
@@ -3394,6 +3576,11 @@ impl LorentzCtx {
             }
             let spinor_prod = Atom::mul_many(spinor_atoms);
             let spinor_expanded = if has_spinor_add {
+                // a refusal is kept for the end of the node: this walk has no error to hand on
+                let _ = crate::uv::index_guards::multiplied_out(
+                    "factors with traces",
+                    spinor_prod.as_view(),
+                );
                 spinor_prod.expand()
             } else {
                 spinor_prod
@@ -3507,7 +3694,11 @@ impl LorentzCtx {
         match self.kind {
             LorentzKind::Conventional => Ok(numerator),
             LorentzKind::Bmhv(bmhv) => {
+                let before = spenso::structure::abstract_index::dummy_counter();
                 let embedded = embed_loop_momenta(&bmhv.spaces, numerator)?;
+                crate::uv::index_guards::copies("embed_loop_momenta", embedded.as_view(), &|label| {
+                    idenso::index_watch::spenso_dummy(label).is_some_and(|n| n >= before)
+                })?;
                 Ok(alias_spectators(&embedded, aliases)?)
             }
         }
@@ -3524,7 +3715,10 @@ impl LorentzCtx {
     /// algebra ([`BmhvKind::reduce_after_integration`]: distinct structures,
     /// the split guard, Idenso's BMHV algebra, `d -> 4 - 2 eps`,
     /// `dh -> -2 eta`). Conventional: refused (the pipeline is BMHV's).
+    #[track_caller]
     pub(crate) fn reduce_prefactor(&self, prefactor: &Atom) -> eyre::Result<Atom> {
+        let _frame = idenso::index_watch::word_powers::frame("reduce_prefactor");
+        idenso::index_watch::word_powers::sums("reduce_prefactor", prefactor.as_view());
         match self.kind {
             LorentzKind::Bmhv(bmhv) => {
                 bmhv.reduce_after_integration(prefactor, false)
@@ -3542,7 +3736,9 @@ impl LorentzCtx {
 
     /// Independent, non-memoised reference reduction of `prefactor` used by
     /// `GAMMALOOP_BMHV_CHECK_ALGEBRA=1`.
+    #[track_caller]
     pub(crate) fn reduce_prefactor_independent(&self, prefactor: &Atom) -> eyre::Result<Atom> {
+        let _frame = idenso::index_watch::word_powers::frame("reduce_prefactor_independent");
         match self.kind {
             LorentzKind::Bmhv(bmhv) => bmhv
                 .reduce_after_integration_independent(prefactor)
@@ -3560,10 +3756,12 @@ impl LorentzCtx {
     }
 
     /// [`BmhvKind::reduce_prefactor_unregulated`]. Conventional: refused.
+    #[track_caller]
     pub(crate) fn reduce_prefactor_unregulated(
         &self,
         prefactor: &Atom,
     ) -> eyre::Result<Vec<(Atom, Atom)>> {
+        let _frame = idenso::index_watch::word_powers::frame("reduce_prefactor_unregulated");
         match self.kind {
             LorentzKind::Bmhv(bmhv) => {
                 bmhv.reduce_prefactor_unregulated(prefactor)
@@ -3580,10 +3778,12 @@ impl LorentzCtx {
     }
 
     /// [`BmhvKind::reduce_lorentz_monomial_cached`]. Conventional: refused.
+    #[track_caller]
     pub(crate) fn reduce_lorentz_monomial_cached(
         &self,
         monomial: &Atom,
     ) -> eyre::Result<(Atom, std::sync::Arc<Vec<(Atom, Atom)>>)> {
+        let _frame = idenso::index_watch::word_powers::frame("reduce_lorentz_monomial_cached");
         match self.kind {
             LorentzKind::Bmhv(bmhv) => {
                 let algebra = bmhv.integrated_algebra();
@@ -3602,7 +3802,9 @@ impl LorentzCtx {
 
     /// [`BmhvKind::open_slot_algebra`] (the open-slot pipeline of
     /// [`crate::uv::approx::open_slots`]). Conventional: refused.
+    #[track_caller]
     pub(crate) fn open_slot_algebra(&self, monomial: &Atom) -> eyre::Result<Atom> {
+        let _frame = idenso::index_watch::word_powers::frame("open_slot_algebra");
         match self.kind {
             LorentzKind::Bmhv(bmhv) => bmhv.open_slot_algebra(monomial).map_err(|error| {
                 let text = monomial.to_canonical_string();
@@ -3622,7 +3824,9 @@ impl LorentzCtx {
     /// (closed colour traces evaluated), on a value that the scheme's algebra
     /// alone leaves nonzero. Never on the engine's values. Conventional:
     /// refused.
+    #[track_caller]
     pub(crate) fn colour_reduced(&self, value: &Atom) -> eyre::Result<Atom> {
+        let _frame = idenso::index_watch::word_powers::frame("colour_reduced");
         match self.kind {
             LorentzKind::Bmhv(bmhv) => {
                 let mut algebra = bmhv.integrated_algebra();
@@ -3670,11 +3874,14 @@ impl LorentzCtx {
     /// algebra leaves in an embedding or a Levi-Civita tensor are written in
     /// components ([`compact_vectors_in_components`]), so that the UV
     /// rescaling of an enclosing subgraph reaches them.
+    #[track_caller]
     pub(crate) fn after_integration(&self, integrated: Atom) -> eyre::Result<Atom> {
+        let _frame = idenso::index_watch::word_powers::frame("after_integration");
+        idenso::index_watch::word_powers::sums("after_integration", integrated.as_view());
         match self.kind {
-            LorentzKind::Bmhv(bmhv) => Ok(compact_vectors_in_components(
-                &bmhv.reduce_after_integration(&integrated, true)?,
-            )),
+            LorentzKind::Bmhv(bmhv) => {
+                compact_vectors_in_components(&bmhv.reduce_after_integration(&integrated, true)?)
+            }
             LorentzKind::Conventional => {
                 let res = Integrated::reduce_integrated_numerator_with(
                     &integrated,
@@ -3719,10 +3926,12 @@ impl LorentzCtx {
     /// identified (an auxiliary mass, a logarithm) is gone; a scalar dimension
     /// left by the algebra is refused (`DimensionAtTruncation`), never
     /// rewritten.
+    #[track_caller]
     pub(crate) fn canonical_keys(
         &self,
         keys: &BTreeMap<(u32, u32), Atom>,
     ) -> eyre::Result<BTreeMap<(u32, u32), Atom>> {
+        let _frame = idenso::index_watch::word_powers::frame("canonical_keys");
         Ok(self.canonical_keys_with_symbolic_colour(keys)?.0)
     }
 
@@ -3748,10 +3957,12 @@ impl LorentzCtx {
     /// (`blocks::uncovered`); keys with neither are not listed. The values
     /// are the same as those of [`Self::canonical_keys_with_symbolic_colour`]
     /// (one code path).
+    #[track_caller]
     pub(crate) fn canonical_keys_reporting(
         &self,
         keys: &BTreeMap<(u32, u32), Atom>,
     ) -> eyre::Result<CanonicalReported> {
+        let _frame = idenso::index_watch::word_powers::frame("canonical_keys_reporting");
         let LorentzKind::Bmhv(bmhv) = self.kind else {
             return Ok((keys.clone(), keys.clone(), Vec::new()));
         };
@@ -3760,17 +3971,20 @@ impl LorentzCtx {
         let mut symbolic = BTreeMap::new();
         let mut report = Vec::new();
         for (key, value) in keys {
+            idenso::index_watch::word_powers::sums("C, canonical_keys", value.as_view());
             let value = bmhv
                 .canonical(value)
                 .map_err(|error| error.wrap_err("the canonical form of a key"))?;
             // building blocks (`bmhv_blocks/2`): every full external object
             // by its barred and hatted parts, then the canonical form again
-            // (skipped when zero or when `split_full` changed nothing, since
-            // `bmhv.canonical` is idempotent).
+            // (skipped when zero or when `split_full` changed nothing: a
+            // second canonical form of a finished text is the first; what is
+            // not finished is refused below).
             let value = if value.is_zero() {
                 value
             } else {
                 let split = crate::uv::blocks::split_full(&value, GS.dim, bmhv.hat());
+                crate::uv::index_guards::pending()?;
                 if split == value {
                     value
                 } else {
@@ -3816,17 +4030,20 @@ impl LorentzCtx {
             }
             // the blocks, then the summed labels renumbered without the gaps the
             // contractions of the blocks leave (a fixed point on written keys)
-            let value =
-                crate::uv::blocks::compact_summed_labels(&crate::uv::blocks::written_blocks(
-                    &crate::uv::blocks::convert_idenso_levi_civita(&value),
-                ));
+            let value = crate::uv::blocks::convert_idenso_levi_civita(&value);
+            crate::uv::index_guards::before_the_blocks(&bmhv.spaces, value.as_view())?;
+            let value = crate::uv::blocks::compact_summed_labels(
+                &crate::uv::blocks::written_blocks(&value),
+            );
             if let Some(detail) = scalar_dimension_in(&value, &dimensions) {
                 return Err(eyre::Report::new(DimensionAtTruncation {
                     site: "canonical_keys",
                     detail,
                 }));
             }
-            // no written key hides a dimension in a contraction (direct method)
+            // no written key holds a closed sum that is not a number, and none hides a dimension in a contraction (direct
+            // method)
+            crate::uv::open_contractions::refuse_closed_sums(&value, bmhv.hat(), "canonical_keys")?;
             if bmhv.direct.is_some() {
                 crate::uv::open_contractions::refuse_open(&value, bmhv.hat(), "canonical_keys")?;
             }
@@ -3841,6 +4058,7 @@ impl LorentzCtx {
                 symbolic.insert(*key, value);
             }
             if !numeric.is_zero() {
+                idenso::index_watch::word_powers::sums("a key, written", numeric.as_view());
                 canonical.insert(*key, numeric);
             }
         }
@@ -3942,7 +4160,9 @@ impl LorentzCtx {
     /// interfaces"); each term is inferred and projected alone. The result holds no
     /// compact vector in a head without the `Linear` attribute
     /// ([`compact_vectors_in_components`]).
+    #[track_caller]
     pub(crate) fn projected_constant(&self, constant: &Atom) -> eyre::Result<Atom> {
+        let _frame = idenso::index_watch::word_powers::frame("projected_constant");
         // the compact vectors the projection's contraction leaves in a head
         // without the `Linear` attribute (the Levi-Civita tensor, an embedding)
         // written in components, as `after_integration` writes the integrated
@@ -3950,7 +4170,10 @@ impl LorentzCtx {
         // that the parent's UV rescaling and the embedding of its loop momenta
         // reach it (a sum or a negated momentum inside `spenso::epsilon` is
         // otherwise corrupted by `embed_in_full_space`)
-        Ok(compact_vectors_in_components(&self.projected_raw(constant)?).expand())
+        crate::uv::index_guards::expand(
+            "projected constant",
+            compact_vectors_in_components(&self.projected_raw(constant)?)?.as_view(),
+        )
     }
 
     /// [`Self::projected_constant`] before its compact vectors are written in
@@ -3958,6 +4181,7 @@ impl LorentzCtx {
     /// writing allocates fresh dummies per call, so option C's split sums the
     /// raw projections of its terms first.
     pub(crate) fn projected_raw(&self, constant: &Atom) -> eyre::Result<Atom> {
+        idenso::index_watch::word_powers::sums("D, projected_constant", constant.as_view());
         let LorentzKind::Bmhv(bmhv) = self.kind else {
             return Err(eyre::eyre!("the projected constant is the direct method's"));
         };
@@ -3967,6 +4191,7 @@ impl LorentzCtx {
         if constant.is_zero() {
             return Ok(Atom::Zero);
         }
+        crate::uv::index_guards::multiplied_out("projected constant", constant.as_view())?;
         // Guard against unregulated scalar dimensions (`d`, `dh`, model full
         // dimension) before grouping by tensor monomial: if any scalar
         // dimension is present, fall back to the exact per-term
@@ -3986,12 +4211,15 @@ impl LorentzCtx {
                 .with_representation_payloads(true, true);
             let mut projected_terms = Vec::with_capacity(terms.len());
             for term in terms {
+                let refused = |error: &dyn std::fmt::Display| {
+                    crate::uv::index_guards::algebra("physical projection", error)
+                };
                 let tensor = SymbolicTensor::infer(cooking.try_cook(term)?)
-                    .map_err(|error| LorentzError::Bmhv(format!("physical projection: {error}")))?;
+                    .map_err(|error| refused(&error))?;
                 let projected = bmhv
                     .spaces
                     .physical_projection(&tensor)
-                    .map_err(|error| LorentzError::Bmhv(format!("physical projection: {error}")))?;
+                    .map_err(|error| refused(&error))?;
                 projected_terms.push(cooking.uncook(projected.expression().as_view()));
             }
             return Ok(Atom::add_many(&projected_terms).expand());
@@ -4069,7 +4297,8 @@ impl LorentzCtx {
     /// the pole has it. Each embedded term passes the sewing check against its
     /// projected term and that set.
     pub(crate) fn projected_and_embedded(&self, constant: &Atom) -> eyre::Result<Atom> {
-        let expanded = constant.expand();
+        let expanded = crate::uv::index_guards::expand("projected constant", constant.as_view())?;
+        crate::uv::index_guards::port_spaces("constant before the projection", expanded.as_view());
         if expanded.is_zero() {
             return Ok(Atom::Zero);
         }
@@ -4100,7 +4329,7 @@ impl LorentzCtx {
         if bmhv.direct.is_none() {
             return Err(eyre::eyre!("the re-embedding is the direct method's"));
         }
-        let expanded = projected.expand();
+        let expanded = crate::uv::index_guards::expand("projected constant", projected.as_view())?;
         if expanded.is_zero() {
             return Ok(Atom::Zero);
         }
@@ -4505,7 +4734,9 @@ impl UvLorentzScheme {
     /// `epsilon` in a vertex of a counterterm or insertion role; at most one
     /// insertion vertex; Lorentz slots of the full dimension, `4` or the hatted
     /// dimension only; no index of a line or of an external leg in dimension 4
-    /// unless [`BmhvSchemeSettings::barred_line_indices`] is set; projector,
+    /// unless [`BmhvSchemeSettings::barred_line_indices`] is set; no Lorentz or
+    /// spinor slot in the data of a declared scalar or below a power that is no
+    /// natural number, in the numerator of a vertex or an edge; projector,
     /// numerator prefactor and overall factor exact scalars without dimension or
     /// tensor; Levi-Civita tensors in `mink(4)` only. The direct method, besides: no coupling of the graph (in a vertex,
     /// edge or global numerator, the projector or the overall factor) whose
@@ -5016,6 +5247,7 @@ fn admit_bmhv_graph(
         foreign_dimension(&vertex.num.value, &lorentz_dimensions)?;
         refuse_barred_line(format!("vertex {}", rule.name), &vertex.num.value, false)?;
         foreign_epsilon(&vertex.num.value)?;
+        unread_tensor(format!("vertex {}", rule.name), &vertex.num.value)?;
     }
     if insertions > 1 {
         return Err(LorentzError::SeveralInsertions { count: insertions });
@@ -5029,6 +5261,7 @@ fn admit_bmhv_graph(
             true,
         )?;
         foreign_epsilon(&edge.data.num.value)?;
+        unread_tensor(format!("edge {}", usize::from(id)), &edge.data.num.value)?;
     }
 
     // The factor the root multiplies ([`UvLorentzScheme::root_overall_factor`]).
@@ -5170,6 +5403,53 @@ fn barred_line_slot(numerator: &Atom, in_edge: bool) -> Option<String> {
         .iter()
         .find(|slot| slot.contains_symbol(GS.hedgeaind) || !embedded.contains(slot))
         .map(|slot| slot.to_canonical_string())
+}
+
+/// Refuse a Lorentz or a spinor space in the data of a scalar or in a denominator of the numerator of `site`, and in the
+/// data of a scalar a slot of any space: the steps in front of the algebra would take it for a port of the term and give it
+/// another name. A scalar product is no such scalar, and a denominator is every power but a natural one. Colour invariants
+/// pass: they hold colour representations and numbers. A momentum in components, `Q(3, cind(0))^-1`, passes. The
+/// import comes before: it refuses a vector without a slot, and it panics at a momentum in the data of a scalar or of an
+/// unknown function, where it counts powers.
+fn unread_tensor(site: String, numerator: &Atom) -> Result<(), LorentzError> {
+    let spaces = [
+        Minkowski::selfless_symbol(),
+        LibraryRep::from(idenso::representations::Bispinor {}).symbol(),
+    ];
+    let has_slot = |scalar: AtomView<'_>| {
+        let mut found = false;
+        scalar.visitor(&mut |part| {
+            found |= crate::uv::index_guards::is_slot(part);
+            !found
+        });
+        found
+    };
+    let mut found = None;
+    numerator.as_view().visitor(&mut |part| {
+        let mut in_scalar = false;
+        let place = match part {
+            AtomView::Fun(function) if SPENSO_TAG.is_scalar_metadata(function.get_symbol()) => {
+                in_scalar = true;
+                Some("the data of a scalar")
+            }
+            AtomView::Pow(power) => i64::try_from(power.get_base_exp().1)
+                .map_or(true, |exponent| exponent < 0)
+                .then_some("a denominator, or a power that is no natural number"),
+            _ => None,
+        };
+        if found.is_none()
+            && let Some(place) = place
+            && (spaces.iter().any(|space| part.contains_symbol(*space))
+                || in_scalar && has_slot(part))
+        {
+            found = Some((place, part.to_canonical_string()));
+        }
+        found.is_none()
+    });
+    match found {
+        Some((place, part)) => Err(LorentzError::UnreadTensor { site, place, part }),
+        None => Ok(()),
+    }
 }
 
 /// Refuse a Levi-Civita tensor of `value` with a Minkowski slot that is not

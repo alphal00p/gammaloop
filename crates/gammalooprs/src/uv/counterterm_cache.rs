@@ -1874,7 +1874,7 @@ impl CountertermCache {
         }
         // Store an exact zero literally: parents then skip every spinney that
         // contains this support, and R* drops the preparation terms using it.
-        Ok(literal_zero_if_vanishing(result))
+        literal_zero_if_vanishing(result)
     }
 }
 

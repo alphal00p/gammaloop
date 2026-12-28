@@ -742,6 +742,43 @@ fn degree_of_parts<S: SubGraphLike>(
     (parts.len() > 1).then(|| parts.iter().map(degree).fold(0, i32::saturating_add))
 }
 
+/// Refuses a numerator with a factor in which one index name stands for two
+/// sums. The count multiplies every factor out by itself. Two sums with one
+/// name are the same there, so unequal terms cancel, the degree comes out too
+/// low, and the subgraph loses its subtraction. A named panic, like the other
+/// refusals of the count ([`crate::utils::symbolica_ext::exact_dod`]).
+///
+/// Different factors may share a name: the product of leading coefficients that
+/// are not zero is not zero, so nothing cancels between factors. The degree of a
+/// power is its exponent times the degree of its base, so nothing cancels
+/// between the copies, and the base is asked alone.
+fn refuse_one_name_for_two_sums<S: SubGraphLike>(graph: &Graph, subgraph: &S, numerator: &Atom) {
+    use symbolica::atom::AtomView;
+    let ask = |factor: AtomView<'_>| {
+        let base = match factor {
+            AtomView::Pow(power) => power.get_base_exp().0,
+            _ => factor,
+        };
+        crate::uv::index_guards::multiplied_out("degree of divergence", base)
+    };
+    let asked = match numerator.as_view() {
+        AtomView::Mul(factors) => factors.iter().try_for_each(ask),
+        single => ask(single),
+    };
+    if let Err(refusal) = asked {
+        let lines: Vec<usize> = graph
+            .underlying
+            .iter_edges_of(subgraph)
+            .filter(|(pair, _, _)| pair.is_paired())
+            .map(|(_, edge, _)| usize::from(edge))
+            .collect();
+        panic!(
+            "REFUSED [OneNameForTwoSums] graph {}: the degree of the subgraph of the lines {lines:?} cannot be counted: {refusal:#}",
+            graph.name
+        );
+    }
+}
+
 /// The degree of a connected subgraph with this numerator, counted on the
 /// factors of the numerator ([`fast_dod_from_numerator`]).
 ///
@@ -752,6 +789,7 @@ fn degree_of_connected<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
     subgraph: &S,
     numerator: &Atom,
 ) -> i32 {
+    refuse_one_name_for_two_sums(graph, subgraph, numerator);
     let lmb = graph.lmb_of(subgraph);
     let nloops: usize = graph.n_loops(subgraph);
     let counted = fast_dod_from_numerator(graph, subgraph, &lmb, nloops, numerator);

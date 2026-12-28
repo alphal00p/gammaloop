@@ -135,6 +135,12 @@ enum TermKind {
     Uncovered(String),
 }
 
+/// Test build only: the name of the condition under which a term with a hatted external object may be dropped.
+pub(crate) const HATTED: &str = "condition 2, a hatted external object only as a factor or in a linear argument that is zero with it";
+
+/// Test build only: how often a hatted external object that holds another one was seen (each look counts).
+pub(crate) const INSIDE: &str = "condition 2, a hatted external object inside another one";
+
 /// Keys `(r, k)` of a BMHV forest.
 pub type Keys = std::collections::BTreeMap<(u32, u32), Atom>;
 
@@ -262,6 +268,7 @@ impl ExternalProjector {
     ///
     /// An external object of a dimension that is neither full, barred nor hatted.
     pub fn apply(&self, value: &Atom) -> eyre::Result<Atom> {
+        idenso::watch::hold(HATTED, self.holds_hatted(value.as_view(), false).map(|_| ()));
         let minkowski = Minkowski::selfless_symbol();
         let mut refusal: Option<String> = None;
         let out = value.replace_map(|view, _, out| {
@@ -326,7 +333,7 @@ impl ExternalProjector {
             let next = out.replace_map(|view, _, o| {
                 if let AtomView::Fun(f) = view
                     && f.get_symbol() != GS.den
-                    && (f.get_symbol().is_linear() || Self::is_chain_like(f.get_symbol()))
+                    && Self::carries_a_zero(f.get_symbol())
                     && f.iter().any(|a| a.is_zero())
                 {
                     **o = Atom::Zero;
@@ -340,6 +347,98 @@ impl ExternalProjector {
         match refusal {
             Some(reason) => Err(eyre::eyre!("four-dimensional external space: refused {reason}")),
             None => Ok(out),
+        }
+    }
+
+    /// Whether `view` itself is an object that is zero when the hatted external objects are zero.
+    fn is_hatted_object(&self, view: AtomView<'_>) -> bool {
+        let AtomView::Fun(f) = view else {
+            return false;
+        };
+        let head = f.get_symbol();
+        if head == Minkowski::selfless_symbol() || head == GS.hedgeaind {
+            return false;
+        }
+        // (by name: to ask for the symbol would register it, and the order in which symbols are registered decides the
+        // form in which a result is written)
+        let block = |name: &str| head.get_name() == name;
+        if block("gammalooprs::phat") {
+            return true;
+        }
+        let slots: Vec<(Dim, Option<AtomView<'_>>)> = f.iter().filter_map(|a| self.slot(a)).collect();
+        if self.external_momentum(view).is_some() {
+            return slots.iter().any(|(d, _)| *d == Dim::Hat);
+        }
+        let hatted_head = head == BMHV.hat || block("gammalooprs::ghat");
+        let hatted_edge = block("gammalooprs::qhat");
+        (hatted_edge && f.get_nargs() >= 1 && self.is_external_edge(f.get(0)))
+            || (head == BMHV.hat && f.iter().any(|a| self.external_momentum(a).is_some()))
+            || slots.iter().any(|(d, l)| {
+                l.is_some_and(|l| self.is_external_label(l)) && (hatted_head || hatted_edge || *d == Dim::Hat)
+            })
+    }
+
+    /// Whether [`Self::apply`] makes an object with this head zero when one of its arguments is.
+    fn carries_a_zero(head: Symbol) -> bool {
+        head.is_linear() || Self::is_chain_like(head)
+    }
+
+    /// Whether a tensor head takes its arguments linearly.
+    fn takes_linearly(head: Symbol) -> bool {
+        Self::carries_a_zero(head) || head.has_tag(&SPENSO_TAG.tensor) || head == SPENSO_TAG.dot
+    }
+
+    /// Condition 2: whether `view` holds a hatted external object, also inside another one; refused when one stands in
+    /// a denominator, below an exponent that is no positive integer or in a function that is not linear, unless this
+    /// function is itself a hatted external object (it is zero whatever its other arguments are). Unless the whole term
+    /// is `dropped`, an argument that is zero with the hatted objects is refused too in a head through which
+    /// [`Self::apply`] does not carry a zero.
+    fn holds_hatted(&self, view: AtomView<'_>, dropped: bool) -> Result<bool, String> {
+        match view {
+            AtomView::Num(_) | AtomView::Var(_) => Ok(false),
+            AtomView::Add(sum) => sum.iter().try_fold(false, |held, t| Ok(self.holds_hatted(t, dropped)? | held)),
+            AtomView::Mul(product) => product.iter().try_fold(false, |held, t| Ok(self.holds_hatted(t, dropped)? | held)),
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let held = self.holds_hatted(base, dropped)?;
+                if self.holds_hatted(exponent, dropped)? || (held && !i64::try_from(exponent).is_ok_and(|n| n > 0)) {
+                    return Err(view.to_canonical_string());
+                }
+                Ok(held)
+            }
+            AtomView::Fun(f) => {
+                let held =
+                    f.iter().try_fold(false, |held, t| Ok::<_, String>(self.holds_hatted(t, dropped)? | held))?;
+                if self.is_hatted_object(view) {
+                    if held {
+                        idenso::watch::counter(INSIDE).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    return Ok(true);
+                }
+                let head = f.get_symbol();
+                let whole = || f.iter().any(|t| self.is_zero_with_hatted(t));
+                if held && !Self::carries_a_zero(head) && (!Self::takes_linearly(head) || (!dropped && whole())) {
+                    return Err(view.to_canonical_string());
+                }
+                Ok(held)
+            }
+        }
+    }
+
+    /// Condition 2 where the keys are projected: the whole term is zero when the hatted external objects are zero (a
+    /// sum inside an argument only when each of its summands is).
+    fn vanishes_with_hatted(&self, term: AtomView<'_>) -> Result<(), String> {
+        self.holds_hatted(term, true)?;
+        if self.is_zero_with_hatted(term) { Ok(()) } else { Err(term.to_canonical_string()) }
+    }
+
+    fn is_zero_with_hatted(&self, view: AtomView<'_>) -> bool {
+        match view {
+            AtomView::Num(_) | AtomView::Var(_) => false,
+            AtomView::Add(sum) => sum.iter().all(|t| self.is_zero_with_hatted(t)),
+            AtomView::Mul(product) => product.iter().any(|t| self.is_zero_with_hatted(t)),
+            AtomView::Pow(power) => self.is_zero_with_hatted(power.get_base_exp().0),
+            AtomView::Fun(f) => self.is_hatted_object(view) || f.iter().any(|t| self.is_zero_with_hatted(t)),
         }
     }
 
@@ -428,8 +527,14 @@ impl ExternalProjector {
         for term in terms {
             match self.term_kind(term) {
                 TermKind::Kept => kept.push(term.to_owned()),
-                TermKind::HattedMomentum => momentum += 1,
-                TermKind::HattedIndex => index += 1,
+                kind @ (TermKind::HattedMomentum | TermKind::HattedIndex) => {
+                    idenso::watch::hold(HATTED, self.vanishes_with_hatted(term));
+                    if kind == TermKind::HattedMomentum {
+                        momentum += 1;
+                    } else {
+                        index += 1;
+                    }
+                }
                 TermKind::Uncovered(what) => {
                     return Err(eyre::eyre!(
                         "P_ext is not defined on a full external object that is not a building block: {what}"
@@ -531,6 +636,52 @@ mod tests {
         // P(i) is a true external momentum whatever its index
         let p_hat = function!(GS.external_mom, 3, compact(h()));
         assert!(p.apply(&p_hat).unwrap().is_zero());
+    }
+
+    /// Condition 2 (test build): a hatted external object in a denominator, below a negative exponent, in a function that
+    /// is not linear or beside a surviving vector in one argument is refused by name; as a factor it is not.
+    #[test]
+    fn condition_two_names_a_hatted_object_out_of_place() {
+        let p = projector();
+        let phat = function!(GS.external_mom, 1, compact(h()));
+        let pbar = function!(GS.external_mom, 1, compact(Atom::num(4)));
+        let pihat = |v: &Atom| function!(BMHV.hat, v, mink(d(), label(3)));
+        let norm = function!(SPENSO_TAG.dot, &phat, &phat);
+        let by_apply = |a: &Atom| p.holds_hatted(a.as_view(), false);
+        for good in [&norm * 3, norm.clone().pow(Atom::num(2)), pihat(&phat)] {
+            assert_eq!(by_apply(&good), Ok(true), "{good}");
+            assert!(p.apply(&good).unwrap().is_zero(), "{good}");
+            assert_eq!(p.vanishes_with_hatted(good.as_view()), Ok(()), "{good}");
+        }
+        assert_eq!(by_apply(&function!(GS.den, 1, &pbar)), Ok(false));
+        // a sum of hatted vectors in PiHat: zero, and dropped with its term; `apply` would leave PiHat(0, ..)
+        let sum = pihat(&(&phat + function!(GS.external_mom, 2, compact(h()))));
+        assert!(by_apply(&sum).is_err());
+        assert_eq!(p.vanishes_with_hatted(sum.as_view()), Ok(()));
+        // inside a hatted object: seen and counted; refused in a denominator there too
+        let seen = || idenso::watch::counter(INSIDE).load(std::sync::atomic::Ordering::Relaxed);
+        let before = seen();
+        assert_eq!(by_apply(&pihat(&phat)), Ok(true));
+        assert!(seen() > before);
+        let on_leg = |v: &Atom| function!(BMHV.hat, v, mink(h(), hedge(1)));
+        assert_eq!(by_apply(&on_leg(&pbar)), Ok(true));
+        let below = on_leg(&(&pbar * norm.clone().pow(Atom::num(-1))));
+        assert!(by_apply(&below).is_err());
+        assert!(p.vanishes_with_hatted(below.as_view()).is_err());
+        for bad in [
+            norm.clone().pow(Atom::num(-1)),
+            function!(GS.den, 1, &norm),
+            function!(symbolica::symbol!("watch_not_linear"), &norm),
+        ] {
+            assert!(by_apply(&bad).is_err(), "{bad}");
+            assert!(p.vanishes_with_hatted(bad.as_view()).is_err(), "{bad}");
+        }
+        let mixed = function!(BMHV.bar, &phat + &pbar, mink(d(), label(3)));
+        assert_eq!(by_apply(&mixed), Ok(true));
+        assert_eq!(p.apply(&mixed).unwrap(), function!(BMHV.bar, &pbar, mink(d(), label(3))));
+        assert_eq!(p.holds_hatted(mixed.as_view(), true), Ok(true));
+        assert!(p.vanishes_with_hatted(mixed.as_view()).is_err());
+        assert!(p.vanishes_with_hatted(pbar.as_view()).is_err());
     }
 
     /// A parent's loop momentum entering a node is a paired edge's momentum or `K`: never touched.

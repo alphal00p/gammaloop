@@ -4,7 +4,7 @@
 use eyre::Result;
 use idenso::color::CS;
 use symbolica::{
-    atom::{Atom, AtomCore, AtomView},
+    atom::{Atom, AtomCore, AtomView, Symbol},
     function, symbol,
 };
 
@@ -312,6 +312,96 @@ fn written_blocks_collapse_edge_momenta() -> Result<()> {
         super::written_blocks(&bar(&p)),
         function!(super::pbar_symbol(), Atom::num(1), &mu)
     );
+    Ok(())
+}
+
+/// One name in the barred and in the hatted space is no contraction: no block is made of it, for an embedding and a
+/// momentum and for the Levi-Civita tensor and a momentum, and no key is written with it. In one space the blocks are
+/// made, also beside an open full index of that name, which stays. A slot in the full space is no partner of a barred or
+/// a hatted one.
+#[test]
+fn a_name_in_the_barred_and_in_the_hatted_space_makes_no_block() -> Result<()> {
+    use spenso::structure::representation::{BaseRepName, Minkowski};
+    test_initialise()?;
+    let gs = &crate::utils::GS;
+    let lorentz = super::super::open_contractions_tests::direct()?;
+    let hat = lorentz.hatted_dimension().expect("the scheme has one");
+    let mink = Minkowski::selfless_symbol();
+    let (four, full, hatted) = (Atom::num(4), Atom::var(gs.dim), Atom::var(hat));
+    let x = function!(gs.hedgeaind, 7, 1);
+    let mu = function!(mink, &full, function!(gs.hedgeaind, 1, 1));
+    let slot = |d: &Atom| function!(mink, d, &x);
+    let p = |d: &Atom| function!(gs.external_mom, Atom::num(1), slot(d));
+    let embedding = |head: Symbol, d: &Atom| function!(head, &mu, slot(d));
+    let tensor = |head: Symbol, first: Atom| {
+        let other = |n: i64| function!(mink, &four, function!(gs.hedgeaind, n, 1));
+        function!(head, first, other(2), other(3), other(4))
+    };
+    let bmhv = &idenso::dirac::BMHV;
+    let levi_civita = super::levi_civita_symbol();
+    let barred = function!(gs.external_mom, Atom::num(1), function!(mink, &four));
+    // the momentum that comes first in the product
+    let open = function!(gs.external_mom, Atom::num(0), slot(&full));
+    for (value, block) in [
+        (
+            embedding(bmhv.bar, &four) * p(&four),
+            function!(super::pbar_symbol(), Atom::num(1), &mu),
+        ),
+        (
+            embedding(bmhv.bar, &four) * p(&four) * &open,
+            function!(super::pbar_symbol(), Atom::num(1), &mu) * &open,
+        ),
+        (
+            embedding(bmhv.hat, &hatted) * p(&hatted),
+            function!(super::phat_symbol(), Atom::num(1), &mu),
+        ),
+        (
+            tensor(levi_civita, slot(&four)) * p(&four),
+            tensor(levi_civita, barred.clone()),
+        ),
+        (
+            tensor(levi_civita, slot(&four)) * p(&four) * &open,
+            tensor(levi_civita, barred) * &open,
+        ),
+    ] {
+        assert_eq!(super::written_blocks(&value), block, "{value}");
+    }
+    for value in [
+        embedding(bmhv.bar, &four) * p(&full),
+        embedding(bmhv.hat, &hatted) * p(&full),
+        tensor(levi_civita, slot(&four)) * p(&full),
+    ] {
+        assert_eq!(super::written_blocks(&value), value, "{value}");
+    }
+    let epsilon = *idenso::epsilon::EPSILON_SYMBOL;
+    for (value, key) in [
+        (
+            embedding(bmhv.bar, &four) * p(&hatted),
+            embedding(bmhv.bar, &four) * p(&hatted),
+        ),
+        (
+            embedding(bmhv.hat, &hatted) * p(&four),
+            embedding(bmhv.hat, &hatted) * p(&four),
+        ),
+        (
+            tensor(levi_civita, slot(&four)) * p(&hatted),
+            tensor(epsilon, slot(&four)) * p(&hatted),
+        ),
+    ] {
+        assert_eq!(super::written_blocks(&value), value, "{value}");
+        let keys = std::collections::BTreeMap::from([((0, 0), key.clone())]);
+        let _watch = crate::uv::index_guards::Watch::start("G");
+        let error = lorentz.canonical_keys(&keys).expect_err("one name in two spaces");
+        let Some(crate::uv::LorentzError::IndexName { guard, .. }) = error.downcast_ref() else {
+            panic!("{key}: {error}");
+        };
+        assert_eq!(*guard, "written_blocks", "{key}");
+        let counts = crate::uv::index_guards::counts().two_spaces;
+        for place in ["canonical", "written_blocks"] {
+            assert!(counts[place].barred_and_hatted > 0, "{key}: {place}");
+            assert_eq!(counts[place].full_and_part, 0, "{key}: {place}");
+        }
+    }
     Ok(())
 }
 

@@ -19,7 +19,7 @@
 //! full-dimensional index labels `mink(4 - 2 epsilon, .)` are labels, not
 //! scalar `epsilon`: they are kept out of the Taylor step.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{
     LazyLock, Mutex, OnceLock,
     atomic::{AtomicU64, Ordering},
@@ -39,7 +39,7 @@ use vakint::{
 
 use crate::{
     utils::{GS, W_},
-    uv::lorentz::LorentzError,
+    uv::{index_guards, lorentz::LorentzError},
 };
 
 /// The aliases of one call: alias -> (coefficient, loop count of its term,
@@ -476,19 +476,21 @@ fn product_symbol(i: i64, j: i64) -> Atom {
 }
 
 /// The loop scalar products of `view` as product symbols; `None` when a loop
-/// momentum is not in a pair of one product (an open loop index).
-fn scalarize(l: &LoopSymbols, view: AtomView<'_>) -> Option<Atom> {
+/// momentum is not in a pair of one product (an open loop index). A `clash` is
+/// a label in more than two factors: two sums with one name.
+fn scalarize(l: &LoopSymbols, view: AtomView<'_>, clash: &mut bool) -> Option<Atom> {
     match view {
         AtomView::Add(a) => {
             let mut out = Atom::Zero;
             for t in a.iter() {
-                out += scalarize(l, t)?;
+                out += scalarize(l, t, clash)?;
             }
             Some(out)
         }
         AtomView::Mul(m) => {
             let mut rest = Atom::num(1);
             let mut open: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+            let mut squares = BTreeSet::new();
             for f in m.iter() {
                 if let Some((i, n)) = loop_factor(l, f) {
                     open.entry(n).or_default().push(i);
@@ -496,18 +498,20 @@ fn scalarize(l: &LoopSymbols, view: AtomView<'_>) -> Option<Atom> {
                 }
                 if let AtomView::Pow(p) = f {
                     let (b, e) = p.get_base_exp();
-                    if let Some((i, _)) = loop_factor(l, b) {
-                        if small_int(e) != Some(2) {
+                    if let Some((i, n)) = loop_factor(l, b) {
+                        if small_int(e) != Some(2) || !squares.insert(n) {
+                            *clash = true;
                             return None;
                         }
                         rest = rest * product_symbol(i, i);
                         continue;
                     }
                 }
-                rest = rest * scalarize(l, f)?;
+                rest = rest * scalarize(l, f, clash)?;
             }
-            for (_, is) in open {
-                if is.len() != 2 {
+            for (n, is) in open {
+                if is.len() != 2 || squares.contains(&n) {
+                    *clash |= is.len() > 2 || squares.contains(&n);
                     return None;
                 }
                 rest = rest * product_symbol(is[0], is[1]);
@@ -522,9 +526,10 @@ fn scalarize(l: &LoopSymbols, view: AtomView<'_>) -> Option<Atom> {
                 return Some(product_symbol(i, i));
             }
             if loop_factor(l, b).is_some() || e.contains_symbol(l.k) {
+                *clash |= loop_factor(l, b).is_some();
                 return None;
             }
-            Some(scalarize(l, b)?.pow(e.to_owned()))
+            Some(scalarize(l, b, clash)?.pow(e.to_owned()))
         }
         _ => {
             if view.contains_symbol(l.k) {
@@ -534,6 +539,55 @@ fn scalarize(l: &LoopSymbols, view: AtomView<'_>) -> Option<Atom> {
             }
         }
     }
+}
+
+/// Whether a pair of loop momenta with one label stands in `view`, and whether one stands in a bracket: in a sum that is
+/// a factor, or below a power. `inside`: `view` is in a bracket.
+fn loop_sums(l: &LoopSymbols, view: AtomView<'_>, inside: bool, found: &mut (bool, bool)) {
+    let pair = |found: &mut (bool, bool)| *found = (true, found.1 || inside);
+    match view {
+        AtomView::Add(sum) => sum
+            .iter()
+            .for_each(|term| loop_sums(l, term, inside, found)),
+        AtomView::Mul(product) => {
+            let mut labels = BTreeSet::new();
+            for factor in product.iter() {
+                match loop_factor(l, factor) {
+                    Some((_, label)) if labels.contains(&label) => pair(found),
+                    Some((_, label)) => {
+                        labels.insert(label);
+                    }
+                    None => {
+                        let inside = inside || matches!(factor, AtomView::Add(_));
+                        loop_sums(l, factor, inside, found);
+                    }
+                }
+            }
+        }
+        AtomView::Pow(power) => {
+            let (base, _) = power.get_base_exp();
+            match loop_factor(l, base) {
+                Some(_) => pair(found),
+                None => loop_sums(l, base, true, found),
+            }
+        }
+        _ => {}
+    }
+}
+
+/// [`scalarize`], counted. A label that more than two factors of a product hold is the name of two sums, and nothing
+/// tells which two belong together: the graph is refused.
+fn scalar_form(l: &LoopSymbols, view: AtomView<'_>) -> Option<Atom> {
+    let place = "loop scalar products";
+    let (mut sums, mut clash) = ((false, false), false);
+    loop_sums(l, view, false, &mut sums);
+    index_guards::silent(place, sums);
+    let scalar = scalarize(l, view, &mut clash);
+    if clash {
+        index_guards::silent_refused(place);
+        index_guards::refuse_later(place, view, view);
+    }
+    scalar
 }
 
 /// The exponents of a monomial in the product symbols, keyed by `(i, j)`.
@@ -739,6 +793,7 @@ pub(crate) fn regular_form(coefficient: &Atom, bound: i64) -> Result<Option<Regu
     if coefficient.is_zero() {
         return Ok(None);
     }
+    index_guards::series("coefficient", coefficient.as_view())?;
     // Fast path: when the coefficient is already syntactically regular at
     // eps = 0 and fast_restore is On, compute exact Taylor coefficients directly
     // without expanding the full `scalar(eps) * tensor_structure` product.
@@ -1148,7 +1203,7 @@ pub(crate) fn loop_scalar_exponents(
         k: s.k,
         ddi: s.dot_dummy_ind,
     };
-    let scalar = scalarize(&l, monomial)?;
+    let scalar = scalar_form(&l, monomial)?;
     let symbols: Vec<((i64, i64), Atom)> = (1..=loops.max(1))
         .flat_map(|i| (i..=loops.max(1)).map(move |j| (i, j)))
         .map(|(i, j)| ((i, j), product_symbol(i, j)))
@@ -1201,6 +1256,7 @@ impl CoefficientAliases {
         if coefficient.is_zero() {
             return Ok(Atom::Zero);
         }
+        index_guards::series("coefficient", coefficient.as_view())?;
         let mut shift = 0;
         let shifted = if known_nonzero && !pole_at_zero(coefficient.as_view(), eps) {
             // Fast path for `pure_done` coefficients: already a non-empty sum
@@ -1372,7 +1428,7 @@ impl CoefficientAliases {
             if !term.vectors.is_empty() {
                 continue;
             }
-            let Some(scalar) = scalarize(&l, term.numerator.as_view()) else {
+            let Some(scalar) = scalar_form(&l, term.numerator.as_view()) else {
                 continue;
             };
             let loops = loop_count(&l, term.integral.as_view());
@@ -1792,7 +1848,8 @@ impl CoefficientAliases {
             .iter()
             .map(|(a, _, _, _, _)| a.clone())
             .collect();
-        let by_alias = value.expand().coefficient_list::<u8>(&alias_atoms);
+        let by_alias = index_guards::expand("integrated value", value.as_view())?
+            .coefficient_list::<u8>(&alias_atoms);
         let mut restored_terms: Vec<Atom> = Vec::with_capacity(by_alias.len() * 4);
         for (monomial, laurent) in by_alias {
             if monomial == Atom::num(1) {
@@ -2647,7 +2704,11 @@ mod option_c_arithmetic_tests {
             );
             assert_eq!(call.requested.fast > 0, mode == FastScalarMode::On);
             let (again, call) = ask();
-            assert_eq!((call.hits, call.requested), (3, Default::default()), "{mode:?}");
+            assert_eq!(
+                (call.hits, call.requested),
+                (3, Default::default()),
+                "{mode:?}"
+            );
             assert_eq!(value, again);
             values.push(value.expand());
         }

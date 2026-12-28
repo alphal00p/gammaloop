@@ -62,7 +62,10 @@ use symbolica::{
 
 use crate::{
     utils::GS,
-    uv::lorentz::{LorentzCtx, holds_tensor, tensor_monomials},
+    uv::{
+        index_guards::{self, Site, Store, admit, label_into_epsilon, next_name, restored_labels},
+        lorentz::{LorentzCtx, holds_tensor, tensor_monomials},
+    },
 };
 
 // The most slots a prefactor may have for the open-slot path is the
@@ -687,6 +690,13 @@ pub(crate) fn open_slot_interface(
     )
 }
 
+/// An open port of the full space that comes back in another one, counted: the value of a closed trace, the result of
+/// the algebra on a prefactor. Its partner outside is still written in the full space, so the name would stand in two.
+pub(crate) const PORT_IN_ANOTHER_SPACE: [&str; 2] = [
+    "trace value with a port in another space",
+    "prefactor result with a slot in another space",
+];
+
 /// Check that every summand of an evaluated trace `output_view` exposes exactly
 /// the input's free ports `(rep, label, dual)` with compatible dimensions:
 /// - non-Minkowski representations must match `dim` identically;
@@ -731,6 +741,8 @@ pub(crate) fn trace_output_interface_compatible(
                 && full_dims.contains(&in_dim.as_view())
                 && (out_dim.as_view() == four.as_view() || out_dim.as_view() == hat_dim)
             {
+                idenso::watch::counter(PORT_IN_ANOTHER_SPACE[0])
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 continue;
             }
             return false;
@@ -742,19 +754,6 @@ pub(crate) fn trace_output_interface_compatible(
         AtomView::Add(a) => a.iter().all(check_summand),
         other => check_summand(other),
     }
-}
-
-/// `monomial` (bound labels already in [`NORMAL_CHART`]) with every label
-/// renamed using typed slot classification ([`classify_typed_slots`]), and the
-/// inverse replacements that rename the open ones back. `None` when a concrete
-/// index, invalid slot structure, or existing `OPEN_CHART` label is present.
-fn all_labels_renamed(monomial: &Atom) -> Option<(Atom, Vec<Replacement>)> {
-    let (renamed, back) = all_labels_renamed_fast(monomial)?;
-    let back_reps: Vec<Replacement> = back
-        .into_iter()
-        .map(|(placeholder, orig)| Replacement::new(placeholder.to_pattern(), orig.to_pattern()))
-        .collect();
-    Some((renamed, back_reps))
 }
 
 /// Whether `view` is a label `uv(chart, n)`.
@@ -1309,9 +1308,9 @@ pub(crate) fn freshen_colliding_internal_labels(
     atom: &Atom,
     forbidden: &std::collections::HashSet<AtomView<'_>>,
     only_bound: bool,
-) -> Atom {
+) -> Result<Atom> {
     if forbidden.is_empty() || *atom == Atom::num(1) || atom.is_zero() {
-        return atom.clone();
+        return Ok(atom.clone());
     }
     let bound_set: Option<std::collections::HashSet<(Symbol, Atom, Atom)>> = if only_bound {
         classify_typed_slots(atom.as_view(), true).map(|s| {
@@ -1325,6 +1324,7 @@ pub(crate) fn freshen_colliding_internal_labels(
     } else {
         None
     };
+    // the names are drawn as they are met
     let mut rename: HashMap<(Symbol, Atom, Atom), Atom> = HashMap::new();
     atom.as_view().visitor(&mut |part| {
         if let AtomView::Fun(fun) = part
@@ -1344,11 +1344,7 @@ pub(crate) fn freshen_colliding_internal_labels(
                     None => true,
                 };
                 if allowed {
-                    rename.entry(key).or_insert_with(|| {
-                        use crate::numerator::aind::Aind;
-                        use spenso::structure::slot::DummyAind;
-                        Atom::from(Aind::new_dummy())
-                    });
+                    rename.entry(key).or_insert_with(next_name);
                 }
             }
             return false;
@@ -1356,13 +1352,19 @@ pub(crate) fn freshen_colliding_internal_labels(
         true
     });
     if rename.is_empty() {
-        return atom.clone();
+        return Ok(atom.clone());
     }
+    let fresh: Vec<Atom> = rename.values().cloned().collect();
+    admit(
+        Site::RestoredLabel,
+        &fresh,
+        std::iter::once(atom.as_view()).chain(forbidden.iter().copied()),
+    )?;
     let rename_views: HashMap<(Symbol, AtomView<'_>, AtomView<'_>), AtomView<'_>> = rename
         .iter()
         .map(|((rep, dim, lbl), v)| ((*rep, dim.as_view(), lbl.as_view()), v.as_view()))
         .collect();
-    atom.replace_map(|view, _, out| {
+    Ok(atom.replace_map(|view, _, out| {
         if let AtomView::Fun(fun) = view
             && fun.get_nargs() == 2
             && fun.get_symbol().has_tag(&SPENSO_TAG.representation)
@@ -1373,7 +1375,7 @@ pub(crate) fn freshen_colliding_internal_labels(
                 .add_arg(fresh)
                 .finish();
         }
-    })
+    }))
 }
 
 /// The FALLIBLE bound-only freshening of a reduced structure `atom` before it
@@ -1392,7 +1394,9 @@ pub(crate) fn freshen_colliding_internal_labels(
 ///   colliding slot inside a `Pow` (not proved safe: returning it unchanged
 ///   can capture a dummy), and on a colliding slot the classification does
 ///   not list. The caller then discards the contribution's staged results and
-///   runs its whole-contribution fallback once.
+///   runs its whole-contribution fallback once. `None` too when a fresh name
+///   clashes: the refusal waits for the end of the node
+///   ([`crate::uv::index_guards::pending`]).
 pub(crate) fn freshen_colliding_bound_labels(
     atom: &Atom,
     forbidden: &std::collections::HashSet<AtomView<'_>>,
@@ -1431,11 +1435,7 @@ pub(crate) fn freshen_colliding_bound_labels(
             Some(SlotRole::Bound) => {
                 rename
                     .entry((key.rep, key.dim, key.label))
-                    .or_insert_with(|| {
-                        use crate::numerator::aind::Aind;
-                        use spenso::structure::slot::DummyAind;
-                        Atom::from(Aind::new_dummy())
-                    });
+                    .or_insert_with(next_name);
             }
             Some(SlotRole::Open { .. }) => {}
             // a colliding `Pow` slot (`summary.in_pow_keys`) or a slot the classification does not list
@@ -1445,6 +1445,13 @@ pub(crate) fn freshen_colliding_bound_labels(
     if rename.is_empty() {
         return Some(atom.clone());
     }
+    let fresh: Vec<Atom> = rename.values().cloned().collect();
+    admit(
+        Site::Spectator,
+        &fresh,
+        std::iter::once(atom.as_view()).chain(forbidden.iter().copied()),
+    )
+    .ok()?;
     let rename_views: HashMap<(Symbol, AtomView<'_>, AtomView<'_>), AtomView<'_>> = rename
         .iter()
         .map(|((rep, dim, lbl), v)| ((*rep, dim.as_view(), lbl.as_view()), v.as_view()))
@@ -1490,6 +1497,13 @@ fn parse_result(result: &Atom, slots: usize, hat: Symbol) -> Vec<RTerm> {
                     .count()
                     == 1
             });
+            let moved = factors
+                .iter()
+                .flat_map(|f| f.ports.iter())
+                .filter(|p| slot_labels.contains(&p.label) && p.dim != Atom::var(GS.dim))
+                .count();
+            idenso::watch::counter(PORT_IN_ANOTHER_SPACE[1])
+                .fetch_add(moved as u64, std::sync::atomic::Ordering::Relaxed);
             Some(RTerm {
                 coefficient: coefficient.clone() * scalar,
                 factors,
@@ -1967,24 +1981,32 @@ pub(crate) fn all_labels_normal_form_signed(monomial: &Atom) -> (Atom, Atom, Vec
 /// Invert the `OPEN_CHART(k) -> open_back[k]` bijection inside an expression
 /// returned from memoised tensor algebra, splitting any leading numeric sign
 /// introduced by antisymmetric Levi-Civita re-sorting.
-pub(crate) fn restore_open_labels_signed(atom: &Atom, open_back: &[Atom]) -> (Atom, Atom) {
+pub(crate) fn restore_open_labels_signed(atom: &Atom, open_back: &[Atom]) -> Result<(Atom, Atom)> {
     if open_back.is_empty() || *atom == Atom::num(1) || atom.is_zero() {
-        return split_leading_num(atom);
+        return Ok(split_leading_num(atom));
     }
     let open_chart_atom = Atom::num(OPEN_CHART);
-    let restored = atom.replace_map(|view, _, out| {
-        if let AtomView::Fun(fun) = view
+    let original = |label: AtomView<'_>| {
+        if let AtomView::Fun(fun) = label
             && fun.get_symbol() == GS.uvaind
             && fun.get_nargs() == 2
             && fun.get(0) == open_chart_atom.as_view()
-            && let Ok(k) = i64::try_from(fun.get(1))
-            && k >= 0
-            && let Some(orig) = open_back.get(k as usize)
+            && let Ok(k) = usize::try_from(i64::try_from(fun.get(1)).ok()?)
         {
+            open_back.get(k)
+        } else {
+            None
+        }
+    };
+    restored_labels(Store::Monomial, atom.as_view(), |label| {
+        original(label).map(Atom::as_view)
+    })?;
+    let restored = atom.replace_map(|view, _, out| {
+        if let Some(orig) = original(view) {
             **out = orig.clone();
         }
     });
-    split_leading_num(&restored)
+    Ok(split_leading_num(&restored))
 }
 
 /// Fast 3-round Weisfeiler-Lehman renaming of ALL typed representation slots
@@ -2145,6 +2167,9 @@ pub(crate) fn prefactor_results(
                         .iter()
                         .map(|(k, v)| (k.as_view(), v.as_view()))
                         .collect();
+                    restored_labels(Store::Prefactor, value.as_view(), |label| {
+                        back_map.get(&label).copied()
+                    })?;
                     value.replace_map(|view, _, out_atom| {
                         if let AtomView::Fun(fun) = view
                             && fun.get_nargs() == 2
@@ -2160,12 +2185,14 @@ pub(crate) fn prefactor_results(
                 }
             }
             None => {
+                index_guards::count_two_spaces("monomial without a normal form", input.as_view());
                 let clock = std::time::Instant::now();
                 let value = lorentz.open_slot_algebra(input)?;
                 stat(STAT_IDENSO_NS, clock.elapsed().as_nanos() as usize);
                 value
             }
         };
+        index_guards::multiplied_out("reduced structure", result.as_view())?;
         let terms = Arc::new(parse_result(&result, slots, hat));
         // The result is the algebra of the NORMALISED monomial: its bound
         // labels are those of the key's chart, which the key fixes, so it is
@@ -2249,7 +2276,7 @@ pub(crate) static FALLBACK_COUNTS: [AtomicUsize; 2] = [AtomicUsize::new(0), Atom
 /// The scheme's algebra of one `R` term contracted with one table term's
 /// pairing (the present path's algebra on that contracted object), split
 /// into `(coefficient, structure)` pairs.
-fn reduced_fallback(
+pub(crate) fn reduced_fallback(
     lorentz: &LorentzCtx,
     r: &Arc<Vec<RTerm>>,
     index: usize,
@@ -2272,8 +2299,9 @@ fn reduced_fallback(
     } else {
         term.written.replace_multiple(&renaming)
     };
-    let contracted = (written * &table.objects).expand();
-    let reduced = match all_labels_renamed(&contracted) {
+    let contracted =
+        index_guards::expand("prefactor and table", (written * &table.objects).as_view())?;
+    let reduced = match all_labels_renamed_fast(&contracted) {
         Some((renamed, back)) => {
             let fb_key = (hat, max_split, renamed.clone());
             let found = FALLBACK_MEMO.lock().unwrap().get(&fb_key).cloned();
@@ -2299,16 +2327,28 @@ fn reduced_fallback(
             if back.is_empty() {
                 value
             } else {
+                restored_labels(Store::Fallback, value.as_view(), |label| {
+                    let known = back.iter().find(|(chart, _)| chart.as_view() == label);
+                    known.map(|(_, original)| original.as_view())
+                })?;
+                let back: Vec<Replacement> = back
+                    .iter()
+                    .map(|(chart, original)| {
+                        Replacement::new(chart.to_pattern(), original.to_pattern())
+                    })
+                    .collect();
                 value.replace_multiple(&back)
             }
         }
         None => {
             FALLBACK_COUNTS[1].fetch_add(1, Ordering::Relaxed);
+            index_guards::count_two_spaces("monomial without a normal form", contracted.as_view());
             lorentz.open_slot_algebra(&contracted)?
         }
     };
     let mut pairs = Vec::new();
-    tensor_monomials(reduced.expand().as_view(), &mut pairs);
+    let expanded = index_guards::expand("reduced structure", reduced.as_view())?;
+    tensor_monomials(expanded.as_view(), &mut pairs);
     let pairs: Arc<Vec<(Atom, Atom)>> = Arc::new(
         pairs
             .into_iter()
@@ -2317,6 +2357,18 @@ fn reduced_fallback(
     );
     stat(STAT_FALLBACK_NS, clock.elapsed().as_nanos() as usize);
     Ok(pairs)
+}
+
+/// For the planted cases of the labels put back: every stored value of the algebra, of a prefactor and of the fallback,
+/// becomes `change` of it, and the parsed results are forgotten.
+#[cfg(test)]
+pub(crate) fn change_stored(change: &dyn Fn(&Atom) -> Atom) -> [usize; 2] {
+    R_MEMO.lock().unwrap().clear();
+    [&ALGEBRA_MEMO2, &FALLBACK_MEMO].map(|memo| {
+        let mut memo = memo.lock().unwrap();
+        memo.values_mut().for_each(|value| *value = change(value));
+        memo.len()
+    })
 }
 
 /// The process-wide memo of the outcomes of an `R` (memo-held) against a
@@ -3348,6 +3400,16 @@ fn contract_factors_partially(
             if other_end.dim != dim {
                 skipped = true;
                 continue;
+            }
+            if let (Kind::Epsilon, Some(tensor)) = (&factors[o].kind, &factors[o].atom) {
+                // every factor with a Minkowski label is one of `factors`, read or opaque
+                let ports = factors.iter().flat_map(|f| &f.ports);
+                let uses = ports
+                    .filter(|p| p.label == other_end.label && p.dim == dim)
+                    .count() as u64;
+                if label_into_epsilon(&other_end.label, uses, tensor.as_view()).is_err() {
+                    return PartialContraction::Fallback;
+                }
             }
             rename_port(&mut factors[o], po, &other_end.label);
             factors.remove(m);

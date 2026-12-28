@@ -49,6 +49,12 @@ filter = "binary(campaign) or binary(records_scheme) or binary(direct_replay) or
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 [[profile.default.overrides]]
+# Products of two closed fermion loops, each compared with the product of the loops alone. The lines above 60 s are
+# ignored by default (the head of the module has the command); four full chiral corners take 375 to 680 s.
+filter = "package(gammalooprs) and test(/^uv::index_squares_tests::(two_equal|(three|four)_corners)_/)"
+slow-timeout = { period = "60s", terminate-after = 15 }
+
+[[profile.default.overrides]]
 # The four-loop graph exercises three-loop propagator reductions for each mark.
 filter = "test(/^uv::rstar::matter_tests::four_loop_/)"
 slow-timeout = { period = "60s", terminate-after = 10 }

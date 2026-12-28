@@ -25,7 +25,7 @@ use super::super::{
     depth::{self, DepthCounts, DepthTest},
     expression::RStarIntegrand,
 };
-use super::{Case, EPS, FIXED, L3_006, k, q, same};
+use super::{Case, EPS, FIXED, L3_006, LEGACY, k, q, same};
 use crate::{graph::Graph, utils::GS, uv::approx::integrated::Integrated};
 use linnet::half_edge::subgraph::SuBitGraph;
 
@@ -165,15 +165,17 @@ fn typed_root(graph: &Graph) -> Result<ClosedRootNormalization> {
 }
 
 /// One run of the closed metric root through the typed normalisation.
-fn typed(case: &Case, route: &'static str, strict: bool) -> Result<(Atom, DepthCounts)> {
+fn typed(
+    case: &Case,
+    route: &'static str,
+    strict: bool,
+    test: DepthTest,
+) -> Result<(Atom, DepthCounts)> {
     let closed_root = typed_root(&case.graph)?;
     let factor = closed_root.factor.clone();
     let routing = closed_root.external_routing.clone();
     let callback =
         move |tensor: &Atom| -> Result<Atom> { Ok(&factor * tensor.replace_multiple(&routing)) };
-    let test = DepthTest {
-        ..FIXED
-    };
     // The closed root linearises momenta factor by factor: the streamed and
     // the whole maps may differ in spelling only (compared algebraically).
     let ((value, counts), _) = crate::uv::approx::streamed::with_algebraic_check(|| {
@@ -262,17 +264,22 @@ const METRIC: &str = "spenso::{symmetric,linear,real,spenso::tensor}::g";
 const BIS: &str = "spenso::{spenso::representation,spenso::self_dual}::bis";
 const GAMMA: &str = "spenso::{linear,spenso::tensor}::gamma";
 
-/// The review's closed Dirac trace −8/(tr(γ_a γ^a) − 16), 1/ε at d = 4 − 2ε.
-fn dirac_trace_pole() -> String {
+/// The closed Dirac trace tr(γ_a γ^a) with 4-dimensional slots.
+fn dirac_trace() -> String {
     let bis = |n: usize| format!("{BIS}(4,{HEDGE}({n},1))");
     let mink = format!("{MINK}(4,{HEDGE}(85,1))");
     format!(
-        "(-8)/({GAMMA}({},{},{mink})*{GAMMA}({},{},{mink})-16)",
+        "{GAMMA}({},{},{mink})*{GAMMA}({},{},{mink})",
         bis(83),
         bis(84),
         bis(84),
         bis(83)
     )
+}
+
+/// The review's −8/(tr(γ_a γ^a) − 16), 1/ε at d = 4 − 2ε.
+fn dirac_trace_pole() -> String {
+    format!("(-8)/({}-16)", dirac_trace())
 }
 
 /// The closed metric trace T = g_ab g^ab (T − 4 = −2ε at d = 4 − 2ε).
@@ -288,6 +295,7 @@ fn typed_pair(
     case: &Case,
     route: &'static str,
     strict: bool,
+    test: DepthTest,
     data: &ClosedRootNormalization,
     callback_factor: &Atom,
 ) -> Result<(Atom, DepthCounts, usize)> {
@@ -300,9 +308,6 @@ fn typed_pair(
             seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         Ok(&factor * tensor.replace_multiple(&routing))
-    };
-    let test = DepthTest {
-        ..FIXED
     };
     let ((value, counts), _) = crate::uv::approx::streamed::with_algebraic_check(|| {
         depth::with_depth_test(test, || {
@@ -347,6 +352,46 @@ fn ensure_declined_to_error<T>(label: &str, result: &Result<(Atom, DepthCounts, 
     Ok(())
 }
 
+/// `result` must be the refusal of an index below an inverse power by the contraction of metrics
+/// (`index_guards::no_index_below` in `Integrated::contract_metrics`), and no other error: neither
+/// this guard nor R*'s own decline may stand in for the other one.
+fn ensure_index_below_refused<T>(label: &str, result: &Result<T>) -> Result<()> {
+    let Err(error) = result else {
+        return Err(eyre!("{label}: a trace below an inverse power gave a value"));
+    };
+    let text = format!("{error:#}");
+    ensure!(
+        text.contains("index name (index in a denominator, contract_metrics)"),
+        "{label}: not the refusal of an index in a denominator: {text}"
+    );
+    Ok(())
+}
+
+/// A trace without a denominator passes the contraction and must end at R*'s own decline
+/// (`opaque_projector`); with R*'s guards off (`run` with [`LEGACY`]) the same text must not end
+/// there, so that nothing else gives this answer.
+fn ensure_only_rstar_declines<T>(
+    label: &str,
+    run: impl Fn(DepthTest) -> Result<(Atom, DepthCounts, T)>,
+) -> Result<()> {
+    let guarded = run(FIXED);
+    ensure!(guarded.is_err(), "{label}: a value where R* must decline");
+    ensure_declined_to_error(label, &guarded, "opaque_projector")?;
+    let unguarded = run(LEGACY);
+    eprintln!(
+        "IRH_R8B_TRACE_UNGUARDED {label}: {}",
+        match &unguarded {
+            Ok((_, counts, _)) => format!("a value, {counts:?}"),
+            Err(error) => format!("{error:#}"),
+        }
+    );
+    ensure!(
+        !matches!(&unguarded, Err(error) if format!("{error:#}").contains("opaque_projector")),
+        "{label}: declined as opaque_projector with R*'s guards off"
+    );
+    Ok(())
+}
+
 /// `typed_root` with the declared factor multiplied by `extra`.
 fn typed_root_times(graph: &Graph, extra: &Atom) -> Result<ClosedRootNormalization> {
     let mut root = typed_root(graph)?;
@@ -357,21 +402,31 @@ fn typed_root_times(graph: &Graph, extra: &Atom) -> Result<ClosedRootNormalizati
 /// Repair RC-B1: a typed root normalisation that holds a tensor structure
 /// (here a closed Dirac trace equal to 1/ε, whose value depends on the
 /// dimension the trace is taken in) is not a typed regular form: the child
-/// route never certifies or multiplies it; it declines (`opaque_projector`)
-/// and equals the generic route. On 81a8ceab3b `excess_poles` read k = 0 and
-/// the child took it (taken=1).
+/// route never certifies or multiplies it. On 81a8ceab3b `excess_poles` read
+/// k = 0 and the child took it (taken=1).
+///
+/// The callback multiplies this factor too, so the contraction of the first
+/// remainder meets the trace before R* asks its route: below an inverse power
+/// it is refused there, by name. A trace without a denominator (here equal to 1
+/// in four dimensions) passes and ends at R*'s own decline (`opaque_projector`).
 #[test]
 fn repair_rc_b1_a_traced_typed_factor_is_never_taken() -> Result<()> {
     // lane irlin: the comparison with the removed off route is gone; the
-    // decline (now a hard error) is what this guards
+    // refusal and the decline (now a hard error) are what this guards
     let case = Case::new(L3_006, None)?;
-    let spelled = symbolica::try_parse!(&dirac_trace_pole()).map_err(|error| eyre!("{error}"))?;
-    let data = typed_root_times(&case.graph, &spelled)?;
+    let data = |text: &str| -> Result<ClosedRootNormalization> {
+        let spelled = symbolica::try_parse!(text).map_err(|error| eyre!("{text}: {error}"))?;
+        typed_root_times(&case.graph, &spelled)
+    };
+    let pole = data(&dirac_trace_pole())?;
     for strict in [false, true] {
-        let result = typed_pair(&case, "child", strict, &data, &data.factor);
-        ensure_declined_to_error(&format!("strict={strict}"), &result, "opaque_projector")?;
+        let result = typed_pair(&case, "child", strict, FIXED, &pole, &pole.factor);
+        ensure_index_below_refused(&format!("strict={strict}"), &result)?;
     }
-    Ok(())
+    let whole = data(&format!("{}/16", dirac_trace()))?;
+    ensure_only_rstar_declines("trace/16", |test| {
+        typed_pair(&case, "child", false, test, &whole, &whole.factor)
+    })
 }
 
 /// Repair RC-B1 (the independent gate's cell, helper VH 2): the graph
@@ -393,6 +448,7 @@ fn repair_rc_b1_a_traced_prefactor_in_the_typed_data_declines() -> Result<()> {
         &literal_case,
         "child",
         false,
+        FIXED,
         &literal_data,
         &literal_data.factor,
     )?;
@@ -409,7 +465,7 @@ fn repair_rc_b1_a_traced_prefactor_in_the_typed_data_declines() -> Result<()> {
     .map_err(|refused| eyre!("{refused}"))?;
     let callback_factor = contracted.replace_multiple(&data.external_routing);
     for strict in [false, true] {
-        let result = typed_pair(&case, "child", strict, &data, &callback_factor);
+        let result = typed_pair(&case, "child", strict, FIXED, &data, &callback_factor);
         ensure_declined_to_error(&format!("strict={strict}"), &result, "opaque_projector")?;
     }
     Ok(())
@@ -428,9 +484,9 @@ fn repair_rc_s1_one_projection_object() -> Result<()> {
     let case = Case::new(L3_006, None)?;
     let data = typed_root(&case.graph)?;
     let twice = &data.factor * Atom::num(2);
-    let (consistent, _, _) = typed_pair(&case, "child", false, &data, &data.factor)?;
+    let (consistent, _, _) = typed_pair(&case, "child", false, FIXED, &data, &data.factor)?;
     for strict in [false, true] {
-        let (child, counts, calls) = typed_pair(&case, "child", strict, &data, &twice)?;
+        let (child, counts, calls) = typed_pair(&case, "child", strict, FIXED, &data, &twice)?;
         ensure!(
             counts.taken >= 1 && counts.declined == 0,
             "strict={strict}: {counts:?}"
@@ -464,10 +520,12 @@ fn attack_trace() -> String {
 }
 
 /// One run of `projected_counterterm_scalar` (the typed scalar root projection given as data).
-fn attack_scalar(case: &Case, route: &'static str, factor: &Atom) -> Result<(Atom, DepthCounts)> {
-    let test = DepthTest {
-        ..FIXED
-    };
+fn attack_scalar(
+    case: &Case,
+    route: &'static str,
+    test: DepthTest,
+    factor: &Atom,
+) -> Result<(Atom, DepthCounts)> {
     let (value, counts) = depth::with_depth_test(test, || {
         depth::collect(|| {
             with_ir_hard(route, || {
@@ -485,30 +543,40 @@ fn attack_scalar(case: &Case, route: &'static str, factor: &Atom) -> Result<(Ato
     Ok((value?, counts))
 }
 
-/// IRH-ATTACK F-B (typed root from the RAW traced prefactor): the child route never takes a traced typed factor; it
-/// DECLINES (counted, `opaque_projector`, repair RC-B1) to the generic route, or the cell is refused on both routes
-/// (the 0/0 spelling −2ε/(T−4): vakint's "invalid input integral" on both). The child equals the generic route.
+/// IRH-ATTACK F-B (typed root from the RAW traced prefactor): the child route never takes a traced typed factor. A
+/// trace below an inverse power is refused by the contraction of the first remainder, before R* asks its route (the
+/// 0/0 spelling −2ε/(T−4) too); a trace without a denominator (T/4) DECLINES (`opaque_projector`, repair RC-B1).
 /// Present form, a listed limit (BATCH2-ON-STACK.md "Listed limits"; helper VH 2's PRODUCIBLE.md: no producer writes
 /// a trace into a weight): this API multiplies the factor it is GIVEN, so a raw factor whose trace has 4-dimensional
-/// slots is read at T = 4 on both routes (the +1 literal's value for the −1 spelling 1/(1+(T−4)/ε)). Beta normalises
+/// slots would be read at T = 4 (the +1 literal's value for the −1 spelling 1/(1+(T−4)/ε)). Beta normalises
 /// every weight at entry (round 8a, the trace contracted in d) and passes that one object; with the normalised data
 /// the cell equals the literal (`repair_rc_b1_a_traced_prefactor_in_the_typed_data_declines`; helper VH 2's beta
 /// cells y-pt-*/a-tr-pf-*, 20261122T1343Z-attack-r8b-repair).
 #[test]
 fn irh_attack_typed_root_with_a_traced_prefactor_declines() -> Result<()> {
     // lane irlin: the off route is removed; the literal is taken, the traced
-    // spellings decline (a hard error) or are refused
+    // spellings are refused or decline (a hard error)
     let t = attack_trace();
     let cells = [
         ("literal+1", "1".to_owned()),
         ("trace-cross", format!("1/(1+({t}-4)/{EPS})")),
         ("trace-one", format!("-2*{EPS}/({t}-4)")),
+        ("trace/4", format!("({t})/4")),
     ];
     let mut failures = Vec::new();
     for (name, factor) in cells.iter() {
         let dot = times(L3_006, "graph", "numerator_prefactor", factor);
         let case = Case::new(&dot, None)?;
-        let child = typed(&case, "child", false).map(|(value, counts)| (value, counts, ()));
+        let run = |test: DepthTest| {
+            typed(&case, "child", false, test).map(|(value, counts)| (value, counts, ()))
+        };
+        if *name == "trace/4" {
+            if let Err(error) = ensure_only_rstar_declines(name, run) {
+                failures.push(format!("{error:#}"));
+            }
+            continue;
+        }
+        let child = run(FIXED);
         eprintln!(
             "IRH_ATTACK_CELL typed prefactor {name} child={:?}",
             child
@@ -521,9 +589,7 @@ fn irh_attack_typed_root_with_a_traced_prefactor_declines() -> Result<()> {
                 Ok((_, counts, _)) if counts.taken > 0 => {}
                 other => failures.push(format!("{name}: the literal is not taken: {:?}", other.as_ref().map(|(_, c, _)| c).map_err(|e| format!("{e:#}")))),
             }
-        } else if *name == "trace-one" && child.is_err() {
-            // refused before the IR route (vakint's invalid input), or declined
-        } else if let Err(error) = ensure_declined_to_error(name, &child, "opaque_projector") {
+        } else if let Err(error) = ensure_index_below_refused(name, &child) {
             failures.push(format!("{error:#}"));
         }
     }
@@ -532,30 +598,35 @@ fn irh_attack_typed_root_with_a_traced_prefactor_declines() -> Result<()> {
 }
 
 /// IRH-ATTACK F-B at the public typed scalar entry (`projected_counterterm_scalar`): a factor −1 spelled through a
-/// closed metric trace. Present form: the child DECLINES it (`opaque_projector`, repair RC-B1: a traced factor is not
-/// a closed scalar) and equals the generic route; both multiply the factor as given (T = 4 with 4-dimensional slots:
-/// the +1 value for both spellings). Listed limit as above: the caller passes a normalised factor (beta does).
+/// closed metric trace below an inverse power is refused by the contraction of the first remainder; the trace without
+/// a denominator (T/4) DECLINES (`opaque_projector`, repair RC-B1: a traced factor is not a closed scalar). Listed
+/// limit as above: the caller passes a normalised factor (beta does).
 #[test]
 fn irh_attack_typed_scalar_api_with_a_traced_factor_declines() -> Result<()> {
     // lane irlin: the off route is removed; the +1 factor is taken, the traced
-    // spellings decline (a hard error)
+    // spellings are refused or decline (a hard error)
     let t = attack_trace();
     let case = Case::new(L3_006, None)?;
     let parse = |text: &str| -> Result<Atom> {
         symbolica::try_parse!(text).map_err(|error| eyre!("{text}: {error}"))
     };
-    let (_, plus_one) = attack_scalar(&case, "child", &Atom::num(1))?;
+    let (_, plus_one) = attack_scalar(&case, "child", FIXED, &Atom::num(1))?;
     ensure!(plus_one.taken >= 1, "the +1 factor is not taken: {plus_one:?}");
     let mut failures = Vec::new();
     for (name, text) in [
         ("trace-cross", format!("1/(1+({t}-4)/{EPS})")),
         ("trace-form", format!("{EPS}/({EPS}+{t}-4)")),
     ] {
-        let factor = parse(&text)?;
-        let child = attack_scalar(&case, "child", &factor).map(|(value, counts)| (value, counts, ()));
-        if let Err(error) = ensure_declined_to_error(name, &child, "opaque_projector") {
+        let child = attack_scalar(&case, "child", FIXED, &parse(&text)?);
+        if let Err(error) = ensure_index_below_refused(name, &child) {
             failures.push(format!("{error:#}"));
         }
+    }
+    let quarter = parse(&format!("({t})/4"))?;
+    if let Err(error) = ensure_only_rstar_declines("trace/4", |test| {
+        attack_scalar(&case, "child", test, &quarter).map(|(value, counts)| (value, counts, ()))
+    }) {
+        failures.push(format!("{error:#}"));
     }
     ensure!(failures.is_empty(), "{failures:#?}");
     Ok(())

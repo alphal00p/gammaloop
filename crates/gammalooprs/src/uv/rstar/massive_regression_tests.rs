@@ -34,6 +34,7 @@ use crate::{
     uv::{
         UVgenerationSettings,
         approx::streamed::{CheckTally, with_algebraic_check},
+        index_guards_tests::refused,
     },
 };
 
@@ -362,10 +363,23 @@ fn numerator_straddling_a_one_vertex_reducible_subgraph() -> Result<()> {
     assert_identity_with_numerators(N4)
 }
 
-/// n5 ([`N5`]), linearisation off.
+/// The refusal of the check `siblings` ([`crate::uv::index_guards::siblings`])
+/// for the index of n5. The numerator has one index on two lines without a
+/// common vertex, which no Feynman rule writes. It stands once in the value of
+/// each bubble and is summed over in their product; the check compares the
+/// indices of the two values and does not count them.
+fn assert_siblings_refuse<T: std::fmt::Debug>(result: Result<T>) {
+    let (guard, _, _, label, _) = refused(result);
+    let index = function!(GS.edgeaind, 4000, 1);
+    assert_eq!((guard, label), ("siblings", index.to_canonical_string()));
+}
+
+/// n5 ([`N5`]), linearisation off. Production's value is right here, and the
+/// check that refuses this numerator is stricter than needed.
+/// A control: the check is older than this expectation.
 #[test]
-fn numerator_straddling_a_disconnected_spinney() -> Result<()> {
-    assert_identity_with_numerators(N5)
+fn numerator_straddling_a_disconnected_spinney() {
+    assert_siblings_refuse(assert_identity_with_numerators(N5));
 }
 
 /// n1 ([`N1`]), linearisation on.
@@ -386,20 +400,12 @@ fn numerator_straddling_a_one_vertex_reducible_subgraph_linearized() -> Result<(
     assert_identity_with_numerators_linearized(N4).map(drop)
 }
 
-/// n5 ([`N5`]), linearisation on. Its factor-by-factor momentum routing is
-/// spelled differently from the whole map's (the stream check that stopped
-/// the default-on run before both pole assertions); here that linearised
-/// spelling is what the forest and R* poles are computed from.
+/// n5 ([`N5`]), linearisation on. Production's value is right here, and the
+/// check that refuses this numerator is stricter than needed.
+/// A control: the check is older than this expectation.
 #[test]
-fn numerator_straddling_a_disconnected_spinney_linearized() -> Result<()> {
-    let tally = assert_identity_with_numerators_linearized(N5)?;
-    let (_, algebraic) = tally["momentum_routing"];
-    assert!(
-        algebraic > 0,
-        "n5: the linearised momentum routing is now spelled as the whole map's; \
-         this test no longer exercises a different spelling than the off-mode test"
-    );
-    Ok(())
+fn numerator_straddling_a_disconnected_spinney_linearized() {
+    assert_siblings_refuse(assert_identity_with_numerators_linearized(N5));
 }
 
 /// `power_distributions` with a line of power 0: no underflow, the absent

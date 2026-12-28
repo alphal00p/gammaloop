@@ -20,6 +20,7 @@ use crate::{
     uv::{
         ApproximationType, UltravioletGraph,
         approx::{ForestNodeLike, Rooted, UVCtx, integrated::IntegratedCts},
+        index_guards,
         lorentz::LorentzCtx,
         marker::{UvMarker, UvOperation},
     },
@@ -308,6 +309,9 @@ fn grow<S: super::ForestNodeLike>(
 
     let denominator_stage = StageSpan::new("gamma.local.feynman_denominator");
     t_arg /= graph.denominator(&reduced, ctx.model, |_| 1);
+    let child = integrand.atom().as_view();
+    index_guards::port_spaces("child value", child);
+    index_guards::ports("child times numerator", [child, t_arg.as_view()]);
     let input = integrand.atom() * t_arg;
     drop(denominator_stage);
 
@@ -327,6 +331,10 @@ fn local_cooking() -> CookSettings {
 /// ([`LorentzCtx::local_algebra`]: gamma-matrix and epsilon-tensor
 /// simplification in the conventional scheme).
 pub(crate) fn contract_to_dots(expression: &Atom, algebra: &AlgebraSettings) -> Result<Atom> {
+    index_guards::no_index_below(
+        "index in a denominator, contract_to_dots",
+        expression.as_view(),
+    )?;
     let cooking = local_cooking();
     let contracted = SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view())?)?
         .simplify_algebra(algebra)?;
@@ -514,6 +522,10 @@ fn contract_truncated(
         AtomView::Mul(product) => product.iter().map(|factor| factor.to_owned()).collect(),
         _ => vec![rescaled.clone()],
     };
+    index_guards::silent(
+        "order of a factor",
+        idenso::copies::sums(rescaled.as_view()),
+    );
     let cooking = local_cooking();
     let mut leading_orders = Vec::with_capacity(factors.len());
     let mut cached_laurent: Vec<Option<Vec<(i64, Atom)>>> = Vec::with_capacity(factors.len());
@@ -526,6 +538,9 @@ fn contract_truncated(
             cached_laurent.push(None);
             continue;
         }
+        // The leading order is read behind an expansion: orders that cancel wrongly there would make a zero of the
+        // factor, or cut the product off too early.
+        index_guards::silent_multiplied_out("order of a factor", factor.as_view())?;
         if let Some(mut ords) = laurent_orders(factor.as_view(), GS.rescale) {
             ords.sort_by_key(|(e, _)| *e);
             ords.retain(|(_, c)| !c.is_zero() && !c.expand().is_zero());
@@ -567,6 +582,7 @@ fn contract_truncated(
 
     let mut scalars = Atom::num(1);
     let mut networks = vec![(0, Atom::num(1))];
+    let mut split = index_guards::SplitProduct::default();
     for ((factor, leading), precomputed) in factors
         .iter()
         .zip(&leading_orders)
@@ -593,6 +609,9 @@ fn contract_truncated(
                 .logical_slots()
                 .is_empty()
         };
+        if has_rep {
+            split.factor(factor.as_view(), open);
+        }
         if !open {
             // Scalars, including the denominators, join the final series.
             scalars *= factor;
@@ -604,6 +623,7 @@ fn contract_truncated(
             }
             continue;
         }
+        index_guards::series("series of the Taylor step", factor.as_view())?;
         let mut orders = Vec::new();
         if let Some(ords) = precomputed {
             let max_exp = leading + depth;
@@ -654,7 +674,8 @@ fn contract_truncated(
         }
         networks = next;
     }
-
+    // the open factors are contracted without the others: a label of both kinds would be counted by neither
+    split.check()?;
     let mut contracted = Atom::Zero;
     for (_, network) in &networks {
         contracted += contract_to_dots(network, algebra)?;
@@ -667,7 +688,7 @@ fn contract_truncated(
 /// `rescaled` in the rescaling parameter, contracted to dot products with
 /// `algebra` (the local algebra of the Lorentz scheme,
 /// [`LorentzCtx::local_algebra`]) and evaluated at unit scale.
-fn taylor_at_unit_scale(
+pub(crate) fn taylor_at_unit_scale(
     rescaled: &Atom,
     algebra: &AlgebraSettings,
     extra_order: i64,
@@ -680,6 +701,7 @@ fn taylor_at_unit_scale(
     drop(contraction_stage);
 
     let series_stage = StageSpan::new("gamma.local.taylor_series");
+    index_guards::series("series of the Taylor step", contracted.as_view())?;
     let series = contracted
         .series(GS.rescale, Atom::Zero, extra_order)
         .unwrap()
@@ -882,7 +904,7 @@ mod tests {
     use spenso::{
         network::tags::SPENSO_TAG,
         shadowing::{cyclic, trace},
-        structure::representation::{Minkowski, RepName},
+        structure::representation::{BaseRepName, Minkowski, RepName},
     };
 
     use crate::{
@@ -1168,17 +1190,9 @@ mod tests {
         Ok(())
     }
 
-    fn growth_parity_case(
-        external_pdg: i64,
-        loops: usize,
-        rule: &str,
-        nested: bool,
-        repetitions: usize,
-        integrate: bool,
-    ) -> Result<()> {
-        test_initialise()?;
-        let model = load_generic_model("sm");
-        let settings = UVgenerationSettings {
+    /// The settings of the growth cases.
+    fn growth_settings() -> UVgenerationSettings {
+        UVgenerationSettings {
             renormalization_prescription: RenormalizationPrescriptionSettings {
                 log_divergent: ApproximationType::PolePart,
                 massive_power_divergent: ApproximationType::PolePart,
@@ -1192,7 +1206,18 @@ mod tests {
                 ..Default::default()
             },
             ..Default::default()
-        };
+        }
+    }
+
+    /// The first graph of the process with its plan and its catalogue, and the place of a one-loop child if `nested`.
+    fn growth_fixture(
+        model: &crate::model::Model,
+        settings: &UVgenerationSettings,
+        external_pdg: i64,
+        loops: usize,
+        rule: &str,
+        nested: bool,
+    ) -> Result<(Graph, RStarPlan, Vec<Spinney>, Option<usize>)> {
         let options = GenerationOptions::default()
             .with_loop_count(loops, loops)?
             .max_vertices(2 * loops)
@@ -1213,11 +1238,11 @@ mod tests {
                 .iter_edges()
                 .find_map(|(pair, edge, _)| pair.is_paired().then_some(edge))
                 .unwrap();
-            let plan = RStarPlan::new(&graph, &model, mark, &settings)?;
+            let plan = RStarPlan::new(&graph, model, mark, settings)?;
             let catalogue = graph.classified_spinneys(
                 &plan.support,
-                &model,
-                &settings,
+                model,
+                settings,
                 &graph.loop_momentum_basis,
             )?;
             let child = catalogue.iter().position(|spinney| {
@@ -1234,8 +1259,22 @@ mod tests {
                 break;
             }
         }
+        fixture.ok_or_else(|| eyre!("no growth fixture for {rule} at {loops} loops"))
+    }
+
+    fn growth_parity_case(
+        external_pdg: i64,
+        loops: usize,
+        rule: &str,
+        nested: bool,
+        repetitions: usize,
+        integrate: bool,
+    ) -> Result<()> {
+        test_initialise()?;
+        let model = load_generic_model("sm");
+        let settings = growth_settings();
         let (graph, plan, catalogue, child) =
-            fixture.ok_or_else(|| eyre!("no growth fixture for {rule} at {loops} loops"))?;
+            growth_fixture(&model, &settings, external_pdg, loops, rule, nested)?;
         let overall = catalogue
             .iter()
             .find(|spinney| spinney.filter() == &plan.support)
@@ -1547,6 +1586,63 @@ mod tests {
         let pulled = pull_rescale_out_of_multilinear_heads(&rescaled);
         assert_eq!(taylor_at_unit_scale(&pulled, &algebra, 0)?, expected);
         Ok(())
+    }
+
+    /// The value of a child and the numerator around it with one name for a sum in each: the step that sets the closed
+    /// factors aside refuses it.
+    #[test]
+    fn one_name_in_a_child_and_in_the_numerator_is_refused() -> Result<()> {
+        use crate::uv::open_places_tests::{Case, check, full, name, q, x};
+        test_initialise()?;
+        let model = load_generic_model("sm");
+        let settings = growth_settings();
+        let (graph, plan, catalogue, _) = growth_fixture(&model, &settings, 2, 1, "V_135", false)?;
+        let overall = catalogue
+            .iter()
+            .find(|spinney| spinney.filter() == &plan.support)
+            .unwrap();
+        let empty = Spinney::empty(&graph);
+        let node = |spinney| ForestNode {
+            spinney,
+            topo_order: 0,
+        };
+        let (current, given) = (node(overall), node(&empty));
+        let ctx = UVCtx::new(&graph, &model, &settings);
+        let lmb = uv_lmb(&ctx, &current, &given)?;
+        let around = grow(&Full4dCts(Atom::one()), &ctx, &current, &given, &lmb)?;
+        let mut slots: std::collections::BTreeMap<String, (Atom, usize)> = Default::default();
+        around.as_view().visitor(&mut |part| {
+            if let AtomView::Fun(f) = part
+                && f.get_symbol() == Minkowski::selfless_symbol()
+                && f.get_nargs() == 2
+            {
+                let slot = slots.entry(part.to_canonical_string());
+                slot.or_insert_with(|| (part.to_owned(), 0)).1 += 1;
+            }
+            true
+        });
+        println!("the slots of the numerator: {slots:?}");
+        let (own, _) = slots
+            .into_values()
+            .find(|(_, times)| *times == 2)
+            .ok_or_else(|| eyre!("no summed index in {around}"))?;
+        let read = |value: &Atom| Ok(value.expand());
+        let grown = |child: Atom| -> Result<Atom> {
+            let grown = grow(&Full4dCts(child), &ctx, &current, &given, &lmb)?;
+            Ok(t(&grown, &ctx, &current, &given)?.atom().clone())
+        };
+        let slot = |one: bool| if one { own.clone() } else { full(&name(97)) };
+        check(&[
+            Case::new("a square in the child", "split_product", &read, |one| {
+                grown(q(1, slot(one)).pow(2))
+            }),
+            Case::new(
+                "a closed sum in the child",
+                "split_product_inside",
+                &read,
+                |one| grown(q(1, slot(one)) * q(2, slot(one)) + x()),
+            ),
+        ])
     }
 
     /// The extra order of the root (D2A, `root_extra_taylor_order`) reaches

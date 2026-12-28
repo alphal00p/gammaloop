@@ -1370,8 +1370,17 @@ pub(crate) mod repo_adapter {
     pub(crate) const FAST_CHECKED: usize = 3;
     pub(crate) const FAST_MISMATCH: usize = 4;
 
+    /// The two refusals behind which Vakint's own tensor reduction runs, for the line of each graph.
+    pub(crate) const REFUSED: [(usize, &str); 2] = [
+        (FAST_REFUSED_GATE, "fast table refused: integral or settings"),
+        (FAST_REFUSED_GRAMMAR, "fast table refused: grammar"),
+    ];
+
     pub(crate) fn stat(index: usize) {
         FAST_STATS[index].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some((_, name)) = REFUSED.iter().find(|(refused, _)| *refused == index) {
+            idenso::watch::counter(name).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub(crate) fn stats() -> [usize; 5] {

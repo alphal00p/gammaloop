@@ -9,20 +9,24 @@
 //! reduction cooks and uncooks again; this test sees it.
 //!
 //! Also here, on the same labels: the admission's search for a line index in
-//! dimension 4 ([`barred_line_slot`]).
+//! dimension 4 ([`barred_line_slot`]) and for a tensor that the scheme does
+//! not read ([`unread_tensor`]).
 
 use eyre::Result;
 use idenso::{
     CookMode, CookSettings,
     dirac::{BMHV, BmhvSpaces},
 };
-use spenso::structure::representation::{BaseRepName, Minkowski, RepName};
+use spenso::{
+    network::tags::SPENSO_TAG,
+    structure::representation::{BaseRepName, Minkowski, RepName},
+};
 use symbolica::{
     atom::{Atom, AtomCore, AtomView},
     function, symbol,
 };
 
-use super::{LorentzError, barred_line_slot, embed_loop_momenta};
+use super::{LorentzError, barred_line_slot, embed_loop_momenta, unread_tensor};
 use crate::{
     initialisation::test_initialise,
     utils::{GS, W_},
@@ -128,6 +132,9 @@ fn gamma(slot: Atom) -> Atom {
 /// An index of a line in dimension 4 is found at any depth of a numerator (the
 /// label `edge(..)` in the numerator of an edge only), and the refusal names its
 /// place, the slot and the setting that admits it.
+/// It asks the reader of the indices alone and passes too if the admission of a
+/// graph does not call it; `bmhv_refuses_a_line_index_in_dimension_four_by_name`
+/// asks that.
 #[test]
 fn a_line_index_in_dimension_four_is_found() -> Result<()> {
     test_initialise()?;
@@ -165,10 +172,87 @@ fn a_line_index_in_dimension_four_is_found() -> Result<()> {
     Ok(())
 }
 
+/// A tensor, a vector or a scalar product in the data of a declared scalar or in a denominator is refused at any depth of a
+/// numerator, by the name of the place, and so is a colour index in the data of a scalar. Not refused: an ordinary
+/// function of a scalar product, natural powers, scalars and colour representations in either place, and scalar products
+/// themselves.
+#[test]
+fn a_tensor_in_a_scalar_or_in_a_denominator_is_refused() -> Result<()> {
+    test_initialise()?;
+    let full = |label: Atom| mink(Atom::var(GS.dim), label);
+    let compact = |dimension: Atom| function!(GS.emr_mom, 3, Minkowski {}.to_symbolic([dimension]));
+    let dot = |dimension: Atom| {
+        function!(
+            SPENSO_TAG.dot,
+            compact(dimension.clone()),
+            compact(dimension)
+        )
+    };
+    let square = dot(Atom::var(GS.dim));
+    let embedding = function!(BMHV.hat, full(label("a")), full(label("a")));
+    let scalar = |data: &Atom| function!(symbol!("uv_embed_test::F"; Scalar), data);
+    let m = label("m");
+    let coloured = function!(
+        SPENSO_TAG.tensor_symbol("uv_embed_test::T"),
+        idenso::cof!(3, label("i"))
+    );
+    let (data, below) = (
+        "the data of a scalar",
+        "a denominator, or a power that is no natural number",
+    );
+    for (text, place) in [
+        (scalar(&embedding), data),
+        (scalar(&square), data),
+        (scalar(&function!(GS.emr_mom, 3, full(hedge(8)))), data),
+        (scalar(&gamma(full(hedge(8)))), data),
+        (scalar(&bis(hedge(3))), data),
+        (scalar(&coloured), data),
+        (scalar(&(&coloured + 1)), data),
+        (square.pow(-1), below),
+        ((&square - dot(Atom::num(4))).pow(-1), below),
+        (function!(GS.emr_mom, 3, full(hedge(8))).pow(-2), below),
+        (square.pow(Atom::num((1, 2))), below),
+        (square.pow(&m), below),
+    ] {
+        for value in [
+            text.clone(),
+            &m * &text + 2,
+            function!(symbol!("uv_embed_test::f"), &text),
+        ] {
+            let refused = unread_tensor("edge 3".into(), &value);
+            assert_eq!(
+                refused,
+                Err(LorentzError::UnreadTensor {
+                    site: "edge 3".into(),
+                    place,
+                    part: text.to_canonical_string(),
+                }),
+                "{value}"
+            );
+        }
+    }
+    let colour = scalar(&symbolica::parse!("spenso::cof(3)"));
+    for value in [
+        square.clone(),
+        square.pow(2),
+        function!(symbol!("uv_embed_test::f"), &square),
+        embedding.clone(),
+        scalar(&m) * &square,
+        &square / (&m + 1),
+        &square * colour.pow(-1),
+    ] {
+        assert_eq!(unread_tensor("edge 3".into(), &value), Ok(()), "{value}");
+    }
+    Ok(())
+}
+
 /// Not found: line indices in the full and in the hatted dimension, the right
 /// form of a barred vertex (a full line index embedded by `PiBar`), spinor
 /// indices of a line, and dimension 4 with a vertex index, a symbol or no
 /// index.
+/// It asks the reader of the indices alone and passes too if the admission of a
+/// graph does not call it; `bmhv_refuses_a_line_index_in_dimension_four_by_name`
+/// asks that.
 #[test]
 fn other_indices_in_dimension_four_are_not_line_indices() -> Result<()> {
     test_initialise()?;
@@ -193,6 +277,9 @@ fn other_indices_in_dimension_four_are_not_line_indices() -> Result<()> {
 /// an index of the line, wherever else it stands there; with another head in the
 /// place of `PiBar` it is, and so is a first port in dimension 4, the target of
 /// such a `PiBar`, and a target with the label `hedge(..)`.
+/// It asks the reader of the indices alone and passes too if the admission of a
+/// graph does not call it; `bmhv_refuses_a_line_index_in_dimension_four_by_name`
+/// asks that.
 #[test]
 fn the_target_of_an_embedding_is_not_a_line_index() -> Result<()> {
     test_initialise()?;

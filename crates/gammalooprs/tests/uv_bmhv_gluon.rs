@@ -51,12 +51,12 @@ use gammalooprs::{
 };
 use idenso::{
     CookMode, CookSettings,
-    dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings},
+    dirac::{BMHV, BmhvSpaces, GammaScheme, GammaSimplifySettings},
     tensor::{AlgebraSettings, SymbolicTensor},
 };
 use linnet::half_edge::involution::EdgeIndex;
 use spenso::{
-    network::library::symbolic::ETS,
+    network::{library::symbolic::ETS, tags::SPENSO_TAG},
     structure::representation::{BaseRepName, Minkowski, RepName},
 };
 use symbolica::{
@@ -463,6 +463,7 @@ fn bmhv_one_loop_gluon_self_energies_in_barred_slots() {
 /// The one-loop Yang-Mills graphs in split spaces are admitted without
 /// `barred_line_indices`; every BMHV key equals the conventional key of the
 /// same graph.
+/// A control: the graphs were admitted and had these keys before the refusal of a barred index of a line.
 #[test]
 fn bmhv_one_loop_gluon_self_energies_in_split_spaces() {
     test_initialise().unwrap();
@@ -504,9 +505,8 @@ fn refusal(graph: &Graph, model: &Model, settings: &UVgenerationSettings) -> Lor
 fn bmhv_refuses_a_line_index_in_dimension_four_by_name() {
     test_initialise().unwrap();
     let model = sm(true);
-    let slot = |dimension: Atom| {
-        Minkowski {}.to_symbolic([dimension, function!(GS.hedgeaind, 2, 1)])
-    };
+    let slot =
+        |dimension: Atom| Minkowski {}.to_symbolic([dimension, function!(GS.hedgeaind, 2, 1)]);
     let (full, barred) = (slot(Atom::var(ufo("d"))), slot(Atom::num(4)));
     let expected = LorentzError::BarredLineIndex {
         site: "edge 2".into(),
@@ -541,6 +541,102 @@ fn bmhv_refuses_a_line_index_in_dimension_four_by_name() {
         .collect();
     sites.sort();
     assert_eq!(sites, ["vertex V_35", "vertex V_36", "vertex V_37"]);
+}
+
+/// The one-loop Yang-Mills graphs in split spaces with a factor at line 2 that the scheme does not read: the inverse of a
+/// scalar product, and a declared scalar with an embedding. The refusal names the line, the place and the part.
+#[test]
+fn bmhv_refuses_a_tensor_in_a_scalar_or_in_a_denominator_by_name() {
+    test_initialise().unwrap();
+    let model = sm(true);
+    let d = Atom::var(ufo("d"));
+    let momentum = function!(GS.emr_mom, 2, Minkowski {}.to_symbolic([d.clone()]));
+    let slot = Minkowski {}.to_symbolic([d, Atom::var(symbol!("uv_bmhv_gluon::a"))]);
+    let factors = [
+        (
+            "a denominator, or a power that is no natural number",
+            function!(SPENSO_TAG.dot, &momentum, &momentum).pow(-1),
+        ),
+        (
+            "the data of a scalar",
+            function!(
+                symbol!("uv_bmhv_gluon::F"; Scalar),
+                function!(BMHV.hat, &slot, &slot)
+            ),
+        ),
+    ];
+    for (place, factor) in &factors {
+        let graphs = gluon_self_energies(&model, LorentzSpaces::Split, &YANG_MILLS, 1, true);
+        assert!(!graphs.is_empty());
+        for mut graph in graphs {
+            let numerator = &mut graph.underlying[EdgeIndex::from(2)].num.value;
+            *numerator = &*numerator * factor;
+            let expected = LorentzError::UnreadTensor {
+                site: "edge 2".into(),
+                place,
+                part: factor.to_canonical_string(),
+            };
+            assert_eq!(refusal(&graph, &model, &bmhv(false)), expected);
+        }
+    }
+}
+
+/// A colour index in the data of a declared scalar, `F(T(coad(8, c), coad(8, c)))`, in the numerator of a vertex is refused
+/// by the admission too. The algebra behind it would refuse the index, but the steps between them give a summed index
+/// another name wherever it stands.
+#[test]
+fn bmhv_refuses_a_colour_index_in_the_data_of_a_scalar_by_name() {
+    test_initialise().unwrap();
+    let model = sm(true);
+    let c = idenso::coad!(8, symbol!("uv_bmhv_gluon::c"));
+    let tensor = SPENSO_TAG.tensor_symbol("uv_bmhv_gluon::T");
+    let factor = function!(
+        symbol!("uv_bmhv_gluon::F"; Scalar),
+        function!(tensor, &c, &c)
+    );
+    let graphs = gluon_self_energies(&model, LorentzSpaces::Split, &["V_36"], 1, false);
+    assert_eq!(graphs.len(), 1);
+    let mut graph = graphs[0].clone();
+    let (_, _, vertex) = graph.underlying.iter_nodes_mut().next().expect("a vertex");
+    vertex.num.value = &vertex.num.value * &factor;
+    let expected = LorentzError::UnreadTensor {
+        site: "vertex V_36".into(),
+        place: "the data of a scalar",
+        part: factor.to_canonical_string(),
+    };
+    assert_eq!(refusal(&graph, &model, &bmhv(false)), expected);
+}
+
+/// A scalar product in the data of a declared scalar, in each weight of the graph: the admission of the numerators does not
+/// read the weights, the test of the weights finds the tensor in the data.
+#[test]
+fn bmhv_refuses_a_tensor_in_a_scalar_of_a_weight_by_name() {
+    test_initialise().unwrap();
+    let model = sm(true);
+    let momentum = function!(
+        GS.external_mom,
+        0,
+        Minkowski {}.to_symbolic([Atom::var(ufo("d"))])
+    );
+    let factor = function!(
+        symbol!("uv_bmhv_gluon::F"; Scalar),
+        function!(SPENSO_TAG.dot, &momentum, &momentum)
+    );
+    let graphs = gluon_self_energies(&model, LorentzSpaces::Split, &["V_36"], 1, false);
+    for weight in ["projector", "numerator_prefactor", "overall_factor"] {
+        let mut graph = graphs[0].clone();
+        let place = match weight {
+            "projector" => &mut graph.global_prefactor.projector,
+            "numerator_prefactor" => &mut graph.global_prefactor.num,
+            _ => &mut graph.overall_factor,
+        };
+        *place = &*place * &factor;
+        let expected = LorentzError::DimensionInPrefactor {
+            weight: weight.into(),
+            class: "tensor".into(),
+        };
+        assert_eq!(refusal(&graph, &model, &bmhv(false)), expected);
+    }
 }
 
 /// The recorded case: the two-loop gluon self-energies with four three-gluon

@@ -22,7 +22,11 @@ use spenso::{
         tags::SPENSO_TAG,
     },
     shadowing::symbolica_utils::LogPrint,
-    structure::representation::{BaseRepName, Minkowski, RepName},
+    structure::{
+        IndexedStructure,
+        representation::{BaseRepName, Minkowski, RepName},
+        slot::ParseableAind,
+    },
 };
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol},
@@ -48,6 +52,7 @@ use crate::{
     uv::{
         ApproximationType, UltravioletGraph,
         approx::{ForestNodeLike, Rooted, UVCtx, counts, local_4d::Local4dCts, streamed},
+        index_guards,
         lorentz::{LorentzCtx, SpectatorAliases},
         marker::{UvMarker, UvOperation},
         settings::VakintSettings,
@@ -201,6 +206,7 @@ impl IntegratedCts {
         let mut scale_power = 0;
         let mut any = false;
         let mut windows = Vec::new();
+        let mut values = Vec::new();
         for (factor, constant) in factors {
             any = true;
             // each factor's window as the product takes it: its poles (truncated below eps^0) and,
@@ -215,14 +221,17 @@ impl IntegratedCts {
             if let Some(constant) = constant {
                 value += constant;
             }
-            product *= value;
+            product *= &value;
+            values.push(value);
             scale_power += factor.scale_power;
         }
         if !any {
             return Err(eyre!("a factorized integrated counterterm cannot be empty"));
         }
+        index_guards::siblings(values.iter().map(Atom::as_view))?;
+        let product = index_guards::expand("product of siblings", product.as_view())?;
         Ok(Self {
-            expansion: series_guarded(&product.expand(), depth, dimensions)?,
+            expansion: series_guarded(&product, depth, dimensions)?,
             scale_power,
             window: Window::of_product(windows),
         })
@@ -281,6 +290,7 @@ pub(crate) fn series_guarded(
     depth: usize,
     dimensions: &[Symbol],
 ) -> Result<Series<AtomField>> {
+    index_guards::series("series in epsilon", expr.as_view())?;
     let expr = Integrated::regulated_for_expansion_guarded(
         expr,
         GS.dim_epsilon,
@@ -436,7 +446,12 @@ fn has_unexpanded_shared_slot_product(view: AtomView<'_>) -> bool {
 
 /// The tensor and Dirac algebra of the Lorentz scheme
 /// ([`LorentzCtx::pre_integration_algebra`]), then dot products.
+#[track_caller]
 pub(crate) fn simplify(integrand: &Atom, algebra: &AlgebraSettings) -> Result<Atom> {
+    let _frame = idenso::index_watch::word_powers::frame("simplify");
+    idenso::index_watch::word_powers::words("integrated::simplify", integrand.as_view());
+    index_guards::open_in_two_spaces("open in two spaces, simplify", integrand.as_view())?;
+    index_guards::no_index_below("index in a denominator, simplify", integrand.as_view())?;
     let cooking = CookSettings::indices()
         .with_mode(CookMode::ReversibleEncoding)
         .with_representation_payloads(true, true);
@@ -451,20 +466,56 @@ pub(crate) fn simplify(integrand: &Atom, algebra: &AlgebraSettings) -> Result<At
     // explicit slot with a sibling factor) completes those exact metric/gamma
     // contractions regardless of Symbolica's symbol-ID ordering, without ever
     // expanding disjoint pre-integration integrands.
+    // the counter: how the call ended, and what became of the second one
+    let count = |place, kind: &str, value: &Atom| {
+        idenso::index_watch::word_powers::note(place, kind.to_owned(), value.as_view());
+    };
+    const FIRST: &str = "integrated::simplify, the first call";
+    const SECOND: &str = "integrated::simplify, the second call";
+    let ended = |status| match status {
+        idenso::tensor::ReductionStatus::Complete => "ended complete",
+        idenso::tensor::ReductionStatus::Deferred => "ended deferred",
+        idenso::tensor::ReductionStatus::Capped => "ended capped",
+    };
+    let first = simplified.expression().clone();
+    count(FIRST, ended(simplified.reduction_status()), &first);
+    if has_unexpanded_shared_slot_product(first.as_view()) {
+        let epsilon = first.contains_symbol(*idenso::epsilon::EPSILON_SYMBOL);
+        let kind = if epsilon {
+            "two factors share a slot, an epsilon"
+        } else {
+            "two factors share a slot, no epsilon"
+        };
+        count(FIRST, kind, &first);
+    }
     if simplified.reduction_status() != idenso::tensor::ReductionStatus::Capped
         && simplified
             .expression()
             .contains_symbol(*idenso::epsilon::EPSILON_SYMBOL)
         && has_unexpanded_shared_slot_product(simplified.expression().as_view())
     {
-        let expanded = simplified.expression().expand();
-        if expanded != *simplified.expression()
-            && expanded.as_view().get_byte_size() <= 512 * 1024
-            && let Ok(re_inferred) = SymbolicTensor::infer_indexed(expanded)
-            && let Ok(re_simplified) = re_inferred.simplify_algebra(algebra)
-            && re_simplified.reduction_status() != idenso::tensor::ReductionStatus::Capped
-        {
-            simplified = re_simplified;
+        // the two factors with names of their own: multiplied out, two sums over one name could not be told apart
+        let dummies = SymbolicTensor::<IndexedStructure>::reserved_dummies([&simplified]);
+        let expanded = idenso::copies::separated(simplified.expression().as_view(), &|| {
+            dummies.fresh_index().to_atom()
+        })
+        .as_ref()
+        .unwrap_or(simplified.expression())
+        .expand();
+        if expanded == *simplified.expression() {
+            count(SECOND, "none: multiplied out already", &first);
+        } else if expanded.as_view().get_byte_size() > second_call_limit() {
+            count(SECOND, "none: over 512 KiB", &first);
+        } else {
+            // A refusal of the second call is a refusal: the first value has the same names, and a caller that went on
+            // with it would not hear of them.
+            let _frame = idenso::index_watch::word_powers::frame("the second call");
+            let re_simplified =
+                SymbolicTensor::infer_indexed(expanded)?.simplify_algebra(algebra)?;
+            count(SECOND, ended(re_simplified.reduction_status()), &first);
+            if re_simplified.reduction_status() != idenso::tensor::ReductionStatus::Capped {
+                simplified = re_simplified;
+            }
         }
     }
     let simplified = simplified.to_dots()?;
@@ -476,6 +527,19 @@ pub(crate) fn simplify(integrand: &Atom, algebra: &AlgebraSettings) -> Result<At
         "Shared tensor and Dirac simplification of integrated UV numerator"
     );
     Ok(dotted)
+}
+
+/// Up to how many bytes a value goes into the second call of [`simplify`]: 512 KiB, or what GAMMALOOP_SECOND_CALL_LIMIT
+/// says, to see what the call would give where it is left out.
+fn second_call_limit() -> usize {
+    static LIMIT: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+        std::env::var("GAMMALOOP_SECOND_CALL_LIMIT").map_or(512 * 1024, |limit| {
+            limit
+                .parse()
+                .expect("GAMMALOOP_SECOND_CALL_LIMIT is a number of bytes")
+        })
+    });
+    *LIMIT
 }
 
 pub(crate) struct Integrated<'a> {
@@ -662,6 +726,7 @@ impl Integrated<'_> {
         // Vakint's configured per-loop normalization hook. Forest-subtraction
         // signs are folded into the expression at the integrated CT composition
         // sites.
+        let written = index_guards::Names::of([integrand.as_view()]);
         let integrand_vakint = to_vakint_integrand(
             integrand,
             graph,
@@ -670,6 +735,15 @@ impl Integrated<'_> {
             &settings.vakint,
             true,
         )?;
+        index_guards::node_starts(
+            &written,
+            &index_guards::Names::of(
+                integrand_vakint
+                    .0
+                    .iter()
+                    .flat_map(|t| [t.integral.as_view(), t.numerator.as_view()]),
+            ),
+        );
 
         for (term_index, t) in integrand_vakint.0.iter().enumerate() {
             debug_tags!(#uv,#integrated,#vakint,#trace,#to_vakint;
@@ -686,18 +760,37 @@ impl Integrated<'_> {
         //     .evaluate(&vakint.1, integrand_vakint.as_view())
         //     .unwrap();
 
-        self.evaluate_terms(integrand_vakint, current.topo_order(), lorentz)
+        self.evaluate_written_terms(integrand_vakint, current.topo_order(), lorentz, &written)
+    }
+
+    /// [`Self::evaluate_written_terms`] of terms that no parser made: the names they hold are the written ones.
+    #[cfg(test)]
+    pub(crate) fn evaluate_terms(
+        &self,
+        integrand_vakint: VakintExpression,
+        topology_order: usize,
+        lorentz: &LorentzCtx,
+    ) -> Result<Atom> {
+        let written = index_guards::Names::of(
+            integrand_vakint
+                .0
+                .iter()
+                .flat_map(|t| [t.integral.as_view(), t.numerator.as_view()]),
+        );
+        self.evaluate_written_terms(integrand_vakint, topology_order, lorentz, &written)
     }
 
     /// The vacuum integration of Vakint terms, from the Lorentz scheme's
     /// preparation before Vakint's topology canonicalization to its algebra
     /// after the integration (GammaLoop's names restored, topology-local
-    /// dummies of `topology_order`).
-    pub(crate) fn evaluate_terms(
+    /// dummies of `topology_order`). `written`: the names `dummy(N)` of the
+    /// integrand before the parser made its own.
+    fn evaluate_written_terms(
         &self,
         mut integrand_vakint: VakintExpression,
         topology_order: usize,
         lorentz: &LorentzCtx,
+        written: &index_guards::Names,
     ) -> Result<Atom> {
         let mut aliases = SpectatorAliases::default();
         let before_stage = StageSpan::new("gamma.integrated.before_canonicalize");
@@ -734,7 +827,13 @@ impl Integrated<'_> {
         }
         drop(dimension_stage);
         if lorentz.is_bmhv() {
-            return self.evaluate_terms_bmhv(integrand_vakint, topology_order, lorentz, &aliases);
+            return self.evaluate_terms_bmhv(
+                integrand_vakint,
+                topology_order,
+                lorentz,
+                &aliases,
+                written,
+            );
         }
         let tensor_stage = StageSpan::new("gamma.integrated.tensor_reduce");
         idenso::strict::owned_by_vakint(|| {
@@ -858,6 +957,7 @@ impl Integrated<'_> {
         topology_order: usize,
         lorentz: &LorentzCtx,
         spectators: &SpectatorAliases,
+        written: &index_guards::Names,
     ) -> Result<Atom> {
         use super::prefactor;
         let mut sizes = prefactor::PipelineSizes::default();
@@ -1033,7 +1133,7 @@ impl Integrated<'_> {
         let res = lorentz.after_integration(res)?;
         drop(cleanup_stage);
         let release_stage = StageSpan::new("gamma.integrated.release_labels");
-        let res = prefactor::finish_labels(&res, lorentz)?;
+        let res = prefactor::finish_labels(&res, lorentz, written)?;
         drop(release_stage);
         prefactor::dump_objects("finish", "out", None, &[("node value".to_owned(), &res)]);
         let loops = integrand_loops;
@@ -1270,6 +1370,16 @@ impl Integrated<'_> {
     }
 
     pub(crate) fn materialize_tensor_view(expression: AtomView<'_>) -> Result<Atom> {
+        idenso::index_watch::look("materialize_entry", expression);
+        let before = crate::numerator::aind::dummy_counter() as i64;
+        let materialized = Self::materialized_view(expression)?;
+        index_guards::copies("materialize_tensor", materialized.as_view(), &|label| {
+            index_guards::process_name(label).is_some_and(|n| n >= before)
+        })?;
+        Ok(materialized)
+    }
+
+    fn materialized_view(expression: AtomView<'_>) -> Result<Atom> {
         super::log_fast_path_switches_once();
         if Self::direct_materialize_enabled_raw() {
             let mode = SchoonschipExpansionMode {
@@ -1768,7 +1878,8 @@ impl TermRewrites {
     // Nested counterterms can expose a boundary metric next to the propagator
     // metric of the reduced graph. Contract those metric-only structures before
     // the expression is split into Vakint terms.
-    fn contract_metrics(integrand: AtomView<'_>) -> Result<Atom> {
+    pub(in crate::uv) fn contract_metrics(integrand: AtomView<'_>) -> Result<Atom> {
+        index_guards::no_index_below("index in a denominator, contract_metrics", integrand)?;
         let cooking = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);
@@ -2203,7 +2314,7 @@ impl TermRewrites {
     /// The whole map from the materialized integrand to the Vakint input, as
     /// one expression: the reference for [`Self::streamed`].
     fn whole(&self, materialized: AtomView<'_>) -> Result<Atom> {
-        let expanded = materialized.expand();
+        let expanded = index_guards::expand("integrand", materialized)?;
         let contracted = Self::contract_metrics(expanded.as_view())?;
         drop(expanded);
         Ok(self.after_contraction_whole(contracted))
@@ -2388,7 +2499,7 @@ pub(crate) fn to_vakint_integrand_kept<
         } else {
             let expansion_started = Instant::now();
             let expansion_stage = StageSpan::new("gamma.adaptor.expand");
-            let integrand_vakint = materialized.expand();
+            let integrand_vakint = index_guards::expand("integrand", materialized.as_view())?;
             drop(materialized);
             rewrites.count_expanded(integrand_vakint.as_view());
             let expansion_seconds = expansion_started.elapsed().as_secs_f64();
@@ -3972,6 +4083,51 @@ mod tests {
         let product = IntegratedCts::factorized_product(&factors, 1).unwrap();
         assert_eq!(product.physical_pole_atom(), epsilon.pow(-3));
         assert_eq!(product.physical_finite_counterterm_atom(), Atom::num(-30));
+    }
+
+    /// Two factors of a union with one name for a sum in each.
+    #[test]
+    fn one_name_in_two_factors_of_a_union_is_refused() -> Result<()> {
+        use crate::uv::{
+            open_contractions_tests::direct,
+            open_places_tests::{Case, algebra, bar, check, name, pair, x},
+        };
+        test_initialise()?;
+        let lorentz = direct()?;
+        let read = algebra(&lorentz);
+        let epsilon = Atom::var(GS.dim_epsilon);
+        let factor = |value: Atom| -> Result<IntegratedCts> {
+            Ok(IntegratedCts {
+                expansion: series(&(value / &epsilon), 2)?,
+                scale_power: 4,
+                window: Some(Window { poles: 1, kmax: 1 }),
+            })
+        };
+        let product = |one: Atom, other: Atom| -> Result<Atom> {
+            let (one, other) = (factor(one)?, factor(other)?);
+            let factors = [(&one, None), (&other, None)];
+            Ok(
+                IntegratedCts::mixed_factorized_product(factors, 3, &[GS.dim])?
+                    .physical_pole_atom(),
+            )
+        };
+        let second = |one: bool| name(if one { 1 } else { 2 });
+        check(&[
+            Case::new("two factors of a union", "siblings", &read, |one| {
+                product(pair(1, &name(1), bar), pair(3, &second(one), bar))
+            }),
+            Case::new(
+                "two factors of a union, two sums",
+                "siblings",
+                &read,
+                |one| {
+                    product(
+                        pair(1, &name(1), bar) + x(),
+                        pair(3, &second(one), bar) + x(),
+                    )
+                },
+            ),
+        ])
     }
 
     /// The direct method's union product: each factor by its own rule,

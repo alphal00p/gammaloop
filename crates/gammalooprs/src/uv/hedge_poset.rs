@@ -1144,6 +1144,7 @@ impl Forests {
             } else {
                 IntegratedCts::factorized_product(integrated_components, depth)?
             };
+            crate::uv::index_guards::siblings(full_components.iter().map(|z| z.atom().as_view()))?;
             return Ok((Local4dCts::from_full_product(full_components), integrated));
         }
 
@@ -1340,6 +1341,7 @@ impl Forests {
         {
             debug!(order, nidx=%nidx, key=%self.graph[nidx], "Computing hedge-poset 4D term");
             let operation = self.graph[nidx].clone();
+            crate::uv::index_guards::at_node(&operation);
             let (local_4d, integrated) =
                 self.compute_4d_for_node(nidx, graph, model, vakint, settings)?;
             let cover = operation
@@ -1371,6 +1373,7 @@ impl Forests {
             computed.integrated = Some(integrated);
             computed.embedded_coloured_constant = std::sync::OnceLock::new();
         }
+        crate::uv::index_guards::at_node("behind the forest's nodes");
 
         Ok(())
     }
@@ -1530,7 +1533,7 @@ impl Forests {
             ));
         }
         // The same exact zero as a cached Delta, see `CountertermCache::compute`.
-        Ok(literal_zero_if_vanishing(result))
+        literal_zero_if_vanishing(result)
     }
 
     /// [`Self::counterterm_for_support`] under the Lorentz scheme `lorentz`:
@@ -1566,7 +1569,7 @@ impl Forests {
             result += Self::embedded_coloured_constant(integrated, lorentz)
                 .wrap_err_with(|| format!("the coloured element {operation}"))?;
         }
-        Ok(literal_zero_if_vanishing(result))
+        literal_zero_if_vanishing(result)
     }
 
     /// The direct method's achieved window at the root: the highest order of
@@ -1697,9 +1700,9 @@ impl Forests {
             } else {
                 vec![node]
             };
-            let physical = components.into_iter().try_fold(
-                Atom::one(),
-                |product, component| -> Result<Atom> {
+            let values = components
+                .into_iter()
+                .map(|component| -> Result<Atom> {
                     let component_key = &self.graph[component];
                     let integrated = self
                         .compute_store
@@ -1725,21 +1728,28 @@ impl Forests {
                             return Err(eyre!("No terminal counterterm projection for {scheme}"));
                         }
                     };
-                    Ok(product * projection)
-                },
-            )?;
+                    Ok(projection)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            crate::uv::index_guards::siblings(values.iter().map(Atom::as_view))?;
+            let physical = values
+                .iter()
+                .fold(Atom::one(), |product, value| product * value);
             let atom = marker.prefix(&graph.full_filter(), forest_node.subgraph(), &physical);
             debug!(
                 key=%key,
                expr = % atom.expand_num().log_print(None),"Term before simplification"
             );
-            let atom = &atom
-                * &graph.global_prefactor.projector
-                * &graph.global_prefactor.num
-                * overall_factor.as_ref();
+            let prefactor = &graph.global_prefactor;
+            crate::uv::index_guards::ports(
+                "root times projector",
+                [&atom, &prefactor.projector, &prefactor.num].map(Atom::as_view),
+            );
+            let atom = &atom * &prefactor.projector * &prefactor.num * overall_factor.as_ref();
             let cooking = CookSettings::indices()
                 .with_mode(CookMode::ReversibleEncoding)
                 .with_representation_payloads(true, true);
+            idenso::index_watch::word_powers::sums("the root, before", atom.as_view());
             let reduced = SymbolicTensor::infer_indexed(cooking.try_cook(atom.as_view())?)?
                 .simplify_algebra(&AlgebraSettings {
                     color: Some(ColorSimplifySettings::default()),
@@ -1747,6 +1757,7 @@ impl Forests {
                 })?
                 .to_dots()?;
             let atom = cooking.uncook(reduced.expression().as_view()).expand_num();
+            idenso::index_watch::word_powers::sums("the root, behind", atom.as_view());
 
             debug!(
                 key=%key,
