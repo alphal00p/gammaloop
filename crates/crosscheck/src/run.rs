@@ -5,20 +5,25 @@ use std::{
     env,
     fs::{self, File, TryLockError},
     io::{self, Write},
-    os::unix::{fs::symlink, process::ExitStatusExt},
+    os::unix::{
+        fs::symlink,
+        process::{CommandExt, ExitStatusExt},
+    },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    time::Instant,
+    process::{self, Child, Command, ExitStatus, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 use chrono::{SecondsFormat, Utc};
+use rustix::process::{Pid, Signal, kill_process_group};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     LIMIT, Refusal, Verdict,
     compare::{self, Compared, LeftOut, shown_to},
     digest::{self, Search},
-    list::{Argument, Call, Entry, Expected, Input, List, PROGRAMS, Piece, has_word},
+    list::{Argument, Call, Entry, Expected, List, PROGRAMS, Piece, has_word, is_output_of_a_call},
 };
 
 /// What a run is asked to do.
@@ -38,6 +43,9 @@ pub struct Options {
     pub core_hours: Option<f64>,
     /// The most memory that an entry may need, by the list.
     pub memory_gib: Option<f64>,
+    /// The most seconds that a call may take. With it every call has a process group of its own,
+    /// which is ended as a whole.
+    pub call_seconds: Option<u64>,
     /// The words before a program that needs a licence.
     pub licence_wrapper: Vec<String>,
     /// Files that stop the run: while one of them exists, nothing is started.
@@ -62,8 +70,12 @@ pub struct EntryResult {
     pub outcome: Verdict,
     /// Every field that was left out of a comparison, with its reason and its values in full.
     pub left_out: Vec<LeftOut>,
+    /// The files that the calls left and the list does not name. Those with the text that a call
+    /// printed are among them if they are not empty.
+    pub not_named: Vec<String>,
     pub seconds: f64,
-    /// The processor time of the calls; `None` where it is not known.
+    /// The processor time of the calls; `None` where it is not known. What a call starts outside
+    /// its own processes, such as a service of the system, is not in it.
     pub core_hours: Option<f64>,
 }
 
@@ -191,6 +203,7 @@ pub fn run(
             taken_over: false,
             outcome: Verdict::NotRun(String::new()),
             left_out: Vec::new(),
+            not_named: Vec::new(),
             seconds: 0.0,
             core_hours: None,
         };
@@ -334,15 +347,22 @@ impl Run<'_> {
     }
 
     /// Runs one entry and writes its result. An entry that was stopped has no result and
-    /// begins again in an empty folder. A program that is another one after the entry ends the
+    /// begins again in an empty folder with a new name: a call that outlived the run that was
+    /// stopped still knows the old one. A program that is another one after the entry ends the
     /// run: nobody knows which of the two made the outputs.
     fn entry(&mut self, entry: &Entry, result: &mut EntryResult) -> Result<(), Refusal> {
-        let folder = self.options.out.join("runs").join(&entry.name);
-        if folder.exists() {
-            fs::remove_dir_all(&folder)?;
+        let folders = self.options.out.join("runs").join(&entry.name);
+        if folders.exists() {
+            fs::remove_dir_all(&folders)?;
         }
         let (start, before) = (Instant::now(), core_hours_of_calls());
-        result.began = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let began = Utc::now();
+        let folder = folders.join(format!(
+            "{}-{}",
+            began.format("%Y%m%dT%H%M%SZ"),
+            process::id()
+        ));
+        result.began = began.to_rfc3339_opts(SecondsFormat::Secs, true);
         result.outcome = match self.outcome(entry, &folder, &mut result.left_out) {
             Ok(verdict) | Err(Stop::Verdict(verdict)) => verdict,
             Err(Stop::Io(error)) => Verdict::NotRun(error.to_string()),
@@ -360,14 +380,17 @@ impl Run<'_> {
                 });
             }
         }
+        if folder.exists() {
+            result.not_named = not_named(entry, &folder)?;
+        }
         write_whole(&self.result_path(&entry.name), result)?;
         // What is not as it should be stays for a look.
         let good = matches!(
             result.outcome,
             Verdict::Equal | Verdict::RefusedAsExpected(_)
         );
-        if good && folder.exists() {
-            fs::remove_dir_all(&folder)?;
+        if good && folders.exists() {
+            fs::remove_dir_all(&folders)?;
         }
         Ok(())
     }
@@ -390,10 +413,21 @@ impl Run<'_> {
             }
             refusals.extend(call.refused.as_ref().map(|refused| refused.line.as_str()));
         }
+        // The inputs lie where the calls ran. One that a call changed is the reference of an
+        // output, or a later call may have read it.
+        for input in &entry.inputs {
+            let now = digest_of(&folder.join(&input.name));
+            if now.ok().as_ref() != Some(&input.sha256) {
+                return Ok(Verdict::Different(format!(
+                    "a call changed the input {:?}",
+                    input.name
+                )));
+            }
+        }
         // All outputs are compared, so that every field that is left out is shown.
         let (mut different, mut count) = (None, 0);
         for expected in &entry.expected {
-            let compared = output(expected, entry, folder).unwrap_or_else(|error| Compared {
+            let compared = output(expected, folder).unwrap_or_else(|error| Compared {
                 left_out: Vec::new(),
                 different: Some(format!("it cannot be compared: {error}")),
             });
@@ -467,7 +501,7 @@ impl Run<'_> {
                 ))
             })?);
         }
-        fs::create_dir(folder)?;
+        fs::create_dir_all(folder)?;
         for (input, found) in entry.inputs.iter().zip(found) {
             let copy = folder.join(&input.name);
             found.copy_to(&copy)?;
@@ -511,15 +545,29 @@ impl Run<'_> {
             _ => Command::new(program),
         };
         let texts = ["stdout", "stderr"].map(|name| folder.join(format!("{name}.{n}")));
-        let status = command
+        command
             .args(arguments)
             .envs(&call.environment)
             .current_dir(folder)
             .stdin(Stdio::null())
             .stdout(File::create(&texts[0])?)
-            .stderr(File::create(&texts[1])?)
-            .status()
+            .stderr(File::create(&texts[1])?);
+        if self.options.call_seconds.is_some() {
+            command.process_group(0);
+        }
+        let mut child = command
+            .spawn()
             .map_err(|error| not_run(format!("call {n} did not start: {error}")))?;
+        let status = match self.options.call_seconds {
+            None => child.wait()?,
+            Some(limit) => match end_within(&mut child, Duration::from_secs(limit))? {
+                Some(status) => status,
+                None => {
+                    let message = format!("call {n} was stopped after {limit} s");
+                    return Ok(Some(Verdict::Refused(message)));
+                }
+            },
+        };
         let as_it_should = status.code() == Some(call.code);
         if as_it_should && call.refused.is_none() {
             return Ok(None);
@@ -586,7 +634,41 @@ impl Run<'_> {
     }
 }
 
-fn output(expected: &Expected, entry: &Entry, folder: &Path) -> io::Result<Compared> {
+/// The end of a call, if it comes within `limit`; if not, the call and all that is in its
+/// process group are killed.
+fn end_within(child: &mut Child, limit: Duration) -> io::Result<Option<ExitStatus>> {
+    let (start, mut pause) = (Instant::now(), Duration::from_millis(1));
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if start.elapsed() >= limit {
+            kill_process_group(Pid::from_child(child), Signal::KILL)?;
+            child.wait()?;
+            return Ok(None);
+        }
+        thread::sleep(pause);
+        pause = (2 * pause).min(Duration::from_millis(100));
+    }
+}
+
+/// See [`EntryResult::not_named`].
+fn not_named(entry: &Entry, folder: &Path) -> io::Result<Vec<String>> {
+    let (mut names, others) = digest::names_below(folder)?;
+    names.extend(others);
+    names.sort_unstable();
+    names.retain(|name| {
+        let inputs = entry.inputs.iter().map(|input| &input.name);
+        let mut named = inputs.chain(entry.expected.iter().map(|expected| &expected.file));
+        let says_nothing = || fs::metadata(folder.join(name)).is_ok_and(|data| data.len() == 0);
+        !entry.is_place_of_a_program(name)
+            && !named.any(|place| Path::new(name).starts_with(place))
+            && !(is_output_of_a_call(name) && says_nothing())
+    });
+    Ok(names)
+}
+
+fn output(expected: &Expected, folder: &Path) -> io::Result<Compared> {
     let found = folder.join(&expected.file);
     let name = expected.file.as_str();
     let whole = |different| Compared {
@@ -596,16 +678,9 @@ fn output(expected: &Expected, entry: &Entry, folder: &Path) -> io::Result<Compa
     if !found.exists() {
         return Ok(whole(Some("it was not written".to_owned())));
     }
-    let is_like = |input: &&Input| Some(&input.name) == expected.like.as_ref();
-    if let Some(input) = entry.inputs.iter().find(is_like) {
-        let reference = folder.join(&input.name);
-        // The reference lies where the calls ran, so a call can have written into it.
-        if digest_of(&reference)? != input.sha256 {
-            let place = format!("a call changed the reference {}", input.name);
-            return Ok(whole(Some(place)));
-        }
-        let (but_for, lines) = (&expected.but_for, expected.lines);
-        return compare::paths(&reference, &found, name, but_for, lines);
+    if let Some(like) = &expected.like {
+        let like = folder.join(like);
+        return compare::paths(&like, &found, name, &expected.but_for, expected.lines);
     }
     let sha256 = digest_of(&found)?;
     let wanted = expected.sha256.as_deref().unwrap_or_default();

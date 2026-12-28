@@ -58,7 +58,20 @@ pub fn folder(path: &Path) -> io::Result<(String, u64, u64)> {
 /// The relative paths of all files below `path`, in the order of their bytes. A link to a
 /// file counts as the file; a link to a folder is refused.
 pub fn files_below(path: &Path) -> io::Result<Vec<String>> {
-    fn collect(path: &Path, prefix: &str, files: &mut Vec<String>) -> io::Result<()> {
+    let (files, others) = names_below(path)?;
+    match others.first() {
+        Some(name) => Err(io::Error::other(format!(
+            "{} is a link to a folder or to nothing, or no file",
+            path.join(name).display()
+        ))),
+        None => Ok(files),
+    }
+}
+
+/// The relative paths of all files below `path`, and those of what is neither a file nor a
+/// folder, each in the order of their bytes.
+pub(crate) fn names_below(path: &Path) -> io::Result<(Vec<String>, Vec<String>)> {
+    fn collect(path: &Path, prefix: &str, names: &mut [Vec<String>; 2]) -> io::Result<()> {
         for entry in fs::read_dir(path)? {
             let entry = entry?;
             let name = entry
@@ -66,24 +79,21 @@ pub fn files_below(path: &Path) -> io::Result<Vec<String>> {
                 .into_string()
                 .map_err(|name| io::Error::other(format!("the name {name:?} is no text")))?;
             let name = format!("{prefix}{name}");
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                collect(&entry.path(), &format!("{name}/"), files)?;
-            } else if fs::metadata(entry.path())?.is_file() {
-                files.push(name);
+            if entry.file_type()?.is_dir() {
+                collect(&entry.path(), &format!("{name}/"), names)?;
             } else {
-                return Err(io::Error::other(format!(
-                    "{} is a link to a folder, or no file",
-                    entry.path().display()
-                )));
+                let is_file = fs::metadata(entry.path()).is_ok_and(|data| data.is_file());
+                names[usize::from(!is_file)].push(name);
             }
         }
         Ok(())
     }
-    let mut files = Vec::new();
-    collect(path, "", &mut files)?;
+    let mut names = [Vec::new(), Vec::new()];
+    collect(path, "", &mut names)?;
+    let [mut files, mut others] = names;
     files.sort_unstable();
-    Ok(files)
+    others.sort_unstable();
+    Ok((files, others))
 }
 
 /// All files and folders below the folders in which inputs are looked for.

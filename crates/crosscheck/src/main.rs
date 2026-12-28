@@ -30,7 +30,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run the entries of a list.
-    Run(Run),
+    Run(Box<Run>),
     /// Read and check a list, and name its entries and their costs.
     Read {
         /// The list.
@@ -47,7 +47,8 @@ enum Command {
 struct Run {
     /// The list.
     list: PathBuf,
-    /// The folder of the programs.
+    /// The folder of the programs. A program that a call starts itself is held to the commit only
+    /// if the list names it.
     #[arg(long)]
     programs: PathBuf,
     /// The full commit from which the programs were built. Its 40 digits must stand in the file
@@ -71,6 +72,11 @@ struct Run {
     /// The most GiB of memory that an entry may need, by the list.
     #[arg(long)]
     memory_gib: Option<f64>,
+    /// The most seconds that a call may take; then it is stopped, with all that it started in its
+    /// process group, and the entry is refused. With this option an interrupt from the keyboard
+    /// ends only this program, and a call that runs goes on.
+    #[arg(long)]
+    call_seconds: Option<u64>,
     /// A word before a program that needs a licence; may be repeated.
     #[arg(long, allow_hyphen_values = true)]
     licence_wrapper: Vec<String>,
@@ -81,7 +87,7 @@ struct Run {
 
 fn main() -> ExitCode {
     let done = match Cli::parse().command {
-        Command::Run(call) => run_list(call).inspect_err(|_| {
+        Command::Run(call) => run_list(*call).inspect_err(|_| {
             println!("The call ended here. Not run: every entry without a line above.");
             println!("{LIMIT}");
         }),
@@ -94,7 +100,8 @@ fn main() -> ExitCode {
     })
 }
 
-/// The most pairs of values of one field that are printed; the file of the result has all.
+/// The most pairs of values of one field, and the most names of files, that are printed; the file
+/// of the result has all.
 const PRINTED: usize = 5;
 
 fn places(count: usize) -> String {
@@ -140,6 +147,20 @@ fn print_result(result: &EntryResult) {
     }
 }
 
+fn print_not_named(result: &EntryResult) {
+    let names = &result.not_named;
+    if names.is_empty() {
+        return;
+    }
+    let files = if names.len() == 1 { "file" } else { "files" };
+    let first = names.iter().take(PRINTED).cloned().collect::<Vec<_>>();
+    println!(
+        "    left by the calls and not in the list, so not compared: {} {files}, first {}",
+        names.len(),
+        first.join(", ")
+    );
+}
+
 fn run_list(call: Run) -> Result<ExitCode, Refusal> {
     let list = List::read(&call.list)?;
     let options = Options {
@@ -150,11 +171,15 @@ fn run_list(call: Run) -> Result<ExitCode, Refusal> {
         entries: call.entries,
         core_hours: call.core_hours,
         memory_gib: call.memory_gib,
+        call_seconds: call.call_seconds,
         licence_wrapper: call.licence_wrapper,
         flags: call.flags,
     };
     println!("list {}, commit {}", list.sha256, options.commit);
-    let report = run(&list, &options, print_result)?;
+    let report = run(&list, &options, |result| {
+        print_result(result);
+        print_not_named(result);
+    })?;
     for line in report.last_lines() {
         println!("{line}");
     }

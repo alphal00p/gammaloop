@@ -38,6 +38,7 @@ pub struct Entry {
     /// The error that only this entry can find.
     pub finds: String,
     pub cost: Cost,
+    /// Copies of these lie in the folder in which the calls run. No call may change one.
     #[serde(default, rename = "input")]
     pub inputs: Vec<Input>,
     /// The programs that a program of the calls starts itself, and the files that it wants beside
@@ -116,8 +117,8 @@ pub struct Refused {
 }
 
 /// An argument of a call. `{commit}` in it stands for the commit of the programs, `{folder}`
-/// for the absolute path of the folder in which the calls run, and `{sha256 FILE}` for the
-/// digest of a file that is there when the call starts.
+/// for the absolute path of the folder in which the calls run (another one at every start of the
+/// entry), and `{sha256 FILE}` for the digest of a file that is there when the call starts.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Argument(pub(crate) Vec<Piece>);
@@ -184,7 +185,7 @@ pub struct ButFor {
     /// Why its value may differ.
     pub why: String,
     /// Whether the member came after the reference was written: the reference must not have it,
-    /// and the output must.
+    /// and in the output every object must that stands where the field says.
     #[serde(default)]
     pub new: bool,
     /// The JSON text that the value must have in the output, on one line: a line break and the
@@ -286,7 +287,7 @@ impl Entry {
             if is_output_of_a_call(&input.name) {
                 return Err(format!("{:?} is the name of an output", input.name));
             }
-            if !self.programs.is_empty() && Path::new(&input.name).starts_with(PROGRAMS) {
+            if self.is_place_of_a_program(&input.name) {
                 return Err(format!("{:?} is the place of a program", input.name));
             }
             let made = &input.made;
@@ -312,8 +313,16 @@ impl Entry {
         Ok(())
     }
 
+    /// Whether `name` lies in the folder of the programs that the entry names.
+    pub(crate) fn is_place_of_a_program(&self, name: &str) -> bool {
+        !self.programs.is_empty() && Path::new(name).starts_with(PROGRAMS)
+    }
+
     fn check_expected(&self, expected: &Expected) -> Result<(), String> {
         relative(&expected.file)?;
+        if self.is_place_of_a_program(&expected.file) {
+            return Err("this is the place of a program".to_owned());
+        }
         // An output inside an input would be there before the first call.
         let file = Path::new(&expected.file);
         if let Some(input) = self
@@ -404,7 +413,8 @@ pub(crate) fn has_word(text: &str, word: &str) -> bool {
     !word.is_empty() && text.split(|c| !is_name(c)).any(|found| found == word)
 }
 
-fn is_output_of_a_call(name: &str) -> bool {
+/// Whether this is the name of the file for the text that a call prints.
+pub(crate) fn is_output_of_a_call(name: &str) -> bool {
     name.starts_with("stdout.") || name.starts_with("stderr.")
 }
 

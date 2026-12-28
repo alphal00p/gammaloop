@@ -1,7 +1,7 @@
 //! The comparison of an output with its reference: by bytes, or by bytes but for the values
 //! of named fields, which are reported. There is no tolerance.
 
-use std::{borrow::Cow, fmt, fs, io, ops::Range, path::Path};
+use std::{borrow::Cow, fmt, fs, io, ops::Range, os::unix::fs::MetadataExt, path::Path};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,32 +48,46 @@ impl Field {
 
     /// The pointers of all values in `value` for which this field stands.
     fn places(&self, value: &Value) -> Vec<String> {
-        fn walk(value: &Value, steps: &[String], place: &str, places: &mut Vec<String>) {
-            let Some((step, rest)) = steps.split_first() else {
-                places.push(place.to_owned());
-                return;
-            };
-            match value {
-                Value::Object(members) => {
-                    for (name, member) in members {
-                        if step == "*" || step == name {
-                            walk(member, rest, &below(place, name), places);
-                        }
-                    }
-                }
-                Value::Array(elements) => {
-                    for (n, element) in elements.iter().enumerate() {
-                        if step == "*" || *step == n.to_string() {
-                            walk(element, rest, &below(place, &n.to_string()), places);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
         let mut places = Vec::new();
         walk(value, &self.steps, "", &mut places);
         places
+    }
+
+    /// The first place in `value` where an object lacks the member that this field names.
+    fn missing(&self, value: &Value) -> Option<String> {
+        let (name, steps) = self.steps.split_last()?;
+        let mut objects = Vec::new();
+        walk(value, steps, "", &mut objects);
+        let lacks = |object: &&String| match value.pointer(object) {
+            Some(Value::Object(members)) => !members.contains_key(name),
+            _ => false,
+        };
+        objects.iter().find(lacks).map(|object| below(object, name))
+    }
+}
+
+/// Adds the pointers of all values that `steps` lead to from `value`, which is at `place`.
+fn walk(value: &Value, steps: &[String], place: &str, places: &mut Vec<String>) {
+    let Some((step, rest)) = steps.split_first() else {
+        places.push(place.to_owned());
+        return;
+    };
+    match value {
+        Value::Object(members) => {
+            for (name, member) in members {
+                if step == "*" || step == name {
+                    walk(member, rest, &below(place, name), places);
+                }
+            }
+        }
+        Value::Array(elements) => {
+            for (n, element) in elements.iter().enumerate() {
+                if step == "*" || *step == n.to_string() {
+                    walk(element, rest, &below(place, &n.to_string()), places);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -182,7 +196,7 @@ pub fn paths(
         left_out: but_for.iter().map(left_out).collect(),
     };
     let different = match (reference.is_dir(), found.is_dir()) {
-        (false, false) => comparison.texts(&fs::read(reference)?, &fs::read(found)?, ""),
+        (false, false) => comparison.files(reference, found, "")?,
         (true, true) => comparison.folders(reference, found)?,
         _ => Err("one is a file and the other a folder".to_owned()),
     };
@@ -219,15 +233,25 @@ impl Comparison<'_> {
             return Ok(Err(format!("{name} is not in the reference")));
         }
         for name in wanted {
-            let texts = (
-                fs::read(reference.join(&name))?,
-                fs::read(found.join(&name))?,
-            );
-            if let Err(place) = self.texts(&texts.0, &texts.1, &format!("{name}: ")) {
+            let file = format!("{name}: ");
+            if let Err(place) = self.files(&reference.join(&name), &found.join(&name), &file)? {
                 return Ok(Err(place));
             }
         }
         Ok(Ok(()))
+    }
+
+    fn files(
+        &mut self,
+        reference: &Path,
+        found: &Path,
+        file: &str,
+    ) -> io::Result<Result<(), String>> {
+        let (a, b) = (fs::metadata(reference)?, fs::metadata(found)?);
+        if (a.dev(), a.ino()) == (b.dev(), b.ino()) {
+            return Ok(Err(format!("{file}it is a link to the reference")));
+        }
+        Ok(self.texts(&fs::read(reference)?, &fs::read(found)?, file))
     }
 
     fn texts(&mut self, reference: &[u8], found: &[u8], file: &str) -> Result<(), String> {
@@ -305,7 +329,8 @@ impl Comparison<'_> {
         Err(format!("{place}: {found}, and the list says {value}"))
     }
 
-    /// The output without the members that the list calls new. The reference must have none.
+    /// The output without the members that the list calls new. The reference must have none, and
+    /// in the output no object may lack one.
     fn without_new<'t>(
         &mut self,
         reference: &str,
@@ -314,18 +339,31 @@ impl Comparison<'_> {
     ) -> Result<Cow<'t, str>, String> {
         let mut text = Cow::Borrowed(found);
         for (n, by) in self.but_for.iter().enumerate().filter(|(_, by)| by.new) {
-            let places = |text: &str, which| {
-                json_strict::parse(text)
-                    .map(|value| by.field.places(&value))
-                    .map_err(|error| format!("{file}{which}: {error}"))
+            let parse = |text: &str, which| {
+                json_strict::parse(text).map_err(|error| format!("{file}{which}: {error}"))
             };
-            if let Some(place) = places(reference, "the reference")?.first() {
+            let value = parse(reference, "the reference")?;
+            if let Some(place) = by.field.places(&value).first() {
                 return Err(format!(
                     "{file}{place} is no new member, the reference has it"
                 ));
             }
             self.seen[n][0] = true;
-            for place in places(&text, "the output")? {
+            let value = parse(&text, "the output")?;
+            if let Some(place) = by.field.missing(&value) {
+                return Err(format!(
+                    "{file}{place} is missing, and the list calls it new"
+                ));
+            }
+            let stated = self.but_for.iter().filter(|by| by.value.is_some());
+            let stated = stated
+                .flat_map(|by| by.field.places(&value))
+                .collect::<Vec<_>>();
+            for place in by.field.places(&value) {
+                let inside = format!("{place}/");
+                if let Some(inner) = stated.iter().find(|inner| inner.starts_with(&inside)) {
+                    return Err(format!("{file}{}", left_out_with_another(inner)));
+                }
                 let (rest, value) = without_member(&text, &place)
                     .ok_or_else(|| format!("{file}{place} is no member of an object"))?;
                 self.seen[n][1] = true;
@@ -368,9 +406,7 @@ impl Comparison<'_> {
         for (range, field, place) in found {
             if range.start < end {
                 if self.but_for[field].value.is_some() {
-                    return Err(format!(
-                        "{place} has a value in the list, and is left out with another field"
-                    ));
+                    return Err(left_out_with_another(&place));
                 }
                 continue;
             }
@@ -385,6 +421,11 @@ impl Comparison<'_> {
         cut.rest.push(&text[end..]);
         Ok(cut)
     }
+}
+
+/// A value that the list states would not be looked at.
+fn left_out_with_another(place: &str) -> String {
+    format!("{place} has a value in the list, and is left out with another field")
 }
 
 struct Cut<'t> {

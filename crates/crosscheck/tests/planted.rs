@@ -6,9 +6,11 @@
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread,
+    time::{Duration, Instant},
 };
 
 use crosscheck::{
@@ -99,6 +101,16 @@ impl Case {
         command
     }
 
+    /// The folder of the last start of an entry that did not end well.
+    fn folder_of(&self, entry: &str) -> PathBuf {
+        let folders = fs::read_dir(self.options.out.join("runs").join(entry)).unwrap();
+        let folders = folders
+            .map(|folder| folder.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(folders.len(), 1, "{folders:?}");
+        folders[0].clone()
+    }
+
     /// The verdict of a list with one entry, and the return code.
     fn verdict(&self, list: &str) -> (Verdict, u8) {
         let report = self.run(list).unwrap();
@@ -146,6 +158,31 @@ fn plain() -> String {
     list(&[entry("sum", [TERMS, LOWER, ACCEPTED], LIKE)])
 }
 
+fn field(field: &str, new: bool, value: Option<&str>) -> ButFor {
+    ButFor {
+        field: field.to_owned().try_into().unwrap(),
+        why: "made by the run".to_owned(),
+        new,
+        value: value.map(str::to_owned),
+    }
+}
+
+/// The comparison of two texts.
+fn compared(reference: &str, found: &str, by: &[ButFor], lines: bool) -> compare::Compared {
+    let folder = tempfile::tempdir().unwrap();
+    let paths = ["reference", "found"].map(|name| folder.path().join(name));
+    fs::write(&paths[0], reference).unwrap();
+    fs::write(&paths[1], found).unwrap();
+    compare::paths(&paths[0], &paths[1], "found", by, lines).unwrap()
+}
+
+#[track_caller]
+fn differs(compared: compare::Compared, place: &str) {
+    let found = compared.different.unwrap();
+    assert!(found.contains(place), "{found:?}, not {place:?}");
+}
+
+#[track_caller]
 fn different(verdict: (Verdict, u8), place: &str) {
     match verdict {
         (Verdict::Different(found), 1) => {
@@ -155,6 +192,7 @@ fn different(verdict: (Verdict, u8), place: &str) {
     }
 }
 
+#[track_caller]
 fn not_run(verdict: (Verdict, u8), reason: &str) {
     match verdict {
         (Verdict::NotRun(found), 3) => assert!(found.contains(reason), "{found:?}, not {reason:?}"),
@@ -294,19 +332,11 @@ fn a_changed_sign_one_order_below_is_different() {
 
 #[test]
 fn a_long_value_is_shown_where_it_differs() {
-    let folder = tempfile::tempdir().unwrap();
-    let paths = ["reference", "found"].map(|name| folder.path().join(name));
-    for (path, sign) in paths.iter().zip(["+", "-"]) {
+    let [reference, found] = ["+", "-"].map(|sign| {
         let value = format!("{}{sign}y", "x*".repeat(100));
-        fs::write(path, format!("{{\"by\": 1, \"value\": \"{value}\"}}")).unwrap();
-    }
-    let by = ButFor {
-        field: "/by".to_owned().try_into().unwrap(),
-        why: "the maker".to_owned(),
-        new: false,
-        value: None,
-    };
-    let compared = compare::paths(&paths[0], &paths[1], "found", &[by], false).unwrap();
+        format!("{{\"by\": 1, \"value\": \"{value}\"}}")
+    });
+    let compared = compared(&reference, &found, &[field("/by", false, None)], false);
     let start = "x*".repeat(10);
     assert_eq!(
         compared.different.unwrap(),
@@ -314,11 +344,19 @@ fn a_long_value_is_shown_where_it_differs() {
     );
 }
 
-/// Two makers that agree in their first 200 characters are two pairs of values, and the output
-/// shows where they differ.
+/// The output shows where two makers differ that agree in their first 200 characters, and the
+/// result has both in full. In two places such values are two pairs.
 #[test]
 fn a_long_value_that_is_left_out_is_kept_in_full() {
     let start = "x".repeat(200);
+    let lines = |ends: [&str; 2]| ends.map(|end| format!("{{\"by\": \"{start}{end}\"}}\n"));
+    let [reference, found] = [lines(["a", "a"]), lines(["b", "c"])].map(|lines| lines.concat());
+    let two = compared(&reference, &found, &[field("/by", false, None)], true);
+    assert_eq!((two.different, two.left_out[0].places), (None, 2));
+    let pairs = &two.left_out[0].values;
+    let firsts = pairs.iter().map(|pair| (pair.first.as_str(), pair.places));
+    assert!(firsts.eq([("line 1: /by", 1), ("line 2: /by", 1)]));
+
     let made_by =
         |commit: &str| format!("\"made_by\": {{\"on\": \"{start}\", \"commit\": \"{commit}\"}}");
     let accepted = ACCEPTED.replace(
@@ -366,23 +404,22 @@ fn a_value_that_the_list_states_must_come() {
         "/seconds has a value in the list, and is left out with another field",
     );
 
+    // Nor would one inside a new member.
+    let fields = [field("/a", true, None), field("/*/x", false, Some("3"))];
+    let (reference, found) = (
+        "{\"b\": {\"x\": 3}}",
+        "{\"a\": {\"x\": 4}, \"b\": {\"x\": 3}}",
+    );
+    differs(
+        compared(reference, found, &fields, false),
+        "/a/x has a value in the list, and is left out with another field",
+    );
+
     // A new member with a value of several lines.
-    let folder = tempfile::tempdir().unwrap();
-    let paths = ["reference", "found"].map(|name| folder.path().join(name));
-    fs::write(&paths[0], "{\"a\": 1}").unwrap();
-    fs::write(
-        &paths[1],
-        "{\"a\": 1, \"n\": {\n  \"b\": 2,\n  \"c\": 3\n}}",
-    )
-    .unwrap();
+    let found = "{\"a\": 1, \"n\": {\n  \"b\": 2,\n  \"c\": 3\n}}";
     let compared = |value: &str| {
-        let by = ButFor {
-            field: "/n".to_owned().try_into().unwrap(),
-            why: "it came later".to_owned(),
-            new: true,
-            value: Some(value.to_owned()),
-        };
-        compare::paths(&paths[0], &paths[1], "found", &[by], false).unwrap()
+        let by = [field("/n", true, Some(value))];
+        compared("{\"a\": 1}", found, &by, false)
     };
     let good = compared("{ \"b\": 2, \"c\": 3 }");
     assert_eq!(good.different, None);
@@ -395,18 +432,53 @@ fn a_value_that_the_list_states_must_come() {
     assert!(place.contains("and the list says"), "{place}");
 }
 
-/// The reference lies where the calls run: a program that writes its own sum there too.
+/// The inputs lie where the calls run: a program that writes its own sum over the accepted one,
+/// removes it, or changes an input that it has read.
 #[test]
-fn a_call_that_changes_the_reference_is_different() {
+fn a_call_that_changes_an_input_is_different() {
+    let wrong = SUM.replace("\"order_1\": %s", "\"order_1\": 1%s");
+    for (program, end, input) in [
+        (wrong.as_str(), "cp \"$3\" accepted.json", "accepted.json"),
+        (&wrong, "rm accepted.json", "accepted.json"),
+        (SUM, "echo 'e + 0' >> \"$1\"", "terms.txt"),
+    ] {
+        let case = Case::new();
+        case.program(&program.replace("echo done", end));
+        different(
+            case.verdict(&plain()),
+            &format!("a call changed the input {input:?}"),
+        );
+    }
+
+    // The accepted sum is not the reference of an output here: the second call compares.
     let case = Case::new();
-    let changed = SUM
-        .replace("\"order_1\": %s", "\"order_1\": 1%s")
-        .replace("echo done", "cp \"$3\" accepted.json");
-    case.program(&changed);
+    case.program(&wrong.replace("echo done", "cp \"$3\" accepted.json"));
+    let check = format!("#!/bin/sh\n# {COMMIT}\ncmp \"$1\" \"$2\" && echo same\n");
+    case.program_named("check", &check);
+    let same = digest::sha256_of(b"same\n");
+    let expected = format!("expected = [{{ file = \"stdout.2\", sha256 = \"{same}\" }}]\n");
+    let entry = entry("sum", [TERMS, LOWER, ACCEPTED], &expected);
+    let list = list(&[format!(
+        "{entry}[[entry.call]]\nprogram = \"check\"\narguments = [\"accepted.json\", \"sum.json\"]\n"
+    )]);
     different(
-        case.verdict(&plain()),
-        "sum.json: a call changed the reference accepted.json",
+        case.verdict(&list),
+        "a call changed the input \"accepted.json\"",
     );
+    let text = fs::read_to_string(case.folder_of("sum").join("stdout.2")).unwrap();
+    assert_eq!(text, "same\n");
+}
+
+#[test]
+fn an_output_that_is_a_link_to_its_reference_is_different() {
+    for link in ["ln -s accepted.json", "ln accepted.json"] {
+        let case = Case::new();
+        case.program(&SUM.replace("echo done", &format!("rm \"$3\"; {link} \"$3\"")));
+        different(
+            case.verdict(&plain()),
+            "sum.json: it is a link to the reference",
+        );
+    }
 }
 
 #[test]
@@ -422,6 +494,57 @@ fn the_right_output_with_a_wrong_return_code_is_refused() {
     case.program(&SUM.replace("echo done", "echo done; exit 3"));
     let message = "call 1 ended with return code 3: done".to_owned();
     assert_eq!(case.verdict(&plain()), (Verdict::Refused(message), 1));
+    let case = Case::new();
+    case.program(&SUM.replace("echo done", "echo done; kill -9 $$"));
+    let message = "call 1 ended with signal 9: done".to_owned();
+    assert_eq!(case.verdict(&plain()), (Verdict::Refused(message), 1));
+}
+
+/// The program writes the right output and starts another one that does not end. Both hold a
+/// pipe open, which is at its end only when both are gone.
+#[test]
+fn a_call_that_does_not_end_is_stopped_with_all_that_it_started() {
+    let mut case = Case::new();
+    case.options.call_seconds = Some(1);
+    let pipe = case.folder.path().join("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let end = format!("exec 3> '{}'; sleep 60 & wait", pipe.display());
+    case.program(&SUM.replace("echo done", &end));
+    let start = Instant::now();
+    let reader = thread::spawn(move || fs::read(pipe).unwrap());
+    let message = "call 1 was stopped after 1 s".to_owned();
+    assert_eq!(case.verdict(&plain()), (Verdict::Refused(message), 1));
+    assert!(reader.join().unwrap().is_empty());
+    assert!(start.elapsed() < Duration::from_secs(30));
+
+    let mut case = Case::new();
+    case.options.call_seconds = Some(60);
+    assert_eq!(case.verdict(&plain()), (Verdict::Equal, 0));
+}
+
+/// What the calls leave beside the outputs of the list is named, in the output and in the
+/// result; a text that a call printed counts unless it is empty.
+#[test]
+fn files_that_the_list_does_not_name_are_named() {
+    let case = Case::new();
+    let more = "echo done; mkdir more; echo 1 > more/a; ln -s nothing more/link; echo 2 > b";
+    case.program(&SUM.replace("echo done", more));
+    let output = case.start(&plain(), &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let line = "    left by the calls and not in the list, so not compared: \
+        4 files, first b, more/a, more/link, stdout.1";
+    assert!(text.lines().any(|found| found == line), "{text}");
+
+    let case = Case::new();
+    case.program(&SUM.replace("echo done", ""));
+    assert!(case.run(&plain()).unwrap().results[0].not_named.is_empty());
 }
 
 /// An output that cannot be read does not hide a difference in the one before it.
@@ -502,19 +625,9 @@ fn only_a_field_that_the_entry_names_may_differ() {
 /// where the reference has none; everything around it is compared by bytes.
 #[test]
 fn a_new_member_is_left_out_only_where_the_list_names_it() {
-    let folder = tempfile::tempdir().unwrap();
     let compared = |reference: &str, found: &str, fields: &str, lines: bool| {
-        let paths = ["reference", "found"].map(|name| folder.path().join(name));
-        fs::write(&paths[0], reference).unwrap();
-        fs::write(&paths[1], found).unwrap();
-        let by = |field: &str| ButFor {
-            field: field.to_owned().try_into().unwrap(),
-            why: "it came later".to_owned(),
-            new: true,
-            value: None,
-        };
-        let by = fields.split(' ').map(by).collect::<Vec<_>>();
-        compare::paths(&paths[0], &paths[1], "found", &by, lines).unwrap()
+        let by = fields.split(' ').map(|name| field(name, true, None));
+        compared(reference, found, &by.collect::<Vec<_>>(), lines)
     };
     let old = "{\n  \"a\": {\"x\": 1},\n  \"b\": 2.50\n}\n";
     for found in [
@@ -536,8 +649,12 @@ fn a_new_member_is_left_out_only_where_the_list_names_it() {
                 "read as JSON the two are equal",
             ),
             (
-                found.replace("\"n\"", "\"m\""),
+                found.replace("\"n\"", "\"m\": 0, \"n\""),
                 "/m is not in the reference",
+            ),
+            (
+                found.replace("\"n\"", "\"m\""),
+                "/n is missing, and the list calls it new",
             ),
         ] {
             let different = compared(old, &planted, "/n", false).different.unwrap();
@@ -552,7 +669,7 @@ fn a_new_member_is_left_out_only_where_the_list_names_it() {
     );
     assert_eq!(
         compared(old, old, "/n", false).different.unwrap(),
-        "the field /n is nowhere in the output"
+        "/n is missing, and the list calls it new"
     );
     let lines = compared(
         "{\"a\": 1}\n{\"a\": 2}\n",
@@ -569,6 +686,81 @@ fn a_new_member_is_left_out_only_where_the_list_names_it() {
     );
     let error = List::parse(&list.replace("\"/seconds\"", "\"/sum/*\"")).unwrap_err();
     assert!(error.to_string().contains("has no name"), "{error}");
+}
+
+/// A new member that some lines or some elements lack.
+#[test]
+fn a_new_member_must_be_wherever_it_can_be() {
+    let new = |name: &str| [field(name, true, Some("7"))];
+    let lines = |second: &str| {
+        let found = format!("{{\"a\": 1, \"n\": 7}}\n{{\"a\": 2{second}}}\n");
+        compared("{\"a\": 1}\n{\"a\": 2}\n", &found, &new("/n"), true)
+    };
+    assert_eq!(lines(", \"n\": 7").different, None);
+    differs(
+        lines(""),
+        "line 2: /n is missing, and the list calls it new",
+    );
+    let elements = |second: &str| {
+        let found = format!("[{{\"a\": 1, \"n\": 7}}, {{\"a\": 2{second}}}, 3]");
+        let reference = "[{\"a\": 1}, {\"a\": 2}, 3]";
+        compared(reference, &found, &new("/*/n"), false)
+    };
+    assert_eq!(elements(", \"n\": 7").different, None);
+    differs(elements(""), "/1/n is missing, and the list calls it new");
+}
+
+/// The step `*` leaves out the values of all members, and not which members there are.
+#[test]
+fn a_field_for_all_members_leaves_out_their_values_only() {
+    let reference = "{\"times\": {\"a\": 1, \"b\": 2}, \"sum\": 3}";
+    let compared = |found: &str| {
+        let by = [field("/times/*", false, None)];
+        compared(reference, found, &by, false)
+    };
+    let good = compared("{\"times\": {\"a\": 5, \"b\": [6]}, \"sum\": 3}");
+    assert_eq!((good.different, good.left_out[0].places), (None, 2));
+    let pair = &good.left_out[0].values[1];
+    assert_eq!((pair.reference.as_str(), pair.found.as_str()), ("2", "[6]"));
+    for (found, place) in [
+        (
+            "{\"times\": {\"a\": 5, \"b\": 6}, \"sum\": 4}",
+            "/sum: 4, not 3",
+        ),
+        ("{\"times\": {\"a\": 5}, \"sum\": 3}", "/times/b is missing"),
+        (
+            "{\"times\": {\"a\": 5, \"b\": 6, \"c\": 7}, \"sum\": 3}",
+            "/times/c is not in the reference",
+        ),
+    ] {
+        differs(compared(found), place);
+    }
+}
+
+/// With a field that is left out both sides are read as JSON; what cannot be read, or can be
+/// read in two ways, is different.
+#[test]
+fn a_text_that_is_no_json_or_has_a_member_twice_is_different() {
+    let by = [field("/t", false, None)];
+    let good = "{\"a\": 1, \"t\": 2}";
+    for (text, place) in [
+        ("{\"a\": 1, \"t\": 2", "EOF"),
+        ("{\"a\": 1, \"t\": 2} 3", "trailing"),
+        ("", "EOF"),
+        ("{\"a\": 1, \"a\": 1, \"t\": 2}", "occurs twice"),
+        ("{\"a\": 1, \"t\": 2, \"t\": 2}", "occurs twice"),
+    ] {
+        for (reference, found, side) in [
+            (good, text, "the output: "),
+            (text, good, "the reference: "),
+            (text, text, "the reference: "),
+        ] {
+            differs(compared(reference, found, &by, false), side);
+            differs(compared(reference, found, &by, false), place);
+        }
+        // Without such a field they are compared by bytes.
+        assert_eq!(compared(text, text, &[], false).different, None);
+    }
 }
 
 #[test]
@@ -740,6 +932,11 @@ fn a_program_that_a_call_starts_itself_lies_beside_the_inputs() {
         "{error}"
     );
 
+    // An output there would be the program itself, before any call.
+    let error = List::parse(&list.replace("\"sum.json\", like", "\"programs/sum\", like"));
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("the place of a program"), "{error}");
+
     case.program(&SUM.replace(COMMIT, "another commit"));
     let refusal = case.run(&list).unwrap_err();
     assert!(
@@ -868,6 +1065,41 @@ fn a_run_that_is_killed_repeats_the_entry_that_was_not_finished() {
     assert_eq!(count(&calls), 4);
 }
 
+/// A call that outlives the run that started it writes the right output while the next run is
+/// there. The program of the next run writes nothing.
+#[test]
+fn a_call_of_a_run_that_was_killed_does_not_write_into_the_next_one() {
+    let case = Case::new();
+    let marks = case.folder.path().display();
+    let wait = |name: &str| {
+        format!(
+            "n=0; while [ ! -e '{marks}/{name}' ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n + 1)); done"
+        )
+    };
+    let sum = |target: &str| {
+        let lines = SUM.lines().skip(3).collect::<Vec<_>>().join("\n");
+        lines.replace("\"$3\"", target).replace("echo done", "")
+    };
+    case.program(&format!(
+        "#!/bin/sh\n# {COMMIT}\nif [ ! -e '{marks}/first' ]; then\n  touch '{marks}/first'\n  \
+         folder=$PWD; cp \"$1\" '{marks}/1'; cp \"$2\" '{marks}/2'; cd /; set -- '{marks}/1' '{marks}/2'\n  \
+         ({}; mkdir -p \"$folder\"; {}\n  touch '{marks}/written') &\n  kill -9 $PPID; exit\nfi\n\
+         touch '{marks}/second'; {}\n",
+        wait("second"),
+        sum("\"$folder/sum.json\""),
+        wait("written"),
+    ));
+    assert_eq!(case.start(&plain(), &[]).status.code(), None);
+    let first = case.folder_of("sum");
+    let second = case.start(&plain(), &[]);
+    assert_eq!(second.status.code(), Some(1), "{second:?}");
+    let text = String::from_utf8(second.stdout).unwrap();
+    assert!(text.contains("sum.json: it was not written"), "{text}");
+    // The right output is there, in the folder of the first start.
+    let late = fs::read_to_string(first.join("sum.json")).unwrap();
+    assert!(late.contains("\"order_1\": 16"), "{late}");
+}
+
 #[test]
 fn a_result_of_another_program_is_not_taken_over() {
     let case = Case::new();
@@ -912,6 +1144,45 @@ fn a_result_of_an_earlier_run_is_named_as_one() {
     .unwrap();
     let third = case.start(&plain(), &[]);
     assert_eq!(third.status.code(), Some(2), "{third:?}");
+
+    // A result of an older form, which lacks a member.
+    let mut older = value;
+    older.as_object_mut().unwrap().remove("not_named").unwrap();
+    fs::write(&path, older.to_string()).unwrap();
+    let refusal = case.run(&plain()).unwrap_err().to_string();
+    assert!(refusal.contains("no result of an entry"), "{refusal}");
+}
+
+/// A link to a file counts as the file, a link to a folder is not followed, and of two files of
+/// one name and length the one with the digest is taken.
+#[test]
+fn an_input_is_found_by_its_digest_wherever_it_lies() {
+    let case = Case::new();
+    let (terms, away) = (
+        case.options.inputs[0].join("terms"),
+        case.folder.path().join("away"),
+    );
+    fs::create_dir(&away).unwrap();
+    fs::rename(&terms, away.join("terms")).unwrap();
+    symlink(&away, case.options.inputs[0].join("link")).unwrap();
+    not_run(case.verdict(&plain()), "\"terms.txt\" is missing");
+    symlink(away.join("terms"), &terms).unwrap();
+    assert_eq!(case.verdict(&plain()), (Verdict::Equal, 0));
+
+    for right in ["1", "2"] {
+        let case = Case::new();
+        fs::remove_file(case.options.inputs[0].join("terms")).unwrap();
+        for folder in ["1", "2"] {
+            fs::create_dir(case.options.inputs[0].join(folder)).unwrap();
+            let text = if folder == right {
+                TERMS.to_owned()
+            } else {
+                TERMS.replace('5', "6")
+            };
+            case.input(&format!("{folder}/terms"), &text);
+        }
+        assert_eq!(case.verdict(&plain()), (Verdict::Equal, 0));
+    }
 }
 
 /// The first entry changes the file from which the second one takes its input.
@@ -980,6 +1251,32 @@ fn a_limit_a_flag_and_a_missing_wrapper_leave_an_entry_not_run() {
 }
 
 #[test]
+fn only_a_program_that_needs_a_licence_is_started_by_the_wrapper() {
+    let mut case = Case::new();
+    let (wrapper, log) = (
+        case.options.programs.join("wrapper"),
+        case.folder.path().join("log"),
+    );
+    let text = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nshift; exec \"$@\"\n",
+        log.display()
+    );
+    case.program_named("wrapper", &text);
+    case.options.licence_wrapper = vec![wrapper.display().to_string(), "word".to_owned()];
+    assert_eq!(case.verdict(&plain()), (Verdict::Equal, 0));
+    assert!(!log.exists());
+
+    fs::remove_dir_all(&case.options.out).unwrap();
+    let with = plain().replace("licence = false", "licence = true");
+    assert_eq!(case.verdict(&with), (Verdict::Equal, 0));
+    let program = fs::canonicalize(case.options.programs.join("sum")).unwrap();
+    assert_eq!(
+        fs::read_to_string(log).unwrap(),
+        format!("word {} terms.txt lower.txt sum.json\n", program.display())
+    );
+}
+
+#[test]
 fn a_folder_is_found_by_its_digest_and_compared_file_by_file() {
     let mut case = Case::new();
     let store = case.options.inputs[0].join("store");
@@ -1001,17 +1298,39 @@ fn a_folder_is_found_by_its_digest_and_compared_file_by_file() {
              [[entry.call]]\nprogram = \"sum\"\narguments = [\"old\", \"new\"]\n"
         )
     };
-    let copy = |change: &str| {
-        format!(
-            "#!/bin/sh\n# {COMMIT}\ncp -r \"$1\" \"$2\"\nsed -i '{change}' \"$2\"/*.jsonl \"$2\"/*/*.jsonl\n"
-        )
-    };
-    let mut verdict = |change: &str, but_for: &str| {
+    let mut after_copy = |change: &str, but_for: &str| {
         case.options.out = PathBuf::from(format!("{}_", case.options.out.display()));
-        case.program(&copy(change));
+        case.program(&format!(
+            "#!/bin/sh\n# {COMMIT}\ncp -r \"$1\" \"$2\"\n{change}\n"
+        ));
         case.verdict(&list(&format!(
             "{{ field = {but_for:?}, why = \"a time\" }}"
         )))
+    };
+    for (change, place) in [
+        ("rm \"$2\"/below/b.jsonl", "new: below/b.jsonl is missing"),
+        (
+            "echo > \"$2\"/c.jsonl",
+            "new: c.jsonl is not in the reference",
+        ),
+        (
+            "rm \"$2\"/a.jsonl; ln -s ../old/a.jsonl \"$2\"/a.jsonl",
+            "new: a.jsonl: it is a link to the reference",
+        ),
+        (
+            "rm -r \"$2\"; ln -s \"$1\" \"$2\"",
+            "new: a.jsonl: it is a link to the reference",
+        ),
+        (
+            "echo >> \"$1\"/below/b.jsonl",
+            "a call changed the input \"old\"",
+        ),
+    ] {
+        different(after_copy(change, "/t"), place);
+    }
+    let mut verdict = |change: &str, but_for: &str| {
+        let change = format!("sed -i '{change}' \"$2\"/*.jsonl \"$2\"/*/*.jsonl");
+        after_copy(&change, but_for)
     };
     assert_eq!(verdict("s/\"t\": ./\"t\": 0/", "/t"), (Verdict::Equal, 0));
     different(

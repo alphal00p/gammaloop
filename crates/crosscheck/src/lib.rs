@@ -76,12 +76,12 @@ pub enum Verdict {
     /// Every expected output is there and equal, but for the fields that the list leaves out.
     Equal,
     /// An output differs, at the place that is named, or is not there or cannot be read; or an
-    /// expected refusal did not come.
+    /// expected refusal did not come, or a call changed an input.
     Different(String),
     /// The calls ended with the refusals that the entry names, and every expected output is
     /// equal.
     RefusedAsExpected(String),
-    /// A call ended in another way than it should.
+    /// A call ended in another way than it should, or did not end within the limit.
     Refused(String),
     /// Nothing is known, for the reason that is named.
     NotRun(String),
