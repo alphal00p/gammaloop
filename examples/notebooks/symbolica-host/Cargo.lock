@@ -500,6 +500,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d16d90359e986641506914ba71350897565610e87ce0ad9e6f28569db3dd5c6d"
 dependencies = [
  "find-msvc-tools",
+ "jobserver",
+ "libc",
  "shlex",
 ]
 
@@ -1786,6 +1788,7 @@ dependencies = [
  "arrayvec",
  "bincode",
  "bitflags 2.11.1",
+ "cc",
  "chrono",
  "clap",
  "clap_builder",
@@ -1796,14 +1799,17 @@ dependencies = [
  "indenter",
  "indexmap",
  "libc",
+ "linux-raw-sys 0.12.1",
  "log",
  "matrixmultiply",
  "memchr",
+ "miniz_oxide",
  "num-bigint",
  "num-complex",
  "num-integer",
  "num-traits",
  "numerica",
+ "once_cell",
  "proc-macro2",
  "quote",
  "rand 0.8.6",
@@ -2429,6 +2435,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "jobserver"
+version = "0.1.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+dependencies = [
+ "getrandom 0.4.2",
+ "libc",
 ]
 
 [[package]]
