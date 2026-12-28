@@ -9,7 +9,7 @@ use spenso::{
     structure::{
         abstract_index::AbstractIndex,
         dimension::Dimension,
-        representation::{LibraryRep, RepName, Representation},
+        representation::{LibraryRep, Minkowski, RepName, Representation},
         slot::{Slot, SlotMatcher},
     },
     tensor_symbol,
@@ -127,6 +127,7 @@ impl EpsilonSimplifierPass {
             crate::reference_cases::timing::Phase::EpsilonKernel,
         );
         let _ = *EPSILON_SYMBOL;
+        crate::watch::at_stage("the epsilon rules ran");
         expr.replace_map(|term, _context, out| {
             let rewritten = match term {
                 AtomView::Fun(_) => Self::simplify_vector_arguments(term),
@@ -156,6 +157,8 @@ impl EpsilonSimplifierPass {
         {
             return None;
         }
+        let dressed = arguments.iter().filter(|a| matches!(a, AtomView::Add(_) | AtomView::Mul(_))).count();
+        crate::watch::at_stage(&format!("a factor or a sum taken out of an epsilon with {dressed} of them"));
 
         let mut slots = SlotMatcher::default();
         let mut representation: Option<Representation<LibraryRep>> = None;
@@ -299,6 +302,18 @@ impl EpsilonSimplifierPass {
         if !representation.rep.is_self_dual() {
             return None;
         }
+        if representation.rep == LibraryRep::from(Minkowski {}) {
+            crate::watch::hold(
+                crate::watch::BARRED,
+                crate::watch::of_an_epsilon(epsilon_args.len(), epsilon_args.iter().map(Atom::as_view)),
+            );
+        }
+        if exponent == 2 {
+            crate::branch_ran!("epsilon squared");
+        } else {
+            crate::branch_ran!("epsilon to a power above two");
+        }
+        crate::watch::multiplied(expr);
 
         // Only apply the empty-spectator shared-slot shortcut when exponent == 2 (for exponent >=
         // 3, remaining copies are spectators).
@@ -336,6 +351,7 @@ impl EpsilonSimplifierPass {
 
             for (right_index, right) in epsilons.clone() {
                 let Some((right_args, right_rep)) = Self::epsilon_args(right) else {
+                    crate::branch_ran!("two epsilons left as they are: an argument not read");
                     continue;
                 };
                 // A determinant pairs a representation with its dual. In
@@ -344,6 +360,17 @@ impl EpsilonSimplifierPass {
                     continue;
                 }
 
+                if left_rep.rep == LibraryRep::from(Minkowski {}) {
+                    crate::watch::hold(
+                        crate::watch::BARRED,
+                        crate::watch::of_an_epsilon(
+                            left_args.len(),
+                            left_args.iter().chain(&right_args).map(Atom::as_view),
+                        ),
+                    );
+                }
+                crate::branch_ran!("two epsilons multiplied");
+                crate::watch::multiplied((left.to_owned() * right).as_view());
                 let others: Vec<AtomView<'_>> = product
                     .iter()
                     .enumerate()
@@ -422,6 +449,12 @@ impl EpsilonSimplifierPass {
             {
                 return None;
             }
+        }
+        match shared.len() {
+            1 => crate::branch_ran!("two epsilons, shared slots summed in closed form: 1"),
+            2 => crate::branch_ran!("two epsilons, shared slots summed in closed form: 2"),
+            3 => crate::branch_ran!("two epsilons, shared slots summed in closed form: 3"),
+            _ => crate::branch_ran!("two epsilons, shared slots summed in closed form: 4"),
         }
         let left_rest: Vec<usize> = (0..n).filter(|i| !shared.contains(i)).collect();
         let right_at: Vec<usize> = shared

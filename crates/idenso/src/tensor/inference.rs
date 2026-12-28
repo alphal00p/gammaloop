@@ -51,6 +51,50 @@ pub enum TensorInferenceError {
     Interrupted,
     #[error("{0}")]
     Invalid(String),
+    /// Two sums of one product have one name, so nothing says which two places are one sum.
+    #[error("the index {slot} stands {times} times in one product {step}: two sums have one name")]
+    OneNameForTwoSums {
+        slot: String,
+        times: usize,
+        step: &'static str,
+    },
+    /// `PiBar` with a port of the hatted space, or `PiHat` with one of the barred space: zero as it is written, and
+    /// written by nobody on purpose.
+    #[error("{embedding} {step} embeds a port of the other subspace")]
+    OppositeEmbedding {
+        embedding: String,
+        step: &'static str,
+    },
+    /// A name is open in `d` and in 4 or `dh` in one term or in one copy of the base of a power, so nothing says whether it
+    /// is one index or two.
+    #[error("the name of {full} is open as {part} too, in one term {step}: one index or two")]
+    OpenInTwoSpaces {
+        full: String,
+        part: String,
+        step: &'static str,
+    },
+    /// The data of a declared scalar hold an index, `F(g(a, b) p(a))`. They are a label and no operands, but the
+    /// contraction would read them and write `F(p(b))`, another scalar.
+    #[error(
+        "the data of the scalar {scalar} hold the index {slot} {step}: they are a label and no operands"
+    )]
+    IndexInScalarData {
+        scalar: String,
+        slot: String,
+        step: &'static str,
+    },
+    /// The data of a declared scalar hold an object of the spinor space, or a trace or a chain of another space than the
+    /// Lorentz one, `F(trace(bis(4), gamma5))`. No index stands in it, but the algebra opens such a word wherever it is and
+    /// would write `F(0)`.
+    #[error(
+        "the data of the scalar {scalar} hold {part} {step}, which the algebra opens without an index: they are a label \
+         and no operands"
+    )]
+    WordInScalarData {
+        scalar: String,
+        part: String,
+        step: &'static str,
+    },
     #[error("predefined tensor `{factory}` requires {signature}")]
     InvalidBuiltinSignature {
         factory: &'static str,

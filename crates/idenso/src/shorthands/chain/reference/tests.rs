@@ -231,10 +231,11 @@ fn summands(expression: &Atom) -> Vec<Atom> {
 fn assert_identical(expression: &Atom, representation: LibraryRep) {
     let chained = expression.chainify(representation);
     let expected = super::chainify(&expression.as_view(), representation);
-    assert_eq!(
-        chained.as_view().get_data(),
-        expected.as_view().get_data(),
-        "{representation:?}: {expression}"
+    // each of the two draws its own names for the copies of a power
+    assert!(
+        chained.as_view().get_data() == expected.as_view().get_data()
+            || super::names_from_zero(&chained) == super::names_from_zero(&expected),
+        "{representation:?}: {expression}\n{chained}\n{expected}"
     );
 }
 

@@ -67,14 +67,17 @@ initialize!(|| {
 });
 
 pub mod tensor;
+pub mod watch;
 
 pub mod color;
 pub mod cook;
+pub mod copies;
 pub mod dirac;
 pub mod edge_output;
 pub mod epsilon;
 pub mod grade_limit;
 mod index_diagnostics;
+pub mod index_watch;
 // pub mod parsing_ind;
 #[cfg(any(test, feature = "reference-cases"))]
 pub mod reference_cases;

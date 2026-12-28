@@ -22,7 +22,7 @@ use spenso::{
         OrderedStructure, TensorStructure,
         abstract_index::AbstractIndex,
         partial::{PartialIndex, PartialSlot, PartialStructure, PartialStructureExt},
-        slot::IsAbstractSlot,
+        slot::{IsAbstractSlot, ParseableAind},
     },
 };
 use symbolica::{
@@ -40,7 +40,9 @@ use super::{
 type Result<T> = std::result::Result<T, TensorInferenceError>;
 
 fn env_bytes(name: &str) -> Option<usize> {
-    std::env::var(name).ok().and_then(|value| value.parse().ok())
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
 }
 
 /// Selected sums of at least this many bytes are compiled summand by summand
@@ -52,10 +54,13 @@ fn env_bytes(name: &str) -> Option<usize> {
 /// rows (see `CollectionInput::compile_large_sum`; asserted for every sum
 /// of the test suite).
 fn summand_open_bytes() -> usize {
-    static BYTES: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
-        env_bytes("IDENSO_SUMMAND_OPEN_BYTES").unwrap_or(1 << 20)
-    });
-    if cfg!(test) || crate::strict::strict() { 0 } else { *BYTES }
+    static BYTES: std::sync::LazyLock<usize> =
+        std::sync::LazyLock::new(|| env_bytes("IDENSO_SUMMAND_OPEN_BYTES").unwrap_or(1 << 20));
+    if cfg!(test) || crate::strict::strict() {
+        0
+    } else {
+        *BYTES
+    }
 }
 
 /// Also compile a summand-wise sum of at most this many bytes as one network
@@ -155,6 +160,15 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
             &settings,
         )
         .map_err(|error| TensorInferenceError::invalid(error.to_string()))
+    }
+
+    /// `value`, about to be opened, with names of its own for every copy of a power and every factor (`None` if it is right
+    /// as it stands). The parser writes
+    /// the square of an open sum as two factors over the same names, and the tape would take `p(x)^2 q(x)^2` for the
+    /// square of `p(x) q(x)`.
+    fn apart(&self, value: &Atom) -> Option<Atom> {
+        let fresh = || self.state.fresh_index().to_atom();
+        crate::copies::separated(value.as_view(), &fresh)
     }
 
     fn selected(&mut self, value: AtomView<'_>) -> bool {
@@ -515,7 +529,11 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                 compiled.map(|(node, size)| {
                     tape.clear_terms();
                     let distributed = tape.distribute(&mut vec![(node, 1)], &Rational::one());
-                    (size, tape.leaves().to_vec(), distributed.map(|()| tape.take_terms()))
+                    (
+                        size,
+                        tape.leaves().to_vec(),
+                        distributed.map(|()| tape.take_terms()),
+                    )
                 })
             };
             let split_rows = rows(&mut split_tape, split);
@@ -660,6 +678,7 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                             // Open the selected power before copying: internal
                             // dummy pairs belong to each copy, not its opaque leaf.
                             let value = self.emit(network, tree, node)?;
+                            let value = self.apart(&value).unwrap_or(value);
                             let opened = self.open(value.as_view())?;
                             let tree = opened.graph.expr_tree().cast::<ChildVecStore<()>>();
                             let root = opened.graph.graph.node_id(opened.graph.head());
@@ -667,6 +686,10 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                             return self.compile(tape, &opened, &tree, root, false, &analysis)
                                 .map(|compiled| compiled.map(|(node, size)| TermLeaf::Reference(node, size)));
                         }
+                    }
+                    if crate::copies::has_a_sum_in_a_function(self.emit(network, tree, base)?.as_view()) {
+                        crate::watch::counter(crate::watch::POWER_OF_A_LEAF)
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
                     let mut copies = Vec::new();
                     for _ in 0..power {
@@ -703,17 +726,19 @@ impl<Select: FnMut(AtomView<'_>) -> bool> CollectionInput<Select> {
                     // This leaf was selected from its retained head inventory.
                     // Preserve the established copy-local dummy machinery when
                     // opening its arithmetic; unrelated leaves remain opaque.
-                    if let AtomView::Add(_) = expression.as_view()
-                        && let Some(compiled) = self.compile_large_sum(tape, expression.as_view())?
+                    let own = self.apart(&expression);
+                    let own = own.as_ref().unwrap_or(&expression);
+                    if let AtomView::Add(_) = own.as_view()
+                        && let Some(compiled) = self.compile_large_sum(tape, own.as_view())?
                     {
                         return Ok(compiled.map(|(node, size)| TermLeaf::Reference(node, size)));
                     }
-                    let opened = self.open(expression.as_view())?;
+                    let opened = self.open(own.as_view())?;
                     let opened_tree = opened.graph.expr_tree().cast::<ChildVecStore<()>>();
                     let opened_root = opened.graph.graph.node_id(opened.graph.head());
                     if !matches!(opened.graph.graph[opened_root], NetworkNode::Leaf(_)) {
                         let split_root_sum = split_root_sum && node == root
-                            && matches!(expression.as_view(), AtomView::Add(_));
+                            && matches!(own.as_view(), AtomView::Add(_));
                         let analysis = self.analyze(&opened, &opened_tree, opened_root)?;
                         return self.compile(tape, &opened, &opened_tree, opened_root, split_root_sum, &analysis)
                             .map(|compiled| compiled.map(|(node, size)| TermLeaf::Reference(node, size)));
@@ -907,14 +932,32 @@ impl SymbolicTensor<PartialStructure> {
     /// Like the kernel, it must publish trusted typed identity results preserving
     /// the combined ordered boundary. Spectators remain immutable. With no selected
     /// work it receives the original coefficient for inspection only.
+    ///
+    /// Selected factors are multiplied out here, and equal ones become a power. So every sum over an index gets a name of
+    /// its own first, and a text in which an index stands more than twice in one product is refused by name:
+    /// `(p(m) q(m) + a) (p(m) q(m) + b)` would give `p.p q.q` for the square of `p.q`.
     pub(crate) fn collect_with_map(
+        &self,
+        mode: CollectionMode,
+        finalize: Option<&mut CollectionFinalizer<'_>>,
+        select: impl FnMut(AtomView<'_>) -> bool,
+        step: impl FnMut(Self, bool, &mut Self) -> Result<Self>,
+    ) -> Result<Self> {
+        self.ensure_validated()?;
+        let own = self.with_names_apart("at the entrance of the collector")?;
+        own.as_ref()
+            .unwrap_or(self)
+            .collect_apart(mode, finalize, select, step)
+    }
+
+    /// [`Self::collect_with_map`] for a text in which every sum over an index has a name of its own.
+    fn collect_apart(
         &self,
         mode: CollectionMode,
         mut finalize: Option<&mut CollectionFinalizer<'_>>,
         mut select: impl FnMut(AtomView<'_>) -> bool,
         mut step: impl FnMut(Self, bool, &mut Self) -> Result<Self>,
     ) -> Result<Self> {
-        self.ensure_validated()?;
         let mut input = CollectionInput::new(self, &mut select, mode);
         let network = input.parse(self)?;
         let tree = network.graph.expr_tree().cast::<ChildVecStore<()>>();
@@ -1067,7 +1110,19 @@ impl SymbolicTensor<PartialStructure> {
                         } else {
                             value.structure.clone()
                         };
-                        let expression = value.expression.pow(power);
+                        let state = std::cell::OnceCell::new();
+                        let fresh = || {
+                            state
+                                .get_or_init(|| Self::reserved_dummies([value]))
+                                .fresh_index()
+                                .to_atom()
+                        };
+                        let expression = usize::try_from(power)
+                            .ok()
+                            .and_then(|n| {
+                                crate::copies::power_apart(value.expression.as_view(), n, &fresh)
+                            })
+                            .unwrap_or_else(|| value.expression.pow(power));
                         let intrinsic = value.normalization_is_intrinsic();
                         if !intrinsic {
                             Self::validate_interface(&expression, &interface)?;
@@ -1249,7 +1304,16 @@ impl SymbolicTensor<PartialStructure> {
                 .then(|| DomainObservations::terminal_polynomial(&self.structure, needs_dots))
         });
         output.extend(spectators.iter().map(|value| value.expression.clone()));
-        let expression = Atom::mul_many(output);
+        let state = std::cell::OnceCell::new();
+        let fresh = || {
+            state
+                .get_or_init(|| Self::reserved_dummies([self]))
+                .fresh_index()
+                .to_atom()
+        };
+        let factors: Vec<_> = output.iter().map(Atom::as_view).collect();
+        let expression = crate::copies::product_apart(&factors, &fresh)
+            .unwrap_or_else(|| Atom::mul_many(&output));
         if facts.is_none()
             && complete
             && let Some(selected_facts) = selected_facts
@@ -1318,7 +1382,19 @@ impl SymbolicTensor<PartialStructure> {
                 slot.rep().slot(index)
             }),
         );
-        let expression = Atom::mul_many(values.iter().map(|value| &value.expression));
+        let state = std::cell::OnceCell::new();
+        let fresh = || {
+            state
+                .get_or_init(|| Self::reserved_dummies(values))
+                .fresh_index()
+                .to_atom()
+        };
+        let factors: Vec<_> = values
+            .iter()
+            .map(|value| value.expression.as_view())
+            .collect();
+        let expression = crate::copies::product_apart(&factors, &fresh)
+            .unwrap_or_else(|| Atom::mul_many(values.iter().map(|value| &value.expression)));
         if let Some(value) = values.iter().find(|value| {
             value.proofs.validated.get() == Some(&true)
                 && value.expression == expression
@@ -1736,7 +1812,11 @@ mod tests {
                         |value, _, _| Ok(value),
                     )
                     .unwrap();
-                assert!((&collected.expression - &source.expression).expand().is_zero());
+                assert!(
+                    (&collected.expression - &source.expression)
+                        .expand()
+                        .is_zero()
+                );
                 assert_eq!(collected.structure, source.structure);
             }
         }
@@ -1962,6 +2042,35 @@ mod tests {
                     ],
                 );
         assert_eq!(root.expression.expand(), expected.expand());
+    }
+    /// A power whose base holds a function with an index summed inside is counted: each copy takes the function as it is.
+    #[test]
+    fn a_power_of_a_function_with_a_sum_inside_is_counted() {
+        crate::test_support::test_initialize();
+        let word = SPENSO_TAG.tensor_symbol("selected_power_word");
+        let p = SPENSO_TAG.rank_one_tensor_symbol("selected_power_p");
+        let (a, b) = (spenso::mink!(4, 97021), spenso::mink!(4, 97022));
+        let x = Atom::var(symbolica::symbol!("selected_power_x"));
+        let counted = |base: Atom| {
+            let now = || {
+                crate::watch::counter(crate::watch::POWER_OF_A_LEAF)
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            };
+            let before = now();
+            SymbolicTensor::infer(base.pow(2))
+                .unwrap()
+                .collect_with_map(
+                    CollectionMode::Monomials,
+                    None,
+                    |value| TensorCollectFilter::<0>::TaggedTensors.matches(value),
+                    contract_selected,
+                )
+                .unwrap();
+            now() - before
+        };
+        let pair = tensor(p, std::slice::from_ref(&a)) * tensor(p, std::slice::from_ref(&a));
+        assert_eq!(counted(pair + &x), 0);
+        assert!(counted(tensor(word, &[a.clone(), b.clone(), a]) * tensor(p, &[b]) + &x) > 0);
     }
     #[test]
     fn scalar_selected_sum_does_not_require_dummy_scope_exposure() {

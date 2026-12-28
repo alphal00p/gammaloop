@@ -211,6 +211,10 @@ struct ComponentSum<'a, 'b> {
     alpha_tensors: AHashMap<TensorKey<'a>, usize>,
     alpha_terms: AHashMap<MonomialKey, Vec<(usize, u32)>>,
     alpha_bytes: usize,
+    /// How many of the scalars hold an index with a name; counted only while `word_powers::is_on`.
+    named_scalars: usize,
+    /// How often names were taken over in this sum.
+    taken_over: usize,
     coefficients: Vec<Rational>,
     monomials: Vec<Vec<(usize, u32)>>,
     input: TermTape<InputLeaf<'a>>,
@@ -474,6 +478,8 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
             alpha_tensors: AHashMap::new(),
             alpha_terms: AHashMap::new(),
             alpha_bytes: 0,
+            named_scalars: 0,
+            taken_over: 0,
             coefficients: Vec::new(),
             monomials: Vec::new(),
             input: TermTape::default(),
@@ -1117,6 +1123,16 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
             position
         } else {
             let position = self.variables.len();
+            if crate::index_watch::word_powers::is_on() {
+                let scalar = match &variable {
+                    Variable::Scalar(value) => Some(*value),
+                    Variable::Subtree(factor) => Some(self.opaque_factors[*factor].0),
+                    _ => None,
+                };
+                self.named_scalars += usize::from(scalar.is_some_and(|scalar| {
+                    crate::index_watch::word_powers::scalar_of_a_sum(scalar, self.taken_over)
+                }));
+            }
             self.variables.push(variable.clone());
             self.positions.insert(variable, position);
             position
@@ -1390,6 +1406,18 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         let key = self.monomial_key().unwrap_or(None);
         if let Some(representative) = key.as_ref().and_then(|key| self.alpha_terms.get(key)) {
             self.factors.clone_from(representative);
+            self.taken_over += 1;
+            crate::index_watch::word_powers::names_taken_over(
+                self.named_scalars,
+                &self
+                    .tensors
+                    .iter()
+                    .map(|(source, _)| match source {
+                        TensorSource::Function(head) => head.get_stripped_name().to_owned(),
+                        _ => "a factor".to_owned(),
+                    })
+                    .collect::<Vec<_>>(),
+            );
             self.tensors.clear();
             self.contracted = true;
             return Some(());

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use itertools::Itertools;
 use spenso::{
     chain,
-    network::{library::symbolic::ETS, tags::SPENSO_TAG},
+    network::{library::symbolic::ETS, parsing::ParseState, tags::SPENSO_TAG},
     structure::representation::{Minkowski, RepName},
     trace,
 };
@@ -24,7 +24,7 @@ use symbolica::{
 
 use super::*;
 use crate::{
-    bis,
+    IndexTooling, bis,
     dirac::{GammaScheme, GammaSimplifySettings},
     epsilon::EPSILON_SYMBOL,
     gamma, gamma5,
@@ -1045,6 +1045,246 @@ fn physical_projection_keeps_four_dimensional_structures_and_the_tag() {
         &project(open(vec![g(Bar, "a"), g(Bar, "a")])).unwrap(),
         &open(vec![g(Bar, "a"), g(Bar, "a")]),
     );
+    // One name once in the barred space and once in another one is refused, not summed (full) and not dropped (hatted).
+    for space in [Full, Hat] {
+        let error = project(metric(Bar, "mu", "a") * metric(space, "a", "nu")).unwrap_err();
+        assert!(
+            matches!(error, BmhvError::OneNameInTwoSpaces { .. }),
+            "{error}"
+        );
+    }
+}
+
+/// The projection knows that an index of a tensor below a power is summed over the copies. A closed metric square is the
+/// dimension of its space, any other tensor with a full or hatted index there is refused, also below a second power:
+/// `(T(a, b)^2 + 1)^-1` has no open index, and its `T(a, b)^2` is still summed over `d`. The inverse of a metric or of a
+/// tensor with such an index has no meaning; `infer` refuses it, and so does the projection if the parts were declared. A
+/// power that is no number is refused by `infer`. Powers of vectors, of their embeddings and of barred metrics are right
+/// as they are.
+#[test]
+fn physical_projection_of_powers_of_tensors() {
+    test_initialize();
+    let spaces = spaces();
+    let project = |value: &Atom| -> Result<Atom, String> {
+        let tensor =
+            SymbolicTensor::infer(value.clone()).map_err(|error| format!("infer: {error}"))?;
+        let projected = spaces
+            .physical_projection(&tensor)
+            .map_err(|error| format!("projection: {error}"))?;
+        Ok(projected.into_expression())
+    };
+    // `value` with the declared interface of `base`, past `infer`
+    let project_declared = |base: &Atom, value: &Atom| -> Result<Atom, String> {
+        let interface = SymbolicTensor::infer(base.clone())
+            .map_err(|error| format!("base: {error}"))?
+            .structure()
+            .clone();
+        let tensor = SymbolicTensor::from_declared_parts(value.clone(), interface)
+            .map_err(|error| format!("declared: {error}"))?;
+        let projected = spaces
+            .physical_projection(&tensor)
+            .map_err(|error| format!("projection: {error}"))?;
+        Ok(projected.into_expression())
+    };
+    let dots = |value: Result<Atom, String>| -> Result<Atom, String> {
+        let value = SymbolicTensor::infer(value?)
+            .map_err(|error| format!("infer of the result: {error}"))?
+            .to_dots()
+            .map_err(|error| format!("dots: {error}"))?;
+        Ok(value.into_expression())
+    };
+    let at = |name, space, index| {
+        FunctionBuilder::new(vector_symbol(name))
+            .add_arg(slot(space, index))
+            .finish()
+    };
+    let tensor = |space| {
+        FunctionBuilder::new(SPENSO_TAG.tensor_symbol("bmhv_test::T"))
+            .add_arg(slot(space, "a"))
+            .add_arg(slot(space, "b"))
+            .finish()
+    };
+    let dot = |name, space| {
+        FunctionBuilder::new(SPENSO_TAG.dot)
+            .add_arg(vector(name, space))
+            .add_arg(vector(name, space))
+            .finish()
+    };
+    let one = Atom::num(1);
+    let power = Atom::var(symbol!("bmhv_test::n"));
+    let open = at("r", Bar, "nu");
+    let summed =
+        "projection: the physical projection needs every full and hatted index contracted first";
+    let negative = "infer: a non-scalar tensor power requires a non-negative integer exponent";
+    // the text, what comes out, and the value or the beginning of the message
+    let mut rows: Vec<(String, Result<Atom, String>, Result<Atom, &str>)> = Vec::new();
+    // twice, so that nothing is kept from the first call
+    for round in 1..=2 {
+        let mut row =
+            |text: &Atom, got: Result<Atom, String>, expected: Result<Atom, &'static str>| {
+                rows.push((format!("round {round}: {text}"), got, expected));
+            };
+        for space in [Full, Hat] {
+            let metric = metric(space, "a", "b");
+            let tensor = tensor(space);
+            let square = metric.clone().pow(2);
+            let dimension = spaces.dimension(space);
+            row(&square, project(&square), Ok(dimension.clone()));
+            let text = &square * &open;
+            row(&text, project(&text), Ok(&dimension * &open));
+            let text = (&square + dot("q", Bar)) * &open;
+            row(
+                &text,
+                project(&text),
+                Ok((&dimension + dot("q", Bar)) * &open),
+            );
+            let text = tensor.clone().pow(2);
+            row(&text, project(&text), Err(summed));
+            let text = &text * &open;
+            row(&text, project(&text), Err(summed));
+            // below a second power, which has no open index of its own
+            for exponent in [-1, -2] {
+                let text = (tensor.clone().pow(2) + &one).pow(exponent) * &open;
+                row(&text, project(&text), Err(summed));
+            }
+            let text = (&square + &one).pow(-1) * &open;
+            row(
+                &text,
+                project(&text),
+                Ok((&dimension + &one).pow(-1) * &open),
+            );
+            for base in [&metric, &tensor] {
+                let inverse = base.clone().pow(-1);
+                row(&inverse, project(&inverse), Err(negative));
+                row(&inverse, project_declared(base, &inverse), Err(summed));
+            }
+            // a power that is no number is refused before the projection
+            let text = metric.clone().pow(&power);
+            row(&text, project(&text), Err("infer: invalid tensor power"));
+        }
+        let text = at("p", Full, "a").pow(2);
+        row(&text, dots(project(&text)), Ok(dot("p", Bar)));
+        let text = at("p", Hat, "a").pow(2);
+        row(&text, project(&text), Ok(Atom::Zero));
+        let text = at("p", Bar, "a").pow(2);
+        row(&text, dots(project(&text)), Ok(dot("p", Bar)));
+        let text = BmhvSpaces::embedding(Bar, slot(Full, "a"), vector("q", Bar)).pow(2);
+        row(&text, dots(project(&text)), Ok(dot("q", Bar)));
+        let text = BmhvSpaces::embedding(Hat, slot(Full, "a"), vector("q", Hat)).pow(2);
+        row(&text, project(&text), Ok(Atom::Zero));
+        let text = metric(Bar, "a", "b").pow(2);
+        row(&text, project(&text), Ok(Atom::num(4)));
+        let text = (dot("p", Bar) + &one).pow(-1) * &open;
+        row(&text, project(&text), Ok(text.clone()));
+    }
+    assert_eq!(rows.len(), 2 * (2 * 13 + 7));
+    let wrong: Vec<String> = rows
+        .iter()
+        .filter(|(_, got, expected)| match (got, expected) {
+            (Ok(got), Ok(expected)) => !(got - expected).expand().is_zero(),
+            (Err(got), Err(expected)) => !got.starts_with(expected),
+            _ => true,
+        })
+        .map(|(text, got, expected)| format!("{text}: {got:?}, expected {expected:?}"))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The projection sets hatted objects to zero. A term is dropped only if it vanishes for that: `(qhat.qhat + 1)^-1 r(nu)`
+/// becomes `r(nu)`, and `(qhat.qhat)^-1` has no value. Such a term is refused, the projected one is not offered. A hatted
+/// factor beside a sum that keeps a value makes the term zero; it is dropped if the denominator is barred, and refused if
+/// not: `(q.q - qbar.qbar)^-1 qhat.qhat` is one, and no fraction is cancelled that would tell them apart.
+#[test]
+fn physical_projection_refuses_a_term_that_does_not_vanish_with_its_hatted_part() {
+    test_initialize();
+    let project = |value: &Atom| -> Result<Atom, String> {
+        let tensor =
+            SymbolicTensor::infer(value.clone()).map_err(|error| format!("infer: {error}"))?;
+        let projected = spaces()
+            .physical_projection(&tensor)
+            .map_err(|error| format!("projection: {error}"))?;
+        Ok(projected.into_expression())
+    };
+    let dot = |space| {
+        FunctionBuilder::new(SPENSO_TAG.dot)
+            .add_arg(vector("q", space))
+            .add_arg(vector("q", space))
+            .finish()
+    };
+    let component = |space| {
+        FunctionBuilder::new(vector_symbol("p"))
+            .add_arg(slot(space, "a"))
+            .finish()
+    };
+    let epsilon = |last: Atom| {
+        FunctionBuilder::new(*EPSILON_SYMBOL)
+            .add_args(&["b", "c", "e"].map(|name| slot(Bar, name)))
+            .add_arg(last)
+            .finish()
+    };
+    let one = Atom::num(1);
+    let open = FunctionBuilder::new(vector_symbol("r"))
+        .add_arg(slot(Bar, "nu"))
+        .finish();
+    let hatted = metric(Hat, "mu", "rho");
+    let embedded = BmhvSpaces::embedding(Hat, slot(Full, "a"), vector("p", Hat));
+    let refused = [
+        (dot(Hat) + &one).pow(-1) * &open,
+        (dot(Hat) + &one).pow(-2) * &open,
+        dot(Hat).pow(-1) * &open,
+        // the base is zero then: not dropped for the hatted factor beside it either
+        dot(Hat).pow(-1) * &hatted,
+        (component(Hat).pow(2) + &one).pow(-1) * &open,
+        (embedded.pow(2) + &one).pow(-1) * &open,
+        ((dot(Hat) + &one).pow(-1) + dot(Bar)) * &open,
+        // `f(0)` of an unknown function has no value here
+        FunctionBuilder::new(symbol!("bmhv_test::f"))
+            .add_arg(dot(Hat))
+            .finish()
+            * &hatted,
+    ];
+    let zero = [
+        dot(Hat) * &open,
+        dot(Hat).pow(2) * &open,
+        (dot(Bar) + &one).pow(-1) * &hatted,
+        (dot(Bar) + &one).pow(-1) * dot(Hat) * &open,
+    ];
+    let kept = [
+        ((dot(Bar) + &one).pow(-1), (dot(Bar) + &one).pow(-1)),
+        ((dot(Full) + &one).pow(-1), (dot(Bar) + &one).pow(-1)),
+        ((dot(Hat) + &one).pow(2), one.clone()),
+    ];
+    let message = "projection: the physical projection would set";
+    let mut wrong = Vec::new();
+    for text in &refused {
+        match project(text) {
+            Err(error) if error.starts_with(message) => {}
+            other => wrong.push(format!("{text}: not refused by name: {other:?}")),
+        }
+    }
+    // zero, and not told apart from a term that is not
+    let text = (dot(Hat) + &one).pow(-1) * &hatted;
+    match project(&text) {
+        Err(error) if error.contains("may have no value behind the physical projection") => {}
+        other => wrong.push(format!("{text}: not refused by name: {other:?}")),
+    }
+    // summands of two spaces in one argument have no interface: they do not reach the projection
+    let text = epsilon(vector("k", Bar) + vector("q", Hat));
+    match project(&text) {
+        Err(error) if error.starts_with("infer:") => {}
+        other => wrong.push(format!("{text}: {other:?}, expected a refusal by infer")),
+    }
+    let zero = zero.iter().map(|text| (text.clone(), Atom::Zero));
+    let kept = kept
+        .iter()
+        .map(|(text, value)| (text * &open, value * &open));
+    for (text, value) in zero.chain(kept) {
+        match project(&text) {
+            Ok(projected) if (&projected - &value).expand().is_zero() => {}
+            other => wrong.push(format!("{text}: {other:?}, expected {value}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
@@ -1076,6 +1316,15 @@ fn four_dimensional_vectors_have_no_hatted_part() {
         &declare(ETS.metric_literal(vector("p", Hat), vector("q", Hat))),
         &Atom::Zero,
     );
+    // Its embeddings, in either place: phat(mu) = 0, pbar(mu) stays.
+    let mu = slot(Full, "mu");
+    let barred = BmhvSpaces::embedding(Bar, mu.clone(), vector("p", Bar));
+    for (first, second) in [(mu.clone(), vector("p", Full)), (vector("p", Full), mu)] {
+        let of_p = |space| BmhvSpaces::embedding(space, first.clone(), second.clone());
+        assert_same(&declare(of_p(Hat)), &Atom::Zero);
+        assert_same(&declare(of_p(Hat).pow(2)), &Atom::Zero);
+        assert_same(&declare(of_p(Bar)), &barred);
+    }
     // A full component contracted into a word: gamma^mu p_mu gamma5 = pbar-slash gamma5.
     assert_same(
         &declare(
@@ -1224,6 +1473,94 @@ fn embedding_in_the_full_space_is_undone_by_the_scheme() {
             &canonical(&simplify(&case)),
         );
     }
+}
+
+/// A selected vector that is one of several summands of an argument, or has a coefficient there, cannot be given an index:
+/// in `epsilon(a, b, c, k + q)` the `q` would stay beside the index, and the term with `q` would be lost.
+#[test]
+fn a_vector_inside_an_argument_is_not_embedded() {
+    test_initialize();
+    let full_vectors = ["k", "l"].map(|name| vector(name, Full));
+    let embed = |value: &Atom| -> Result<Atom, BmhvError> {
+        let tensor = SymbolicTensor::infer(value.clone())?;
+        let embedded = spaces().embed_in_full_space(&tensor, full_vectors.clone())?;
+        Ok(embedded.into_expression())
+    };
+    // The value with canonical labels. They are given to the text and not to the tensor: the canonical form of a tensor
+    // takes a chain apart, and a sigma whose Lorentz ports stand first, as the chain wants them, is refused outside one.
+    let value = |text: &Atom| -> Result<Atom, String> {
+        let simplified = SymbolicTensor::infer(text.clone())
+            .and_then(|tensor| tensor.simplify_algebra(&bmhv_settings()))
+            .map_err(|error| format!("algebra: {error}"))?
+            .into_expression()
+            .expand();
+        SymbolicTensor::infer(simplified.clone()).map_err(|error| format!("infer: {error}"))?;
+        simplified
+            .canonize(AbstractIndex::Dummy)
+            .map_err(|error| format!("labels: {error}"))
+    };
+    let epsilon = |last: Atom| {
+        FunctionBuilder::new(*EPSILON_SYMBOL)
+            .add_args(&["a", "b", "c"].map(|name| slot(Bar, name)))
+            .add_arg(last)
+            .finish()
+    };
+    let sigma = |last: Atom| {
+        FunctionBuilder::new(AGS.sigma)
+            .add_arg(slot(Bar, "a"))
+            .add_arg(last)
+            .add_arg(Atom::var(SPENSO_TAG.chain_in))
+            .add_arg(Atom::var(SPENSO_TAG.chain_out))
+            .finish()
+    };
+    let [k, l, q, p] = ["k", "l", "q", "p"].map(|name| vector(name, Bar));
+    let beside = |name: &str, index: &str| {
+        FunctionBuilder::new(vector_symbol(name))
+            .add_arg(slot(Bar, index))
+            .finish()
+    };
+    let word = open(vec![gamma!(&k + &q), gamma!(slot(Bar, "a"))]);
+    assert!(matches!(
+        open(vec![sigma(&k + &q)]).as_view(),
+        AtomView::Fun(_)
+    ));
+    let mut wrong = Vec::new();
+    for refused in [
+        epsilon(&k + &q),
+        epsilon(&k + &q) * beside("k", "e"),
+        epsilon(&k + &q) * beside("k", "e") * beside("l", "f"),
+        epsilon(&k + &q) * ETS.metric_literal(&k, &p),
+        epsilon(&k + &l),
+        epsilon(-&k),
+        epsilon(&k * Atom::num(2)),
+        epsilon(&k + &q).pow(2),
+        open(vec![sigma(&k + &q)]),
+        open(vec![sigma(&k + &q)]) * ETS.metric_literal(&k, &p),
+    ] {
+        match embed(&refused) {
+            Err(BmhvError::VectorInsideArgument { .. }) => {}
+            Err(error) => wrong.push(format!("{refused}: refused by another name: {error}")),
+            Ok(embedded) => wrong.push(format!("{refused}: not refused: {embedded}")),
+        }
+    }
+    for right in [
+        epsilon(k.clone()) + epsilon(l.clone()),
+        epsilon(k.clone()) * ETS.metric_literal(&k, &p),
+        epsilon(&p + &q),
+        epsilon(&p + &q) * ETS.metric_literal(&k, &p),
+        word.clone(),
+        word * ETS.metric_literal(&k, &(&p + &q)),
+        open(vec![sigma(k.clone())]),
+    ] {
+        let embedded = embed(&right)
+            .map_err(|error| format!("embedding: {error}"))
+            .and_then(|text| value(&text));
+        match (embedded, value(&right)) {
+            (Ok(one), Ok(two)) if (&one - &two).expand().is_zero() => {}
+            (one, two) => wrong.push(format!("{right}: embedded {one:?}, as it is {two:?}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 fn p_hat() -> Atom {
@@ -2175,7 +2512,7 @@ fn separate_full_partners_split_jointly_match_the_oracle() {
 }
 
 /// The joint split replaces a full pair and a full matrix with its vector
-/// without embeddings or fresh dummies, and leaves a full index that occurs
+/// without embeddings, the pair with a new name in each subspace, and leaves a full index that occurs
 /// other than twice (a free index) to the split through the embeddings.
 #[test]
 fn separate_full_partners_are_split_without_embeddings() {
@@ -2199,13 +2536,17 @@ fn separate_full_partners_are_split_without_embeddings() {
     };
     let factors: Vec<_> = factors.iter().collect();
     let split = spaces
-        .split_full_partners(&factors)
+        .split_full_partners(&factors, &ParseState::default())
         .expect("a pair and a vector to split");
     let expected = (matrix(0, 1, slot(Bar, "a")) * matrix(1, 2, slot(Bar, "a"))
         + matrix(0, 1, slot(Hat, "a")) * matrix(1, 2, slot(Hat, "a")))
         * (matrix(2, 3, vector("p0", Bar)) + matrix(2, 3, vector("p0", Hat)))
         * matrix(3, 0, slot(Full, "m"));
-    assert_same(&split, &expected);
+    assert_same(&canonical(&split), &canonical(&expected));
+    // the old name of the pair stands in neither subspace any more
+    for space in [Bar, Hat] {
+        assert!(!split.contains(slot(space, "a")));
+    }
     // A full metric between a matrix and its partner is contracted first.
     let through_metrics = matrix(0, 1, slot(Full, "a"))
         * metric(Full, "a", "b")
@@ -2218,7 +2559,7 @@ fn separate_full_partners_are_split_without_embeddings() {
     };
     let factors: Vec<_> = factors.iter().collect();
     let split = spaces
-        .split_full_partners(&factors)
+        .split_full_partners(&factors, &ParseState::default())
         .expect("partners through metrics to split");
     let expected = (matrix(0, 1, vector("p0", Bar)) + matrix(0, 1, vector("p0", Hat)))
         * (matrix(1, 2, slot(Bar, "e")) * matrix(2, 0, slot(Bar, "e"))
@@ -2230,7 +2571,10 @@ fn separate_full_partners_are_split_without_embeddings() {
         panic!("a product of matrices");
     };
     let factors: Vec<_> = factors.iter().collect();
-    assert_eq!(spaces.split_full_partners(&factors), None);
+    assert_eq!(
+        spaces.split_full_partners(&factors, &ParseState::default()),
+        None
+    );
 }
 
 /// Closed loops of separate matrices are evaluated once per distinct word.
@@ -2707,3 +3051,6 @@ fn open_lines_differing_by_a_free_label_name_keep_their_labels() {
         assert_ne!(canonical(&first), canonical(&second));
     }
 }
+
+#[path = "ports_tests.rs"]
+mod ports;

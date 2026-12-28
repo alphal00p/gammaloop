@@ -45,7 +45,7 @@ use crate::{
 
 #[cfg(test)]
 use super::id_atom;
-use super::{AGS, BmhvSpaces};
+use super::{AGS, BMHV, BmhvSpaces};
 
 mod bmhv_words;
 pub(crate) use bmhv_words::WordMemo;
@@ -265,6 +265,12 @@ impl GammaSimplifySettings {
         }
         .rewrite_expression(expr, &dummies)
     }
+
+    /// The rewriting alone, for the tests of the schemes.
+    #[cfg(test)]
+    pub(crate) fn rewriting_for_a_test(&self, expr: Atom) -> Atom {
+        self.rewrite_expression(expr, trace_kernel::TraceOutput::Factored)
+    }
 }
 
 impl DiracSimplifier<'_> {
@@ -280,6 +286,42 @@ impl DiracSimplifier<'_> {
             opaque_level = None;
             if !matches!(slots.classify(node), SlotMatch::Other) {
                 opaque_level = Some(context.function_level);
+                return;
+            }
+            if let AtomView::Pow(power) = node {
+                use crate::index_watch::word_powers::{Rules, rules, watches_power};
+                use spenso::structure::abstract_index::dummy_counter;
+                const PLACE: &str = "rewrite_expression";
+                let (base, exponent) = power.get_base_exp();
+                let before = dummy_counter();
+                // Every copy of a word apart: a rule can put a summed index into it, or leave one between two factors.
+                if let Some(copies) = crate::copies::rewrite_copies(
+                    power,
+                    &|| dummies.fresh_index().to_atom(),
+                    &mut |base| self.rewrite_expression(base.to_owned(), dummies),
+                ) {
+                    if copies.as_view() == node {
+                        if watches_power(base) {
+                            rules(PLACE, node, Rules::Once(&copies, false));
+                        }
+                    } else {
+                        let drawn = dummy_counter() != before;
+                        rules(PLACE, node, Rules::Apart(&copies, drawn));
+                    }
+                    **out = copies;
+                } else if watches_power(base) {
+                    // what `replace_map` does with the base next, done here so that the counter sees the result
+                    let new = self
+                        .rewrite_expression(base.to_owned(), dummies)
+                        .pow(exponent);
+                    let drawn = dummy_counter() != before;
+                    rules(PLACE, node, Rules::Once(&new, drawn));
+                    **out = if new.as_view() == node {
+                        node.to_owned()
+                    } else {
+                        new
+                    };
+                }
                 return;
             }
             self.rewrite_node(node, context, out, dummies);
@@ -1098,6 +1140,36 @@ impl<'settings> DiracSimplifier<'settings> {
             .flatten()
     }
 
+    /// Whether `factor` with the open slot `slot` is a vector there, a barred or hatted part of one, or a sum of these: then
+    /// the value of a pair of two such factors holds scalar products and no name.
+    fn is_a_vector(factor: AtomView<'_>, slot: AtomView<'_>) -> bool {
+        match factor {
+            AtomView::Add(sum) => sum.iter().all(|term| Self::is_a_vector(term, slot)),
+            AtomView::Mul(product) => {
+                let mut carriers = 0;
+                product.iter().all(|part| {
+                    if Self::is_a_vector(part, slot) {
+                        carriers += 1;
+                        carriers == 1
+                    } else {
+                        !crate::copies::has_a_slot(part)
+                    }
+                })
+            }
+            AtomView::Fun(function) => {
+                let head = function.get_symbol();
+                let places = function.iter().filter(|part| *part == slot).count();
+                let compact = |part: AtomView<'_>| part == slot || !crate::copies::has_a_slot(part);
+                places == 1
+                    && function.iter().all(compact)
+                    && (head.has_tag(&T.rank1)
+                        || function.get_nargs() == 2
+                            && [ETS.metric, BMHV.bar, BMHV.hat].contains(&head))
+            }
+            _ => false,
+        }
+    }
+
     /// Bind tensor coefficients only when a pairing actually needs their ports.
     /// The trace recurrence still owns all Dirac identities; every metric/vector
     /// substitution uses the same structural contraction as the public API.
@@ -1238,6 +1310,11 @@ impl<'settings> DiracSimplifier<'settings> {
         // Compare vector bodies at one fresh external port so repeated routed
         // momenta can use the recurrence's slash-square and p/q/p identities.
         // The shared interface rewriter retains metadata and internal scopes.
+        // Only vectors are compared. The value of a pair of other factors, two
+        // Levi-Civita tensors with three vectors each, is an open sum over the
+        // slot of the first one, and equal letters would put one stored value
+        // into a product twice, so that its name stands four times. Such a
+        // factor stays a letter of its own, and its pairs keep their own slots.
         let common_index =
             SymbolicTensor::<PartialStructure>::reserved_dummies([selected, coefficient])
                 .fresh_index();
@@ -1246,6 +1323,7 @@ impl<'settings> DiracSimplifier<'settings> {
             let key = if let Some(&(_, position, port)) = bindings
                 .iter()
                 .find(|(original, _, _)| *original == argument)
+                && Self::is_a_vector(factors[position].expression.as_view(), argument)
             {
                 crate::tensor::composition::rewrite_interface_ports(
                     &factors[position],
@@ -1261,6 +1339,14 @@ impl<'settings> DiracSimplifier<'settings> {
             };
             arguments.push(key);
         }
+        crate::watch::bound_trace(
+            bindings
+                .iter()
+                .filter(|(argument, position, _)| {
+                    !Self::is_a_vector(factors[*position].expression.as_view(), *argument)
+                })
+                .count(),
+        );
         let argument_views = arguments.iter().map(Atom::as_view).collect::<Vec<_>>();
         let bound_arguments = bindings
             .iter()
@@ -1277,6 +1363,13 @@ impl<'settings> DiracSimplifier<'settings> {
         let trace_unit = trace!(word.representation; std::iter::empty::<Atom>());
         let Some(trace_unit) = Self::simplify_trace_terminal(trace_unit.as_view()) else {
             return Ok(None);
+        };
+        let twice = |argument: AtomView<'_>| {
+            bound_arguments
+                .iter()
+                .filter(|(key, _, _)| *key == argument)
+                .count()
+                > 1
         };
         let mut terminal_pairs = true;
         let mut failure = None;
@@ -1311,7 +1404,17 @@ impl<'settings> DiracSimplifier<'settings> {
                     std::iter::once(&metric)
                         .chain(bound.iter().map(|&position| &factors[position].expression)),
                 );
+                // A value with a name stands once in a term if its letters do; if one of them stands twice, the ordinary
+                // way is taken.
+                let one_name_twice = |value: &Atom| {
+                    let named = crate::copies::has_a_sum(value.as_view());
+                    crate::watch::pair_value(named, twice(left) || twice(right));
+                    named && (twice(left) || twice(right))
+                };
                 if let Some(result) = paired.get(&body) {
+                    if one_name_twice(&result.expression) {
+                        return None;
+                    }
                     terminal_pairs &= result
                         .reduction_observations()
                         .excludes_internal_connections()
@@ -1353,7 +1456,7 @@ impl<'settings> DiracSimplifier<'settings> {
                     && result.reduction_observations().identity_candidates() == 0;
                 let expression = result.expression.clone();
                 paired.insert(body, result);
-                Some(expression)
+                (!one_name_twice(&expression)).then_some(expression)
             },
         );
         if let Some(error) = failure {
@@ -1907,6 +2010,8 @@ impl DiracSimplifier<'_> {
         factors: &[DiracFactor<'_>],
         dummies: &ParseState<AbstractIndex>,
     ) -> Option<Atom> {
+        let gammas = |factor: &&DiracFactor<'_>| matches!(factor, DiracFactor::Gamma { .. });
+        crate::index_watch::word_powers::three_gammas(factors.iter().filter(gammas).count());
         if !word.is_four_dimensional() {
             return None;
         }
@@ -1926,6 +2031,8 @@ impl DiracSimplifier<'_> {
             let [mu, nu, rho] = mink_indices.as_slice() else {
                 unreachable!("the window always contains three gamma factors")
             };
+            crate::watch::hold(crate::watch::BARRED, crate::watch::barred([*mu, *nu, *rho]));
+            crate::branch_ran!("three matrices written by an epsilon");
             let sigma = Minkowski {}
                 .new_rep(4)
                 .pattern(dummies.fresh_index().to_atom());
@@ -5712,5 +5819,63 @@ mod tests {
         )
         .unwrap();
         assert_eq!(reduced.nterms(), 2);
+    }
+
+    /// A power of a sum with a word in it, given to the planner's rewriting itself: the collection in front of it
+    /// multiplies such a power out, so no entrance of the algebra brings one here. The counter sees it, and the fault: a
+    /// name that the rule leaves summed inside the base stands in both copies.
+    #[test]
+    fn a_power_of_a_sum_is_seen_in_the_planner() {
+        use crate::index_watch::word_powers::{count_here, counted};
+        count_here();
+        let reps = test_initialize();
+        let spin = reps.bis4.to_symbolic([]);
+        let slot = |n: i64| reps.mink4.to_symbolic([Atom::num(97600 + n)]);
+        let word = |names: &[i64]| {
+            let letters = names
+                .iter()
+                .map(|n| gamma_factor(&slot(*n)))
+                .collect::<Vec<_>>();
+            trace!(&spin; letters)
+        };
+        let p = momenta(&reps.mink4.to_symbolic([]));
+        let one = Atom::one();
+        let of_a_sum = trace!(&spin, gamma!(&p[0] + &p[1]), gamma!(&slot(1)));
+        let place = "rewrite_expression";
+        for (name, value, base) in [
+            (
+                "a sum, no name inside",
+                (word(&[1, 2]) + &one).pow(2),
+                "a power of a sum with an index",
+            ),
+            // two letters between a pair leave `4 g(12, 1) tr(2 3 12 4)`, with 12 summed inside: the copies get names of
+            // their own, so that no name stands four times behind the rule
+            (
+                "a sum, a name kept inside",
+                (word(&[11, 12, 1, 11, 2, 3, 12, 4]) + &one).pow(2),
+                "a power of a sum with an index",
+            ),
+            (
+                "a word that holds a sum",
+                of_a_sum.pow(2),
+                "a power of a trace that holds a sum",
+            ),
+        ] {
+            let before = counted(place);
+            let result = GammaSimplifySettings::default()
+                .rewrite_expression(value, trace_kernel::TraceOutput::Factored);
+            let new: Vec<String> = counted(place)
+                .into_iter()
+                .filter(|(kind, times)| before.get(kind) != Some(times))
+                .map(|(kind, _)| kind)
+                .collect();
+            println!("PLANNER | {name} | {new:?} | {result}");
+            assert!(
+                new.iter().any(|kind| kind.contains(base)
+                    && kind.contains("each copy by itself, a name drawn")
+                    && kind.contains("an index more than twice behind it no")),
+                "{name}: {new:?}"
+            );
+        }
     }
 }

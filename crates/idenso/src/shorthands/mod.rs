@@ -7,6 +7,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView};
 
 use crate::{
     NetworkToolingError,
+    copies::{self, rewrite_copies},
     tensor::{SymbolicNetExt, SymbolicNetParse, SymbolicTensor, inference::TensorInferenceError},
 };
 
@@ -16,7 +17,9 @@ pub mod metric;
 pub mod schoonschip;
 
 impl SymbolicTensor<PartialStructure> {
-    /// Normalize index-free scalar-product notation without contracting indexed factors.
+    /// Normalize index-free scalar-product notation without contracting indexed factors. A closed pair of factors inside
+    /// an argument moves in front of its scalar product; below a power its copies would then have one name, which is
+    /// refused.
     pub fn to_dots(&self) -> Result<Self, TensorInferenceError> {
         let observed = self.proofs.observations.get();
         if observed
@@ -51,10 +54,14 @@ impl SymbolicTensor<PartialStructure> {
                 None
             }
         });
-        self.with_identity_result(
-            schoonschip::DotNormalizer::notation(self.expression().as_view()),
-            facts,
-        )
+        let dots = schoonschip::DotNormalizer::notation(self.expression().as_view());
+        let step = "in front of a scalar product below a power";
+        if copies::has_a_power_of_a_sum_in_a_function(self.expression().as_view())
+            && copies::crowded(self.expression().as_view()).is_none()
+        {
+            copies::refuse_crowded(dots.as_view(), step)?;
+        }
+        self.with_identity_result(dots, facts)
     }
 
     /// Open dots into symbolic indexed contractions, retaining other shorthands.
@@ -119,6 +126,32 @@ impl UndoShorthands for Atom {
     }
 }
 
+/// `value` with `rewrite` applied to its parts from the outside in, and to every copy of a power apart
+/// ([`rewrite_copies`]): the indices that `rewrite` takes from `state` are the copy's own. `rewrite` is told whether
+/// the part is the base of a power that stays one.
+fn in_copies<Aind: AbsInd + DummyAind + ParseableAind>(
+    value: AtomView<'_>,
+    state: &spenso::network::parsing::ParseState<Aind>,
+    rewrite: &mut dyn FnMut(AtomView<'_>, bool) -> Option<Atom>,
+) -> Atom {
+    value.replace_map(|part, context, output| {
+        let new = match part {
+            AtomView::Pow(power) => {
+                rewrite_copies(power, &|| state.fresh_index().to_atom(), &mut |base| {
+                    in_copies(base, state, rewrite)
+                })
+            }
+            _ => rewrite(
+                part,
+                context.parent_type == Some(symbolica::atom::AtomType::Pow),
+            ),
+        };
+        if let Some(new) = new {
+            **output = new;
+        }
+    })
+}
+
 impl<'a> UndoShorthands for AtomView<'a> {
     fn undo_chain<Aind: AbsInd + DummyAind + ParseableAind>(
         &self,
@@ -127,22 +160,24 @@ impl<'a> UndoShorthands for AtomView<'a> {
         let state = ParseState::<Aind>::default();
         state.reserve_indices(*self);
         let mut error = None;
-        let expression = self.replace_map(|value, context, output| {
-            let AtomView::Fun(chain) = value else { return };
+        let expression = in_copies(*self, &state, &mut |value, below_a_power| {
+            let AtomView::Fun(chain) = value else {
+                return None;
+            };
             if chain.get_symbol() != SPENSO_TAG.chain {
-                return;
+                return None;
             }
             match state.materialize_indexed_chain(chain) {
-                Ok(expression) => {
-                    **output = if context.parent_type == Some(symbolica::atom::AtomType::Pow) {
-                        symbolica::atom::FunctionBuilder::new(SPENSO_TAG.bracket)
-                            .add_arg(expression)
-                            .finish()
-                    } else {
-                        expression
-                    };
+                Ok(expression) if below_a_power => Some(
+                    symbolica::atom::FunctionBuilder::new(SPENSO_TAG.bracket)
+                        .add_arg(expression)
+                        .finish(),
+                ),
+                Ok(expression) => Some(expression),
+                Err(reason) => {
+                    error = Some(reason);
+                    None
                 }
-                Err(reason) => error = Some(reason),
             }
         });
         error.map_or(Ok(expression), |reason| {
@@ -280,30 +315,34 @@ impl<'a> UndoShorthands for AtomView<'a> {
         let state = ParseState::<Aind>::default();
         state.reserve_indices(*self);
         let mut error = None;
-        let expression = self.replace_map(|value, _, output| {
-            let AtomView::Fun(trace) = value else { return };
+        let expression = in_copies(*self, &state, &mut |value, _| {
+            let AtomView::Fun(trace) = value else {
+                return None;
+            };
             if trace.get_symbol() != SPENSO_TAG.trace {
-                return;
+                return None;
             }
             let mut arguments = trace.iter();
             let Some(representation) = arguments.next() else {
                 error = Some("trace requires a representation".to_owned());
-                return;
+                return None;
             };
             let representation = match Representation::<LibraryRep>::try_from(representation) {
                 Ok(rep) => rep,
                 Err(err) => {
                     error = Some(err.to_string());
-                    return;
+                    return None;
                 }
             };
             let start = representation.slot::<Aind, _>(state.fresh_index());
             let arguments = arguments.collect::<Vec<_>>();
-            **output = FunctionBuilder::new(SPENSO_TAG.chain)
-                .add_arg(start.to_atom())
-                .add_arg(start.dual().to_atom())
-                .add_args(shadowing::trace_factor_views(&arguments))
-                .finish();
+            Some(
+                FunctionBuilder::new(SPENSO_TAG.chain)
+                    .add_arg(start.to_atom())
+                    .add_arg(start.dual().to_atom())
+                    .add_args(shadowing::trace_factor_views(&arguments))
+                    .finish(),
+            )
         });
         error.map_or(Ok(expression), |reason| {
             Err(NetworkToolingError::Parse { reason })

@@ -8,7 +8,7 @@ use crate::{
     dirac::{BmhvSpaces, GammaSimplifySettings},
     epsilon::EpsilonSimplifierPass,
 };
-use spenso::structure::{partial::PartialStructure, representation::RepName};
+use spenso::structure::{partial::PartialStructure, representation::RepName, slot::ParseableAind};
 use std::{collections::HashMap, sync::Arc};
 use symbolica::atom::{AtomCore, AtomView, Symbol};
 
@@ -346,6 +346,30 @@ impl SymbolicTensor<PartialStructure> {
             .is_some_and(|observed| observed.is_terminal_polynomial())
     }
 
+    /// This text with a name of its own for every sum over an index, wherever a rule can multiply it out
+    /// ([`crate::copies::separated`]), or `None` if every sum has one. A text in which an index stands more than twice in
+    /// one product is refused by name. Always on: asked before a rule can use a name up, and behind every pass.
+    pub(crate) fn with_names_apart(
+        &self,
+        step: &'static str,
+    ) -> Result<Option<Self>, TensorInferenceError> {
+        let value = self.expression.as_view();
+        crate::copies::refuse_crowded(value, step)?;
+        let dummies = std::cell::OnceCell::new();
+        let fresh = || {
+            dummies
+                .get_or_init(|| Self::reserved_dummies([self]))
+                .fresh_index()
+                .to_atom()
+        };
+        crate::copies::separated(value, &fresh)
+            .map(|own| {
+                crate::index_watch::word_powers::note_names_apart(step, value);
+                self.with_identity_result(own, None)
+            })
+            .transpose()
+    }
+
     /// Both public settings types lower into this scheduler. A head is only a
     /// candidate; an unchanged kernel discharges it until its inputs change.
     pub(crate) fn plan_reduction(
@@ -394,6 +418,10 @@ impl SymbolicTensor<PartialStructure> {
         {
             return aliases.reduce(source.as_ref(), request);
         }
+        let source = match source.with_names_apart("at the start of a reduction")? {
+            Some(own) => std::borrow::Cow::Owned(own),
+            None => source,
+        };
         let enabled = request.enabled();
         // Identity prerequisites are independent of the additional structural
         // filter. Both requests use the same contractor with different scope.
@@ -657,6 +685,10 @@ impl SymbolicTensor<PartialStructure> {
                 ));
             }
             if value != before {
+                crate::index_watch::pass(value.expression.as_view());
+                let value = value
+                    .with_names_apart("behind a pass of the scheduler")?
+                    .unwrap_or(value);
                 value.observe_replacement(&before);
                 let observed = Arc::clone(value.reduction_observations());
                 let dirty = if std::mem::discriminant(&before.expression.as_view())

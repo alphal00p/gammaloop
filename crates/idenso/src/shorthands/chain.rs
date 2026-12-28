@@ -416,6 +416,7 @@ impl<'a> Chain for AtomView<'a> {
                 symbolica::atom::representation::FunView<'_>,
                 &mut SlotMatcher,
             ) -> Option<Atom>,
+            fresh: &dyn Fn() -> Atom,
         ) -> AtomOrView<'a> {
             if !matches!(slots.classify(atom), SlotMatch::Other) {
                 return atom.into();
@@ -423,7 +424,7 @@ impl<'a> Chain for AtomView<'a> {
             let children = match atom {
                 AtomView::Fun(function) => {
                     if let Some(opened) = open(function, slots) {
-                        return rewrite(opened.as_view(), slots, opaque_heads, apply, open)
+                        return rewrite(opened.as_view(), slots, opaque_heads, apply, open, fresh)
                             .into_owned()
                             .into();
                     }
@@ -440,14 +441,24 @@ impl<'a> Chain for AtomView<'a> {
                 AtomView::Add(sum) => sum.iter().collect(),
                 AtomView::Mul(product) => product.iter().collect(),
                 AtomView::Pow(power) => {
+                    // `open` writes a scalar product over a name of its own, so every copy is rewritten apart
                     let (base, exponent) = power.get_base_exp();
+                    if let AtomOrView::Atom(_) =
+                        rewrite(base, slots, opaque_heads, apply, open, fresh)
+                        && let Some(copies) =
+                            crate::copies::rewrite_copies(power, fresh, &mut |copy| {
+                                rewrite(copy, slots, opaque_heads, apply, open, fresh).into_owned()
+                            })
+                    {
+                        return copies.into();
+                    }
                     vec![base, exponent]
                 }
                 _ => return atom.into(),
             };
             let children = children
                 .into_iter()
-                .map(|child| rewrite(child, slots, opaque_heads, apply, open))
+                .map(|child| rewrite(child, slots, opaque_heads, apply, open, fresh))
                 .collect::<Vec<_>>();
             if children
                 .iter()
@@ -470,6 +481,7 @@ impl<'a> Chain for AtomView<'a> {
             }
         }
         let state = std::cell::OnceCell::new();
+        let own = std::cell::OnceCell::new();
         rewrite(
             *self,
             &mut SlotMatcher::default(),
@@ -519,12 +531,21 @@ impl<'a> Chain for AtomView<'a> {
                 if !selected {
                     return None;
                 }
+                crate::branch_ran!("scalar product with spinor ends inside, opened");
                 let state = state.get_or_init(|| {
                     let state = ParseState::<AbstractIndex>::default();
                     state.reserve_indices(*self);
                     state
                 });
                 state.materialize_inner_product(function)
+            },
+            &|| {
+                let state = own.get_or_init(|| {
+                    let state = ParseState::<AbstractIndex>::default();
+                    state.reserve_indices(*self);
+                    state
+                });
+                Atom::from(state.fresh_index())
             },
         )
         .into_owned()

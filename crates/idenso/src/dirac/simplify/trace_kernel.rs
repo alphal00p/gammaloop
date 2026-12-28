@@ -145,6 +145,20 @@ impl<const N: usize> TraceKernel<N> {
 
     fn evaluate(&self, indices: &[AtomView<'_>], axial: bool, output: TraceOutput) -> Atom {
         debug_assert_eq!(indices.len(), N);
+        // (the kernel of two or four matrices without gamma5 uses no identity of four dimensions)
+        if axial || N > 4 {
+            crate::watch::hold(crate::watch::BARRED, crate::watch::barred(indices.iter().copied()));
+        }
+        match (axial, output.factored() && N >= 10) {
+            (true, true) => crate::branch_ran!("trace kernel with gamma5, factored"),
+            (true, false) => crate::branch_ran!("trace kernel with gamma5, term by term"),
+            (false, true) => crate::branch_ran!("trace kernel without gamma5, factored"),
+            (false, false) => crate::branch_ran!("trace kernel without gamma5, term by term"),
+        }
+        crate::watch::largest(
+            if axial { "largest: matrices in a trace kernel with gamma5" } else { "largest: matrices in a trace kernel without gamma5" },
+            N,
+        );
         // Each scalar product is built once and shared by all template terms.
         let mut metrics: Vec<_> = (0..N)
             .flat_map(|a| (0..N).map(move |b| ETS.metric_literal(indices[a], indices[b])))

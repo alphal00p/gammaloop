@@ -1,5 +1,5 @@
-//! The chainify implementation before its matcher pre-checks, kept verbatim
-//! as the reference that every test's chainify call is compared against.
+//! The chainify implementation before its matcher pre-checks, kept as it
+//! was, but for the names of the copies of a power, as the reference that every test's chainify call is compared against.
 
 use std::cell::{Cell, RefCell};
 
@@ -84,6 +84,33 @@ pub(crate) fn record<R>(body: impl FnOnce() -> R) -> (R, Vec<(Atom, LibraryRep)>
     (result, inputs)
 }
 
+/// `value` with the names that were drawn numbered from zero, in their order: each of the two implementations draws its
+/// own for the copies of a power.
+fn names_from_zero(value: &Atom) -> Atom {
+    let mut drawn = std::collections::BTreeMap::new();
+    value.visitor(&mut |part| {
+        if let Some(number) = crate::index_watch::spenso_dummy(part) {
+            drawn.insert(number, part.to_owned());
+        }
+        true
+    });
+    let new: std::collections::HashMap<Atom, Atom> = drawn
+        .into_values()
+        .enumerate()
+        .map(|(n, name)| {
+            (
+                name,
+                Atom::var(symbolica::symbol!(&format!("reference::name_{n}"))),
+            )
+        })
+        .collect();
+    value.replace_map(|part, _, out| {
+        if let Some(name) = new.get(&part.to_owned()) {
+            **out = name.clone();
+        }
+    })
+}
+
 /// Called on entry to chainify. `None` lets the pre-checked body run; it
 /// always does when re-entered from here. Otherwise this returns the result
 /// for this thread's mode, comparing both implementations byte for byte
@@ -110,7 +137,8 @@ pub(super) fn intercept(expression: AtomView<'_>, representation: LibraryRep) ->
             let chained = pre_checked();
             let expected = chainify(&expression, representation);
             assert!(
-                chained.as_view().get_data() == expected.as_view().get_data(),
+                chained.as_view().get_data() == expected.as_view().get_data()
+                    || names_from_zero(&chained) == names_from_zero(&expected),
                 "chainify differs from its reference for {representation:?} on\n{expression}\n\
                  pre-checked: {chained}\nreference:   {expected}"
             );
@@ -143,6 +171,7 @@ pub(super) fn chainify(this: &AtomView<'_>, representation: LibraryRep) -> Atom 
         opaque_heads: &[Symbol],
         apply: &impl Fn(AtomView<'_>) -> Atom,
         open: &impl Fn(symbolica::atom::representation::FunView<'_>) -> Option<Atom>,
+        fresh: &dyn Fn() -> Atom,
     ) -> AtomOrView<'a> {
         if !matches!(slots.classify(atom), SlotMatch::Other) {
             return atom.into();
@@ -150,7 +179,7 @@ pub(super) fn chainify(this: &AtomView<'_>, representation: LibraryRep) -> Atom 
         let children = match atom {
             AtomView::Fun(function) => {
                 if let Some(opened) = open(function) {
-                    return rewrite(opened.as_view(), slots, opaque_heads, apply, open)
+                    return rewrite(opened.as_view(), slots, opaque_heads, apply, open, fresh)
                         .into_owned()
                         .into();
                 }
@@ -166,14 +195,22 @@ pub(super) fn chainify(this: &AtomView<'_>, representation: LibraryRep) -> Atom 
             AtomView::Add(sum) => sum.iter().collect(),
             AtomView::Mul(product) => product.iter().collect(),
             AtomView::Pow(power) => {
+                // not in the implementation of old: every copy of a power has its own names
                 let (base, exponent) = power.get_base_exp();
+                if let AtomOrView::Atom(_) = rewrite(base, slots, opaque_heads, apply, open, fresh)
+                    && let Some(copies) = crate::copies::rewrite_copies(power, fresh, &mut |copy| {
+                        rewrite(copy, slots, opaque_heads, apply, open, fresh).into_owned()
+                    })
+                {
+                    return copies.into();
+                }
                 vec![base, exponent]
             }
             _ => return atom.into(),
         };
         let children = children
             .into_iter()
-            .map(|child| rewrite(child, slots, opaque_heads, apply, open))
+            .map(|child| rewrite(child, slots, opaque_heads, apply, open, fresh))
             .collect::<Vec<_>>();
         if children
             .iter()
@@ -196,6 +233,7 @@ pub(super) fn chainify(this: &AtomView<'_>, representation: LibraryRep) -> Atom 
         }
     }
     let state = std::cell::OnceCell::new();
+    let own = std::cell::OnceCell::new();
     rewrite(
         *this,
         &mut SlotMatcher::default(),
@@ -233,6 +271,14 @@ pub(super) fn chainify(this: &AtomView<'_>, representation: LibraryRep) -> Atom 
                 state
             });
             state.materialize_inner_product(function)
+        },
+        &|| {
+            let state = own.get_or_init(|| {
+                let state = ParseState::<AbstractIndex>::default();
+                state.reserve_indices(*this);
+                state
+            });
+            Atom::from(state.fresh_index())
         },
     )
     .into_owned()

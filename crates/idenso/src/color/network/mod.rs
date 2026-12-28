@@ -71,8 +71,12 @@ impl ClosedNetwork {
 
     /// [`Self::reduce`] times the monomial `factor` of the invariants.
     fn reduce_times(self, factor: poly::Mono) -> Result<Atom, Failure> {
+        if poly::take_overflow() {
+            // An earlier reduction overflowed and ended in a panic that a caller caught. It did not come to its own question
+            // below, and what it memoized is garbage.
+            reduce::clear_memo();
+        }
         reduce::trim_memo();
-        poly::take_overflow();
         let mut reducer = reduce::Reducer::new();
         let value = reducer
             .evaluate(self.net)
@@ -242,6 +246,36 @@ mod tests {
         assert!(trims > 0);
         super::reduce::set_memo_budget(super::reduce::MEMO_BUDGET);
         super::clear_closed_network_cache();
+    }
+
+    /// A reduction that overflows and then panics leaves garbage in the memo and the flag set. The next one asks the flag before
+    /// it reads the memo; without the flag the memo is kept.
+    #[test]
+    fn nothing_is_read_after_an_overflow_that_was_not_asked_for() {
+        use super::{poly, reduce};
+        crate::test_support::test_initialize();
+        // a prism of three rungs
+        let network = parse_lit!(
+            f(coad(dA, t2), coad(dA, t0), coad(dA, r0))
+                * f(coad(dA, u2), coad(dA, u0), coad(dA, r0))
+                * f(coad(dA, t0), coad(dA, t1), coad(dA, r1))
+                * f(coad(dA, u0), coad(dA, u1), coad(dA, r1))
+                * f(coad(dA, t1), coad(dA, t2), coad(dA, r2))
+                * f(coad(dA, u1), coad(dA, u2), coad(dA, r2)),
+            default_namespace = "spenso"
+        );
+        let value = || super::reduce_closed_color_network(network.as_view()).unwrap();
+        super::clear_closed_network_cache();
+        poly::take_overflow();
+        let right = value();
+        reduce::double_memo();
+        assert_ne!(value(), right, "the memo was not read: this test sees nothing");
+        // what an overflow in front of a panic leaves
+        let _ = poly::Mono::var(poly::CA, 100).mul(&poly::Mono::var(poly::CA, 100));
+        assert_eq!(value(), right);
+        super::take_closed_network_visits();
+        assert_eq!(value(), right);
+        assert_eq!(super::take_closed_network_visits(), 0, "the memo was dropped without a reason");
     }
 
     /// Fixed components are not summed: (f^{123})^2 is one component.

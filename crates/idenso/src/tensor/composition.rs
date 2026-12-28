@@ -645,7 +645,7 @@ impl super::TensorProofs {
     }
 }
 
-pub(super) fn is_composite_head(symbol: Symbol, tags: &SpensoTags) -> bool {
+pub(crate) fn is_composite_head(symbol: Symbol, tags: &SpensoTags) -> bool {
     symbol == tags.bracket
         || symbol == tags.chain
         || symbol == tags.trace

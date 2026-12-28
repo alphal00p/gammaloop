@@ -339,7 +339,14 @@ impl BmhvSpaces {
     /// embeddings, without the embeddings, their fresh dummies and the passes
     /// that absorb them. `None` if no full matrix of the product has such a
     /// partner (an index that occurs other than exactly twice is left alone).
-    pub(crate) fn split_full_partners(&self, factors: &[AtomView<'_>]) -> Option<Atom> {
+    ///
+    /// The pair gets a new name in each subspace: its old label can stand in the barred or in the hatted space already,
+    /// for another sum.
+    pub(crate) fn split_full_partners(
+        &self,
+        factors: &[AtomView<'_>],
+        dummies: &ParseState<AbstractIndex>,
+    ) -> Option<Atom> {
         if !factors
             .iter()
             .any(|factor| self.full_gamma_slot(*factor).is_some())
@@ -413,12 +420,15 @@ impl BmhvSpaces {
                         .full_gamma_parts(factors[other].as_view())
                         .is_some_and(|(_, _, other_argument)| other_argument == argument)
             });
+            if partner.is_some() && crate::index_watch::word_powers::is_on() {
+                crate::index_watch::word_powers::pair_split(&factors, argument, index);
+            }
             let split = if let Some(other) = partner {
                 let (other_start, other_end, _) =
                     self.full_gamma_parts(factors[other].as_view()).unwrap();
                 used[other] = true;
                 Atom::add_many([LorentzSpace::Bar, LorentzSpace::Hat].map(|space| {
-                    let slot = self.slot(space, index.to_owned());
+                    let slot = self.slot(space, dummies.fresh_index().to_atom());
                     gamma(start, end, slot.clone()) * gamma(other_start, other_end, slot)
                 }))
             } else if let Some(vector) = (0..factors.len()).find(|&other| {
@@ -795,10 +805,21 @@ impl BmhvSpaces {
             ));
         }
         let (embedded, full, sub) = self.embedding_parts(factor)?;
+        // The other end must stand in the subspace of the embedding. With a full slot there the projection would be lost:
+        // such a factor is no partner, the tensor rules take it. One in the other subspace is refused by them.
+        let inside = |port: AtomView<'_>| match (self.vector_space(port), self.port_space(port)) {
+            (Some(LorentzSpace::Full), _) => Some(self.compact_vector_in(port, embedded)),
+            (_, Some(space)) => (space == embedded).then(|| port.to_owned()),
+            // a port in no space of the scheme, or none
+            (_, None) => Some(port.to_owned()),
+        };
         if full == slot && space == LorentzSpace::Full {
-            return Some((vec![position], Resolved::Slot(sub.to_owned())));
+            return Some((vec![position], Resolved::Slot(inside(sub)?)));
         }
-        if sub != slot || !matches!(self.slot_parts(full), Some((Some(LorentzSpace::Full), _))) {
+        if sub != slot
+            || self.is_opposite_port(embedded, sub)
+            || !matches!(self.slot_parts(full), Some((Some(LorentzSpace::Full), _)))
+        {
             return None;
         }
         let mut count = 0;
@@ -820,8 +841,10 @@ impl BmhvSpaces {
             }
         }
         let (other, other_space, other_sub) = pair?;
-        (count == 2 && other_space == embedded && other_sub != slot)
-            .then(|| (vec![position, other], Resolved::Slot(other_sub.to_owned())))
+        if count != 2 || other_space != embedded || other_sub == slot {
+            return None;
+        }
+        Some((vec![position, other], Resolved::Slot(inside(other_sub)?)))
     }
 
     /// The index of an explicit spinor slot.
@@ -1947,7 +1970,7 @@ impl BmhvSpaces {
             {
                 Some(partner) => {
                     paired[partner] = true;
-                    units.push((false, 2));
+                    units.push((true, 2));
                 }
                 None => units.push((true, 1)),
             }
@@ -2019,14 +2042,16 @@ impl BmhvSpaces {
         let parts = [LorentzSpace::Bar, LorentzSpace::Hat].map(|space| {
             let mut letters = term.letters.clone();
             let mut tensors = term.tensors.clone();
-            if let Some((_, index)) = self.slot_parts(argument.as_view()) {
+            if self.slot_parts(argument.as_view()).is_some() {
                 let partner = letters.iter().enumerate().position(|(other, letter)| {
                     other != position && letter.slot() == Some(&argument)
                 });
                 if let Some(partner) = partner {
                     // A contracted pair: both occurrences move into the
-                    // subspace (the mixed terms vanish), g = gbar + ghat.
-                    let slot = self.slot(space, index.to_owned());
+                    // subspace (the mixed terms vanish), g = gbar + ghat. With
+                    // a new name: the old label can stand in this subspace
+                    // for another sum.
+                    let slot = self.slot(space, dummies.fresh_index().to_atom());
                     for at in [position, partner] {
                         letters[at] = Letter::Gamma {
                             space,

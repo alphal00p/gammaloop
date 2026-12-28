@@ -6108,7 +6108,13 @@ mod reconstruction_tests {
             .canonize(AbstractIndex::Dummy)
             .unwrap()
             .expand();
-        assert_eq!(canonical_actual, canonical_expected);
+        // `Na idx = Nc cas`: the copies are reduced one by one, and which of them keeps which form is no matter
+        TestReps::assert_color_invariant_equivalence(
+            &canonical_actual,
+            &canonical_expected,
+            &rep,
+            &adjoint.to_symbolic([]),
+        );
         let reference = expected.canonize(AbstractIndex::Dummy).unwrap().expand();
         TestReps::assert_color_invariant_equivalence(
             &canonical_actual,

@@ -21,7 +21,7 @@ use spenso::{
     network::{
         graph::{NetworkEdge, NetworkLeaf, NetworkNode, NetworkOp},
         library::DummyLibrary,
-        parsing::{LeafInterfaceCache, ParseSettings, ShorthandParsing},
+        parsing::{LeafInterfaceCache, ParseSettings, ParseState, ShorthandParsing},
         store::{TensorScalarStore, TensorScalarStoreMapping},
     },
     structure::{
@@ -1614,7 +1614,19 @@ impl SlotContraction {
             output.push(expression);
         }
         Some(if changed {
-            Atom::mul_many(output)
+            // every component drew its names from the same number on
+            let state = std::cell::OnceCell::new();
+            let fresh = || {
+                let state = state.get_or_init(|| {
+                    let state = ParseState::<AbstractIndex>::default();
+                    state.reserve_indices(source);
+                    state
+                });
+                Atom::from(state.fresh_index())
+            };
+            let factors: Vec<_> = output.iter().map(Atom::as_view).collect();
+            crate::copies::product_apart(&factors, &fresh)
+                .unwrap_or_else(|| Atom::mul_many(&output))
         } else {
             source.to_owned()
         })

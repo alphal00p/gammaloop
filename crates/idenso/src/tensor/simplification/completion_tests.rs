@@ -228,7 +228,19 @@ fn squared_symmetric_traces_keep_internal_dummy_pairs_in_each_copy() {
     let result = source.simplify_algebra(&settings).unwrap();
     // Only the four external slots connect the two copies. Treating all six
     // slots as shared would incorrectly replace two internal traces by gram(6).
-    assert_eq!(result.expression, source.expression);
+    // The value is that of two traces whose internal pairs have names of their own.
+    let second = crate::color::CS.symmetric_generator_trace(
+        &representation,
+        [99641, 99641, 99632, 99633, 99634, 99635]
+            .into_iter()
+            .map(|index| reps.coad_da.to_symbolic([Atom::num(index)])),
+    );
+    let apart = SymbolicTensor::infer(one_copy.expression.clone() * second)
+        .unwrap()
+        .simplify_algebra(&settings)
+        .unwrap();
+    assert_ne!(result.expression, source.expression);
+    assert_eq!(result.expression, apart.expression);
     assert_ne!(
         result.expression,
         crate::color::CS.gram(Atom::num(6), &representation, &representation)

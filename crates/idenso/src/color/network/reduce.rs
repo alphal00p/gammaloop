@@ -110,6 +110,17 @@ pub(crate) fn set_memo_budget(bytes: usize) {
     BUDGET.with(|b| b.set(bytes));
 }
 
+/// Every stored value twice as large, as garbage that an overflow can leave (tests).
+#[cfg(test)]
+pub(crate) fn double_memo() {
+    MEMO.with(|memo| {
+        for value in memo.borrow_mut().values_mut() {
+            let same = value.clone();
+            *value += &same;
+        }
+    });
+}
+
 /// The estimated bytes of the memo, recounted entry by entry (tests).
 #[cfg(test)]
 pub(crate) fn recount_memo_bytes() -> usize {
