@@ -50,43 +50,46 @@
 <a href=#49 id=49 data-nosnippet>49</a>                </span>{
 <a href=#50 id=50 data-nosnippet>50</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
 <a href=#51 id=51 data-nosnippet>51</a>                }
-<a href=#52 id=52 data-nosnippet>52</a>                <span class="kw">let </span>local = AlgebraSettings {
-<a href=#53 id=53 data-nosnippet>53</a>                    max_passes: settings.max_passes.map(|<span class="kw">_</span>| usize::from(!exhausted)),
-<a href=#54 id=54 data-nosnippet>54</a>                    ..settings.clone()
-<a href=#55 id=55 data-nosnippet>55</a>                };
-<a href=#56 id=56 data-nosnippet>56</a>                <span class="kw">let </span>value = source.simplify_algebra(<span class="kw-2">&amp;</span>local)<span class="question-mark">?</span>;
-<a href=#57 id=57 data-nosnippet>57</a>                <span class="kw">let </span>local_status = value.reduction_status();
-<a href=#58 id=58 data-nosnippet>58</a>                <span class="kw">if </span>local_status == ReductionStatus::Deferred || value == source {
-<a href=#59 id=59 data-nosnippet>59</a>                    status = status.max(local_status);
-<a href=#60 id=60 data-nosnippet>60</a>                }
-<a href=#61 id=61 data-nosnippet>61</a>                <span class="kw">if </span>value == source {
-<a href=#62 id=62 data-nosnippet>62</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#52 id=52 data-nosnippet>52</a>                <span class="comment">// The payload is an intermediate result of the outer reduction,
+<a href=#53 id=53 data-nosnippet>53</a>                // which alone collects factors.
+<a href=#54 id=54 data-nosnippet>54</a>                </span><span class="kw">let </span>local = AlgebraSettings {
+<a href=#55 id=55 data-nosnippet>55</a>                    max_passes: settings.max_passes.map(|<span class="kw">_</span>| usize::from(!exhausted)),
+<a href=#56 id=56 data-nosnippet>56</a>                    collect_factors: <span class="bool-val">false</span>,
+<a href=#57 id=57 data-nosnippet>57</a>                    ..settings.clone()
+<a href=#58 id=58 data-nosnippet>58</a>                };
+<a href=#59 id=59 data-nosnippet>59</a>                <span class="kw">let </span>value = source.simplify_algebra(<span class="kw-2">&amp;</span>local)<span class="question-mark">?</span>;
+<a href=#60 id=60 data-nosnippet>60</a>                <span class="kw">let </span>local_status = value.reduction_status();
+<a href=#61 id=61 data-nosnippet>61</a>                <span class="kw">if </span>local_status == ReductionStatus::Deferred || value == source {
+<a href=#62 id=62 data-nosnippet>62</a>                    status = status.max(local_status);
 <a href=#63 id=63 data-nosnippet>63</a>                }
-<a href=#64 id=64 data-nosnippet>64</a>                <span class="kw">let </span>result = value.into_expression();
-<a href=#65 id=65 data-nosnippet>65</a>                <span class="kw">let </span>scalar = <span class="kw">if </span>local_status == ReductionStatus::Complete
-<a href=#66 id=66 data-nosnippet>66</a>                    || !InterfaceInference::has_structured_syntax(result.as_view())
-<a href=#67 id=67 data-nosnippet>67</a>                {
-<a href=#68 id=68 data-nosnippet>68</a>                    <span class="self">Self</span>::scalar_power_expression(result, <span class="prelude-val">None</span>)
-<a href=#69 id=69 data-nosnippet>69</a>                } <span class="kw">else </span>{
-<a href=#70 id=70 data-nosnippet>70</a>                    FunctionBuilder::new(SPENSO_TAG.bracket)
-<a href=#71 id=71 data-nosnippet>71</a>                        .add_arg(result)
-<a href=#72 id=72 data-nosnippet>72</a>                        .finish()
-<a href=#73 id=73 data-nosnippet>73</a>                };
-<a href=#74 id=74 data-nosnippet>74</a>                <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(scalar.pow(exponent)))
-<a href=#75 id=75 data-nosnippet>75</a>            })();
-<a href=#76 id=76 data-nosnippet>76</a>            <span class="kw">match </span>reduced {
-<a href=#77 id=77 data-nosnippet>77</a>                <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(rewritten)) <span class="kw">if </span>rewritten.as_view() != node =&gt; {
-<a href=#78 id=78 data-nosnippet>78</a>                    changed = <span class="bool-val">true</span>;
-<a href=#79 id=79 data-nosnippet>79</a>                    <span class="kw-2">**</span>out = rewritten;
-<a href=#80 id=80 data-nosnippet>80</a>                }
-<a href=#81 id=81 data-nosnippet>81</a>                <span class="prelude-val">Err</span>(cause) =&gt; error = <span class="prelude-val">Some</span>(cause),
-<a href=#82 id=82 data-nosnippet>82</a>                <span class="kw">_ </span>=&gt; {}
-<a href=#83 id=83 data-nosnippet>83</a>            }
-<a href=#84 id=84 data-nosnippet>84</a>        });
-<a href=#85 id=85 data-nosnippet>85</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(error) = error {
-<a href=#86 id=86 data-nosnippet>86</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(error);
-<a href=#87 id=87 data-nosnippet>87</a>        }
-<a href=#88 id=88 data-nosnippet>88</a>        <span class="prelude-val">Ok</span>((<span class="self">self</span>.with_identity_result(expression, <span class="prelude-val">None</span>)<span class="question-mark">?</span>, status))
-<a href=#89 id=89 data-nosnippet>89</a>    }
-<a href=#90 id=90 data-nosnippet>90</a>}
+<a href=#64 id=64 data-nosnippet>64</a>                <span class="kw">if </span>value == source {
+<a href=#65 id=65 data-nosnippet>65</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#66 id=66 data-nosnippet>66</a>                }
+<a href=#67 id=67 data-nosnippet>67</a>                <span class="kw">let </span>result = value.into_expression();
+<a href=#68 id=68 data-nosnippet>68</a>                <span class="kw">let </span>scalar = <span class="kw">if </span>local_status == ReductionStatus::Complete
+<a href=#69 id=69 data-nosnippet>69</a>                    || !InterfaceInference::has_structured_syntax(result.as_view())
+<a href=#70 id=70 data-nosnippet>70</a>                {
+<a href=#71 id=71 data-nosnippet>71</a>                    <span class="self">Self</span>::scalar_power_expression(result, <span class="prelude-val">None</span>)
+<a href=#72 id=72 data-nosnippet>72</a>                } <span class="kw">else </span>{
+<a href=#73 id=73 data-nosnippet>73</a>                    FunctionBuilder::new(SPENSO_TAG.bracket)
+<a href=#74 id=74 data-nosnippet>74</a>                        .add_arg(result)
+<a href=#75 id=75 data-nosnippet>75</a>                        .finish()
+<a href=#76 id=76 data-nosnippet>76</a>                };
+<a href=#77 id=77 data-nosnippet>77</a>                <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(scalar.pow(exponent)))
+<a href=#78 id=78 data-nosnippet>78</a>            })();
+<a href=#79 id=79 data-nosnippet>79</a>            <span class="kw">match </span>reduced {
+<a href=#80 id=80 data-nosnippet>80</a>                <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(rewritten)) <span class="kw">if </span>rewritten.as_view() != node =&gt; {
+<a href=#81 id=81 data-nosnippet>81</a>                    changed = <span class="bool-val">true</span>;
+<a href=#82 id=82 data-nosnippet>82</a>                    <span class="kw-2">**</span>out = rewritten;
+<a href=#83 id=83 data-nosnippet>83</a>                }
+<a href=#84 id=84 data-nosnippet>84</a>                <span class="prelude-val">Err</span>(cause) =&gt; error = <span class="prelude-val">Some</span>(cause),
+<a href=#85 id=85 data-nosnippet>85</a>                <span class="kw">_ </span>=&gt; {}
+<a href=#86 id=86 data-nosnippet>86</a>            }
+<a href=#87 id=87 data-nosnippet>87</a>        });
+<a href=#88 id=88 data-nosnippet>88</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(error) = error {
+<a href=#89 id=89 data-nosnippet>89</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(error);
+<a href=#90 id=90 data-nosnippet>90</a>        }
+<a href=#91 id=91 data-nosnippet>91</a>        <span class="prelude-val">Ok</span>((<span class="self">self</span>.with_identity_result(expression, <span class="prelude-val">None</span>)<span class="question-mark">?</span>, status))
+<a href=#92 id=92 data-nosnippet>92</a>    }
+<a href=#93 id=93 data-nosnippet>93</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

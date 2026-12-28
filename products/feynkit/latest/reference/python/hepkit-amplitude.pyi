@@ -399,6 +399,17 @@ class AmplitudeOptions:
     >>> mass = S("mass")
     >>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])
     >>> assert options.real == [mass]
+
+    Parameters
+    ----------
+    dimension : int | Expression | None
+        Spacetime dimension of the Lorentz indices of the amplitude: a non-negative
+        integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or
+        a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.
+    real : sequence[Expression] | None
+        Further expressions, such as masses or couplings, that complex conjugation
+        treats as real, for example when ``Amplitude.squared()`` multiplies the
+        amplitude by its conjugate.
     """
     @property
     def real(self) -> builtins.list[Expression]:
@@ -425,9 +436,13 @@ class AmplitudeOptions:
         Parameters
         ----------
         dimension : int | Expression | None
-            Positive integer or symbol used as the Lorentz dimension; None uses the native default.
+            Spacetime dimension of the Lorentz indices of the amplitude: a non-negative
+            integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or
+            a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.
         real : sequence[Expression] | None
-            Additional expressions treated as real under conjugation.
+            Further expressions, such as masses or couplings, that complex conjugation
+            treats as real, for example when ``Amplitude.squared()`` multiplies the
+            amplitude by its conjugate.
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -627,8 +642,11 @@ class SquaredAmplitude:
 
         Parameters
         ----------
-        include, exclude : list[str], optional
-            MIME types to include or exclude from the returned representations.
+        include : list[str], optional
+            MIME types to return, such as ``"text/html"``; None returns every supported
+            representation.
+        exclude : list[str], optional
+            MIME types to leave out of the returned representations; None leaves out none.
         """
     def _repr_html_(self) -> typing.Any:
         r"""

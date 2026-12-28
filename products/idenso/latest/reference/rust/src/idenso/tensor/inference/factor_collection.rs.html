@@ -1,0 +1,125 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/idenso/src/tensor/inference/factor_collection.rs`."><title>factor_collection.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" crossorigin as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-1ed95124.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="idenso" data-themes="" data-resource-suffix="" data-rustdoc-version="1.98.1 (48a229cea 2026-09-01)" data-channel="1.98.1" data-search-js="search-9944d736.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../../static.files/src-script-813739b1.js"></script><script defer src="../../../../src-files.js"></script><script defer src="../../../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="stylesheet" href="../../../../theme.css"><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><div class="alphal00p-rustdoc-bar"><header class="portal-header site-header"><a class="portal-brand" href="../../../../../../../../../" aria-label="αLoop home"><img class="site-brand-logo site-brand-logo-light" src="../../../../../../assets/alphalooplogo-light.svg" alt="" aria-hidden="true"><img class="site-brand-logo site-brand-logo-dark" src="../../../../../../assets/alphalooplogo-dark.svg" alt="" aria-hidden="true"></a><nav class="portal-nav" id="portal-navigation" aria-label="Primary"><a href="../../../../../../../../../libraries/" aria-current="location">Documentation</a><a href="https://alphal00p.github.io/gammabench/ci-history/">Benchmarks</a><a href="../../../../../../../../../about/">About</a><a href="../../../../../../../../../people/">People</a><a href="../../../../../../../../../talks/">Talks</a><a href="../../../../../../../../../publications/">Publications</a></nav><div class="portal-header-actions"><button class="portal-search-button" type="button" data-search-open aria-label="Search all documentation" title="Search (⌘/Ctrl+K)"><span class="header-search-icon" aria-hidden="true"></span></button><button class="portal-theme-button" type="button" data-theme-toggle aria-label="Toggle color theme">◐</button><button class="portal-menu-button" type="button" data-portal-menu-toggle aria-controls="portal-navigation" aria-expanded="false" aria-label="Open site navigation"><span aria-hidden="true">☰</span></button></div></header></div>
+<nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">idenso/tensor/inference/</div>factor_collection.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Factor collection of an admitted payload which keeps its binding scopes.
+<a href=#2 id=2 data-nosnippet>2</a></span><span class="kw">use super</span>::{InferenceResult, InterfaceInference};
+<a href=#3 id=3 data-nosnippet>3</a><span class="kw">use </span><span class="kw">crate</span>::tensor::SymbolicTensor;
+<a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span><span class="kw">crate</span>::tensor::composition::{<span class="self">self</span>, ExplicitIndexCounts, FreshDummies, SeparatedDummies};
+<a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span>spenso::structure::partial::PartialStructure;
+<a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>spenso::structure::slot::SlotMatcher;
+<a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span>std::cell::OnceCell;
+<a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span>symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
+<a href=#9 id=9 data-nosnippet>9</a>
+<a href=#10 id=10 data-nosnippet>10</a><span class="kw">impl </span>SymbolicTensor&lt;PartialStructure&gt; {
+<a href=#11 id=11 data-nosnippet>11</a>    <span class="doccomment">/// Pull common factors out of the sums of this payload, as
+<a href=#12 id=12 data-nosnippet>12</a>    /// [`AtomCore::collect_factors`] does, keeping every binding scope.
+<a href=#13 id=13 data-nosnippet>13</a>    ///
+<a href=#14 id=14 data-nosnippet>14</a>    /// Collection moves a factor common to every term of a sum into the
+<a href=#15 id=15 data-nosnippet>15</a>    /// enclosing product. A closed pair of a sum which a factor of an
+<a href=#16 id=16 data-nosnippet>16</a>    /// enclosing product also writes, as `i` of `V_i (x A_i B_i + y A_i B_i)`,
+<a href=#17 id=17 data-nosnippet>17</a>    /// is first renamed with fresh dummies, the same in every term, so the
+<a href=#18 id=18 data-nosnippet>18</a>    /// result `(x + y) V_i A_j B_j` writes each name at most twice; see
+<a href=#19 id=19 data-nosnippet>19</a>    /// [`composition::separate_collection_scopes`]. A tensor-bearing power is
+<a href=#20 id=20 data-nosnippet>20</a>    /// kept whole, since collection would raise each factor of its base
+<a href=#21 id=21 data-nosnippet>21</a>    /// separately: `(x A_i B_i + y A_i B_i)^2` contracts `A` with `B`, whereas
+<a href=#22 id=22 data-nosnippet>22</a>    /// `A_i^2 B_i^2` contracts each with itself. Equal tensor powers are still
+<a href=#23 id=23 data-nosnippet>23</a>    /// common factors: `x P_i^2 + y P_i^2` collects to `(x + y) P_i^2`.
+<a href=#24 id=24 data-nosnippet>24</a>    /// Functions are kept whole by collection itself.
+<a href=#25 id=25 data-nosnippet>25</a>    ///
+<a href=#26 id=26 data-nosnippet>26</a>    /// The result keeps the interface and is published as scalar expansion
+<a href=#27 id=27 data-nosnippet>27</a>    /// publishes its renamed scopes.
+<a href=#28 id=28 data-nosnippet>28</a>    ///
+<a href=#29 id=29 data-nosnippet>29</a>    /// # Errors
+<a href=#30 id=30 data-nosnippet>30</a>    /// Returns an admission error if the collected payload writes an index
+<a href=#31 id=31 data-nosnippet>31</a>    /// more than twice in a product or the retained metadata is invalid.
+<a href=#32 id=32 data-nosnippet>32</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>with_collected_factors(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; InferenceResult&lt;<span class="self">Self</span>&gt; {
+<a href=#33 id=33 data-nosnippet>33</a>        <span class="kw">let </span>reserved = OnceCell::new();
+<a href=#34 id=34 data-nosnippet>34</a>        <span class="kw">let </span><span class="kw-2">mut </span>record = SeparatedDummies::of(<span class="self">self</span>);
+<a href=#35 id=35 data-nosnippet>35</a>        <span class="kw">let </span>separated = composition::separate_collection_scopes(
+<a href=#36 id=36 data-nosnippet>36</a>            <span class="self">self</span>.expression.as_view(),
+<a href=#37 id=37 data-nosnippet>37</a>            <span class="kw-2">&amp;mut </span>FreshDummies::new(
+<a href=#38 id=38 data-nosnippet>38</a>                || {
+<a href=#39 id=39 data-nosnippet>39</a>                    reserved
+<a href=#40 id=40 data-nosnippet>40</a>                        .get_or_init(|| <span class="self">Self</span>::reserved_dummies([<span class="self">self</span>]))
+<a href=#41 id=41 data-nosnippet>41</a>                        .fresh_index()
+<a href=#42 id=42 data-nosnippet>42</a>                },
+<a href=#43 id=43 data-nosnippet>43</a>                <span class="kw-2">&amp;mut </span>record,
+<a href=#44 id=44 data-nosnippet>44</a>            ),
+<a href=#45 id=45 data-nosnippet>45</a>        );
+<a href=#46 id=46 data-nosnippet>46</a>        <span class="kw">let </span>source = separated.as_ref().unwrap_or(<span class="kw-2">&amp;</span><span class="self">self</span>.expression);
+<a href=#47 id=47 data-nosnippet>47</a>        <span class="kw">let </span>collected = <span class="self">Self</span>::collected_outside_tensor_powers(source.as_view())<span class="question-mark">?</span>;
+<a href=#48 id=48 data-nosnippet>48</a>        <span class="kw">if </span>collected == <span class="self">self</span>.expression {
+<a href=#49 id=49 data-nosnippet>49</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="self">self</span>.clone());
+<a href=#50 id=50 data-nosnippet>50</a>        }
+<a href=#51 id=51 data-nosnippet>51</a>        <span class="kw">if </span>!collected.is_zero() {
+<a href=#52 id=52 data-nosnippet>52</a>            ExplicitIndexCounts::from_atom(collected.as_view(), <span class="kw-2">&amp;mut </span>SlotMatcher::default())
+<a href=#53 id=53 data-nosnippet>53</a>                .validate()<span class="question-mark">?</span>;
+<a href=#54 id=54 data-nosnippet>54</a>        }
+<a href=#55 id=55 data-nosnippet>55</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = <span class="self">self</span>.expansion_result(<span class="self">self</span>.borrowed_parts(), collected)<span class="question-mark">?</span>;
+<a href=#56 id=56 data-nosnippet>56</a>        record.transport(<span class="kw-2">&amp;mut </span>result)<span class="question-mark">?</span>;
+<a href=#57 id=57 data-nosnippet>57</a>        <span class="prelude-val">Ok</span>(result)
+<a href=#58 id=58 data-nosnippet>58</a>    }
+<a href=#59 id=59 data-nosnippet>59</a>
+<a href=#60 id=60 data-nosnippet>60</a>    <span class="doccomment">/// Collect the factors of `value` with each tensor-bearing power outside
+<a href=#61 id=61 data-nosnippet>61</a>    /// function arguments held by an opaque placeholder function, then restore
+<a href=#62 id=62 data-nosnippet>62</a>    /// the powers.
+<a href=#63 id=63 data-nosnippet>63</a>    ///
+<a href=#64 id=64 data-nosnippet>64</a>    /// Equal powers share a placeholder, so `x P_i^2 + y P_i^2` collects to
+<a href=#65 id=65 data-nosnippet>65</a>    /// `(x + y) P_i^2`: a power is a closed scalar, and equal closed scalars
+<a href=#66 id=66 data-nosnippet>66</a>    /// are one common factor. Collection never joins two equal indexed powers
+<a href=#67 id=67 data-nosnippet>67</a>    /// into `P_i^4`: before it, a sum's pair which an enclosing factor also
+<a href=#68 id=68 data-nosnippet>68</a>    /// writes takes a fresh dummy, so `P_i^2 (x P_i^2 + y P_i^2)` collects to
+<a href=#69 id=69 data-nosnippet>69</a>    /// `(x + y) P_i^2 P_j^2`.
+<a href=#70 id=70 data-nosnippet>70</a>    </span><span class="kw">fn </span>collected_outside_tensor_powers(value: AtomView&lt;<span class="lifetime">'_</span>&gt;) -&gt; InferenceResult&lt;Atom&gt; {
+<a href=#71 id=71 data-nosnippet>71</a>        <span class="kw">let </span><span class="kw-2">mut </span>powers = Vec::&lt;Atom&gt;::new();
+<a href=#72 id=72 data-nosnippet>72</a>        <span class="kw">let </span><span class="kw-2">mut </span>placeholder = <span class="prelude-val">None</span>::&lt;Symbol&gt;;
+<a href=#73 id=73 data-nosnippet>73</a>        <span class="kw">let </span><span class="kw-2">mut </span>shield_error = <span class="prelude-val">None</span>;
+<a href=#74 id=74 data-nosnippet>74</a>        <span class="kw">let </span>shielded = value.replace_map(|node, context, out| {
+<a href=#75 id=75 data-nosnippet>75</a>            <span class="comment">// A function's arguments are opaque to collection, and rebuilding
+<a href=#76 id=76 data-nosnippet>76</a>            // one around a placeholder would rerun its normalization callback.
+<a href=#77 id=77 data-nosnippet>77</a>            </span><span class="kw">if </span>context.function_level != <span class="number">0
+<a href=#78 id=78 data-nosnippet>78</a>                </span>|| !<span class="macro">matches!</span>(node, AtomView::Pow(<span class="kw">_</span>))
+<a href=#79 id=79 data-nosnippet>79</a>                || !InterfaceInference::contains_tensor_symbol(node)
+<a href=#80 id=80 data-nosnippet>80</a>            {
+<a href=#81 id=81 data-nosnippet>81</a>                <span class="kw">return</span>;
+<a href=#82 id=82 data-nosnippet>82</a>            }
+<a href=#83 id=83 data-nosnippet>83</a>            <span class="kw">let </span>head = <span class="kw">match </span>placeholder {
+<a href=#84 id=84 data-nosnippet>84</a>                <span class="prelude-val">Some</span>(head) =&gt; head,
+<a href=#85 id=85 data-nosnippet>85</a>                <span class="prelude-val">None </span>=&gt; <span class="kw">match </span><span class="self">Self</span>::expansion_carrier(value, node) {
+<a href=#86 id=86 data-nosnippet>86</a>                    <span class="prelude-val">Ok</span>(head) =&gt; <span class="kw-2">*</span>placeholder.insert(head),
+<a href=#87 id=87 data-nosnippet>87</a>                    <span class="prelude-val">Err</span>(error) =&gt; {
+<a href=#88 id=88 data-nosnippet>88</a>                        shield_error.get_or_insert(error);
+<a href=#89 id=89 data-nosnippet>89</a>                        <span class="kw">return</span>;
+<a href=#90 id=90 data-nosnippet>90</a>                    }
+<a href=#91 id=91 data-nosnippet>91</a>                },
+<a href=#92 id=92 data-nosnippet>92</a>            };
+<a href=#93 id=93 data-nosnippet>93</a>            <span class="kw">let </span>position = powers
+<a href=#94 id=94 data-nosnippet>94</a>                .iter()
+<a href=#95 id=95 data-nosnippet>95</a>                .position(|power| power.as_view() == node)
+<a href=#96 id=96 data-nosnippet>96</a>                .unwrap_or_else(|| {
+<a href=#97 id=97 data-nosnippet>97</a>                    powers.push(node.to_owned());
+<a href=#98 id=98 data-nosnippet>98</a>                    powers.len() - <span class="number">1
+<a href=#99 id=99 data-nosnippet>99</a>                </span>});
+<a href=#100 id=100 data-nosnippet>100</a>            <span class="kw-2">**</span>out = FunctionBuilder::new(head)
+<a href=#101 id=101 data-nosnippet>101</a>                .add_arg(Atom::num(position <span class="kw">as </span>i64))
+<a href=#102 id=102 data-nosnippet>102</a>                .finish();
+<a href=#103 id=103 data-nosnippet>103</a>        });
+<a href=#104 id=104 data-nosnippet>104</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(error) = shield_error {
+<a href=#105 id=105 data-nosnippet>105</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(error);
+<a href=#106 id=106 data-nosnippet>106</a>        }
+<a href=#107 id=107 data-nosnippet>107</a>        <span class="kw">let </span>collected = shielded.collect_factors();
+<a href=#108 id=108 data-nosnippet>108</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(head) = placeholder <span class="kw">else </span>{
+<a href=#109 id=109 data-nosnippet>109</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(collected);
+<a href=#110 id=110 data-nosnippet>110</a>        };
+<a href=#111 id=111 data-nosnippet>111</a>        <span class="prelude-val">Ok</span>(collected.replace_map(|node, <span class="kw">_</span>, out| {
+<a href=#112 id=112 data-nosnippet>112</a>            <span class="kw">if let </span>AtomView::Fun(function) = node
+<a href=#113 id=113 data-nosnippet>113</a>                &amp;&amp; function.get_symbol() == head
+<a href=#114 id=114 data-nosnippet>114</a>                &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(power) = i64::try_from(function.get(<span class="number">0</span>))
+<a href=#115 id=115 data-nosnippet>115</a>                    .ok()
+<a href=#116 id=116 data-nosnippet>116</a>                    .and_then(|position| usize::try_from(position).ok())
+<a href=#117 id=117 data-nosnippet>117</a>                    .and_then(|position| powers.get(position))
+<a href=#118 id=118 data-nosnippet>118</a>            {
+<a href=#119 id=119 data-nosnippet>119</a>                <span class="kw-2">**</span>out = power.clone();
+<a href=#120 id=120 data-nosnippet>120</a>            }
+<a href=#121 id=121 data-nosnippet>121</a>        }))
+<a href=#122 id=122 data-nosnippet>122</a>    }
+<a href=#123 id=123 data-nosnippet>123</a>}
+</code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

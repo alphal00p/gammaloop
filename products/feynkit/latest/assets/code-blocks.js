@@ -58,6 +58,49 @@ export function initializeNotebookSources(scope = document.body) {
   }).observe(scope, {childList: true, subtree: true});
 }
 
+// Editor popups overflow their notebook cell. The cells showing popups rise
+// above their neighbours, the most recently opened popup on top, so neither a
+// focused cell nor a hovered one paints over another cell's open popup. A cell
+// ranks by the newest popup element it shows, so replacing the popup of a cell
+// which already shows one raises it again.
+const popupCellsByScope = new Map();
+const popupCellOrder = new Map();
+let popupCellCount = 0;
+const popupCell = popup => {
+  for (let node = popup; node; node = node.getRootNode().host) {
+    const cell = node.closest?.('.notebook-cell');
+    if (cell) return cell;
+  }
+};
+// `cells` maps each cell showing popups of `scope` to those popup elements.
+const raisePopupCells = (scope, cells) => {
+  if (cells) popupCellsByScope.set(scope, cells); else popupCellsByScope.delete(scope);
+  const shown = new Map();
+  for (const [owner, owned] of popupCellsByScope) {
+    if (!owner.isConnected) { popupCellsByScope.delete(owner); continue; }
+    for (const [cell, popups] of owned) {
+      if (!cell.isConnected) continue;
+      if (!shown.has(cell)) shown.set(cell, new Set());
+      for (const popup of popups) shown.get(cell).add(popup);
+    }
+  }
+  for (const cell of popupCellOrder.keys()) if (!shown.has(cell)) popupCellOrder.delete(cell);
+  let latest;
+  for (const [cell, popups] of shown) {
+    const known = popupCellOrder.get(cell);
+    const rank = !known || [...popups].some(popup => !known.popups.has(popup)) ? ++popupCellCount : known.rank;
+    popupCellOrder.set(cell, {rank, popups});
+    if (!latest || rank > popupCellOrder.get(latest).rank) latest = cell;
+  }
+  for (const cell of document.querySelectorAll('.notebook-cell[data-notebook-popup]')) {
+    if (!shown.has(cell)) cell.removeAttribute('data-notebook-popup');
+  }
+  for (const cell of shown.keys()) {
+    const layer = cell === latest ? 'latest' : 'open';
+    if (cell.dataset.notebookPopup !== layer) cell.dataset.notebookPopup = layer;
+  }
+};
+
 // Preserve native placement/flipping, then keep open popups above the toolbar.
 const popupScopes = new WeakSet();
 export function initializePopups(scope = document.body) {
@@ -69,8 +112,27 @@ export function initializePopups(scope = document.body) {
   let pending;
   const schedule = () => { pending ||= requestAnimationFrame(place); };
   const resize = new ResizeObserver(schedule);
+  const mutations = new MutationObserver(records => {
+    if (records.some(({type, target, addedNodes, removedNodes}) => type === 'attributes'
+      ? target.matches(selector)
+      : [...addedNodes, ...removedNodes].some(node => node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))))) schedule();
+  });
+  const listeners = [
+    [window, 'resize', {}], [window, 'scroll', {capture: true}],
+    [window.visualViewport, 'resize', {}], [window.visualViewport, 'scroll', {}],
+  ];
+  // A notebook restart or soft navigation detaches editor shadow roots. The
+  // next window event then releases the detached scope; a later call for the
+  // same scope, once attached again, starts over.
+  const release = () => {
+    mutations.disconnect(); resize.disconnect(); popups.clear();
+    for (const [target, type, options] of listeners) target?.removeEventListener(type, schedule, options);
+    popupScopes.delete(scope);
+    raisePopupCells(scope, null);
+  };
   const place = () => {
     pending = 0;
+    if (!scope.isConnected) { release(); return; }
     for (const popup of popups) if (!popup.isConnected) {
       resize.unobserve(popup); popups.delete(popup);
     }
@@ -163,15 +225,17 @@ export function initializePopups(scope = document.body) {
         popup.style.setProperty('top', `${(Number.isFinite(current) ? current : popup.offsetTop) + dy}px`, info ? 'important' : ''); popup.style.bottom = 'auto';
       }
     }
+    const cells = new Map();
+    for (const popup of popups) {
+      const rect = popup.getBoundingClientRect();
+      const cell = rect.width && rect.height && rect.top > -100000 && popupCell(popup);
+      if (!cell) continue;
+      if (!cells.has(cell)) cells.set(cell, new Set());
+      cells.get(cell).add(popup);
+    }
+    raisePopupCells(scope, cells);
   };
-  new MutationObserver(records => {
-    if (records.some(({type, target, addedNodes, removedNodes}) => type === 'attributes'
-      ? target.matches(selector)
-      : [...addedNodes, ...removedNodes].some(node => node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))))) schedule();
-  }).observe(scope, {childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class']});
-  addEventListener('resize', schedule);
-  addEventListener('scroll', schedule, true);
-  window.visualViewport?.addEventListener('resize', schedule);
-  window.visualViewport?.addEventListener('scroll', schedule);
+  mutations.observe(scope, {childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class']});
+  for (const [target, type, options] of listeners) target?.addEventListener(type, schedule, options);
   schedule();
 }

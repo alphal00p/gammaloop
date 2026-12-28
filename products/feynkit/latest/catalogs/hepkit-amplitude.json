@@ -545,7 +545,7 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "Lorentz dimension and additional reality assumptions for amplitude construction.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]"
+              "body": "Lorentz dimension and additional reality assumptions for amplitude construction.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]\n\nParameters\n----------\ndimension : int | Expression | None\n    Spacetime dimension of the Lorentz indices of the amplitude: a non-negative\n    integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or\n    a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.\nreal : sequence[Expression] | None\n    Further expressions, such as masses or couplings, that complex conjugation\n    treats as real, for example when ``Amplitude.squared()`` multiplies the\n    amplitude by its conjugate."
             },
             "summary": "Lorentz dimension and additional reality assumptions for amplitude construction.",
             "signature": "class AmplitudeOptions:",
@@ -571,7 +571,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Set amplitude dimension and symbols treated as real.\n\nExamples\n--------\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]\n\nParameters\n----------\ndimension : int | Expression | None\n    Positive integer or symbol used as the Lorentz dimension; None uses the native default.\nreal : sequence[Expression] | None\n    Additional expressions treated as real under conjugation."
+                  "body": "Set amplitude dimension and symbols treated as real.\n\nExamples\n--------\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]\n\nParameters\n----------\ndimension : int | Expression | None\n    Spacetime dimension of the Lorentz indices of the amplitude: a non-negative\n    integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or\n    a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.\nreal : sequence[Expression] | None\n    Further expressions, such as masses or couplings, that complex conjugation\n    treats as real, for example when ``Amplitude.squared()`` multiplies the\n    amplitude by its conjugate."
                 },
                 "signature": "def __new__(cls, *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> AmplitudeOptions:",
                 "default": null,
@@ -581,7 +581,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Positive integer or symbol used as the Lorentz dimension; None uses the native default."
+                      "body": "Spacetime dimension of the Lorentz indices of the amplitude: a non-negative integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or a composite symbolic dimension such as ``4 - 2*ep``; None uses 4."
                     },
                     "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
@@ -592,7 +592,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Additional expressions treated as real under conjugation."
+                      "body": "Further expressions, such as masses or couplings, that complex conjugation treats as real, for example when ``Amplitude.squared()`` multiplies the amplitude by its conjugate."
                     },
                     "signature": "Optional[Sequence[Expression]]",
                     "default": "None",
@@ -893,7 +893,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return the tensor expression's static and optional live representations.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> bundle = squared._repr_mimebundle_(include=[\"text/html\"])\n>>> html = bundle[\"text/html\"]\n\nParameters\n----------\ninclude, exclude : list[str], optional\n    MIME types to include or exclude from the returned representations."
+                  "body": "Return the tensor expression's static and optional live representations.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> bundle = squared._repr_mimebundle_(include=[\"text/html\"])\n>>> html = bundle[\"text/html\"]\n\nParameters\n----------\ninclude : list[str], optional\n    MIME types to return, such as ``\"text/html\"``; None returns every supported\n    representation.\nexclude : list[str], optional\n    MIME types to leave out of the returned representations; None leaves out none."
                 },
                 "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
                 "default": null,
@@ -903,7 +903,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "MIME types to include or exclude from the returned representations."
+                      "body": "MIME types to return, such as ``\"text/html\"``; None returns every supported representation."
                     },
                     "signature": "Optional[Sequence[str]]",
                     "default": "None",
@@ -914,7 +914,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "MIME types to include or exclude from the returned representations."
+                      "body": "MIME types to leave out of the returned representations; None leaves out none."
                     },
                     "signature": "Optional[Sequence[str]]",
                     "default": "None",
@@ -937,7 +937,7 @@
             "source": {
               "identifier": "hepkit-amplitude::SquaredAmplitude",
               "file": "docs/api/python/hepkit-amplitude.pyi",
-              "line": 442,
+              "line": 457,
               "column": 1
             }
           }

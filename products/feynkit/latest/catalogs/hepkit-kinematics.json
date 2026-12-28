@@ -1669,7 +1669,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return four-dimensional three-body phase space per two Dalitz invariants.\n\nThis is ``dPhi_3/(ds12*ds23) = 1/(128*pi**3*P**2)``, where\n``P=first+second+third`` and ``sij=(pi+pj)**2``. The overall spatial\norientation is integrated. Use an orientation-independent or\norientation-averaged squared amplitude and physical on-shell momenta.\nThe measure includes ``(2*pi)**4*delta**4`` and one\n``d**3p/((2*pi)**3*2E)`` for each final particle.\n\nMasses constrain the allowed Dalitz region; its boundaries are not\nimposed here. Flux, spin/color averages and identical-particle factors\nremain separate. Non-four-dimensional contexts are rejected.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> k1, k2, k3 = S(\"k1\", \"k2\", \"k3\")\n>>> kin = hep.Kinematics(momenta=[k1, k2, k3])\n>>> density = kin.three_body_phase_space(k1, k2, k3)\n\nParameters\n----------\nfirst, second, third : Expression\n    Final-state on-shell momenta. Their scalar products determine the\n    total invariant mass squared through this kinematic context."
+                  "body": "Return four-dimensional three-body phase space per two Dalitz invariants.\n\nThis is ``dPhi_3/(ds12*ds23) = 1/(128*pi**3*P**2)``, where\n``P=first+second+third`` and ``sij=(pi+pj)**2``. The overall spatial\norientation is integrated. Use an orientation-independent or\norientation-averaged squared amplitude and physical on-shell momenta.\nThe measure includes ``(2*pi)**4*delta**4`` and one\n``d**3p/((2*pi)**3*2E)`` for each final particle.\n\nMasses constrain the allowed Dalitz region; its boundaries are not\nimposed here. Flux, spin/color averages and identical-particle factors\nremain separate. Non-four-dimensional contexts are rejected.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> k1, k2, k3 = S(\"k1\", \"k2\", \"k3\")\n>>> kin = hep.Kinematics(momenta=[k1, k2, k3])\n>>> density = kin.three_body_phase_space(k1, k2, k3)\n\nParameters\n----------\nfirst : Expression\n    On-shell momentum of the first final-state particle. It enters the Dalitz\n    invariants ``s12=(first+second)**2`` and, through ``P=first+second+third``,\n    the total invariant mass squared ``P**2`` evaluated in this kinematic context.\nsecond : Expression\n    On-shell momentum of the second final-state particle, shared by both Dalitz\n    invariants ``s12=(first+second)**2`` and ``s23=(second+third)**2``.\nthird : Expression\n    On-shell momentum of the third final-state particle. It enters the Dalitz\n    invariant ``s23=(second+third)**2`` and the total momentum ``P``."
                 },
                 "signature": "def three_body_phase_space(self, first: Expression, second: Expression, third: Expression) -> Expression:",
                 "default": null,
@@ -1679,7 +1679,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Final-state on-shell momenta. Their scalar products determine the total invariant mass squared through this kinematic context."
+                      "body": "On-shell momentum of the first final-state particle. It enters the Dalitz invariants ``s12=(first+second)**2`` and, through ``P=first+second+third``, the total invariant mass squared ``P**2`` evaluated in this kinematic context."
                     },
                     "signature": "Expression",
                     "default": null,
@@ -1690,7 +1690,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Final-state on-shell momenta. Their scalar products determine the total invariant mass squared through this kinematic context."
+                      "body": "On-shell momentum of the second final-state particle, shared by both Dalitz invariants ``s12=(first+second)**2`` and ``s23=(second+third)**2``."
                     },
                     "signature": "Expression",
                     "default": null,
@@ -1701,7 +1701,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Final-state on-shell momenta. Their scalar products determine the total invariant mass squared through this kinematic context."
+                      "body": "On-shell momentum of the third final-state particle. It enters the Dalitz invariant ``s23=(second+third)**2`` and the total momentum ``P``."
                     },
                     "signature": "Expression",
                     "default": null,
@@ -1798,7 +1798,7 @@
             "source": {
               "identifier": "hepkit-kinematics::KinematicsError",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1322,
+              "line": 1329,
               "column": 1
             }
           },
@@ -2000,7 +2000,7 @@
             "source": {
               "identifier": "hepkit-kinematics::Rotation",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1338,
+              "line": 1345,
               "column": 1
             }
           },
@@ -2449,7 +2449,7 @@
             "source": {
               "identifier": "hepkit-kinematics::ThreeMomentum",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1464,
+              "line": 1471,
               "column": 1
             }
           },
@@ -2558,7 +2558,7 @@
             "source": {
               "identifier": "hepkit-kinematics::Wavefunction",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1815,
+              "line": 1822,
               "column": 1
             }
           },
@@ -2613,7 +2613,7 @@
             "source": {
               "identifier": "hepkit-kinematics::Axis",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1906,
+              "line": 1913,
               "column": 1
             }
           },
@@ -2668,7 +2668,7 @@
             "source": {
               "identifier": "hepkit-kinematics::JetAlgorithm",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1921,
+              "line": 1928,
               "column": 1
             }
           }
