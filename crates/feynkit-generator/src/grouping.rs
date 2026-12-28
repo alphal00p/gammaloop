@@ -4227,10 +4227,13 @@ impl SampleSector {
 /// wavefunctions, and the sample is that number times the product of the `v_i` with their ports
 /// open. Samples can thus only agree for equal open ports, and two numerators `T` and `c T'` that
 /// differ in a component agree at a point only if the nonzero polynomial `(T - c T')(v_1, ...)`
-/// vanishes there. It is linear in each of the `n` vectors, whose components take `58^2` complex
-/// values, so at given momenta this has a probability of at most `n/58^2`. The samples have four
-/// components: numerators that differ only outside four dimensions are not told apart, with open
-/// ports or without.
+/// vanishes there. It is linear in each of the `n` vectors. For fixed `c` and momenta, components
+/// drawn independently and uniformly from their `58^2` complex values would give this a
+/// probability of at most `n/58^2`. The four components of a vector are correlated, since the
+/// hashed names differ in one character: in a count over all seeds `v_0 - v_1 - v_2 + v_3`
+/// vanished at 1.6 percent of the samples, the largest rate found for one vector. So several
+/// samples have to agree. The samples have four components: numerators that differ only outside
+/// four dimensions are not told apart, with open ports or without.
 struct SampleEvaluator {
     sectors: Vec<SampleSector>,
     /// The open spinor and Lorentz ports.
@@ -8062,6 +8065,11 @@ mod tests {
         let vector = mink!(4, Atom::var(symbol!("i")));
         let mixed = unit(1, &i) * unit(2, &vector) - unit(2, &i) * unit(1, &vector);
         assert_eq!(groups(&mixed, &(&mixed * 2)), together(2));
+        // e_0 + e_3 against e_1 + e_2, the difference that most often vanishes at a sample.
+        assert_eq!(
+            groups(&(unit(0, &i) + unit(3, &i)), &(unit(1, &i) + unit(2, &i))),
+            apart
+        );
     }
 
     /// Samples have four components: any other open port is refused by name, also at zero.
