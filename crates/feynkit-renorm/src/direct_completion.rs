@@ -218,7 +218,7 @@ pub fn verify_direct_stop(records: &Path, journal: &[u8], bytes: &[u8]) -> Resul
     };
     let mut binding = Binding::new();
     binding.update(bytes);
-    if line[RECORDS_SHA256].as_str() != Some(&binding.sha256_hex()) || line[RECORDS_BYTES].as_u64() != Some(binding.bytes()) {
+    if line[RECORDS_SHA256].as_str() != Some(binding.sha256_hex().as_str()) || line[RECORDS_BYTES].as_u64() != Some(binding.bytes()) {
         return Err(refused(records, "the records file does not hold the bytes that the stopped line binds"));
     }
     Ok(WithoutValue { id: id.to_owned(), status: status.to_owned() })
