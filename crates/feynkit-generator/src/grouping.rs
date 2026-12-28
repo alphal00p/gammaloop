@@ -4108,6 +4108,7 @@ impl SharedEvaluator {
         moved: Option<MovedPoint<'_>>,
     ) -> Result<EvaluatedSample, GroupingError> {
         if numerator.is_zero() {
+            open_ports(numerator, diagram, sample)?;
             let zero = numerator
                 .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
                 .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
@@ -4262,31 +4263,7 @@ impl SampleEvaluator {
         sample: usize,
         domain: &SampleDomain,
     ) -> Result<Self, GroupingError> {
-        let color_reps = [
-            ColorAdjoint {}.into(),
-            ColorFundamental {}.into(),
-            ColorSextet {}.into(),
-        ];
-        let four_components = [
-            Bispinor {}.new_rep(4).cast::<LibraryRep>(),
-            Minkowski {}.new_rep(4).cast::<LibraryRep>(),
-        ];
-        let ports = numerator
-            .structure()
-            .logical_slots()
-            .into_iter()
-            .filter(|slot| !color_reps.contains(&slot.rep().rep.base()))
-            .map(|slot| match slot.aind {
-                PartialIndex::Explicit(index) if four_components.contains(&slot.rep()) => {
-                    Ok(slot.rep().slot(index))
-                }
-                _ => Err(tensor_evaluation_error(
-                    diagram,
-                    sample,
-                    format!("cannot sample an open port of {}", slot.rep()),
-                )),
-            })
-            .collect::<Result<Vec<OpenPort>, _>>()?;
+        let ports = open_ports(numerator, diagram, sample)?;
         // The slots are self-dual: this product closes the ports of the numerator, and the
         // samples carry it with the ports open.
         let vectors = ports
@@ -4296,12 +4273,11 @@ impl SampleEvaluator {
             .map(SymbolicTensor::infer)
             .transpose()
             .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
-        let with_vectors = |tensor: SymbolicTensor<PartialStructure>| match &vectors {
-            Some(vectors) => (tensor.try_mul(vectors))
-                .map_err(|error| tensor_evaluation_error(diagram, sample, error)),
-            None => Ok(tensor),
-        };
-        let numerator = with_vectors(numerator.clone())?;
+        let closed = vectors
+            .as_ref()
+            .map(|vectors| numerator.try_mul(vectors))
+            .transpose()
+            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
         // Lowering reads only the keys and structures of the library's tensors.
         let mut library = tensor_sample_library_at(diagram, options, sample, None)?;
         insert_port_vectors(&mut library, &ports, options, sample)?;
@@ -4311,8 +4287,14 @@ impl SampleEvaluator {
         };
         let functions = Self::functions();
         let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
-        let sectors = numerator
-            .coefficient_list(TensorCollectFilter::Reps(color_reps))
+        let sectors = closed
+            .as_ref()
+            .unwrap_or(numerator)
+            .coefficient_list(TensorCollectFilter::Reps([
+                ColorAdjoint {}.into(),
+                ColorFundamental {}.into(),
+                ColorSextet {}.into(),
+            ]))
             .map_err(|error| {
                 tensor_evaluation_error(
                     diagram,
@@ -4379,12 +4361,18 @@ impl SampleEvaluator {
                 let color = color
                     .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
                     .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
-                Ok(SampleSector::new(with_vectors(color)?, network))
+                let color = match &vectors {
+                    Some(vectors) => color
+                        .try_mul(vectors)
+                        .map_err(|error| tensor_evaluation_error(diagram, sample, error))?,
+                    None => color,
+                };
+                Ok(SampleSector::new(color, network))
             })
             .collect::<Result<Vec<_>, GroupingError>>()?;
         let zero = sectors
             .first()
-            .map_or(&numerator, |sector| &sector.color)
+            .map_or(numerator, |sector| &sector.color)
             .with_checked_expression(Atom::Zero)
             .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
         Ok(Self {
@@ -5274,6 +5262,40 @@ fn insert_sample_wavefunction(
     })?;
     library.insert_explicit(Canonicalized::identity(tensor));
     Ok(())
+}
+
+/// The open spinor and Lorentz ports of `numerator`, a numerator of `diagram`. Samples have four
+/// components, so any other open port that is not a color port is refused.
+fn open_ports(
+    numerator: &SymbolicTensor<PartialStructure>,
+    diagram: &FeynmanDiagram,
+    sample: usize,
+) -> Result<Vec<OpenPort>, GroupingError> {
+    let color_reps = [
+        ColorAdjoint {}.into(),
+        ColorFundamental {}.into(),
+        ColorSextet {}.into(),
+    ];
+    let four_components = [
+        Bispinor {}.new_rep(4).cast::<LibraryRep>(),
+        Minkowski {}.new_rep(4).cast::<LibraryRep>(),
+    ];
+    numerator
+        .structure()
+        .logical_slots()
+        .into_iter()
+        .filter(|slot| !color_reps.contains(&slot.rep().rep.base()))
+        .map(|slot| match slot.aind {
+            PartialIndex::Explicit(index) if four_components.contains(&slot.rep()) => {
+                Ok(slot.rep().slot(index))
+            }
+            _ => Err(tensor_evaluation_error(
+                diagram,
+                sample,
+                format!("cannot sample an open port of {}", slot.rep()),
+            )),
+        })
+        .collect()
 }
 
 /// Insert the vectors that close `ports`, each drawn for its port, representation and index, so
@@ -8040,6 +8062,44 @@ mod tests {
         let vector = mink!(4, Atom::var(symbol!("i")));
         let mixed = unit(1, &i) * unit(2, &vector) - unit(2, &i) * unit(1, &vector);
         assert_eq!(groups(&mixed, &(&mixed * 2)), together(2));
+    }
+
+    /// Samples have four components: any other open port is refused by name, also at zero.
+    #[test]
+    fn open_ports_without_four_components_are_refused() {
+        let model = Arc::new(model());
+        let diagram = diagram(&model, "open-ports", "1", 25, 25);
+        let options = GraphGroupingOptions::default();
+        let metric = test_atom("spenso::g(spenso::mink(D,mu),spenso::mink(D,nu))");
+        let metric = NumeratorInterface::admit(metric, None).unwrap();
+        let zero = metric.with_checked_expression(Atom::Zero).unwrap();
+        for numerator in [metric, zero] {
+            let error = super::evaluate_tensor_sample(&numerator, &diagram, &options, 0)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("cannot sample an open port of"), "{error}");
+        }
+    }
+
+    /// `M (c_1 + c_2) - M c_1 - M c_2`, with two color tensors, has no color sector. Its vanishing
+    /// sample has the open ports of the numerator.
+    #[test]
+    fn cancelled_color_sectors_keep_the_open_ports() {
+        let model = Arc::new(model());
+        let diagram = diagram(&model, "cancelled", "1", 25, 25);
+        let options = GraphGroupingOptions::default();
+        let first = "spenso::g(spenso::coad(8,a),spenso::coad(8,b))";
+        let second = "spenso::f(spenso::coad(8,a),spenso::coad(8,c),spenso::coad(8,d))\
+                      *spenso::f(spenso::coad(8,b),spenso::coad(8,c),spenso::coad(8,d))";
+        let numerator = test_atom(&format!(
+            "spenso::g(spenso::mink(4,mu),spenso::mink(4,nu))\
+             *(UFO::M*({first}+{second})-UFO::M*{first}-UFO::M*{second})"
+        ));
+        let numerator = NumeratorInterface::admit(numerator, None).unwrap();
+        assert!(!numerator.is_zero());
+        let sample = super::evaluate_tensor_sample(&numerator, &diagram, &options, 0).unwrap();
+        assert!(sample.is_zero());
+        assert_eq!(sample.structure(), numerator.structure());
     }
 
     #[test]
