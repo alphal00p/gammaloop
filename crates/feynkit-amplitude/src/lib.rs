@@ -63,6 +63,10 @@ pub enum AmplitudeError {
         "covariant polarization sums on colored massless vector legs {0:?} keep unphysical states that cancel only against ghosts; give all but one of them a reference"
     )]
     CovariantColoredVectors(Vec<usize>),
+    #[error(
+        "external leg {index} is the ghost '{particle}': an amplitude with external ghosts is neither conjugated nor squared, because ghost and antighost change roles in the conjugate and a ghost pair counts with a minus sign in a sum over states"
+    )]
+    ExternalGhost { index: usize, particle: String },
     #[error("invalid tensor expression: {0}")]
     Tensor(String),
     #[error("invalid squared-amplitude pairing: {0}")]
@@ -667,9 +671,19 @@ impl Amplitude {
     ///
     /// The adjoint of a deferred amplitude is itself deferred: it constructs no terms, and
     /// reading its terms reports any failure.
+    ///
+    /// An external ghost is refused, here and in [`Self::squared`]: ghost and antighost change
+    /// roles in the conjugate, and a ghost pair counts with a minus sign in a sum over states.
     pub fn conjugate(&self) -> Result<Self, AmplitudeError> {
         let mut result = self.clone();
         for leg in &mut result.legs {
+            let particle = self.model().particle_by_id(leg.particle)?;
+            if particle.is_ghost() {
+                return Err(AmplitudeError::ExternalGhost {
+                    index: leg.index,
+                    particle: particle.name.to_string(),
+                });
+            }
             leg.slots = leg.slots.iter().map(|slot| slot.dual()).collect();
             leg.slots.sort();
         }
