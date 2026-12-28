@@ -74,8 +74,9 @@ pub struct EntryResult {
     /// printed are among them if they are not empty.
     pub not_named: Vec<String>,
     pub seconds: f64,
-    /// The processor time of the calls; `None` where it is not known. What a call starts outside
-    /// its own processes, such as a service of the system, is not in it.
+    /// The processor time of the calls; `None` where it is not known, as after a call that was
+    /// stopped. What a call starts outside its own processes, such as a service of the system, is
+    /// not in it.
     pub core_hours: Option<f64>,
 }
 
@@ -186,6 +187,7 @@ pub fn run(
         options,
         search: None,
         core_hours: 0.0,
+        stopped: false,
     };
     let mut results = Vec::new();
     // The results of an earlier run are read first: a foreign one refuses the call.
@@ -288,6 +290,9 @@ struct Run<'o> {
     search: Option<Search>,
     /// The cost, by the list, of the entries that were started.
     core_hours: f64,
+    /// Whether a call of the entry was stopped. The time of a program is known only if its parent
+    /// waited for it, and the parent was stopped too.
+    stopped: bool,
 }
 
 /// Why an entry stopped before its outputs were compared.
@@ -363,13 +368,16 @@ impl Run<'_> {
             process::id()
         ));
         result.began = began.to_rfc3339_opts(SecondsFormat::Secs, true);
-        result.outcome = match self.outcome(entry, &folder, &mut result.left_out) {
+        self.stopped = false;
+        let outcome = self.outcome(entry, &folder, &result.programs, &mut result.left_out);
+        result.outcome = match outcome {
             Ok(verdict) | Err(Stop::Verdict(verdict)) => verdict,
             Err(Stop::Io(error)) => Verdict::NotRun(error.to_string()),
         };
         result.seconds = start.elapsed().as_secs_f64();
         result.core_hours = core_hours_of_calls()
             .zip(before)
+            .filter(|_| !self.stopped)
             .map(|(after, before)| after - before);
         for (program, sha256) in &result.programs {
             let now = digest::file(&self.options.programs.join(program));
@@ -399,6 +407,7 @@ impl Run<'_> {
         &mut self,
         entry: &Entry,
         folder: &Path,
+        programs: &BTreeMap<String, String>,
         left_out: &mut Vec<LeftOut>,
     ) -> Result<Verdict, Stop> {
         self.flags()?;
@@ -421,6 +430,15 @@ impl Run<'_> {
                 return Ok(Verdict::Different(format!(
                     "a call changed the input {:?}",
                     input.name
+                )));
+            }
+        }
+        // The same for the programs that lie beside them: a later call may have started one.
+        for program in &entry.programs {
+            let now = digest_of(&folder.join(PROGRAMS).join(program));
+            if now.ok().as_ref() != programs.get(program) {
+                return Ok(Verdict::Different(format!(
+                    "a call changed the program {program:?}"
                 )));
             }
         }
@@ -524,7 +542,7 @@ impl Run<'_> {
 
     /// Runs call number `n`; the verdict, if the entry ends with it.
     fn call(
-        &self,
+        &mut self,
         entry: &Entry,
         call: &Call,
         n: usize,
@@ -560,13 +578,18 @@ impl Run<'_> {
             .map_err(|error| not_run(format!("call {n} did not start: {error}")))?;
         let status = match self.options.call_seconds {
             None => child.wait()?,
-            Some(limit) => match end_within(&mut child, Duration::from_secs(limit))? {
-                Some(status) => status,
-                None => {
-                    let message = format!("call {n} was stopped after {limit} s");
-                    return Ok(Some(Verdict::Refused(message)));
+            Some(limit) => {
+                let kill = |call| {
+                    kill_process_group(call, Signal::KILL).map_err(|error| error.to_string())
+                };
+                match end_within(&mut child, Duration::from_secs(limit), kill)? {
+                    Ok(status) => status,
+                    Err(how) => {
+                        self.stopped = true;
+                        return Ok(Some(Verdict::Refused(format!("call {n} {how}"))));
+                    }
                 }
-            },
+            }
         };
         let as_it_should = status.code() == Some(call.code);
         if as_it_should && call.refused.is_none() {
@@ -634,18 +657,30 @@ impl Run<'_> {
     }
 }
 
-/// The end of a call, if it comes within `limit`; if not, the call and all that is in its
-/// process group are killed.
-fn end_within(child: &mut Child, limit: Duration) -> io::Result<Option<ExitStatus>> {
+/// The end of a call, if it comes within `limit`. If not, `kill` ends the call and all that is in
+/// its process group, and the text says what became of it.
+fn end_within(
+    child: &mut Child,
+    limit: Duration,
+    kill: impl Fn(Pid) -> Result<(), String>,
+) -> io::Result<Result<ExitStatus, String>> {
     let (start, mut pause) = (Instant::now(), Duration::from_millis(1));
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+            return Ok(Ok(status));
         }
         if start.elapsed() >= limit {
-            kill_process_group(Pid::from_child(child), Signal::KILL)?;
-            child.wait()?;
-            return Ok(None);
+            let seconds = limit.as_secs();
+            let Err(error) = kill(Pid::from_child(child)) else {
+                child.wait()?;
+                return Ok(Err(format!("was stopped after {seconds} s")));
+            };
+            // Nobody waits for a call that the signal did not reach. It may have ended just now.
+            return Ok(Err(if child.try_wait()?.is_some() {
+                format!("took longer than {seconds} s")
+            } else {
+                format!("took longer than {seconds} s and goes on: it cannot be stopped ({error})")
+            }));
         }
         thread::sleep(pause);
         pause = (2 * pause).min(Duration::from_millis(100));
@@ -654,7 +689,9 @@ fn end_within(child: &mut Child, limit: Duration) -> io::Result<Option<ExitStatu
 
 /// See [`EntryResult::not_named`].
 fn not_named(entry: &Entry, folder: &Path) -> io::Result<Vec<String>> {
-    let (mut names, others) = digest::names_below(folder)?;
+    // A name that is no text is shown as far as it can be: nothing is compared here.
+    let (mut names, others) =
+        digest::names_below(folder, &|name| Ok(name.to_string_lossy().into_owned()))?;
     names.extend(others);
     names.sort_unstable();
     names.retain(|name| {
@@ -714,4 +751,24 @@ fn core_hours_of_calls() -> Option<f64> {
     let mut fields = stat[stat.rfind(')')? + 1..].split_whitespace().skip(13);
     let mut ticks = || fields.next()?.parse::<f64>().ok();
     Some((ticks()? + ticks()?) / 100.0 / 3600.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The signal does not reach a call of another user. The entry is refused all the same, for the
+    /// call was started.
+    #[test]
+    fn a_call_that_cannot_be_stopped_is_named_as_one() {
+        let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+        let refused = |_| Err("Operation not permitted".to_owned());
+        let how = end_within(&mut child, Duration::ZERO, refused).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(
+            how.unwrap_err(),
+            "took longer than 0 s and goes on: it cannot be stopped (Operation not permitted)"
+        );
+    }
 }

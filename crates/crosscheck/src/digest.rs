@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    ffi::OsString,
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -58,7 +59,11 @@ pub fn folder(path: &Path) -> io::Result<(String, u64, u64)> {
 /// The relative paths of all files below `path`, in the order of their bytes. A link to a
 /// file counts as the file; a link to a folder is refused.
 pub fn files_below(path: &Path) -> io::Result<Vec<String>> {
-    let (files, others) = names_below(path)?;
+    let text = |name: OsString| {
+        name.into_string()
+            .map_err(|name| io::Error::other(format!("the name {name:?} is no text")))
+    };
+    let (files, others) = names_below(path, &text)?;
     match others.first() {
         Some(name) => Err(io::Error::other(format!(
             "{} is a link to a folder or to nothing, or no file",
@@ -69,18 +74,22 @@ pub fn files_below(path: &Path) -> io::Result<Vec<String>> {
 }
 
 /// The relative paths of all files below `path`, and those of what is neither a file nor a
-/// folder, each in the order of their bytes.
-pub(crate) fn names_below(path: &Path) -> io::Result<(Vec<String>, Vec<String>)> {
-    fn collect(path: &Path, prefix: &str, names: &mut [Vec<String>; 2]) -> io::Result<()> {
+/// folder, each in the order of their bytes. `text` reads a name.
+pub(crate) fn names_below(
+    path: &Path,
+    text: &dyn Fn(OsString) -> io::Result<String>,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    fn collect(
+        path: &Path,
+        prefix: &str,
+        text: &dyn Fn(OsString) -> io::Result<String>,
+        names: &mut [Vec<String>; 2],
+    ) -> io::Result<()> {
         for entry in fs::read_dir(path)? {
             let entry = entry?;
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|name| io::Error::other(format!("the name {name:?} is no text")))?;
-            let name = format!("{prefix}{name}");
+            let name = format!("{prefix}{}", text(entry.file_name())?);
             if entry.file_type()?.is_dir() {
-                collect(&entry.path(), &format!("{name}/"), names)?;
+                collect(&entry.path(), &format!("{name}/"), text, names)?;
             } else {
                 let is_file = fs::metadata(entry.path()).is_ok_and(|data| data.is_file());
                 names[usize::from(!is_file)].push(name);
@@ -89,7 +98,7 @@ pub(crate) fn names_below(path: &Path) -> io::Result<(Vec<String>, Vec<String>)>
         Ok(())
     }
     let mut names = [Vec::new(), Vec::new()];
-    collect(path, "", &mut names)?;
+    collect(path, "", text, &mut names)?;
     let [mut files, mut others] = names;
     files.sort_unstable();
     others.sort_unstable();

@@ -73,8 +73,10 @@ struct Run {
     #[arg(long)]
     memory_gib: Option<f64>,
     /// The most seconds that a call may take; then it is stopped, with all that it started in its
-    /// process group, and the entry is refused. With this option an interrupt from the keyboard
-    /// ends only this program, and a call that runs goes on.
+    /// process group, and the entry is refused. Such an entry is not run again with a larger limit
+    /// as long as its result is there: remove `results/ENTRY.json` first. With this option an
+    /// interrupt from the keyboard ends only this program, and a call that runs goes on; and the
+    /// end of a program that a call puts into another group (`setsid`) is not waited for.
     #[arg(long)]
     call_seconds: Option<u64>,
     /// A word before a program that needs a licence; may be repeated.

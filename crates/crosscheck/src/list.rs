@@ -38,7 +38,8 @@ pub struct Entry {
     /// The error that only this entry can find.
     pub finds: String,
     pub cost: Cost,
-    /// Copies of these lie in the folder in which the calls run. No call may change one.
+    /// Copies of these lie in the folder in which the calls run. No call may change one: each must
+    /// have its digest after the last call. A change that a later call takes back is not seen.
     #[serde(default, rename = "input")]
     pub inputs: Vec<Input>,
     /// The programs that a program of the calls starts itself, and the files that it wants beside
@@ -354,7 +355,15 @@ impl Entry {
         }
         match (&expected.sha256, &expected.like) {
             (Some(sha256), None) if expected.but_for.is_empty() && !expected.lines => {
-                hexadecimal(sha256)
+                hexadecimal(sha256)?;
+                // Only with `like` is an output seen that is a link to its reference.
+                match self.inputs.iter().find(|input| input.sha256 == *sha256) {
+                    Some(input) => Err(format!(
+                        "`sha256` is that of the input {:?}: use `like`",
+                        input.name
+                    )),
+                    None => Ok(()),
+                }
             }
             (Some(_), None) => Err("`but_for` and `lines` need `like`".to_owned()),
             (None, Some(like)) if self.inputs.iter().any(|input| input.name == *like) => {

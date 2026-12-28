@@ -481,6 +481,19 @@ fn an_output_that_is_a_link_to_its_reference_is_different() {
     }
 }
 
+/// The digest of an input as the expected one would take a link to that input for an output.
+#[test]
+fn an_output_with_the_digest_of_an_input_needs_like() {
+    let digest = digest::sha256_of(ACCEPTED.as_bytes());
+    let by_digest = format!("expected = [{{ file = \"sum.json\", sha256 = \"{digest}\" }}]\n");
+    let list = list(&[entry("sum", [TERMS, LOWER, ACCEPTED], &by_digest)]);
+    let error = List::parse(&list).unwrap_err().to_string();
+    assert!(
+        error.contains("`sha256` is that of the input \"accepted.json\": use `like`"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_program_that_ends_well_and_writes_nothing_is_different() {
     let case = Case::new();
@@ -505,7 +518,7 @@ fn the_right_output_with_a_wrong_return_code_is_refused() {
 #[test]
 fn a_call_that_does_not_end_is_stopped_with_all_that_it_started() {
     let mut case = Case::new();
-    case.options.call_seconds = Some(1);
+    case.options.call_seconds = Some(5);
     let pipe = case.folder.path().join("pipe");
     assert!(
         Command::new("mkfifo")
@@ -514,12 +527,20 @@ fn a_call_that_does_not_end_is_stopped_with_all_that_it_started() {
             .unwrap()
             .success()
     );
-    let end = format!("exec 3> '{}'; sleep 60 & wait", pipe.display());
-    case.program(&SUM.replace("echo done", &end));
+    // The pipe is opened first, or the reader would wait for ever if the limit came before it.
+    let first = format!("exec 3> '{}'\nif grep", pipe.display());
+    let text = SUM.replacen("if grep", &first, 1);
+    case.program(&text.replace("echo done", "sleep 60 & wait"));
     let start = Instant::now();
     let reader = thread::spawn(move || fs::read(pipe).unwrap());
-    let message = "call 1 was stopped after 1 s".to_owned();
-    assert_eq!(case.verdict(&plain()), (Verdict::Refused(message), 1));
+    let report = case.run(&plain()).unwrap();
+    let result = &report.results[0];
+    let message = "call 1 was stopped after 5 s".to_owned();
+    assert_eq!(
+        (&result.outcome, report.code()),
+        (&Verdict::Refused(message), 1)
+    );
+    assert_eq!(result.core_hours, None);
     assert!(reader.join().unwrap().is_empty());
     assert!(start.elapsed() < Duration::from_secs(30));
 
@@ -545,6 +566,17 @@ fn files_that_the_list_does_not_name_are_named() {
     let case = Case::new();
     case.program(&SUM.replace("echo done", ""));
     assert!(case.run(&plain()).unwrap().results[0].not_named.is_empty());
+}
+
+/// A name that is no text ends neither the comparison nor the run.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_is_no_text_is_named() {
+    let case = Case::new();
+    case.program(&SUM.replace("echo done", r#"echo 1 > "$(printf 'a\377')""#));
+    let report = case.run(&plain()).unwrap();
+    assert_eq!(report.results[0].outcome, Verdict::Equal);
+    assert_eq!(report.results[0].not_named, ["a\u{fffd}"]);
 }
 
 /// An output that cannot be read does not hide a difference in the one before it.
@@ -943,6 +975,29 @@ fn a_program_that_a_call_starts_itself_lies_beside_the_inputs() {
         matches!(&refusal, Refusal::Program { program, .. } if program == "sum"),
         "{refusal}"
     );
+}
+
+/// A call puts another program in the place of one that a later call starts.
+#[test]
+fn a_call_that_changes_a_program_beside_the_inputs_is_different() {
+    let list = plain().replacen("finds =", "programs = [\"helper\"]\nfinds =", 1);
+    let helper = format!("#!/bin/sh\n# built from {COMMIT}\n");
+    let swap = "echo '#!/bin/sh' > new; mv new programs/helper";
+    for (end, equal) in [
+        ("echo done", true),
+        (swap, false),
+        ("rm programs/helper", false),
+    ] {
+        let case = Case::new();
+        case.program_named("helper", &helper);
+        case.program(&SUM.replace("echo done", end));
+        let verdict = case.verdict(&list);
+        if equal {
+            assert_eq!(verdict, (Verdict::Equal, 0));
+        } else {
+            different(verdict, "a call changed the program \"helper\"");
+        }
+    }
 }
 
 #[test]
