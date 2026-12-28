@@ -553,11 +553,7 @@ impl NumeratorInstantiation<'_> {
                         let leg = self.leg(self.local_leg_number(*momentum_leg)?)?;
                         let momentum = self
                             .template_momentum(leg, Some(self.localize_index_argument(*index)?))?;
-                        // The UFO all-incoming convention reverses momentum on
-                        // the source half-edge of an interaction. On a reversed
-                        // template the leg is a source of the template exactly
-                        // when it is the stored edge's sink.
-                        if (leg.flow == Flow::Source) != self.reversed {
+                        if self.is_outgoing(leg) {
                             -momentum
                         } else {
                             momentum
@@ -574,17 +570,22 @@ impl NumeratorInstantiation<'_> {
                 if !(2..=3).contains(&arguments.len()) {
                     return Err(self.invalid_index(term));
                 }
-                let leg = if let Some(momentum_leg) = arguments.get(2) {
-                    self.leg(self.local_leg_number(*momentum_leg)?)?
+                let (leg, outgoing) = if let Some(momentum_leg) = arguments.get(2) {
+                    let leg = self.leg(self.local_leg_number(*momentum_leg)?)?;
+                    (leg, self.is_outgoing(leg))
                 } else {
-                    self.default_leg()?
+                    self.refuse_slash_without_leg(term)?;
+                    (self.default_leg()?, false)
                 };
                 let mut localized = FunctionBuilder::new(function.get_symbol());
                 for index in &arguments[..2] {
                     localized = localized.add_arg(self.localize_index_argument(*index)?);
                 }
                 localized = localized.add_arg(self.momentum(leg, None)?);
-                Ok(Some(self.orient(localized.finish())))
+                // The third argument is read as a bare momentum: its sign
+                // stands outside, as in `P(mu, leg)*Gamma(mu, i, j)`.
+                let slash = self.orient(localized.finish());
+                Ok(Some(if outgoing { -slash } else { slash }))
             }
             AtomView::Fun(function)
                 if Self::is_model_symbol(function.get_symbol(), "Slash")
@@ -593,6 +594,7 @@ impl NumeratorInstantiation<'_> {
                         matches!(argument, AtomView::Var(variable) if Self::is_model_symbol(variable.get_symbol(), "P"))
                     }) =>
             {
+                self.refuse_slash_without_leg(term)?;
                 Ok(Some(
                     self.orient(
                         FunctionBuilder::new(function.get_symbol())
@@ -602,6 +604,26 @@ impl NumeratorInstantiation<'_> {
                 ))
             }
             _ => Ok(None),
+        }
+    }
+
+    /// Whether the UFO all-incoming convention reverses the momentum of `leg`:
+    /// it does on the source half-edge of an interaction. On a reversed
+    /// template the leg is a source of the template exactly when it is the
+    /// stored edge's sink.
+    fn is_outgoing(&self, leg: NumeratorHalfEdge) -> bool {
+        (leg.flow == Flow::Source) != self.reversed
+    }
+
+    /// A slash that names no leg has the line momentum of a propagator. In a
+    /// vertex rule nothing says whose momentum it is.
+    fn refuse_slash_without_leg(&self, term: AtomView<'_>) -> Result<(), GenerationError> {
+        match self.owner {
+            NumeratorOwner::Edge(_) => Ok(()),
+            NumeratorOwner::Vertex(_) => Err(self.invalid_tensor(
+                term,
+                "a slash without a leg in a vertex rule does not say whose momentum it is; write PSlash(i, j, leg) or P(mu, leg)*Gamma(mu, i, j)",
+            )),
         }
     }
 
@@ -9249,6 +9271,73 @@ mod tests {
                 "spenso::gamma(spenso::bis(4,gammalooprs::hedge(11,1)),spenso::bis(4,gammalooprs::hedge(10,1)),spenso::mink(4,gammalooprs::edge(5,5)))*gammalooprs::Q(5,spenso::mink(4,gammalooprs::edge(5,5)))*spenso::g(spenso::mink(4,gammalooprs::edge(5,4)),spenso::mink(4,gammalooprs::edge(5,4)))"
             )
         );
+    }
+
+    /// `PSlash(i, j, leg)` is `P(mu, leg)*Gamma(mu, i, j)` with its sign: all momenta come in, so the momentum of a leg
+    /// that leaves the owner along its edge has a minus sign, also on a template that is read on the reversed edge.
+    #[test]
+    fn a_slash_with_a_leg_has_the_sign_of_the_momentum_of_that_leg() {
+        let legs = tensor_test_legs();
+        for (owner, index) in [
+            (NumeratorOwner::Vertex(7), "vertex(7,1)"),
+            (NumeratorOwner::Edge(7), "edge(7,1)"),
+        ] {
+            for reversed in [false, true] {
+                let instantiation = NumeratorInstantiation {
+                    lowering: LorentzLowering::default(),
+                    owner,
+                    legs: &legs,
+                    reversed,
+                };
+                let read = |text: &str| {
+                    instantiation
+                        .instantiate(&test_atom(text), NumeratorSector::Spin)
+                        .unwrap()
+                };
+                for (number, leg) in (1..).zip(&legs) {
+                    let case = format!("{owner}, leg {number}, reversed {reversed}");
+                    let slash = read(&format!("PSlash(2,1,{number})"));
+                    let contracted = read(&format!("P(dummy(1),{number})*Gamma(dummy(1),2,1)"));
+                    assert_eq!(slash, contracted, "{case}");
+                    let sign = if leg.flow == Flow::Source { "-1" } else { "1" };
+                    let by_hand = test_atom(&format!(
+                        "{sign}*spenso::gamma(spenso::bis(4,gammalooprs::hedge(41,1)),spenso::bis(4,gammalooprs::hedge(20,1)),spenso::mink(4,gammalooprs::{index}))*gammalooprs::Q({},spenso::mink(4,gammalooprs::{index}))",
+                        leg.edge
+                    ));
+                    assert_eq!(slash, by_hand, "{case}");
+                }
+            }
+        }
+    }
+
+    /// A slash that names no leg is the line momentum of a propagator. In a vertex rule it is refused by name.
+    #[test]
+    fn a_slash_without_a_leg_is_refused_in_a_vertex_rule() {
+        let legs = tensor_test_legs();
+        for reversed in [false, true] {
+            let of = |owner| NumeratorInstantiation {
+                lowering: LorentzLowering::default(),
+                owner,
+                legs: &legs,
+                reversed,
+            };
+            for text in ["PSlash(2,1)", "PSlash(2,1)*ProjM(1,2)", "Slash(P)"] {
+                match of(NumeratorOwner::Vertex(7))
+                    .instantiate(&test_atom(text), NumeratorSector::Spin)
+                {
+                    Err(GenerationError::InvalidNumeratorTensor { message, .. }) => {
+                        assert!(message.starts_with("a slash without a leg"), "{message}");
+                    }
+                    other => panic!("{text}: {other:?}"),
+                }
+                assert!(
+                    of(NumeratorOwner::Edge(7))
+                        .localize_momentum(test_atom(text).as_view())
+                        .is_ok(),
+                    "{text}"
+                );
+            }
+        }
     }
 
     #[test]

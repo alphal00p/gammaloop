@@ -222,8 +222,9 @@ commuting spinor, the source of a scalar is an anticommuting scalar.
 `particle`. `idx(1,1)` labels the indices at the end where the particle leaves
 its source vertex, `idx(1,2)` those at the end where it enters its sink
 vertex; `P(idx(1,1))` (or `P(mu)`) is the line momentum along the particle
-flow. `PSlash(i, j)` is the slash of the line momentum with the spinor row
-index `i` and the column index `j`: the propagator `<psi psibar>` of a fermion
+flow. `PSlash(i, j)` is the slash of the line momentum, in a propagator only,
+with the spinor row index `i` and the column index `j`: the propagator
+`<psi psibar>` of a fermion
 has its row at the sink end, `PSlash(idx(1,2),idx(1,1))`, and the mass term
 `Identity(idx(1,2),idx(1,1))`. The numerator includes the factor `i`; the
 denominator is the inverse propagator without `i`, for example
@@ -257,9 +258,10 @@ of every vertex rule that uses the structure. The heads known to the
 generator are `Identity(i, j)` (spinor identity), `IdentityL(mu, nu)` and
 `Metric(mu, nu)`, `Gamma(mu, i, j)`, `Gamma5(i, j)`, `ProjM(i, j)` = `(1 -
 gamma5)/2`, `ProjP(i, j)` = `(1 + gamma5)/2`, `Sigma(mu, nu, i, j)`,
-`C(i, j)`, `PSlash(i, j, k)` = `gamma.p_k` (`PSlash(i, j)` in a propagator: the slash of the line momentum), `P(mu, k)`, the incoming momentum
-of leg `k`, and `Epsilon(mu, nu, rho, sigma)`, the UFO Levi-Civita tensor
-(`epsilon^0123 = -1`).
+`C(i, j)`, `P(mu, k)`, the incoming momentum of leg `k`, `PSlash(i, j, k)` =
+`P(mu, k)*Gamma(mu, i, j)`, the slash of that momentum with the same sign, and
+`Epsilon(mu, nu, rho, sigma)`, the UFO Levi-Civita tensor (`epsilon^0123 = -1`). A slash that names no leg, `PSlash(i, j)` or `Slash(P)`, is
+refused by name in a vertex rule: the text does not say whose momentum it is.
 
 *Index spaces (version 2).* With a regularisation that splits space-time
 (BMHV), every Lorentz index lives in the full `d`-dimensional space, in its
