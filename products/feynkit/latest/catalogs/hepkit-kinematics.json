@@ -2492,7 +2492,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return a copy of the numerical components as native Python complex values.\n\nExamples\n--------\nUsing the setup in the ``Wavefunction`` class example:\n\n>>> values = state.components\n>>> assert len(values) == 4 and values[0] == 0j\n>>> assert abs(values[1] + 2**-0.5) < 1e-14"
+                  "body": "Return a copy of the numerical components as Python ``complex`` values.\n\nExamples\n--------\nUsing the setup in the ``Wavefunction`` class example:\n\n>>> values = state.components\n>>> assert len(values) == 4 and values[0] == 0j\n>>> assert abs(values[1] + 2**-0.5) < 1e-14"
                 },
                 "signature": "def components(self) -> list[complex]:",
                 "default": null,

@@ -51,9 +51,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "Base exception for native HEP operations.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> try:\n...     model.particle_by_pdg(999999)\n... except hep.FeynkitError as error:\n...     message = str(error)"
+              "body": "Base exception for errors raised by hepkit operations.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> try:\n...     model.particle_by_pdg(999999)\n... except hep.FeynkitError as error:\n...     message = str(error)"
             },
-            "summary": "Base exception for native HEP operations.",
+            "summary": "Base exception for errors raised by hepkit operations.",
             "signature": "class FeynkitError(Exception):",
             "since": null,
             "keywords": [],

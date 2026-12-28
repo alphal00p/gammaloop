@@ -676,9 +676,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "A native rule/propagator/chord/closed-line count selector."
+              "body": "What a count constraint counts: vertices of given rules, propagators, chords or closed lines."
             },
-            "summary": "A native rule/propagator/chord/closed-line count selector.",
+            "summary": "What a count constraint counts: vertices of given rules, propagators, chords or closed lines.",
             "signature": "class Countable:",
             "since": null,
             "keywords": [],
@@ -1332,7 +1332,7 @@
             "source": {
               "identifier": "linnet-graph::DebugLevel",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8806,
+              "line": 8851,
               "column": 1
             }
           },
@@ -1385,7 +1385,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Rule index of each vertex in native vertex order, without materializing a graph.\n\nA rule index is the position of the vertex rule in the `vertices` list given to\n`Theory`."
+                  "body": "Vertex rule indices in vertex order, without building a full `Graph`.\n\nA rule index is the position of the vertex rule in the `vertices` list given to\n`Theory`."
                 },
                 "signature": "def rules(self) -> list[int]:",
                 "default": null,
@@ -1429,7 +1429,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Materialize this diagram as a new `Graph`.\n\nEdge data is the field key, node data is the vertex's rule index, the dangling\nhalf-edge of each external leg carries its label, and paired half-edges carry `None`.\nDirected edges point from the outgoing to the incoming stub.\n\nRaises\n------\nReferenceError\n    If the diagram was cleared by garbage collection."
+                  "body": "Build a new `Graph` from this diagram.\n\nEdge data is the field key, node data is the vertex's rule index, the dangling\nhalf-edge of each external leg carries its label, and paired half-edges carry `None`.\nDirected edges point from the outgoing to the incoming stub.\n\nRaises\n------\nReferenceError\n    If the diagram was cleared by garbage collection."
                 },
                 "signature": "def graph(self) -> Graph:",
                 "default": null,
@@ -1502,7 +1502,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Hashable native canonical words and key tables; no graph materialization is needed."
+                  "body": "Hashable canonical representation of this diagram for deduplication or dictionary keys, without building a full `Graph`."
                 },
                 "signature": "def canonical_form(self) -> tuple[tuple[int, ...], tuple[int, ...], tuple[_Key, ...], tuple[tuple[Any, ...], ...]]:",
                 "default": null,
@@ -1528,9 +1528,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "An immutable native SVG rendering with file exports and notebook display.\nGeometry and typeset labels are captured when the result is created."
+              "body": "A rendered SVG diagram with file export and notebook display helpers.\nGeometry and typeset labels are captured when the result is created."
             },
-            "summary": "An immutable native SVG rendering with file exports and notebook display.",
+            "summary": "A rendered SVG diagram with file export and notebook display helpers.",
             "signature": "class DiagramRender:",
             "since": null,
             "keywords": [],
@@ -1702,9 +1702,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "A resolved drawing with static exports and optional browser measurements.\n\nClones retain the same scenes, receipt identity, and completion cells. A\nwidget and its caller therefore observe the same completed snapshot. Each\nfreshly constructed view has a new identity; receipts belong to that view,\nand a completed view rejects different measurements. SVG/HTML exports are\nimmutable snapshots and never trigger implicit remeasurement.\n\nWith the generic graph bindings installed:\n\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> graph = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology())\n>>> view = graph.render()\n>>> static = view.snapshot()  # Complete static output with default settings.\n>>> svg = static.to_svg()\n>>> measured = view.measured(browser=\"chromium\")  # Explicit Playwright capture.\n>>> outlined = view.outlined()  # Optional typst-py vector labels.\n>>> static.to_svg() == svg  # Earlier snapshots remain immutable.\nTrue"
+              "body": "A diagram view supporting notebook display, static exports, and browser label measurement.\n\nCopies of a view share their completed measurement state, so a notebook widget and\nPython code holding the same view observe the same completed snapshot. Static SVG and\nHTML exports never trigger remeasurement.\n\nExamples\n--------\nWith the generic graph bindings installed:\n\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> graph = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology())\n>>> view = graph.render()\n>>> static = view.snapshot()  # Static output with default settings.\n>>> svg = static.to_svg()\n>>> measured = view.measured(browser=\"chromium\")  # Headless browser measurement.\n>>> outlined = view.outlined()  # Vector labels via the optional typst package.\n>>> static.to_svg() == svg\nTrue"
             },
-            "summary": "A resolved drawing with static exports and optional browser measurements.",
+            "summary": "A diagram view supporting notebook display, static exports, and browser label measurement.",
             "signature": "class DiagramView:",
             "since": null,
             "keywords": [],
@@ -1717,7 +1717,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Configured child views for a collection, retaining their original scenes.\nSee [`Self`] for an example. Returned clones share child completion state."
+                  "body": "Child views of a multi-diagram view, sharing measurement state with the parent."
                 },
                 "signature": "def diagrams(self) -> list[DiagramView]:",
                 "default": null,
@@ -1728,7 +1728,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "The exact ordered MathML probes, fixed font, and receipt identity.\n\nSee [`Self`] for the measurement lifecycle. A receipt must echo this\nrequest's `id` and contain one finite, nonnegative rectangle per label in\nrequest order. All dimensions and the baseline are SVG user units (points).\n\n# Errors\nReturns a Python error if bundled font loading, hashing, or request\nserialization fails. No browser or notebook dependency is imported here."
+                  "body": "Return the label measurement request for external browser measurement.\n\nReturns a dictionary containing the request ``\"id\"``, ordered MathML ``\"labels\"``,\nfont metadata, and coordinate system (SVG user units / points). Pass the matching\nmeasurement results back to ``measured(measurements=...)``.\n\nRaises\n------\nRuntimeError\n    If loading the bundled font or serializing the measurement request fails."
                 },
                 "signature": "def measurement_request(self) -> dict:",
                 "default": null,
@@ -1739,7 +1739,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Obtain a completed immutable snapshot, or explicitly measure using Chromium.\n\nSee [`Self`] for an example. Calling without arguments reuses completion;\npending labels need either an external receipt or explicit browser mode.\nThe same receipt is idempotent, including through a retained clone.\nNotebook widgets allow 15 seconds for font-resource transfer, followed by\na separate five-second browser layout deadline. Explicit Chromium capture\nhas the font inline and a five-second measurement deadline; expiry raises\nPython `TimeoutError`. Widgets retain static output on either timeout.\n\nParameters\n----------\nmeasurements : dict or None, optional\n    Receipt for this view's `measurement_request()`: a dictionary with the request's\n    `\"id\"` and a `\"metrics\"` list holding one `{\"id\", \"width\", \"height\", \"baseline\"}`\n    entry per requested label, in request order, in SVG user units. Sizes are finite\n    and non-negative and `baseline` is at most `height`. `None` uses an earlier\n    completion or `browser`.\nbrowser : {'chromium'} or None, optional\n    Measure pending labels in headless Chromium. It cannot be combined with\n    `measurements`.\n\nReturns\n-------\nDiagramRender\n    The completed snapshot; later calls return the same snapshot.\n\n# Errors\nReturns `ValueError` for conflicting arguments, an unsupported browser,\nstale/malformed receipts, changed measurements, or invalid label sources.\nReturns `RuntimeError` while measurement is pending or native rendering\nfails. Optional browser setup and execution errors propagate as Python\nerrors. Failed capture does not publish this view's completed snapshot;\nchild views already completed remain independently usable."
+                  "body": "Return the completed browser-measured render, or measure labels now using Chromium.\n\nCalling without arguments returns an already completed measurement. If labels have\nnot been measured yet, supply either ``measurements`` (from ``measurement_request()``)\nor ``browser=\"chromium\"`` to measure them in headless Chromium (5-second timeout,\nraising ``TimeoutError`` on expiry).\n\nParameters\n----------\nmeasurements : dict or None, optional\n    Measured label dimensions matching ``measurement_request()``: a dictionary with\n    the request ``\"id\"`` and a ``\"metrics\"`` list of\n    ``{\"id\", \"width\", \"height\", \"baseline\"}`` entries in SVG user units (finite,\n    non-negative, with ``baseline <= height``). Pass ``None`` to reuse an earlier\n    measurement or use ``browser``.\nbrowser : {'chromium'} or None, optional\n    Measure pending labels in headless Chromium. Cannot be combined with\n    ``measurements``.\n\nReturns\n-------\nDiagramRender\n    The measured diagram render; subsequent calls return the same render.\n\nRaises\n------\nValueError\n    If arguments conflict, the browser is unsupported, or measurement data is invalid.\nRuntimeError\n    If measurement is still pending or rendering fails.\nTimeoutError\n    If headless browser measurement times out."
                 },
                 "signature": "def measured(self, measurements: Optional[dict] = None, *, browser: Optional[str] = None) -> DiagramRender:",
                 "default": null,
@@ -1749,7 +1749,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Receipt for this view's `measurement_request()`: a dictionary with the request's `\"id\"` and a `\"metrics\"` list holding one `{\"id\", \"width\", \"height\", \"baseline\"}` entry per requested label, in request order, in SVG user units. Sizes are finite and non-negative and `baseline` is at most `height`. `None` uses an earlier completion or `browser`."
+                      "body": "Measured label dimensions matching ``measurement_request()``: a dictionary with the request ``\"id\"`` and a ``\"metrics\"`` list of ``{\"id\", \"width\", \"height\", \"baseline\"}`` entries in SVG user units (finite, non-negative, with ``baseline <= height``). Pass ``None`` to reuse an earlier measurement or use ``browser``."
                     },
                     "signature": "Optional[dict]",
                     "default": "None",
@@ -1760,7 +1760,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Measure pending labels in headless Chromium. It cannot be combined with `measurements`."
+                      "body": "Measure pending labels in headless Chromium. Cannot be combined with ``measurements``."
                     },
                     "signature": "Optional[str]",
                     "default": "None",
@@ -1773,7 +1773,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Outline labels with the optional Python Typst compiler; no browser is used.\n\nSee [`Self`] for an example. The vector snapshot has its own completion\ncell, shared by clones, and never changes an existing measured export.\n\n# Errors\nReturns `ValueError` if labels lack Typst sources or captured MathML has\nno retained scene, `ImportError` if the optional `typst` package is absent,\nor a Python error on compilation/rendering failure. Compiler exceptions\nretain their Python cause via [`typst_export::compile_sources`]."
+                  "body": "Outline labels with the optional Python Typst compiler; no browser is used.\n\nThe vector snapshot is cached independently of any browser-measured export and\nnever alters an existing measured snapshot.\n\nRaises\n------\nValueError\n    If labels lack Typst sources or captured MathML has no retained scene.\nImportError\n    If the optional ``typst`` package is not installed.\nRuntimeError\n    If Typst compilation or rendering fails (preserving the underlying cause)."
                 },
                 "signature": "def outlined(self) -> DiagramRender:",
                 "default": null,
@@ -1784,7 +1784,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Static export owner: completed measurement, optional Typst, then estimates.\n\nEstimates use [`LabelSource::estimated_metrics`] at the request's fixed\n9px STIX style. They never complete measurement; a later receipt replaces\nthem. See [`Self::to_svg`] for an export example.\n\nParameters\n----------\nbrowser : {'chromium'} or None, optional\n    Measure pending labels in headless Chromium, as `measured(browser=...)` does.\n    `None` uses a completed measurement, then outlined Typst labels when the optional\n    `typst` package is available, then estimated label sizes.\n\nReturns\n-------\nDiagramRender\n    The static snapshot.\n\n# Errors\nPropagates label validation, optional compiler, and rendering errors."
+                  "body": "Capture a static diagram render using completed measurements, optional Typst outlines,\nor estimated label sizes.\n\nEstimated label sizes use a fixed 9px STIX metric and do not finalize browser\nmeasurement; a subsequent measurement replaces them.\n\nParameters\n----------\nbrowser : {'chromium'} or None, optional\n    Measure pending labels in headless Chromium, as `measured(browser=...)` does.\n    `None` uses a completed measurement, then outlined Typst labels when the optional\n    `typst` package is available, then estimated label sizes.\n\nReturns\n-------\nDiagramRender\n    The static snapshot.\n\nRaises\n------\nValueError, RuntimeError\n    If label validation, optional Typst compilation, or rendering fails."
                 },
                 "signature": "def snapshot(self, *, browser: Optional[str] = None) -> DiagramRender:",
                 "default": null,
@@ -1807,7 +1807,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return a static single-page SVG; see [`Self`] for an example.\n\n# Errors\nPropagates [`Self::snapshot`] errors and rejects multipage snapshots."
+                  "body": "Return a static single-page SVG string.\n\nRaises\n------\nValueError, RuntimeError\n    If rendering fails or the snapshot contains multiple pages."
                 },
                 "signature": "def to_svg(self) -> str:",
                 "default": null,
@@ -1818,7 +1818,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return independent strings for all static pages; see [`Self`].\n\n# Errors\nPropagates [`Self::snapshot`] errors."
+                  "body": "Return static SVG strings for all rendered pages.\n\nRaises\n------\nValueError, RuntimeError\n    If snapshot generation or rendering fails."
                 },
                 "signature": "def to_svg_pages(self) -> list[str]:",
                 "default": null,
@@ -1849,7 +1849,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return static HTML with its shared font resource; see [`Self`].\n\n# Errors\nPropagates [`Self::snapshot`] errors."
+                  "body": "Return static HTML with its embedded font resource.\n\nRaises\n------\nValueError, RuntimeError\n    If snapshot generation or rendering fails."
                 },
                 "signature": "def to_html(self) -> str:",
                 "default": null,
@@ -1860,7 +1860,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Save a static snapshot, selecting the format by suffix.\n\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> view = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology()).render()\n>>> path = view.save(\"diagram.svg\")\n\nParameters\n----------\noutput : str or os.PathLike[str]\n    Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects\n    the format, as in `DiagramRender.save`.\n\nReturns\n-------\npathlib.Path\n    The written path, `output`.\n\n# Errors\nPropagates [`Self::snapshot`] errors, filesystem/export errors, and\ninvalid format/page-count errors. PDF/PNG need an outlined snapshot."
+                  "body": "Save a static snapshot, selecting the format by suffix.\n\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> view = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology()).render()\n>>> path = view.save(\"diagram.svg\")\n\nParameters\n----------\noutput : str or os.PathLike[str]\n    Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects\n    the format, as in `DiagramRender.save`.\n\nReturns\n-------\npathlib.Path\n    The written path, `output`.\n\nRaises\n------\nValueError, OSError, RuntimeError\n    If snapshot generation fails, writing the file fails, or the format/page count is\n    unsupported (PDF and PNG require an outlined snapshot)."
                 },
                 "signature": "def save(self, output: str | os.PathLike | pathlib.Path) -> pathlib.Path:",
                 "default": null,
@@ -1883,7 +1883,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Optional notebook dependencies are imported only when displaying a view.\nThe widget retains a clone of the backend owner until it is closed.\n\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> view = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology()).render()\n>>> widget = view.widget()  # Requires anywidget in this environment.\n\n# Errors\nPropagates font/request errors and Python import or widget setup errors."
+                  "body": "Build an interactive notebook widget for this view.\n\nOptional notebook dependencies are imported only when displaying or constructing a\nwidget. The widget keeps the view alive until closed.\n\nExamples\n--------\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> view = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology()).render()\n>>> widget = view.widget()  # Requires anywidget in this environment.\n\nRaises\n------\nImportError, RuntimeError\n    If required notebook dependencies are missing or widget setup fails."
                 },
                 "signature": "def widget(self) -> Any:",
                 "default": null,
@@ -1894,7 +1894,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Static Jupyter bundle with an optional widget, respecting MIME filters.\nSee [`Self::widget`] for explicit notebook construction.\n\n# Errors\nPropagates widget setup and Python MIME protocol errors."
+                  "body": "Static Jupyter bundle with an optional widget, respecting MIME filters.\nUse ``widget()`` for explicit notebook widget construction.\n\nRaises\n------\nRuntimeError\n    If widget setup or MIME bundle construction fails."
                 },
                 "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
                 "default": null,
@@ -1922,7 +1922,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Marimo adapter: retained widget when available, otherwise isolated HTML.\nSee [`Self::widget`] for explicit widget construction.\n\n# Errors\nPropagates widget errors and missing/failed Marimo imports or adapters."
+                  "body": "Marimo display hook returning an interactive widget when available, or isolated HTML.\nUse ``widget()`` for explicit widget construction.\n\nRaises\n------\nImportError, RuntimeError\n    If Marimo is unavailable or widget setup fails."
                 },
                 "signature": "def _display_(self) -> Any:",
                 "default": null,
@@ -1933,7 +1933,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Marimo MIME hook for [`Self::_display_`]; see [`Self::widget`].\n\n# Errors\nPropagates display adapter and Python MIME protocol errors."
+                  "body": "Marimo MIME display hook delegating to ``_display_()`` (use ``widget()`` for explicit widget construction).\n\nRaises\n------\nImportError, RuntimeError\n    If Marimo display setup or MIME conversion fails."
                 },
                 "signature": "def _mime_(self) -> Any:",
                 "default": null,
@@ -2008,7 +2008,7 @@
             "source": {
               "identifier": "linnet-graph::Diagrams",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1368,
+              "line": 1391,
               "column": 1
             }
           },
@@ -2039,7 +2039,7 @@
                 "kind": "variant",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Follow the source/sink roles stored by the half-edge involution."
+                  "body": "Follow each edge's intrinsic source-to-sink direction."
                 },
                 "signature": null,
                 "default": null,
@@ -2060,7 +2060,7 @@
             "source": {
               "identifier": "linnet-graph::DirectionBasis",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8815,
+              "line": 8860,
               "column": 1
             }
           },
@@ -2190,7 +2190,7 @@
             "source": {
               "identifier": "linnet-graph::DotCodec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1382,
+              "line": 1405,
               "column": 1
             }
           },
@@ -2320,7 +2320,7 @@
             "source": {
               "identifier": "linnet-graph::DotEdgeData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1438,
+              "line": 1461,
               "column": 1
             }
           },
@@ -2472,7 +2472,7 @@
             "source": {
               "identifier": "linnet-graph::DotHalfEdgeData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1491,
+              "line": 1514,
               "column": 1
             }
           },
@@ -2602,7 +2602,7 @@
             "source": {
               "identifier": "linnet-graph::DotVertexData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1550,
+              "line": 1573,
               "column": 1
             }
           },
@@ -3103,7 +3103,7 @@
             "source": {
               "identifier": "linnet-graph::DrawOptions",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1599,
+              "line": 1622,
               "column": 1
             }
           },
@@ -3197,7 +3197,7 @@
             "source": {
               "identifier": "linnet-graph::DrawingSelectors",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1758,
+              "line": 1781,
               "column": 1
             }
           },
@@ -3260,7 +3260,7 @@
             "source": {
               "identifier": "linnet-graph::Dressed",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1799,
+              "line": 1822,
               "column": 1
             }
           },
@@ -3365,7 +3365,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeSignature",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1821,
+              "line": 1844,
               "column": 1
             }
           },
@@ -3459,7 +3459,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1866,
+              "line": 1889,
               "column": 1
             }
           },
@@ -3505,7 +3505,7 @@
             "source": {
               "identifier": "linnet-graph::Flow",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8829,
+              "line": 8874,
               "column": 1
             }
           },
@@ -3577,7 +3577,7 @@
             "source": {
               "identifier": "linnet-graph::Fraction",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1910,
+              "line": 1933,
               "column": 1
             }
           },
@@ -3640,7 +3640,7 @@
             "source": {
               "identifier": "linnet-graph::GenerationStage",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8837,
+              "line": 8882,
               "column": 1
             }
           },
@@ -3900,7 +3900,7 @@
             "source": {
               "identifier": "linnet-graph::GlobalData",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 1936,
+              "line": 1959,
               "column": 1
             }
           },
@@ -5224,7 +5224,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Find one native inclusion-minimal cutset within an inclusive size range.\n\nThe bond is returned as in `all_bonds()`; which bond is found depends on the search\norder.\n\nParameters\n----------\nsubgraph : Subgraph or None, optional\n    Restrict the computation to this selection of the graph at its current revision.\n    Defaults to None, the whole graph.\nmin_size : int or None, optional\n    Smallest accepted bond size. Defaults to None, meaning 1.\nmax_size : int or None, optional\n    Largest accepted bond size. Defaults to None, meaning unbounded.\n\nReturns\n-------\nSubgraph or None\n    One bond within the size range, or None if none exists.\n\nRaises\n------\nValueError\n    If `min_size` is 0, exceeds `max_size`, or `subgraph` is a live selection of a\n    different graph.\nReferenceError\n    If `subgraph` is stale because its graph was cleared or its topology changed (for\n    example by a mutation or `set_orientation`) after it was created."
+                  "body": "Find one inclusion-minimal cutset within an inclusive size range.\n\nThe bond is returned as in `all_bonds()`; which bond is found depends on the search\norder.\n\nParameters\n----------\nsubgraph : Subgraph or None, optional\n    Restrict the computation to this selection of the graph at its current revision.\n    Defaults to None, the whole graph.\nmin_size : int or None, optional\n    Smallest accepted bond size. Defaults to None, meaning 1.\nmax_size : int or None, optional\n    Largest accepted bond size. Defaults to None, meaning unbounded.\n\nReturns\n-------\nSubgraph or None\n    One bond within the size range, or None if none exists.\n\nRaises\n------\nValueError\n    If `min_size` is 0, exceeds `max_size`, or `subgraph` is a live selection of a\n    different graph.\nReferenceError\n    If `subgraph` is stale because its graph was cleared or its topology changed (for\n    example by a mutation or `set_orientation`) after it was created."
                 },
                 "signature": "def find_bond(self, *, subgraph: Optional[Subgraph] = None, min_size: Optional[int] = None, max_size: Optional[int] = None) -> Optional[Subgraph]:",
                 "default": null,
@@ -5326,7 +5326,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Enumerate all native separating partitions between two disjoint, non-empty node groups.\n\nReturns an empty list if no terminal-rooted partition exists (for example, when the graph\ncontains live isolated nodes or components disconnected from both terminal groups).\nDisconnected terminal-rooted components yield a partition with an empty boundary.\n\nResults are sorted by the half-edge indices of the source side, boundary and target\nside.\n\nParameters\n----------\nsource : typing.Sequence[int | str]\n    Indices or names of the source-side terminal nodes.\ntarget : typing.Sequence[int | str]\n    Indices or names of the target-side terminal nodes.\n\nReturns\n-------\nlist[CutPartition]\n    The separating partitions.\n\nRaises\n------\nValueError\n    If a group is empty, the groups overlap, a terminal has no incident half-edge, or a\n    group has no boundary half-edge.\nIndexError\n    If a node index is out of range.\nKeyError\n    If a name matches no node."
+                  "body": "Enumerate all separating partitions between two disjoint, non-empty node groups.\n\nReturns an empty list if no terminal-rooted partition exists (for example, when the graph\ncontains live isolated nodes or components disconnected from both terminal groups).\nDisconnected terminal-rooted components yield a partition with an empty boundary.\n\nResults are sorted by the half-edge indices of the source side, boundary and target\nside.\n\nParameters\n----------\nsource : typing.Sequence[int | str]\n    Indices or names of the source-side terminal nodes.\ntarget : typing.Sequence[int | str]\n    Indices or names of the target-side terminal nodes.\n\nReturns\n-------\nlist[CutPartition]\n    The separating partitions.\n\nRaises\n------\nValueError\n    If a group is empty, the groups overlap, a terminal has no incident half-edge, or a\n    group has no boundary half-edge.\nIndexError\n    If a node index is out of range.\nKeyError\n    If a name matches no node."
                 },
                 "signature": "def all_cuts(self, source: Sequence[int | str], target: Sequence[int | str]) -> list[CutPartition]:",
                 "default": null,
@@ -6086,7 +6086,7 @@
             "source": {
               "identifier": "linnet-graph::Graph",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 2024,
+              "line": 2047,
               "column": 1
             }
           },
@@ -6213,7 +6213,7 @@
             "source": {
               "identifier": "linnet-graph::GraphStyleOptions",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 3635,
+              "line": 3658,
               "column": 1
             }
           },
@@ -6296,7 +6296,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 3685,
+              "line": 3708,
               "column": 1
             }
           },
@@ -6341,7 +6341,7 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.\n\nBacked directly by `linnet::ImpredLayoutSession`, supporting incremental\nstepping, live crossing-free vertex dragging (`set_drag` / `clear_drag`),\ndynamic vertex pinning (`set_pinned` / `clear_pins`), and cooling reheat."
+              "body": "Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.\n\nSupports incremental stepping, live crossing-free vertex dragging\n(`set_drag` / `clear_drag`), dynamic vertex pinning (`set_pinned` / `clear_pins`),\nand cooling reheat."
             },
             "summary": "Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.",
             "signature": "class ImpredStream:",
@@ -6686,7 +6686,7 @@
             "source": {
               "identifier": "linnet-graph::ImpredStream",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 3719,
+              "line": 3742,
               "column": 1
             }
           },
@@ -6749,7 +6749,7 @@
             "source": {
               "identifier": "linnet-graph::Inherit",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 3883,
+              "line": 3906,
               "column": 1
             }
           },
@@ -6876,7 +6876,7 @@
             "source": {
               "identifier": "linnet-graph::Insets",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 3892,
+              "line": 3915,
               "column": 1
             }
           },
@@ -7011,7 +7011,7 @@
             "source": {
               "identifier": "linnet-graph::Isomorphism",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 3930,
+              "line": 3953,
               "column": 1
             }
           },
@@ -7107,7 +7107,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutFrame",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 3985,
+              "line": 4008,
               "column": 1
             }
           },
@@ -8721,7 +8721,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutSettings",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 4023,
+              "line": 4046,
               "column": 1
             }
           },
@@ -8737,9 +8737,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "A synchronous iterator that advances the native force solver in batches.\n\nTopology is fixed for the lifetime of the stream. Frames contain only\ncoordinates and progress, so notebook viewers can retain their SVG elements."
+              "body": "A synchronous iterator that advances the force-layout solver in batches.\n\nTopology is fixed for the lifetime of the stream. Frames contain only\ncoordinates and progress, so notebook viewers can retain their SVG elements."
             },
-            "summary": "A synchronous iterator that advances the native force solver in batches.",
+            "summary": "A synchronous iterator that advances the force-layout solver in batches.",
             "signature": "class LayoutStream:",
             "since": null,
             "keywords": [],
@@ -8774,7 +8774,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Start a force-layout preview from a single DOT graph.\n\nThis preview uses native graph geometry, without Typst label measurement\nor final edge-label relaxation. A new stream restarts from the same seed.\nIterating yields the starting frame first, then one frame every `every`\nsolver iterations, and stops after the frame whose `done` is true.\n\nParameters\n----------\ndot : str\n    Source text of exactly one DOT graph.\nevery : int, optional\n    Solver iterations between consecutive frames; must be positive. Defaults to 4.\nsteps : int, optional\n    Solver iterations per cooling epoch. Defaults to 200.\nepochs : int, optional\n    Number of cooling epochs; the iteration budget is `steps * epochs`. Defaults to 8.\nseed : int, optional\n    Seed of the random jitter that breaks symmetric starting positions. Defaults to 1.\nstep : float, optional\n    Initial solver step, capped at the explicit-Euler stability limit of the springs.\n    Defaults to 0.02.\ncool : float, optional\n    Factor in `[0, 1]` that scales the step after every epoch. Defaults to 0.85.\nspring_strength : float, optional\n    Stiffness of the edge springs. Defaults to 1.0.\nrepulsion : float, optional\n    Strength of the vertex-vertex repulsion. Defaults to 1.5.\nlength_scale : float, optional\n    Positive multiplier of the natural length shared by springs and repulsion.\n    Defaults to 1.0.\nspring_length_scale : float, optional\n    Positive multiplier of the spring rest lengths only, leaving repulsion unscaled.\n    Defaults to 1.0.\nexternal_pull : float, optional\n    Constant pull on external endpoints, relative to `spring_strength` times the natural\n    length: left/right for mixed external flows, radial when all flows agree. Defaults\n    to 0.0, which disables the pull.\nexternal_pull_balance : float, optional\n    Exponent on the topology weights of the left/right pull: 0 gives uniform pull, 1\n    balances topology and values above 1 strengthen balancing. It does not change the\n    radial pull. Defaults to 1.0.\nexternal_pull_attachment : float, optional\n    Multiplier of the extra pull demanded by distributed owners sharing an external X\n    coordinate; 0 disables that correction. Defaults to 1.0.\ninitial_repulsion : float, optional\n    Starting fraction in `[0, 1]` of the final repulsion. Defaults to 1.0.\nrepulsion_growth : float, optional\n    Fraction in `[0, 1]` of the iteration budget over which repulsion grows from\n    `initial_repulsion` to its final strength. Defaults to 0.7.\ndepth_scale : float, optional\n    Initial multiplier of the auxiliary out-of-plane depths. Defaults to 1.0.\nflattening_end : float, optional\n    Fraction in `[0, 1]` of the iteration budget over which the depths collapse onto the\n    plane; 0 starts planar. Defaults to 0.5.\ndelta : float, optional\n    Largest movement of a point per iteration, as a multiple of the natural spring\n    length. Defaults to 0.1.\nearly_tolerance : float, optional\n    The run may finish early once the largest movement falls below this multiple of the\n    natural spring length. Defaults to 1e-6.\n\nReturns\n-------\nLayoutStream\n\nRaises\n------\nValueError\n    If `every` is zero, a float setting is negative or not finite, `cool`,\n    `initial_repulsion`, `repulsion_growth` or `flattening_end` lies outside `[0, 1]`,\n    `length_scale` or `spring_length_scale` is zero, or `dot` is not exactly one valid\n    DOT graph with supported layout settings."
+                  "body": "Start a force-layout preview from a single DOT graph.\n\nThis preview uses the built-in graph geometry, without Typst label measurement\nor final edge-label relaxation. A new stream restarts from the same seed.\nIterating yields the starting frame first, then one frame every `every`\nsolver iterations, and stops after the frame whose `done` is true.\n\nParameters\n----------\ndot : str\n    Source text of exactly one DOT graph.\nevery : int, optional\n    Solver iterations between consecutive frames; must be positive. Defaults to 4.\nsteps : int, optional\n    Solver iterations per cooling epoch. Defaults to 200.\nepochs : int, optional\n    Number of cooling epochs; the iteration budget is `steps * epochs`. Defaults to 8.\nseed : int, optional\n    Seed of the random jitter that breaks symmetric starting positions. Defaults to 1.\nstep : float, optional\n    Initial solver step, capped at the explicit-Euler stability limit of the springs.\n    Defaults to 0.02.\ncool : float, optional\n    Factor in `[0, 1]` that scales the step after every epoch. Defaults to 0.85.\nspring_strength : float, optional\n    Stiffness of the edge springs. Defaults to 1.0.\nrepulsion : float, optional\n    Strength of the vertex-vertex repulsion. Defaults to 1.5.\nlength_scale : float, optional\n    Positive multiplier of the natural length shared by springs and repulsion.\n    Defaults to 1.0.\nspring_length_scale : float, optional\n    Positive multiplier of the spring rest lengths only, leaving repulsion unscaled.\n    Defaults to 1.0.\nexternal_pull : float, optional\n    Constant pull on external endpoints, relative to `spring_strength` times the natural\n    length: left/right for mixed external flows, radial when all flows agree. Defaults\n    to 0.0, which disables the pull.\nexternal_pull_balance : float, optional\n    Exponent on the topology weights of the left/right pull: 0 gives uniform pull, 1\n    balances topology and values above 1 strengthen balancing. It does not change the\n    radial pull. Defaults to 1.0.\nexternal_pull_attachment : float, optional\n    Multiplier of the extra pull demanded by distributed owners sharing an external X\n    coordinate; 0 disables that correction. Defaults to 1.0.\ninitial_repulsion : float, optional\n    Starting fraction in `[0, 1]` of the final repulsion. Defaults to 1.0.\nrepulsion_growth : float, optional\n    Fraction in `[0, 1]` of the iteration budget over which repulsion grows from\n    `initial_repulsion` to its final strength. Defaults to 0.7.\ndepth_scale : float, optional\n    Initial multiplier of the auxiliary out-of-plane depths. Defaults to 1.0.\nflattening_end : float, optional\n    Fraction in `[0, 1]` of the iteration budget over which the depths collapse onto the\n    plane; 0 starts planar. Defaults to 0.5.\ndelta : float, optional\n    Largest movement of a point per iteration, as a multiple of the natural spring\n    length. Defaults to 0.1.\nearly_tolerance : float, optional\n    The run may finish early once the largest movement falls below this multiple of the\n    natural spring length. Defaults to 1e-6.\n\nReturns\n-------\nLayoutStream\n\nRaises\n------\nValueError\n    If `every` is zero, a float setting is negative or not finite, `cool`,\n    `initial_repulsion`, `repulsion_growth` or `flattening_end` lies outside `[0, 1]`,\n    `length_scale` or `spring_length_scale` is zero, or `dot` is not exactly one valid\n    DOT graph with supported layout settings."
                 },
                 "signature": "def from_dot(dot: str, *, every: int = 4, steps: int = 200, epochs: int = 8, seed: int = 1, step: float = 0.02, cool: float = 0.85, spring_strength: float = 1.0, repulsion: float = 1.5, length_scale: float = 1.0, spring_length_scale: float = 1.0, external_pull: float = 0.0, external_pull_balance: float = 1.0, external_pull_attachment: float = 1.0, initial_repulsion: float = 1.0, repulsion_growth: float = 0.7, depth_scale: float = 1.0, flattening_end: float = 0.5, delta: float = 0.1, early_tolerance: float = 1e-06) -> LayoutStream:",
                 "default": null,
@@ -9021,7 +9021,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutStream",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 4568,
+              "line": 4591,
               "column": 1
             }
           },
@@ -9161,7 +9161,7 @@
             "source": {
               "identifier": "linnet-graph::Legs",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 4666,
+              "line": 4689,
               "column": 1
             }
           },
@@ -9370,7 +9370,7 @@
             "source": {
               "identifier": "linnet-graph::Length",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 4727,
+              "line": 4750,
               "column": 1
             }
           },
@@ -9483,7 +9483,7 @@
             "source": {
               "identifier": "linnet-graph::LoopCounts",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 4861,
+              "line": 4884,
               "column": 1
             }
           },
@@ -9632,7 +9632,7 @@
             "source": {
               "identifier": "linnet-graph::Mark",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 4928,
+              "line": 4951,
               "column": 1
             }
           },
@@ -9715,7 +9715,7 @@
             "source": {
               "identifier": "linnet-graph::MathSymbol",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 4995,
+              "line": 5018,
               "column": 1
             }
           },
@@ -9806,7 +9806,7 @@
             "source": {
               "identifier": "linnet-graph::NodeSpec",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 5023,
+              "line": 5046,
               "column": 1
             }
           },
@@ -9860,7 +9860,7 @@
             "source": {
               "identifier": "linnet-graph::Orientation",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8855,
+              "line": 8900,
               "column": 1
             }
           },
@@ -9902,7 +9902,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "The involution partners of the left half-edges; for a `CutPartition.boundary`, the\ntarget-side halves of the crossing edges. Equivalent to `side(False)`."
+                  "body": "The opposite half-edges paired with the left half-edges; for a `CutPartition.boundary`, the\ntarget-side halves of the crossing edges. Equivalent to `side(False)`."
                 },
                 "signature": "def right(self) -> Subgraph:",
                 "default": null,
@@ -10000,7 +10000,7 @@
             "source": {
               "identifier": "linnet-graph::OrientedCut",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 5060,
+              "line": 5083,
               "column": 1
             }
           },
@@ -10076,7 +10076,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Count skeletons, diagrams and the exact sum of inverse symmetry factors.\n\nThe search runs to completion (or cancellation) without creating Python diagrams.\n\nParameters\n----------\nrun : Run or None\n    Execution controls shared with other executions, providing cancellation, progress\n    reporting and dispatch statistics. Cannot be combined with `parallel` or\n    `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.\nparallel : bool or None\n    Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means\n    `False`.\ncheck_heredity : bool or None\n    Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)\n    means `False`.\n\nReturns\n-------\nCounts\n    Exact totals, with `complete=False` if the execution was stopped early.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`.\nOverflowError\n    If an automorphism order is `2**128` or more, beyond the largest representable\n    order `2**128 - 1`, so its reciprocal cannot be summed.\nRuntimeError\n    If `check_heredity` detects a non-hereditary pruning hook."
+                  "body": "Count skeletons, diagrams and the exact sum of inverse symmetry factors.\n\nThe search runs to completion (or cancellation) without creating Python diagrams.\n\nParameters\n----------\nrun : Run or None\n    Shared execution settings (cancellation, progress reporting, and dispatch\n    statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or\n    ``check_heredity``.\nparallel : bool or None\n    Whether to search independent branches on several threads. The output order is\n    the same as for a sequential search; builds without threads, such as WebAssembly,\n    always search sequentially. `None` (the default) searches sequentially. Cannot be\n    combined with `run`.\ncheck_heredity : bool or None\n    Debugging aid for the pruning hooks: keep searching past states rejected by\n    `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook\n    later accepts a refinement of a rejected state, which means the hook is not\n    hereditary. Built-in restrictions still prune. `None` (the default) performs no\n    such check. Cannot be combined with `run`.\n\nReturns\n-------\nCounts\n    Exact totals, with `complete=False` if the execution was stopped early.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`.\nOverflowError\n    If an automorphism order is `2**128` or more, beyond the largest representable\n    order `2**128 - 1`, so its reciprocal cannot be summed.\nRuntimeError\n    If `check_heredity` detects a non-hereditary pruning hook."
                 },
                 "signature": "def count(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Counts:",
                 "default": null,
@@ -10086,7 +10086,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Execution controls shared with other executions, providing cancellation, progress reporting and dispatch statistics. Cannot be combined with `parallel` or `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords."
+                      "body": "Shared execution settings (cancellation, progress reporting, and dispatch statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or ``check_heredity``."
                     },
                     "signature": "Optional[Run]",
                     "default": "None",
@@ -10097,7 +10097,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means `False`."
+                      "body": "Whether to search independent branches on several threads. The output order is the same as for a sequential search; builds without threads, such as WebAssembly, always search sequentially. `None` (the default) searches sequentially. Cannot be combined with `run`."
                     },
                     "signature": "Optional[bool]",
                     "default": "None",
@@ -10108,7 +10108,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default) means `False`."
+                      "body": "Debugging aid for the pruning hooks: keep searching past states rejected by `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook later accepts a refinement of a rejected state, which means the hook is not hereditary. Built-in restrictions still prune. `None` (the default) performs no such check. Cannot be combined with `run`."
                     },
                     "signature": "Optional[bool]",
                     "default": "None",
@@ -10121,7 +10121,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Start a lazy stream of diagrams, one per isomorphism class.\n\nThe search runs as `next()` requests diagrams, but it buffers ahead: later search\nbranches may be evaluated, and accepted diagrams held back until their turn, before\neven the first diagram is yielded, also when `parallel` is `False`. `prune_skeletons`,\n`prune_dressings` and `select` can therefore be called for candidates beyond the\ndiagram that `next()` returns, including before the first one is yielded. Output\norder is the depth-first order of the search, independent of `parallel` and of this\nbuffering.\n\nParameters\n----------\nrun : Run or None\n    Execution controls shared with other executions, providing cancellation, progress\n    reporting and dispatch statistics. Cannot be combined with `parallel` or\n    `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.\nparallel : bool or None\n    Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means\n    `False`.\ncheck_heredity : bool or None\n    Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)\n    means `False`.\n\nReturns\n-------\nDiagrams\n    An iterator of compact `Diagram` objects.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`."
+                  "body": "Start a lazy stream of diagrams, one per isomorphism class.\n\nThe search runs as `next()` requests diagrams, but it buffers ahead: later search\nbranches may be evaluated, and accepted diagrams held back until their turn, before\neven the first diagram is yielded, also when `parallel` is `False`. `prune_skeletons`,\n`prune_dressings` and `select` can therefore be called for candidates beyond the\ndiagram that `next()` returns, including before the first one is yielded. Output\norder is the depth-first order of the search, independent of `parallel` and of this\nbuffering.\n\nParameters\n----------\nrun : Run or None\n    Shared execution settings (cancellation, progress reporting, and dispatch\n    statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or\n    ``check_heredity``.\nparallel : bool or None\n    Whether to search independent branches on several threads. The output order is\n    the same as for a sequential search; builds without threads, such as WebAssembly,\n    always search sequentially. `None` (the default) searches sequentially. Cannot be\n    combined with `run`.\ncheck_heredity : bool or None\n    Debugging aid for the pruning hooks: keep searching past states rejected by\n    `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook\n    later accepts a refinement of a rejected state, which means the hook is not\n    hereditary. Built-in restrictions still prune. `None` (the default) performs no\n    such check. Cannot be combined with `run`.\n\nReturns\n-------\nDiagrams\n    An iterator of compact `Diagram` objects.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`."
                 },
                 "signature": "def diagrams(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Diagrams:",
                 "default": null,
@@ -10131,7 +10131,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Execution controls shared with other executions, providing cancellation, progress reporting and dispatch statistics. Cannot be combined with `parallel` or `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords."
+                      "body": "Shared execution settings (cancellation, progress reporting, and dispatch statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or ``check_heredity``."
                     },
                     "signature": "Optional[Run]",
                     "default": "None",
@@ -10142,7 +10142,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means `False`."
+                      "body": "Whether to search independent branches on several threads. The output order is the same as for a sequential search; builds without threads, such as WebAssembly, always search sequentially. `None` (the default) searches sequentially. Cannot be combined with `run`."
                     },
                     "signature": "Optional[bool]",
                     "default": "None",
@@ -10153,7 +10153,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default) means `False`."
+                      "body": "Debugging aid for the pruning hooks: keep searching past states rejected by `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook later accepts a refinement of a rejected state, which means the hook is not hereditary. Built-in restrictions still prune. `None` (the default) performs no such check. Cannot be combined with `run`."
                     },
                     "signature": "Optional[bool]",
                     "default": "None",
@@ -10166,7 +10166,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Start a lazy stream of complete untyped skeletons, without decorating them.\n\nSkeletons are the complete topologies accepted by the structural restrictions and\n`prune_skeletons`; `Skeleton.diagrams()` decorates one later without repeating the\ntopology search. As for `diagrams()`, the search buffers ahead: later search branches\nmay be evaluated before even the first skeleton is yielded, also when `parallel` is\n`False`, so `prune_skeletons` can be called for candidates beyond the skeleton that\n`next()` returns, including before the first one is yielded. Output order stays the\ndepth-first order of the search.\n\nParameters\n----------\nrun : Run or None\n    Execution controls shared with other executions, providing cancellation, progress\n    reporting and dispatch statistics. Cannot be combined with `parallel` or\n    `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.\nparallel : bool or None\n    Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means\n    `False`.\ncheck_heredity : bool or None\n    Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)\n    means `False`.\n\nReturns\n-------\nSkeletons\n    An iterator of `Skeleton` objects.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`."
+                  "body": "Start a lazy stream of complete untyped skeletons, without decorating them.\n\nSkeletons are the complete topologies accepted by the structural restrictions and\n`prune_skeletons`; `Skeleton.diagrams()` decorates one later without repeating the\ntopology search. As for `diagrams()`, the search buffers ahead: later search branches\nmay be evaluated before even the first skeleton is yielded, also when `parallel` is\n`False`, so `prune_skeletons` can be called for candidates beyond the skeleton that\n`next()` returns, including before the first one is yielded. Output order stays the\ndepth-first order of the search.\n\nParameters\n----------\nrun : Run or None\n    Shared execution settings (cancellation, progress reporting, and dispatch\n    statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or\n    ``check_heredity``.\nparallel : bool or None\n    Whether to search independent branches on several threads. The output order is\n    the same as for a sequential search; builds without threads, such as WebAssembly,\n    always search sequentially. `None` (the default) searches sequentially. Cannot be\n    combined with `run`.\ncheck_heredity : bool or None\n    Debugging aid for the pruning hooks: keep searching past states rejected by\n    `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook\n    later accepts a refinement of a rejected state, which means the hook is not\n    hereditary. Built-in restrictions still prune. `None` (the default) performs no\n    such check. Cannot be combined with `run`.\n\nReturns\n-------\nSkeletons\n    An iterator of `Skeleton` objects.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`."
                 },
                 "signature": "def skeletons(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Skeletons:",
                 "default": null,
@@ -10176,7 +10176,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Execution controls shared with other executions, providing cancellation, progress reporting and dispatch statistics. Cannot be combined with `parallel` or `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords."
+                      "body": "Shared execution settings (cancellation, progress reporting, and dispatch statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or ``check_heredity``."
                     },
                     "signature": "Optional[Run]",
                     "default": "None",
@@ -10187,7 +10187,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means `False`."
+                      "body": "Whether to search independent branches on several threads. The output order is the same as for a sequential search; builds without threads, such as WebAssembly, always search sequentially. `None` (the default) searches sequentially. Cannot be combined with `run`."
                     },
                     "signature": "Optional[bool]",
                     "default": "None",
@@ -10198,7 +10198,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default) means `False`."
+                      "body": "Debugging aid for the pruning hooks: keep searching past states rejected by `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook later accepts a refinement of a rejected state, which means the hook is not hereditary. Built-in restrictions still prune. `None` (the default) performs no such check. Cannot be combined with `run`."
                     },
                     "signature": "Optional[bool]",
                     "default": "None",
@@ -10210,7 +10210,7 @@
             "source": {
               "identifier": "linnet-graph::Plan",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 5154,
+              "line": 5177,
               "column": 1
             }
           },
@@ -10295,7 +10295,7 @@
             "source": {
               "identifier": "linnet-graph::PlanCriterion",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 5292,
+              "line": 5330,
               "column": 1
             }
           },
@@ -10366,7 +10366,7 @@
             "source": {
               "identifier": "linnet-graph::PlanReport",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 5326,
+              "line": 5364,
               "column": 1
             }
           },
@@ -10429,7 +10429,7 @@
             "source": {
               "identifier": "linnet-graph::Progress",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 5348,
+              "line": 5386,
               "column": 1
             }
           },
@@ -10531,7 +10531,7 @@
             "source": {
               "identifier": "linnet-graph::Anchor",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8864,
+              "line": 8909,
               "column": 1
             }
           },
@@ -10641,7 +10641,7 @@
             "source": {
               "identifier": "linnet-graph::Compass",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8879,
+              "line": 8924,
               "column": 1
             }
           },
@@ -10687,7 +10687,7 @@
             "source": {
               "identifier": "linnet-graph::DanglingTangent",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8895,
+              "line": 8940,
               "column": 1
             }
           },
@@ -10797,7 +10797,7 @@
             "source": {
               "identifier": "linnet-graph::DashPattern",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8903,
+              "line": 8948,
               "column": 1
             }
           },
@@ -11190,7 +11190,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Materialize the current state, omitting open slots and using None for unknown keys.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
+                  "body": "Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
                 },
                 "signature": "def graph(self) -> Graph:",
                 "default": null,
@@ -11201,7 +11201,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Materialize a fully assigned graph; None before the Complete stage.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
+                  "body": "Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
                 },
                 "signature": "def complete_graph(self) -> Optional[Graph]:",
                 "default": null,
@@ -11211,7 +11211,7 @@
             "source": {
               "identifier": "linnet-graph::GenerationDiagramView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 5370,
+              "line": 5408,
               "column": 1
             }
           },
@@ -11604,7 +11604,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Materialize the current state, omitting open slots and using None for unknown keys.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
+                  "body": "Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
                 },
                 "signature": "def graph(self) -> Graph:",
                 "default": null,
@@ -11615,7 +11615,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Materialize a fully assigned graph; None before the Complete stage.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
+                  "body": "Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
                 },
                 "signature": "def complete_graph(self) -> Optional[Graph]:",
                 "default": null,
@@ -11625,7 +11625,7 @@
             "source": {
               "identifier": "linnet-graph::DressingView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 5714,
+              "line": 5752,
               "column": 1
             }
           },
@@ -11760,7 +11760,7 @@
             "source": {
               "identifier": "linnet-graph::Edge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 6058,
+              "line": 6096,
               "column": 1
             }
           },
@@ -12356,7 +12356,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 6113,
+              "line": 6151,
               "column": 1
             }
           },
@@ -12466,7 +12466,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeLengthResolution",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8919,
+              "line": 8964,
               "column": 1
             }
           },
@@ -12572,7 +12572,7 @@
             "source": {
               "identifier": "linnet-graph::EdgeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 6465,
+              "line": 6503,
               "column": 1
             }
           },
@@ -12707,7 +12707,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 6498,
+              "line": 6536,
               "column": 1
             }
           },
@@ -13135,7 +13135,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 6553,
+              "line": 6591,
               "column": 1
             }
           },
@@ -13241,7 +13241,7 @@
             "source": {
               "identifier": "linnet-graph::HalfEdgeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 6794,
+              "line": 6832,
               "column": 1
             }
           },
@@ -13303,7 +13303,7 @@
             "source": {
               "identifier": "linnet-graph::LabelLayout",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8935,
+              "line": 8980,
               "column": 1
             }
           },
@@ -13389,7 +13389,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutAlgorithm",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8945,
+              "line": 8990,
               "column": 1
             }
           },
@@ -13435,7 +13435,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutDirection",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8958,
+              "line": 9003,
               "column": 1
             }
           },
@@ -13481,7 +13481,7 @@
             "source": {
               "identifier": "linnet-graph::LayoutNodes",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8966,
+              "line": 9011,
               "column": 1
             }
           },
@@ -13527,7 +13527,7 @@
             "source": {
               "identifier": "linnet-graph::MarkDirection",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8974,
+              "line": 9019,
               "column": 1
             }
           },
@@ -13573,7 +13573,7 @@
             "source": {
               "identifier": "linnet-graph::MarkOrientation",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8982,
+              "line": 9027,
               "column": 1
             }
           },
@@ -13627,7 +13627,7 @@
             "source": {
               "identifier": "linnet-graph::MarkPosition",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8990,
+              "line": 9035,
               "column": 1
             }
           },
@@ -13673,7 +13673,7 @@
             "source": {
               "identifier": "linnet-graph::MarkSymbol",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8999,
+              "line": 9044,
               "column": 1
             }
           },
@@ -13786,7 +13786,7 @@
             "source": {
               "identifier": "linnet-graph::Node",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 6827,
+              "line": 6865,
               "column": 1
             }
           },
@@ -14214,7 +14214,7 @@
             "source": {
               "identifier": "linnet-graph::NodeDrawing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 6870,
+              "line": 6908,
               "column": 1
             }
           },
@@ -14320,7 +14320,7 @@
             "source": {
               "identifier": "linnet-graph::NodeValue",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7122,
+              "line": 7160,
               "column": 1
             }
           },
@@ -14390,7 +14390,7 @@
             "source": {
               "identifier": "linnet-graph::Pattern",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9007,
+              "line": 9052,
               "column": 1
             }
           },
@@ -14436,7 +14436,7 @@
             "source": {
               "identifier": "linnet-graph::Placement",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9018,
+              "line": 9063,
               "column": 1
             }
           },
@@ -14506,7 +14506,7 @@
             "source": {
               "identifier": "linnet-graph::RankAlignment",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9026,
+              "line": 9071,
               "column": 1
             }
           },
@@ -14552,7 +14552,7 @@
             "source": {
               "identifier": "linnet-graph::RoutePoints",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9037,
+              "line": 9082,
               "column": 1
             }
           },
@@ -14614,7 +14614,7 @@
             "source": {
               "identifier": "linnet-graph::Routing",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9045,
+              "line": 9090,
               "column": 1
             }
           },
@@ -14630,9 +14630,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "An untyped topology, borrowed during a callback or retained as compact owned data."
+              "body": "An untyped diagram topology."
             },
-            "summary": "An untyped topology, borrowed during a callback or retained as compact owned data.",
+            "summary": "An untyped diagram topology.",
             "signature": "class SkeletonView:",
             "since": null,
             "keywords": [],
@@ -15007,7 +15007,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Materialize the current state, omitting open slots and using None for unknown keys.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
+                  "body": "Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
                 },
                 "signature": "def graph(self) -> Graph:",
                 "default": null,
@@ -15018,7 +15018,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Materialize a fully assigned graph; None before the Complete stage.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
+                  "body": "Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned."
                 },
                 "signature": "def complete_graph(self) -> Optional[Graph]:",
                 "default": null,
@@ -15028,7 +15028,7 @@
             "source": {
               "identifier": "linnet-graph::SkeletonView",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7155,
+              "line": 7193,
               "column": 1
             }
           },
@@ -15082,7 +15082,7 @@
             "source": {
               "identifier": "linnet-graph::StrokeCap",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9055,
+              "line": 9100,
               "column": 1
             }
           },
@@ -15136,7 +15136,7 @@
             "source": {
               "identifier": "linnet-graph::StrokeJoin",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9064,
+              "line": 9109,
               "column": 1
             }
           },
@@ -15190,7 +15190,7 @@
             "source": {
               "identifier": "linnet-graph::TextStyle",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9073,
+              "line": 9118,
               "column": 1
             }
           },
@@ -15331,7 +15331,7 @@
             "source": {
               "identifier": "linnet-graph::Query",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7499,
+              "line": 7537,
               "column": 1
             }
           },
@@ -15426,7 +15426,7 @@
             "source": {
               "identifier": "linnet-graph::Ratio",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7554,
+              "line": 7592,
               "column": 1
             }
           },
@@ -15498,7 +15498,7 @@
             "source": {
               "identifier": "linnet-graph::RelativeLength",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7601,
+              "line": 7639,
               "column": 1
             }
           },
@@ -15781,7 +15781,7 @@
             "source": {
               "identifier": "linnet-graph::RenderSettings",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7624,
+              "line": 7662,
               "column": 1
             }
           },
@@ -15834,7 +15834,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create execution controls to pass to `Plan.count`, `Plan.diagrams` or `Plan.skeletons`.\n\nParameters\n----------\nparallel : bool\n    Search independent subtrees on the native thread pool. Output order is the same as\n    for a sequential run; builds without threads (such as WebAssembly) stay sequential.\n    Defaults to `False`.\ncheck_heredity : bool\n    Continue searching past states rejected by `prune_skeletons` or `prune_dressings`\n    and raise `RuntimeError` if the same hook later accepts a refinement of a rejected\n    state. Built-in restrictions still prune. Defaults to `False`.\nprogress : Callable[[Progress], bool] or None\n    Called on the Python thread advancing the execution whenever its totals change at a\n    committed output boundary. Returning `False` stops the execution after the output\n    already counted at that notification. `None` (the default) reports no progress.\n\nRaises\n------\nTypeError\n    If `progress` is not callable."
+                  "body": "Create execution controls to pass to `Plan.count`, `Plan.diagrams` or `Plan.skeletons`.\n\nParameters\n----------\nparallel : bool\n    Search independent subtrees on several threads. Output order is the same as\n    for a sequential run; builds without threads (such as WebAssembly) stay sequential.\n    Defaults to `False`.\ncheck_heredity : bool\n    Continue searching past states rejected by `prune_skeletons` or `prune_dressings`\n    and raise `RuntimeError` if the same hook later accepts a refinement of a rejected\n    state. Built-in restrictions still prune. Defaults to `False`.\nprogress : Callable[[Progress], bool] or None\n    Called on the Python thread advancing the execution whenever its totals change at a\n    committed output boundary. Returning `False` stops the execution after the output\n    already counted at that notification. `None` (the default) reports no progress.\n\nRaises\n------\nTypeError\n    If `progress` is not callable."
                 },
                 "signature": "def __new__(cls, *, parallel: bool = False, check_heredity: bool = False, progress: Callable[[Progress], bool] | None = None) -> Run:",
                 "default": null,
@@ -15844,7 +15844,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Search independent subtrees on the native thread pool. Output order is the same as for a sequential run; builds without threads (such as WebAssembly) stay sequential. Defaults to `False`."
+                      "body": "Search independent subtrees on several threads. Output order is the same as for a sequential run; builds without threads (such as WebAssembly) stay sequential. Defaults to `False`."
                     },
                     "signature": "bool",
                     "default": "False",
@@ -15879,7 +15879,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Request cancellation of every execution using this `Run`.\n\nExecutions stop at their next native check, between individual predicate calls or\nafter a batch; streams then end with `aborted` set and counts report `complete=False`.\nCancellation cannot be undone; create a new `Run` for further executions."
+                  "body": "Request cancellation of every execution using this `Run`.\n\nExecutions stop at their next cancellation check, between individual predicate calls or\nafter a batch; streams then end with `aborted` set and counts report `complete=False`.\nCancellation cannot be undone; create a new `Run` for further executions."
                 },
                 "signature": "def cancel(self) -> None:",
                 "default": null,
@@ -15889,7 +15889,7 @@
             "source": {
               "identifier": "linnet-graph::Run",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7748,
+              "line": 7786,
               "column": 1
             }
           },
@@ -15942,7 +15942,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Materialize this skeleton as a new `Graph`.\n\nEdge data is `None` because no field is assigned yet; external legs are dangling\nhalf-edges whose data is the leg label, and paired half-edges carry `None`.\n\nRaises\n------\nReferenceError\n    If the skeleton was cleared by garbage collection."
+                  "body": "Build a new `Graph` from this skeleton.\n\nEdge data is `None` because no field is assigned yet; external legs are dangling\nhalf-edges whose data is the leg label, and paired half-edges carry `None`.\n\nRaises\n------\nReferenceError\n    If the skeleton was cleared by garbage collection."
                 },
                 "signature": "def graph(self) -> Graph:",
                 "default": null,
@@ -15985,7 +15985,7 @@
             "source": {
               "identifier": "linnet-graph::Skeleton",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7797,
+              "line": 7835,
               "column": 1
             }
           },
@@ -16042,7 +16042,7 @@
             "source": {
               "identifier": "linnet-graph::Skeletons",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7858,
+              "line": 7896,
               "column": 1
             }
           },
@@ -16158,7 +16158,7 @@
             "source": {
               "identifier": "linnet-graph::Stroke",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7872,
+              "line": 7910,
               "column": 1
             }
           },
@@ -16174,9 +16174,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "Restrictions decided by topology alone. Defaults are the native Structure defaults."
+              "body": "Restrictions on the shape of the generated graphs, independent of which fields they carry.\n\n`Structure()` allows any number of bridges but no self-loops and no zero-flow edges, and\nsets no vertex bound beyond the one implied by the loop order."
             },
-            "summary": "Restrictions decided by topology alone.",
+            "summary": "Restrictions on the shape of the generated graphs, independent of which fields they carry.",
             "signature": "class Structure:",
             "since": null,
             "keywords": [],
@@ -16233,7 +16233,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create topology restrictions; omitted arguments keep the native defaults.\n\nParameters\n----------\nbridges : Bridges or None\n    Bridge (one-particle reducibility) policy. `None` (the default) is\n    `Bridges.any()`, which allows any number of bridges.\nself_loops : bool\n    Whether an internal edge may start and end at the same vertex. Defaults to `False`.\nzero_flow_edges : bool\n    Whether to allow bridges with no external leg on one side, including vacuum\n    bridges such as bridge-attached tadpoles. Defaults to `False`.\nmax_vertices : int or None\n    Upper bound on the number of vertices of every diagram. `None` (the default) leaves\n    the bound to the loop order; a bound is required when the loop order is unbounded or\n    when a vertex rule has at most two stubs."
+                  "body": "Create shape restrictions for generated graphs.\n\nBy default any number of bridges is allowed, self-loops and zero-flow edges are\nforbidden, and only the loop order bounds the number of vertices.\n\nParameters\n----------\nbridges : Bridges or None\n    How many bridges a graph may contain, a bridge being an internal edge whose removal\n    disconnects the graph; `Bridges.one_pi()` keeps only one-particle-irreducible\n    graphs. `None` (the default) allows any number of bridges, like `Bridges.any()`.\nself_loops : bool\n    Whether an internal edge may start and end at the same vertex. Defaults to `False`.\nzero_flow_edges : bool\n    Whether to allow bridges with no external leg on one side, including vacuum\n    bridges such as bridge-attached tadpoles. Defaults to `False`.\nmax_vertices : int or None\n    Upper bound on the number of vertices of every diagram. `None` (the default) leaves\n    the bound to the loop order; a bound is required when the loop order is unbounded or\n    when a vertex rule has at most two stubs."
                 },
                 "signature": "def __new__(cls, *, bridges: Optional[Bridges] = None, self_loops: bool = False, zero_flow_edges: bool = False, max_vertices: Optional[int] = None) -> Structure:",
                 "default": null,
@@ -16243,7 +16243,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Bridge (one-particle reducibility) policy. `None` (the default) is `Bridges.any()`, which allows any number of bridges."
+                      "body": "How many bridges a graph may contain, a bridge being an internal edge whose removal disconnects the graph; `Bridges.one_pi()` keeps only one-particle-irreducible graphs. `None` (the default) allows any number of bridges, like `Bridges.any()`."
                     },
                     "signature": "Optional[Bridges]",
                     "default": "None",
@@ -16289,7 +16289,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Restrictions with `Bridges.one_pi()` and every other field at its default.\n\nSelf-loops and zero-flow edges stay forbidden and no vertex bound is set."
+                  "body": "Restrictions that keep only one-particle-irreducible graphs, which contain no bridge.\n\nEquivalent to `Structure(bridges=Bridges.one_pi())`: self-loops and zero-flow edges stay\nforbidden and no vertex bound is set."
                 },
                 "signature": "def one_pi() -> Structure:",
                 "default": null,
@@ -16299,7 +16299,7 @@
             "source": {
               "identifier": "linnet-graph::Structure",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7915,
+              "line": 7953,
               "column": 1
             }
           },
@@ -16352,7 +16352,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Number of selectable atoms in the owner graph: all of its half-edges plus its nodes\nwithout incident half-edges.\n\nThis is the universe `complement()` is taken in; `len(subgraph)` counts the selected\natoms instead."
+                  "body": "Total number of selectable elements in the graph: all half-edges plus isolated nodes.\n\nThis is the universe `complement()` is taken in; `len(subgraph)` counts the selected\natoms instead."
                 },
                 "signature": "def size(self) -> int:",
                 "default": null,
@@ -16435,7 +16435,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return the explicitly selected zero-crown node indices."
+                  "body": "Return the indices of explicitly selected isolated nodes."
                 },
                 "signature": "def isolated_node_indices(self) -> list[int]:",
                 "default": null,
@@ -16930,7 +16930,7 @@
             "source": {
               "identifier": "linnet-graph::Subgraph",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 7967,
+              "line": 8013,
               "column": 1
             }
           },
@@ -17046,7 +17046,7 @@
             "source": {
               "identifier": "linnet-graph::TextLabel",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8294,
+              "line": 8339,
               "column": 1
             }
           },
@@ -17243,7 +17243,7 @@
             "source": {
               "identifier": "linnet-graph::Theory",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8330,
+              "line": 8375,
               "column": 1
             }
           },
@@ -17421,7 +17421,7 @@
             "source": {
               "identifier": "linnet-graph::TraversalTree",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8427,
+              "line": 8472,
               "column": 1
             }
           },
@@ -17437,9 +17437,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "A Typst function partially applied through its native `.with` method."
+              "body": "A Typst function with some arguments pre-applied."
             },
-            "summary": "A Typst function partially applied through its native `.with` method.",
+            "summary": "A Typst function with some arguments pre-applied.",
             "signature": "class TypstBind:",
             "since": null,
             "keywords": [],
@@ -17493,7 +17493,7 @@
             "source": {
               "identifier": "linnet-graph::TypstBind",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8590,
+              "line": 8635,
               "column": 1
             }
           },
@@ -17531,7 +17531,7 @@
             "source": {
               "identifier": "linnet-graph::TypstCall",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8624,
+              "line": 8669,
               "column": 1
             }
           },
@@ -17684,7 +17684,7 @@
             "source": {
               "identifier": "linnet-graph::TypstModule",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8631,
+              "line": 8676,
               "column": 1
             }
           },
@@ -17790,7 +17790,7 @@
             "source": {
               "identifier": "linnet-graph::TypstRef",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 8747,
+              "line": 8792,
               "column": 1
             }
           },
@@ -17819,7 +17819,7 @@
             "source": {
               "identifier": "linnet-graph::build",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9081,
+              "line": 9126,
               "column": 1
             }
           },
@@ -17848,7 +17848,7 @@
             "source": {
               "identifier": "linnet-graph::edge",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9127,
+              "line": 9172,
               "column": 1
             }
           },
@@ -17877,7 +17877,7 @@
             "source": {
               "identifier": "linnet-graph::node",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9197,
+              "line": 9242,
               "column": 1
             }
           },
@@ -17906,7 +17906,7 @@
             "source": {
               "identifier": "linnet-graph::sink",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9254,
+              "line": 9299,
               "column": 1
             }
           },
@@ -17935,7 +17935,7 @@
             "source": {
               "identifier": "linnet-graph::source",
               "file": "docs/api/python/linnet-graph.pyi",
-              "line": 9305,
+              "line": 9350,
               "column": 1
             }
           }

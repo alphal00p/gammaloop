@@ -219,7 +219,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Build a static gallery of this orientation's families.\n\nEach card draws one family natively: orientation arrowheads, boundary\nbands on the edges each surface cuts, and nested vector outlines.\n\nExamples\n--------\n>>> gallery = orientation.gallery(max_families=2)\n>>> html = gallery.to_html()\n\nParameters\n----------\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                  "body": "Build a static gallery of this orientation's families.\n\nEach card draws one family: orientation arrowheads, boundary\nbands on the edges each surface cuts, and nested vector outlines.\n\nExamples\n--------\n>>> gallery = orientation.gallery(max_families=2)\n>>> html = gallery.to_html()\n\nParameters\n----------\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
                 },
                 "signature": "def gallery(self, *, max_families: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> DiagramGallery:",
                 "default": null,
@@ -559,7 +559,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Originating diagram or selected subgraph, retaining its routing and owner.\n\nExamples\n--------\n>>> routing = result.diagram.loop_momentum_basis"
+                  "body": "The diagram (or subgraph) this CFF representation was built from, with its momentum routing.\n\nExamples\n--------\n>>> routing = result.diagram.loop_momentum_basis"
                 },
                 "signature": "def diagram(self) -> FeynmanDiagram:",
                 "default": null,
@@ -784,7 +784,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Build a static gallery of cross-free families, grouped by orientation.\n\nEach card draws one family natively: orientation arrowheads, boundary\nbands on the edges each surface cuts, and nested vector outlines. Cards\nare tagged with the family index and its surfaces for searching.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> gallery = result.gallery(max_families=2)\n>>> first = result.gallery(orientations=[result.orientations[0].id], max_families=1)\n>>> html = gallery.to_html()\n\nParameters\n----------\norientations : list[int] or None, optional\n    Orientation IDs to include, in order; defaults to every orientation.\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                  "body": "Build a static gallery of cross-free families, grouped by orientation.\n\nEach card draws one family: orientation arrowheads, boundary\nbands on the edges each surface cuts, and nested vector outlines. Cards\nare tagged with the family index and its surfaces for searching.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> gallery = result.gallery(max_families=2)\n>>> first = result.gallery(orientations=[result.orientations[0].id], max_families=1)\n>>> html = gallery.to_html()\n\nParameters\n----------\norientations : list[int] or None, optional\n    Orientation IDs to include, in order; defaults to every orientation.\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
                 },
                 "signature": "def gallery(self, *, orientations: Optional[Sequence[int]] = None, max_families: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> DiagramGallery:",
                 "default": null,
@@ -862,7 +862,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Export a self-contained HTML gallery of cross-free families.\n\nShorthand for ``gallery(...).to_html()``.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> html = result.to_html(max_families=2)\n>>> assert \"<html\" in html\n\nParameters\n----------\norientations : list[int] or None, optional\n    Orientation IDs to include, in order; defaults to every orientation.\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                  "body": "Export a self-contained HTML gallery of cross-free families.\n\nEquivalent to ``gallery(...).to_html()``, taking the same arguments.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> html = result.to_html(max_families=2)\n>>> assert \"<html\" in html\n\nParameters\n----------\norientations : list[int] or None, optional\n    Orientation IDs to include, in order; defaults to every orientation.\nmax_families : int, optional\n    Largest number of family cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
                 },
                 "signature": "def to_html(self, *, orientations: Optional[Sequence[int]] = None, max_families: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> str:",
                 "default": null,
@@ -940,7 +940,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Explore orientations, factored families and surface regions on the native graph.\n\nArrowhead clicks select another retained orientation; they never change the result.\nShift-click surface factors to inspect several circlings together. The displayed\nexpression includes any supplied numerator and excludes the spatial measure.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> from IPython.display import display\n>>> display(result)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
+                  "body": "Explore orientations, factored families, and surface regions on the diagram graph.\n\nArrowhead clicks select another retained orientation; they never change the result.\nShift-click surface factors to inspect several circlings together. The displayed\nexpression includes any supplied numerator and excludes the spatial measure.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> from IPython.display import display\n>>> display(result)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
                 },
                 "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
                 "default": null,
@@ -996,7 +996,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Write a summary with Symbolica's native expression formatting.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(result)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
+                  "body": "Write a summary formatted with Symbolica's expression printer.\n\nExamples\n--------\nUsing the setup in the ``CffRepresentation`` class example:\n\n>>> from IPython.lib.pretty import pretty\n>>> text = pretty(result)\n\nParameters\n----------\npretty : object\n    The IPython pretty-printer object.\ncycle : bool\n    Whether this object is part of a recursive formatting cycle."
                 },
                 "signature": "def _repr_pretty_(self, pretty: Any, cycle: bool) -> None:",
                 "default": null,
@@ -1259,7 +1259,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Export this family as a static native SVG, for papers and slides.\n\nThe drawing shows the orientation's arrowheads, a boundary band on each\nedge a surface cuts (on the half inside it), and nested vector outlines\naround each surface's vertices, colored as in the explorer.\n\nExamples\n--------\n>>> svg = family.to_svg()\n>>> assert \"<svg\" in svg\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                  "body": "Export this family as a static SVG image, for papers and slides.\n\nThe drawing shows the orientation's arrowheads, a boundary band on each\nedge a surface cuts (on the half inside it), and nested vector outlines\naround each surface's vertices, colored as in the explorer.\n\nExamples\n--------\n>>> svg = family.to_svg()\n>>> assert \"<svg\" in svg\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
                 },
                 "signature": "def to_svg(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, browser: Optional[str] = None) -> str:",
                 "default": null,
@@ -1839,7 +1839,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Originating diagram, retaining the ordered momentum routing and owner.\n\nExamples\n--------\n>>> routing = ltd.diagram.loop_momentum_basis"
+                  "body": "The diagram this LTD representation was built from, with its momentum routing.\n\nExamples\n--------\n>>> routing = ltd.diagram.loop_momentum_basis"
                 },
                 "signature": "def diagram(self) -> FeynmanDiagram:",
                 "default": null,
@@ -1906,7 +1906,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Summarize the native LTD result.\n\nExamples\n--------\nUsing the setup in ``LtdRepresentation``:\n\n>>> print(ltd)"
+                  "body": "Summarize the LTD representation: its numbers of residues, terms and linear surfaces.\n\nExamples\n--------\nUsing the setup in ``LtdRepresentation``:\n\n>>> print(ltd)"
                 },
                 "signature": "def __repr__(self) -> str:",
                 "default": null,
@@ -1951,7 +1951,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Build a static gallery of residues, sectioned by their cut edges.\n\nEach card draws one residue natively: the first inspected tree edge's\nspanning-tree partition as a vector region, split cut and surface-pole\nmarkers pointing out of (positive) or into (negative) that region, and\nmomentum arrows. Cards are tagged with the residue and its cut edges.\n\nExamples\n--------\nUsing the setup in the ``LtdRepresentation`` class example:\n\n>>> gallery = ltd.gallery(max_residues=2)\n>>> first = ltd.gallery(residues=[0], title=\"Residue 0\")\n>>> html = gallery.to_html()\n\nParameters\n----------\nresidues : list[int] or None, optional\n    Residue IDs to include, in order; defaults to every residue.\nmax_residues : int, optional\n    Largest number of residue cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                  "body": "Build a static gallery of residues, sectioned by their cut edges.\n\nEach card draws one residue: the first inspected tree edge's\nspanning-tree partition as a vector region, split cut and surface-pole\nmarkers pointing out of (positive) or into (negative) that region, and\nmomentum arrows. Cards are tagged with the residue and its cut edges.\n\nExamples\n--------\nUsing the setup in the ``LtdRepresentation`` class example:\n\n>>> gallery = ltd.gallery(max_residues=2)\n>>> first = ltd.gallery(residues=[0], title=\"Residue 0\")\n>>> html = gallery.to_html()\n\nParameters\n----------\nresidues : list[int] or None, optional\n    Residue IDs to include, in order; defaults to every residue.\nmax_residues : int, optional\n    Largest number of residue cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
                 },
                 "signature": "def gallery(self, *, residues: Optional[Sequence[int]] = None, max_residues: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> DiagramGallery:",
                 "default": null,
@@ -2029,7 +2029,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Export a self-contained HTML gallery of residues.\n\nShorthand for ``gallery(...).to_html()``.\n\nExamples\n--------\nUsing the setup in the ``LtdRepresentation`` class example:\n\n>>> html = ltd.to_html(max_residues=2)\n>>> assert \"<html\" in html\n\nParameters\n----------\nresidues : list[int] or None, optional\n    Residue IDs to include, in order; defaults to every residue.\nmax_residues : int, optional\n    Largest number of residue cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                  "body": "Export a self-contained HTML gallery of residues.\n\nEquivalent to ``gallery(...).to_html()``, taking the same arguments.\n\nExamples\n--------\nUsing the setup in the ``LtdRepresentation`` class example:\n\n>>> html = ltd.to_html(max_residues=2)\n>>> assert \"<html\" in html\n\nParameters\n----------\nresidues : list[int] or None, optional\n    Residue IDs to include, in order; defaults to every residue.\nmax_residues : int, optional\n    Largest number of residue cards; defaults to 24.\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\ntitle : str or None, optional\n    Gallery title; defaults to the diagram name.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
                 },
                 "signature": "def to_html(self, *, residues: Optional[Sequence[int]] = None, max_residues: int = 24, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, title: Optional[str] = None, browser: Optional[str] = None) -> str:",
                 "default": null,
@@ -2107,7 +2107,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Explore native residues, surface pairs, and region-relative pole signs.\n\nClick cuts to navigate residues, tree edges to switch their pair, and\nhover cuts to trace the cycle fixing their signs in the ordered routing.\n\nExamples\n--------\nUsing the setup in ``LtdRepresentation``:\n\n>>> from IPython.display import display\n>>> display(ltd)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
+                  "body": "Explore residues, surface pairs, and region-relative pole signs.\n\nClick cuts to navigate residues, tree edges to switch their pair, and\nhover cuts to trace the cycle fixing their signs in the ordered routing.\n\nExamples\n--------\nUsing the setup in ``LtdRepresentation``:\n\n>>> from IPython.display import display\n>>> display(ltd)\n\nParameters\n----------\ninclude : list[str] or None, optional\n    MIME types requested by the frontend; None allows all available types.\nexclude : list[str] or None, optional\n    MIME types omitted from the frontend response."
                 },
                 "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
                 "default": null,
@@ -2328,7 +2328,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Export this residue as a static native SVG, for papers and slides.\n\nThe drawing shows the first inspected tree edge's spanning-tree\npartition as a vector region, each cut and that tree edge split by a\nKurvst gap whose chevrons point out of the region for a positive pole\nand into it for a negative one (flat ticks off its boundary), and the\nmomentum arrows. No JavaScript is required.\n\nExamples\n--------\n>>> svg = residue.to_svg()\n>>> assert \"<svg\" in svg\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
+                  "body": "Export this residue as a static SVG image, for papers and slides.\n\nThe drawing shows the first inspected tree edge's spanning-tree\npartition as a vector region, each cut and that tree edge split by a\nKurvst gap whose chevrons point out of the region for a positive pole\nand into it for a negative one (flat ticks off its boundary), and the\nmomentum arrows. No JavaScript is required.\n\nExamples\n--------\n>>> svg = residue.to_svg()\n>>> assert \"<svg\" in svg\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Layout, drawing, and graph style overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation overrides.\nbrowser : {\"chromium\"} or None, optional\n    Explicit headless browser for label measurement; none is started implicitly."
                 },
                 "signature": "def to_svg(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, browser: Optional[str] = None) -> str:",
                 "default": null,
@@ -2460,7 +2460,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Physical diagram edge owning this energy.\n\nExamples\n--------\n>>> edge_id = energy.edge_id"
+                  "body": "The diagram edge corresponding to this energy.\n\nExamples\n--------\n>>> edge_id = energy.edge_id"
                 },
                 "signature": "def edge_id(self) -> int:",
                 "default": null,
@@ -2688,7 +2688,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Render the minus/plus factors evaluated at the owning residue.\n\nExamples\n--------\n>>> html = pair._repr_html_()"
+                  "body": "Render the minus/plus factors evaluated at this residue.\n\nExamples\n--------\n>>> html = pair._repr_html_()"
                 },
                 "signature": "def _repr_html_(self) -> str:",
                 "default": null,

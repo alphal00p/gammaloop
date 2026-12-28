@@ -564,7 +564,7 @@ class Color:
 @typing.final
 class Countable:
     r"""
-    A native rule/propagator/chord/closed-line count selector.
+    What a count constraint counts: vertices of given rules, propagators, chords or closed lines.
     """
     @staticmethod
     def vertices(rules: typing.Sequence[builtins.int]) -> Countable:
@@ -928,7 +928,7 @@ class Diagram:
         """
     def rules(self) -> builtins.list[builtins.int]:
         r"""
-        Rule index of each vertex in native vertex order, without materializing a graph.
+        Vertex rule indices in vertex order, without building a full `Graph`.
 
         A rule index is the position of the vertex rule in the `vertices` list given to
         `Theory`.
@@ -968,7 +968,7 @@ class Diagram:
         """
     def graph(self) -> Graph:
         r"""
-        Materialize this diagram as a new `Graph`.
+        Build a new `Graph` from this diagram.
 
         Edge data is the field key, node data is the vertex's rule index, the dangling
         half-edge of each external leg carries its label, and paired half-edges carry `None`.
@@ -1035,13 +1035,13 @@ class Diagram:
         """
     def canonical_form(self) -> tuple[tuple[int, ...], tuple[int, ...], tuple[_Key, ...], tuple[tuple[typing.Any, ...], ...]]:
         r"""
-        Hashable native canonical words and key tables; no graph materialization is needed.
+        Hashable canonical representation of this diagram for deduplication or dictionary keys, without building a full `Graph`.
         """
 
 @typing.final
 class DiagramRender:
     r"""
-    An immutable native SVG rendering with file exports and notebook display.
+    A rendered SVG diagram with file export and notebook display helpers.
     Geometry and typeset labels are captured when the result is created.
     """
     @property
@@ -1166,101 +1166,102 @@ class DiagramRender:
 @typing.final
 class DiagramView:
     r"""
-    A resolved drawing with static exports and optional browser measurements.
+    A diagram view supporting notebook display, static exports, and browser label measurement.
 
-    Clones retain the same scenes, receipt identity, and completion cells. A
-    widget and its caller therefore observe the same completed snapshot. Each
-    freshly constructed view has a new identity; receipts belong to that view,
-    and a completed view rejects different measurements. SVG/HTML exports are
-    immutable snapshots and never trigger implicit remeasurement.
+    Copies of a view share their completed measurement state, so a notebook widget and
+    Python code holding the same view observe the same completed snapshot. Static SVG and
+    HTML exports never trigger remeasurement.
 
+    Examples
+    --------
     With the generic graph bindings installed:
 
     >>> from symbolica.community.graph import DotCodec, Graph
     >>> graph = Graph.from_dot("graph { a -- b }", DotCodec.topology())
     >>> view = graph.render()
-    >>> static = view.snapshot()  # Complete static output with default settings.
+    >>> static = view.snapshot()  # Static output with default settings.
     >>> svg = static.to_svg()
-    >>> measured = view.measured(browser="chromium")  # Explicit Playwright capture.
-    >>> outlined = view.outlined()  # Optional typst-py vector labels.
-    >>> static.to_svg() == svg  # Earlier snapshots remain immutable.
+    >>> measured = view.measured(browser="chromium")  # Headless browser measurement.
+    >>> outlined = view.outlined()  # Vector labels via the optional typst package.
+    >>> static.to_svg() == svg
     True
     """
     @property
     def diagrams(self) -> builtins.list[DiagramView]:
         r"""
-        Configured child views for a collection, retaining their original scenes.
-        See [`Self`] for an example. Returned clones share child completion state.
+        Child views of a multi-diagram view, sharing measurement state with the parent.
         """
     def measurement_request(self) -> dict:
         r"""
-        The exact ordered MathML probes, fixed font, and receipt identity.
+        Return the label measurement request for external browser measurement.
 
-        See [`Self`] for the measurement lifecycle. A receipt must echo this
-        request's `id` and contain one finite, nonnegative rectangle per label in
-        request order. All dimensions and the baseline are SVG user units (points).
+        Returns a dictionary containing the request ``"id"``, ordered MathML ``"labels"``,
+        font metadata, and coordinate system (SVG user units / points). Pass the matching
+        measurement results back to ``measured(measurements=...)``.
 
-        # Errors
-        Returns a Python error if bundled font loading, hashing, or request
-        serialization fails. No browser or notebook dependency is imported here.
+        Raises
+        ------
+        RuntimeError
+            If loading the bundled font or serializing the measurement request fails.
         """
     def measured(self, measurements: typing.Optional[dict] = None, *, browser: typing.Optional[builtins.str] = None) -> DiagramRender:
         r"""
-        Obtain a completed immutable snapshot, or explicitly measure using Chromium.
+        Return the completed browser-measured render, or measure labels now using Chromium.
 
-        See [`Self`] for an example. Calling without arguments reuses completion;
-        pending labels need either an external receipt or explicit browser mode.
-        The same receipt is idempotent, including through a retained clone.
-        Notebook widgets allow 15 seconds for font-resource transfer, followed by
-        a separate five-second browser layout deadline. Explicit Chromium capture
-        has the font inline and a five-second measurement deadline; expiry raises
-        Python `TimeoutError`. Widgets retain static output on either timeout.
+        Calling without arguments returns an already completed measurement. If labels have
+        not been measured yet, supply either ``measurements`` (from ``measurement_request()``)
+        or ``browser="chromium"`` to measure them in headless Chromium (5-second timeout,
+        raising ``TimeoutError`` on expiry).
 
         Parameters
         ----------
         measurements : dict or None, optional
-            Receipt for this view's `measurement_request()`: a dictionary with the request's
-            `"id"` and a `"metrics"` list holding one `{"id", "width", "height", "baseline"}`
-            entry per requested label, in request order, in SVG user units. Sizes are finite
-            and non-negative and `baseline` is at most `height`. `None` uses an earlier
-            completion or `browser`.
+            Measured label dimensions matching ``measurement_request()``: a dictionary with
+            the request ``"id"`` and a ``"metrics"`` list of
+            ``{"id", "width", "height", "baseline"}`` entries in SVG user units (finite,
+            non-negative, with ``baseline <= height``). Pass ``None`` to reuse an earlier
+            measurement or use ``browser``.
         browser : {'chromium'} or None, optional
-            Measure pending labels in headless Chromium. It cannot be combined with
-            `measurements`.
+            Measure pending labels in headless Chromium. Cannot be combined with
+            ``measurements``.
 
         Returns
         -------
         DiagramRender
-            The completed snapshot; later calls return the same snapshot.
+            The measured diagram render; subsequent calls return the same render.
 
-        # Errors
-        Returns `ValueError` for conflicting arguments, an unsupported browser,
-        stale/malformed receipts, changed measurements, or invalid label sources.
-        Returns `RuntimeError` while measurement is pending or native rendering
-        fails. Optional browser setup and execution errors propagate as Python
-        errors. Failed capture does not publish this view's completed snapshot;
-        child views already completed remain independently usable.
+        Raises
+        ------
+        ValueError
+            If arguments conflict, the browser is unsupported, or measurement data is invalid.
+        RuntimeError
+            If measurement is still pending or rendering fails.
+        TimeoutError
+            If headless browser measurement times out.
         """
     def outlined(self) -> DiagramRender:
         r"""
         Outline labels with the optional Python Typst compiler; no browser is used.
 
-        See [`Self`] for an example. The vector snapshot has its own completion
-        cell, shared by clones, and never changes an existing measured export.
+        The vector snapshot is cached independently of any browser-measured export and
+        never alters an existing measured snapshot.
 
-        # Errors
-        Returns `ValueError` if labels lack Typst sources or captured MathML has
-        no retained scene, `ImportError` if the optional `typst` package is absent,
-        or a Python error on compilation/rendering failure. Compiler exceptions
-        retain their Python cause via [`typst_export::compile_sources`].
+        Raises
+        ------
+        ValueError
+            If labels lack Typst sources or captured MathML has no retained scene.
+        ImportError
+            If the optional ``typst`` package is not installed.
+        RuntimeError
+            If Typst compilation or rendering fails (preserving the underlying cause).
         """
     def snapshot(self, *, browser: typing.Optional[builtins.str] = None) -> DiagramRender:
         r"""
-        Static export owner: completed measurement, optional Typst, then estimates.
+        Capture a static diagram render using completed measurements, optional Typst outlines,
+        or estimated label sizes.
 
-        Estimates use [`LabelSource::estimated_metrics`] at the request's fixed
-        9px STIX style. They never complete measurement; a later receipt replaces
-        them. See [`Self::to_svg`] for an export example.
+        Estimated label sizes use a fixed 9px STIX metric and do not finalize browser
+        measurement; a subsequent measurement replaces them.
 
         Parameters
         ----------
@@ -1274,22 +1275,28 @@ class DiagramView:
         DiagramRender
             The static snapshot.
 
-        # Errors
-        Propagates label validation, optional compiler, and rendering errors.
+        Raises
+        ------
+        ValueError, RuntimeError
+            If label validation, optional Typst compilation, or rendering fails.
         """
     def to_svg(self) -> builtins.str:
         r"""
-        Return a static single-page SVG; see [`Self`] for an example.
+        Return a static single-page SVG string.
 
-        # Errors
-        Propagates [`Self::snapshot`] errors and rejects multipage snapshots.
+        Raises
+        ------
+        ValueError, RuntimeError
+            If rendering fails or the snapshot contains multiple pages.
         """
     def to_svg_pages(self) -> builtins.list[builtins.str]:
         r"""
-        Return independent strings for all static pages; see [`Self`].
+        Return static SVG strings for all rendered pages.
 
-        # Errors
-        Propagates [`Self::snapshot`] errors.
+        Raises
+        ------
+        ValueError, RuntimeError
+            If snapshot generation or rendering fails.
         """
     def _widget_html(self, measurements: typing.Optional[dict] = None) -> builtins.str:
         r"""
@@ -1299,10 +1306,12 @@ class DiagramView:
         """
     def to_html(self) -> builtins.str:
         r"""
-        Return static HTML with its shared font resource; see [`Self`].
+        Return static HTML with its embedded font resource.
 
-        # Errors
-        Propagates [`Self::snapshot`] errors.
+        Raises
+        ------
+        ValueError, RuntimeError
+            If snapshot generation or rendering fails.
         """
     def save(self, output: builtins.str | os.PathLike | pathlib.Path) -> pathlib.Path:
         r"""
@@ -1323,44 +1332,58 @@ class DiagramView:
         pathlib.Path
             The written path, `output`.
 
-        # Errors
-        Propagates [`Self::snapshot`] errors, filesystem/export errors, and
-        invalid format/page-count errors. PDF/PNG need an outlined snapshot.
+        Raises
+        ------
+        ValueError, OSError, RuntimeError
+            If snapshot generation fails, writing the file fails, or the format/page count is
+            unsupported (PDF and PNG require an outlined snapshot).
         """
     def widget(self) -> typing.Any:
         r"""
-        Optional notebook dependencies are imported only when displaying a view.
-        The widget retains a clone of the backend owner until it is closed.
+        Build an interactive notebook widget for this view.
 
+        Optional notebook dependencies are imported only when displaying or constructing a
+        widget. The widget keeps the view alive until closed.
+
+        Examples
+        --------
         >>> from symbolica.community.graph import DotCodec, Graph
         >>> view = Graph.from_dot("graph { a -- b }", DotCodec.topology()).render()
         >>> widget = view.widget()  # Requires anywidget in this environment.
 
-        # Errors
-        Propagates font/request errors and Python import or widget setup errors.
+        Raises
+        ------
+        ImportError, RuntimeError
+            If required notebook dependencies are missing or widget setup fails.
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
         Static Jupyter bundle with an optional widget, respecting MIME filters.
-        See [`Self::widget`] for explicit notebook construction.
+        Use ``widget()`` for explicit notebook widget construction.
 
-        # Errors
-        Propagates widget setup and Python MIME protocol errors.
+        Raises
+        ------
+        RuntimeError
+            If widget setup or MIME bundle construction fails.
         """
     def _display_(self) -> typing.Any:
         r"""
-        Marimo adapter: retained widget when available, otherwise isolated HTML.
-        See [`Self::widget`] for explicit widget construction.
+        Marimo display hook returning an interactive widget when available, or isolated HTML.
+        Use ``widget()`` for explicit widget construction.
 
-        # Errors
-        Propagates widget errors and missing/failed Marimo imports or adapters.
+        Raises
+        ------
+        ImportError, RuntimeError
+            If Marimo is unavailable or widget setup fails.
         """
     def _mime_(self) -> typing.Any:
         r"""
-        Marimo MIME hook for [`Self::_display_`]; see [`Self::widget`].
+        Marimo MIME display hook delegating to ``_display_()`` (use ``widget()`` for explicit widget construction).
 
-        # Errors
-        Propagates display adapter and Python MIME protocol errors.
+        Raises
+        ------
+        ImportError, RuntimeError
+            If Marimo display setup or MIME conversion fails.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -2960,7 +2983,7 @@ class Graph:
         """
     def find_bond(self, *, subgraph: typing.Optional[Subgraph] = None, min_size: typing.Optional[builtins.int] = None, max_size: typing.Optional[builtins.int] = None) -> typing.Optional[Subgraph]:
         r"""
-        Find one native inclusion-minimal cutset within an inclusive size range.
+        Find one inclusion-minimal cutset within an inclusive size range.
 
         The bond is returned as in `all_bonds()`; which bond is found depends on the search
         order.
@@ -3048,7 +3071,7 @@ class Graph:
         """
     def all_cuts(self, source: typing.Sequence[builtins.int | builtins.str], target: typing.Sequence[builtins.int | builtins.str]) -> builtins.list[CutPartition]:
         r"""
-        Enumerate all native separating partitions between two disjoint, non-empty node groups.
+        Enumerate all separating partitions between two disjoint, non-empty node groups.
 
         Returns an empty list if no terminal-rooted partition exists (for example, when the graph
         contains live isolated nodes or components disconnected from both terminal groups).
@@ -3720,9 +3743,9 @@ class ImpredStream:
     r"""
     Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.
 
-    Backed directly by `linnet::ImpredLayoutSession`, supporting incremental
-    stepping, live crossing-free vertex dragging (`set_drag` / `clear_drag`),
-    dynamic vertex pinning (`set_pinned` / `clear_pins`), and cooling reheat.
+    Supports incremental stepping, live crossing-free vertex dragging
+    (`set_drag` / `clear_drag`), dynamic vertex pinning (`set_pinned` / `clear_pins`),
+    and cooling reheat.
     """
     @staticmethod
     def from_dot(dot: builtins.str, *, every: builtins.int = 4, steps: typing.Optional[builtins.int] = None, spacing: typing.Optional[builtins.float] = None, external_length: typing.Optional[builtins.float] = None) -> ImpredStream:
@@ -4567,7 +4590,7 @@ class LayoutSettings:
 @typing.final
 class LayoutStream:
     r"""
-    A synchronous iterator that advances the native force solver in batches.
+    A synchronous iterator that advances the force-layout solver in batches.
 
     Topology is fixed for the lifetime of the stream. Frames contain only
     coordinates and progress, so notebook viewers can retain their SVG elements.
@@ -4587,7 +4610,7 @@ class LayoutStream:
         r"""
         Start a force-layout preview from a single DOT graph.
 
-        This preview uses native graph geometry, without Typst label measurement
+        This preview uses the built-in graph geometry, without Typst label measurement
         or final edge-label relaxation. A new stream restarts from the same seed.
         Iterating yields the starting frame first, then one frame every `every`
         solver iterations, and stops after the frame whose `done` is true.
@@ -5070,7 +5093,7 @@ class OrientedCut:
     @property
     def right(self) -> Subgraph:
         r"""
-        The involution partners of the left half-edges; for a `CutPartition.boundary`, the
+        The opposite half-edges paired with the left half-edges; for a `CutPartition.boundary`, the
         target-side halves of the crossing edges. Equivalent to `side(False)`.
         """
     @property
@@ -5192,15 +5215,20 @@ class Plan:
         Parameters
         ----------
         run : Run or None
-            Execution controls shared with other executions, providing cancellation, progress
-            reporting and dispatch statistics. Cannot be combined with `parallel` or
-            `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.
+            Shared execution settings (cancellation, progress reporting, and dispatch
+            statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or
+            ``check_heredity``.
         parallel : bool or None
-            Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means
-            `False`.
+            Whether to search independent branches on several threads. The output order is
+            the same as for a sequential search; builds without threads, such as WebAssembly,
+            always search sequentially. `None` (the default) searches sequentially. Cannot be
+            combined with `run`.
         check_heredity : bool or None
-            Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)
-            means `False`.
+            Debugging aid for the pruning hooks: keep searching past states rejected by
+            `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook
+            later accepts a refinement of a rejected state, which means the hook is not
+            hereditary. Built-in restrictions still prune. `None` (the default) performs no
+            such check. Cannot be combined with `run`.
 
         Returns
         -------
@@ -5232,15 +5260,20 @@ class Plan:
         Parameters
         ----------
         run : Run or None
-            Execution controls shared with other executions, providing cancellation, progress
-            reporting and dispatch statistics. Cannot be combined with `parallel` or
-            `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.
+            Shared execution settings (cancellation, progress reporting, and dispatch
+            statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or
+            ``check_heredity``.
         parallel : bool or None
-            Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means
-            `False`.
+            Whether to search independent branches on several threads. The output order is
+            the same as for a sequential search; builds without threads, such as WebAssembly,
+            always search sequentially. `None` (the default) searches sequentially. Cannot be
+            combined with `run`.
         check_heredity : bool or None
-            Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)
-            means `False`.
+            Debugging aid for the pruning hooks: keep searching past states rejected by
+            `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook
+            later accepts a refinement of a rejected state, which means the hook is not
+            hereditary. Built-in restrictions still prune. `None` (the default) performs no
+            such check. Cannot be combined with `run`.
 
         Returns
         -------
@@ -5267,15 +5300,20 @@ class Plan:
         Parameters
         ----------
         run : Run or None
-            Execution controls shared with other executions, providing cancellation, progress
-            reporting and dispatch statistics. Cannot be combined with `parallel` or
-            `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.
+            Shared execution settings (cancellation, progress reporting, and dispatch
+            statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or
+            ``check_heredity``.
         parallel : bool or None
-            Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means
-            `False`.
+            Whether to search independent branches on several threads. The output order is
+            the same as for a sequential search; builds without threads, such as WebAssembly,
+            always search sequentially. `None` (the default) searches sequentially. Cannot be
+            combined with `run`.
         check_heredity : bool or None
-            Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)
-            means `False`.
+            Debugging aid for the pruning hooks: keep searching past states rejected by
+            `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook
+            later accepts a refinement of a rejected state, which means the hook is not
+            hereditary. Built-in restrictions still prune. `None` (the default) performs no
+            such check. Cannot be combined with `run`.
 
         Returns
         -------
@@ -5680,7 +5718,7 @@ class GenerationDiagramView:
         """
     def graph(self) -> Graph:
         r"""
-        Materialize the current state, omitting open slots and using None for unknown keys.
+        Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.
 
         Edges carry their resolved particle field or None (also for a class), nodes
         carry their rule once it is unique, and leg half-edges carry their label.
@@ -5696,7 +5734,7 @@ class GenerationDiagramView:
         """
     def complete_graph(self) -> typing.Optional[Graph]:
         r"""
-        Materialize a fully assigned graph; None before the Complete stage.
+        Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.
 
         The graph has the same data layout as `Diagram.graph()`.
 
@@ -6024,7 +6062,7 @@ class DressingView:
         """
     def graph(self) -> Graph:
         r"""
-        Materialize the current state, omitting open slots and using None for unknown keys.
+        Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.
 
         Edges carry their resolved particle field or None (also for a class), nodes
         carry their rule once it is unique, and leg half-edges carry their label.
@@ -6040,7 +6078,7 @@ class DressingView:
         """
     def complete_graph(self) -> typing.Optional[Graph]:
         r"""
-        Materialize a fully assigned graph; None before the Complete stage.
+        Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.
 
         The graph has the same data layout as `Diagram.graph()`.
 
@@ -7154,7 +7192,7 @@ class NodeValue:
 @typing.final
 class SkeletonView:
     r"""
-    An untyped topology, borrowed during a callback or retained as compact owned data.
+    An untyped diagram topology.
     """
     @property
     def stage(self) -> GenerationStage:
@@ -7465,7 +7503,7 @@ class SkeletonView:
         """
     def graph(self) -> Graph:
         r"""
-        Materialize the current state, omitting open slots and using None for unknown keys.
+        Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.
 
         Edges carry their resolved particle field or None (also for a class), nodes
         carry their rule once it is unique, and leg half-edges carry their label.
@@ -7481,7 +7519,7 @@ class SkeletonView:
         """
     def complete_graph(self) -> typing.Optional[Graph]:
         r"""
-        Materialize a fully assigned graph; None before the Complete stage.
+        Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.
 
         The graph has the same data layout as `Diagram.graph()`.
 
@@ -7767,7 +7805,7 @@ class Run:
         Parameters
         ----------
         parallel : bool
-            Search independent subtrees on the native thread pool. Output order is the same as
+            Search independent subtrees on several threads. Output order is the same as
             for a sequential run; builds without threads (such as WebAssembly) stay sequential.
             Defaults to `False`.
         check_heredity : bool
@@ -7788,7 +7826,7 @@ class Run:
         r"""
         Request cancellation of every execution using this `Run`.
 
-        Executions stop at their next native check, between individual predicate calls or
+        Executions stop at their next cancellation check, between individual predicate calls or
         after a batch; streams then end with `aborted` set and counts report `complete=False`.
         Cancellation cannot be undone; create a new `Run` for further executions.
         """
@@ -7818,7 +7856,7 @@ class Skeleton:
         """
     def graph(self) -> Graph:
         r"""
-        Materialize this skeleton as a new `Graph`.
+        Build a new `Graph` from this skeleton.
 
         Edge data is `None` because no field is assigned yet; external legs are dangling
         half-edges whose data is the leg label, and paired half-edges carry `None`.
@@ -7914,7 +7952,10 @@ class Stroke:
 @typing.final
 class Structure:
     r"""
-    Restrictions decided by topology alone. Defaults are the native Structure defaults.
+    Restrictions on the shape of the generated graphs, independent of which fields they carry.
+
+    `Structure()` allows any number of bridges but no self-loops and no zero-flow edges, and
+    sets no vertex bound beyond the one implied by the loop order.
     """
     @property
     def bridges(self) -> Bridges:
@@ -7938,13 +7979,17 @@ class Structure:
         """
     def __new__(cls, *, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = False, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None) -> Structure:
         r"""
-        Create topology restrictions; omitted arguments keep the native defaults.
+        Create shape restrictions for generated graphs.
+
+        By default any number of bridges is allowed, self-loops and zero-flow edges are
+        forbidden, and only the loop order bounds the number of vertices.
 
         Parameters
         ----------
         bridges : Bridges or None
-            Bridge (one-particle reducibility) policy. `None` (the default) is
-            `Bridges.any()`, which allows any number of bridges.
+            How many bridges a graph may contain, a bridge being an internal edge whose removal
+            disconnects the graph; `Bridges.one_pi()` keeps only one-particle-irreducible
+            graphs. `None` (the default) allows any number of bridges, like `Bridges.any()`.
         self_loops : bool
             Whether an internal edge may start and end at the same vertex. Defaults to `False`.
         zero_flow_edges : bool
@@ -7958,9 +8003,10 @@ class Structure:
     @staticmethod
     def one_pi() -> Structure:
         r"""
-        Restrictions with `Bridges.one_pi()` and every other field at its default.
+        Restrictions that keep only one-particle-irreducible graphs, which contain no bridge.
 
-        Self-loops and zero-flow edges stay forbidden and no vertex bound is set.
+        Equivalent to `Structure(bridges=Bridges.one_pi())`: self-loops and zero-flow edges stay
+        forbidden and no vertex bound is set.
         """
 
 @typing.final
@@ -7987,8 +8033,7 @@ class Subgraph:
     @property
     def size(self) -> builtins.int:
         r"""
-        Number of selectable atoms in the owner graph: all of its half-edges plus its nodes
-        without incident half-edges.
+        Total number of selectable elements in the graph: all half-edges plus isolated nodes.
 
         This is the universe `complement()` is taken in; `len(subgraph)` counts the selected
         atoms instead.
@@ -8032,7 +8077,7 @@ class Subgraph:
         """
     def isolated_node_indices(self) -> builtins.list[builtins.int]:
         r"""
-        Return the explicitly selected zero-crown node indices.
+        Return the indices of explicitly selected isolated nodes.
         """
     def includes_node(self, node: builtins.int) -> builtins.bool:
         r"""
@@ -8589,7 +8634,7 @@ class TraversalTree:
 @typing.final
 class TypstBind:
     r"""
-    A Typst function partially applied through its native `.with` method.
+    A Typst function with some arguments pre-applied.
     """
     def call(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstCall:
         r"""
@@ -8818,7 +8863,7 @@ class DirectionBasis(enum.Enum):
     """
     Underlying = ...
     r"""
-    Follow the source/sink roles stored by the half-edge involution.
+    Follow each edge's intrinsic source-to-sink direction.
     """
     Superficial = ...
     r"""

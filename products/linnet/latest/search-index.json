@@ -2014,10 +2014,10 @@
   },
   {
     "title": "symbolica.community.graph.Countable",
-    "summary": "A native rule/propagator/chord/closed-line count selector.",
+    "summary": "What a count constraint counts: vertices of given rules, propagators, chords or closed lines.",
     "href": "reference/python/linnet-graph/Countable/",
     "kind": "python-api",
-    "text": "A native rule/propagator/chord/closed-line count selector. A native rule/propagator/chord/closed-line count selector. class Countable:"
+    "text": "What a count constraint counts: vertices of given rules, propagators, chords or closed lines. What a count constraint counts: vertices of given rules, propagators, chords or closed lines. class Countable:"
   },
   {
     "title": "symbolica.community.graph.Countable.vertices",
@@ -2298,10 +2298,10 @@
   },
   {
     "title": "symbolica.community.graph.Diagram.rules",
-    "summary": "Rule index of each vertex in native vertex order, without materializing a graph.",
+    "summary": "Vertex rule indices in vertex order, without building a full Graph.",
     "href": "reference/python/linnet-graph/Diagram/#exports-diagram-rules-method",
     "kind": "python-api",
-    "text": "Rule index of each vertex in native vertex order, without materializing a graph.\n\nA rule index is the position of the vertex rule in the `vertices` list given to\n`Theory`. def rules(self) -> list[int]:"
+    "text": "Vertex rule indices in vertex order, without building a full `Graph`.\n\nA rule index is the position of the vertex rule in the `vertices` list given to\n`Theory`. def rules(self) -> list[int]:"
   },
   {
     "title": "symbolica.community.graph.Diagram.edges",
@@ -2326,10 +2326,10 @@
   },
   {
     "title": "symbolica.community.graph.Diagram.graph",
-    "summary": "Materialize this diagram as a new Graph.",
+    "summary": "Build a new Graph from this diagram.",
     "href": "reference/python/linnet-graph/Diagram/#exports-diagram-graph-method",
     "kind": "python-api",
-    "text": "Materialize this diagram as a new `Graph`.\n\nEdge data is the field key, node data is the vertex's rule index, the dangling\nhalf-edge of each external leg carries its label, and paired half-edges carry `None`.\nDirected edges point from the outgoing to the incoming stub.\n\nRaises\n------\nReferenceError\n    If the diagram was cleared by garbage collection. def graph(self) -> Graph:"
+    "text": "Build a new `Graph` from this diagram.\n\nEdge data is the field key, node data is the vertex's rule index, the dangling\nhalf-edge of each external leg carries its label, and paired half-edges carry `None`.\nDirected edges point from the outgoing to the incoming stub.\n\nRaises\n------\nReferenceError\n    If the diagram was cleared by garbage collection. def graph(self) -> Graph:"
   },
   {
     "title": "symbolica.community.graph.Diagram.render",
@@ -2354,17 +2354,17 @@
   },
   {
     "title": "symbolica.community.graph.Diagram.canonical_form",
-    "summary": "Hashable native canonical words and key tables; no graph materialization is needed.",
+    "summary": "Hashable canonical representation of this diagram for deduplication or dictionary keys, without building a full Graph.",
     "href": "reference/python/linnet-graph/Diagram/#exports-diagram-canonical-form-method",
     "kind": "python-api",
-    "text": "Hashable native canonical words and key tables; no graph materialization is needed. def canonical_form(self) -> tuple[tuple[int, ...], tuple[int, ...], tuple[_Key, ...], tuple[tuple[Any, ...], ...]]:"
+    "text": "Hashable canonical representation of this diagram for deduplication or dictionary keys, without building a full `Graph`. def canonical_form(self) -> tuple[tuple[int, ...], tuple[int, ...], tuple[_Key, ...], tuple[tuple[Any, ...], ...]]:"
   },
   {
     "title": "symbolica.community.graph.DiagramRender",
-    "summary": "An immutable native SVG rendering with file exports and notebook display.",
+    "summary": "A rendered SVG diagram with file export and notebook display helpers.",
     "href": "reference/python/linnet-graph/DiagramRender/",
     "kind": "python-api",
-    "text": "An immutable native SVG rendering with file exports and notebook display. An immutable native SVG rendering with file exports and notebook display.\nGeometry and typeset labels are captured when the result is created. class DiagramRender:"
+    "text": "A rendered SVG diagram with file export and notebook display helpers. A rendered SVG diagram with file export and notebook display helpers.\nGeometry and typeset labels are captured when the result is created. class DiagramRender:"
   },
   {
     "title": "symbolica.community.graph.DiagramRender.diagrams",
@@ -2445,59 +2445,59 @@
   },
   {
     "title": "symbolica.community.graph.DiagramView",
-    "summary": "A resolved drawing with static exports and optional browser measurements.",
+    "summary": "A diagram view supporting notebook display, static exports, and browser label measurement.",
     "href": "reference/python/linnet-graph/DiagramView/",
     "kind": "python-api",
-    "text": "A resolved drawing with static exports and optional browser measurements. A resolved drawing with static exports and optional browser measurements.\n\nClones retain the same scenes, receipt identity, and completion cells. A\nwidget and its caller therefore observe the same completed snapshot. Each\nfreshly constructed view has a new identity; receipts belong to that view,\nand a completed view rejects different measurements. SVG/HTML exports are\nimmutable snapshots and never trigger implicit remeasurement.\n\nWith the generic graph bindings installed:\n\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> graph = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology())\n>>> view = graph.render()\n>>> static = view.snapshot()  # Complete static output with default settings.\n>>> svg = static.to_svg()\n>>> measured = view.measured(browser=\"chromium\")  # Explicit Playwright capture.\n>>> outlined = view.outlined()  # Optional typst-py vector labels.\n>>> static.to_svg() == svg  # Earlier snapshots remain immutable.\nTrue class DiagramView:"
+    "text": "A diagram view supporting notebook display, static exports, and browser label measurement. A diagram view supporting notebook display, static exports, and browser label measurement.\n\nCopies of a view share their completed measurement state, so a notebook widget and\nPython code holding the same view observe the same completed snapshot. Static SVG and\nHTML exports never trigger remeasurement.\n\nExamples\n--------\nWith the generic graph bindings installed:\n\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> graph = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology())\n>>> view = graph.render()\n>>> static = view.snapshot()  # Static output with default settings.\n>>> svg = static.to_svg()\n>>> measured = view.measured(browser=\"chromium\")  # Headless browser measurement.\n>>> outlined = view.outlined()  # Vector labels via the optional typst package.\n>>> static.to_svg() == svg\nTrue class DiagramView:"
   },
   {
     "title": "symbolica.community.graph.DiagramView.diagrams",
-    "summary": "Configured child views for a collection, retaining their original scenes.",
+    "summary": "Child views of a multi-diagram view, sharing measurement state with the parent.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-diagrams-getter",
     "kind": "python-api",
-    "text": "Configured child views for a collection, retaining their original scenes.\nSee [`Self`] for an example. Returned clones share child completion state. def diagrams(self) -> list[DiagramView]:"
+    "text": "Child views of a multi-diagram view, sharing measurement state with the parent. def diagrams(self) -> list[DiagramView]:"
   },
   {
     "title": "symbolica.community.graph.DiagramView.measurement_request",
-    "summary": "The exact ordered MathML probes, fixed font, and receipt identity.",
+    "summary": "Return the label measurement request for external browser measurement.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-measurement-request-method",
     "kind": "python-api",
-    "text": "The exact ordered MathML probes, fixed font, and receipt identity.\n\nSee [`Self`] for the measurement lifecycle. A receipt must echo this\nrequest's `id` and contain one finite, nonnegative rectangle per label in\nrequest order. All dimensions and the baseline are SVG user units (points).\n\n# Errors\nReturns a Python error if bundled font loading, hashing, or request\nserialization fails. No browser or notebook dependency is imported here. def measurement_request(self) -> dict:"
+    "text": "Return the label measurement request for external browser measurement.\n\nReturns a dictionary containing the request ``\"id\"``, ordered MathML ``\"labels\"``,\nfont metadata, and coordinate system (SVG user units / points). Pass the matching\nmeasurement results back to ``measured(measurements=...)``.\n\nRaises\n------\nRuntimeError\n    If loading the bundled font or serializing the measurement request fails. def measurement_request(self) -> dict:"
   },
   {
     "title": "symbolica.community.graph.DiagramView.measured",
-    "summary": "Obtain a completed immutable snapshot, or explicitly measure using Chromium.",
+    "summary": "Return the completed browser-measured render, or measure labels now using Chromium.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-measured-method",
     "kind": "python-api",
-    "text": "Obtain a completed immutable snapshot, or explicitly measure using Chromium.\n\nSee [`Self`] for an example. Calling without arguments reuses completion;\npending labels need either an external receipt or explicit browser mode.\nThe same receipt is idempotent, including through a retained clone.\nNotebook widgets allow 15 seconds for font-resource transfer, followed by\na separate five-second browser layout deadline. Explicit Chromium capture\nhas the font inline and a five-second measurement deadline; expiry raises\nPython `TimeoutError`. Widgets retain static output on either timeout.\n\nParameters\n----------\nmeasurements : dict or None, optional\n    Receipt for this view's `measurement_request()`: a dictionary with the request's\n    `\"id\"` and a `\"metrics\"` list holding one `{\"id\", \"width\", \"height\", \"baseline\"}`\n    entry per requested label, in request order, in SVG user units. Sizes are finite\n    and non-negative and `baseline` is at most `height`. `None` uses an earlier\n    completion or `browser`.\nbrowser : {'chromium'} or None, optional\n    Measure pending labels in headless Chromium. It cannot be combined with\n    `measurements`.\n\nReturns\n-------\nDiagramRender\n    The completed snapshot; later calls return the same snapshot.\n\n# Errors\nReturns `ValueError` for conflicting arguments, an unsupported browser,\nstale/malformed receipts, changed measurements, or invalid label sources.\nReturns `RuntimeError` while measurement is pending or native rendering\nfails. Optional browser setup and execution errors propagate as Python\nerrors. Failed capture does not publish this view's completed snapshot;\nchild views already completed remain independently usable. def measured(self, measurements: Optional[dict] = None, *, browser: Optional[str] = None) -> DiagramRender:"
+    "text": "Return the completed browser-measured render, or measure labels now using Chromium.\n\nCalling without arguments returns an already completed measurement. If labels have\nnot been measured yet, supply either ``measurements`` (from ``measurement_request()``)\nor ``browser=\"chromium\"`` to measure them in headless Chromium (5-second timeout,\nraising ``TimeoutError`` on expiry).\n\nParameters\n----------\nmeasurements : dict or None, optional\n    Measured label dimensions matching ``measurement_request()``: a dictionary with\n    the request ``\"id\"`` and a ``\"metrics\"`` list of\n    ``{\"id\", \"width\", \"height\", \"baseline\"}`` entries in SVG user units (finite,\n    non-negative, with ``baseline <= height``). Pass ``None`` to reuse an earlier\n    measurement or use ``browser``.\nbrowser : {'chromium'} or None, optional\n    Measure pending labels in headless Chromium. Cannot be combined with\n    ``measurements``.\n\nReturns\n-------\nDiagramRender\n    The measured diagram render; subsequent calls return the same render.\n\nRaises\n------\nValueError\n    If arguments conflict, the browser is unsupported, or measurement data is invalid.\nRuntimeError\n    If measurement is still pending or rendering fails.\nTimeoutError\n    If headless browser measurement times out. def measured(self, measurements: Optional[dict] = None, *, browser: Optional[str] = None) -> DiagramRender:"
   },
   {
     "title": "symbolica.community.graph.DiagramView.outlined",
     "summary": "Outline labels with the optional Python Typst compiler; no browser is used.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-outlined-method",
     "kind": "python-api",
-    "text": "Outline labels with the optional Python Typst compiler; no browser is used.\n\nSee [`Self`] for an example. The vector snapshot has its own completion\ncell, shared by clones, and never changes an existing measured export.\n\n# Errors\nReturns `ValueError` if labels lack Typst sources or captured MathML has\nno retained scene, `ImportError` if the optional `typst` package is absent,\nor a Python error on compilation/rendering failure. Compiler exceptions\nretain their Python cause via [`typst_export::compile_sources`]. def outlined(self) -> DiagramRender:"
+    "text": "Outline labels with the optional Python Typst compiler; no browser is used.\n\nThe vector snapshot is cached independently of any browser-measured export and\nnever alters an existing measured snapshot.\n\nRaises\n------\nValueError\n    If labels lack Typst sources or captured MathML has no retained scene.\nImportError\n    If the optional ``typst`` package is not installed.\nRuntimeError\n    If Typst compilation or rendering fails (preserving the underlying cause). def outlined(self) -> DiagramRender:"
   },
   {
     "title": "symbolica.community.graph.DiagramView.snapshot",
-    "summary": "Static export owner: completed measurement, optional Typst, then estimates.",
+    "summary": "Capture a static diagram render using completed measurements, optional Typst outlines,",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-snapshot-method",
     "kind": "python-api",
-    "text": "Static export owner: completed measurement, optional Typst, then estimates.\n\nEstimates use [`LabelSource::estimated_metrics`] at the request's fixed\n9px STIX style. They never complete measurement; a later receipt replaces\nthem. See [`Self::to_svg`] for an export example.\n\nParameters\n----------\nbrowser : {'chromium'} or None, optional\n    Measure pending labels in headless Chromium, as `measured(browser=...)` does.\n    `None` uses a completed measurement, then outlined Typst labels when the optional\n    `typst` package is available, then estimated label sizes.\n\nReturns\n-------\nDiagramRender\n    The static snapshot.\n\n# Errors\nPropagates label validation, optional compiler, and rendering errors. def snapshot(self, *, browser: Optional[str] = None) -> DiagramRender:"
+    "text": "Capture a static diagram render using completed measurements, optional Typst outlines,\nor estimated label sizes.\n\nEstimated label sizes use a fixed 9px STIX metric and do not finalize browser\nmeasurement; a subsequent measurement replaces them.\n\nParameters\n----------\nbrowser : {'chromium'} or None, optional\n    Measure pending labels in headless Chromium, as `measured(browser=...)` does.\n    `None` uses a completed measurement, then outlined Typst labels when the optional\n    `typst` package is available, then estimated label sizes.\n\nReturns\n-------\nDiagramRender\n    The static snapshot.\n\nRaises\n------\nValueError, RuntimeError\n    If label validation, optional Typst compilation, or rendering fails. def snapshot(self, *, browser: Optional[str] = None) -> DiagramRender:"
   },
   {
     "title": "symbolica.community.graph.DiagramView.to_svg",
-    "summary": "Return a static single-page SVG; see [Self] for an example.",
+    "summary": "Return a static single-page SVG string.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-to-svg-method",
     "kind": "python-api",
-    "text": "Return a static single-page SVG; see [`Self`] for an example.\n\n# Errors\nPropagates [`Self::snapshot`] errors and rejects multipage snapshots. def to_svg(self) -> str:"
+    "text": "Return a static single-page SVG string.\n\nRaises\n------\nValueError, RuntimeError\n    If rendering fails or the snapshot contains multiple pages. def to_svg(self) -> str:"
   },
   {
     "title": "symbolica.community.graph.DiagramView.to_svg_pages",
-    "summary": "Return independent strings for all static pages; see [Self].",
+    "summary": "Return static SVG strings for all rendered pages.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-to-svg-pages-method",
     "kind": "python-api",
-    "text": "Return independent strings for all static pages; see [`Self`].\n\n# Errors\nPropagates [`Self::snapshot`] errors. def to_svg_pages(self) -> list[str]:"
+    "text": "Return static SVG strings for all rendered pages.\n\nRaises\n------\nValueError, RuntimeError\n    If snapshot generation or rendering fails. def to_svg_pages(self) -> list[str]:"
   },
   {
     "title": "symbolica.community.graph.DiagramView._widget_html",
@@ -2508,45 +2508,45 @@
   },
   {
     "title": "symbolica.community.graph.DiagramView.to_html",
-    "summary": "Return static HTML with its shared font resource; see [Self].",
+    "summary": "Return static HTML with its embedded font resource.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-to-html-method",
     "kind": "python-api",
-    "text": "Return static HTML with its shared font resource; see [`Self`].\n\n# Errors\nPropagates [`Self::snapshot`] errors. def to_html(self) -> str:"
+    "text": "Return static HTML with its embedded font resource.\n\nRaises\n------\nValueError, RuntimeError\n    If snapshot generation or rendering fails. def to_html(self) -> str:"
   },
   {
     "title": "symbolica.community.graph.DiagramView.save",
     "summary": "Save a static snapshot, selecting the format by suffix.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-save-method",
     "kind": "python-api",
-    "text": "Save a static snapshot, selecting the format by suffix.\n\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> view = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology()).render()\n>>> path = view.save(\"diagram.svg\")\n\nParameters\n----------\noutput : str or os.PathLike[str]\n    Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects\n    the format, as in `DiagramRender.save`.\n\nReturns\n-------\npathlib.Path\n    The written path, `output`.\n\n# Errors\nPropagates [`Self::snapshot`] errors, filesystem/export errors, and\ninvalid format/page-count errors. PDF/PNG need an outlined snapshot. def save(self, output: str | os.PathLike | pathlib.Path) -> pathlib.Path:"
+    "text": "Save a static snapshot, selecting the format by suffix.\n\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> view = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology()).render()\n>>> path = view.save(\"diagram.svg\")\n\nParameters\n----------\noutput : str or os.PathLike[str]\n    Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects\n    the format, as in `DiagramRender.save`.\n\nReturns\n-------\npathlib.Path\n    The written path, `output`.\n\nRaises\n------\nValueError, OSError, RuntimeError\n    If snapshot generation fails, writing the file fails, or the format/page count is\n    unsupported (PDF and PNG require an outlined snapshot). def save(self, output: str | os.PathLike | pathlib.Path) -> pathlib.Path:"
   },
   {
     "title": "symbolica.community.graph.DiagramView.widget",
-    "summary": "Optional notebook dependencies are imported only when displaying a view.",
+    "summary": "Build an interactive notebook widget for this view.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-widget-method",
     "kind": "python-api",
-    "text": "Optional notebook dependencies are imported only when displaying a view.\nThe widget retains a clone of the backend owner until it is closed.\n\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> view = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology()).render()\n>>> widget = view.widget()  # Requires anywidget in this environment.\n\n# Errors\nPropagates font/request errors and Python import or widget setup errors. def widget(self) -> Any:"
+    "text": "Build an interactive notebook widget for this view.\n\nOptional notebook dependencies are imported only when displaying or constructing a\nwidget. The widget keeps the view alive until closed.\n\nExamples\n--------\n>>> from symbolica.community.graph import DotCodec, Graph\n>>> view = Graph.from_dot(\"graph { a -- b }\", DotCodec.topology()).render()\n>>> widget = view.widget()  # Requires anywidget in this environment.\n\nRaises\n------\nImportError, RuntimeError\n    If required notebook dependencies are missing or widget setup fails. def widget(self) -> Any:"
   },
   {
     "title": "symbolica.community.graph.DiagramView._repr_mimebundle_",
     "summary": "Static Jupyter bundle with an optional widget, respecting MIME filters.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-repr-mimebundle-method",
     "kind": "python-api",
-    "text": "Static Jupyter bundle with an optional widget, respecting MIME filters.\nSee [`Self::widget`] for explicit notebook construction.\n\n# Errors\nPropagates widget setup and Python MIME protocol errors. def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:"
+    "text": "Static Jupyter bundle with an optional widget, respecting MIME filters.\nUse ``widget()`` for explicit notebook widget construction.\n\nRaises\n------\nRuntimeError\n    If widget setup or MIME bundle construction fails. def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:"
   },
   {
     "title": "symbolica.community.graph.DiagramView._display_",
-    "summary": "Marimo adapter: retained widget when available, otherwise isolated HTML.",
+    "summary": "Marimo display hook returning an interactive widget when available, or isolated HTML.",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-display-method",
     "kind": "python-api",
-    "text": "Marimo adapter: retained widget when available, otherwise isolated HTML.\nSee [`Self::widget`] for explicit widget construction.\n\n# Errors\nPropagates widget errors and missing/failed Marimo imports or adapters. def _display_(self) -> Any:"
+    "text": "Marimo display hook returning an interactive widget when available, or isolated HTML.\nUse ``widget()`` for explicit widget construction.\n\nRaises\n------\nImportError, RuntimeError\n    If Marimo is unavailable or widget setup fails. def _display_(self) -> Any:"
   },
   {
     "title": "symbolica.community.graph.DiagramView._mime_",
-    "summary": "Marimo MIME hook for [Self::_display_]; see [Self::widget].",
+    "summary": "Marimo MIME display hook delegating to _display_() (use widget() for explicit widget construction).",
     "href": "reference/python/linnet-graph/DiagramView/#exports-diagramview-mime-method",
     "kind": "python-api",
-    "text": "Marimo MIME hook for [`Self::_display_`]; see [`Self::widget`].\n\n# Errors\nPropagates display adapter and Python MIME protocol errors. def _mime_(self) -> Any:"
+    "text": "Marimo MIME display hook delegating to ``_display_()`` (use ``widget()`` for explicit widget construction).\n\nRaises\n------\nImportError, RuntimeError\n    If Marimo display setup or MIME conversion fails. def _mime_(self) -> Any:"
   },
   {
     "title": "symbolica.community.graph.DiagramView.__repr__",
@@ -2592,10 +2592,10 @@
   },
   {
     "title": "symbolica.community.graph.DirectionBasis.Underlying",
-    "summary": "Follow the source/sink roles stored by the half-edge involution.",
+    "summary": "Follow each edge's intrinsic source-to-sink direction.",
     "href": "reference/python/linnet-graph/DirectionBasis/#exports-directionbasis-underlying-variant",
     "kind": "python-api",
-    "text": "Follow the source/sink roles stored by the half-edge involution."
+    "text": "Follow each edge's intrinsic source-to-sink direction."
   },
   {
     "title": "symbolica.community.graph.DirectionBasis.Superficial",
@@ -3402,10 +3402,10 @@
   },
   {
     "title": "symbolica.community.graph.Graph.find_bond",
-    "summary": "Find one native inclusion-minimal cutset within an inclusive size range.",
+    "summary": "Find one inclusion-minimal cutset within an inclusive size range.",
     "href": "reference/python/linnet-graph/Graph/#exports-graph-find-bond-method",
     "kind": "python-api",
-    "text": "Find one native inclusion-minimal cutset within an inclusive size range.\n\nThe bond is returned as in `all_bonds()`; which bond is found depends on the search\norder.\n\nParameters\n----------\nsubgraph : Subgraph or None, optional\n    Restrict the computation to this selection of the graph at its current revision.\n    Defaults to None, the whole graph.\nmin_size : int or None, optional\n    Smallest accepted bond size. Defaults to None, meaning 1.\nmax_size : int or None, optional\n    Largest accepted bond size. Defaults to None, meaning unbounded.\n\nReturns\n-------\nSubgraph or None\n    One bond within the size range, or None if none exists.\n\nRaises\n------\nValueError\n    If `min_size` is 0, exceeds `max_size`, or `subgraph` is a live selection of a\n    different graph.\nReferenceError\n    If `subgraph` is stale because its graph was cleared or its topology changed (for\n    example by a mutation or `set_orientation`) after it was created. def find_bond(self, *, subgraph: Optional[Subgraph] = None, min_size: Optional[int] = None, max_size: Optional[int] = None) -> Optional[Subgraph]:"
+    "text": "Find one inclusion-minimal cutset within an inclusive size range.\n\nThe bond is returned as in `all_bonds()`; which bond is found depends on the search\norder.\n\nParameters\n----------\nsubgraph : Subgraph or None, optional\n    Restrict the computation to this selection of the graph at its current revision.\n    Defaults to None, the whole graph.\nmin_size : int or None, optional\n    Smallest accepted bond size. Defaults to None, meaning 1.\nmax_size : int or None, optional\n    Largest accepted bond size. Defaults to None, meaning unbounded.\n\nReturns\n-------\nSubgraph or None\n    One bond within the size range, or None if none exists.\n\nRaises\n------\nValueError\n    If `min_size` is 0, exceeds `max_size`, or `subgraph` is a live selection of a\n    different graph.\nReferenceError\n    If `subgraph` is stale because its graph was cleared or its topology changed (for\n    example by a mutation or `set_orientation`) after it was created. def find_bond(self, *, subgraph: Optional[Subgraph] = None, min_size: Optional[int] = None, max_size: Optional[int] = None) -> Optional[Subgraph]:"
   },
   {
     "title": "symbolica.community.graph.Graph.all_cycles",
@@ -3423,10 +3423,10 @@
   },
   {
     "title": "symbolica.community.graph.Graph.all_cuts",
-    "summary": "Enumerate all native separating partitions between two disjoint, non-empty node groups.",
+    "summary": "Enumerate all separating partitions between two disjoint, non-empty node groups.",
     "href": "reference/python/linnet-graph/Graph/#exports-graph-all-cuts-method",
     "kind": "python-api",
-    "text": "Enumerate all native separating partitions between two disjoint, non-empty node groups.\n\nReturns an empty list if no terminal-rooted partition exists (for example, when the graph\ncontains live isolated nodes or components disconnected from both terminal groups).\nDisconnected terminal-rooted components yield a partition with an empty boundary.\n\nResults are sorted by the half-edge indices of the source side, boundary and target\nside.\n\nParameters\n----------\nsource : typing.Sequence[int | str]\n    Indices or names of the source-side terminal nodes.\ntarget : typing.Sequence[int | str]\n    Indices or names of the target-side terminal nodes.\n\nReturns\n-------\nlist[CutPartition]\n    The separating partitions.\n\nRaises\n------\nValueError\n    If a group is empty, the groups overlap, a terminal has no incident half-edge, or a\n    group has no boundary half-edge.\nIndexError\n    If a node index is out of range.\nKeyError\n    If a name matches no node. def all_cuts(self, source: Sequence[int | str], target: Sequence[int | str]) -> list[CutPartition]:"
+    "text": "Enumerate all separating partitions between two disjoint, non-empty node groups.\n\nReturns an empty list if no terminal-rooted partition exists (for example, when the graph\ncontains live isolated nodes or components disconnected from both terminal groups).\nDisconnected terminal-rooted components yield a partition with an empty boundary.\n\nResults are sorted by the half-edge indices of the source side, boundary and target\nside.\n\nParameters\n----------\nsource : typing.Sequence[int | str]\n    Indices or names of the source-side terminal nodes.\ntarget : typing.Sequence[int | str]\n    Indices or names of the target-side terminal nodes.\n\nReturns\n-------\nlist[CutPartition]\n    The separating partitions.\n\nRaises\n------\nValueError\n    If a group is empty, the groups overlap, a terminal has no incident half-edge, or a\n    group has no boundary half-edge.\nIndexError\n    If a node index is out of range.\nKeyError\n    If a name matches no node. def all_cuts(self, source: Sequence[int | str], target: Sequence[int | str]) -> list[CutPartition]:"
   },
   {
     "title": "symbolica.community.graph.Graph.add_node",
@@ -3636,7 +3636,7 @@
     "summary": "Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.",
     "href": "reference/python/linnet-graph/ImpredStream/",
     "kind": "python-api",
-    "text": "Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets. Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.\n\nBacked directly by `linnet::ImpredLayoutSession`, supporting incremental\nstepping, live crossing-free vertex dragging (`set_drag` / `clear_drag`),\ndynamic vertex pinning (`set_pinned` / `clear_pins`), and cooling reheat. class ImpredStream:"
+    "text": "Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets. Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.\n\nSupports incremental stepping, live crossing-free vertex dragging\n(`set_drag` / `clear_drag`), dynamic vertex pinning (`set_pinned` / `clear_pins`),\nand cooling reheat. class ImpredStream:"
   },
   {
     "title": "symbolica.community.graph.ImpredStream.from_dot",
@@ -3927,10 +3927,10 @@
   },
   {
     "title": "symbolica.community.graph.LayoutStream",
-    "summary": "A synchronous iterator that advances the native force solver in batches.",
+    "summary": "A synchronous iterator that advances the force-layout solver in batches.",
     "href": "reference/python/linnet-graph/LayoutStream/",
     "kind": "python-api",
-    "text": "A synchronous iterator that advances the native force solver in batches. A synchronous iterator that advances the native force solver in batches.\n\nTopology is fixed for the lifetime of the stream. Frames contain only\ncoordinates and progress, so notebook viewers can retain their SVG elements. class LayoutStream:"
+    "text": "A synchronous iterator that advances the force-layout solver in batches. A synchronous iterator that advances the force-layout solver in batches.\n\nTopology is fixed for the lifetime of the stream. Frames contain only\ncoordinates and progress, so notebook viewers can retain their SVG elements. class LayoutStream:"
   },
   {
     "title": "symbolica.community.graph.LayoutStream.node_names",
@@ -3951,7 +3951,7 @@
     "summary": "Start a force-layout preview from a single DOT graph.",
     "href": "reference/python/linnet-graph/LayoutStream/#exports-layoutstream-from-dot-associatedfunction",
     "kind": "python-api",
-    "text": "Start a force-layout preview from a single DOT graph.\n\nThis preview uses native graph geometry, without Typst label measurement\nor final edge-label relaxation. A new stream restarts from the same seed.\nIterating yields the starting frame first, then one frame every `every`\nsolver iterations, and stops after the frame whose `done` is true.\n\nParameters\n----------\ndot : str\n    Source text of exactly one DOT graph.\nevery : int, optional\n    Solver iterations between consecutive frames; must be positive. Defaults to 4.\nsteps : int, optional\n    Solver iterations per cooling epoch. Defaults to 200.\nepochs : int, optional\n    Number of cooling epochs; the iteration budget is `steps * epochs`. Defaults to 8.\nseed : int, optional\n    Seed of the random jitter that breaks symmetric starting positions. Defaults to 1.\nstep : float, optional\n    Initial solver step, capped at the explicit-Euler stability limit of the springs.\n    Defaults to 0.02.\ncool : float, optional\n    Factor in `[0, 1]` that scales the step after every epoch. Defaults to 0.85.\nspring_strength : float, optional\n    Stiffness of the edge springs. Defaults to 1.0.\nrepulsion : float, optional\n    Strength of the vertex-vertex repulsion. Defaults to 1.5.\nlength_scale : float, optional\n    Positive multiplier of the natural length shared by springs and repulsion.\n    Defaults to 1.0.\nspring_length_scale : float, optional\n    Positive multiplier of the spring rest lengths only, leaving repulsion unscaled.\n    Defaults to 1.0.\nexternal_pull : float, optional\n    Constant pull on external endpoints, relative to `spring_strength` times the natural\n    length: left/right for mixed external flows, radial when all flows agree. Defaults\n    to 0.0, which disables the pull.\nexternal_pull_balance : float, optional\n    Exponent on the topology weights of the left/right pull: 0 gives uniform pull, 1\n    balances topology and values above 1 strengthen balancing. It does not change the\n    radial pull. Defaults to 1.0.\nexternal_pull_attachment : float, optional\n    Multiplier of the extra pull demanded by distributed owners sharing an external X\n    coordinate; 0 disables that correction. Defaults to 1.0.\ninitial_repulsion : float, optional\n    Starting fraction in `[0, 1]` of the final repulsion. Defaults to 1.0.\nrepulsion_growth : float, optional\n    Fraction in `[0, 1]` of the iteration budget over which repulsion grows from\n    `initial_repulsion` to its final strength. Defaults to 0.7.\ndepth_scale : float, optional\n    Initial multiplier of the auxiliary out-of-plane depths. Defaults to 1.0.\nflattening_end : float, optional\n    Fraction in `[0, 1]` of the iteration budget over which the depths collapse onto the\n    plane; 0 starts planar. Defaults to 0.5.\ndelta : float, optional\n    Largest movement of a point per iteration, as a multiple of the natural spring\n    length. Defaults to 0.1.\nearly_tolerance : float, optional\n    The run may finish early once the largest movement falls below this multiple of the\n    natural spring length. Defaults to 1e-6.\n\nReturns\n-------\nLayoutStream\n\nRaises\n------\nValueError\n    If `every` is zero, a float setting is negative or not finite, `cool`,\n    `initial_repulsion`, `repulsion_growth` or `flattening_end` lies outside `[0, 1]`,\n    `length_scale` or `spring_length_scale` is zero, or `dot` is not exactly one valid\n    DOT graph with supported layout settings. def from_dot(dot: str, *, every: int = 4, steps: int = 200, epochs: int = 8, seed: int = 1, step: float = 0.02, cool: float = 0.85, spring_strength: float = 1.0, repulsion: float = 1.5, length_scale: float = 1.0, spring_length_scale: float = 1.0, external_pull: float = 0.0, external_pull_balance: float = 1.0, external_pull_attachment: float = 1.0, initial_repulsion: float = 1.0, repulsion_growth: float = 0.7, depth_scale: float = 1.0, flattening_end: float = 0.5, delta: float = 0.1, early_tolerance: float = 1e-06) -> LayoutStream:"
+    "text": "Start a force-layout preview from a single DOT graph.\n\nThis preview uses the built-in graph geometry, without Typst label measurement\nor final edge-label relaxation. A new stream restarts from the same seed.\nIterating yields the starting frame first, then one frame every `every`\nsolver iterations, and stops after the frame whose `done` is true.\n\nParameters\n----------\ndot : str\n    Source text of exactly one DOT graph.\nevery : int, optional\n    Solver iterations between consecutive frames; must be positive. Defaults to 4.\nsteps : int, optional\n    Solver iterations per cooling epoch. Defaults to 200.\nepochs : int, optional\n    Number of cooling epochs; the iteration budget is `steps * epochs`. Defaults to 8.\nseed : int, optional\n    Seed of the random jitter that breaks symmetric starting positions. Defaults to 1.\nstep : float, optional\n    Initial solver step, capped at the explicit-Euler stability limit of the springs.\n    Defaults to 0.02.\ncool : float, optional\n    Factor in `[0, 1]` that scales the step after every epoch. Defaults to 0.85.\nspring_strength : float, optional\n    Stiffness of the edge springs. Defaults to 1.0.\nrepulsion : float, optional\n    Strength of the vertex-vertex repulsion. Defaults to 1.5.\nlength_scale : float, optional\n    Positive multiplier of the natural length shared by springs and repulsion.\n    Defaults to 1.0.\nspring_length_scale : float, optional\n    Positive multiplier of the spring rest lengths only, leaving repulsion unscaled.\n    Defaults to 1.0.\nexternal_pull : float, optional\n    Constant pull on external endpoints, relative to `spring_strength` times the natural\n    length: left/right for mixed external flows, radial when all flows agree. Defaults\n    to 0.0, which disables the pull.\nexternal_pull_balance : float, optional\n    Exponent on the topology weights of the left/right pull: 0 gives uniform pull, 1\n    balances topology and values above 1 strengthen balancing. It does not change the\n    radial pull. Defaults to 1.0.\nexternal_pull_attachment : float, optional\n    Multiplier of the extra pull demanded by distributed owners sharing an external X\n    coordinate; 0 disables that correction. Defaults to 1.0.\ninitial_repulsion : float, optional\n    Starting fraction in `[0, 1]` of the final repulsion. Defaults to 1.0.\nrepulsion_growth : float, optional\n    Fraction in `[0, 1]` of the iteration budget over which repulsion grows from\n    `initial_repulsion` to its final strength. Defaults to 0.7.\ndepth_scale : float, optional\n    Initial multiplier of the auxiliary out-of-plane depths. Defaults to 1.0.\nflattening_end : float, optional\n    Fraction in `[0, 1]` of the iteration budget over which the depths collapse onto the\n    plane; 0 starts planar. Defaults to 0.5.\ndelta : float, optional\n    Largest movement of a point per iteration, as a multiple of the natural spring\n    length. Defaults to 0.1.\nearly_tolerance : float, optional\n    The run may finish early once the largest movement falls below this multiple of the\n    natural spring length. Defaults to 1e-6.\n\nReturns\n-------\nLayoutStream\n\nRaises\n------\nValueError\n    If `every` is zero, a float setting is negative or not finite, `cool`,\n    `initial_repulsion`, `repulsion_growth` or `flattening_end` lies outside `[0, 1]`,\n    `length_scale` or `spring_length_scale` is zero, or `dot` is not exactly one valid\n    DOT graph with supported layout settings. def from_dot(dot: str, *, every: int = 4, steps: int = 200, epochs: int = 8, seed: int = 1, step: float = 0.02, cool: float = 0.85, spring_strength: float = 1.0, repulsion: float = 1.5, length_scale: float = 1.0, spring_length_scale: float = 1.0, external_pull: float = 0.0, external_pull_balance: float = 1.0, external_pull_attachment: float = 1.0, initial_repulsion: float = 1.0, repulsion_growth: float = 0.7, depth_scale: float = 1.0, flattening_end: float = 0.5, delta: float = 0.1, early_tolerance: float = 1e-06) -> LayoutStream:"
   },
   {
     "title": "symbolica.community.graph.LayoutStream.__iter__",
@@ -4253,10 +4253,10 @@
   },
   {
     "title": "symbolica.community.graph.OrientedCut.right",
-    "summary": "The involution partners of the left half-edges; for a CutPartition.boundary, the",
+    "summary": "The opposite half-edges paired with the left half-edges; for a CutPartition.boundary, the",
     "href": "reference/python/linnet-graph/OrientedCut/#exports-orientedcut-right-getter",
     "kind": "python-api",
-    "text": "The involution partners of the left half-edges; for a `CutPartition.boundary`, the\ntarget-side halves of the crossing edges. Equivalent to `side(False)`. def right(self) -> Subgraph:"
+    "text": "The opposite half-edges paired with the left half-edges; for a `CutPartition.boundary`, the\ntarget-side halves of the crossing edges. Equivalent to `side(False)`. def right(self) -> Subgraph:"
   },
   {
     "title": "symbolica.community.graph.OrientedCut.edges",
@@ -4319,21 +4319,21 @@
     "summary": "Count skeletons, diagrams and the exact sum of inverse symmetry factors.",
     "href": "reference/python/linnet-graph/Plan/#exports-plan-count-method",
     "kind": "python-api",
-    "text": "Count skeletons, diagrams and the exact sum of inverse symmetry factors.\n\nThe search runs to completion (or cancellation) without creating Python diagrams.\n\nParameters\n----------\nrun : Run or None\n    Execution controls shared with other executions, providing cancellation, progress\n    reporting and dispatch statistics. Cannot be combined with `parallel` or\n    `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.\nparallel : bool or None\n    Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means\n    `False`.\ncheck_heredity : bool or None\n    Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)\n    means `False`.\n\nReturns\n-------\nCounts\n    Exact totals, with `complete=False` if the execution was stopped early.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`.\nOverflowError\n    If an automorphism order is `2**128` or more, beyond the largest representable\n    order `2**128 - 1`, so its reciprocal cannot be summed.\nRuntimeError\n    If `check_heredity` detects a non-hereditary pruning hook. def count(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Counts:"
+    "text": "Count skeletons, diagrams and the exact sum of inverse symmetry factors.\n\nThe search runs to completion (or cancellation) without creating Python diagrams.\n\nParameters\n----------\nrun : Run or None\n    Shared execution settings (cancellation, progress reporting, and dispatch\n    statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or\n    ``check_heredity``.\nparallel : bool or None\n    Whether to search independent branches on several threads. The output order is\n    the same as for a sequential search; builds without threads, such as WebAssembly,\n    always search sequentially. `None` (the default) searches sequentially. Cannot be\n    combined with `run`.\ncheck_heredity : bool or None\n    Debugging aid for the pruning hooks: keep searching past states rejected by\n    `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook\n    later accepts a refinement of a rejected state, which means the hook is not\n    hereditary. Built-in restrictions still prune. `None` (the default) performs no\n    such check. Cannot be combined with `run`.\n\nReturns\n-------\nCounts\n    Exact totals, with `complete=False` if the execution was stopped early.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`.\nOverflowError\n    If an automorphism order is `2**128` or more, beyond the largest representable\n    order `2**128 - 1`, so its reciprocal cannot be summed.\nRuntimeError\n    If `check_heredity` detects a non-hereditary pruning hook. def count(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Counts:"
   },
   {
     "title": "symbolica.community.graph.Plan.diagrams",
     "summary": "Start a lazy stream of diagrams, one per isomorphism class.",
     "href": "reference/python/linnet-graph/Plan/#exports-plan-diagrams-method",
     "kind": "python-api",
-    "text": "Start a lazy stream of diagrams, one per isomorphism class.\n\nThe search runs as `next()` requests diagrams, but it buffers ahead: later search\nbranches may be evaluated, and accepted diagrams held back until their turn, before\neven the first diagram is yielded, also when `parallel` is `False`. `prune_skeletons`,\n`prune_dressings` and `select` can therefore be called for candidates beyond the\ndiagram that `next()` returns, including before the first one is yielded. Output\norder is the depth-first order of the search, independent of `parallel` and of this\nbuffering.\n\nParameters\n----------\nrun : Run or None\n    Execution controls shared with other executions, providing cancellation, progress\n    reporting and dispatch statistics. Cannot be combined with `parallel` or\n    `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.\nparallel : bool or None\n    Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means\n    `False`.\ncheck_heredity : bool or None\n    Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)\n    means `False`.\n\nReturns\n-------\nDiagrams\n    An iterator of compact `Diagram` objects.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`. def diagrams(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Diagrams:"
+    "text": "Start a lazy stream of diagrams, one per isomorphism class.\n\nThe search runs as `next()` requests diagrams, but it buffers ahead: later search\nbranches may be evaluated, and accepted diagrams held back until their turn, before\neven the first diagram is yielded, also when `parallel` is `False`. `prune_skeletons`,\n`prune_dressings` and `select` can therefore be called for candidates beyond the\ndiagram that `next()` returns, including before the first one is yielded. Output\norder is the depth-first order of the search, independent of `parallel` and of this\nbuffering.\n\nParameters\n----------\nrun : Run or None\n    Shared execution settings (cancellation, progress reporting, and dispatch\n    statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or\n    ``check_heredity``.\nparallel : bool or None\n    Whether to search independent branches on several threads. The output order is\n    the same as for a sequential search; builds without threads, such as WebAssembly,\n    always search sequentially. `None` (the default) searches sequentially. Cannot be\n    combined with `run`.\ncheck_heredity : bool or None\n    Debugging aid for the pruning hooks: keep searching past states rejected by\n    `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook\n    later accepts a refinement of a rejected state, which means the hook is not\n    hereditary. Built-in restrictions still prune. `None` (the default) performs no\n    such check. Cannot be combined with `run`.\n\nReturns\n-------\nDiagrams\n    An iterator of compact `Diagram` objects.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`. def diagrams(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Diagrams:"
   },
   {
     "title": "symbolica.community.graph.Plan.skeletons",
     "summary": "Start a lazy stream of complete untyped skeletons, without decorating them.",
     "href": "reference/python/linnet-graph/Plan/#exports-plan-skeletons-method",
     "kind": "python-api",
-    "text": "Start a lazy stream of complete untyped skeletons, without decorating them.\n\nSkeletons are the complete topologies accepted by the structural restrictions and\n`prune_skeletons`; `Skeleton.diagrams()` decorates one later without repeating the\ntopology search. As for `diagrams()`, the search buffers ahead: later search branches\nmay be evaluated before even the first skeleton is yielded, also when `parallel` is\n`False`, so `prune_skeletons` can be called for candidates beyond the skeleton that\n`next()` returns, including before the first one is yielded. Output order stays the\ndepth-first order of the search.\n\nParameters\n----------\nrun : Run or None\n    Execution controls shared with other executions, providing cancellation, progress\n    reporting and dispatch statistics. Cannot be combined with `parallel` or\n    `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.\nparallel : bool or None\n    Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means\n    `False`.\ncheck_heredity : bool or None\n    Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)\n    means `False`.\n\nReturns\n-------\nSkeletons\n    An iterator of `Skeleton` objects.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`. def skeletons(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Skeletons:"
+    "text": "Start a lazy stream of complete untyped skeletons, without decorating them.\n\nSkeletons are the complete topologies accepted by the structural restrictions and\n`prune_skeletons`; `Skeleton.diagrams()` decorates one later without repeating the\ntopology search. As for `diagrams()`, the search buffers ahead: later search branches\nmay be evaluated before even the first skeleton is yielded, also when `parallel` is\n`False`, so `prune_skeletons` can be called for candidates beyond the skeleton that\n`next()` returns, including before the first one is yielded. Output order stays the\ndepth-first order of the search.\n\nParameters\n----------\nrun : Run or None\n    Shared execution settings (cancellation, progress reporting, and dispatch\n    statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or\n    ``check_heredity``.\nparallel : bool or None\n    Whether to search independent branches on several threads. The output order is\n    the same as for a sequential search; builds without threads, such as WebAssembly,\n    always search sequentially. `None` (the default) searches sequentially. Cannot be\n    combined with `run`.\ncheck_heredity : bool or None\n    Debugging aid for the pruning hooks: keep searching past states rejected by\n    `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook\n    later accepts a refinement of a rejected state, which means the hook is not\n    hereditary. Built-in restrictions still prune. `None` (the default) performs no\n    such check. Cannot be combined with `run`.\n\nReturns\n-------\nSkeletons\n    An iterator of `Skeleton` objects.\n\nRaises\n------\nValueError\n    If `run` is combined with `parallel` or `check_heredity`. def skeletons(self, run: Optional[Run] = None, *, parallel: Optional[bool] = None, check_heredity: Optional[bool] = None) -> Skeletons:"
   },
   {
     "title": "symbolica.community.graph.PlanCriterion",
@@ -4810,17 +4810,17 @@
   },
   {
     "title": "symbolica.community.graph.GenerationDiagramView.graph",
-    "summary": "Materialize the current state, omitting open slots and using None for unknown keys.",
+    "summary": "Build a Graph of the current partial state, omitting open slots and using None for unassigned labels.",
     "href": "reference/python/linnet-graph/GenerationDiagramView/#exports-generationdiagramview-graph-method",
     "kind": "python-api",
-    "text": "Materialize the current state, omitting open slots and using None for unknown keys.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def graph(self) -> Graph:"
+    "text": "Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def graph(self) -> Graph:"
   },
   {
     "title": "symbolica.community.graph.GenerationDiagramView.complete_graph",
-    "summary": "Materialize a fully assigned graph; None before the Complete stage.",
+    "summary": "Build a full Graph once generation reaches the complete stage, or return None earlier.",
     "href": "reference/python/linnet-graph/GenerationDiagramView/#exports-generationdiagramview-complete-graph-method",
     "kind": "python-api",
-    "text": "Materialize a fully assigned graph; None before the Complete stage.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def complete_graph(self) -> Optional[Graph]:"
+    "text": "Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def complete_graph(self) -> Optional[Graph]:"
   },
   {
     "title": "symbolica.community.graph.DressingView",
@@ -4978,17 +4978,17 @@
   },
   {
     "title": "symbolica.community.graph.DressingView.graph",
-    "summary": "Materialize the current state, omitting open slots and using None for unknown keys.",
+    "summary": "Build a Graph of the current partial state, omitting open slots and using None for unassigned labels.",
     "href": "reference/python/linnet-graph/DressingView/#exports-dressingview-graph-method",
     "kind": "python-api",
-    "text": "Materialize the current state, omitting open slots and using None for unknown keys.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def graph(self) -> Graph:"
+    "text": "Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def graph(self) -> Graph:"
   },
   {
     "title": "symbolica.community.graph.DressingView.complete_graph",
-    "summary": "Materialize a fully assigned graph; None before the Complete stage.",
+    "summary": "Build a full Graph once generation reaches the complete stage, or return None earlier.",
     "href": "reference/python/linnet-graph/DressingView/#exports-dressingview-complete-graph-method",
     "kind": "python-api",
-    "text": "Materialize a fully assigned graph; None before the Complete stage.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def complete_graph(self) -> Optional[Graph]:"
+    "text": "Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def complete_graph(self) -> Optional[Graph]:"
   },
   {
     "title": "symbolica.community.graph.Edge",
@@ -5941,10 +5941,10 @@
   },
   {
     "title": "symbolica.community.graph.SkeletonView",
-    "summary": "An untyped topology, borrowed during a callback or retained as compact owned data.",
+    "summary": "An untyped diagram topology.",
     "href": "reference/python/linnet-graph/SkeletonView/",
     "kind": "python-api",
-    "text": "An untyped topology, borrowed during a callback or retained as compact owned data. An untyped topology, borrowed during a callback or retained as compact owned data. class SkeletonView:"
+    "text": "An untyped diagram topology. An untyped diagram topology. class SkeletonView:"
   },
   {
     "title": "symbolica.community.graph.SkeletonView.stage",
@@ -6095,17 +6095,17 @@
   },
   {
     "title": "symbolica.community.graph.SkeletonView.graph",
-    "summary": "Materialize the current state, omitting open slots and using None for unknown keys.",
+    "summary": "Build a Graph of the current partial state, omitting open slots and using None for unassigned labels.",
     "href": "reference/python/linnet-graph/SkeletonView/#exports-skeletonview-graph-method",
     "kind": "python-api",
-    "text": "Materialize the current state, omitting open slots and using None for unknown keys.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def graph(self) -> Graph:"
+    "text": "Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.\n\nEdges carry their resolved particle field or None (also for a class), nodes\ncarry their rule once it is unique, and leg half-edges carry their label.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def graph(self) -> Graph:"
   },
   {
     "title": "symbolica.community.graph.SkeletonView.complete_graph",
-    "summary": "Materialize a fully assigned graph; None before the Complete stage.",
+    "summary": "Build a full Graph once generation reaches the complete stage, or return None earlier.",
     "href": "reference/python/linnet-graph/SkeletonView/#exports-skeletonview-complete-graph-method",
     "kind": "python-api",
-    "text": "Materialize a fully assigned graph; None before the Complete stage.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def complete_graph(self) -> Optional[Graph]:"
+    "text": "Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.\n\nThe graph has the same data layout as `Diagram.graph()`.\n\nRaises\n------\nRuntimeError\n    If the view comes from FeynKit generation hooks and is called on a thread\n    other than the one that started the generation; graph snapshots there\n    require `thread_safe=False`.\nReferenceError\n    If a callback view is used after its callback returned. def complete_graph(self) -> Optional[Graph]:"
   },
   {
     "title": "symbolica.community.graph.StrokeCap",
@@ -6341,14 +6341,14 @@
     "summary": "Create execution controls to pass to Plan.count, Plan.diagrams or Plan.skeletons.",
     "href": "reference/python/linnet-graph/Run/#exports-run-new-associatedfunction",
     "kind": "python-api",
-    "text": "Create execution controls to pass to `Plan.count`, `Plan.diagrams` or `Plan.skeletons`.\n\nParameters\n----------\nparallel : bool\n    Search independent subtrees on the native thread pool. Output order is the same as\n    for a sequential run; builds without threads (such as WebAssembly) stay sequential.\n    Defaults to `False`.\ncheck_heredity : bool\n    Continue searching past states rejected by `prune_skeletons` or `prune_dressings`\n    and raise `RuntimeError` if the same hook later accepts a refinement of a rejected\n    state. Built-in restrictions still prune. Defaults to `False`.\nprogress : Callable[[Progress], bool] or None\n    Called on the Python thread advancing the execution whenever its totals change at a\n    committed output boundary. Returning `False` stops the execution after the output\n    already counted at that notification. `None` (the default) reports no progress.\n\nRaises\n------\nTypeError\n    If `progress` is not callable. def __new__(cls, *, parallel: bool = False, check_heredity: bool = False, progress: Callable[[Progress], bool] | None = None) -> Run:"
+    "text": "Create execution controls to pass to `Plan.count`, `Plan.diagrams` or `Plan.skeletons`.\n\nParameters\n----------\nparallel : bool\n    Search independent subtrees on several threads. Output order is the same as\n    for a sequential run; builds without threads (such as WebAssembly) stay sequential.\n    Defaults to `False`.\ncheck_heredity : bool\n    Continue searching past states rejected by `prune_skeletons` or `prune_dressings`\n    and raise `RuntimeError` if the same hook later accepts a refinement of a rejected\n    state. Built-in restrictions still prune. Defaults to `False`.\nprogress : Callable[[Progress], bool] or None\n    Called on the Python thread advancing the execution whenever its totals change at a\n    committed output boundary. Returning `False` stops the execution after the output\n    already counted at that notification. `None` (the default) reports no progress.\n\nRaises\n------\nTypeError\n    If `progress` is not callable. def __new__(cls, *, parallel: bool = False, check_heredity: bool = False, progress: Callable[[Progress], bool] | None = None) -> Run:"
   },
   {
     "title": "symbolica.community.graph.Run.cancel",
     "summary": "Request cancellation of every execution using this Run.",
     "href": "reference/python/linnet-graph/Run/#exports-run-cancel-method",
     "kind": "python-api",
-    "text": "Request cancellation of every execution using this `Run`.\n\nExecutions stop at their next native check, between individual predicate calls or\nafter a batch; streams then end with `aborted` set and counts report `complete=False`.\nCancellation cannot be undone; create a new `Run` for further executions. def cancel(self) -> None:"
+    "text": "Request cancellation of every execution using this `Run`.\n\nExecutions stop at their next cancellation check, between individual predicate calls or\nafter a batch; streams then end with `aborted` set and counts report `complete=False`.\nCancellation cannot be undone; create a new `Run` for further executions. def cancel(self) -> None:"
   },
   {
     "title": "symbolica.community.graph.Skeleton",
@@ -6373,10 +6373,10 @@
   },
   {
     "title": "symbolica.community.graph.Skeleton.graph",
-    "summary": "Materialize this skeleton as a new Graph.",
+    "summary": "Build a new Graph from this skeleton.",
     "href": "reference/python/linnet-graph/Skeleton/#exports-skeleton-graph-method",
     "kind": "python-api",
-    "text": "Materialize this skeleton as a new `Graph`.\n\nEdge data is `None` because no field is assigned yet; external legs are dangling\nhalf-edges whose data is the leg label, and paired half-edges carry `None`.\n\nRaises\n------\nReferenceError\n    If the skeleton was cleared by garbage collection. def graph(self) -> Graph:"
+    "text": "Build a new `Graph` from this skeleton.\n\nEdge data is `None` because no field is assigned yet; external legs are dangling\nhalf-edges whose data is the leg label, and paired half-edges carry `None`.\n\nRaises\n------\nReferenceError\n    If the skeleton was cleared by garbage collection. def graph(self) -> Graph:"
   },
   {
     "title": "symbolica.community.graph.Skeleton.id",
@@ -6450,10 +6450,10 @@
   },
   {
     "title": "symbolica.community.graph.Structure",
-    "summary": "Restrictions decided by topology alone.",
+    "summary": "Restrictions on the shape of the generated graphs, independent of which fields they carry.",
     "href": "reference/python/linnet-graph/Structure/",
     "kind": "python-api",
-    "text": "Restrictions decided by topology alone. Restrictions decided by topology alone. Defaults are the native Structure defaults. class Structure:"
+    "text": "Restrictions on the shape of the generated graphs, independent of which fields they carry. Restrictions on the shape of the generated graphs, independent of which fields they carry.\n\n`Structure()` allows any number of bridges but no self-loops and no zero-flow edges, and\nsets no vertex bound beyond the one implied by the loop order. class Structure:"
   },
   {
     "title": "symbolica.community.graph.Structure.bridges",
@@ -6485,17 +6485,17 @@
   },
   {
     "title": "symbolica.community.graph.Structure constructor",
-    "summary": "Create topology restrictions; omitted arguments keep the native defaults.",
+    "summary": "Create shape restrictions for generated graphs.",
     "href": "reference/python/linnet-graph/Structure/#exports-structure-new-associatedfunction",
     "kind": "python-api",
-    "text": "Create topology restrictions; omitted arguments keep the native defaults.\n\nParameters\n----------\nbridges : Bridges or None\n    Bridge (one-particle reducibility) policy. `None` (the default) is\n    `Bridges.any()`, which allows any number of bridges.\nself_loops : bool\n    Whether an internal edge may start and end at the same vertex. Defaults to `False`.\nzero_flow_edges : bool\n    Whether to allow bridges with no external leg on one side, including vacuum\n    bridges such as bridge-attached tadpoles. Defaults to `False`.\nmax_vertices : int or None\n    Upper bound on the number of vertices of every diagram. `None` (the default) leaves\n    the bound to the loop order; a bound is required when the loop order is unbounded or\n    when a vertex rule has at most two stubs. def __new__(cls, *, bridges: Optional[Bridges] = None, self_loops: bool = False, zero_flow_edges: bool = False, max_vertices: Optional[int] = None) -> Structure:"
+    "text": "Create shape restrictions for generated graphs.\n\nBy default any number of bridges is allowed, self-loops and zero-flow edges are\nforbidden, and only the loop order bounds the number of vertices.\n\nParameters\n----------\nbridges : Bridges or None\n    How many bridges a graph may contain, a bridge being an internal edge whose removal\n    disconnects the graph; `Bridges.one_pi()` keeps only one-particle-irreducible\n    graphs. `None` (the default) allows any number of bridges, like `Bridges.any()`.\nself_loops : bool\n    Whether an internal edge may start and end at the same vertex. Defaults to `False`.\nzero_flow_edges : bool\n    Whether to allow bridges with no external leg on one side, including vacuum\n    bridges such as bridge-attached tadpoles. Defaults to `False`.\nmax_vertices : int or None\n    Upper bound on the number of vertices of every diagram. `None` (the default) leaves\n    the bound to the loop order; a bound is required when the loop order is unbounded or\n    when a vertex rule has at most two stubs. def __new__(cls, *, bridges: Optional[Bridges] = None, self_loops: bool = False, zero_flow_edges: bool = False, max_vertices: Optional[int] = None) -> Structure:"
   },
   {
     "title": "symbolica.community.graph.Structure.one_pi",
-    "summary": "Restrictions with Bridges.one_pi() and every other field at its default.",
+    "summary": "Restrictions that keep only one-particle-irreducible graphs, which contain no bridge.",
     "href": "reference/python/linnet-graph/Structure/#exports-structure-one-pi-associatedfunction",
     "kind": "python-api",
-    "text": "Restrictions with `Bridges.one_pi()` and every other field at its default.\n\nSelf-loops and zero-flow edges stay forbidden and no vertex bound is set. def one_pi() -> Structure:"
+    "text": "Restrictions that keep only one-particle-irreducible graphs, which contain no bridge.\n\nEquivalent to `Structure(bridges=Bridges.one_pi())`: self-loops and zero-flow edges stay\nforbidden and no vertex bound is set. def one_pi() -> Structure:"
   },
   {
     "title": "symbolica.community.graph.Subgraph",
@@ -6520,10 +6520,10 @@
   },
   {
     "title": "symbolica.community.graph.Subgraph.size",
-    "summary": "Number of selectable atoms in the owner graph: all of its half-edges plus its nodes",
+    "summary": "Total number of selectable elements in the graph: all half-edges plus isolated nodes.",
     "href": "reference/python/linnet-graph/Subgraph/#exports-subgraph-size-getter",
     "kind": "python-api",
-    "text": "Number of selectable atoms in the owner graph: all of its half-edges plus its nodes\nwithout incident half-edges.\n\nThis is the universe `complement()` is taken in; `len(subgraph)` counts the selected\natoms instead. def size(self) -> int:"
+    "text": "Total number of selectable elements in the graph: all half-edges plus isolated nodes.\n\nThis is the universe `complement()` is taken in; `len(subgraph)` counts the selected\natoms instead. def size(self) -> int:"
   },
   {
     "title": "symbolica.community.graph.Subgraph.n_half_edges",
@@ -6569,10 +6569,10 @@
   },
   {
     "title": "symbolica.community.graph.Subgraph.isolated_node_indices",
-    "summary": "Return the explicitly selected zero-crown node indices.",
+    "summary": "Return the indices of explicitly selected isolated nodes.",
     "href": "reference/python/linnet-graph/Subgraph/#exports-subgraph-isolated-node-indices-method",
     "kind": "python-api",
-    "text": "Return the explicitly selected zero-crown node indices. def isolated_node_indices(self) -> list[int]:"
+    "text": "Return the indices of explicitly selected isolated nodes. def isolated_node_indices(self) -> list[int]:"
   },
   {
     "title": "symbolica.community.graph.Subgraph.includes_node",
@@ -6884,10 +6884,10 @@
   },
   {
     "title": "symbolica.community.graph.TypstBind",
-    "summary": "A Typst function partially applied through its native .with method.",
+    "summary": "A Typst function with some arguments pre-applied.",
     "href": "reference/python/linnet-graph/TypstBind/",
     "kind": "python-api",
-    "text": "A Typst function partially applied through its native `.with` method. A Typst function partially applied through its native `.with` method. class TypstBind:"
+    "text": "A Typst function with some arguments pre-applied. A Typst function with some arguments pre-applied. class TypstBind:"
   },
   {
     "title": "symbolica.community.graph.TypstBind.call",

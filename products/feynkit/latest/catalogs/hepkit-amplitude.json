@@ -545,7 +545,7 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "Lorentz dimension and additional reality assumptions for amplitude construction.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]\n\nParameters\n----------\ndimension : int | Expression | None\n    Spacetime dimension of the Lorentz indices of the amplitude: a non-negative\n    integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or\n    a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.\nreal : sequence[Expression] | None\n    Further expressions, such as masses or couplings, that complex conjugation\n    treats as real, for example when ``Amplitude.squared()`` multiplies the\n    amplitude by its conjugate."
+              "body": "Lorentz dimension and additional reality assumptions for amplitude construction.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]\n\nParameters\n----------\ndimension : Expression | int | None\n    Spacetime dimension for Lorentz indices: a non-negative integer such as ``4``, a\n    symbol such as ``D`` for dimensional regularization, or an expression such as\n    ``4 - 2*ep``. Defaults to ``None`` (uses ``4``).\nreal : sequence[Expression] | None\n    Additional expressions (such as masses or couplings) treated as real under complex\n    conjugation, for example in ``Amplitude.squared()``. Physical momenta and parameters\n    declared real in the model are always real. Defaults to ``None``."
             },
             "summary": "Lorentz dimension and additional reality assumptions for amplitude construction.",
             "signature": "class AmplitudeOptions:",
@@ -571,7 +571,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Set amplitude dimension and symbols treated as real.\n\nExamples\n--------\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]\n\nParameters\n----------\ndimension : int | Expression | None\n    Spacetime dimension of the Lorentz indices of the amplitude: a non-negative\n    integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or\n    a composite symbolic dimension such as ``4 - 2*ep``; None uses 4.\nreal : sequence[Expression] | None\n    Further expressions, such as masses or couplings, that complex conjugation\n    treats as real, for example when ``Amplitude.squared()`` multiplies the\n    amplitude by its conjugate."
+                  "body": "Set amplitude dimension and symbols treated as real.\n\nExamples\n--------\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]\n\nParameters\n----------\ndimension : Expression | int | None\n    Spacetime dimension for Lorentz indices: a non-negative integer such as ``4``, a\n    symbol such as ``D`` for dimensional regularization, or an expression such as\n    ``4 - 2*ep``. Defaults to ``None`` (uses ``4``).\nreal : sequence[Expression] | None\n    Additional expressions (such as masses or couplings) treated as real under complex\n    conjugation, for example in ``Amplitude.squared()``. Physical momenta and parameters\n    declared real in the model are always real. Defaults to ``None``."
                 },
                 "signature": "def __new__(cls, *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> AmplitudeOptions:",
                 "default": null,
@@ -581,7 +581,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Spacetime dimension of the Lorentz indices of the amplitude: a non-negative integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or a composite symbolic dimension such as ``4 - 2*ep``; None uses 4."
+                      "body": "Spacetime dimension for Lorentz indices: a non-negative integer such as ``4``, a symbol such as ``D`` for dimensional regularization, or an expression such as ``4 - 2*ep``. Defaults to ``None`` (uses ``4``)."
                     },
                     "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
@@ -592,7 +592,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Further expressions, such as masses or couplings, that complex conjugation treats as real, for example when ``Amplitude.squared()`` multiplies the amplitude by its conjugate."
+                      "body": "Additional expressions (such as masses or couplings) treated as real under complex conjugation, for example in ``Amplitude.squared()``. Physical momenta and parameters declared real in the model are always real. Defaults to ``None``."
                     },
                     "signature": "Optional[Sequence[Expression]]",
                     "default": "None",
@@ -605,7 +605,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return a compact representation of the configured options.\n\nExamples\n--------\n>>> assert \"AmplitudeOptions\" in repr(hep.amplitude.AmplitudeOptions())"
+                  "body": "Show the spacetime dimension and the expressions treated as real.\n\nExamples\n--------\n>>> assert \"AmplitudeOptions\" in repr(hep.amplitude.AmplitudeOptions())"
                 },
                 "signature": "def __repr__(self) -> str:",
                 "default": null,

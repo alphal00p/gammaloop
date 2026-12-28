@@ -266,7 +266,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Display ordered inverse propagators and family metadata in a notebook.\n\nExpressions use Symbolica's native HTML printer.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> from IPython.display import display\n>>> display(family)"
+                  "body": "Display ordered inverse propagators and family metadata in a notebook.\n\nExpressions use Symbolica's HTML printer.\n\nExamples\n--------\nUsing the setup in the ``IntegralFamily`` class example:\n\n>>> from IPython.display import display\n>>> display(family)"
                 },
                 "signature": "def _repr_html_(self) -> str:",
                 "default": null,
@@ -436,7 +436,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Group families and return verified maps to their representatives.\n\nReturns one ``(target_index, mapping)`` per input family in input order.\nIndices refer to the original list. Representatives map to themselves;\nevery other mapping goes directly to a retained representative.\nThe first compatible representative wins. Symbolica canonizes each\nSymanzik pair once, then native affine-shift search verifies all merges.\nA parametric equivalence without a verified loop map remains separate.\n\nFamilies need compatible external kinematics and nonsingular quadratic\nforms. Unsupported shift searches and exhausted budgets raise errors.\nDifferent propagator counts stay separate. Select sectors and remove\ncertified scaleless integrals before grouping; complete bases afterwards.\nThis does not exchange external momenta or infer integration prescriptions.\n\nExamples\n--------\nUsing the bubble setup in ``IntegralFamily``:\n\n>>> families = [family, family]\n>>> mappings = hep.IntegralFamily.find_mappings(families)\n>>> assert [target for target, mapping in mappings] == [0, 0]\n\nParameters\n----------\nfamilies : list[IntegralFamily]\n    Ordered families; earlier entries are preferred as representatives.\nmax_candidates : int\n    Affine-shift candidate budget per pair; exhaustion raises an error.\n\nReturns\n-------\nlist[tuple[int, IntegralMapping]]\n    Target index and verified map for each input, including representatives."
+                  "body": "Group families and return verified maps to their representatives.\n\nReturns one ``(target_index, mapping)`` per input family in input order.\nIndices refer to the original list. Representatives map to themselves;\nevery other mapping goes directly to a retained representative.\nThe first compatible representative wins. Symbolica canonizes each\nSymanzik pair once, then an affine-shift search verifies all merges.\nA parametric equivalence without a verified loop map remains separate.\n\nFamilies need compatible external kinematics and nonsingular quadratic\nforms. Unsupported shift searches and exhausted budgets raise errors.\nDifferent propagator counts stay separate. Select sectors and remove\ncertified scaleless integrals before grouping; complete bases afterwards.\nThis does not exchange external momenta or infer integration prescriptions.\n\nExamples\n--------\nUsing the bubble setup in ``IntegralFamily``:\n\n>>> families = [family, family]\n>>> mappings = hep.IntegralFamily.find_mappings(families)\n>>> assert [target for target, mapping in mappings] == [0, 0]\n\nParameters\n----------\nfamilies : list[IntegralFamily]\n    Ordered families; earlier entries are preferred as representatives.\nmax_candidates : int\n    Affine-shift candidate budget per pair; exhaustion raises an error.\n\nReturns\n-------\nlist[tuple[int, IntegralMapping]]\n    Target index and verified map for each input, including representatives."
                 },
                 "signature": "def find_mappings(families: Sequence[IntegralFamily], *, max_candidates: int = 100000) -> list[tuple[int, IntegralMapping]]:",
                 "default": null,
@@ -641,7 +641,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Generate Laurent integrands for an explicit family member.\n\nExamples\n--------\nFor a numerical family, with powers in native denominator order:\n\n>>> from symbolica import E, S\n>>> from symbolica.community import hepkit as hep\n>>> eps, D, k = S(\"eps\", \"D\", \"k\")\n>>> point = hep.Kinematics(D, momenta=[k])\n>>> family = hep.IntegralFamily([k], [], [point.scalar_product(k, k) - 1], kinematics=point)\n>>> generated = family.sector_decompose(regulator=eps, powers=[2], numerator=E(\"1\"), progress=None)\n>>> kernels = generated.compile()\n\nParameters\n----------\nregulator : Expression\n    Dimensional regulator symbol.\nkinematics : Kinematics or None\n    Explicit point; None retains the family's scoped kinematics.\ndimension : Expression or None\n    Integration dimension; defaults to 4 - 2*regulator.\npowers : sequence[int]\n    Required signed powers; zero omits a slot and negative moves it to the numerator.\nnumerator : Expression\n    Required scalar numerator including explicit physical weights once.\nscalar_values : mapping[Expression, Expression] or None\n    Explicit scalar substitutions applied consistently to the family.\nauxiliary_momenta : sequence[Expression] or None\n    Additional external vector heads, such as polarizations.\nmeasure_multiplier : Expression or None\n    Explicit multiplicative measure convention, applied once.\nmax_order : int\n    Largest signed epsilon power retained.\ncoefficient_expansion : str\n    Native physical or package coefficient convention.\nobserver : callable or None\n    Native generation events; False cancels at an event boundary.\nprogress : \"auto\", callable or None\n    Automatic marimo display unless observer is supplied; None disables it.\n    A callable receives every native event after observer and may cancel."
+                  "body": "Generate Laurent integrands for an explicit family member.\n\nExamples\n--------\nFor a numerical family, with powers in denominator order:\n\n>>> from symbolica import E, S\n>>> from symbolica.community import hepkit as hep\n>>> eps, D, k = S(\"eps\", \"D\", \"k\")\n>>> point = hep.Kinematics(D, momenta=[k])\n>>> family = hep.IntegralFamily([k], [], [point.scalar_product(k, k) - 1], kinematics=point)\n>>> generated = family.sector_decompose(regulator=eps, powers=[2], numerator=E(\"1\"), progress=None)\n>>> kernels = generated.compile()\n\nParameters\n----------\nregulator : Expression\n    Dimensional regulator symbol.\nkinematics : Kinematics or None\n    Explicit point; None retains the family's scoped kinematics.\ndimension : Expression or None\n    Integration dimension; defaults to 4 - 2*regulator.\npowers : sequence[int]\n    Required signed powers; zero omits a slot and negative moves it to the numerator.\nnumerator : Expression\n    Required scalar numerator including explicit physical weights once.\nscalar_values : mapping[Expression, Expression] or None\n    Explicit scalar substitutions applied consistently to the family.\nauxiliary_momenta : sequence[Expression] or None\n    Additional external vector heads, such as polarizations.\nmeasure_multiplier : Expression or None\n    Explicit multiplicative measure convention, applied once.\nmax_order : int\n    Largest signed epsilon power retained.\ncoefficient_expansion : str\n    Coefficient expansion convention (``\"physical\"`` or package convention).\nobserver : callable or None\n    Callback receiving generation events; returning ``False`` cancels at an event boundary.\nprogress : \"auto\", callable or None\n    Automatic marimo display unless ``observer`` is supplied; ``None`` disables it.\n    A callable receives every generation event after ``observer`` and may cancel."
                 },
                 "signature": "def sector_decompose(self, *, regulator: symbolica.Expression, kinematics: Optional[Kinematics] = None, dimension: Optional[symbolica.Expression] = None, powers: Optional[Sequence[int]] = None, numerator: Optional[symbolica.Expression] = None, scalar_values: Optional[Dict[symbolica.Expression, symbolica.Expression]] = None, auxiliary_momenta: Optional[Sequence[symbolica.Expression]] = None, measure_multiplier: Optional[symbolica.Expression] = None, max_order: int = 0, coefficient_expansion: str = 'physical', observer: Optional[Callable[[symbolica.community.hepkit.sector_decomposition.GenerationSnapshot], Optional[bool]]] = None, progress: Union[Literal[\"auto\"], Callable[[symbolica.community.hepkit.sector_decomposition.GenerationSnapshot], Optional[bool]], None] = 'auto') -> symbolica.community.hepkit.sector_decomposition.GeneratedIntegral:",
                 "default": null,
@@ -750,7 +750,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Native physical or package coefficient convention."
+                      "body": "Coefficient expansion convention (``\"physical\"`` or package convention)."
                     },
                     "signature": "str",
                     "default": "'physical'",
@@ -761,7 +761,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Native generation events; False cancels at an event boundary."
+                      "body": "Callback receiving generation events; returning ``False`` cancels at an event boundary."
                     },
                     "signature": "Optional[Callable[[symbolica.community.hepkit.sector_decomposition.GenerationSnapshot], Optional[bool]]]",
                     "default": "None",
@@ -772,7 +772,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Automatic marimo display unless observer is supplied; None disables it. A callable receives every native event after observer and may cancel."
+                      "body": "Automatic marimo display unless ``observer`` is supplied; ``None`` disables it. A callable receives every generation event after ``observer`` and may cancel."
                     },
                     "signature": "Union[Literal[\"auto\"], Callable[[symbolica.community.hepkit.sector_decomposition.GenerationSnapshot], Optional[bool]], None]",
                     "default": "'auto'",

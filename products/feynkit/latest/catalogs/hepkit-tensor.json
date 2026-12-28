@@ -122,7 +122,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Construct a reducer that selects every ``gammalooprs::Q`` tensor.\n\nThis is the convenient constructor for vacuum numerators produced by\nHEP native Feynman-rule generator. It selects the entire\n``gammalooprs::Q`` head and is therefore intended for pure vacuum\nnumerators, where every such momentum is integrated. If a graph still\ncontains external ``gammalooprs::Q`` tensors, construct a reducer\nwith exact compact vectors in ``integrated`` for its internal\nmomenta instead.\n\nExamples\n--------\nThe equivalent explicit selector shows which momentum head is integrated:\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> vacuum_diagram = model.process([], []).generate_diagrams(loops=2).diagrams[0]\n>>> reducer = hep.TensorReducer(E(\"4\"), integrated=[E(\"gammalooprs::Q\")])\n>>> reduced = reducer.reduce(vacuum_diagram.numerator_expression().to_expression())\n\nParameters\n----------\ndimension : Expression\n    Lorentz-space dimension used by every ``spenso::mink`` slot. It\n    must match the dimension carried by the input expression."
+                  "body": "Construct a reducer that selects every ``gammalooprs::Q`` tensor.\n\nThis is the convenient constructor for vacuum numerators produced by\nthe hepkit Feynman-rule generator. It selects the entire\n``gammalooprs::Q`` head and is therefore intended for pure vacuum\nnumerators, where every such momentum is integrated. If a graph still\ncontains external ``gammalooprs::Q`` tensors, construct a reducer\nwith exact compact vectors in ``integrated`` for its internal\nmomenta instead.\n\nExamples\n--------\nThe equivalent explicit selector shows which momentum head is integrated:\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> vacuum_diagram = model.process([], []).generate_diagrams(loops=2).diagrams[0]\n>>> reducer = hep.TensorReducer(E(\"4\"), integrated=[E(\"gammalooprs::Q\")])\n>>> reduced = reducer.reduce(vacuum_diagram.numerator_expression().to_expression())\n\nParameters\n----------\ndimension : Expression\n    Lorentz-space dimension used by every ``spenso::mink`` slot. It\n    must match the dimension carried by the input expression."
                 },
                 "signature": "def feynkit(dimension: Expression) -> TensorReducer:",
                 "default": null,
@@ -191,7 +191,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Set the maximum number of distinct invariant output terms.\n\nExamples\n--------\nUsing the setup in the ``TensorReducer`` class example:\n\n>>> reducer = reducer.with_output_term_limit(20_000)\n\nParameters\n----------\nlimit : int\n    Maximum compact contraction classes to materialize."
+                  "body": "Set the maximum number of distinct invariant output terms.\n\nExamples\n--------\nUsing the setup in the ``TensorReducer`` class example:\n\n>>> reducer = reducer.with_output_term_limit(20_000)\n\nParameters\n----------\nlimit : int\n    Maximum number of contraction classes to build."
                 },
                 "signature": "def with_output_term_limit(self, limit: int) -> TensorReducer:",
                 "default": null,
@@ -201,7 +201,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Maximum compact contraction classes to materialize."
+                      "body": "Maximum number of contraction classes to build."
                     },
                     "signature": "int",
                     "default": null,

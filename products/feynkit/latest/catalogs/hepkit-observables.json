@@ -248,7 +248,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Compile settings, supplying explicit jet defaults when no model is present.\n\nExamples\n--------\nUsing the ``ObservableAccumulator`` class example:\n\n>>> accumulator = hep.observables.ObservableAccumulator(settings)\n\nParameters\n----------\nsettings_json : str\n    Named quantities, selectors, and observables in the Rust settings schema.\ndefault_clustered_pdgs : list[int], optional\n    Application-resolved defaults for jet definitions with no explicit PDGs."
+                  "body": "Compile settings, supplying explicit jet defaults when no model is present.\n\nExamples\n--------\nUsing the ``ObservableAccumulator`` class example:\n\n>>> accumulator = hep.observables.ObservableAccumulator(settings)\n\nParameters\n----------\nsettings_json : str\n    Named quantities, selectors, and observables using the GammaLoop settings schema.\ndefault_clustered_pdgs : list[int], optional\n    Application-resolved defaults for jet definitions with no explicit PDGs."
                 },
                 "signature": "def __new__(cls, settings_json: str, default_clustered_pdgs: Optional[Sequence[int]] = None) -> ObservableAccumulator:",
                 "default": null,
@@ -258,7 +258,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Named quantities, selectors, and observables in the Rust settings schema."
+                      "body": "Named quantities, selectors, and observables using the GammaLoop settings schema."
                     },
                     "signature": "str",
                     "default": null,
@@ -862,7 +862,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Use the same quantity-definition schema as the Rust settings API.\n\nExamples\n--------\nUsing the ``ObservableQuantity`` class example:\n\n>>> quantity = hep.observables.ObservableQuantity('{\"type\":\"integral\"}')\n\nParameters\n----------\ndefinition_json : str\n    One serialized quantity definition.\ndefault_clustered_pdgs : list[int], optional\n    Allowed constituent PDGs when a jet definition omits its own list."
+                  "body": "Construct a quantity using the GammaLoop quantity-definition schema.\n\nExamples\n--------\nUsing the ``ObservableQuantity`` class example:\n\n>>> quantity = hep.observables.ObservableQuantity('{\"type\":\"integral\"}')\n\nParameters\n----------\ndefinition_json : str\n    One serialized quantity definition.\ndefault_clustered_pdgs : list[int], optional\n    Allowed constituent PDGs when a jet definition omits its own list."
                 },
                 "signature": "def __new__(cls, definition_json: str, default_clustered_pdgs: Optional[Sequence[int]] = None) -> ObservableQuantity:",
                 "default": null,

@@ -110,7 +110,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return the evaluated coupling as a native Python complex number.\n\nRaises :class:`ModelError` when this coupling has not been evaluated.\n\nExamples\n--------\nUsing the setup in the ``Coupling`` class example:\n\n>>> coupling_value = model.couplings[0].value\n>>> print(\"coupling:\", coupling_value.real, coupling_value.imag)"
+                  "body": "Return the evaluated coupling as a Python ``complex`` number.\n\nRaises :class:`ModelError` when this coupling has not been evaluated.\n\nExamples\n--------\nUsing the setup in the ``Coupling`` class example:\n\n>>> coupling_value = model.couplings[0].value\n>>> print(\"coupling:\", coupling_value.real, coupling_value.imag)"
                 },
                 "signature": "def value(self) -> complex:",
                 "default": null,
@@ -1105,7 +1105,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return exact model scalar bindings with all named dependencies resolved.\n\nInternal parameter and coupling definitions remain analytic; cached\ndependent values are not used. Numerical model/card inputs are converted\nto exact binary64 rationals. This operation does not mutate the model or\nnumerically recompute it. Unknown symbols and UFO functions outside the\nreturned map are retained, not evaluated.\n\nExamples\n--------\n>>> from symbolica import E\n>>> model = hep.Model.standard_model()\n>>> values = model.scalar_bindings(overrides={\n...     model.parameter(\"MT\").symbol: E(\"345/2\"),\n...     model.parameter(\"ymt\").symbol: E(\"345/2\"),\n...     model.parameter(\"WT\").symbol: E(\"0\"),\n...     model.parameter(\"WH\").symbol: E(\"0\"),\n... })\n>>> assert values[model.parameter(\"MT\").symbol] == E(\"345/2\")\n\nParameters\n----------\ncard : ParameterCard or None, optional\n    Restriction applied to a copy, including explicit internal overrides.\n    Pass it explicitly even if already applied to the model, because\n    the model does not retain the history of internal overrides.\noverrides : dict[Expression, Expression] or None, optional\n    Exact scalar definitions, keyed by plain symbols. They take\n    precedence over model/card values before dependencies are resolved.\n    Model parameters can be set here without creating a parameter card.\n\nReturns\n-------\ndict[Expression, Expression]\n    Native exact expressions keyed by model and additional override symbols."
+                  "body": "Return exact model scalar bindings with all named dependencies resolved.\n\nInternal parameter and coupling definitions remain analytic; cached\ndependent values are not used. Numerical model/card inputs are converted\nto exact binary64 rationals. This operation does not mutate the model or\nnumerically recompute it. Unknown symbols and UFO functions outside the\nreturned map are retained, not evaluated.\n\nExamples\n--------\n>>> from symbolica import E\n>>> model = hep.Model.standard_model()\n>>> values = model.scalar_bindings(overrides={\n...     model.parameter(\"MT\").symbol: E(\"345/2\"),\n...     model.parameter(\"ymt\").symbol: E(\"345/2\"),\n...     model.parameter(\"WT\").symbol: E(\"0\"),\n...     model.parameter(\"WH\").symbol: E(\"0\"),\n... })\n>>> assert values[model.parameter(\"MT\").symbol] == E(\"345/2\")\n\nParameters\n----------\ncard : ParameterCard or None, optional\n    Restriction applied to a copy, including explicit internal overrides.\n    Pass it explicitly even if already applied to the model, because\n    the model does not retain the history of internal overrides.\noverrides : dict[Expression, Expression] or None, optional\n    Exact scalar definitions, keyed by plain symbols. They take\n    precedence over model/card values before dependencies are resolved.\n    Model parameters can be set here without creating a parameter card.\n\nReturns\n-------\ndict[Expression, Expression]\n    Exact symbolic expressions keyed by model and additional override symbols."
                 },
                 "signature": "def scalar_bindings(self, card: Optional[ParameterCard] = None, *, overrides: Optional[Dict[symbolica.Expression, symbolica.Expression]] = None) -> Dict[symbolica.Expression, symbolica.Expression]:",
                 "default": null,
@@ -1746,7 +1746,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Native Typst math label without dollar delimiters, or None if not supplied.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> hep.Model.phi4().parameter(\"lam\").typstname\n'lambda'"
+                  "body": "Typst math label without dollar delimiters, or None if not supplied.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> hep.Model.phi4().parameter(\"lam\").typstname\n'lambda'"
                 },
                 "signature": "def typstname(self) -> Optional[str]:",
                 "default": null,
@@ -1768,7 +1768,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "The model's LaTeX display label, or None when no label was supplied.\nNative Typst output uses ``typstname`` independently.\n\n>>> hep.Model.standard_model().parameter(\"ee\").texname\n'e'\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> label = model.parameter(\"ee\").texname\n>>> assert label == \"e\""
+                  "body": "The model's LaTeX display label, or None when no label was supplied.\nTypst output uses ``typstname`` independently.\n\n>>> hep.Model.standard_model().parameter(\"ee\").texname\n'e'\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> label = model.parameter(\"ee\").texname\n>>> assert label == \"e\""
                 },
                 "signature": "def texname(self) -> Optional[str]:",
                 "default": null,
@@ -1823,7 +1823,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return the evaluated value as a native Python complex number.\n\nRaises :class:`ModelError` when this parameter has not been evaluated.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> mass_value = model.parameter(\"MM\").value\n>>> print(\"mass:\", mass_value.real, \"width component:\", mass_value.imag)"
+                  "body": "Return the evaluated value as a Python ``complex`` number.\n\nRaises :class:`ModelError` when this parameter has not been evaluated.\n\nExamples\n--------\nUsing the setup in the ``Parameter`` class example:\n\n>>> mass_value = model.parameter(\"MM\").value\n>>> print(\"mass:\", mass_value.real, \"width component:\", mass_value.imag)"
                 },
                 "signature": "def value(self) -> complex:",
                 "default": null,
@@ -2235,7 +2235,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Native Typst math label without dollar delimiters, or None if not supplied.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> hep.Model.phi4().particle(\"phi\").typstname\n'phi'"
+                  "body": "Typst math label without dollar delimiters, or None if not supplied.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> hep.Model.phi4().particle(\"phi\").typstname\n'phi'"
                 },
                 "signature": "def typstname(self) -> Optional[str]:",
                 "default": null,
@@ -2246,7 +2246,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Native Typst math label of the antiparticle without dollar delimiters,\nor None if not supplied.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> hep.Model.phi4().particle(\"phi\").antitypstname\n'phi'"
+                  "body": "Typst math label of the antiparticle without dollar delimiters,\nor None if not supplied.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> hep.Model.phi4().particle(\"phi\").antitypstname\n'phi'"
                 },
                 "signature": "def antitypstname(self) -> Optional[str]:",
                 "default": null,

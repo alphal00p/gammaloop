@@ -92,7 +92,7 @@ class Coupling:
     @property
     def value(self) -> complex:
         r"""
-        Return the evaluated coupling as a native Python complex number.
+        Return the evaluated coupling as a Python ``complex`` number.
 
         Raises :class:`ModelError` when this coupling has not been evaluated.
 
@@ -1000,7 +1000,7 @@ class Model:
         Returns
         -------
         dict[Expression, Expression]
-            Native exact expressions keyed by model and additional override symbols.
+            Exact symbolic expressions keyed by model and additional override symbols.
         """
     def vertex_rule(self, name: builtins.str) -> VertexRule:
         r"""
@@ -1455,7 +1455,7 @@ class Parameter:
     @property
     def typstname(self) -> typing.Optional[builtins.str]:
         r"""
-        Native Typst math label without dollar delimiters, or None if not supplied.
+        Typst math label without dollar delimiters, or None if not supplied.
 
         Examples
         --------
@@ -1478,7 +1478,7 @@ class Parameter:
     def texname(self) -> typing.Optional[builtins.str]:
         r"""
         The model's LaTeX display label, or None when no label was supplied.
-        Native Typst output uses ``typstname`` independently.
+        Typst output uses ``typstname`` independently.
 
         >>> hep.Model.standard_model().parameter("ee").texname
         'e'
@@ -1545,7 +1545,7 @@ class Parameter:
     @property
     def value(self) -> complex:
         r"""
-        Return the evaluated value as a native Python complex number.
+        Return the evaluated value as a Python ``complex`` number.
 
         Raises :class:`ModelError` when this parameter has not been evaluated.
 
@@ -1835,7 +1835,7 @@ class Particle:
     @property
     def typstname(self) -> typing.Optional[builtins.str]:
         r"""
-        Native Typst math label without dollar delimiters, or None if not supplied.
+        Typst math label without dollar delimiters, or None if not supplied.
 
         Examples
         --------
@@ -1846,7 +1846,7 @@ class Particle:
     @property
     def antitypstname(self) -> typing.Optional[builtins.str]:
         r"""
-        Native Typst math label of the antiparticle without dollar delimiters,
+        Typst math label of the antiparticle without dollar delimiters,
         or None if not supplied.
 
         Examples
