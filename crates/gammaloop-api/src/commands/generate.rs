@@ -1367,6 +1367,37 @@ mod tests {
         assert_eq!(none, Grouping::None);
     }
 
+    /// phi^4 with an order that counts the loops of counterterms.
+    fn phi4_with_counterterm_order() -> Model {
+        let model = Model::phi4().to_json().unwrap();
+        let mut definition: serde_json::Value = serde_json::from_str(&model).unwrap();
+        definition["schema_version"] = serde_json::json!(2);
+        let orders = definition["orders"].as_array_mut().unwrap();
+        orders.push(serde_json::json!({
+            "name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"
+        }));
+        Model::from_json(&definition.to_string()).unwrap()
+    }
+
+    #[test]
+    fn a_process_spec_has_no_order_of_counterterms_in_its_block() {
+        let model = phi4_with_counterterm_order();
+        let parse = |block: &str| {
+            let spec = format!("phi phi > phi phi [{{{{2}}}} {block}]");
+            parse_process_spec_string(&spec, GenerationType::CrossSection, &model)
+        };
+        assert!(parse("SCALAR").is_ok());
+        let error = parse("SCALAR CT").err().unwrap();
+        assert!(
+            matches!(
+                &error,
+                ParseError::Generation(GenerationError::PerturbativeCountertermOrder { order })
+                    if order == "CT"
+            ),
+            "{error}"
+        );
+    }
+
     #[test]
     fn parse_process_spec_string_records_ungrouped_for_medium_reuse() {
         let model = load_generic_model("sm");

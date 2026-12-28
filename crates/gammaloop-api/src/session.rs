@@ -13,7 +13,7 @@ use std::{
 use color_eyre::{eyre::eyre, Result};
 use colored::Colorize;
 use gammalooprs::integrands::process::ProcessIntegrand;
-use gammalooprs::model::Model;
+use gammalooprs::model::{Model, Order, OrderKind};
 use gammalooprs::processes::{
     GraphSelectionSignatureInventory, ProcessCollection, ProcessDefinition,
     RaisedCutSignatureInventory,
@@ -657,16 +657,13 @@ impl<'a> CliSession<'a> {
     }
 
     pub fn current_model_coupling_names(&self) -> Vec<String> {
-        let mut names = self
-            .state
-            .model
-            .orders()
-            .iter()
-            .map(|order| order.name.to_string())
-            .collect::<Vec<_>>();
-        names.sort();
-        names.dedup();
-        names
+        coupling_names(&self.state.model, |_| true)
+    }
+
+    /// The orders that a perturbative block can name: not the one that counts the loops of
+    /// counterterms.
+    pub fn current_model_perturbative_names(&self) -> Vec<String> {
+        coupling_names(&self.state.model, |order| order.kind == OrderKind::Coupling)
     }
 
     pub fn current_model_vertices(&self) -> Vec<ModelVertexCompletionEntry> {
@@ -943,6 +940,17 @@ impl<'a> CliSession<'a> {
     }
 }
 
+/// The names of the coupling orders of `model` that `keep` selects, in alphabetical order.
+fn coupling_names(model: &Model, keep: impl Fn(&Order) -> bool) -> Vec<String> {
+    let mut names = (model.orders().iter())
+        .filter(|order| keep(order))
+        .map(|order| order.name.to_string())
+        .collect::<Vec<_>>();
+    names.sort();
+    names.dedup();
+    names
+}
+
 fn integrand_signature_inventory(
     collection: &ProcessCollection,
     integrand_name: &str,
@@ -1121,8 +1129,25 @@ fn truncate_multiline_display_command(display: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{display_command, MAX_DISPLAY_COMMAND_LINES};
+    use super::{coupling_names, display_command, MAX_DISPLAY_COMMAND_LINES};
     use crate::{commands::run::Run, commands::Commands, state::CommandHistory};
+    use gammalooprs::model::{Model, OrderKind};
+    use serde_json::json;
+
+    #[test]
+    fn coupling_names_can_leave_out_the_order_of_counterterms() {
+        let model = Model::phi4().to_json().unwrap();
+        let mut definition: serde_json::Value = serde_json::from_str(&model).unwrap();
+        definition["schema_version"] = json!(2);
+        definition["orders"].as_array_mut().unwrap().push(json!({
+            "name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"
+        }));
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        let couplings = coupling_names(&model, |order| order.kind == OrderKind::Coupling);
+        assert_eq!(couplings, [model.orders()[0].name.clone()]);
+        let all = coupling_names(&model, |_| true);
+        assert_eq!(all, [vec!["CT".to_owned()], couplings].concat());
+    }
 
     #[test]
     fn display_command_preserves_multiline_commands_up_to_line_limit() {

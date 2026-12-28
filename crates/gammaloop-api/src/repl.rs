@@ -51,6 +51,7 @@ pub struct CompletionState {
     model_particle_names: Vec<String>,
     model_select_particle_names: Vec<String>,
     model_coupling_names: Vec<String>,
+    model_perturbative_names: Vec<String>,
     model_vertices: Vec<ModelVertexCompletionEntry>,
 }
 
@@ -103,6 +104,7 @@ impl SharedCompletionState {
             state.model_particle_names = session.current_model_particle_names();
             state.model_select_particle_names = session.current_model_select_particle_names();
             state.model_coupling_names = session.current_model_coupling_names();
+            state.model_perturbative_names = session.current_model_perturbative_names();
             state.model_vertices = session.current_model_vertices();
         });
     }
@@ -1772,7 +1774,7 @@ fn add_generate_spec_suggestions(
         GenerateSpecRegion::Perturbative => {
             add_generate_perturbative_suggestions(
                 &request.spec_tokens,
-                &completion_state.model_coupling_names,
+                &completion_state.model_perturbative_names,
                 context.current_token,
                 pos,
                 suggestions,
@@ -4937,7 +4939,8 @@ mod tests {
                 "e-".to_string(),
             ],
             model_select_particle_names: vec!["g".to_string(), "h".to_string(), "e-".to_string()],
-            model_coupling_names: vec!["QCD".to_string(), "QED".to_string()],
+            model_coupling_names: ["CT", "QCD", "QED"].map(str::to_string).to_vec(),
+            model_perturbative_names: vec!["QCD".to_string(), "QED".to_string()],
             model_vertices: vec![
                 ModelVertexCompletionEntry {
                     name: "V_6".to_string(),
@@ -6249,6 +6252,18 @@ mod tests {
         assert!(values.contains(&"\\[\\{\\{1\\}\\}".to_string()));
         assert!(values.contains(&"\\[QED".to_string()));
         assert!(values.contains(&"\\[QED=".to_string()));
+
+        // The order that counts the loops of counterterms has its place outside the block.
+        let offers = |line: &str, order: &str| {
+            let values = completion_values(line, &generate_completion_state());
+            values.iter().any(|value| value.contains(order))
+        };
+        for line in ["generate amp g g > h [", "generate xs g g > h [{{1}} "] {
+            assert!(offers(line, "QCD") && !offers(line, "CT"), "{line}");
+        }
+        for line in ["generate amp g g > h ", "generate xs g g > h "] {
+            assert!(offers(line, "QCD") && offers(line, "CT"), "{line}");
+        }
     }
 
     #[test]
