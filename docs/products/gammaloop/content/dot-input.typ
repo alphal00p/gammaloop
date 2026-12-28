@@ -196,6 +196,19 @@ indices, and numerator expressions together. Sewing can move graph records witho
 those abstract tensor identities, so changing only the printed ports or only numbers in `num`
 is not a safe way to renumber an exported calculation.
 
+The numerators of a graph, its vertices and its edges are multiplied. Give every index that a numerator sums a name that
+stands nowhere else in the graph, also if the sum stands in a bracket or below a power: `vertex(v, n)` in the numerator
+of vertex `v` and `edge(e, n)` in that of edge `e`, with an `n` of its own for each sum. A graph in which one name stands
+for two sums over one space gets no value where a guard of the forest meets it, in every scheme, even if the two sums could
+still be told apart. It is recorded as `refused`, or, if both sums stand in one factor of a numerator, as `failed` with a
+panic that names the guard (`OneNameForTwoSums`).
+
+One case is a limit of the program and no fault of the graph. An index name that stands once in each of two disjoint loops,
+`Q(1, mink(d, n))` at a vertex of one and `Q(5, mink(d, n))` at a vertex of the other, is one sum and has a value. The forest
+refuses it all the same (`index name (siblings)`), because it does not tell this case from two sums. Write two names, `n` and
+`k`, and join them by a metric in the numerator of a line that is in neither loop: `g(mink(d, n), mink(d, k))`. The graphs that
+GammaLoop generates are written in this way.
+
 Edge momenta `Q(e, ...)`, loop momenta `K(k, ...)`, and external momenta `P(p, ...)` use different
 indices. Setting `lmb_id=k` chooses the internal edge carrying `K(k, ...)`; it does not set the
 edge ID or an external momentum slot. The remaining edge momenta are expressed through the
@@ -268,23 +281,59 @@ by the loop-momentum rule (`on`, recommended for long runs) or keeps the graph's
 every record names the values used (`loop_momentum_rule`, `max_split_gammas`; `null` under the conventional
 scheme). `--depth-margin <N>` computes every vacuum integral of the forest `N`
 orders of epsilon beyond the forest's own depth: the pole keys of margins 0 and 1 agree when that depth is
-sufficient. `--resume` skips graphs that already have a record and retries a graph that started without one; a
-graph whose evaluation fails twice is recorded as `failed` with its error, and a graph whose record is deleted
-from the file is evaluated again by the next `--resume`. With `bmhv_direct` a run starts on a new file, and a stopped run
-cannot be resumed: a records file, a journal or a group file that exists is refused (`DirectRecordsExist`), with or
-without the flag. A graph that the Lorentz scheme refuses (an entry without
+sufficient. A graph whose evaluation fails or panics is recorded as `failed` with its error, and a graph that the
+Lorentz scheme refuses as `refused` (below).
+
+*A run ends at its first graph without a value*, once the record of that graph is written, so that no later graph reads
+what it left in memory. The exit status says how the graph ended: 120 if it was refused, 121 if it failed, 122 if it
+panicked. The journal's last line is `stopped` with the graph's name. Run the command again with `--resume` for the
+graphs behind it: a script that starts `renormalize --records` has to do so after each of 120, 121, 122 and 124 (the
+wall limit, below).
+
+`--resume` skips every graph that has a record, whatever its status. When all have one, the `finished` line of the
+journal counts the graphs of the file whose last record is refused, failed or timed out, also those that are not in this
+run; the exit status is then 123 if there is such a graph, and 0 only if every graph of the file has a value. With
+`--group-record` it is 1 if a graph of this run has no value, and no group record is written. A graph that started and
+has no record, since its process was killed or crashed, is evaluated again; after a second such start it is recorded as
+`failed`. This holds too for exit status 86: the algebra ends the process, with the name of the condition on the error
+output, where an identity of four dimensions meets an argument that is not barred. A graph whose record is deleted from
+the file is evaluated again by the next `--resume`. The command expects the same graphs, model and settings each time: a
+graph that was changed under the same name is not noticed, and its old record stays.
+
+With `bmhv_direct` a run starts on new files, and a stopped run is void and cannot be resumed: a records file, a journal
+or a group file that exists is refused (`DirectRecordsExist`), with or without the flag. Make such a run again on fresh
+paths. If it ended at a graph without a value, its `stopped` line also has the status and the error of that graph and the
+digest and size of the records file (`records_sha256`, `records_bytes`): a program that runs many graphs can note the reason
+from it and go on with the other graphs, but no value is read from such a run.
+
+A graph that the Lorentz scheme refuses (an entry without
 a kernel of the scheme, an admission or a guard of the scheme) is recorded at once as `refused`, with the name of
 the refusal (`refusal`) and its message; it is never evaluated in another scheme, and a sum over a set of graphs
 that contains it is not complete. Under the BMHV scheme one of these is `BarredLineIndex`: an index of a line or of
 an external leg in dimension 4 (`mink(4, hedge(n))`), which would keep only the four-dimensional part of the line
-or the leg. Write the index in the full dimension (a barred vertex embeds it with `PiBar`), or, if this is meant,
+or the leg. Write the index in the full dimension (a barred vertex embeds it with `PiBar`). In the numerator of a line
+the second index of such a `PiBar`, `mink(4, edge(e, n))`, is allowed, and with it the same index at every other place of
+this numerator: use its name for nothing else there. Or, if an index in dimension 4 is meant,
 set `barred_line_indices = true` in `[global.generation.uv.lorentz_scheme]` (for the scheme `bmhv_direct` in its
 nested table `[global.generation.uv.lorentz_scheme.bmhv]`); the record of every graph of the run
-then names it; the record of a group of graphs does not. The check is on an index: a momentum
-written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`)
-is not seen. `--wall-limit <seconds>` records a graph whose evaluation runs longer as
+then names it; the record of a group of graphs does not, and `gammaloop-contract-networks` does not take such records.
+The check is on an index: a momentum written as a compact scalar product in four dimensions
+(`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen. Another refusal is `UnreadTensor`: a tensor, a vector or a scalar
+product in the data of a function declared as a scalar, in a denominator, or in another power that is no natural number, in
+the numerator of a vertex or an edge; in the data of such a function a colour index is refused too. The check runs when
+the graph is evaluated and looks for slots: a momentum in components (`Q(n, cind(0))`) is not seen. Write no momentum
+into the arguments of a function other than `dot` and the tensors. In those of a function declared as a scalar, of an
+unknown function or of `exp`, the import stops with a panic, before a record is written, where it counts the powers of
+the momenta (no `dod` is given); a graph with one in a `log` is refused at its key (`KeyValueHead`).
+GammaLoop writes the denominators of the lines itself (`denom`); under the BMHV scheme a numerator that holds one with a
+scalar product in its data gets no value. In a text of your own for the BMHV algebra, write the scalar product in the data of
+`denom` with `dot` and without an index, `dot(Q(3, mink(d)), Q(3, mink(d)))`. With a named index,
+`Q(3, mink(d, a)) * Q(3, mink(d, a))`, the text is refused (`IndexInScalarData`), also where its value would have been right:
+the data of a function declared as a scalar are a label and no operands, and a contraction could change such a label.
+A spinor, or a trace or a chain of matrices, is refused there too (`WordInScalarData`).
+`--wall-limit <seconds>` records a graph whose evaluation runs longer as
 `timed_out` (with the limit) and ends the process with exit status 124: run the command again with `--resume`, or, with
-`bmhv_direct`, from the start on a new file. A
+`bmhv_direct`, from the start on new files. A
 journal `<file.jsonl>.journal` holds the times and ends with a `finished` line when the command completed; it is
 locked while a process writes the file. `renormalize --capabilities <file.json>` writes the binary's build
 identity, the record schema, the form of the record values per Lorentz scheme (`key_form`, an object with one entry
