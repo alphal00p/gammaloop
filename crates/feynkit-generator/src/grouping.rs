@@ -4225,9 +4225,11 @@ impl SampleSector {
 /// open spinor or Lorentz port `i` is contracted with a vector `v_i` of its own, drawn like the
 /// wavefunctions, and the sample is that number times the product of the `v_i` with their ports
 /// open. Samples can thus only agree for equal open ports, and two numerators `T` and `c T'` that
-/// differ in any component agree at a point only if the nonzero polynomial `(T - c T')(v_1, ...)`,
-/// which is linear in each vector, vanishes there: as unlikely as for the same numerators closed
-/// with the wavefunctions of their legs.
+/// differ in a component agree at a point only if the nonzero polynomial `(T - c T')(v_1, ...)`
+/// vanishes there. It is linear in each of the `n` vectors, whose components take `58^2` complex
+/// values, so at given momenta this has a probability of at most `n/58^2`. The samples have four
+/// components: numerators that differ only outside four dimensions are not told apart, with open
+/// ports or without.
 struct SampleEvaluator {
     sectors: Vec<SampleSector>,
     /// The open spinor and Lorentz ports.
@@ -5274,8 +5276,8 @@ fn insert_sample_wavefunction(
     Ok(())
 }
 
-/// Insert the vectors that close `ports`, each drawn for the index of its port, so diagrams
-/// with equal open ports share them.
+/// Insert the vectors that close `ports`, each drawn for its port, representation and index, so
+/// diagrams with equal open ports share them.
 fn insert_port_vectors(
     library: &mut GroupingTensorLibrary,
     ports: &[OpenPort],
@@ -5284,7 +5286,7 @@ fn insert_port_vectors(
 ) -> Result<(), GroupingError> {
     for port in ports {
         let index = port.aind.to_atom();
-        let label = format!("open-port:{}", index.to_canonical_string());
+        let label = format!("open-port:{}", port.to_atom().to_canonical_string());
         let spin = match port.rep().rep == LibraryRep::from(Bispinor {}) {
             true => 2,
             false => 3,
@@ -7981,13 +7983,14 @@ mod tests {
     #[test]
     fn sampled_numerators_that_differ_in_one_open_component_stay_apart() {
         let model = Arc::new(model());
-        let groups = |left: &Atom, right: &Atom| {
+        // The ratios of the members of each group.
+        let groups = |left: &Atom, right: &Atom| -> Vec<Vec<Atom>> {
             let pairs = [("left", left), ("right", right)].map(|(name, numerator)| {
                 let diagram =
                     diagram_with_atoms(&model, name, numerator.clone(), Atom::one(), 25, 25);
                 DiagramPair::Shared(diagram)
             });
-            group_diagrams(
+            let grouped = group_diagrams(
                 pairs.into(),
                 &model,
                 &Grouping::UpToScalar(GraphGroupingOptions::default()),
@@ -7996,28 +7999,47 @@ mod tests {
                 false,
                 DiagramLabels::default(),
             )
-            .unwrap()
-            .groups
-            .len()
+            .unwrap();
+            let ratios = |group: &DiagramGroup| {
+                let members = group.members.iter();
+                members.map(|member| member.ratio.clone()).collect()
+            };
+            grouped.groups.iter().map(ratios).collect()
         };
+        let together = |ratio: i64| vec![vec![Atom::one(), Atom::num(ratio)]];
+        let apart = vec![vec![Atom::one()]; 2];
         let [mu, nu] = ["mu", "nu"].map(|index| mink!(4, Atom::var(symbol!(index))));
         let metric = function!(ETS.metric, &mu, &nu);
         // Agrees with the metric in the component (0, 0) and in no other diagonal one.
         let time = time_direction().call((0, &mu)) * time_direction().call((0, &nu));
-        assert_eq!(groups(&metric, &(&metric * 3)), 1);
-        assert_eq!(groups(&metric, &time), 2);
-        assert_eq!(groups(&metric, &(&metric + &time)), 2);
+        assert_eq!(groups(&metric, &(&metric * 3)), together(3));
+        assert_eq!(groups(&metric, &time), apart);
+        assert_eq!(groups(&metric, &(&metric + &time)), apart);
+        // Exchanged ports, and a tensor that is antisymmetric in them.
+        let momentum = |port: &Atom| kinematics_symbols::external_momentum().call((0, port));
+        let ordered = time_direction().call((0, &mu)) * momentum(&nu);
+        let exchanged = time_direction().call((0, &nu)) * momentum(&mu);
+        let antisymmetric = &ordered - &exchanged;
+        assert_eq!(groups(&ordered, &exchanged), apart);
+        assert_eq!(groups(&antisymmetric, &(&antisymmetric * 2)), together(2));
         // The chiral basis has gamma5 = diag(-1, -1, 1, 1).
         let [i, j] = ["i", "j"].map(|index| bis!(4, Atom::var(symbol!(index))));
         let identity = function!(ETS.metric, &i, &j);
         let gamma5 = function!(AGS.gamma5, &i, &j);
-        assert_eq!(groups(&identity, &(&identity * -2)), 1);
-        assert_eq!(groups(&identity, &gamma5), 2);
+        assert_eq!(groups(&identity, &(&identity * -2)), together(-2));
+        assert_eq!(groups(&identity, &gamma5), apart);
         // An open line and an open vector: gamma^mu against gamma^mu gamma5.
         let vector = function!(AGS.gamma, &i, &j, &mu);
         let axial = function!(AGS.gamma, &i, bis!(4, Atom::var(symbol!("k"))), &mu)
             * function!(AGS.gamma5, bis!(4, Atom::var(symbol!("k"))), &j);
-        assert_eq!(groups(&vector, &axial), 2);
+        assert_eq!(groups(&vector, &axial), apart);
+        // A spinor and a Lorentz port with one index: e_1 e_2 - e_2 e_1, with e_n the unit vectors.
+        let unit = |component: i64, port: &Atom| {
+            function!(ETS.delta, function!(AIND_SYMBOLS.cind, component), port)
+        };
+        let vector = mink!(4, Atom::var(symbol!("i")));
+        let mixed = unit(1, &i) * unit(2, &vector) - unit(2, &i) * unit(1, &vector);
+        assert_eq!(groups(&mixed, &(&mixed * 2)), together(2));
     }
 
     #[test]
