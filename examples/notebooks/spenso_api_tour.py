@@ -94,6 +94,24 @@ def example_specification():
             "status",
         ),
         (
+            "FactorizedTensor",
+            "Terminal result of to_factorized: the connected components of a product contracted separately, with the scalar factors folded into scale. materialize builds the exterior product that to_tensor returns.",
+            'factorized = (tensor("i", "j") * tensor("k", "l")).to_factorized()\nfactors = factorized.factors\nexterior = factorized.materialize()',
+            "factorized",
+        ),
+        (
+            "SharedTensor",
+            "Terminal result of to_shared: components whose large subexpressions are handles, the handle definitions in dependency order, and resolve to substitute them back.",
+            "shared = network.to_shared(min_bytes=32)\ndefinitions = shared.definitions\nresolved = shared.resolve()",
+            "shared",
+        ),
+        (
+            "SharingStats",
+            "Counts of the shared definitions that to_shared introduced, reused, inlined, pruned and retained.",
+            "sharing_stats = shared.stats",
+            "sharing_stats",
+        ),
+        (
             "ReductionStatus",
             "Complete means no eligible work remains under the selected settings. Deferred and Capped retain an exact expression for subsequent work.",
             "contracted = indexed.contract(representations=[rep], collect_traces=False)\nreduction_status = contracted.reduction_status",
@@ -149,9 +167,15 @@ def example_specification():
         ),
         (
             "ExecutionMode",
-            "Network execution policy: All performs every possible contraction, Single selects one smallest-degree rewrite per step, Scalar only contracts scalar operations.",
+            "Network execution policy: All contracts a product completely, Single contracts one tensor pair per step, Scalar only contracts scalar operations.",
             "execution_mode = sp.ExecutionMode.All",
             "execution_mode",
+        ),
+        (
+            "ContractionOrder",
+            'The greedy pair order of execute, step, to_tensor, to_factorized and to_shared. Order arguments also accept its name, such as "result_rank".',
+            "contraction_order = sp.ContractionOrder.ResultRank\nordered = network.to_tensor(order=contraction_order)",
+            "contraction_order",
         ),
         (
             "SymbolicParallelism",

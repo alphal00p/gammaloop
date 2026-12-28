@@ -52,7 +52,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
 use crate::citations::Usage;
 use crate::library::SpensorLibrary;
-use crate::network::{ConvertibleToSpensoNet, ExecutionMode, SpensoNet};
+use crate::network::{ContractionOrderArg, ConvertibleToSpensoNet, ExecutionMode, SpensoNet};
 use crate::simplification::{
     CanonicalizationError, CookingError, DiracAdjointError, Intern, NetworkToolingError,
 };
@@ -3329,11 +3329,22 @@ impl TensorExpression {
     /// function_library : TensorFunctionLibrary, optional
     ///     Numerical implementations of broadcast functions. Defaults to the
     ///     built-in function library.
+    /// order : ContractionOrder or str, optional
+    ///     Greedy pair order. Defaults to IntermediateCost.
+    /// parallel : bool, default False
+    ///     Execute independent ready operations concurrently.
     ///
     /// Returns
     /// -------
     /// Tensor
     ///     Resulting components in logical axis order. Dimensions must be concrete.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     ``order`` names no contraction order.
+    /// RuntimeError
+    ///     A contraction or library lookup fails.
     ///
     /// Notes
     /// -----
@@ -3346,15 +3357,26 @@ impl TensorExpression {
     /// >>> A = TensorName("M")(space, space)
     /// >>> A.to_tensor().shape
     /// (2, 2)
-    #[pyo3(signature = (library=None, *, function_library=None))]
+    /// >>> (A("i", "j") * A("j", "k")).to_tensor(order="smallest_degree").shape
+    /// (2, 2)
+    #[pyo3(signature = (library=None, *, function_library=None, order=None, parallel=false))]
     fn to_tensor(
         self_: PyRef<'_, Self>,
         py: Python<'_>,
         library: Option<&SpensorLibrary>,
         function_library: Option<&crate::library::SpensorFunctionLibrary>,
+        order: Option<ContractionOrderArg>,
+        parallel: bool,
     ) -> PyResult<Spensor> {
         let mut network = Self::to_network(self_, py, library)?;
-        network.execute(library, function_library, None, ExecutionMode::All)?;
+        network.execute(
+            library,
+            function_library,
+            None,
+            ExecutionMode::All,
+            order,
+            parallel,
+        )?;
         network.result_tensor(library)
     }
 
@@ -3393,7 +3415,7 @@ impl TensorExpression {
         py: Python<'_>,
         library: Option<&SpensorLibrary>,
     ) -> PyResult<Py<PyAny>> {
-        Self::to_tensor(self_, py, library, None)?
+        Self::to_tensor(self_, py, library, None, None, false)?
             .__getitem__(SliceOrIntOrExpanded::Slice(PySlice::full(py)))
     }
 
@@ -9061,7 +9083,7 @@ mod tests {
                     output: 2
                 })
             );
-            result.execute(None, None, None, ExecutionMode::All)?;
+            result.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, result.result_tensor(None)?)?;
             for mu in 0..2 {
                 for i in 0..3 {
@@ -9232,7 +9254,7 @@ mod tests {
                 extended.structure.structure().logical_slots().len(),
                 expected.len() + 1
             );
-            result.execute(None, None, None, ExecutionMode::All)?;
+            result.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, result.result_tensor(None)?)?;
             for mu in 0..2 {
                 for nu in 0..2 {

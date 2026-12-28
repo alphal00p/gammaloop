@@ -1473,7 +1473,7 @@ def standalone(self: int, cls: int) -> None:
             assert!(!rendered.contains(retired), "retired Python API {retired}");
         }
         assert!(rendered.contains(
-            "Single: typing.ClassVar[ExecutionMode]\n    r\"\"\"\n    Select one smallest-degree rewrite per step; without `n_steps`, continue until no work remains\n    \"\"\""
+            "Single: typing.ClassVar[ExecutionMode]\n    r\"\"\"\n    Contract one tensor pair of the first ready product per step; without `n_steps`, continue until no work remains.\n    \"\"\""
         ));
         assert!(!rendered.contains("Execute one contraction at a time"));
     }

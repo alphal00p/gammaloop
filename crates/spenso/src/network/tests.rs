@@ -1675,9 +1675,7 @@ fn in_place_product_rewrites_follow_operands_across_node_compaction() {
     use crate::network::library::panicing::ErroringLibrary;
     use crate::network::library::{DummyLibrary, DummyLibraryTensor};
     use crate::network::store::NetworkStore;
-    use crate::network::{
-        ExecutionResult, Network, Sequential, SmallestDegree, SmallestDegreeIter,
-    };
+    use crate::network::{ExecutionResult, Incremental, Network, Sequential, SmallestDegree};
     use crate::structure::OrderedStructure;
     use crate::structure::representation::{Euclidean, RepName};
     use crate::tensors::data::DenseTensor;
@@ -1719,7 +1717,9 @@ fn in_place_product_rewrites_follow_operands_across_node_compaction() {
     };
     let mut actual = original;
     actual
-        .execute::<Sequential, SmallestDegreeIter<16>, LibTensor, Lib, FnLib>(&lib, &fn_lib)
+        .execute::<Sequential, Incremental<SmallestDegree, 16>, LibTensor, Lib, FnLib>(
+            &lib, &fn_lib,
+        )
         .unwrap();
     let ExecutionResult::Val(actual) = actual.result_tensor::<LibTensor, Lib>(&lib).unwrap() else {
         panic!("expected the tensor with the open chain end");
@@ -2524,9 +2524,9 @@ mod reindex_after_contraction {
     use crate::network::ExecutionResult;
     use crate::{
         network::{
-            ContractionStrategy, MinDagWork, MinIntermediateCost, MinResultRank, Network,
-            NetworkLeaf, NetworkNode, OperandId, ProductContraction, ProductPairs, Sequential,
-            SequentialExtract, SequentialRef, SmallestDegree, SmallestDegreeIter, Steps,
+            ContractionStrategy, Incremental, MinDagWork, MinIntermediateCost, MinResultRank,
+            Network, NetworkLeaf, NetworkNode, OperandId, ProductContraction, ProductPairs,
+            Sequential, SequentialExtract, SequentialRef, SmallestDegree, Steps,
             TensorNetworkError,
             contract::structures_violate_merge_slot_invariants,
             graph::{NMul, NetworkGraph, NetworkGraphError, NetworkOperation},
@@ -3263,7 +3263,7 @@ mod reindex_after_contraction {
         let pair = || dense(&[a, a, b], |_| 2.) * dense(&[b, c], |_| 3.);
         let step = |network: &mut Net| {
             network
-                .execute::<Steps<1>, SmallestDegreeIter, DummyLibraryTensor<Tensor>, _, _>(
+                .execute::<Steps<1>, Incremental, DummyLibraryTensor<Tensor>, _, _>(
                     &DummyLibrary::<Tensor, DummyKey>::new(),
                     &ErroringLibrary::<DummyKey>::new(),
                 )
@@ -3285,12 +3285,12 @@ mod reindex_after_contraction {
         step(&mut three);
         assert_components(&three, &components(4, 240.));
 
-        // `SmallestDegreeIter<1>` folds scalars before and after its single
-        // pair rewrite, so `2 * A(i) * B(i)` completes in one step.
+        // `Incremental<SmallestDegree, 1>` folds scalars before and after its
+        // single pair rewrite, so `2 * A(i) * B(i)` completes in one step.
         let mut scaled_pair = Net::from_scalar(2.0) * dense(&[a], |_| 3.0) * dense(&[a], |_| 5.0);
         step(&mut scaled_pair);
         let ExecutionResult::Val(value) = scaled_pair.result_scalar().unwrap() else {
-            panic!("expected scalar result after one SmallestDegreeIter<1> step");
+            panic!("expected scalar result after one Incremental<SmallestDegree, 1> step");
         };
         assert_eq!(*value, 60.0);
     }
@@ -3786,9 +3786,9 @@ mod execution_plan {
     use crate::network::library::{DummyKey, DummyLibrary, DummyLibraryTensor};
     use crate::network::store::NetworkStore;
     use crate::network::{
-        ContractionStrategy, ExecutionPlan, ExecutionResult, MinIntermediateCost, MinResultRank,
-        Network, NetworkLeaf, NetworkNode, NetworkOp, OperandId, ProductContraction, ProductPairs,
-        Sequential, SmallestDegree, SmallestDegreeIter, TensorNetworkError,
+        ContractionStrategy, ExecutionPlan, ExecutionResult, Incremental, MinIntermediateCost,
+        MinResultRank, Network, NetworkLeaf, NetworkNode, NetworkOp, OperandId, ProductContraction,
+        ProductPairs, Sequential, SmallestDegree, TensorNetworkError,
     };
     use crate::structure::OrderedStructure;
     use crate::structure::abstract_index::AbstractIndex;
@@ -4129,14 +4129,14 @@ mod execution_plan {
             Err(TensorNetworkError::ExecutionPlanMismatch)
         ));
         assert!(matches!(
-            network().execute_recorded::<SmallestDegreeIter<1>, LibTensor, Lib, FnLib>(
+            network().execute_recorded::<Incremental<SmallestDegree, 1>, LibTensor, Lib, FnLib>(
                 &Lib::new(),
                 &FnLib::new()
             ),
             Err(TensorNetworkError::UnsupportedPlanStrategy)
         ));
         assert!(matches!(
-            network().execute_with_plan::<SmallestDegreeIter<1>, LibTensor, Lib, FnLib>(
+            network().execute_with_plan::<Incremental<SmallestDegree, 1>, LibTensor, Lib, FnLib>(
                 &plan,
                 &Lib::new(),
                 &FnLib::new()

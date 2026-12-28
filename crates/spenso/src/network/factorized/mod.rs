@@ -87,7 +87,8 @@ impl<Aind: AbsInd> FactorizedLayout<Aind> {
                 Some(merged) => {
                     if structures_violate_merge_slot_invariants(&merged, factor.structure()) {
                         return Err(StructureError::InvalidIndexPermutation(
-                            "factors repeat a slot or share an identical non-self-dual slot".into(),
+                            "factors repeat a slot or share identical slots that do not match themselves"
+                                .into(),
                         ));
                     }
                     merged.merge(factor.structure())?.0

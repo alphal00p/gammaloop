@@ -1269,7 +1269,7 @@ def run(value: str, strict: bool = False) -> str:
         let execution = &catalogs["spynso3"].root.scopes["exports"].items["ExecutionMode"];
         assert_eq!(
             execution.members[0].docs.as_ref().unwrap().body,
-            "Select one smallest-degree rewrite per step; without `n_steps`, continue until no work remains"
+            "Contract one tensor pair of the first ready product per step; without `n_steps`, continue until no work remains."
         );
         let parallelism = &catalogs["spynso3"].root.scopes["exports"].items["SymbolicParallelism"];
         assert_eq!(

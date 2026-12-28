@@ -2009,6 +2009,18 @@ fn validate_aliases<T: SymbolicComponents>(
         }
     }
 
+    aliases_in_dependency_order(store, aliases).map(drop)
+}
+
+/// Orders the aliases registered in `aliases`, each of which must index an
+/// entry of `store`, so that every definition follows the definitions its
+/// body refers to.
+///
+/// Fails at the first alias found whose definition reaches itself.
+fn aliases_in_dependency_order<T>(
+    store: &NetworkStore<T, Atom>,
+    aliases: &ScalarAliases,
+) -> Result<Vec<usize>, Report> {
     let successors = |index: usize| {
         let mut successors = Vec::new();
         store.scalar[index].visitor(&mut |node| match tags::scalar_store_alias_index(node) {
@@ -2023,6 +2035,7 @@ fn validate_aliases<T: SymbolicComponents>(
         successors
     };
     let mut visits = vec![Visit::New; store.scalar.len()];
+    let mut order = Vec::new();
     for (root, _) in aliases.origins() {
         if visits[root] != Visit::New {
             continue;
@@ -2033,6 +2046,7 @@ fn validate_aliases<T: SymbolicComponents>(
             let index = *index;
             let Some(successor) = pending.pop() else {
                 visits[index] = Visit::Done;
+                order.push(index);
                 stack.pop();
                 continue;
             };
@@ -2050,7 +2064,7 @@ fn validate_aliases<T: SymbolicComponents>(
             }
         }
     }
-    Ok(())
+    Ok(order)
 }
 
 impl<T, K, FK, Aind> Network<NetworkStore<T, Atom>, K, FK, Aind>
@@ -2222,5 +2236,101 @@ where
         }
         self.state = self.graph.state();
         Ok(stats)
+    }
+
+    /// Returns the handle and stored body of every alias in `aliases`,
+    /// ordered so that each body refers only to handles listed before it.
+    ///
+    /// Bodies keep the handles of other aliases. Substituting the bodies in
+    /// reverse order, or calling [`Self::resolve_scalar_aliases`], recovers
+    /// the values without shared definitions:
+    ///
+    /// ```rust
+    /// use spenso::{
+    ///     network::{
+    ///         ComponentSharingPolicy, Network, ScalarAliases, SmallestDegree,
+    ///         library::{DummyKey, DummyLibrary, panicing::ErroringLibrary},
+    ///         store::NetworkStore,
+    ///     },
+    ///     structure::{
+    ///         OrderedStructure, TensorStructure,
+    ///         representation::{Euclidean, RepName},
+    ///     },
+    ///     tensors::{
+    ///         data::{DataTensor, DenseTensor},
+    ///         parametric::ParamTensor,
+    ///     },
+    /// };
+    /// use symbolica::{atom::{Atom, AtomCore}, parse};
+    ///
+    /// type Tensor = ParamTensor<OrderedStructure<Euclidean>>;
+    /// type Net = Network<NetworkStore<Tensor, Atom>, DummyKey, DummyKey>;
+    ///
+    /// // A tensor over 2-dimensional slots with components `name_i + x name_{i+1}`.
+    /// let tensor = |name: &str, slots: &[usize]| {
+    ///     let rep = Euclidean {};
+    ///     let slots = slots.iter().map(|&slot| rep.new_slot(2, slot)).collect();
+    ///     let structure = OrderedStructure::new(slots).into_canonical();
+    ///     let data = (0..structure.size().unwrap())
+    ///         .map(|i| parse!(format!("{name}{i} + x * {name}{}", i + 1)))
+    ///         .collect();
+    ///     Net::from_tensor(ParamTensor::composite(DataTensor::Dense(DenseTensor {
+    ///         data,
+    ///         structure,
+    ///     })))
+    /// };
+    ///
+    /// let mut network =
+    ///     tensor("u", &[0]) * tensor("a", &[0, 1]) * tensor("b", &[1, 2]) * tensor("w", &[2]);
+    /// let mut aliases = ScalarAliases::default();
+    /// let stats = network
+    ///     .execute_with_sharing::<SmallestDegree, _, _>(
+    ///         &DummyLibrary::<Tensor, DummyKey>::new(),
+    ///         &ErroringLibrary::<DummyKey>::new(),
+    ///         &ComponentSharingPolicy::new(32),
+    ///         &mut aliases,
+    ///     )
+    ///     .unwrap();
+    /// let definitions = network.alias_definitions(&aliases).unwrap();
+    /// assert_eq!(definitions.len(), stats.retained);
+    ///
+    /// let shared: Atom = network.result_scalar().unwrap().into();
+    /// let substituted = definitions
+    ///     .iter()
+    ///     .rev()
+    ///     .fold(shared.clone(), |value, (handle, body)| {
+    ///         value.replace(handle.clone()).with(body.clone())
+    ///     });
+    /// let resolved = network.resolve_scalar_aliases(&aliases, shared);
+    /// assert_eq!((substituted - resolved).expand(), Atom::Zero);
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Reports an alias outside this network's scalar store and a definition
+    /// that refers to itself.
+    pub fn alias_definitions(
+        &self,
+        aliases: &ScalarAliases,
+    ) -> Result<Vec<(Atom, Atom)>, TensorNetworkError<K, FK>>
+    where
+        K: Display,
+        FK: Display,
+    {
+        if let Some(alias) = aliases
+            .aliased_indices()
+            .find(|&alias| alias >= self.store.scalar.len())
+        {
+            return Err(eyre!("scalar alias {alias} is outside the scalar store").into());
+        }
+        Ok(aliases_in_dependency_order(&self.store, aliases)?
+            .into_iter()
+            .map(|alias| {
+                (
+                    tags::scalar_store_alias(alias),
+                    self.store.scalar[alias].clone(),
+                )
+            })
+            .collect())
     }
 }

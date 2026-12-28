@@ -16,8 +16,7 @@ use crate::network::library::{DummyKey, DummyLibrary, DummyLibraryTensor, Functi
 use crate::network::parsing::ShadowedStructure;
 use crate::network::store::NetworkStore;
 use crate::network::{
-    MinDagWork, MinIntermediateCost, MinResultRank, SmallestDegree, SmallestDegreeIter,
-    TensorNetworkError,
+    Incremental, MinDagWork, MinIntermediateCost, MinResultRank, SmallestDegree, TensorNetworkError,
 };
 use crate::structure::abstract_index::AbstractIndex;
 use crate::structure::concrete_index::FlatIndex;
@@ -580,7 +579,7 @@ fn nested_sums_inside_a_root_product_are_evaluated_first() {
 
     // An incremental strategy keeps ordinary product semantics, after
     // evaluating the sums below the root in place.
-    let incremental = assert_matches_eager_with::<SmallestDegreeIter<1>>(&build);
+    let incremental = assert_matches_eager_with::<Incremental<SmallestDegree, 1>>(&build);
     assert_eq!(factor_orders(&incremental), [4]);
 }
 
@@ -830,7 +829,8 @@ fn repeated_dummy_slot_executes_and_factorizes() {
 }
 
 /// Equal `Dummy` slots on two factors match neither each other nor any other
-/// slot, so the layout refuses them as it refuses a shared non-self-dual slot.
+/// slot, so the layout refuses them as it refuses any shared slot that does
+/// not match itself.
 #[test]
 fn layout_refuses_factors_that_share_a_dummy_slot() {
     let vector = numeric_tensor(&[dummy(2, 1)], &[1.0, 2.0]);

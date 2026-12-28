@@ -3580,9 +3580,9 @@ pub mod parsing;
 // use log::trace;
 pub mod contract;
 pub use contract::{
-    ContractScalars, ContractionOrder, ContractionStrategy, MinDagWork, MinIntermediateCost,
-    MinResultRank, ProductComponents, ProductContraction, ProductFactors, SmallestDegree,
-    SmallestDegreeIter,
+    ContractScalars, ContractionOrder, ContractionStrategy, Incremental, MinDagWork,
+    MinIntermediateCost, MinResultRank, ProductComponents, ProductContraction, ProductFactors,
+    SmallestDegree,
 };
 mod factorized;
 pub use factorized::{
@@ -5711,9 +5711,47 @@ where
         }
     }
 
-    /// Executes this network with scheduling strategy `Strat` and the
+    /// Executes this network with the scheduling strategy `Strat` and the
     /// contraction strategy `order` names.
-    fn execute_order<Strat, LT, L, FL>(
+    ///
+    /// This is the counterpart of [`Self::execute_with_order`] for a
+    /// scheduling strategy fixed at compile time, such as a bounded
+    /// [`Steps`]:
+    ///
+    /// ```
+    /// # use std::error::Error;
+    /// use spenso::network::library::panicing::ErroringLibrary;
+    /// use spenso::network::library::{DummyKey, DummyLibrary};
+    /// use spenso::network::store::NetworkStore;
+    /// use spenso::network::{ContractionOrder, ExecutionResult, Network, Steps};
+    /// use spenso::structure::representation::{Euclidean, RepName};
+    /// use spenso::structure::{OrderedStructure, TensorStructure};
+    /// use spenso::tensors::data::DenseTensor;
+    ///
+    /// type Tensor = DenseTensor<f64, OrderedStructure<Euclidean>>;
+    /// type Net = Network<NetworkStore<Tensor, f64>, DummyKey, DummyKey>;
+    ///
+    /// let vector = |data: Vec<f64>| {
+    ///     let structure = OrderedStructure::new(vec![Euclidean {}.new_slot(2, 0)]).into_canonical();
+    ///     Net::from_tensor(DenseTensor::from_storage_data(data, structure).unwrap())
+    /// };
+    /// let mut network = vector(vec![1.0, 2.0]) * vector(vec![3.0, 4.0]);
+    /// network.execute_order::<Steps<1>, _, _, _>(
+    ///     ContractionOrder::DagWork,
+    ///     &DummyLibrary::<Tensor, DummyKey>::new(),
+    ///     &ErroringLibrary::<DummyKey>::new(),
+    /// )?;
+    /// let ExecutionResult::Val(value) = network.result_scalar()? else {
+    ///     panic!("the dot product has a value");
+    /// };
+    /// assert_eq!(*value, 11.0);
+    /// # Ok::<(), Box<dyn Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Has the same failure behavior as [`Self::execute`].
+    pub fn execute_order<Strat, LT, L, FL>(
         &mut self,
         order: ContractionOrder,
         lib: &L,
@@ -5749,6 +5787,102 @@ where
                 self.execute::<Strat, SmallestDegree, LT, L, FL>(lib, fn_lib)
             }
             ContractionOrder::DagWork => self.execute::<Strat, MinDagWork, LT, L, FL>(lib, fn_lib),
+        }
+    }
+
+    /// Executes this network with the scheduling strategy `Strat` and the
+    /// [`Incremental`] form of the contraction strategy `order` names, which
+    /// contracts one pair of a product per rewrite.
+    ///
+    /// A scheduling iteration tries the ready operations in order and stops
+    /// after the first one that it rewrites successfully. With
+    /// [`Steps<1>`](Steps) this therefore contracts one pair of one ready
+    /// product, not one pair of every ready product; with [`Sequential`] it
+    /// runs to completion one pair at a time:
+    ///
+    /// ```
+    /// # use std::error::Error;
+    /// use spenso::network::library::panicing::ErroringLibrary;
+    /// use spenso::network::library::{DummyKey, DummyLibrary};
+    /// use spenso::network::store::NetworkStore;
+    /// use spenso::network::{ContractionOrder, ExecutionResult, Network, Sequential, Steps};
+    /// use spenso::structure::representation::{Euclidean, RepName};
+    /// use spenso::structure::{OrderedStructure, TensorStructure};
+    /// use spenso::tensors::data::DenseTensor;
+    ///
+    /// type Tensor = DenseTensor<f64, OrderedStructure<Euclidean>>;
+    /// type Net = Network<NetworkStore<Tensor, f64>, DummyKey, DummyKey>;
+    ///
+    /// let tensor = |slots: &[usize], data: Vec<f64>| {
+    ///     let slots = slots.iter().map(|&id| Euclidean {}.new_slot(2, id)).collect();
+    ///     let structure = OrderedStructure::new(slots).into_canonical();
+    ///     Net::from_tensor(DenseTensor::from_storage_data(data, structure).unwrap())
+    /// };
+    /// let tensors = DummyLibrary::<Tensor, DummyKey>::new();
+    /// let functions = ErroringLibrary::<DummyKey>::new();
+    /// // u[i] M[i,j] w[j] needs two pair contractions.
+    /// let mut network = tensor(&[0], vec![1.0, 2.0])
+    ///     * tensor(&[0, 1], vec![1.0, 0.0, 0.0, 3.0])
+    ///     * tensor(&[1], vec![3.0, 4.0]);
+    /// network.execute_incremental_order::<Steps<1>, _, _, _>(
+    ///     ContractionOrder::ResultRank,
+    ///     &tensors,
+    ///     &functions,
+    /// )?;
+    /// assert!(network.result_scalar().is_err());
+    /// network.execute_incremental_order::<Sequential, _, _, _>(
+    ///     ContractionOrder::ResultRank,
+    ///     &tensors,
+    ///     &functions,
+    /// )?;
+    /// let ExecutionResult::Val(value) = network.result_scalar()? else {
+    ///     panic!("the bilinear form has a value");
+    /// };
+    /// assert_eq!(*value, 27.0);
+    /// # Ok::<(), Box<dyn Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Has the same failure behavior as [`Self::execute`].
+    pub fn execute_incremental_order<Strat, LT, L, FL>(
+        &mut self,
+        order: ContractionOrder,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        Strat: ExecutionStrategy<Store, FL, L, K, FK, Aind>,
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+        Incremental<MinIntermediateCost>: ContractionStrategy<Store, L, K, FK, Aind>,
+        Incremental<MinResultRank>: ContractionStrategy<Store, L, K, FK, Aind>,
+        Incremental<SmallestDegree>: ContractionStrategy<Store, L, K, FK, Aind>,
+        Incremental<MinDagWork>: ContractionStrategy<Store, L, K, FK, Aind>,
+    {
+        match order {
+            ContractionOrder::IntermediateCost => {
+                self.execute::<Strat, Incremental<MinIntermediateCost>, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::ResultRank => {
+                self.execute::<Strat, Incremental<MinResultRank>, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::SmallestDegree => {
+                self.execute::<Strat, Incremental<SmallestDegree>, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::DagWork => {
+                self.execute::<Strat, Incremental<MinDagWork>, LT, L, FL>(lib, fn_lib)
+            }
         }
     }
 

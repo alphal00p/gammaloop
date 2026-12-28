@@ -255,6 +255,11 @@ impl SymbolicaCommunityModule for SpensoModule {
         spenso::symbolic_parallelism::set_symbolica_rayon_enabled(
             spenso::symbolic_parallelism::SymbolicParallelism::Auto,
         );
+        // Reserve the head before user code can create a plain symbol of that
+        // name. A conflicting symbol created before this import is reported by
+        // `TensorNetwork.to_factorized`, the only user of the head, rather than
+        // failing the import.
+        let _ = network::terminal::factor_head();
         Ok(())
     }
 }
@@ -264,7 +269,11 @@ define_spenso_python_surface! {
         tensor_rule::PyTensorRule,
         SpensoNet,
         network::ExecutionMode,
+        network::ContractionOrder,
         network::execution::ExecutionStatus,
+        network::terminal::FactorizedTensor,
+        network::terminal::SharedTensor,
+        network::terminal::SharingStats,
         SymbolicParallelism,
         SpensoExpressionEvaluator,
         #[cfg(feature = "native")]

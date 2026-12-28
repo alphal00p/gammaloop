@@ -3,8 +3,8 @@ use spenso::network::parsing::{
 };
 use spenso::network::tags::SPENSO_TAG;
 use spenso::network::{
-    ContractScalars, ExecutionResult, Network, NetworkState, Sequential, SequentialExtract,
-    SmallestDegree, SmallestDegreeIter, Steps,
+    ContractScalars, ExecutionResult, Incremental, Network, NetworkState, Sequential,
+    SequentialExtract, SmallestDegree, Steps,
 };
 use spenso::structure::representation::LibraryRep;
 use spenso::structure::{OrderedStructure, TensorStructure};
@@ -455,7 +455,7 @@ fn parse_scalar_tensors_step_by() {
     }
     "#
     );
-    net.execute::<Steps<1>, SmallestDegreeIter, _, _, _>(&lib, &fnlib)
+    net.execute::<Steps<1>, Incremental, _, _, _>(&lib, &fnlib)
         .unwrap();
     assert_snapshot!(
         net.snapshot_dot(),@r#"
@@ -479,7 +479,7 @@ fn parse_scalar_tensors_step_by() {
     }
     "#
     );
-    net.execute::<Steps<1>, SmallestDegreeIter, _, _, _>(&lib, &fnlib)
+    net.execute::<Steps<1>, Incremental, _, _, _>(&lib, &fnlib)
         .unwrap();
     assert_snapshot!(
         net.snapshot_dot(),@r#"
@@ -1026,7 +1026,7 @@ fn infinite_execution() {
     loop {
         let old = net_iter.clone();
         net_iter
-            .execute::<Steps<1>, SmallestDegreeIter, _, _, _>(&lib, &fnlib)
+            .execute::<Steps<1>, Incremental, _, _, _>(&lib, &fnlib)
             .unwrap();
         net_iter
             .execute::<Steps<1>, ContractScalars, _, _, _>(&lib, &fnlib)

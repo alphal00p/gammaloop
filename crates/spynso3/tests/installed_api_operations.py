@@ -1,6 +1,9 @@
 """Tensor API contracts against the installed extension and native compiler."""
 
 import copy
+import faulthandler
+import itertools
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -800,6 +803,200 @@ class TensorOperationsTests(unittest.TestCase):
         self.assertFalse(trace.status.complete)
         self.assertTrue(trace.step().status.complete)
         self.assertEqual(trace.to_tensor()[0], 5.0)
+
+    def test_contraction_orders_agree_in_every_execution_mode(self):
+        tensor = self.matrix()
+        expected = np.linalg.matrix_power(tensor.to_numpy(), 3)
+        names = ("IntermediateCost", "ResultRank", "SmallestDegree", "DagWork")
+        spellings = ("intermediate_cost", "result_rank", "smallest_degree", "dag_work")
+        orders = [getattr(sp.ContractionOrder, name) for name in names]
+        for order in (*orders, *spellings):
+            for parallel in (False, True):
+                with self.subTest(order=order, parallel=parallel):
+                    network = tensor("i", "j") * tensor("j", "k") * tensor("k", "l")
+                    np.testing.assert_array_equal(
+                        network.to_tensor(order=order, parallel=parallel).to_numpy(),
+                        expected,
+                    )
+                    network.execute(order=order, parallel=parallel)
+                    self.assertTrue(network.status.complete)
+            with self.subTest(order=order, mode=sp.ExecutionMode.Single):
+                network = tensor("i", "j") * tensor("j", "k") * tensor("k", "l")
+                self.assertEqual(network.step(order=order).status.contractions, 1)
+                network.execute(n_steps=1, mode=sp.ExecutionMode.Single, order=order)
+                self.assertEqual(network.status.contractions, 1)
+        network = tensor("i", "j") * tensor("j", "k")
+        with self.assertRaisesRegex(ValueError, "unknown contraction order"):
+            network.to_tensor(order="fastest")
+        with self.assertRaisesRegex(ValueError, "parallel"):
+            network.execute(n_steps=1, parallel=True)
+        with self.assertRaisesRegex(ValueError, "parallel"):
+            network.step(parallel=True)
+        self.assertEqual(network.step(parallel=False).status.contractions, 0)
+        with self.assertRaisesRegex(ValueError, "no order"):
+            network.execute(mode=sp.ExecutionMode.Scalar, order="dag_work")
+        self.assertEqual(network.status.contractions, 1)
+
+    def test_factorized_results_keep_disconnected_factors(self):
+        tensor = self.matrix(symbolic=True)
+        network = tensor("i", "j") * tensor("a", "b") * tensor("j", "k")
+        expected = network.to_tensor()
+        factorized = network.to_factorized()
+        self.assertIsInstance(factorized, sp.FactorizedTensor)
+        self.assertEqual((len(factorized), factorized.rank), (2, 4))
+        self.assertEqual(factorized.shape, expected.shape)
+        self.assertFalse(factorized.is_scalar or factorized.is_zero)
+        axes = list(network.axes)
+        materialized = factorized.materialize()
+        for index in itertools.product(range(2), repeat=4):
+            value = factorized.scale
+            for factor in factorized.factors:
+                value *= factor[tuple(index[axes.index(axis)] for axis in factor.axes)]
+            self.assertEqual((value - expected[index]).expand(), 0)
+            self.assertEqual((materialized[index] - expected[index]).expand(), 0)
+        numeric = self.matrix()
+        closed = (numeric("i", "j") * numeric("j", "i")).to_factorized()
+        self.assertTrue(closed.is_scalar)
+        self.assertEqual((len(closed), closed.shape), (0, ()))
+        self.assertEqual(closed.scale, 29.0)
+
+    def test_shared_results_resolve_to_ordinary_execution(self):
+        def entries(name):
+            return [
+                S(f"api_operations::{name}{n}")
+                + self.x * S(f"api_operations::{name}{n + 1}")
+                for n in range(4)
+            ]
+
+        def tensor(name):
+            head = sp.TensorName(f"api_operations::{name}")
+            return sp.Tensor.dense(head(self.rep, self.rep), entries(name))
+
+        a, b = tensor("a"), tensor("b")
+        network = a("i", "j") * b("j", "k") * a("k", "l") * b("l", "m")
+        expected = network.to_tensor()
+        shared = network.to_shared(min_bytes=32)
+        self.assertIsInstance(shared, sp.SharedTensor)
+        self.assertIsInstance(shared.stats, sp.SharingStats)
+        self.assertGreater(shared.stats.retained, 0)
+        self.assertEqual(len(shared.definitions), shared.stats.retained)
+        resolved = shared.resolve()
+        for index in range(len(expected)):
+            self.assertEqual((resolved[index] - expected[index]).expand(), 0)
+        protected = network.to_shared(min_bytes=32, protected=[self.x])
+        for _, body in protected.definitions:
+            self.assertFalse(body.contains(self.x))
+        numeric = (self.matrix()("i", "j") * self.matrix()("j", "k")).to_shared()
+        self.assertEqual((numeric.definitions, numeric.stats.retained), ([], 0))
+
+    def test_parallel_execution_calls_python_callbacks(self):
+        square = sp.BroadcastFunction("api_operations::parallel_square")
+        functions = sp.TensorFunctionLibrary()
+        functions.register(square, lambda value: value * value)
+        a = self.matrix()
+        b = sp.Tensor.dense(self.A(self.rep, self.rep), [5.0, 6.0, 7.0, 8.0])
+        expected = a.to_numpy() ** 2 + b.to_numpy() ** 2
+        # Concurrent broadcasts call back into Python from worker threads. A
+        # deadlock cannot raise, so end the process instead of hanging.
+        faulthandler.dump_traceback_later(300, exit=True)
+        try:
+            for _ in range(8):
+                network = square(a) + square(b)
+                result = network.to_tensor(function_library=functions, parallel=True)
+                np.testing.assert_array_equal(result.to_numpy(), expected)
+                network.execute(function_library=functions, parallel=True)
+                np.testing.assert_array_equal(
+                    network.result_tensor().to_numpy(), expected
+                )
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+
+    def test_factorized_rank_zero_tensors_fold_into_the_scale(self):
+        def rank_zero(name, value, storage):
+            head = sp.TensorName(f"api_operations::{name}")()
+            if storage == "dense":
+                return sp.Tensor.dense(head, [value])
+            tensor = sp.Tensor.sparse(
+                head, float if isinstance(value, float) else Expression
+            )
+            tensor[0] = value
+            return tensor
+
+        cases = (
+            ("seven", 7, "dense"),
+            ("complex", 1 + 2j, "dense"),
+            ("symbolic", self.x + self.y, "dense"),
+            ("sparse_float", 7.5, "sparse"),
+            ("sparse_symbolic", self.x * self.y, "sparse"),
+        )
+        for name, value, storage in cases:
+            with self.subTest(name=name):
+                network = sp.TensorNetwork(rank_zero(name, value, storage))
+                expected = network.to_tensor()
+                factorized = network.to_factorized()
+                self.assertTrue(factorized.is_scalar)
+                self.assertFalse(factorized.is_zero)
+                self.assertEqual(len(factorized), 0)
+                self.assertEqual(factorized.factors, [])
+                self.assertEqual(factorized.factor_axes, ())
+                self.assertEqual((factorized.scale - expected.scalar()).expand(), 0)
+                materialized = factorized.materialize()
+                self.assertEqual(materialized.storage, expected.storage)
+                self.assertEqual(materialized.storage, storage)
+                self.assertEqual(materialized.scalar(), expected.scalar())
+        empty = sp.Tensor.sparse(sp.TensorName("api_operations::empty")(), float)
+        factorized = sp.TensorNetwork(empty).to_factorized()
+        self.assertTrue(factorized.is_zero)
+        self.assertEqual((len(factorized), factorized.scale), (0, 0))
+        self.assertEqual(factorized.materialize().storage, "sparse")
+
+    def test_factor_axes_locate_factors_with_unresolved_axes(self):
+        u = sp.Tensor.dense(self.A(self.rep), [self.x, self.y])
+        v = sp.Tensor.dense(self.A(self.rep), [self.y, E("3")])
+        network = sp.TensorNetwork(u).outer(v)
+        expected = network.to_tensor()
+        factorized = network.to_factorized()
+        self.assertEqual(sorted(factorized.factor_axes), [(0,), (1,)])
+        located = dict(zip(factorized.factor_axes, factorized.factors))
+        self.assertEqual([located[(0,)][n] for n in range(2)], [self.x, self.y])
+        self.assertEqual([located[(1,)][n] for n in range(2)], [self.y, E("3")])
+        materialized = factorized.materialize()
+        for index in itertools.product(range(2), repeat=2):
+            value = factorized.scale * located[(0,)][index[0]]
+            value *= located[(1,)][index[1]]
+            self.assertEqual((value - expected[index]).expand(), 0)
+            self.assertEqual((materialized[index] - expected[index]).expand(), 0)
+
+    def test_user_symbol_named_like_the_factor_head(self):
+        # After the import, the reserved head is already declared.
+        head = S("spenso::factor")
+        u = sp.Tensor.dense(self.A(self.rep), [self.x, self.y])
+        factorized = (u("i") * u("j")).to_factorized()
+        self.assertEqual(len(factorized), 2)
+        self.assertEqual(S("spenso::factor"), head)
+        # Before the import, a plain symbol of that name is reported, not fatal.
+        script = """
+from symbolica import S
+S("spenso::factor")
+from symbolica.community import tensor as sp
+u = sp.Tensor.dense(sp.TensorName("u")(sp.Representation.euc(2)), [S("x"), S("y")])
+try:
+    (u("i") * u("j")).to_factorized()
+except RuntimeError as error:
+    assert "reserved factor head" in str(error), error
+else:
+    raise AssertionError("to_factorized accepted a plain spenso::factor symbol")
+print("reported")
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "reported")
 
     def test_rank_three_permutation_and_broadcast_execution(self):
         source = np.arange(12.0).reshape(2, 3, 2)

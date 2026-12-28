@@ -254,6 +254,43 @@ def check_types(
     assert_type(expression.to_tensor(library), sp.Tensor)
     assert_type(network.to_tensor(library), sp.Tensor)
     assert_type(network.step(library), sp.TensorNetwork)
+    order: sp.ContractionOrder = sp.ContractionOrder.DagWork
+    assert_type(int(order), int)
+    assert_type(
+        network.execute(
+            library, n_steps=2, mode=sp.ExecutionMode.Single, order="result_rank"
+        ),
+        None,
+    )
+    assert_type(network.execute(order=order, parallel=True), None)
+    assert_type(
+        network.step(order=sp.ContractionOrder.ResultRank, parallel=False),
+        sp.TensorNetwork,
+    )
+    assert_type(network.to_tensor(order="smallest_degree", parallel=True), sp.Tensor)
+    assert_type(expression.to_tensor(order=order, parallel=False), sp.Tensor)
+    factorized = network.to_factorized(library, order="intermediate_cost")
+    assert_type(factorized, sp.FactorizedTensor)
+    assert_type(factorized.scale, Expression)
+    assert_type(factorized.factors, list[sp.Tensor])
+    assert_type(factorized.factor_axes, tuple[tuple[int, ...], ...])
+    assert_type(factorized.shape, tuple[int | Expression, ...])
+    assert_type(factorized.rank, int)
+    assert_type(factorized.is_scalar, bool)
+    assert_type(factorized.is_zero, bool)
+    assert_type(factorized.materialize(), sp.Tensor)
+    assert_type(len(factorized), int)
+    shared = network.to_shared(min_bytes=64, protected=[scalar])
+    assert_type(shared, sp.SharedTensor)
+    assert_type(shared.tensor, sp.Tensor)
+    assert_type(shared.definitions, list[tuple[Expression, Expression]])
+    assert_type(shared.resolve(), sp.Tensor)
+    assert_type(shared.stats, sp.SharingStats)
+    assert_type(shared.stats.definitions, int)
+    assert_type(shared.stats.reused, int)
+    assert_type(shared.stats.inlined, int)
+    assert_type(shared.stats.pruned, int)
+    assert_type(shared.stats.retained, int)
     assert_type(network.status, sp.ExecutionStatus)
     assert_type(network.status.ready_operations, tuple[str, ...])
     assert_type(network.status.complete, bool)

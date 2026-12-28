@@ -589,16 +589,75 @@ pub struct SmallestDegree<CStrat = ()> {
     phantom: PhantomData<CStrat>,
 }
 
-/// Incremental [`SmallestDegree`] policy performing at most `N` pair rewrites
-/// per ready-product invocation.
+/// Contracts at most `N` pairs of one ready product per invocation, choosing
+/// each pair as the greedy order `C` does.
+///
+/// `C` is one of [`SmallestDegree`], [`MinResultRank`],
+/// [`MinIntermediateCost`] or [`MinDagWork`]. Each step contracts the pair
+/// that `C` selects next, preferring pairs that share a slot to exterior
+/// products, and folds the scalar operands afterwards. The default `N = 1`
+/// contracts one pair per invocation.
 ///
 /// This supports in-place partial graph rewriting. It is useful with an
 /// execution strategy that repeatedly revisits the updated product, such as
 /// [`Steps`](super::Steps); it is not a stored plan or a global limit on a
-/// complete network execution. The default `N = 1` contracts one pair per
-/// invocation.
-pub struct SmallestDegreeIter<const N: usize = 1, CStrat = ()> {
-    phantom: PhantomData<CStrat>,
+/// complete network execution, and [`super::Network::execute_recorded`]
+/// rejects it. Execution with [`super::Sequential`] revisits the product
+/// until it is contracted.
+///
+/// ```rust
+/// use spenso::{
+///     network::{
+///         ExecutionResult, Incremental, MinResultRank, Network, Sequential, Steps,
+///         library::{DummyKey, DummyLibrary, DummyLibraryTensor, panicing::ErroringLibrary},
+///         store::NetworkStore,
+///     },
+///     structure::{
+///         OrderedStructure,
+///         representation::{Euclidean, RepName},
+///     },
+///     tensors::data::DenseTensor,
+/// };
+///
+/// type Structure = OrderedStructure<Euclidean>;
+/// type Tensor = DenseTensor<f64, Structure>;
+/// type Net = Network<NetworkStore<Tensor, f64>, DummyKey, DummyKey>;
+/// type LibraryTensor = DummyLibraryTensor<Tensor>;
+///
+/// let rep = Euclidean {};
+/// let tensor = |slots: &[usize], data: Vec<f64>| {
+///     let slots = slots.iter().map(|&id| rep.new_slot(2, id)).collect();
+///     let structure = OrderedStructure::new(slots).into_canonical();
+///     Net::from_tensor(DenseTensor::from_storage_data(data, structure).unwrap())
+/// };
+/// let tensors = DummyLibrary::new();
+/// let functions = ErroringLibrary::new();
+///
+/// // A[i,j] B[j,k] c[k] needs two pair contractions.
+/// let mut network = tensor(&[0, 1], vec![1.0, 2.0, 3.0, 4.0])
+///     * tensor(&[1, 2], vec![5.0, 6.0, 7.0, 8.0])
+///     * tensor(&[2], vec![2.0, 3.0]);
+/// network
+///     .execute::<Steps<1>, Incremental<MinResultRank>, LibraryTensor, _, _>(
+///         &tensors, &functions,
+///     )
+///     .unwrap();
+/// assert!(network.result_tensor::<LibraryTensor, _>(&tensors).is_err());
+///
+/// network
+///     .execute::<Sequential, Incremental<MinResultRank>, LibraryTensor, _, _>(
+///         &tensors, &functions,
+///     )
+///     .unwrap();
+/// let ExecutionResult::Val(result) =
+///     network.result_tensor::<LibraryTensor, _>(&tensors).unwrap()
+/// else {
+///     panic!("a nonempty product must produce a concrete value");
+/// };
+/// assert_eq!(result.data, vec![104.0, 236.0]);
+/// ```
+pub struct Incremental<C = SmallestDegree, const N: usize = 1> {
+    phantom: PhantomData<C>,
 }
 
 /// Repeatedly contracts the pair with the smallest result rank.
@@ -766,7 +825,7 @@ strategy_marker_impls!(
     ContractScalars<CStrat>,
 );
 
-impl<const N: usize, CStrat> Default for SmallestDegreeIter<N, CStrat> {
+impl<C, const N: usize> Default for Incremental<C, N> {
     fn default() -> Self {
         Self {
             phantom: PhantomData,
@@ -774,17 +833,17 @@ impl<const N: usize, CStrat> Default for SmallestDegreeIter<N, CStrat> {
     }
 }
 
-impl<const N: usize, CStrat> Clone for SmallestDegreeIter<N, CStrat> {
+impl<C, const N: usize> Clone for Incremental<C, N> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<const N: usize, CStrat> Copy for SmallestDegreeIter<N, CStrat> {}
+impl<C, const N: usize> Copy for Incremental<C, N> {}
 
-impl<const N: usize, CStrat> Debug for SmallestDegreeIter<N, CStrat> {
+impl<C: Debug + Default, const N: usize> Debug for Incremental<C, N> {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
-        write!(formatter, "SmallestDegreeIter<{N}>")
+        write!(formatter, "Incremental<{:?}, {N}>", C::default())
     }
 }
 
@@ -1861,10 +1920,28 @@ impl<SlotAind: AbsInd> AbstractSlotGraph<SlotAind> {
     }
 }
 
-struct ProductPairReplacement<K, Aind> {
-    sources: [Hedge; 2],
-    position: usize,
-    leaf: NetworkLeaf<K, Aind>,
+/// Names of the profiling events reported for one selected pair.
+#[derive(Clone, Copy)]
+struct PairEvents {
+    /// Logged before a large or verbose pair is contracted.
+    start: &'static str,
+    /// Logged after a slow or verbose pair has been contracted.
+    slow: &'static str,
+}
+
+impl PairEvents {
+    const DEGREE: Self = Self {
+        start: "pair_start",
+        slow: "slow_pair",
+    };
+    const SCORED: Self = Self {
+        start: "result_rank_pair_start",
+        slow: "result_rank_slow_pair",
+    };
+    const SCORED_EXTERIOR: Self = Self {
+        start: "result_rank_exterior_pair_start",
+        slow: "result_rank_exterior_slow_pair",
+    };
 }
 
 enum ProductRewriteProgress {
@@ -3108,52 +3185,42 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
             IsAbstractSlot<Aind = Aind>,
     {
-        self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        let Some((left, right, degree)) =
-            self.best_degree_pair_in_graph::<FK, Store, false>(executor, Some(graph))
-        else {
-            return Ok(false);
-        };
-        let profile_pair = profile::enabled();
-        let log_pair = profile::verbose() && (self.operands.len() > 4 || degree > 1);
-        let pair_start = if profile_pair {
-            if log_pair {
-                eprintln!(
-                    "spenso_profile product.pair_start operands={} left_operand={} right_operand={} degree={} left={} right={}",
-                    self.operands.len(),
-                    left,
-                    right,
-                    degree,
-                    self.tensor_structure(executor, left).unwrap(),
-                    self.tensor_structure(executor, right).unwrap(),
-                );
-            }
-            Some(std::time::Instant::now())
-        } else {
-            None
-        };
-
-        self.contract_pair::<LT, T, L, Sc, CStrat, FK, Store>(left, right, executor, graph, lib)?;
-        if let Some(pair_start) = pair_start {
-            let elapsed = pair_start.elapsed();
-            if profile::verbose() || elapsed.as_millis() >= 100 {
-                eprintln!(
-                    "spenso_profile product.slow_pair elapsed_ms={:.3}",
-                    elapsed.as_secs_f64() * 1000.0,
-                );
-            }
-        }
-
-        Ok(true)
+        self.contract_one::<LT, T, L, Sc, CStrat, FK, Store>(
+            executor,
+            graph,
+            lib,
+            Self::smallest_degree_pair::<FK, Store>,
+            PairEvents::DEGREE,
+        )
     }
 
+    /// Returns the minimum-degree pair, preferring pairs that share a slot.
+    fn smallest_degree_pair<FK, Store>(
+        &self,
+        executor: &Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+    ) -> Option<(usize, usize, u32)>
+    where
+        Store: NetworkStoreAccess,
+        Store::Tensor: HasStructure,
+    {
+        self.best_degree_pair_in_graph::<FK, Store, false>(executor, Some(graph))
+    }
+
+    /// Contracts the pair that `select` chooses among the current operands.
+    ///
+    /// Library operands are materialized first, so `select` sees their
+    /// structures. Returns `false`, without contracting, when `select` finds
+    /// no pair.
     #[allow(clippy::result_large_err)]
-    fn contract_one_by_degree_replacement<LT, T, L, Sc, CStrat, FK, Store>(
+    fn contract_one<LT, T, L, Sc, CStrat, FK, Store>(
         &mut self,
         executor: &mut Store,
         graph: &NetworkGraph<K, FK, Aind>,
         lib: &L,
-    ) -> Result<Option<ProductPairReplacement<K, Aind>>, TensorNetworkError<K, FK>>
+        select: impl FnOnce(&Self, &Store, &NetworkGraph<K, FK, Aind>) -> Option<(usize, usize, u32)>,
+        events: PairEvents,
+    ) -> Result<bool, TensorNetworkError<K, FK>>
     where
         Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
         K: Clone + Debug + Display,
@@ -3178,63 +3245,32 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             IsAbstractSlot<Aind = Aind>,
     {
         self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        let Some((left, right, degree)) =
-            self.best_degree_pair_in_graph::<FK, Store, false>(executor, Some(graph))
-        else {
-            return Ok(None);
+        let Some((left, right, degree)) = select(&*self, &*executor, graph) else {
+            return Ok(false);
         };
-        let left_source = self.operands[left].source.ok_or_else(|| {
-            TensorNetworkError::Other(eyre!("tensor product operand lost source node"))
-        })?;
-        let right_source = self.operands[right].source.ok_or_else(|| {
-            TensorNetworkError::Other(eyre!("tensor product operand lost source node"))
-        })?;
-        let profile_pair = profile::enabled();
-        let log_pair = profile::verbose() && (self.operands.len() > 4 || degree > 1);
-        let pair_start = if profile_pair {
-            if log_pair {
-                eprintln!(
-                    "spenso_profile product.pair_start operands={} left_operand={} right_operand={} degree={} left={} right={}",
-                    self.operands.len(),
-                    left,
-                    right,
-                    degree,
-                    self.tensor_structure(executor, left).unwrap(),
-                    self.tensor_structure(executor, right).unwrap(),
-                );
-            }
-            Some(std::time::Instant::now())
-        } else {
-            None
-        };
-
-        self.contract_pair::<LT, T, L, Sc, CStrat, FK, Store>(left, right, executor, graph, lib)?;
-        if let Some(pair_start) = pair_start {
-            let elapsed = pair_start.elapsed();
-            if profile::verbose() || elapsed.as_millis() >= 100 {
-                eprintln!(
-                    "spenso_profile product.slow_pair elapsed_ms={:.3}",
-                    elapsed.as_secs_f64() * 1000.0,
-                );
-            }
-        }
-
-        let replacement_position = left.min(right);
-
-        Ok(Some(ProductPairReplacement {
-            sources: [left_source, right_source],
-            position: replacement_position,
-            leaf: self.operands[replacement_position].leaf.clone(),
-        }))
+        self.contract_profiled_pair::<LT, T, L, Sc, CStrat, FK, Store>(
+            left, right, degree, events, executor, graph, lib,
+        )?;
+        Ok(true)
     }
 
+    /// Contracts the pair that `select` chooses, as [`Self::contract_one`]
+    /// does, and merges the source nodes of that pair in `graph` into one
+    /// node holding the result.
+    ///
+    /// # Errors
+    ///
+    /// Besides contraction failures, reports a chosen operand without a
+    /// source node, which an in-place rewrite needs.
     #[allow(clippy::result_large_err)]
-    fn contract_one_by_degree_in_place<LT, T, L, Sc, CStrat, FK, Store>(
+    fn contract_one_in_place<LT, T, L, Sc, CStrat, FK, Store>(
         &mut self,
         executor: &mut Store,
         graph: &mut NetworkGraph<K, FK, Aind>,
         lib: &L,
         ignored: &mut SuBitGraph,
+        select: impl FnOnce(&Self, &Store, &NetworkGraph<K, FK, Aind>) -> Option<(usize, usize, u32)>,
+        events: PairEvents,
     ) -> Result<bool, TensorNetworkError<K, FK>>
     where
         Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
@@ -3260,26 +3296,32 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             IsAbstractSlot<Aind = Aind>,
         <T::Structure as TensorStructure>::Slot: IsAbstractSlot<Aind = Aind>,
     {
-        let Some(replacement) = self
-            .contract_one_by_degree_replacement::<LT, T, L, Sc, CStrat, FK, Store>(
-                executor, graph, lib,
-            )?
-        else {
+        self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+        let Some((left, right, degree)) = select(&*self, &*executor, graph) else {
             return Ok(false);
         };
+        let (Some(left_source), Some(right_source)) =
+            (self.operands[left].source, self.operands[right].source)
+        else {
+            return Err(TensorNetworkError::Other(eyre!(
+                "tensor product operand lost source node"
+            )));
+        };
+        self.contract_profiled_pair::<LT, T, L, Sc, CStrat, FK, Store>(
+            left, right, degree, events, executor, graph, lib,
+        )?;
+        let position = left.min(right);
 
         graph.identify_nodes_marking_self_edges_and_duplicate_heads(
-            &replacement
-                .sources
-                .map(|source| graph.graph.node_id(source)),
-            NetworkNode::Leaf(replacement.leaf),
+            &[left_source, right_source].map(|source| graph.graph.node_id(source)),
+            NetworkNode::Leaf(self.operands[position].leaf.clone()),
             ignored,
         );
         // Both source half-edges now belong to the merged node.
-        let node = graph.graph.node_id(replacement.sources[0]);
+        let node = graph.graph.node_id(left_source);
         graph.set_stored_leaf_order(node, &*executor, Some(ignored))?;
         graph.finish_deferred_node_identifications();
-        self.operands[replacement.position].source = Some(replacement.sources[0]);
+        self.operands[position].source = Some(left_source);
         Ok(true)
     }
 
@@ -3783,6 +3825,9 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         best.map(|(left, right, degree, _)| (left, right, degree))
     }
 
+    /// Contracts the matched pair that comes first in the score order of `P`.
+    ///
+    /// Returns `false` when no remaining pair shares a slot.
     #[allow(clippy::result_large_err)]
     pub(super) fn contract_one_by_result_rank<LT, T, L, Sc, CStrat, FK, Store, P: PairScorePolicy>(
         &mut self,
@@ -3813,29 +3858,19 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
             IsAbstractSlot<Aind = Aind>,
     {
-        self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        let Some((left, right, degree)) = self.best_result_rank_pair_by_degree::<Sc, FK, Store, P>(
-            executor,
-            Some(graph),
-            |degree| degree > 0,
-        ) else {
-            return Ok(false);
-        };
-
-        self.contract_result_rank_pair::<LT, T, L, Sc, CStrat, FK, Store>(
-            left,
-            right,
-            degree,
-            "result_rank_pair_start",
-            "result_rank_slow_pair",
+        self.contract_one::<LT, T, L, Sc, CStrat, FK, Store>(
             executor,
             graph,
             lib,
-        )?;
-
-        Ok(true)
+            Self::best_matched_pair_by::<Sc, FK, Store, P>,
+            PairEvents::SCORED,
+        )
     }
 
+    /// Contracts the exterior-product pair that comes first in the score
+    /// order of `P`.
+    ///
+    /// Returns `false` when fewer than two tensor operands remain.
     #[allow(clippy::result_large_err)]
     pub(super) fn contract_one_exterior_by_result_rank<
         LT,
@@ -3875,35 +3910,54 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
             IsAbstractSlot<Aind = Aind>,
     {
-        self.materialize_libraries::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        let Some((left, right, degree)) =
-            self.best_exterior_result_rank_pair_in_graph::<Sc, FK, Store, P>(executor, Some(graph))
-        else {
-            return Ok(false);
-        };
-
-        self.contract_result_rank_pair::<LT, T, L, Sc, CStrat, FK, Store>(
-            left,
-            right,
-            degree,
-            "result_rank_exterior_pair_start",
-            "result_rank_exterior_slow_pair",
+        self.contract_one::<LT, T, L, Sc, CStrat, FK, Store>(
             executor,
             graph,
             lib,
-        )?;
-
-        Ok(true)
+            Self::best_exterior_pair_by::<Sc, FK, Store, P>,
+            PairEvents::SCORED_EXTERIOR,
+        )
     }
 
+    /// Returns the matched pair that comes first in the score order of `P`.
+    fn best_matched_pair_by<Sc, FK, Store, P: PairScorePolicy>(
+        &self,
+        executor: &Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+    ) -> Option<(usize, usize, u32)>
+    where
+        Store: NetworkStoreAccess,
+        Store::Tensor: HasStructure + FastTensorSumContractible<Sc>,
+    {
+        self.best_result_rank_pair_by_degree::<Sc, FK, Store, P>(executor, Some(graph), |degree| {
+            degree > 0
+        })
+    }
+
+    /// Returns the exterior-product pair that comes first in the score order
+    /// of `P`.
+    fn best_exterior_pair_by<Sc, FK, Store, P: PairScorePolicy>(
+        &self,
+        executor: &Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+    ) -> Option<(usize, usize, u32)>
+    where
+        Store: NetworkStoreAccess,
+        Store::Tensor: HasStructure + FastTensorSumContractible<Sc>,
+        <Store::Tensor as HasStructure>::Structure: StructureContract,
+    {
+        self.best_exterior_result_rank_pair_in_graph::<Sc, FK, Store, P>(executor, Some(graph))
+    }
+
+    /// Contracts `left` with `right`, reporting the pair through `events`
+    /// when profiling is enabled.
     #[allow(clippy::result_large_err, clippy::too_many_arguments)]
-    fn contract_result_rank_pair<LT, T, L, Sc, CStrat, FK, Store>(
+    fn contract_profiled_pair<LT, T, L, Sc, CStrat, FK, Store>(
         &mut self,
         left: usize,
         right: usize,
         degree: u32,
-        start_event: &str,
-        slow_event: &str,
+        events: PairEvents,
         executor: &mut Store,
         graph: &NetworkGraph<K, FK, Aind>,
         lib: &L,
@@ -3955,7 +4009,8 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         let pair_start = if profile_pair {
             if log_pair {
                 eprintln!(
-                    "spenso_profile product.{start_event} operands={} left_operand={} right_operand={} degree={} left={} right={} left_profile={:?} right_profile={:?}",
+                    "spenso_profile product.{} operands={} left_operand={} right_operand={} degree={} left={} right={} left_profile={:?} right_profile={:?}",
+                    events.start,
                     self.operands.len(),
                     left,
                     right,
@@ -3977,7 +4032,8 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
             let elapsed = pair_start.elapsed();
             if profile::verbose() || elapsed.as_millis() >= 100 {
                 eprintln!(
-                    "spenso_profile product.{slow_event} elapsed_ms={:.3}",
+                    "spenso_profile product.{} elapsed_ms={:.3}",
+                    events.slow,
                     elapsed.as_secs_f64() * 1000.0,
                 );
             }
@@ -4669,6 +4725,120 @@ impl<K, Aind: AbsInd> ProductContraction<K, Aind> {
         }
         Ok(())
     }
+
+    /// Contracts the product of `operation` with at most `N` calls of
+    /// `step`, as [`Incremental`] does, and returns its replacement leaf.
+    ///
+    /// Pairs in `replay` are contracted first. Scalar operands are folded
+    /// before the first step and after each one, and `step` returns `false`
+    /// once it finds no pair to contract.
+    fn contract_incremental<const N: usize, LT, T, L, Sc, CStrat, FK, Store>(
+        executor: &mut Store,
+        graph: &NetworkGraph<K, FK, Aind>,
+        operation: &NetworkOperation<FK>,
+        lib: &L,
+        replay: Option<&ProductPairs>,
+        record: Option<&mut ProductPairs>,
+        mut step: impl FnMut(&mut Self, &mut Store) -> Result<bool, TensorNetworkError<K, FK>>,
+    ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
+    where
+        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+        K: Clone + Debug + Display,
+        FK: Debug + Display,
+        LT: LibraryTensor + Clone,
+        T: HasStructure
+            + From<LT::WithIndices>
+            + Contract<T, CStrat, LCM = T>
+            + Clone
+            + Ref
+            + FastTensorSum
+            + FastTensorSumContractible<Sc>
+            + TensorCommonFactor<Sc>
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        T::Structure: Display,
+        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+        Sc: for<'a> MulAssign<Sc::Ref<'a>>
+            + Clone
+            + for<'a> MulAssign<T::ScalarRef<'a>>
+            + From<T::Scalar>
+            + Ref,
+        LT::WithIndices:
+            ScalarMul<Sc, Output = T> + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+        <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = Aind>,
+    {
+        let mut product =
+            Self::from_operation(graph, operation)?.with_pair_logging(record.is_some());
+        if let Some(replay) = replay {
+            product.replay::<LT, T, L, Sc, CStrat, FK, Store>(replay, executor, graph, lib)?;
+        }
+        product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+        for _ in 0..N {
+            if !step(&mut product, executor)? {
+                break;
+            }
+            product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
+        }
+        product.write_pairs(record);
+        product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
+    }
+
+    /// Rewrites the product of `operation` in `graph` with at most `N` calls
+    /// of `step`, as [`Incremental`] does, and reports whether it changed.
+    ///
+    /// Scalar operands are folded before the first step and after each one;
+    /// folding that leaves a single operand ends the rewrite. `step` returns
+    /// `false` once it finds no pair to contract.
+    fn contract_incremental_in_place<const N: usize, LT, T, L, Sc, FK, Store>(
+        executor: &mut Store,
+        graph: &mut NetworkGraph<K, FK, Aind>,
+        operation: &NetworkOperation<FK>,
+        lib: &L,
+        ignored: &mut SuBitGraph,
+        mut step: impl FnMut(
+            &mut Self,
+            &mut Store,
+            &mut NetworkGraph<K, FK, Aind>,
+            &mut SuBitGraph,
+        ) -> Result<bool, TensorNetworkError<K, FK>>,
+    ) -> Result<bool, TensorNetworkError<K, FK>>
+    where
+        Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+        K: Clone + Debug + Display,
+        FK: Debug + Display,
+        LT: LibraryTensor + Clone,
+        T: HasStructure + Clone + ScalarMul<Sc, Output = T>,
+        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+        Sc: for<'a> MulAssign<Sc::Ref<'a>>
+            + Clone
+            + for<'a> MulAssign<T::ScalarRef<'a>>
+            + From<T::Scalar>
+            + Ref,
+        LT::WithIndices:
+            ScalarMul<Sc, Output = T> + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+        <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+            IsAbstractSlot<Aind = Aind>,
+        <T::Structure as TensorStructure>::Slot: IsAbstractSlot<Aind = Aind>,
+    {
+        let mut product = Self::from_operation(graph, operation)?;
+        let mut progress = false;
+        let mut steps = 0;
+        loop {
+            match product.contract_scalars_in_place::<LT, T, L, Sc, FK, Store>(
+                executor, graph, operation, lib, ignored,
+            )? {
+                ProductRewriteProgress::NoProgress => {}
+                ProductRewriteProgress::UpdatedProduct => progress = true,
+                ProductRewriteProgress::CollapsedProduct => return Ok(true),
+            }
+            if steps == N || !step(&mut product, executor, graph, ignored)? {
+                return Ok(progress);
+            }
+            steps += 1;
+            progress = true;
+        }
+    }
 }
 
 /// A tensor operand considered while splitting a product into components.
@@ -4926,7 +5096,7 @@ impl<
     FK: Display + Debug + Clone,
     Aind: AbsInd,
     const N: usize,
-> ContractionStrategy<Store, L, K, FK, Aind> for SmallestDegreeIter<N, CStrat>
+> ContractionStrategy<Store, L, K, FK, Aind> for Incremental<SmallestDegree<CStrat>, N>
 where
     LT::WithIndices: Contract<LT::WithIndices, LCM = T>
         + ScalarMul<Sc, Output = T>
@@ -4951,22 +5121,18 @@ where
         K: Display,
         FK: Display,
     {
-        let mut product = ProductContraction::from_operation(graph, operation)?
-            .with_pair_logging(record.is_some());
-        if let Some(replay) = replay {
-            product.replay::<LT, T, L, Sc, CStrat, FK, Store>(replay, executor, graph, lib)?;
-        }
-        product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        for _ in 0..N {
-            if !product
-                .contract_one_by_degree::<LT, T, L, Sc, CStrat, FK, Store>(executor, graph, lib)?
-            {
-                break;
-            }
-            product.contract_scalars::<LT, T, L, Sc, FK, Store>(executor, graph, lib)?;
-        }
-        product.write_pairs(record);
-        product.finish::<LT, T, L, Sc, FK, Store>(executor, graph, lib)
+        ProductContraction::contract_incremental::<N, LT, T, L, Sc, CStrat, FK, Store>(
+            executor,
+            graph,
+            operation,
+            lib,
+            replay,
+            record,
+            |product, executor| {
+                product
+                    .contract_one_by_degree::<LT, T, L, Sc, CStrat, FK, Store>(executor, graph, lib)
+            },
+        )
     }
 
     fn contract_product_in_place(
@@ -4981,41 +5147,29 @@ where
         FK: Display + Debug,
         Aind: AbsInd,
     {
-        let mut product = ProductContraction::from_operation(graph, operation)?;
-        let mut did_progress = false;
-
-        match product.contract_scalars_in_place::<LT, T, L, Sc, FK, Store>(
-            executor, graph, operation, lib, ignored,
-        )? {
-            ProductRewriteProgress::NoProgress => {}
-            ProductRewriteProgress::UpdatedProduct => did_progress = true,
-            ProductRewriteProgress::CollapsedProduct => return Ok(true),
-        }
-
-        for _ in 0..N {
-            if !product.contract_one_by_degree_in_place::<LT, T, L, Sc, CStrat, FK, Store>(
-                executor, graph, lib, ignored,
-            )? {
-                break;
-            }
-            did_progress = true;
-
-            match product.contract_scalars_in_place::<LT, T, L, Sc, FK, Store>(
-                executor, graph, operation, lib, ignored,
-            )? {
-                ProductRewriteProgress::NoProgress => {}
-                ProductRewriteProgress::UpdatedProduct => did_progress = true,
-                ProductRewriteProgress::CollapsedProduct => return Ok(true),
-            }
-        }
-
-        Ok(did_progress)
+        ProductContraction::contract_incremental_in_place::<N, LT, T, L, Sc, FK, Store>(
+            executor,
+            graph,
+            operation,
+            lib,
+            ignored,
+            |product, executor, graph, ignored| {
+                product.contract_one_in_place::<LT, T, L, Sc, CStrat, FK, Store>(
+                    executor,
+                    graph,
+                    lib,
+                    ignored,
+                    ProductContraction::smallest_degree_pair::<FK, Store>,
+                    PairEvents::DEGREE,
+                )
+            },
+        )
     }
 }
 
-/// Implements [`ContractionStrategy`] for the greedy score-order strategies,
-/// which share one implementation and differ only in their
-/// [`PairScorePolicy::ORDER`].
+/// Implements [`ContractionStrategy`] for the greedy score-order strategies
+/// and their [`Incremental`] forms, which share one implementation and differ
+/// only in their [`PairScorePolicy::ORDER`].
 macro_rules! scored_contraction_strategy {
     ($($strategy:ident),+ $(,)?) => {$(
         impl<
@@ -5115,6 +5269,138 @@ macro_rules! scored_contraction_strategy {
                         },
                     )
                     .map(Some)
+            }
+        }
+
+        impl<
+            CStrat,
+            LT: LibraryTensor + Clone,
+            T: HasStructure
+                + TensorStructure
+                + Clone
+                + Contract<T, CStrat, LCM = T>
+                + ScalarMul<Sc, Output = T>
+                + Contract<LT::WithIndices, LCM = T>
+                + From<LT::WithIndices>
+                + Ref
+                + FastTensorSum
+                + FastTensorSumContractible<Sc>
+                + TensorCommonFactor<Sc>
+                + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+            L: Library<T::Structure, Key = K, Value = Canonicalized<LT>>,
+            Sc: for<'a> MulAssign<Sc::Ref<'a>>
+                + Clone
+                + for<'a> MulAssign<T::ScalarRef<'a>>
+                + From<T::Scalar>
+                + Ref,
+            Store: NetworkStoreAccess<Tensor = T, Scalar = Sc>,
+            K: Display + Debug + Clone,
+            FK: Display + Debug + Clone,
+            Aind: AbsInd,
+            const N: usize,
+        > ContractionStrategy<Store, L, K, FK, Aind> for Incremental<$strategy<CStrat>, N>
+        where
+            LT::WithIndices: Contract<LT::WithIndices, LCM = T>
+                + ScalarMul<Sc, Output = T>
+                + ApplyPendingIndexPermutation<Output = LT::WithIndices>,
+            <LT::WithIndices as HasStructure>::Structure: Display,
+            T::Structure: Display + StructureContract,
+            <<LT::WithIndices as HasStructure>::Structure as TensorStructure>::Slot:
+                IsAbstractSlot<Aind = Aind>,
+            <T::Structure as TensorStructure>::Slot: IsAbstractSlot<Aind = Aind>,
+        {
+            const SUPPORTS_PARTIAL_GRAPH_REWRITE: bool = true;
+
+            fn contract(
+                executor: &mut Store,
+                graph: &NetworkGraph<K, FK, Aind>,
+                operation: &NetworkOperation<FK>,
+                lib: &L,
+                replay: Option<&ProductPairs>,
+                record: Option<&mut ProductPairs>,
+            ) -> Result<NetworkLeaf<K, Aind>, TensorNetworkError<K, FK>>
+            where
+                K: Display,
+                FK: Display,
+            {
+                ProductContraction::contract_incremental::<N, LT, T, L, Sc, CStrat, FK, Store>(
+                    executor,
+                    graph,
+                    operation,
+                    lib,
+                    replay,
+                    record,
+                    |product, executor| {
+                        Ok(product.contract_one_by_result_rank::<
+                            LT,
+                            T,
+                            L,
+                            Sc,
+                            CStrat,
+                            FK,
+                            Store,
+                            $strategy<CStrat>,
+                        >(executor, graph, lib)?
+                            || product.contract_one_exterior_by_result_rank::<
+                                LT,
+                                T,
+                                L,
+                                Sc,
+                                CStrat,
+                                FK,
+                                Store,
+                                $strategy<CStrat>,
+                            >(executor, graph, lib)?)
+                    },
+                )
+            }
+
+            fn contract_product_in_place(
+                executor: &mut Store,
+                graph: &mut NetworkGraph<K, FK, Aind>,
+                operation: &NetworkOperation<FK>,
+                lib: &L,
+                ignored: &mut SuBitGraph,
+            ) -> Result<bool, TensorNetworkError<K, FK>>
+            where
+                K: Display + Debug,
+                FK: Display + Debug,
+                Aind: AbsInd,
+            {
+                ProductContraction::contract_incremental_in_place::<N, LT, T, L, Sc, FK, Store>(
+                    executor,
+                    graph,
+                    operation,
+                    lib,
+                    ignored,
+                    |product, executor, graph, ignored| {
+                        Ok(product.contract_one_in_place::<LT, T, L, Sc, CStrat, FK, Store>(
+                            executor,
+                            graph,
+                            lib,
+                            ignored,
+                            ProductContraction::best_matched_pair_by::<
+                                Sc,
+                                FK,
+                                Store,
+                                $strategy<CStrat>,
+                            >,
+                            PairEvents::SCORED,
+                        )? || product.contract_one_in_place::<LT, T, L, Sc, CStrat, FK, Store>(
+                            executor,
+                            graph,
+                            lib,
+                            ignored,
+                            ProductContraction::best_exterior_pair_by::<
+                                Sc,
+                                FK,
+                                Store,
+                                $strategy<CStrat>,
+                            >,
+                            PairEvents::SCORED_EXTERIOR,
+                        )?)
+                    },
+                )
             }
         }
     )+};
