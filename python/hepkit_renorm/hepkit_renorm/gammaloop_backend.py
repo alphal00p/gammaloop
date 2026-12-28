@@ -60,6 +60,8 @@ The steps of :meth:`GammaLoopBackend.prepare_many`
    settings of bookkeeping B* (:data:`SETTINGS`), under a watchdog: a binary whose journals show no progress for
    ``graph_timeout`` seconds (a per-graph wall limit) is stopped and started again with ``--resume``; the command
    then retries the interrupted graph once and records it ``failed`` the second time (gl_cli contract, section 2).
+   The binary also ends at the first graph without a value, once its record is written, and is started again for the
+   graphs behind it.
    A set is complete when its journal has the ``finished`` line; every record is checked (:func:`record_problem`:
    schema, binary, run fields, ``loops``, the engine's ``checks``).
 4. Translation (watched worker processes): every key ``k >= 1`` of every ``ok`` record, once per diagram; the
@@ -82,7 +84,7 @@ import re
 import signal
 import subprocess
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from multiprocessing.connection import wait as _wait
@@ -1471,27 +1473,29 @@ class GammaLoopBackend(LoopBackend):
 
     def _run_chunk(self, chunk: Sequence[tuple[str, list[str]]], root: Path, settings: Path) -> None:
         """One chunk of graph sets in one ``gammaloop`` process at a time (step 3 of the module docstring), started
-        again with ``--resume`` as long as an unfinished set makes progress (a graph started or recorded)."""
+        again with ``--resume`` as long as a set is unfinished and the last process brought something new."""
         name = hashlib.sha256("\n".join(label for label, _ in chunk).encode()).hexdigest()[:16]
         base = self.workdir / "chunks" / name
         base.mkdir(parents=True, exist_ok=True)
 
-        def progress(labels: Sequence[str]) -> tuple[int, int]:
+        def progress(labels: Sequence[str]) -> tuple[int, int, int]:
+            # what a process can bring: a record or a start of a graph (the command starts one at most twice), the
+            # end of a set. All three are bounded by the graphs and the sets, and so is the number of processes
             records = sum(
                 len((root / x / "records.jsonl").read_text().splitlines())
                 for x in labels
                 if (root / x / "records.jsonl").exists()
             )
-            started = sum(
-                1
+            starts = Counter(
+                (x, e.get("id"))
                 for x in labels
                 for e in _journal_events(root / x / "records.jsonl.journal")
                 if e.get("event") == "started"
             )
-            return records, started
+            finished = sum(_finished(root / x / "records.jsonl.journal") for x in labels)
+            return records, sum(min(n, 2) for n in starts.values()), finished
 
-        limit = 2 * sum(len(ids) for _, ids in chunk) + 2
-        for _ in range(limit):
+        while True:
             labels = [x for x, _ in chunk if not _finished(root / x / "records.jsonl.journal")]
             if not labels:
                 return

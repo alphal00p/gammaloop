@@ -27,14 +27,17 @@
 //!   `i/(16 pi^2) x 1/6` the physical sum of (a) and (c'), each record taken
 //!   with its own `N_L`, is the report's `eta/(72 eps^2) - 5 eta/(432 eps)`,
 //!   and the wrong couplings and a wrong sign are seen.
-//! - Resume and failures: a second run computes nothing; a run killed after
-//!   one record and resumed writes the same bytes as an uninterrupted run; two
+//! - Resume and failures: a second run computes nothing; a run killed in the
+//!   middle and resumed writes the same bytes as an uninterrupted run; two
 //!   processes over two halves of the DOT set write the same records as one;
-//!   a graph the scheme refuses is recorded `refused` with the named error
-//!   after one attempt; a graph whose evaluation fails and a graph that
-//!   started twice without a record are recorded `failed` after two attempts.
+//!   a graph the scheme refuses is recorded `refused` with the named error, a
+//!   graph whose evaluation fails is recorded `failed`, and each ends its
+//!   process behind its record: a later graph is evaluated by a new process,
+//!   which starts with empty stores; a graph whose process was killed is
+//!   evaluated again at `--resume`, with the bytes of an uninterrupted run; a
+//!   graph that started twice without a record is recorded `failed`.
 //! - The capabilities and the refusals of the options: a coupling whose
-//!   expansion holds the tag (refused by name, the run goes on), `--symbolic-couplings` under BMHV (refused); a records file
+//!   expansion holds the tag (refused by name), `--symbolic-couplings` under BMHV (refused); a records file
 //!   another process writes.
 //! - The wall limit: a graph still running after it is recorded `timed_out`
 //!   and the process ends; `--resume` continues; a graph whose record was
@@ -43,8 +46,9 @@
 use std::{
     collections::BTreeMap,
     fs,
+    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Command, ExitStatus, Output, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -432,7 +436,9 @@ impl Workspace {
         )
     }
 
-    /// Run `renormalize --records` over `dots` to completion.
+    /// Run `renormalize --records` over `dots` to completion: every graph has a record. The last line of the journal
+    /// counts the records of the file that have no value, also those of an earlier process, and the exit status is 0 only
+    /// if there is none, else 123.
     fn records(&self, dots: &Path, records: &Path, options: &str) -> Output {
         let state = format!("state_{}", records.file_stem().unwrap().to_string_lossy());
         let output = self
@@ -445,7 +451,102 @@ impl Workspace {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        let written = lines(records);
+        let count = |status: &str| written.iter().filter(|line| line["status"] == status).count();
+        let last = lines(&journal(records)).pop().unwrap();
+        for status in ["refused", "failed"] {
+            assert_eq!(last[status], count(status), "{status}: {last}");
+        }
+        assert_eq!(last["timed_out"].as_u64().unwrap_or(0), count("timed_out") as u64, "{last}");
+        let status = if count("ok") == written.len() { 0 } else { 123 };
+        assert_eq!(output.status.code(), Some(status), "{last}");
+        assert_eq!(early_traces(&output), ["0 texts asked, 0 refused"], "the toy has no Dirac matrix");
         output
+    }
+
+    /// Run `renormalize --records` over `dots` to a graph without a value, whose record is returned: the process ends
+    /// behind it with the exit status of its end, and the journal's last line is `stopped` and names the graph.
+    fn ended(&self, dots: &Path, records: &Path, options: &str) -> Value {
+        let state = format!("state_{}", records.file_stem().unwrap().to_string_lossy());
+        let output = self
+            .command(&state, &self.records_commands(dots, records, options))
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let record = lines(records).pop().unwrap_or_else(|| panic!("no record:\n{text}"));
+        let (status, reason) = end_of(&record);
+        assert_eq!(output.status.code(), Some(status), "{record}\n{text}");
+        let last = lines(&journal(records)).pop().unwrap();
+        assert_eq!(last["event"], "stopped", "{last}");
+        assert_eq!(last["id"], record["id"], "{last}");
+        assert_eq!(last["reason"], reason, "{last}");
+        record
+    }
+
+    /// Start `renormalize --records` over `dots` and kill the process as soon as `reached` holds. A process that ends
+    /// before that is no error here: its status says whether it was killed or ended by itself. With it, what the
+    /// process printed.
+    fn killed(
+        &self,
+        dots: &Path,
+        records: &Path,
+        options: &str,
+        reached: impl Fn() -> bool,
+    ) -> (ExitStatus, String) {
+        let name = records.file_stem().unwrap().to_string_lossy().into_owned();
+        // Into a file: nobody reads a pipe while the process runs, and a full one would stop it (the toy's two-loop
+        // graph alone writes about 40 kB of log lines before its record).
+        let log = self.root.join(format!("{name}.log"));
+        let printed = fs::File::create(&log).unwrap();
+        let mut child = self
+            .command(
+                &format!("state_{name}"),
+                &self.records_commands(dots, records, options),
+            )
+            .stdout(printed.try_clone().unwrap())
+            .stderr(printed)
+            .spawn()
+            .unwrap();
+        let begun = Instant::now();
+        let mut in_time = true;
+        while in_time && !reached() && child.try_wait().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(1));
+            in_time = begun.elapsed() < Duration::from_secs(600);
+        }
+        // no error if the process has ended
+        child.kill().unwrap();
+        let status = child.wait().unwrap();
+        let printed = String::from_utf8_lossy(&fs::read(&log).unwrap()).into_owned();
+        assert!(in_time, "not at the point of the kill after 600 s:\n{printed}");
+        (status, printed)
+    }
+}
+
+/// What the log of a process says about the closed traces before the integration, without the words in front of it.
+fn early_traces(output: &Output) -> Vec<String> {
+    let text = [&output.stdout, &output.stderr].map(|text| String::from_utf8_lossy(text)).concat();
+    text.lines()
+        .filter_map(|line| line.split_once("Early closed traces: "))
+        .map(|(_, said)| said.trim_end().to_owned())
+        .collect()
+}
+
+/// The signal of `Child::kill`.
+const SIGKILL: i32 = 9;
+
+/// How the process ends behind a graph without a value: its exit status and the `reason` of the journal's last line.
+fn end_of(record: &Value) -> (i32, &'static str) {
+    match record["status"].as_str() {
+        Some("refused") => (120, "refused"),
+        Some("failed") if record["error"].as_str().unwrap().starts_with("panic: ") => {
+            (122, "panicked")
+        }
+        Some("failed") => (121, "failed"),
+        _ => panic!("not a graph without a value: {record}"),
     }
 }
 
@@ -455,6 +556,25 @@ fn lines(path: &Path) -> Vec<Value> {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+/// The complete lines of a file that a process is writing or was killed at: a last line without its newline is left
+/// out.
+fn complete_lines(path: &Path) -> Vec<Value> {
+    let bytes = fs::read(path).unwrap_or_default();
+    let end = bytes.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
+    bytes[..end]
+        .split_inclusive(|byte| *byte == b'\n')
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect()
+}
+
+/// The number of complete `started` lines in the journal of `records`.
+fn starts(records: &Path) -> usize {
+    complete_lines(&journal(records))
+        .iter()
+        .filter(|line| line["event"] == "started")
+        .count()
 }
 
 fn journal(records: &Path) -> PathBuf {
@@ -989,8 +1109,7 @@ fn records_refuse_a_tagged_coupling_and_the_symbolic_flag() {
     workspace.model = model;
 
     let refused = workspace.root.join("refused.jsonl");
-    workspace.records(&dots, &refused, "");
-    let record = &lines(&refused)[0];
+    let record = &workspace.ended(&dots, &refused, "");
     assert_eq!(record["status"], "refused", "{record}");
     assert_eq!(record["refusal"], "CouplingWithForestSymbol", "{record}");
     assert_eq!(record["couplings"], "input_parameters", "{record}");
@@ -1045,6 +1164,7 @@ fn records_with_a_wall_limit() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert_eq!(early_traces(&output).len(), 1, "the line stands in the log at the wall limit too");
     let written = lines(&records);
     assert_eq!(written.len(), 1);
     assert_eq!(
@@ -1113,9 +1233,9 @@ fn records_with_a_wall_limit() {
 
 /// The toy's contact graph (c') under the id `id` in `directory`, with its
 /// `V_A` vertex numerator (and the diagram's numerator) multiplied by the
-/// inverse square of a loop momentum: a numerator the vacuum integration
-/// cannot lower, so the forest fails with an error that is not a refusal of
-/// the scheme (an injected failing graph).
+/// time component of the loop momentum, which the vacuum integration does not
+/// take: the forest fails with an error that is not a refusal of the scheme
+/// (an injected failing graph).
 fn write_failing_graph(directory: &Path, id: &str) {
     let source = toy_graphs(false)
         .into_iter()
@@ -1126,33 +1246,93 @@ fn write_failing_graph(directory: &Path, id: &str) {
     let start = text.find("feynkit_name=\"").expect("a diagram name") + 14;
     let end = start + text[start..].find('"').unwrap();
     text.replace_range(start..end, id);
-    let q = "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,\
-             spenso::tensor-label:q}::Q(1,spenso::{spenso::representation,spenso::self_dual}::\
-             mink(gammalooprs::{}::dim))";
-    let inverse_square = format!("(spenso::{{symmetric,linear,scalar}}::dot({q},{q}))^-1");
+    let component = "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,\
+                     spenso::tensor-label:q}::Q(3,spenso::cind(0))";
     for marker in [" numerator=\"", "interaction=\"V_A\", numerator=\""] {
         let start = text.find(marker).expect(marker) + marker.len();
         let end = start + text[start..].find('"').unwrap();
-        let factor = format!("({})*{inverse_square}", &text[start..end]);
+        let factor = format!("({})*{component}", &text[start..end]);
         text.replace_range(start..end, &factor);
     }
     fs::write(directory.join(format!("{id}.dot")), text).unwrap();
 }
 
+/// The toy's contact graph (c') under the id `id` with two rules that sum over an index: `q3(x) (q3(x) + q1(x))` in the
+/// insertion and `q1(y) (q3(y) + q1(y))` in `V_A`, where `y` is a name of its own or, with `shared`, `x` again.
+fn graph_with_two_sums(id: &str, shared: bool) -> String {
+    let source = toy_graphs(false).into_iter().find(|(name, _)| name == "toy_c_prime").unwrap().1;
+    let text = fs::read_to_string(source).unwrap();
+    let q = |edge: u32, space: &str, vertex: u32| {
+        format!(
+            "gammalooprs::{{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}}\
+             ::Q({edge},spenso::{{spenso::representation,spenso::self_dual}}::mink(UFO::{{}}::{space},gammalooprs::\
+             {{spenso::index,spenso::index-label:v}}::vertex({vertex},1)))"
+        )
+    };
+    let [q1, q3] = [1, 3].map(|edge| move |vertex| q(edge, "d", vertex));
+    let y = if shared { 0 } else { 2 };
+    let rules = [
+        (format!("({})^2", q(3, "dh", 0)), format!("{0}*({0}+{1})", q3(0), q1(0))),
+        (format!("{}*{}", q1(2), q3(2)), format!("({0}*{1}+{0}*{0})", q1(y), q3(y))),
+        ("feynkit_name=\"D0\"".to_owned(), format!("feynkit_name=\"{id}\"")),
+    ];
+    rules.iter().fold(text, |text, (old, new)| {
+        // a rule stands at its vertex and in the numerator of the diagram
+        assert_eq!(text.matches(old.as_str()).count(), if old.starts_with("feynkit") { 1 } else { 2 }, "{old}");
+        text.replace(old.as_str(), new)
+    })
+}
+
+/// `renormalize` without `--records` keeps no record that could hold a refusal, so the refusal of a guard ends it: one
+/// name for the sums of two rules is refused, and no text is written for the graph. With two names it has a value.
+#[test]
+fn the_plain_output_ends_on_the_refusal_of_a_guard() {
+    let workspace = Workspace::new();
+    for (id, shared) in [("two_names", false), ("one_name", true)] {
+        let (dots, parts) = (workspace.root.join(id), workspace.root.join(format!("parts_{id}")));
+        fs::create_dir_all(&dots).unwrap();
+        fs::write(dots.join("graph.dot"), graph_with_two_sums(id, shared)).unwrap();
+        let commands = format!(
+            "set global file {}; import model {}; import graphs {} -p toy -i graphs; \
+             renormalize -p toy -i graphs -o {}; quit",
+            workspace.root.join("settings.toml").display(),
+            workspace.model.display(),
+            dots.display(),
+            parts.display()
+        );
+        let output = workspace.command(&format!("state_{id}"), &commands).output().unwrap();
+        let text = [&output.stdout, &output.stderr].map(|text| String::from_utf8_lossy(text)).concat();
+        let written = fs::read_dir(&parts).unwrap().count();
+        if shared {
+            assert_eq!(output.status.code(), Some(1), "{text}");
+            assert!(text.contains("split_product_inside"), "{text}");
+            assert_eq!(written, 0);
+        } else {
+            assert_eq!(output.status.code(), Some(0), "{text}");
+            assert_eq!(written, 2, "the part as text and as Typst source");
+        }
+    }
+}
+
 /// (iii) The status of every graph: the refused graph (a coupling with a
 /// power of epsilon, refused by the BMHV admission) is `refused` with the
-/// named error after one attempt; the injected failing graph is `failed`
-/// after two attempts and the run goes on. A second run with `--resume`
-/// computes no graph and leaves the records as they are; a graph that
-/// started twice without a record is recorded `failed` without a third
-/// attempt.
+/// named error, the injected failing graph is `failed`, each after one
+/// attempt, and each ends its process: the next one goes on with `--resume`.
+/// A run with `--resume` over graphs that all have a record computes no graph
+/// and leaves the records as they are; a graph that started twice without a
+/// record is recorded `failed` without a third attempt, and ends its process
+/// too.
 #[test]
 fn records_resume_and_failures() {
     let workspace = Workspace::new();
     let dots = workspace.dots("dots", &toy_graphs(true));
     write_failing_graph(&dots, "toy_zz_failing");
     let records = workspace.root.join("full.jsonl");
-    workspace.records(&dots, &records, "");
+    let refused = workspace.ended(&dots, &records, "");
+    assert_eq!(refused["id"], "toy_refused_eps");
+    assert_eq!(lines(&records).len(), 3, "the graph behind the refused one has no record");
+    let failing = workspace.ended(&dots, &records, "--resume");
+    assert_eq!(failing["id"], "toy_zz_failing");
     let written = lines(&records);
     let attempts: BTreeMap<String, Value> = events(&records, "done")
         .iter()
@@ -1178,7 +1358,7 @@ fn records_resume_and_failures() {
         ("toy_a", "ok", 1, 2),
         ("toy_c_prime", "ok", 1, 1),
         ("toy_refused_eps", "refused", 1, 2),
-        ("toy_zz_failing", "failed", 2, 1),
+        ("toy_zz_failing", "failed", 1, 1),
     ]
     .map(|(id, status, attempts, loops)| (id.to_owned(), status.to_owned(), attempts, loops));
     assert_eq!(status, expected);
@@ -1186,18 +1366,19 @@ fn records_resume_and_failures() {
     let error = written[2]["error"].as_str().unwrap();
     assert!(error.contains("power of epsilon"), "{error}");
     assert!(written[3].get("refusal").is_none(), "{}", written[3]);
-    assert!(
-        !written[3]["error"].as_str().unwrap().is_empty(),
-        "{}",
-        written[3]
-    );
+    let error = written[3]["error"].as_str().unwrap();
+    assert!(error.contains("unsupported slot argument on loop momentum"), "{error}");
     for record in &written[2..] {
         assert!(
             record.get("keys").is_none() && record.get("elements").is_none(),
             "no value in {record}"
         );
     }
-    assert_eq!(events(&records, "started").len(), 5);
+    assert_eq!(events(&records, "started").len(), 4);
+    assert!(events(&records, "finished").is_empty());
+
+    let bytes = fs::read(&records).unwrap();
+    workspace.records(&dots, &records, "--resume");
     let end = events(&records, "finished");
     assert_eq!(
         (
@@ -1207,15 +1388,13 @@ fn records_resume_and_failures() {
             end[0]["skipped"].clone()
         ),
         (
-            Value::from(2),
+            Value::from(0),
             Value::from(1),
             Value::from(1),
-            Value::from(0)
-        )
+            Value::from(4)
+        ),
+        "every graph has a record of an earlier run, one failed and one refused"
     );
-
-    let bytes = fs::read(&records).unwrap();
-    workspace.records(&dots, &records, "--resume");
     assert_eq!(
         fs::read(&records).unwrap(),
         bytes,
@@ -1223,10 +1402,10 @@ fn records_resume_and_failures() {
     );
     assert_eq!(
         events(&records, "started").len(),
-        5,
+        4,
         "resume started a graph"
     );
-    assert_eq!(events(&records, "skipped").len(), 4);
+    assert_eq!(events(&records, "skipped").len(), 3 + 4, "the second run and the third");
 
     // A crash, twice, on the second graph: two `started` lines, no record.
     let crashed = workspace.root.join("crashed.jsonl");
@@ -1244,7 +1423,9 @@ fn records_resume_and_failures() {
          {\"event\":\"started\",\"id\":\"toy_c_prime\",\"attempt\":2}\n",
     )
     .unwrap();
-    workspace.records(&dots, &crashed, "--resume");
+    for id in ["toy_c_prime", "toy_refused_eps", "toy_zz_failing"] {
+        assert_eq!(workspace.ended(&dots, &crashed, "--resume")["id"], id);
+    }
     let after = lines(&crashed);
     assert_eq!(after.len(), 4);
     assert_eq!(after[1]["id"], "toy_c_prime");
@@ -1271,10 +1452,9 @@ fn records_resume_and_failures() {
             "toy_c_prime",
             "toy_c_prime",
             "toy_refused_eps",
-            "toy_zz_failing",
             "toy_zz_failing"
         ],
-        "no third start of the crashed graph; one start of the refused graph"
+        "no third start of the crashed graph; one start of each other graph"
     );
 
     // The `failed` record of the crashed graph deleted: it is evaluated again, from its first attempt (the starts
@@ -1296,6 +1476,168 @@ fn records_resume_and_failures() {
         .map(|line| line["attempt"].as_u64().unwrap_or(0))
         .collect();
     assert_eq!(starts, [1, 2, 1], "one fresh start after the deletion");
+}
+
+/// (iii) A list right, wrong, right: the process ends behind the second graph, the third one is not started, and the
+/// next process gives it the bytes it has in a run of its own. The wrong graph is the refused one, then the failing
+/// one.
+#[test]
+fn a_run_ends_at_the_first_graph_without_a_value() {
+    let workspace = Workspace::new();
+    let graphs = toy_graphs(true);
+    // the contact graph (c') under an id behind both wrong ones
+    let third = [("toy_zz_right".to_owned(), graphs[1].1.clone())];
+    let alone = workspace.root.join("alone.jsonl");
+    workspace.records(&workspace.dots("alone", &third), &alone, "");
+    let alone = fs::read_to_string(&alone).unwrap();
+    for (name, id, status) in [
+        ("refused", "toy_refused_eps", "refused"),
+        ("failing", "toy_failing", "failed"),
+    ] {
+        let dots = workspace.dots(name, &[graphs[0].clone(), third[0].clone()]);
+        if status == "refused" {
+            workspace.dots(name, &graphs[2..]);
+        } else {
+            write_failing_graph(&dots, id);
+        }
+        let records = workspace.root.join(format!("{name}.jsonl"));
+        let wrong = workspace.ended(&dots, &records, "");
+        assert_eq!(wrong["id"], id, "{wrong}");
+        assert_eq!(wrong["status"], status, "{wrong}");
+        let written = fs::read_to_string(&records).unwrap();
+        let right = lines(&records);
+        assert_eq!(right.len(), 2, "{name}: the third graph has no record");
+        assert_eq!(right[0]["id"], "toy_a", "{name}");
+        assert_eq!(right[0]["status"], "ok", "{name}");
+        let kinds: Vec<Value> = lines(&journal(&records))
+            .iter()
+            .map(|line| line["event"].clone())
+            .collect();
+        assert_eq!(
+            kinds,
+            ["begin", "started", "done", "started", "done", "stopped"],
+            "{name}: the third graph is not started"
+        );
+        // the third graph has a value, and the run does not end like one in which every graph has one
+        let output = workspace.records(&dots, &records, "--resume");
+        assert_eq!(output.status.code(), Some(123), "{name}");
+        let last = events(&records, "finished").pop().unwrap();
+        assert_eq!((&last["ok"], &last[status]), (&Value::from(1), &Value::from(1)), "{name}: {last}");
+        assert_eq!(
+            fs::read_to_string(&records).unwrap(),
+            written + alone.as_str(),
+            "{name}: the third graph's record"
+        );
+    }
+}
+
+/// A resumed run with `--group-record` names the graphs of the run that have no value, status 1, and writes no group file.
+/// If the graph without a value is in the records file and not in the run, the group file is written, and the status says
+/// that the file holds such a record.
+#[test]
+fn a_group_record_beside_a_graph_without_a_value() {
+    let workspace = Workspace::new();
+    let graphs = toy_graphs(true);
+    let (all, right) = (workspace.dots("all", &graphs), workspace.dots("right", &graphs[..2]));
+    let records = workspace.root.join("records.jsonl");
+    let group = workspace.root.join("group.json");
+    let options = format!("--resume --group-record {}", group.display());
+    assert_eq!(workspace.ended(&all, &records, "")["id"], "toy_refused_eps");
+    let output = workspace
+        .command("state_group", &workspace.records_commands(&all, &records, &options))
+        .output()
+        .unwrap();
+    let text = [output.stdout, output.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).concat();
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    for words in ["no group record", "1 of 3 graphs", "toy_refused_eps"] {
+        assert!(text.contains(words), "{words}: {text}");
+    }
+    assert!(!group.exists());
+    let output = workspace.records(&right, &records, &options);
+    assert_eq!(output.status.code(), Some(123));
+    assert_eq!(read_json(&group)["graphs"].as_array().unwrap().len(), 2);
+}
+
+/// (iii) A graph whose process was killed has a start and no record: `--resume` evaluates it again, and the records
+/// have the bytes of an uninterrupted run. The bound: a graph whose process was killed twice is recorded `failed`
+/// without a third start and ends its process, and the next process goes on with the graph behind it.
+#[test]
+fn a_killed_graph_is_evaluated_again_at_resume() {
+    let workspace = Workspace::new();
+    let dots = workspace.dots("dots", &toy_graphs(false));
+    let full = workspace.root.join("full.jsonl");
+    workspace.records(&dots, &full, "");
+    let uninterrupted = fs::read_to_string(&full).unwrap();
+    let written = lines(&full);
+    assert_eq!(written.len(), 2);
+    assert_eq!(written[0]["status"], "ok", "{}", written[0]);
+    assert_eq!(written[1]["status"], "ok", "{}", written[1]);
+    // Run and kill the process while it evaluates the first graph, whose start is the journal's start number `number`.
+    // Nothing holds the process there: a kill that came after the graph's record is made again from the same files.
+    let kill = |records: &Path, options: &str, number: usize| {
+        let files = [records.to_path_buf(), journal(records)];
+        let before = files.each_ref().map(|file| fs::read(file).ok());
+        for _ in 0..20 {
+            for (file, bytes) in files.iter().zip(&before) {
+                match bytes {
+                    Some(bytes) => fs::write(file, bytes).unwrap(),
+                    None if file.exists() => fs::remove_file(file).unwrap(),
+                    None => {}
+                }
+            }
+            let (status, printed) =
+                workspace.killed(&dots, records, options, || starts(records) >= number);
+            if complete_lines(records).is_empty() {
+                assert_eq!(
+                    status.signal(),
+                    Some(SIGKILL),
+                    "the run ended by itself: {status}\n{printed}"
+                );
+                assert_eq!(starts(records), number);
+                return;
+            }
+        }
+        panic!("20 kills after the start of the first graph, and each time it had a record");
+    };
+    let attempts = |records: &Path| -> Vec<(String, u64)> {
+        events(records, "started")
+            .iter()
+            .map(|line| {
+                (
+                    line["id"].as_str().unwrap().to_owned(),
+                    line["attempt"].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let start = |id: &str, attempt: u64| (id.to_owned(), attempt);
+
+    let once = workspace.root.join("once.jsonl");
+    kill(&once, "", 1);
+    workspace.records(&dots, &once, "--resume");
+    assert_eq!(fs::read_to_string(&once).unwrap(), uninterrupted, "killed once");
+    assert_eq!(
+        attempts(&once),
+        [start("toy_a", 1), start("toy_a", 2), start("toy_c_prime", 1)]
+    );
+
+    let again = workspace.root.join("again.jsonl");
+    kill(&again, "", 1);
+    kill(&again, "--resume", 2);
+    let failed = workspace.ended(&dots, &again, "--resume");
+    assert_eq!(failed["id"], "toy_a", "{failed}");
+    assert_eq!(failed["status"], "failed", "{failed}");
+    assert_eq!(failed["error"], "no record after 2 attempts", "{failed}");
+    assert_eq!(attempts(&again), [start("toy_a", 1), start("toy_a", 2)], "no third start");
+    workspace.records(&dots, &again, "--resume");
+    let records = lines(&again);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0], failed, "the failed record stays");
+    assert_eq!(records[1], written[1], "the graph behind it");
+    assert_eq!(
+        attempts(&again),
+        [start("toy_a", 1), start("toy_a", 2), start("toy_c_prime", 1)]
+    );
 }
 
 /// (iii) A start of a graph ended from OUTSIDE the engine (an `interrupted` journal line directly after
@@ -1323,16 +1665,22 @@ fn interruptions_are_not_attempts() {
         format!("{{\"event\":\"interrupted\",\"id\":\"toy_c_prime\",\"attempt\":\"host-unit-{n}-0\"}}\n")
     };
     let begin = "{\"event\":\"begin\"}\n";
-    let resumed = |name: &str, journal_text: String| {
+    // `value`: the graph is evaluated and the run finishes; else the graph's `failed` record ends the process
+    let resumed = |name: &str, value: bool, journal_text: String| {
         let records = workspace.root.join(name);
         fs::write(&records, format!("{first}\n")).unwrap();
         fs::write(journal(&records), journal_text).unwrap();
-        workspace.records(&dots, &records, "--resume");
+        if value {
+            workspace.records(&dots, &records, "--resume");
+        } else {
+            workspace.ended(&dots, &records, "--resume");
+        }
         lines(&records)
     };
     // two stops during the same graph: evaluated, the record of the uninterrupted run
     let two = resumed(
         "two_stops.jsonl",
+        true,
         format!("{begin}{started}{}{begin}{started}{}", interrupted(1), interrupted(2)),
     );
     assert_eq!(two[1]["status"], "ok", "{}", two[1]);
@@ -1340,6 +1688,7 @@ fn interruptions_are_not_attempts() {
     // three stops and one crash: one attempt left, evaluated
     let three = resumed(
         "three_stops_one_crash.jsonl",
+        true,
         format!(
             "{begin}{started}{}{begin}{started}{}{begin}{started}{}{begin}{started}",
             interrupted(1),
@@ -1351,6 +1700,7 @@ fn interruptions_are_not_attempts() {
     // five stops: three discounted, two counted: recorded failed without a start
     let five = resumed(
         "five_stops.jsonl",
+        false,
         (1..=5)
             .map(|n| format!("{begin}{started}{}", interrupted(n)))
             .collect(),
@@ -1366,6 +1716,7 @@ fn interruptions_are_not_attempts() {
     // line: the worker wrote its ledger line): the crashes count, the interruption does not: failed after 2 attempts
     let crashes = resumed(
         "interrupted_then_two_crashes.jsonl",
+        false,
         format!("{begin}{started}{}{begin}{started}{begin}{started}", interrupted(1)),
     );
     assert_eq!(crashes[1]["status"], "failed", "{}", crashes[1]);
@@ -1377,61 +1728,136 @@ fn interruptions_are_not_attempts() {
     // discount: two starts, recorded failed
     let late = resumed(
         "late_note.jsonl",
+        false,
         format!("{begin}{started}{begin}{started}{begin}{}", interrupted(1)),
     );
     assert_eq!(late[1]["status"], "failed", "{}", late[1]);
 }
 
-/// (iii) A run killed after its first record and resumed writes the same
-/// bytes as an uninterrupted run; two processes over two halves of the DOT
-/// set write the same records as one.
+/// (iii) A run killed in the middle and resumed writes the same bytes as an
+/// uninterrupted run: at seven places where a kill can fall, cut by hand into
+/// the files of the uninterrupted run, and after a real kill; two processes
+/// over two halves of the DOT set write the same records as one. The last
+/// graph of the set is the refused one, which ends its process.
 #[test]
 fn records_after_a_kill_and_over_two_halves() {
     let workspace = Workspace::new();
-    let graphs = toy_graphs(true);
+    // the slow two-loop graph in the middle: a kill after the first record falls into its evaluation
+    let [two_loops, (_, contact), refused] =
+        <[(String, PathBuf); 3]>::try_from(toy_graphs(true)).unwrap();
+    let graphs = [("toy_0_contact".to_owned(), contact), two_loops, refused];
     let dots = workspace.dots("dots", &graphs);
     let whole = workspace.root.join("whole.jsonl");
-    workspace.records(&dots, &whole, "");
+    assert_eq!(workspace.ended(&dots, &whole, "")["id"], "toy_refused_eps");
+    let bytes = fs::read(&whole).unwrap();
+    let journaled = fs::read(journal(&whole)).unwrap();
 
-    // On a quick machine the run can finish before the kill: then once more, with files of its own.
-    let (killed, recorded_before) = (0..50)
-        .find_map(|attempt| {
-            let killed = workspace.root.join(format!("killed_{attempt}.jsonl"));
-            let mut child = workspace
-                .command(
-                    &format!("state_killed_{attempt}"),
-                    &workspace.records_commands(&dots, &killed, ""),
-                )
-                // Nobody reads the output of a spawned run: a full pipe would stop it (the toy's two-loop graph alone
-                // writes about 40 kB of log lines before its record).
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .unwrap();
-            let start = Instant::now();
-            while lines(&killed).is_empty() {
-                assert!(
-                    start.elapsed() < Duration::from_secs(600),
-                    "no record after 600 s"
-                );
-                if let Some(status) = child.try_wait().unwrap() {
-                    assert!(finished(&killed), "the run ended early: {status}");
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            // An error here only says that the process has ended.
-            let _ = child.kill();
-            child.wait().unwrap();
-            let recorded = lines(&killed).len();
-            (!finished(&killed) && recorded < graphs.len()).then_some((killed, recorded))
-        })
-        .expect("in 50 runs none was killed before it had finished");
-    workspace.records(&dots, &killed, "--resume");
+    // Without a clock: the two files as a kill at each of these places leaves them.
+    let ends = |bytes: &[u8]| -> Vec<usize> {
+        let newlines = bytes.iter().enumerate().filter(|(_, byte)| **byte == b'\n');
+        newlines.map(|(at, _)| at + 1).collect()
+    };
+    let (record, line) = (ends(&bytes), ends(&journaled));
+    assert_eq!(record.len(), graphs.len());
+    let events_written: Vec<Value> = lines(&journal(&whole))
+        .iter()
+        .map(|line| line["event"].clone())
+        .collect();
     assert_eq!(
-        fs::read(&killed).unwrap(),
-        fs::read(&whole).unwrap(),
-        "resumed after {recorded_before} records"
+        events_written,
+        ["begin", "started", "done", "started", "done", "started", "done", "stopped"]
+    );
+    let cuts = [
+        (record[0], line[1], "between the first record and its done line"),
+        (
+            record[0],
+            (line[1] + line[2]) / 2,
+            "in the write of the first done line",
+        ),
+        (
+            (record[0] + record[1]) / 2,
+            line[3],
+            "in the write of the second record",
+        ),
+        (record[1], line[5], "in the evaluation of the refused graph"),
+        (record[2], line[5], "between the last record and its done line"),
+        (record[2], line[6], "before the stopped line"),
+        (record[2], line[7], "after the stopped line"),
+    ];
+    for (index, (kept, kept_of_the_journal, place)) in cuts.into_iter().enumerate() {
+        let cut = workspace.root.join(format!("cut_{index}.jsonl"));
+        fs::write(&cut, &bytes[..kept]).unwrap();
+        fs::write(journal(&cut), &journaled[..kept_of_the_journal]).unwrap();
+        if kept < bytes.len() {
+            let last = workspace.ended(&dots, &cut, "--resume");
+            assert_eq!(last["id"], "toy_refused_eps", "killed {place}");
+        } else {
+            // every graph has its record: no graph is started, and the run ends with `finished`. The refused record is
+            // counted there, also if the kill fell between it and its done line, and the status is not 0
+            let before = starts(&cut);
+            let commands = workspace.records_commands(&dots, &cut, "--resume");
+            let output = workspace
+                .command(&format!("state_cut_{index}"), &commands)
+                .output()
+                .unwrap();
+            let begins = events(&cut, "begin").len();
+            assert_eq!(begins, 2, "killed {place}: no second run: {output:?}");
+            assert_eq!(starts(&cut), before, "killed {place}: a graph was started");
+            assert!(finished(&cut), "killed {place}: the second run did not finish: {output:?}");
+            assert_eq!(output.status.code(), Some(123), "killed {place}: {output:?}");
+            assert_eq!(events(&cut, "finished")[0]["refused"], 1, "killed {place}");
+        }
+        assert!(fs::read(&cut).unwrap() == bytes, "killed {place}: other bytes");
+    }
+    // Before the begin line is written both files are empty and no scheme is known: `--resume` is refused by name, and
+    // without it the run starts.
+    let empty = workspace.root.join("cut_empty.jsonl");
+    fs::write(&empty, "").unwrap();
+    fs::write(journal(&empty), "").unwrap();
+    let commands = workspace.records_commands(&dots, &empty, "--resume");
+    let output = workspace
+        .command("state_cut_empty", &commands)
+        .output()
+        .unwrap();
+    let printed = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(printed.contains("REFUSED SchemeUndeclared"), "{printed}");
+    assert_eq!(workspace.ended(&dots, &empty, "")["id"], "toy_refused_eps");
+    assert!(fs::read(&empty).unwrap() == bytes, "started without a begin line: other bytes");
+
+    // A real kill, on a new path each time until one falls between the first record and the last.
+    let mut late = 0;
+    let (killed, recorded_before) = loop {
+        assert!(
+            late < 20,
+            "20 kills after the first record, and each time all records were written"
+        );
+        let records = workspace.root.join(format!("killed_{late}.jsonl"));
+        let (status, printed) = workspace.killed(&dots, &records, "", || {
+            !complete_lines(&records).is_empty()
+        });
+        let recorded = complete_lines(&records).len();
+        assert!(
+            recorded > 0,
+            "the run ended without a record: {status}\n{printed}"
+        );
+        if recorded < graphs.len() {
+            assert_eq!(
+                status.signal(),
+                Some(SIGKILL),
+                "the run ended by itself after {recorded} records: {status}\n{printed}"
+            );
+            break (records, recorded);
+        }
+        late += 1;
+    };
+    assert_eq!(workspace.ended(&dots, &killed, "--resume")["id"], "toy_refused_eps");
+    assert!(
+        fs::read(&killed).unwrap() == bytes,
+        "resumed after {recorded_before} records: other bytes"
     );
 
     let first = workspace.dots("first", &graphs[..1]);
@@ -1454,10 +1880,9 @@ fn records_after_a_kill_and_over_two_halves() {
                 .unwrap()
         })
         .collect();
-    for run in &mut runs {
-        run.wait().unwrap();
-    }
-    assert!(finished(&a) && finished(&b));
+    let ends: Vec<Option<i32>> = runs.iter_mut().map(|run| run.wait().unwrap().code()).collect();
+    assert_eq!(ends, [Some(0), Some(120)], "the second half ends at the refused graph");
+    assert!(finished(&a) && !finished(&b));
     let mut halves = fs::read_to_string(&a).unwrap() + fs::read_to_string(&b).unwrap().as_str();
     let mut one = fs::read_to_string(&whole).unwrap();
     let sorted = |text: &mut String| {
@@ -1596,6 +2021,34 @@ fn records_refusals() {
         "{stderr}"
     );
     assert_eq!(fs::read(&mixed).unwrap(), before);
+
+    // Nor is one whose records name a setting that changes a value and that this run does not have.
+    for (field, value) in [
+        ("barred_line_indices", Value::from(true)),
+        ("external_space", Value::from("four_dimensional")),
+    ] {
+        let named = workspace.root.join(format!("{field}.jsonl"));
+        let mut records = lines(&mixed);
+        for record in &mut records {
+            record[field] = value.clone();
+        }
+        let text: String = records.iter().map(|record| format!("{record}\n")).collect();
+        fs::write(&named, &text).unwrap();
+        fs::copy(journal(&mixed), journal(&named)).unwrap();
+        let output = workspace
+            .command(
+                &format!("state_{field}"),
+                &workspace.records_commands(&dots, &named, "--resume"),
+            )
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("was written with {field} = {value}, this run has none")),
+            "{stderr}"
+        );
+        assert_eq!(fs::read_to_string(&named).unwrap(), text);
+    }
 
     // A records file whose journal another process holds is refused (one records file per process).
     let busy = workspace.root.join("busy.jsonl");
@@ -1760,7 +2213,8 @@ fn capabilities_name_the_fixed_defects_with_their_regression_tests() {
 
 /// `--loop-momentum-rule` and `--max-split-gammas` reach the BMHV scheme of a records run: every record names the
 /// values used (the settings' own without the options: the rule off, the limit 12), and the toy's records with
-/// the rule on and off equal those of the default run by value.
+/// the rule on and off equal those of the default run by value. A control for `barred_line_indices`: the setting is off here,
+/// so the test passes too if no record ever names it.
 #[test]
 fn records_name_the_loop_momentum_rule_and_the_split_limit() {
     test_initialise().unwrap();

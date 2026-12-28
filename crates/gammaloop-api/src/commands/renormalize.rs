@@ -32,14 +32,14 @@ use gammalooprs::uv::evaluation::{
 use gammalooprs::uv::multiplet_guard::{self, InputLabels, Monomial, MonomialDecision};
 use gammalooprs::uv::records::{C12Case, ForestChecks};
 use gammalooprs::uv::{
-    ApproximationType, BmhvSchemeSettings, DivergentWithoutBasis, LorentzError, UVgenerationSettings,
-    UnionNotFactorized, UvLorentzScheme,
+    early_traces, ApproximationType, BmhvSchemeSettings, DivergentWithoutBasis, LorentzError,
+    UVgenerationSettings, UnionNotFactorized, UvLorentzScheme,
 };
 use idenso::{
     coad, cof,
     color::{ColorSimplifySettings, CS},
     color_cas, color_idx,
-    tensor::{AlgebraSettings, SymbolicTensor},
+    tensor::{inference::TensorInferenceError, AlgebraSettings, SymbolicTensor},
     CookMode, CookSettings,
 };
 use linnet::half_edge::involution::{Flow, HedgePair};
@@ -49,6 +49,7 @@ use serde_json::{json, Value};
 use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
 use spenso::structure::abstract_index::{AbstractIndex, DUMMY_INDEX_TAG};
 use std::io::Write as _;
+use std::os::unix::fs::MetadataExt as _;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::printer::PrintOptions;
 use symbolica::{function, parse, symbol};
@@ -96,7 +97,11 @@ pub struct Renormalize {
     /// method (bmhv_direct) the run CREATES the file, its journal and the group file (none may exist:
     /// `DirectRecordsExist`), and is done only when the completion check passes on the file
     /// (`feynkit_renorm::direct_completion::verify_direct_completion`: the journal's last line is `finished` with the
-    /// digest of the records the run wrote).
+    /// digest of the records the run wrote). The process ends behind the first graph that is refused (exit status 120),
+    /// fails (121) or panics (122), once its record is written, so that no later graph reads what it left in memory:
+    /// continue with `--resume`. A direct run that ends so is void. A resumed run that has a record for every graph ends
+    /// with 123 if a graph of the file has no value; with `--group-record` and such a graph in this run it ends with 1
+    /// and writes no group record.
     #[arg(
         long = "records",
         value_name = "FILE",
@@ -123,9 +128,10 @@ pub struct Renormalize {
     #[serde(default, skip_serializing_if = "is_false")]
     pub symbolic_couplings: bool,
 
-    /// Skip the graphs that already have a record; retry a graph that started without a record once. Never under the
-    /// direct method (bmhv_direct), whose run creates its files afresh: an existing records file, journal or group
-    /// file is refused there (`DirectRecordsExist`), with or without this flag.
+    /// Skip the graphs that already have a record. A graph that started and has none (its process was killed or
+    /// crashed) is evaluated again; after a second such start it is recorded `failed`. Never under the direct method
+    /// (bmhv_direct), whose run creates its files afresh: an existing records file, journal or group file is refused
+    /// there (`DirectRecordsExist`), with or without this flag.
     #[arg(long = "resume", default_value_t = false, requires = "records")]
     #[serde(default, skip_serializing_if = "is_false")]
     pub resume: bool,
@@ -482,25 +488,31 @@ impl Renormalize {
                 resume: self.resume,
                 depth_margin: self.depth_margin.unwrap_or(0),
                 wall_limit: self.wall_limit,
-                // the direct run writes its group file itself, before its `finished` line
-                group: if direct {
-                    self.group_record.clone().map(|group| (group, self.group_order))
-                } else {
-                    None
-                },
+                group: self.group_record.clone().map(|group| (group, self.group_order)),
             };
             let graphs: Vec<&Graph> = amplitude.graphs.iter().map(|term| &term.graph).collect();
-            write_records(
+            let ended = write_records(
                 path,
                 &options,
                 &state.model,
                 &graphs,
                 &settings,
                 evaluate_forest_with_depth,
-            )?;
+            );
+            write_early_traces();
+            let ended = ended?;
+            if let Some(end) = ended.filter(|end| *end != GraphEnd::Earlier) {
+                // no later graph and no later command reads what the graph left in the stores of this process
+                std::process::exit(end.exit_status());
+            }
             if let Some(group) = self.group_record.as_ref().filter(|_| !direct) {
+                // the graphs of this run only: it names those without a value, and one that the file has beside them is no
+                // obstacle
                 let ids: Vec<String> = graphs.iter().map(|graph| graph.name.to_string()).collect();
                 write_group_record(path, group, &ids, self.group_order, &settings, &state.model)?;
+            }
+            if let Some(end) = ended {
+                std::process::exit(end.exit_status());
             }
             return Ok(Vec::new());
         }
@@ -600,6 +612,7 @@ impl Renormalize {
             }
             renormalization_part.push(part);
         }
+        write_early_traces();
 
         if let Some(dir) = &output_dir {
             info!(
@@ -783,7 +796,9 @@ pub fn record_key_form(form: KeyForm) -> String {
     }
 }
 /// Attempts of one graph (starts since its last record, over all runs of one records file) before it is
-/// recorded `failed`.
+/// recorded `failed`. A process starts a graph once, and a refusal, a failure or a panic is recorded at once: a start
+/// without a record is one whose process was killed or crashed. `--resume` evaluates such a graph again, and the bound
+/// keeps a graph that takes down every process from being started for ever.
 const MAX_ATTEMPTS: u32 = 2;
 /// Starts of one graph ended from OUTSIDE the engine that are not counted as attempts: an `interrupted` journal
 /// line directly after the graph's `started` line, as an existing journal may hold one (the supervisor itself
@@ -794,11 +809,51 @@ const MAX_INTERRUPTIONS: u32 = 3;
 /// Exit status of a process ended by `--wall-limit` (that of `timeout(1)`).
 const TIMED_OUT_EXIT: i32 = 124;
 
+/// How a graph without a value ended. Its record is written, then the process ends: its stores (reduced tables, words,
+/// colour networks) can hold what the graph left, and a later graph would read it. A new process starts with empty
+/// stores (`--resume`); a direct run, which is never resumed, is void.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GraphEnd {
+    /// Refused by name ([`refusal`]).
+    Refused,
+    /// Another error, or no record after [`MAX_ATTEMPTS`] starts.
+    Failed,
+    /// A panic of the evaluation; the record is `failed`.
+    Panicked,
+    /// No graph of this run: every graph has a record, and one of an earlier process has no value (`--resume`).
+    Earlier,
+}
+
+impl GraphEnd {
+    /// The `reason` of the journal's `stopped` line.
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Refused => "refused",
+            Self::Failed => "failed",
+            Self::Panicked => "panicked",
+            Self::Earlier => "records without a value",
+        }
+    }
+
+    /// The exit status of the process. It is not that of an error of the command (1), of a stop by name in the algebra
+    /// (86, `idenso::watch::stop`), of a panic that nobody caught (101), of the wall limit ([`TIMED_OUT_EXIT`]) or of a
+    /// signal (above 128).
+    fn exit_status(self) -> i32 {
+        match self {
+            Self::Refused => 120,
+            Self::Failed => 121,
+            Self::Panicked => 122,
+            Self::Earlier => 123,
+        }
+    }
+}
+
 /// The named error of a refusal in `report`: the variant of the forest's [`LorentzError`] in the error
 /// chain (an entry without a kernel of the scheme, an admission or a guard of the scheme), or of the label checks
 /// of a model with an index-model block ([`multiplet_guard::LabelError`]), or a subgraph without a counterterm that
 /// the forest needs ([`DivergentWithoutBasis`], [`UnionNotFactorized`]), or a momentum routing along a tree that leaves
-/// out a node ([`RoutingError::ForestGuideMismatch`]). A failure of the
+/// out a node ([`RoutingError::ForestGuideMismatch`]), or one of five refusals of Idenso (`OneNameForTwoSums`,
+/// `OppositeEmbedding`, `OpenInTwoSpaces`, `IndexInScalarData`, `WordInScalarData`). A failure of the
 /// BMHV algebra itself ([`LorentzError::Bmhv`]) and every other error are failures, not refusals.
 fn refusal(report: &eyre::Report) -> Option<String> {
     report.chain().find_map(|cause| {
@@ -821,6 +876,24 @@ fn refusal(report: &eyre::Report) -> Option<String> {
             Some(LmbError::Routing(RoutingError::ForestGuideMismatch { .. }))
         ) {
             return Some("ForestGuideMismatch".to_owned());
+        }
+        match cause.downcast_ref::<TensorInferenceError>() {
+            Some(TensorInferenceError::OneNameForTwoSums { .. }) => {
+                return Some("OneNameForTwoSums".to_owned());
+            }
+            Some(TensorInferenceError::OppositeEmbedding { .. }) => {
+                return Some("OppositeEmbedding".to_owned());
+            }
+            Some(TensorInferenceError::OpenInTwoSpaces { .. }) => {
+                return Some("OpenInTwoSpaces".to_owned());
+            }
+            Some(TensorInferenceError::IndexInScalarData { .. }) => {
+                return Some("IndexInScalarData".to_owned());
+            }
+            Some(TensorInferenceError::WordInScalarData { .. }) => {
+                return Some("WordInScalarData".to_owned());
+            }
+            _ => {}
         }
         let error = cause.downcast_ref::<LorentzError>()?;
         if matches!(error, LorentzError::Bmhv(_)) {
@@ -894,8 +967,8 @@ struct RecordOptions {
     resume: bool,
     depth_margin: u32,
     wall_limit: Option<f64>,
-    /// Under the direct method: the group file and its order (`--group-record`, `--group-order`), written by the run
-    /// before its `finished` line; `None` otherwise (the tagged method writes it after the run).
+    /// The group file and its order (`--group-record`, `--group-order`). A direct run writes it itself, before its
+    /// `finished` line; in the tagged method it is written after the run.
     group: Option<(PathBuf, Option<i64>)>,
 }
 
@@ -906,6 +979,8 @@ struct RecordOptions {
 #[derive(Default)]
 struct Previous {
     recorded: BTreeSet<String>,
+    /// The graphs of the file whose last record has another status than `ok` (`refused`, `failed`, `timed_out`), with it.
+    without_value: BTreeMap<String, String>,
     started: BTreeMap<String, u32>,
     /// Per graph since its last record: (starts interrupted from outside the engine, of them not counted).
     interrupted: BTreeMap<String, (u32, u32)>,
@@ -1610,7 +1685,8 @@ fn resumed_scheme(records: &Path, journal: &Path) -> Result<()> {
 }
 
 /// The records and attempts an earlier run left. A record written with other run fields (build, scheme, record
-/// level, coupling mode) is refused: one file holds the records of one kind of run.
+/// level, coupling mode) is refused: one file holds the records of one kind of run. Two fields that change a value stand in
+/// a record only if they are set; a record that names one is refused by a run without it.
 fn previous_run(
     records: &Path,
     journal: &Path,
@@ -1631,7 +1707,23 @@ fn previous_run(
                 ));
             }
         }
+        for field in [feynkit_renorm::direct::EXTERNAL_SPACE_FIELD, "barred_line_indices"] {
+            if !run.contains_key(field) && !line[field].is_null() {
+                return Err(eyre!(
+                    "{}: the record of '{id}' was written with {field} = {}, this run has none: write the \
+                     records of this run to another file",
+                    records.display(),
+                    line[field]
+                ));
+            }
+        }
         previous.recorded.insert(id.to_owned());
+        let status = line["status"].as_str().unwrap_or("without a status");
+        if status == "ok" {
+            previous.without_value.remove(id);
+        } else {
+            previous.without_value.insert(id.to_owned(), status.to_owned());
+        }
         Ok(())
     })?;
     // the graph whose `started` line is the journal's last line so far (in flight when the journal stopped there)
@@ -1704,6 +1796,11 @@ fn utc_now() -> String {
 /// the group file from its own records, closes and syncs its outputs and appends `finished` with the binding as its
 /// LAST write; a run that stops before appends `stopped` with `void: true` ([`write_void_line`]; the watchdog's for a
 /// wall limit). Nothing is renamed, moved or removed.
+///
+/// The run ends at the first graph without a value: its record and its `done` line are written, then `stopped` with the
+/// graph's id and the reason, and the result says how the graph ended (`None`: every graph has a value). A run that
+/// continues a file with such a record (`--resume`) goes on with the graphs behind it; its `finished` line counts these
+/// records, and the result is [`GraphEnd::Earlier`]. The caller ends the process ([`GraphEnd`]).
 fn write_records<E>(
     path: &Path,
     options: &RecordOptions,
@@ -1711,7 +1808,7 @@ fn write_records<E>(
     graphs: &[&Graph],
     settings: &UVgenerationSettings,
     evaluate: E,
-) -> Result<()>
+) -> Result<Option<GraphEnd>>
 where
     E: Fn(
         &mut Graph,
@@ -1775,6 +1872,9 @@ where
         };
         (outputs.records, outputs.journal, Previous::default(), Some(bound))
     } else {
+        three_outputs(path, &journal_path, options.group.as_ref().map(|(group, _)| group.as_path()), &|what| {
+            eyre!("OutputsNotDistinct: {what}")
+        })?;
         let open = |path: &Path| {
             OpenOptions::new()
                 .create(true)
@@ -1808,13 +1908,13 @@ where
         begin[LORENTZ_SCHEME] = DIRECT_SCHEME.into();
     }
     append_line(&mut journal, &begin)?;
-    let (mut ok, mut failed, mut refused, mut skipped) = (0usize, 0usize, 0usize, 0usize);
+    let (mut ok, mut skipped) = (0usize, 0usize);
     // the direct run's three flagged-group counts: O(1), incremented on each record written
     let mut constants = DirectCounts::default();
     let total = graphs.len();
     // every graph, then (direct) the group file and the sync of the outputs: a failure or a panic in between makes a
-    // direct run void (`stopped`), written below with the counts so far
-    let run = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+    // direct run void (`stopped`), written below with the counts so far; a graph without a value ends the run
+    let run = catch_unwind(AssertUnwindSafe(|| -> Result<Option<(String, GraphEnd)>> {
         for (index, graph) in graphs.iter().enumerate() {
             let id = graph.name.clone();
             if previous.recorded.contains(&id) {
@@ -1843,8 +1943,10 @@ where
             };
             let mut evaluation = None;
             let mut refused_by = None;
+            let mut panicked = false;
             let started = Instant::now();
-            while attempts < MAX_ATTEMPTS {
+            // one start in a process: a second one would read what the first one left in the stores
+            if attempts < MAX_ATTEMPTS {
                 attempts += 1;
                 append_line(
                     &mut journal,
@@ -1910,20 +2012,18 @@ where
                     watchdog.finish();
                 }
                 match outcome {
-                    Ok(Ok(value)) => {
-                        evaluation = Some(value);
-                        break;
-                    }
+                    Ok(Ok(value)) => evaluation = Some(value),
                     Ok(Err(report)) => {
                         error = format!("{report:#}");
-                        // A refusal is the scheme's decision, not an accident: it is recorded at once.
-                        if let Some(name) = refusal(&report) {
-                            warn!("graph '{id}': refused by {name}: {error}");
-                            refused_by = Some(name);
-                            break;
+                        // A refusal is the scheme's decision, not an accident: the record names it.
+                        refused_by = refusal(&report);
+                        match &refused_by {
+                            Some(name) => warn!("graph '{id}': refused by {name}: {error}"),
+                            None => warn!("graph '{id}': attempt {attempts} failed: {error}"),
                         }
                     }
                     Err(panic) => {
+                        panicked = true;
                         error = format!(
                             "panic: {}",
                             panic
@@ -1931,16 +2031,16 @@ where
                                 .map(String::as_str)
                                 .or_else(|| panic.downcast_ref::<&str>().copied())
                                 .unwrap_or("(no message)")
-                        )
+                        );
+                        warn!("graph '{id}': attempt {attempts} failed: {error}");
                     }
                 }
-                warn!("graph '{id}': attempt {attempts} failed: {error}");
             }
             let seconds = started.elapsed().as_secs_f64();
-            let record = match (&evaluation, refused_by) {
+            let (record, end) = match (&evaluation, refused_by) {
                 (Some((evaluation, labels)), _) => {
                     ok += 1;
-                    record_ok(
+                    let record = record_ok(
                         &id,
                         options,
                         settings,
@@ -1949,11 +2049,11 @@ where
                         evaluation,
                         index_model,
                         labels.as_ref(),
-                    )?
+                    )?;
+                    (record, None)
                 }
                 (None, Some(name)) => {
-                    refused += 1;
-                    record_without_value(
+                    let record = record_without_value(
                         &id,
                         loops,
                         "refused",
@@ -1963,11 +2063,11 @@ where
                         settings,
                         model,
                         index_model,
-                    )?
+                    )?;
+                    (record, Some(GraphEnd::Refused))
                 }
                 (None, None) => {
-                    failed += 1;
-                    record_without_value(
+                    let record = record_without_value(
                         &id,
                         loops,
                         "failed",
@@ -1977,7 +2077,9 @@ where
                         settings,
                         model,
                         index_model,
-                    )?
+                    )?;
+                    let end = if panicked { GraphEnd::Panicked } else { GraphEnd::Failed };
+                    (record, Some(end))
                 }
             };
             append_bound(&mut records, &record, bound.as_mut().map(|bound| &mut bound.binding))?;
@@ -2012,6 +2114,9 @@ where
                 record["status"].as_str().unwrap_or("?"),
                 seconds
             );
+            if let Some(end) = end {
+                return Ok(Some((id, end)));
+            }
         }
         // The group file from the run's OWN records, then the outputs synced, before the `finished` line
         if let Some(bound) = bound.as_mut() {
@@ -2027,27 +2132,60 @@ where
             }
             records.sync_all()?;
         }
-        Ok(())
+        Ok(None)
     }));
-    match run {
-        Ok(Ok(())) => {}
+    let ended = match run {
+        Ok(Ok(ended)) => ended,
         Ok(Err(error)) => {
             if bound.is_some() {
-                write_void_line(&mut journal, "error", Some(&format!("{error:#}")), &constants);
+                let error = format!("{error:#}");
+                write_void_line(&mut journal, "error", None, Some(&error), &constants);
             }
             return Err(error);
         }
         Err(panic) => {
             if bound.is_some() {
-                write_void_line(&mut journal, "panic", None, &constants);
+                write_void_line(&mut journal, "panic", None, None, &constants);
             }
             std::panic::resume_unwind(panic);
         }
+    };
+    if let Some((id, end)) = ended {
+        let reason = end.reason();
+        if direct {
+            write_void_line(&mut journal, reason, Some(&id), None, &constants);
+            warn!(
+                "graph '{id}': {reason}: the direct run is void (its journal ends with stopped; \
+                 redo it on fresh paths); ending the process"
+            );
+        } else {
+            let stopped = json!({
+                "event": STOPPED_EVENT, "reason": reason, "id": id, "utc": utc_now(),
+            });
+            if let Err(failure) = append_line(&mut journal, &stopped) {
+                warn!("graph '{id}': the run's stopped line could not be written: {failure:#}");
+            }
+            warn!(
+                "graph '{id}': {reason}: its record is written; ending the process (continue with \
+                 --resume)"
+            );
+        }
+        return Ok(Some(end));
     }
+    // no graph of this process was refused or failed: the first one would have ended it. What is counted are the records
+    // that an earlier process left in the file (`--resume`; a direct run has none)
+    let mut without_value = BTreeMap::<&str, usize>::new();
+    for status in previous.without_value.values() {
+        *without_value.entry(status).or_default() += 1;
+    }
+    let left = |status: &str| without_value.get(status).copied().unwrap_or(0);
     let mut finished = json!({
-        "event": "finished", "utc": utc_now(), "ok": ok, "failed": failed, "refused": refused,
+        "event": "finished", "utc": utc_now(), "ok": ok, "failed": left("failed"), "refused": left("refused"),
         "skipped": skipped,
     });
+    for (status, records) in &without_value {
+        finished[*status] = json!(records);
+    }
     if direct {
         // the direct run's three counts of its certified constants: the counters incremented on this run's records (no
         // reread of the records file; a direct run is never resumed)
@@ -2072,15 +2210,42 @@ where
         drop(records);
     }
     append_line(&mut journal, &finished)?;
-    info!(
-        "Wrote the records of {} graphs ({} failed, {} refused, {} skipped as already recorded) to {}",
-        ok + failed + refused,
-        failed,
-        refused,
-        skipped,
-        path.display()
+    info!("{} to {}", written_line(ok, left("failed"), left("refused"), skipped), path.display());
+    if without_value.is_empty() {
+        return Ok(None);
+    }
+    warn!(
+        "{}: records without a value, left by an earlier process: {}",
+        path.display(),
+        without_value
+            .iter()
+            .map(|(status, records)| format!("{records} {status}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
-    Ok(())
+    Ok(Some(GraphEnd::Earlier))
+}
+
+/// The log line at the end of the evaluations, at the wall limit too, on the closed traces before the integration: how
+/// many texts were asked and how many refusals there were, by name. No record shows such a refusal, the text goes on as it
+/// was ([`early_traces`]); a warning of its own names the graph.
+fn write_early_traces() {
+    let (asked, refusals) = early_traces::seen();
+    let mut names = BTreeMap::<&str, u64>::new();
+    for ((_, name), times) in &refusals {
+        *names.entry(name).or_default() += times;
+    }
+    let refused: u64 = names.values().sum();
+    let names: String = names.iter().map(|(name, times)| format!(", {name} {times}")).collect();
+    info!("Early closed traces: {asked} texts asked, {refused} refused{names}");
+}
+
+/// The log line at the end of a run in which every graph has a record. [`super::compare_records::run_check`] reads the two
+/// numbers of graphs without a value in it.
+fn written_line(ok: usize, failed: usize, refused: usize, skipped: usize) -> String {
+    format!(
+        "Wrote the records of {ok} graphs ({failed} failed, {refused} refused, {skipped} skipped as already recorded)"
+    )
 }
 
 /// Lock the journal of a records file for the whole run (one process per records file).
@@ -2137,12 +2302,51 @@ fn form_of(metadata: &fs::Metadata) -> String {
     }
 }
 
-/// The three outputs of a direct run, each CREATED with `create_new`: the records file, its journal (created first
-/// and locked until the run's terminal line) and the group file of `--group-record`. Refused by name
-/// (`DirectRecordsExist`) before anything is written: two of the paths naming one entry (each path is compared with
-/// its directory resolved, so an alias of a directory names the same entry), and a path that exists in any form (a
-/// file, an empty file, a hard link, a symbolic link, dangling or not, a directory). Two runs racing on one absent
-/// entry, through any alias of its directory: exactly one creates it, the other is refused.
+/// The outputs of a run, each with its name, its path and its entry: the path with its directory resolved, so that an
+/// alias of a directory names the same entry. `refuse` makes the error if two of them are one file, by the entry or, if
+/// both exist, by the file behind it (a link): the one written last would take the place of the other. It also makes the
+/// error for a link without a target, since only the opening makes the file behind it, and that can be another output.
+fn three_outputs<'a>(
+    records: &'a Path,
+    journal: &'a Path,
+    group: Option<&'a Path>,
+    refuse: &dyn Fn(String) -> eyre::Report,
+) -> Result<Vec<(&'static str, &'a Path, PathBuf)>> {
+    let mut named: Vec<(&str, &Path, PathBuf)> = Vec::new();
+    let outputs = [("records file", Some(records)), ("journal", Some(journal)), ("group file", group)];
+    for (what, path) in outputs.into_iter().filter_map(|(what, path)| Some((what, path?))) {
+        let name = path
+            .file_name()
+            .ok_or_else(|| refuse(format!("'{}' names no file", path.display())))?;
+        let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let entry = fs::canonicalize(parent)
+            .wrap_err_with(|| format!("could not resolve the directory of '{}'", path.display()))?
+            .join(name);
+        let link = fs::symlink_metadata(&entry).is_ok_and(|entry| entry.file_type().is_symlink());
+        if link && fs::metadata(&entry).is_err() {
+            return Err(refuse(format!("the {what} '{}' is a link without a target", path.display())));
+        }
+        let one_file = |other: &Path| {
+            let file = |path: &Path| fs::metadata(path).ok().map(|file| (file.dev(), file.ino()));
+            entry == other || file(&entry).is_some_and(|this| file(other) == Some(this))
+        };
+        if let Some((other, other_path, _)) = named.iter().find(|(_, _, other)| one_file(other)) {
+            return Err(refuse(format!(
+                "the {what} '{}' is the {other} '{}' (the three paths must be distinct)",
+                path.display(),
+                other_path.display()
+            )));
+        }
+        named.push((what, path, entry));
+    }
+    Ok(named)
+}
+
+/// The three outputs of a direct run, each CREATED with `create_new`: the records file, its journal (created
+/// first and locked until the run's terminal line) and the group file of `--group-record`. Refused by name
+/// (`DirectRecordsExist`) before anything is written: two of the paths naming one entry ([`three_outputs`]), and a path
+/// that exists in any form (a file, an empty file, a hard link, a symbolic link, dangling or not, a directory). Two runs
+/// racing on one absent entry, through any alias of its directory: exactly one creates it, the other is refused.
 fn create_direct_outputs(records: &Path, journal: &Path, group: Option<&Path>) -> Result<DirectOutputs> {
     let exists = |what: String| {
         eyre!(
@@ -2150,27 +2354,8 @@ fn create_direct_outputs(records: &Path, journal: &Path, group: Option<&Path>) -
              and never reuses a path (relaunch it on fresh paths)"
         )
     };
-    let resolved = |path: &Path| -> Result<PathBuf> {
-        let name = path
-            .file_name()
-            .ok_or_else(|| exists(format!("'{}' names no file", path.display())))?;
-        let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        Ok(fs::canonicalize(parent)
-            .wrap_err_with(|| format!("could not resolve the directory of '{}'", path.display()))?
-            .join(name))
-    };
-    let mut named = vec![("records file", records, resolved(records)?), ("journal", journal, resolved(journal)?)];
-    if let Some(group) = group {
-        named.push(("group file", group, resolved(group)?));
-    }
-    for (index, (what, path, entry)) in named.iter().enumerate() {
-        if let Some((other, other_path, _)) = named[..index].iter().find(|(_, _, other)| other == entry) {
-            return Err(exists(format!(
-                "the {what} '{}' is the {other} '{}' (the three paths must be distinct)",
-                path.display(),
-                other_path.display()
-            )));
-        }
+    let named = three_outputs(records, journal, group, &exists)?;
+    for (what, path, entry) in &named {
         match fs::symlink_metadata(entry) {
             Ok(metadata) => {
                 return Err(exists(format!("the {what} '{}' exists ({})", path.display(), form_of(&metadata))));
@@ -2203,14 +2388,23 @@ fn create_direct_outputs(records: &Path, journal: &Path, group: Option<&Path>) -
     })
 }
 
-/// The terminal line of a void direct run that the process survived: `stopped` with `void: true`, the reason, the
-/// error and the three flagged-group counts of the records written so far. Nothing is renamed, moved or removed; the
-/// files stay as the void attempt's diagnostic. A failed write is logged (the run is void either way: no `finished`
-/// line).
-fn write_void_line(journal: &mut File, reason: &str, error: Option<&str>, counts: &DirectCounts) {
+/// The terminal line of a void direct run that the process survived: `stopped` with `void: true`, the reason, the id of
+/// the graph that ended the run (when a graph without a value did), the error and the three flagged-group counts of the
+/// records written so far. Nothing is renamed, moved or removed; the files stay as the void attempt's diagnostic. A
+/// failed write is logged (the run is void either way: no `finished` line).
+fn write_void_line(
+    journal: &mut File,
+    reason: &str,
+    id: Option<&str>,
+    error: Option<&str>,
+    counts: &DirectCounts,
+) {
     let mut stopped = json!({
         "event": STOPPED_EVENT, "reason": reason, "void": true, "direct_constants": counts.0, "utc": utc_now(),
     });
+    if let Some(id) = id {
+        stopped["id"] = id.into();
+    }
     if let Some(error) = error {
         stopped["error"] = error.into();
     }
@@ -2317,6 +2511,7 @@ impl Watchdog {
                             }
                         }
                     }
+                    write_early_traces();
                     std::process::exit(TIMED_OUT_EXIT);
                 }
             })
@@ -3558,8 +3753,8 @@ mod tests {
         }
     }
 
-    /// A failure of the BMHV algebra itself is not a refusal (it is retried and recorded `failed`); a named
-    /// refusal of the scheme is found under the context the forest wraps around it; a plain error is no refusal.
+    /// A failure of the BMHV algebra itself is not a refusal (it is recorded `failed`); a named refusal of the
+    /// scheme is found under the context the forest wraps around it; a plain error is no refusal.
     #[test]
     fn refusals_are_named_errors_of_the_scheme_other_than_its_algebra() {
         let algebra = eyre::Report::new(LorentzError::Bmhv("an algebra failure".into()))
@@ -3577,21 +3772,59 @@ mod tests {
         assert_eq!(refusal(&entry).as_deref(), Some("RstarNeedsConventional"));
         let missing = eyre::Report::new(LorentzError::MissingIntegral("no value".into())).wrap_err("forest node 1");
         assert_eq!(refusal(&missing).as_deref(), Some("MissingIntegral"));
+        let opposite = TensorInferenceError::OppositeEmbedding {
+            embedding: "PiBar".into(),
+            step: "in a planted text",
+        };
+        let opposite = eyre::Report::new(opposite).wrap_err("forest node 1");
+        assert_eq!(refusal(&opposite).as_deref(), Some("OppositeEmbedding"));
+        let twice = TensorInferenceError::OneNameForTwoSums {
+            slot: "mink(4,1)".into(),
+            times: 4,
+            step: "in a planted text",
+        };
+        let twice = eyre::Report::new(twice).wrap_err("forest node 1");
+        assert_eq!(refusal(&twice).as_deref(), Some("OneNameForTwoSums"));
+        let open = TensorInferenceError::OpenInTwoSpaces {
+            full: "mink(d,1)".into(),
+            part: "mink(4,1)".into(),
+            step: "in a planted text",
+        };
+        let open = eyre::Report::new(open).wrap_err("forest node 1");
+        assert_eq!(refusal(&open).as_deref(), Some("OpenInTwoSpaces"));
+        let data = TensorInferenceError::IndexInScalarData {
+            scalar: "F(p(mink(d,1)))".into(),
+            slot: "mink(d,1)".into(),
+            step: "in a planted text",
+        };
+        let data = eyre::Report::new(data).wrap_err("forest node 1");
+        assert_eq!(refusal(&data).as_deref(), Some("IndexInScalarData"));
+        let word = TensorInferenceError::WordInScalarData {
+            scalar: "F(trace(bis(4)))".into(),
+            part: "trace(bis(4))".into(),
+            step: "in a planted text",
+        };
+        let word = eyre::Report::new(word).wrap_err("forest node 1");
+        assert_eq!(refusal(&word).as_deref(), Some("WordInScalarData"));
+        // an error of the inference without a name of its own is a failure
+        let other = eyre::Report::new(TensorInferenceError::Invalid("a planted text".into()));
+        assert_eq!(refusal(&other), None);
         assert_eq!(refusal(&eyre!("RustRed could not lower")), None);
     }
 
-    /// A scalar integral without an answer ends the graph at its first attempt, also when a second one would succeed:
-    /// one attempt, a refusal by name, no keys. Control: after any other failure the second attempt counts.
+    /// A graph has one attempt in a process, also when a second one would succeed: one call, one `started` line, no
+    /// keys. A scalar integral without an answer is a refusal by name, any other error a failure, a panic a failure
+    /// that says so; each of them ends the run and is named in its last line.
     #[test]
     fn a_missing_integral_is_not_tried_again() -> Result<()> {
         let (model, graphs, settings) = direct_fixture()?;
         let graphs: Vec<&Graph> = graphs.iter().collect();
         let directory = tempfile::tempdir()?;
-        let run = |name: &str, fault: &dyn Fn() -> eyre::Report| -> Result<(Value, Value, usize)> {
+        let run = |name: &str, fault: &dyn Fn() -> eyre::Report, end: GraphEnd| -> Result<Value> {
             let path = directory.path().join(name).join("records.jsonl");
             fs::create_dir(path.parent().unwrap())?;
             let calls = std::sync::atomic::AtomicUsize::new(0);
-            write_records(
+            let ended = write_records(
                 &path,
                 &direct_options(None),
                 &model,
@@ -3604,30 +3837,225 @@ mod tests {
                     evaluate_forest_with_depth(graph, model, settings, request, margin)
                 },
             )?;
+            assert_eq!((ended, calls.into_inner()), (Some(end), 1), "{name}");
             let records = lines(&path);
-            assert_eq!(records.len(), 1);
-            let done = lines(&journal_path(&path))
-                .into_iter()
-                .find(|line| line["event"] == "done")
-                .expect("a done line");
-            Ok((records[0].clone(), done, calls.into_inner()))
+            assert_eq!(records.len(), 1, "{name}");
+            assert!(records[0].get("keys").is_none_or(Value::is_null), "{}", records[0]);
+            let journal = lines(&journal_path(&path));
+            assert_eq!(events(&journal), ["begin", "started", "done", "stopped"], "{name}");
+            assert_eq!(journal[2]["attempts"], 1, "{name}");
+            let stopped = &journal[3];
+            assert_eq!(stopped["id"], records[0]["id"], "{stopped}");
+            assert_eq!(stopped["reason"], end.reason(), "{stopped}");
+            Ok(records[0].clone())
         };
         let missing = "no value through ε^-1 for the integral I";
-        let (record, done, calls) = run("missing", &|| {
-            eyre::Report::new(LorentzError::MissingIntegral(missing.into())).wrap_err("forest node 1")
-        })?;
-        assert_eq!((calls, &done["attempts"]), (1, &json!(1)));
+        let record = run(
+            "missing",
+            &|| {
+                eyre::Report::new(LorentzError::MissingIntegral(missing.into()))
+                    .wrap_err("forest node 1")
+            },
+            GraphEnd::Refused,
+        )?;
         assert_eq!((&record["status"], &record["refusal"]), (&json!("refused"), &json!("MissingIntegral")));
         assert!(record["error"].as_str().unwrap().contains(missing), "{record}");
-        assert!(record.get("keys").is_none_or(Value::is_null), "{record}");
-        let (record, done, calls) = run("other", &|| eyre!("an accident"))?;
-        assert_eq!((calls, &done["attempts"]), (2, &json!(2)));
-        assert_eq!(record["status"], "ok");
-        assert!(record["keys"].as_array().is_some_and(|keys| !keys.is_empty()), "{record}");
+        let record = run("other", &|| eyre!("an accident"), GraphEnd::Failed)?;
+        assert_eq!(record["status"], "failed");
+        assert_eq!(record["error"], "an accident");
+        assert!(record.get("refusal").is_none(), "{record}");
+        let record = run("panic", &|| panic!("a planted panic"), GraphEnd::Panicked)?;
+        assert_eq!(record["status"], "failed");
+        assert_eq!(record["error"], "panic: a planted panic");
+        assert!(record.get("refusal").is_none(), "{record}");
         Ok(())
     }
 
-    /// The evaluation receives the run's depth margin, on every attempt, and the record names it.
+    /// A process that ends at a graph without a value says by its exit status how the graph ended, and one that finds such
+    /// a record of an earlier process says that: four statuses that nothing else has (0 success, 1 an error of the command,
+    /// 86 a stop by name in the algebra, 101 a panic that nobody caught, 124 the wall limit, above 128 a signal).
+    /// The table alone: that a run does end with 120, 121 and 123 is asked by the tests in tests/renormalize_records.rs; no
+    /// test has a process that ends with 122.
+    #[test]
+    fn each_end_of_a_graph_has_its_exit_status() {
+        let ends = [GraphEnd::Refused, GraphEnd::Failed, GraphEnd::Panicked, GraphEnd::Earlier];
+        assert_eq!(ends.map(GraphEnd::exit_status), [120, 121, 122, 123]);
+        assert_eq!(
+            ends.map(GraphEnd::reason),
+            ["refused", "failed", "panicked", "records without a value"]
+        );
+    }
+
+    /// The check of a run finds the numbers in the log line that this command writes, and passes only with none.
+    #[test]
+    fn the_check_of_a_run_reads_the_line_of_its_end() -> Result<()> {
+        use crate::commands::compare_records::{NEW_KEY_FORM, run_check};
+        let directory = tempfile::tempdir()?;
+        let (records, log) = (directory.path().join("records.jsonl"), directory.path().join("log"));
+        fs::write(&records, format!("{}\n", json!({"id": "a", "status": "ok", "key_form": NEW_KEY_FORM})))?;
+        fs::write(journal_path(&records), "{\"event\":\"begin\"}\n")?;
+        for (failed, refused) in [(0, 0), (1, 0), (0, 2)] {
+            fs::write(&log, format!("{} to x\n", written_line(3, failed, refused, 4)))?;
+            let (document, passed) = run_check(&records, &log, None)?;
+            assert_eq!((&document["failed"], &document["refused"]), (&json!(failed), &json!(refused)), "{document}");
+            assert_eq!(passed, failed + refused == 0, "{document}");
+        }
+        Ok(())
+    }
+
+    /// The graph `graph` three times, as `a`, `b` and `c`.
+    fn three_of(graph: &Graph) -> [Graph; 3] {
+        ["a", "b", "c"].map(|name| {
+            let mut graph = graph.clone();
+            graph.name = name.into();
+            graph
+        })
+    }
+
+    /// A tagged list right, wrong, right, the second graph refused, failing or with a panic: the run ends behind the
+    /// second record, the third graph is not started, and the run says how the second one ended. The run after it with
+    /// `--resume` starts the third graph only and gives it the bytes it has in a run of its own; its last line counts the
+    /// second record, and it does not end like a run in which every graph has a value.
+    #[test]
+    fn a_tagged_run_ends_at_the_first_graph_without_a_value() -> Result<()> {
+        let (model, graphs, _) = direct_fixture()?;
+        let settings = crate::commands::compare_records::bmhv_settings();
+        let graphs = three_of(&graphs[0]);
+        let list: Vec<&Graph> = graphs.iter().collect();
+        let directory = tempfile::tempdir()?;
+        let alone = directory.path().join("alone.jsonl");
+        let ended = write_records(
+            &alone,
+            &direct_options(None),
+            &model,
+            &list[2..],
+            &settings,
+            evaluate_forest_with_depth,
+        )?;
+        assert_eq!(ended, None);
+        let alone = fs::read_to_string(&alone)?;
+        assert_eq!(serde_json::from_str::<Value>(&alone)?["status"], "ok", "{alone}");
+        let run = |fault: &dyn Fn() -> eyre::Report, end: GraphEnd, status: &str| -> Result<()> {
+            let path = directory.path().join(format!("{}.jsonl", end.reason()));
+            let ended = write_records(
+                &path,
+                &direct_options(None),
+                &model,
+                &list,
+                &settings,
+                |graph, model, settings, request, margin| {
+                    if graph.name == "b" {
+                        return Err(fault());
+                    }
+                    evaluate_forest_with_depth(graph, model, settings, request, margin)
+                },
+            )?;
+            assert_eq!(ended, Some(end));
+            let written = fs::read_to_string(&path)?;
+            let records = lines(&path);
+            assert_eq!(records.len(), 2, "{written}");
+            assert_eq!((&records[0]["id"], &records[0]["status"]), (&json!("a"), &json!("ok")));
+            assert_eq!((&records[1]["id"], &records[1]["status"]), (&json!("b"), &json!(status)));
+            let journal = lines(&journal_path(&path));
+            assert_eq!(
+                events(&journal),
+                ["begin", "started", "done", "started", "done", "stopped"]
+            );
+            let stopped = &journal[5];
+            assert_eq!(stopped["id"], "b", "{stopped}");
+            assert_eq!(stopped["reason"], end.reason(), "{stopped}");
+            assert!(stopped.get("void").is_none(), "a tagged run goes on with --resume: {stopped}");
+            let resume = RecordOptions { resume: true, ..direct_options(None) };
+            let ended = write_records(
+                &path,
+                &resume,
+                &model,
+                &list,
+                &settings,
+                evaluate_forest_with_depth,
+            )?;
+            assert_eq!(ended, Some(GraphEnd::Earlier));
+            assert_eq!(fs::read_to_string(&path)?, written + alone.as_str(), "the third graph's record");
+            let journal = lines(&journal_path(&path));
+            assert_eq!(
+                events(&journal[6..]),
+                ["begin", "skipped", "skipped", "started", "done", "finished"]
+            );
+            let last = &journal[11];
+            assert_eq!((&last["ok"], &last["skipped"]), (&json!(1), &json!(2)), "{last}");
+            for other in ["refused", "failed"] {
+                assert_eq!(last[other], usize::from(other == status), "{other}: {last}");
+            }
+            Ok(())
+        };
+        run(
+            &|| eyre::Report::new(LorentzError::RstarNeedsConventional),
+            GraphEnd::Refused,
+            "refused",
+        )?;
+        run(&|| eyre!("an accident"), GraphEnd::Failed, "failed")?;
+        run(&|| panic!("a planted panic"), GraphEnd::Panicked, "failed")
+    }
+
+    /// A direct run is never resumed, so one that ends at a refused graph is void: its last line says so and names the
+    /// graph, the graph behind it is not started, its group file stays empty, and the completion check refuses the
+    /// run. Control: the same list without the refusal is complete.
+    #[test]
+    fn a_direct_run_is_void_at_a_refused_graph() -> Result<()> {
+        let (model, graphs, settings) = direct_fixture()?;
+        let graphs = three_of(&graphs[0]);
+        let list: Vec<&Graph> = graphs.iter().collect();
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("void.jsonl");
+        let group = directory.path().join("void.json");
+        let ended = write_records(
+            &path,
+            &direct_options(Some((group.clone(), None))),
+            &model,
+            &list,
+            &settings,
+            |graph, model, settings, request, margin| {
+                if graph.name == "b" {
+                    return Err(eyre::Report::new(LorentzError::RstarNeedsConventional));
+                }
+                evaluate_forest_with_depth(graph, model, settings, request, margin)
+            },
+        )?;
+        assert_eq!(ended, Some(GraphEnd::Refused));
+        let records = lines(&path);
+        assert_eq!(records.len(), 2);
+        assert_eq!((&records[0]["id"], &records[0]["status"]), (&json!("a"), &json!("ok")));
+        assert_eq!((&records[1]["id"], &records[1]["status"]), (&json!("b"), &json!("refused")));
+        let journal = lines(&journal_path(&path));
+        assert_eq!(events(&journal), ["begin", "started", "done", "started", "done", "stopped"]);
+        let stopped = &journal[5];
+        assert_eq!((&stopped["void"], &stopped["id"]), (&json!(true), &json!("b")), "{stopped}");
+        assert_eq!(stopped["reason"], "refused", "{stopped}");
+        let one = json!({"no_flagged_group": 1, "flagged_all_resolved": 0, "unresolved": 0});
+        assert_eq!(stopped["direct_constants"], one, "the record of the first graph");
+        assert_eq!(fs::metadata(&group)?.len(), 0, "no group record");
+        let refusal = direct_completion::verify_direct_completion(&path)
+            .expect_err("a void run")
+            .to_string();
+        assert!(refusal.starts_with("DirectRunNotFinished"), "{refusal}");
+        assert!(refusal.contains("a void run"), "{refusal}");
+        let path = directory.path().join("complete.jsonl");
+        let ended = write_records(
+            &path,
+            &direct_options(None),
+            &model,
+            &list,
+            &settings,
+            evaluate_forest_with_depth,
+        )?;
+        assert_eq!(ended, None);
+        let completion =
+            direct_completion::verify_direct_completion(&path).map_err(|error| eyre!(error))?;
+        assert_eq!(completion.finished["ok"], 3);
+        Ok(())
+    }
+
+    /// The evaluation receives the run's depth margin, and the record names it.
     #[test]
     fn the_depth_margin_reaches_the_evaluation() -> Result<()> {
         test_initialise()?;
@@ -3653,7 +4081,7 @@ mod tests {
             group: None,
         };
         let margins = Mutex::new(Vec::new());
-        write_records(
+        let ended = write_records(
             &path,
             &options,
             &model,
@@ -3664,11 +4092,8 @@ mod tests {
                 Err(eyre!("not evaluated"))
             },
         )?;
-        assert_eq!(
-            *margins.lock().unwrap(),
-            [3, 3],
-            "two attempts, each with the margin"
-        );
+        assert_eq!(ended, Some(GraphEnd::Failed));
+        assert_eq!(*margins.lock().unwrap(), [3], "one attempt, with the margin");
         let record: Value =
             serde_json::from_str(fs::read_to_string(&path)?.lines().next().unwrap())?;
         assert_eq!(record["status"], "failed");
@@ -3679,9 +4104,9 @@ mod tests {
     /// Dummy labels of both kinds get canonical numbers per term, whatever the numbers were; a value without them
     /// is returned as it is. At the record writer: the same toy graph written with a model WITHOUT an index-model
     /// block and with one (the engine only hashes the block). With the block every line is stamped `raw` with the
-    /// block's fingerprint and an `ok` line carries the fields of the index model and `loop_ratio` (the per-loop ratio of the
-    /// settings, its exact text) and the sentence of `key_meaning`; without it, none of them. PLANTED CONTROL: the
-    /// two records are equal once the block-only fields and `key_meaning` are removed (nothing else moved), and the
+    /// block's fingerprint and an `ok` line carries the fields of the index model and `loop_ratio` (the per-loop ratio
+    /// of the settings, its exact text) and the sentence of `key_meaning`; without it, none of them. PLANTED CONTROL:
+    /// the two records are equal once the block-only fields and `key_meaning` are removed (nothing else moved), and the
     /// label-free graph's one decoration is decided by its own evaluation.
     #[test]
     fn a_model_with_an_index_model_block_stamps_its_records() -> Result<()> {
@@ -3860,7 +4285,7 @@ mod tests {
         }
     }
 
-    /// An evaluation that always fails (each graph is recorded `failed` after its attempts).
+    /// An evaluation that always fails (the graph is recorded `failed` and ends the run).
     fn not_evaluated(
         _: &mut Graph,
         _: &Model,
@@ -3877,6 +4302,11 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    /// The events of journal lines.
+    fn events(journal: &[Value]) -> Vec<&str> {
+        journal.iter().map(|line| line["event"].as_str().unwrap()).collect()
     }
 
     /// The group's C12 summary states the members' typed reason only when every member's witness was NOT computed
@@ -3993,9 +4423,153 @@ mod tests {
         Ok(())
     }
 
+    /// The three outputs of a run of the tagged method are three files. A group path that names the records file or the
+    /// journal, also through an alias of the directory or a link, is refused before a graph is evaluated and before
+    /// anything is written: written last, the group would take the place of the other. With three files each has its own.
+    #[test]
+    fn a_tagged_run_refuses_two_outputs_in_one_file() -> Result<()> {
+        let (model, graphs, _) = direct_fixture()?;
+        let settings = crate::commands::compare_records::bmhv_settings();
+        let graphs: Vec<&Graph> = graphs.iter().collect();
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(root, &alias)?;
+        let records = root.join("records.jsonl");
+        let journal = journal_path(&records);
+        let refused = |group: PathBuf, resume: bool, what: &str| {
+            let options = RecordOptions { resume, ..direct_options(Some((group, None))) };
+            let error = write_records(&records, &options, &model, &graphs, &settings, |_, _, _, _, _| {
+                panic!("{what}: a graph was evaluated")
+            })
+            .expect_err(what);
+            assert!(format!("{error:#}").contains("OutputsNotDistinct"), "{what}: {error:#}");
+        };
+        for (what, group) in [
+            ("the records path", records.clone()),
+            ("the journal path", journal.clone()),
+            ("the records path through an alias", alias.join("records.jsonl")),
+            ("the journal path through an alias", journal_path(&alias.join("records.jsonl"))),
+        ] {
+            refused(group, false, what);
+            assert!(!records.exists() && !journal.exists(), "{what}: created");
+        }
+
+        let group = root.join("group.json");
+        let options = direct_options(Some((group.clone(), None)));
+        let ended = write_records(&records, &options, &model, &graphs, &settings, evaluate_forest_with_depth)?;
+        assert_eq!(ended, None);
+        let ids: Vec<String> = graphs.iter().map(|graph| graph.name.to_string()).collect();
+        write_group_record(&records, &group, &ids, None, &settings, &model)?;
+        assert_eq!(lines(&records).len(), 1);
+        assert_eq!(events(&lines(&journal)), ["begin", "started", "done", "finished"]);
+        assert_eq!(lines(&group)[0]["graphs"].as_array().map(Vec::len), Some(1));
+
+        // links to the files of an earlier run
+        let (link, second) = (root.join("link.json"), root.join("second.json"));
+        std::os::unix::fs::symlink(&records, &link)?;
+        fs::hard_link(&journal, &second)?;
+        let before = [fs::read(&records)?, fs::read(&journal)?];
+        refused(link, true, "a link to the records file");
+        refused(second, true, "a second name of the journal");
+        assert_eq!([fs::read(&records)?, fs::read(&journal)?], before);
+        Ok(())
+    }
+
+    /// A link to a file that is not there yet names no file that could be compared, and the run itself would make it: a
+    /// group link to the records file, a records link to the journal. It is refused by name before a graph is evaluated,
+    /// with `--resume` too, and nothing is written.
+    #[test]
+    fn a_tagged_run_refuses_a_link_without_a_target() -> Result<()> {
+        let (model, graphs, _) = direct_fixture()?;
+        let settings = crate::commands::compare_records::bmhv_settings();
+        let graphs: Vec<&Graph> = graphs.iter().collect();
+        for resume in [false, true] {
+            for (link, target) in [("group.json", "records.jsonl"), ("records.jsonl", "records.jsonl.journal")] {
+                let what = format!("{link} to {target}, resume {resume}");
+                let directory = tempfile::tempdir()?;
+                let root = directory.path();
+                let records = root.join("records.jsonl");
+                assert_eq!(journal_path(&records), root.join("records.jsonl.journal"));
+                std::os::unix::fs::symlink(target, root.join(link))?;
+                let group = (link == "group.json").then(|| (root.join(link), None));
+                let options = RecordOptions { resume, ..direct_options(group) };
+                let error = write_records(&records, &options, &model, &graphs, &settings, |_, _, _, _, _| {
+                    panic!("{what}: a graph was evaluated")
+                })
+                .expect_err(&what);
+                let error = format!("{error:#}");
+                assert!(error.contains("OutputsNotDistinct"), "{what}: {error}");
+                assert!(error.contains("is a link without a target"), "{what}: {error}");
+                assert!(!root.join(target).exists(), "{what}: the target was made");
+                assert_eq!(fs::read_dir(root)?.count(), 1, "{what}: a file was made");
+            }
+        }
+        Ok(())
+    }
+
+    /// The check of a log knows a warning by its first 96 characters. That of an early closed trace has the name of the
+    /// refusal there, and neither the graph nor the data: other graphs are one kind, another refusal is another kind.
+    #[test]
+    fn the_warning_of_an_early_trace_has_its_refusal_as_its_kind() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let log = directory.path().join("run.log");
+        let module = "@gammalooprs::uv::index_guards::early_traces";
+        let mut text = String::new();
+        for (refusal, data, graph) in [
+            ("WordInScalarData", "the data of F hold a word", "GL01"),
+            ("WordInScalarData", "the data of G hold another word", "a_graph"),
+            ("IndexInScalarData", "the data of F hold an index", "GL01"),
+            ("Io", "a short name", "GL01"),
+            ("Io", "another text", "GL02"),
+        ] {
+            let message = early_traces::warning(refusal, &data, graph);
+            assert!(message.ends_with(&format!("graph '{graph}'")), "{message}");
+            text += &format!("[2026-01-01 08:00:00.000] {module} WARNING : {message}\n");
+        }
+        fs::write(&log, text)?;
+        let kinds = crate::commands::compare_records::warning_kinds(&log)?;
+        assert_eq!(kinds.values().copied().collect::<Vec<usize>>(), [1_usize, 2, 2], "{kinds:?}");
+        for (refusal, lines) in [("IndexInScalarData", 1_usize), ("Io", 2), ("WordInScalarData", 2)] {
+            let start = format!("{module} early closed traces, {refusal}: ");
+            let found: Vec<usize> =
+                kinds.iter().filter(|(kind, _)| kind.starts_with(&start)).map(|(_, lines)| *lines).collect();
+            assert_eq!(found, [lines], "{refusal}: {kinds:?}");
+        }
+        Ok(())
+    }
+
+    /// A limit that the manual states: a run with `--resume` knows a graph by its name. The graph with twice the
+    /// coefficient has twice the value in a run of its own, and under the old name it is skipped and the old record stays.
+    /// With a digest of the graph in the journal this test has to change.
+    #[test]
+    fn a_resumed_run_knows_a_graph_by_its_name_alone() -> Result<()> {
+        let (model, graphs, _) = direct_fixture()?;
+        let settings = crate::commands::compare_records::bmhv_settings();
+        let mut double = graphs[0].clone();
+        double.global_prefactor.num = &double.global_prefactor.num * 2;
+        let directory = tempfile::tempdir()?;
+        let run = |name: &str, graph: &Graph, resume: bool| -> Result<(Option<GraphEnd>, Vec<Value>)> {
+            let path = directory.path().join(name);
+            let options = RecordOptions { resume, ..direct_options(None) };
+            let ended = write_records(&path, &options, &model, &[graph], &settings, evaluate_forest_with_depth)?;
+            Ok((ended, lines(&path)))
+        };
+        let (ended, old) = run("records.jsonl", &graphs[0], false)?;
+        assert_eq!((ended, old.len()), (None, 1));
+        let (_, new) = run("double.jsonl", &double, false)?;
+        assert_eq!((&old[0]["status"], &new[0]["status"]), (&json!("ok"), &json!("ok")));
+        assert_eq!(old[0]["id"], new[0]["id"]);
+        assert_ne!(old[0]["keys"], new[0]["keys"], "twice the coefficient, another value");
+        let (ended, after) = run("records.jsonl", &double, true)?;
+        assert_eq!((ended, &after), (None, &old));
+        Ok(())
+    }
+
     /// Two direct runs racing on one absent records path through two aliases of its directory: exactly one
     /// creates the files and runs, the other is refused (`DirectRecordsExist`) and writes nothing. Before: both
     /// appended to one inode through two pathname-derived journals.
+    /// A control: it passes too if a run goes on behind a graph without a value.
     #[test]
     fn two_direct_runs_racing_on_one_path_one_creates_it() -> Result<()> {
         let directory = tempfile::tempdir()?;
@@ -4003,7 +4577,7 @@ mod tests {
         let alias = directory.path().join("alias");
         std::os::unix::fs::symlink(&root, &alias)?;
         let barrier = std::sync::Barrier::new(2);
-        let outcomes: Vec<std::result::Result<(), String>> = thread::scope(|scope| {
+        let outcomes: Vec<std::result::Result<Option<GraphEnd>, String>> = thread::scope(|scope| {
             let runs: Vec<_> = [root.join("records.jsonl"), alias.join("records.jsonl")]
                 .into_iter()
                 .map(|path| {
@@ -4012,14 +4586,23 @@ mod tests {
                         let (model, graphs, settings) = direct_fixture().map_err(|error| error.to_string())?;
                         let graphs: Vec<&Graph> = graphs.iter().collect();
                         barrier.wait();
-                        write_records(&path, &direct_options(None), &model, &graphs, &settings, not_evaluated)
-                            .map_err(|error| format!("{error:#}"))
+                        let options = direct_options(None);
+                        write_records(
+                            &path,
+                            &options,
+                            &model,
+                            &graphs,
+                            &settings,
+                            evaluate_forest_with_depth,
+                        )
+                        .map_err(|error| format!("{error:#}"))
                     })
                 })
                 .collect();
             runs.into_iter().map(|run| run.join().unwrap()).collect()
         });
-        assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1, "{outcomes:?}");
+        let complete = outcomes.iter().filter(|outcome| matches!(outcome, Ok(None)));
+        assert_eq!(complete.count(), 1, "{outcomes:?}");
         let refused = outcomes.iter().find_map(|outcome| outcome.as_ref().err()).expect("one refusal");
         assert!(refused.contains("DirectRecordsExist"), "{refused}");
         assert_eq!(lines(&root.join("records.jsonl")).len(), 1, "one run's one record");
@@ -4035,6 +4618,7 @@ mod tests {
     /// (a second writer), a record edited, a journal line after `finished`, a legacy journal whose `finished` line
     /// has no binding, and an archive of an older build (`.stopped.jsonl`, no journal). Nothing of the run is
     /// renamed: the journal's last line is the `finished` line, its records file in place.
+    /// A control: it passes too if a run goes on behind a graph without a value.
     #[test]
     fn a_reader_before_the_finished_line_fails_and_after_it_passes() -> Result<()> {
         let (model, graphs, settings) = direct_fixture()?;
@@ -4044,12 +4628,20 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let records = directory.path().join("records.jsonl");
         let during = std::sync::Mutex::new(Vec::new());
-        write_records(&records, &direct_options(None), &model, &graphs, &settings, |_, _, _, _, _| {
-            during.lock().unwrap().push(direct_completion::verify_direct_completion(&records));
-            Err(eyre!("not evaluated"))
-        })?;
+        let ended = write_records(
+            &records,
+            &direct_options(None),
+            &model,
+            &graphs,
+            &settings,
+            |graph, model, settings, request, margin| {
+                during.lock().unwrap().push(direct_completion::verify_direct_completion(&records));
+                evaluate_forest_with_depth(graph, model, settings, request, margin)
+            },
+        )?;
+        assert_eq!(ended, None);
         let during = during.into_inner().unwrap();
-        assert_eq!(during.len(), 4, "two attempts of two graphs");
+        assert_eq!(during.len(), 2, "one attempt of each of two graphs");
         for refusal in &during {
             let refusal = refusal.as_ref().expect_err("a reader during the run").to_string();
             assert!(refusal.starts_with("DirectRunNotFinished"), "{refusal}");
@@ -4064,9 +4656,9 @@ mod tests {
         // file's scheme from
         assert_eq!((&journal[0]["event"], &journal[0][LORENTZ_SCHEME]), (&json!("begin"), &json!(DIRECT_SCHEME)));
         assert_eq!(direct_completion::records_scheme(&records), Ok(RecordsScheme::Direct));
-        assert_eq!(completion.finished["failed"], 2);
-        let zero = json!({"no_flagged_group": 0, "flagged_all_resolved": 0, "unresolved": 0});
-        assert_eq!(completion.finished["direct_constants"], zero);
+        assert_eq!(completion.finished["ok"], 2);
+        let two = json!({"no_flagged_group": 2, "flagged_all_resolved": 0, "unresolved": 0});
+        assert_eq!(completion.finished["direct_constants"], two);
         assert_eq!(lines(&records).len(), 2);
         let refused = |what: &str, edit: &dyn Fn(&Path)| {
             let copy = directory.path().join(format!("{}.jsonl", what.replace(' ', "_")));
@@ -4084,7 +4676,7 @@ mod tests {
             append(copy, &(serde_json::to_string(&lines(copy)[0]).unwrap() + "\n"))
         });
         refused("a record edited", &|copy| {
-            let text = fs::read_to_string(copy).unwrap().replacen("\"failed\"", "\"ok\"", 1);
+            let text = fs::read_to_string(copy).unwrap().replacen("\"ok\"", "\"failed\"", 1);
             fs::write(copy, text).unwrap();
         });
         refused("a journal line after finished", &|copy| append(&journal_path(copy), "{\"event\":\"started\"}\n"));
@@ -4105,10 +4697,11 @@ mod tests {
 
     /// A direct run with `--group-record` and a writer error: the group file is written from the run's OWN records
     /// before the `finished` line, which binds it; the public sum of the verified records file gives the same
-    /// document. A group that fails (a graph not `ok`) gives NO `finished` line: the run is void, its journal's last
-    /// line `stopped` with `void: true` and the counts, its files left in place. A writer error after a complete
-    /// record (here: the engine's direct readout missing on the second graph) gives `stopped` with the counts of the
-    /// records written so far, one complete record: the counts are not lost.
+    /// document. A group that fails (here: an order below its graph's loops) gives NO `finished` line: the
+    /// run is void, its journal's last line `stopped` with `void: true` and the counts, its files left in place. A
+    /// writer error after a complete record (here: the engine's direct readout missing on the second graph) gives
+    /// `stopped` with the counts of the records written so far, one complete record: the counts are not lost. A
+    /// control: it passes too if a run goes on behind a graph without a value.
     #[test]
     fn a_direct_group_or_writer_failure_leaves_a_void_run() -> Result<()> {
         let (model, graphs, settings) = direct_fixture()?;
@@ -4148,9 +4741,16 @@ mod tests {
         assert!(format!("{error:#}").contains("DirectRunNotFinished"), "{error:#}");
         // a group that fails: no finished line
         let records = root.join("failed.jsonl");
-        let error = write_records(&records, &direct_options(Some((root.join("failed.json"), None))), &model,
-            &[&graphs[0]], &settings, not_evaluated)
-        .expect_err("a group of a failed graph");
+        let group = Some((root.join("failed.json"), Some(0)));
+        let error = write_records(
+            &records,
+            &direct_options(group),
+            &model,
+            &[&graphs[0]],
+            &settings,
+            &evaluate,
+        )
+        .expect_err("a group of order 0 with a graph of one loop");
         assert!(format!("{error:#}").contains("no group record"), "{error:#}");
         let journal = lines(&journal_path(&records));
         assert!(journal.iter().all(|line| line["event"] != "finished"), "no finished line");

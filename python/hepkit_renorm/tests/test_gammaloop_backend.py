@@ -185,8 +185,8 @@ def renormalize(dots, path, resume):
     journal = Path(str(path) + ".journal")
     if path.exists() and path.stat().st_size and not resume:
         print("refused: records file exists without --resume", file=sys.stderr)
-        return
-    done = {{json.loads(x)["id"] for x in path.read_text().splitlines()}} if path.exists() else set()
+        return 1
+    done = {{(x := json.loads(line))["id"]: x["status"] for line in path.read_text().splitlines()}} if path.exists() else {{}}
     events = [json.loads(x) for x in journal.read_text().splitlines()] if journal.exists() else []
     started = collections.Counter(e["id"] for e in events if e["event"] == "started")
     path.touch()
@@ -214,8 +214,13 @@ def renormalize(dots, path, resume):
         put(path, rec)
         put(journal, {{"event": "done", "id": gid, "index": i, "status": rec["status"]}})
         counts[rec["status"]] += 1
-    put(journal, {{"event": "finished", "ok": counts["ok"], "failed": counts["failed"], "refused": counts["refused"],
+        if rec["status"] != "ok":  # the command ends at the first graph without a value
+            put(journal, {{"event": "stopped", "reason": rec["status"], "id": gid}})
+            return 120 if rec["status"] == "refused" else 121
+    left = collections.Counter(status for status in done.values() if status != "ok")
+    put(journal, {{"event": "finished", "ok": counts["ok"], "failed": left["failed"], "refused": left["refused"],
                   "skipped": counts["skipped"]}})
+    return 123 if left else 0
 
 
 graphs = {{}}
@@ -231,7 +236,9 @@ for command in [c.strip() for c in commands]:
     elif w[:2] == ["import", "graphs"]:
         graphs[w[w.index("-p") + 1]] = w[2]
     elif w[0] == "renormalize":
-        renormalize(graphs[w[w.index("-p") + 1]], Path(w[w.index("--records") + 1]), "--resume" in w)
+        status = renormalize(graphs[w[w.index("-p") + 1]], Path(w[w.index("--records") + 1]), "--resume" in w)
+        if status:
+            sys.exit(status)
 '''
 
 _BASE = {
@@ -1173,6 +1180,68 @@ def test_a_hanging_binary_is_stopped_and_its_graph_recorded_failed(split, tree, 
     assert backend.statistics["stalled"] >= 2
     good = [r for r in recs if r.key not in keys[:2]]
     assert good and any(pg.data for pg in backend.prepare_many(good, sm))
+
+
+def run_sets(glb, stand_in, tmp_path, sets):
+    """The loop over processes on ``sets``: ``{label: {graph: "ok", "refused" or "crash"}}``, graphs without content that
+    only the stand-in knows (no generation, so no HepKIT). Returns the statuses of the records, the graphs that were
+    started, one entry per start, and the number of processes."""
+    root, records, behaviour = tmp_path / "sets", {}, {}
+    for label, graphs in sets.items():
+        (root / label / "dots").mkdir(parents=True)
+        for name, end in graphs.items():
+            text = f'digraph {{ feynkit_name="{name}"; what="{label} {name}" }}'
+            (root / label / "dots" / f"{name}.dot").write_text(text)
+            if end == "crash":
+                behaviour[dot_key(text)] = end
+            else:
+                records[dot_key(text)] = {"status": end}
+    stand_in.serve(records, behaviour=behaviour)
+    backend = glb.GammaLoopBackend.__new__(glb.GammaLoopBackend)
+    vars(backend).update(
+        workdir=tmp_path / "work",
+        binary=stand_in.binary,
+        model_path="model.json",
+        record_level="elements",
+        loop_momentum_rule=None,
+        wall_limit=None,
+        wall_limits={},
+        graph_timeout=600.0,
+        statistics={"launches": 0, "stalled": 0},
+        _set_class=dict.fromkeys(sets, ("H", "Hdag")),
+    )
+    backend._run_chunk([(label, list(graphs)) for label, graphs in sets.items()], root, tmp_path / "settings.toml")
+    statuses, started = {}, []
+    for label in sets:
+        path = root / label / "records.jsonl"
+        lines = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+        statuses[label] = {x["id"]: x["status"] for x in lines}
+        assert len(statuses[label]) == len(lines), "one record for each graph"
+        journal = Path(f"{path}.journal")
+        events = [json.loads(x) for x in journal.read_text().splitlines()] if journal.exists() else []
+        started += [(label, x["id"]) for x in events if x["event"] == "started"]
+    assert backend.statistics["launches"] == len(stand_in.calls())
+    return statuses, started, len(stand_in.calls())
+
+
+def test_every_graph_of_a_set_that_kills_the_binary_gets_its_record(glb, stand_in, tmp_path):
+    """Three graphs, and each kills the binary: two starts each and a third process that records it and ends. One more
+    finds a record of every graph and writes the ``finished`` line of the set. No limit of starts is in the way."""
+    statuses, started, launches = run_sets(glb, stand_in, tmp_path, {"a": dict.fromkeys(["g0", "g1", "g2"], "crash")})
+    assert statuses == {"a": {"g0": "failed", "g1": "failed", "g2": "failed"}}
+    assert (len(started), launches) == (6, 10)
+
+
+@pytest.mark.parametrize("refused", ["g0", "g1", "g2"])
+def test_the_sets_behind_a_refused_graph_get_their_values(refused, glb, stand_in, tmp_path):
+    """One refused graph in the first of the two sets of a process. The process ends behind it, the next one makes the
+    rest of the set and ends with it (a set with such a graph has its own exit status), a third one makes the other set.
+    No graph is started twice."""
+    first = {name: "refused" if name == refused else "ok" for name in ["g0", "g1", "g2"]}
+    sets = {"a": first, "b": {"g0": "ok", "g1": "ok"}}
+    statuses, started, launches = run_sets(glb, stand_in, tmp_path, sets)
+    assert statuses == sets
+    assert (sorted(started), launches) == ([(x, g) for x, graphs in sets.items() for g in graphs], 3)
 
 
 def test_resume_does_not_depend_on_the_number_of_processes(split, tree, glb, stand_in, tmp_path):
