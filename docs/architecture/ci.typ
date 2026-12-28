@@ -613,15 +613,16 @@ a read-only secondary cache. The temporary credential file has mode 0600 and
 is removed on success or failure. Compiler products are cached; measurements
 always run afresh.
 
-The single manifest in `benchmarks/performance/suite.toml` defines twenty-one
+The single manifest in `benchmarks/performance/suite.toml` defines twenty-two
 revision comparisons. Eighteen build CFF integrands: the physical workload,
 twelve scalar route cases (three single-graph probes and one combined
 three-graph scalar corpus across all three routes), two evaluator-layout cases,
 one thermal case, one tensor-reduction case and one threshold-subtracted cross
 section with overlapping E-surfaces. The nineteenth generates and groups
-diagrams only, and the twentieth and twenty-first time `idenso` operations that no
-CLI card reaches. A twenty-second fast comparison runs LTD and CFF on the same
-candidate; the slow Arb comparison requires explicit selection. Scalar route
+diagrams only. The twentieth and twenty-first time `idenso` reductions and the
+twenty-second times `spenso` contractions that no CLI card isolates. A
+twenty-third fast comparison runs LTD and CFF on the same candidate; the slow Arb
+comparison requires explicit selection. Scalar route
 cases share their point corpus and settings. The runner renders `scalar.toml`
 with each workload's graph (or combined multi-graph corpus DOT) and route
 settings; the other cases use fixed cards. The exact rendered card and declared inputs,
@@ -645,6 +646,7 @@ revisions receive those same bytes.
   [Electroweak diagram grouping], [Exact numerator grouping with symbolic electroweak parameters], [Diagrams only; no evaluator],
   [BMHV sums of settled summands], [Repeated tensor passes in `simplify_algebra` and `physical_projection`], [Native `idenso` producer],
   [Colour factors beside Dirac traces], [Colour-first scheduling of colour-zero and Fierz words beside four-dimensional traces; colour-invariant spectators of BMHV embedding distribution], [Native `idenso` producer],
+  [Composite symbolic `ParamTensor` operands], [Grouped single-slot and signed-permutation selector contractions], [Native `spenso` producer],
 )
 
 The scalar routes are orientation-local 3D with the summed evaluator,
@@ -786,9 +788,9 @@ separate local topology-generation comparison. It enumerates the complete
 ungrouped gg → hhh process with the same explicit projector. Compare fresh CLI
 processes in five alternating baseline/candidate pairs, and verify the exported
 particle/vertex topology multiset with fixed external labels and overall factors
-outside the timed process. This diagnostic is separate from the twenty-two-case
-CI gate (eighteen CFF revision comparisons plus the grouping, two `idenso` and
-LTD/CFF comparisons) and does not certify symbolic numerator equivalence by
+outside the timed process. This diagnostic is separate from the twenty-three-case
+CI gate (eighteen CFF revision comparisons plus the grouping, two `idenso`,
+`spenso` and LTD/CFF comparisons) and does not certify symbolic numerator equivalence by
 topology alone.
 Numeric metadata retains the native per-graph total and the Spenso, Symbolica
 and compilation durations from `generation_summary.json`. The native total
@@ -893,6 +895,29 @@ python3 .github/scripts/run_performance.py \
   --work-dir /fresh/private/idenso --output-dir /fresh/public/idenso
 ```
 
+The `spenso` family applies the same producer, iteration and threshold rules
+to tensor contractions. `spenso_sample.nix` compiles `spenso_sample.rs` as an
+example of each revision's normal `spenso` crate, whose Nix build enables the
+`symbolica` feature. Its `param-contraction` case contracts composite symbolic
+`ParamTensor` operands through the public `Contract` trait, which may select a
+specialised kernel: `[6, 1024] × [1024, 7]` and `[4, 4, 512] × [4, 512]` dense
+products whose free slots stay together or interleave, and a `[32, 32]` signed
+permutation applied to a `[32, 8, 8]` target stored densely or sparsely. These
+shapes list the slots in their logical order. Spenso canonicalizes Euclidean
+slots by dimension before the components are initialized, so the first
+product's right-hand operand is stored as `[7, 1024]` and the selector targets
+as `[8, 8, 32]`. A selector sample repeats its contraction 8 or 32 times to last
+milliseconds. Contractions run with `SymbolicParallelism::Serial`, and each
+iteration must reproduce the warmup's result exactly. Each component is
+expanded outside the clock, so revisions that group or order the products of a
+component differently agree. Besides the `idenso` witness, computed over the
+expanded components' canonical strings in flat-index order, the gate exactly
+compares each result's storage, component count and nonzero component count,
+and the number of contractions per sample, so a revision that times fewer
+contractions per sample cannot pass as faster. Build and run it like the `idenso`
+producer, with `--case param-contraction` and the `--baseline-spenso-producer`
+and `--candidate-spenso-producer` options.
+
 The explicit `paper-massless-soft-cff4d-arb` case uses the existing paper B.1
 massless soft-counterterm graph and its complete CFF/from4D sum. It retains
 the original IR prescriptions, external momenta and masses; that fixture
@@ -978,7 +1003,7 @@ Both producers receive identical source and fixture bytes. The manifest hashes
 the physical certificate, graph, model, prescriptions and producer source;
 measurement metadata also records the actual executable hashes. Run with the
 usual licensed environment and memory watchdog. `--lane all` includes this
-slow case together with the twenty-two fast comparisons.
+slow case together with the twenty-three fast comparisons.
 
 The comparator exits zero for a clean comparison, one for a confirmed
 regression or changed result, and two for invalid, incomplete or inconclusive
@@ -1000,8 +1025,8 @@ The gates use the same unit-test source boundaries as Nix, recorded in
 `nix/own-test-sources.toml`.
 Merge-group commits apply the same relevance test using the queue's head/base
 SHAs. PR and merge-group CLI comparisons can record an explicit skip artifact
-when the CLI store outputs, the `crate-idenso` store outputs and the benchmark
-inputs all match. The separate `Performance main` workflow records fresh CLI and
+when the CLI store outputs, the `crate-idenso` and `crate-spenso` store outputs
+and the benchmark inputs all match. The separate `Performance main` workflow records fresh CLI and
 notebook measurements against the previous main SHA for every main push. Its
 publisher requires sealed benchmark evidence. PR and merge-group notebook comparisons skip when the
 runtime derivations and notebook inputs match. Ordinary feature-branch pushes
@@ -1010,10 +1035,10 @@ do not trigger this workflow. Manual benchmark dispatch remains available.
 A relevant new commit while `final-review` remains set must rerun the gate.
 Returning to development means removing that label; PR-number concurrency
 cancels superseded work. Compiled CLI packages are reused from Nix caches. When a comparison runs,
-the benchmark measures fresh states. All twenty-two fast cases run sequentially on
+the benchmark measures fresh states. All twenty-three fast cases run sequentially on
 one worker in a single runner invocation and pinned runtime shell, to avoid timing
-interference and reuse the two CLI packages and two `idenso` producers built once
-before measurement.
+interference and reuse the two CLI packages and the two `idenso` and two `spenso`
+producers built once before measurement.
 The runner gives each case separate work and output subdirectories. Every case
 must pass; a failing case does not prevent the remaining cases from recording
 their own reports. The performance manifest and cards are excluded from the
@@ -1028,10 +1053,11 @@ only numeric evidence and revision/workload metadata.
 Each case retains discovery and any confirmation as separate immutable snapshots.
 The five-pair confirmation begins in the opposite order and shares the original
 case budget: 240 seconds for the fast CLI cases and 120 seconds for each native
-`idenso` case. Numeric evidence includes the complete source commits, fixture
-hashes, output vectors and native metrics. CLI cases also retain their Nix
-package identities and Hyperfine exports. The `idenso` cases have neither: their
-producers report native JSON, from which only the validated numbers are kept.
+`idenso` and `spenso` case. Numeric evidence includes the complete source
+commits, fixture hashes, output vectors and native metrics. CLI cases also retain
+their Nix package identities and Hyperfine exports. The native cases have
+neither: their producers report native JSON, from which only the validated
+numbers are kept.
 Private states and logs are never part of the upload.
 
 `Publish performance results` runs from the default branch after the measurement

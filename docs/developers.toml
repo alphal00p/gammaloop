@@ -1494,14 +1494,14 @@ digest = "5cf4b8cbd9880520be782413a76d1c700b9483bc"
 [[section.note]]
 id = "spenso-architecture"
 title = "Spenso implementation architecture"
-summary = "Tensor structures and payloads, direct contraction, network graph/store execution, Symbolica parsing, serialization and ownership boundaries, invariants, and tests."
+summary = "Tensor structures and payloads, direct and specialized parametric contraction, network graph/store execution with contraction orders, plan replay, factorized and shared results, Symbolica parsing, serialization and ownership boundaries, invariants, and tests."
 source = "docs/architecture/spenso-architecture.typ"
 kind = "System architecture"
 status = "Implemented"
 lifecycle = "current"
 owner = "unassigned"
-reviewed_at = "2026-10-06"
-review_ref = "15f0aba87c360abf0123a41a6e347a1583b2f13a"
+reviewed_at = "2026-12-28"
+review_ref = "e5c8ad442d3cc386427b4e43ad742c83c762f60b"
 products = ["spenso"]
 topics = ["tensor structure", "contraction", "tensor network", "parallelism", "parsing", "serialization"]
 review_triggers = ["crates/symbolica-notation/**", "crates/spenso/Cargo.toml", "crates/spenso/src/structure.rs", "crates/spenso/src/structure/**", "crates/spenso/src/tensors/**", "crates/spenso/src/contraction.rs", "crates/spenso/src/contraction/**", "crates/spenso/src/network/**", "crates/spenso/src/shadowing/**", "crates/spenso/src/symbolic_parallelism.rs", "crates/spenso/src/symbolica_init.rs"]
@@ -1582,7 +1582,13 @@ anchor = "pub struct Network<S, LibKey, FunKey, Aind = AbstractIndex> {"
 # Reviewed 2026-12-16: network traces of library and stored leaves use the checked
 # internal contraction described in the note.
 # No-impact attestation 2026-12-20 (pending owner confirmation): adds verified `ExecutionPlan` recording/replay (`execute_recorded`, `execute_with_plan`, `execute_planned`) and modular-residue scalar support; graph/store separation, tensor ownership, and default execution semantics are unchanged.
-digest = "8e3e2fe5d7358b41d5314044a465a5e0c52d381a"
+# Reviewed 2026-12-28: the note documents runtime `ContractionOrder` dispatch (`execute_with_order`,
+# `execute_order`, `execute_incremental_order`, `execute_parallel_with_order`), `Incremental`
+# partial-graph-rewrite strategies, plan-replay slot checks, terminal factorized execution and
+# DAG sharing; graph/store separation and tensor ownership are unchanged. The
+# `execute_incremental_order` docs state that a `Steps<1>` iteration stops after the first
+# successful rewrite.
+digest = "c9334290cd1a52b8860a44108deb2d4bf1d37c88"
 
 [[section.note.scope]]
 path = "crates/spenso/src/network/parsing/mod.rs"

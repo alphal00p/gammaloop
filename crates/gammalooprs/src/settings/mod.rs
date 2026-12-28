@@ -140,6 +140,9 @@ pub mod runtime;
 mod tests {
     use serde::{Deserialize, Serialize};
 
+    use crate::processes::EvaluatorSettings;
+    use crate::processes::ExecutionMode;
+    use crate::processes::TensorNetworkContractionOrder;
     use crate::uv::{
         ApproximationType, CTIdentifier, CTRenormalizationRule, ComponentTopology,
         RenormalizationPrescriptionSettings, RenormalizationPreset, UVgenerationSettings,
@@ -293,8 +296,6 @@ mod tests {
 
     #[test]
     fn evaluator_settings_partial_tables_use_evaluator_defaults() {
-        use crate::processes::EvaluatorSettings;
-
         let parsed: EvaluatorSettings =
             toml::from_str("horner_iterations = 0\ncpe_iterations = 0\n").unwrap();
 
@@ -319,35 +320,28 @@ mod tests {
 
     #[test]
     fn evaluator_contraction_order_defaults_and_explicit_presets_roundtrip() {
-        use crate::processes::{EvaluatorSettings, TensorNetworkContractionOrder};
-
         let defaults_guard = ShowDefaultsGuard::new(false);
         let defaults: EvaluatorSettings = toml::from_str("").unwrap();
         assert_eq!(
             defaults.tensor_network_contraction_order,
             TensorNetworkContractionOrder::IntermediateCost
         );
+        assert_eq!(defaults.spenso_execution_mode, ExecutionMode::Sequential);
         assert_eq!(defaults, EvaluatorSettings::default());
-        assert!(
-            !toml::to_string(&defaults)
-                .unwrap()
-                .contains("tensor_network_contraction_order")
-        );
+        let serialized_defaults = toml::to_string(&defaults).unwrap();
+        assert!(!serialized_defaults.contains("tensor_network_contraction_order"));
+        assert!(!serialized_defaults.contains("spenso_execution_mode"));
         for (name, expected) in [
             (
                 "intermediate_cost",
                 TensorNetworkContractionOrder::IntermediateCost,
             ),
+            ("result_rank", TensorNetworkContractionOrder::ResultRank),
             (
-                "sparse_atom_aware",
-                TensorNetworkContractionOrder::SparseAtomAware,
+                "smallest_degree",
+                TensorNetworkContractionOrder::SmallestDegree,
             ),
-            ("atom_aware", TensorNetworkContractionOrder::AtomAware),
-            (
-                "result_rank_only",
-                TensorNetworkContractionOrder::ResultRankOnly,
-            ),
-            ("entry_aware", TensorNetworkContractionOrder::EntryAware),
+            ("dag_work", TensorNetworkContractionOrder::DagWork),
         ] {
             let settings: EvaluatorSettings =
                 toml::from_str(&format!("tensor_network_contraction_order = \"{name}\"\n"))
@@ -362,13 +356,52 @@ mod tests {
                 assert!(serialized.contains(name));
             }
         }
+        for removed in [
+            "sparse_atom_aware",
+            "atom_aware",
+            "result_rank_only",
+            "entry_aware",
+        ] {
+            assert!(
+                toml::from_str::<EvaluatorSettings>(&format!(
+                    "tensor_network_contraction_order = \"{removed}\"\n"
+                ))
+                .is_err(),
+                "{removed}"
+            );
+        }
+        for (name, expected) in [
+            ("Sequential", ExecutionMode::Sequential),
+            ("Parallel", ExecutionMode::Parallel),
+            ("SequentialRef", ExecutionMode::SequentialRef),
+            ("SequentialExtract", ExecutionMode::SequentialExtract),
+        ] {
+            let settings: EvaluatorSettings =
+                toml::from_str(&format!("spenso_execution_mode = \"{name}\"\n")).unwrap();
+            assert_eq!(settings.spenso_execution_mode, expected);
+            let serialized = toml::to_string(&settings).unwrap();
+            assert_eq!(
+                toml::from_str::<EvaluatorSettings>(&serialized).unwrap(),
+                settings
+            );
+            if expected != ExecutionMode::Sequential {
+                assert!(serialized.contains(&format!("spenso_execution_mode = \"{name}\"")));
+            }
+        }
+        // The former `(ExecutionMode, ContractionMode)` tuple is rejected.
+        assert!(
+            toml::from_str::<EvaluatorSettings>(
+                "spenso_execution_mode = [\"Sequential\", \"MinResultRank\"]\n"
+            )
+            .is_err()
+        );
         drop(defaults_guard);
         let _defaults_guard = ShowDefaultsGuard::new(true);
+        let shown_defaults = toml::to_string(&defaults).unwrap();
         assert!(
-            toml::to_string(&defaults)
-                .unwrap()
-                .contains("tensor_network_contraction_order = \"intermediate_cost\"")
+            shown_defaults.contains("tensor_network_contraction_order = \"intermediate_cost\"")
         );
+        assert!(shown_defaults.contains("spenso_execution_mode = \"Sequential\""));
     }
 
     #[test]

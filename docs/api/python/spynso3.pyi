@@ -351,6 +351,56 @@ class CompiledTensorEvaluator:
         Describe the compiled output tensor layout and numeric domain.
         """
 
+@typing.final
+class ContractionOrder:
+    r"""
+    Choose the greedy order in which execution contracts tensor pairs.
+
+    Each order scores the candidate pairs of a product and contracts the best
+    one first. ``IntermediateCost`` estimates the symbolic size of each
+    intermediate result; it is the default of ``execute()`` and
+    ``to_tensor()``. ``ResultRank`` prefers results with fewer free axes.
+    ``SmallestDegree`` prefers pairs that share the fewest axes; it is the
+    default of single-pair execution and ``step()``. ``DagWork`` estimates the
+    work a result adds to the shared expression graph; it is the default of
+    ``to_shared()``. Every order yields the same result value, up to the
+    algebraic form of symbolic components and floating-point rounding.
+
+    Arguments that take an order also accept its name: ``"intermediate_cost"``,
+    ``"result_rank"``, ``"smallest_degree"`` or ``"dag_work"``.
+
+    Examples
+    --------
+    >>> from symbolica.community.tensor import ContractionOrder, Representation, Tensor, TensorName
+    >>> space = Representation.euc(2)
+    >>> M = Tensor.dense(TensorName("M")(space, space), [1.0, 2.0, 3.0, 4.0])
+    >>> network = M("i", "j") * M("j", "k")
+    >>> network.to_tensor(order=ContractionOrder.ResultRank)[0, 0]
+    7.0
+    >>> network.to_tensor(order="dag_work")[0, 0]
+    7.0
+    """
+    IntermediateCost: typing.ClassVar[ContractionOrder]
+    r"""
+    Contract the pair with the smallest estimated symbolic intermediate first.
+    """
+    ResultRank: typing.ClassVar[ContractionOrder]
+    r"""
+    Contract the pair whose result has the fewest free axes first.
+    """
+    SmallestDegree: typing.ClassVar[ContractionOrder]
+    r"""
+    Contract the pair sharing the fewest axes first.
+    """
+    DagWork: typing.ClassVar[ContractionOrder]
+    r"""
+    Contract the pair adding the least work to the shared expression graph first.
+    """
+    def __int__(self) -> builtins.int:
+        r"""
+        Return the underlying integer discriminant.
+        """
+
 class CookingError(builtins.TypeError):
     r"""
     Raised when a compound index label cannot be encoded by the selected interning mode.
@@ -708,10 +758,13 @@ class ExecutionMode:
     r"""
     Choose how network execution schedules contractions.
 
-    ``All`` uses the default contraction schedule. ``Single`` selects one
-    contraction at a time. ``Scalar`` restricts contraction to scalar work.
-    Use ``execute(n_steps=...)`` to bound the number of execution rounds;
-    the mode by itself does not bound the total number of rounds.
+    ``All`` contracts a product completely when it executes it. ``Single``
+    contracts one tensor pair of a product at a time. Both choose pairs by a
+    ``ContractionOrder``. ``Scalar`` restricts contraction to scalar work. Use
+    ``execute(n_steps=...)`` to bound the number of execution rounds; a round
+    stops after the first ready operation that it rewrites, so it advances one
+    product rather than every ready one. The mode by itself does not bound the
+    total number of rounds.
 
     Examples
     --------
@@ -727,7 +780,7 @@ class ExecutionMode:
     """
     Single: typing.ClassVar[ExecutionMode]
     r"""
-    Select one smallest-degree rewrite per step; without `n_steps`, continue until no work remains
+    Contract one tensor pair of the first ready product per step; without `n_steps`, continue until no work remains.
     """
     Scalar: typing.ClassVar[ExecutionMode]
     r"""
@@ -735,7 +788,7 @@ class ExecutionMode:
     """
     All: typing.ClassVar[ExecutionMode]
     r"""
-    Use the default contraction schedule.
+    Contract the first ready product completely per step.
     """
     def __int__(self) -> builtins.int:
         r"""
@@ -1240,6 +1293,255 @@ class FactorProjector(typing.Generic[_Projected]):
     def _repr_html_(self) -> builtins.str:
         r"""
         Show the checked factor group using the tensor index printer.
+        """
+
+@typing.final
+class FactorizedTensor:
+    r"""
+    Terminal result of ``TensorNetwork.to_factorized()``: disconnected tensor
+    factors and an overall scale.
+
+    The factors are the contracted connected components of the network's root
+    product that keep open axes; components that close into a scalar and
+    rank-zero tensors are folded into ``scale``. ``materialize()`` builds the
+    exterior product of the factors times the scale, the tensor that
+    ``to_tensor()`` returns, with the same dense or sparse storage. Keeping the
+    factors apart avoids building that exterior product, whose size is the
+    product of the factor sizes.
+
+    Factors are kept apart only when reassociating their exterior product
+    cannot change a component, as for exact symbolic or rational components.
+    Floating-point components are contracted into one factor.
+
+    The factor order is unspecified. Each factor carries a disjoint, nonempty
+    subset of the network axes, with their labels and relative order, and
+    ``factor_axes`` gives their positions in ``TensorNetwork.axes``; unlike
+    ``factor.axes``, these positions locate a factor whose axes are
+    unresolved. Its expression is the reserved reference
+    ``spenso::factor(position, ...)``, since a factor has no source expression
+    of its own.
+
+    Examples
+    --------
+    >>> from symbolica import S
+    >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+    >>> space = Representation.euc(2)
+    >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+    >>> w = Tensor.dense(TensorName("w")(space), [S("y"), S("x")])
+    >>> network = u("i") * w("i") * u("j") * w("k")
+    >>> factorized = network.to_factorized()
+    >>> len(factorized)
+    2
+    >>> sorted(factorized.factor_axes)
+    [(0,), (1,)]
+    >>> factorized.scale == 2 * S("x") * S("y")
+    True
+    >>> (factorized.materialize()[0, 1] - network.to_tensor()[0, 1]).expand() == 0
+    True
+    """
+    @property
+    def scale(self) -> Expression:
+        r"""
+        Overall scalar factor of the result.
+
+        Returns
+        -------
+        Expression
+            Product of the scalar operands, the components that close into
+            scalars and the rank-zero tensors. It is 1 when a lazily summed
+            factor already carries it, and 0 for a vanishing result.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName, TensorNetwork
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> (u("i") * u("i") * u("j")).to_factorized().scale == S("x")**2 + S("y")**2
+        True
+        >>> seven = Tensor.dense(TensorName("seven")(), [7])
+        >>> TensorNetwork(seven).to_factorized().scale == 7
+        True
+        """
+    @property
+    def factors(self) -> builtins.list[Tensor]:
+        r"""
+        Contracted tensor factors, in an unspecified order.
+
+        Returns
+        -------
+        list of Tensor
+            One tensor per connected component with open axes, or a single
+            tensor for floating-point components. Empty for a scalar result.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> [factor.rank for factor in (u("i") * u("j")).to_factorized().factors]
+        [1, 1]
+        """
+    @property
+    def factor_axes(self) -> tuple[tuple[int, ...], ...]:
+        r"""
+        Positions of the axes of each factor in the network axes.
+
+        Returns
+        -------
+        tuple of tuple of int
+            For each entry of ``factors``, in the same order, the increasing
+            positions of its axes in ``TensorNetwork.axes`` and in the shape of
+            ``materialize()``. Each result axis belongs to at most one factor,
+            and to exactly one unless ``is_zero``, so the positions locate a
+            factor even when its axes are unresolved.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName, TensorNetwork
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> v = Tensor.dense(TensorName("v")(space), [S("y"), S("x")])
+        >>> factorized = TensorNetwork(u).outer(v).to_factorized()
+        >>> sorted(factorized.factor_axes)
+        [(0,), (1,)]
+        >>> factor = factorized.factors[factorized.factor_axes.index((1,))]
+        >>> factor[0] == S("y")
+        True
+        """
+    @property
+    def shape(self) -> tuple[int | Expression, ...]:
+        r"""
+        Dimensions of the materialized result in logical axis order.
+
+        Returns
+        -------
+        tuple of int or Expression
+            The shape of ``materialize()`` and of the network.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> (u("i") * u("j")).to_factorized().shape
+        (2, 2)
+        """
+    @property
+    def rank(self) -> builtins.int:
+        r"""
+        Number of open axes of the materialized result.
+
+        Returns
+        -------
+        int
+            The total rank of the factors.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> (u("i") * u("j")).to_factorized().rank
+        2
+        """
+    @property
+    def is_scalar(self) -> builtins.bool:
+        r"""
+        Whether the result has no open axes.
+
+        Returns
+        -------
+        bool
+            True exactly when rank is zero.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> (u("i") * u("i")).to_factorized().is_scalar
+        True
+        """
+    @property
+    def is_zero(self) -> builtins.bool:
+        r"""
+        Whether the result vanishes through an empty sum or a zero scale.
+
+        Returns
+        -------
+        bool
+            True when the result is identically zero for that reason. Factors
+            whose components all vanish are not inspected.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> (0 * u("i") * u("j")).to_factorized().is_zero
+        True
+        """
+    def materialize(self) -> Tensor:
+        r"""
+        Build the exterior product of the factors times the scale.
+
+        Returns
+        -------
+        Tensor
+            The components of ``to_tensor()`` in logical axis order, up to the
+            algebraic form of symbolic components and floating-point rounding.
+
+        Raises
+        ------
+        RuntimeError
+            A factor cannot be combined with the others or with the scale.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> (u("i") * u("j")).to_factorized().materialize()[0, 1] == S("x") * S("y")
+        True
+        """
+    def __len__(self) -> builtins.int:
+        r"""
+        Return the number of tensor factors.
+
+        Returns
+        -------
+        int
+            Length of ``factors``; zero for a scalar result.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> len((u("i") * u("j")).to_factorized())
+        2
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Return a readable object description for inspection.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> repr((u("i") * u("j")).to_factorized())
+        'FactorizedTensor(rank=2, factors=2, scale=1)'
         """
 
 class NetworkToolingError(builtins.ValueError):
@@ -2196,6 +2498,254 @@ class RepresentationName:
         >>> html = value.to_html()
         """
     def _repr_html_(self) -> builtins.str: ...
+
+@typing.final
+class SharedTensor:
+    r"""
+    Terminal result of ``TensorNetwork.to_shared()``: result components that
+    refer to shared subexpression definitions.
+
+    Execution replaces every large subexpression that the result would repeat
+    by a handle ``spenso::scalar(n)`` and defines it once. ``tensor`` holds the
+    components with handles, ``definitions`` the handle bodies, and
+    ``resolve()`` substitutes them back, giving the components of
+    ``to_tensor()`` up to their algebraic form.
+
+    Examples
+    --------
+    >>> from symbolica import S
+    >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+    >>> space = Representation.euc(2)
+    >>> def entries(name):
+    ...     return [S(f"{name}{n}") + S("x") * S(f"{name}{n + 1}") for n in range(4)]
+    >>> a = Tensor.dense(TensorName("a")(space, space), entries("a"))
+    >>> b = Tensor.dense(TensorName("b")(space, space), entries("b"))
+    >>> network = a("i", "j") * b("j", "k") * a("k", "l")
+    >>> shared = network.to_shared(min_bytes=32)
+    >>> shared.stats.retained == len(shared.definitions)
+    True
+    >>> (shared.resolve()[0, 1] - network.to_tensor()[0, 1]).expand() == 0
+    True
+    """
+    @property
+    def tensor(self) -> Tensor:
+        r"""
+        Result components that refer to the shared definitions.
+
+        Returns
+        -------
+        Tensor
+            Components in logical axis order. Symbolic components may contain
+            handles ``spenso::scalar(n)`` listed in ``definitions``.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> (u("i") * u("j")).to_shared().tensor.shape
+        (2, 2)
+        """
+    @property
+    def definitions(self) -> builtins.list[tuple[Expression, Expression]]:
+        r"""
+        Handles and bodies of the retained shared definitions.
+
+        Returns
+        -------
+        list of tuple of (Expression, Expression)
+            Each body refers only to handles listed before it, so substituting
+            the bodies in reverse order resolves the components.
+
+        Raises
+        ------
+        RuntimeError
+            A definition refers to itself.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> (u("i") * u("j")).to_shared().definitions
+        []
+        """
+    @property
+    def stats(self) -> SharingStats:
+        r"""
+        Bookkeeping of the sharing execution.
+
+        Returns
+        -------
+        SharingStats
+            Counts of introduced, reused, inlined, pruned and retained
+            definitions.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> (u("i") * u("j")).to_shared().stats.retained
+        0
+        """
+    def resolve(self) -> Tensor:
+        r"""
+        Substitute the shared definitions into the result components.
+
+        Returns
+        -------
+        Tensor
+            The components of ``to_tensor()`` up to their algebraic form.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> (u("i") * u("j")).to_shared().resolve()[0, 1] == S("x") * S("y")
+        True
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Return a readable object description for inspection.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> repr((u("i") * u("j")).to_shared())
+        'SharedTensor(rank=2, definitions=0)'
+        """
+
+@typing.final
+class SharingStats:
+    r"""
+    Bookkeeping of one ``TensorNetwork.to_shared()`` execution.
+
+    Execution introduces ``definitions`` subexpression definitions and reuses
+    them ``reused`` times. Afterwards, definitions used once are inlined,
+    unreachable ones pruned, and the ``retained`` rest are kept, one per entry
+    of ``SharedTensor.definitions``.
+
+    Examples
+    --------
+    >>> from symbolica import S
+    >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+    >>> space = Representation.euc(2)
+    >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+    >>> stats = (u("i") * u("i")).to_shared().stats
+    >>> stats.retained
+    0
+    """
+    @property
+    def definitions(self) -> builtins.int:
+        r"""
+        Distinct subexpression definitions introduced during execution.
+
+        Returns
+        -------
+        int
+            Definitions before inlining and pruning.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> count = (u("i") * u("i")).to_shared().stats.definitions
+        """
+    @property
+    def reused(self) -> builtins.int:
+        r"""
+        Subexpressions that reused an existing definition.
+
+        Returns
+        -------
+        int
+            Reuses during execution.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> count = (u("i") * u("i")).to_shared().stats.reused
+        """
+    @property
+    def inlined(self) -> builtins.int:
+        r"""
+        Introduced definitions used once and inlined at that use.
+
+        Returns
+        -------
+        int
+            Inlined definitions.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> count = (u("i") * u("i")).to_shared().stats.inlined
+        """
+    @property
+    def pruned(self) -> builtins.int:
+        r"""
+        Introduced definitions that the result no longer reaches.
+
+        Returns
+        -------
+        int
+            Discarded definitions.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> count = (u("i") * u("i")).to_shared().stats.pruned
+        """
+    @property
+    def retained(self) -> builtins.int:
+        r"""
+        Introduced definitions used at least twice and kept.
+
+        Returns
+        -------
+        int
+            The number of ``SharedTensor.definitions``.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> count = (u("i") * u("i")).to_shared().stats.retained
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Return a readable object description for inspection.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> text = repr((u("i") * u("i")).to_shared().stats)
+        """
 
 @typing.final
 class Slot:
@@ -5913,7 +6463,7 @@ class TensorExpression(Expression):
         >>> network.rank
         2
         """
-    def to_tensor(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None) -> Tensor:
+    def to_tensor(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None, order: typing.Optional[ContractionOrder | builtins.str] = None, parallel: builtins.bool = False) -> Tensor:
         r"""
         Evaluate this expression and return its components.
 
@@ -5925,11 +6475,22 @@ class TensorExpression(Expression):
         function_library : TensorFunctionLibrary, optional
             Numerical implementations of broadcast functions. Defaults to the
             built-in function library.
+        order : ContractionOrder or str, optional
+            Greedy pair order. Defaults to IntermediateCost.
+        parallel : bool, default False
+            Execute independent ready operations concurrently.
 
         Returns
         -------
         Tensor
             Resulting components in logical axis order. Dimensions must be concrete.
+
+        Raises
+        ------
+        ValueError
+            ``order`` names no contraction order.
+        RuntimeError
+            A contraction or library lookup fails.
 
         Notes
         -----
@@ -5941,6 +6502,8 @@ class TensorExpression(Expression):
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
         >>> A.to_tensor().shape
+        (2, 2)
+        >>> (A("i", "j") * A("j", "k")).to_tensor(order="smallest_degree").shape
         (2, 2)
         """
     def components(self, library: typing.Optional[TensorLibrary] = None) -> builtins.list[Expression | builtins.complex | builtins.float]:
@@ -9048,7 +9611,7 @@ class TensorNetwork:
         >>> network.to_tensor()[0]
         3.0
         """
-    def execute(self, library: typing.Optional[TensorLibrary] = None, function_library: typing.Optional[TensorFunctionLibrary] = None, n_steps: typing.Optional[builtins.int] = None, mode: ExecutionMode = ExecutionMode.All) -> None:
+    def execute(self, library: typing.Optional[TensorLibrary] = None, function_library: typing.Optional[TensorFunctionLibrary] = None, n_steps: typing.Optional[builtins.int] = None, mode: ExecutionMode = ExecutionMode.All, *, order: typing.Optional[ContractionOrder | builtins.str] = None, parallel: builtins.bool = False) -> None:
         r"""
         Advance this network's computation in place.
 
@@ -9063,21 +9626,36 @@ class TensorNetwork:
         n_steps : int, optional
             Number of execution rounds. None runs the selected strategy to completion.
         mode : ExecutionMode, default ExecutionMode.All
-            All uses MinIntermediateCost, which estimates sparse overlap and
-            symbolic intermediate cost when choosing each contraction. Single
-            selects one minimum-degree contraction at a time. Scalar restricts
-            contraction to scalar work.
-            Preprocessing and ready operations may also run in an execution round.
+            All contracts a product completely and Single one tensor pair of
+            it. Scalar restricts contraction to scalar work. A round runs the
+            usual preprocessing, such as self-traces, and stops after the first
+            ready operation that it rewrites.
+        order : ContractionOrder or str, optional
+            Greedy pair order of All and Single. Defaults to IntermediateCost
+            for All and SmallestDegree for Single.
+        parallel : bool, default False
+            Execute independent ready operations concurrently. Only All without
+            ``n_steps`` runs in parallel. Python callbacks of a function
+            library may then run on worker threads, one at a time.
 
         Returns
         -------
         None
             This network's execution progress and stored intermediate values change.
 
+        Raises
+        ------
+        ValueError
+            ``parallel`` is combined with ``n_steps`` or another mode than All,
+            ``order`` is given for Scalar, or ``order`` names no order.
+        RuntimeError
+            A contraction or library lookup fails.
+
         Notes
         -----
         Use ``to_tensor()`` to evaluate a copy, or ``step()`` for an intermediate
-        copy. ``result_tensor()`` extracts the result after execution.
+        copy. ``result_tensor()`` extracts the result after execution. Execution
+        releases the GIL; function-library callbacks reacquire it for each call.
 
         Examples
         --------
@@ -9091,6 +9669,14 @@ class TensorNetwork:
         >>> network.execute()
         >>> network.result_tensor()[1, 0]
         3.0
+        >>> from symbolica.community.tensor import ContractionOrder, ExecutionMode
+        >>> chain = tensor("i", "j") * tensor("j", "k") * tensor("k", "l")
+        >>> chain.execute(n_steps=1, mode=ExecutionMode.Single, order=ContractionOrder.ResultRank)
+        >>> chain.status.complete
+        False
+        >>> chain.execute(mode=ExecutionMode.Single, order="result_rank")
+        >>> chain.result_tensor()[0, 0]
+        37.0
         """
     def result_tensor(self, library: typing.Optional[TensorLibrary] = None) -> Tensor:
         r"""
@@ -10118,7 +10704,7 @@ class TensorNetwork:
         >>> copied.shape == network.shape
         True
         """
-    def step(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None) -> TensorNetwork:
+    def step(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None, order: typing.Optional[ContractionOrder | builtins.str] = None, parallel: builtins.bool = False) -> TensorNetwork:
         r"""
         Run one execution round on a copy of this network.
 
@@ -10130,16 +10716,29 @@ class TensorNetwork:
         function_library : TensorFunctionLibrary, optional
             Numerical implementations of broadcast functions. Defaults to the
             built-in function library.
+        order : ContractionOrder or str, optional
+            Order that selects the contracted pair. Defaults to SmallestDegree.
+        parallel : bool, default False
+            Accepted for symmetry with ``execute()``. A single round runs
+            sequentially, so only False is valid.
 
         Returns
         -------
         TensorNetwork
             Next intermediate computation; this network remains unchanged.
 
+        Raises
+        ------
+        ValueError
+            ``order`` names no contraction order, or ``parallel`` is True.
+        RuntimeError
+            A contraction or library lookup fails.
+
         Notes
         -----
-        The round uses ExecutionMode.Single and includes the usual preprocessing;
-        it is not a promise to remove exactly one graph node.
+        The round uses ExecutionMode.Single: after the usual preprocessing it
+        contracts one tensor pair of the first ready product that can progress
+        and stops. It is not a promise to remove exactly one graph node.
 
         Examples
         --------
@@ -10153,8 +10752,11 @@ class TensorNetwork:
         >>> intermediate = network.step()
         >>> intermediate.shape
         (2, 2)
+        >>> chain = tensor("i", "j") * tensor("j", "k") * tensor("k", "l")
+        >>> chain.step(order="intermediate_cost", parallel=False).status.contractions
+        1
         """
-    def to_tensor(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None) -> Tensor:
+    def to_tensor(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None, order: typing.Optional[ContractionOrder | builtins.str] = None, parallel: builtins.bool = False) -> Tensor:
         r"""
         Evaluate an independent copy of this network and return its components.
 
@@ -10166,11 +10768,22 @@ class TensorNetwork:
         function_library : TensorFunctionLibrary, optional
             Numerical implementations of broadcast functions. Defaults to the
             built-in function library.
+        order : ContractionOrder or str, optional
+            Greedy pair order. Defaults to IntermediateCost.
+        parallel : bool, default False
+            Execute independent ready operations concurrently.
 
         Returns
         -------
         Tensor
             Resulting components in logical axis order. Dimensions must be concrete.
+
+        Raises
+        ------
+        ValueError
+            ``order`` names no contraction order.
+        RuntimeError
+            A contraction or library lookup fails.
 
         Notes
         -----
@@ -10187,6 +10800,105 @@ class TensorNetwork:
         >>> network = TensorNetwork(tensor)
         >>> network.to_tensor().shape
         (2, 2)
+        >>> product = tensor("i", "j") * tensor("j", "k")
+        >>> product.to_tensor(order="result_rank", parallel=True)[1, 1]
+        22.0
+        """
+    def to_factorized(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None, order: typing.Optional[ContractionOrder | builtins.str] = None) -> FactorizedTensor:
+        r"""
+        Evaluate a copy of this network but keep disconnected factors apart.
+
+        Parameters
+        ----------
+        library : TensorLibrary, optional
+            Component definitions. Defaults to the built-in four-dimensional Dirac
+            and SU(3) library. Unregistered tensors receive symbolic components.
+        function_library : TensorFunctionLibrary, optional
+            Numerical implementations of broadcast functions. Defaults to the
+            built-in function library.
+        order : ContractionOrder or str, optional
+            Greedy pair order inside each component. Defaults to
+            IntermediateCost.
+
+        Returns
+        -------
+        FactorizedTensor
+            The connected components of the root product contracted
+            separately, with the scalar factors folded into one scale.
+
+        Raises
+        ------
+        ValueError
+            ``order`` names no contraction order.
+        RuntimeError
+            A contraction or library lookup fails.
+
+        Notes
+        -----
+        Components follow the index connections of the network. A network
+        whose root is not a product, such as a sum, is evaluated completely and
+        returned as at most one factor. Floating-point components are
+        contracted into one factor, since reassociating their exterior product
+        could change rounding.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> factorized = (u("i") * u("j")).to_factorized(order="result_rank")
+        >>> len(factorized), factorized.rank
+        (2, 2)
+        """
+    def to_shared(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None, order: typing.Optional[ContractionOrder | builtins.str] = None, min_bytes: builtins.int = 256, protected: typing.Optional[typing.Sequence[Expression]] = None) -> SharedTensor:
+        r"""
+        Evaluate a copy of this network while sharing large subexpressions.
+
+        Parameters
+        ----------
+        library : TensorLibrary, optional
+            Component definitions. Defaults to the built-in four-dimensional Dirac
+            and SU(3) library. Unregistered tensors receive symbolic components.
+        function_library : TensorFunctionLibrary, optional
+            Numerical implementations of broadcast functions. Defaults to the
+            built-in function library.
+        order : ContractionOrder or str, optional
+            Greedy pair order. Defaults to DagWork, which scores the work each
+            pair adds to the shared expression graph directly.
+        min_bytes : int, default 256
+            Minimum encoded size of a shared subexpression.
+        protected : list of Expression, optional
+            Variables and function applications whose symbols must stay visible:
+            a subexpression that mentions one is never replaced by a handle,
+            although its own unprotected subexpressions may be.
+
+        Returns
+        -------
+        SharedTensor
+            Components with handles, the handle definitions, and statistics.
+
+        Raises
+        ------
+        ValueError
+            ``order`` names no contraction order or a ``protected`` entry is
+            neither a variable nor a function application.
+        RuntimeError
+            A contraction or library lookup fails.
+
+        Notes
+        -----
+        Numeric components are never shared. Execution is sequential.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Tensor, TensorName
+        >>> space = Representation.euc(2)
+        >>> u = Tensor.dense(TensorName("u")(space), [S("x"), S("y")])
+        >>> shared = (u("i") * u("j")).to_shared(min_bytes=64, protected=[S("x")])
+        >>> shared.resolve()[1, 1] == S("y")**2
+        True
         """
 
 @typing.final

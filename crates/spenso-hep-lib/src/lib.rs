@@ -912,8 +912,8 @@ mod tests {
     use spenso::network::library::function_lib::Wrap;
     use spenso::{
         network::{
-            ExecutionResult, MinIntermediateCost, Network, Sequential, SingleSmallestDegree,
-            SmallestDegree, SmallestDegreeIter, Steps,
+            ExecutionResult, Incremental, MinIntermediateCost, Network, Sequential, SmallestDegree,
+            Steps,
             library::symbolic::ETS,
             parsing::{ParseSettings, ShadowedStructure, StrictTensorFilter},
             store::NetworkStore,
@@ -1332,7 +1332,7 @@ mod tests {
             )
         );
 
-        net.execute::<Steps<1>, SmallestDegreeIter<1>, _, _, _>(&*HEP_LIB, &*FUN_LIB)
+        net.execute::<Steps<1>, Incremental<SmallestDegree, 1>, _, _, _>(&*HEP_LIB, &*FUN_LIB)
             .unwrap();
         println!(
             "{}",
@@ -1347,7 +1347,7 @@ mod tests {
                 |a| a.to_string()
             )
         );
-        net.execute::<Steps<1>, SmallestDegreeIter<2>, _, _, _>(&*HEP_LIB, &*FUN_LIB)
+        net.execute::<Steps<1>, Incremental<SmallestDegree, 2>, _, _, _>(&*HEP_LIB, &*FUN_LIB)
             .unwrap();
         println!(
             "{}",
@@ -1535,7 +1535,7 @@ mod tests {
         );
 
         // net.validate();
-        net.execute::<Steps<1>, SingleSmallestDegree<true>, _, _, _>(&*HEP_LIB, &(*FUN_LIB))
+        net.execute::<Steps<1>, Incremental, _, _, _>(&*HEP_LIB, &(*FUN_LIB))
             .unwrap();
         // net.validate();
         // net.execute::<Steps<1>, SmallestDegree, _, _>(&*HEP_LIB);
@@ -1558,13 +1558,13 @@ mod tests {
         // net.validate();
         // net.execute::<Steps<1>, ContractScalars, _, _>(&*HEP_LIB);
         // net.execute::<Steps<1>, SmallestDegree, _, _>(&*HEP_LIB);
-        // net.execute::<StepsDebug<1>, SingleSmallestDegree<true>, _, _>(&*HEP_LIB);
+        // net.execute::<StepsDebug<1>, Incremental, _, _>(&*HEP_LIB);
         // net.execute::<Steps<1>, ContractScalars, _, _>(&*HEP_LIB);
 
         //     .unwrap();
-        // net.execute::<Steps<14>, SingleSmallestDegree<false>, _, _>(&*HEP_LIB)
+        // net.execute::<Steps<14>, Incremental, _, _>(&*HEP_LIB)
         //     .unwrap();
-        // net.execute::<Steps<1>, SingleSmallestDegree<true>, _, _>(&*HEP_LIB)
+        // net.execute::<Steps<1>, Incremental, _, _>(&*HEP_LIB)
         //     .unwrap();
         // // net.execute::<Sequential, SmallestDegree, _, _>(&*HEP_LIB)
         //     .unwrap();

@@ -1,5 +1,7 @@
 //! Read-only progress inspection and execution on independent graph copies.
-use super::{ExecutionMode, SpensoNet, Spensor, SpensorFunctionLibrary, SpensorLibrary};
+use super::{
+    ContractionOrderArg, ExecutionMode, SpensoNet, Spensor, SpensorFunctionLibrary, SpensorLibrary,
+};
 use linnet::half_edge::involution::HedgePair;
 use pyo3::prelude::Bound;
 use pyo3::prelude::Py;
@@ -329,16 +331,29 @@ impl SpensoNet {
     /// function_library : TensorFunctionLibrary, optional
     ///     Numerical implementations of broadcast functions. Defaults to the
     ///     built-in function library.
+    /// order : ContractionOrder or str, optional
+    ///     Order that selects the contracted pair. Defaults to SmallestDegree.
+    /// parallel : bool, default False
+    ///     Accepted for symmetry with ``execute()``. A single round runs
+    ///     sequentially, so only False is valid.
     ///
     /// Returns
     /// -------
     /// TensorNetwork
     ///     Next intermediate computation; this network remains unchanged.
     ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     ``order`` names no contraction order, or ``parallel`` is True.
+    /// RuntimeError
+    ///     A contraction or library lookup fails.
+    ///
     /// Notes
     /// -----
-    /// The round uses ExecutionMode.Single and includes the usual preprocessing;
-    /// it is not a promise to remove exactly one graph node.
+    /// The round uses ExecutionMode.Single: after the usual preprocessing it
+    /// contracts one tensor pair of the first ready product that can progress
+    /// and stops. It is not a promise to remove exactly one graph node.
     ///
     /// Examples
     /// --------
@@ -352,14 +367,26 @@ impl SpensoNet {
     /// >>> intermediate = network.step()
     /// >>> intermediate.shape
     /// (2, 2)
-    #[pyo3(signature=(library=None, *, function_library=None))]
+    /// >>> chain = tensor("i", "j") * tensor("j", "k") * tensor("k", "l")
+    /// >>> chain.step(order="intermediate_cost", parallel=False).status.contractions
+    /// 1
+    #[pyo3(signature=(library=None, *, function_library=None, order=None, parallel=false))]
     fn step(
         &self,
         library: Option<&SpensorLibrary>,
         function_library: Option<&SpensorFunctionLibrary>,
+        order: Option<ContractionOrderArg>,
+        parallel: bool,
     ) -> PyResult<Self> {
         let mut result = self.clone();
-        result.execute(library, function_library, Some(1), ExecutionMode::Single)?;
+        result.execute(
+            library,
+            function_library,
+            Some(1),
+            ExecutionMode::Single,
+            order,
+            parallel,
+        )?;
         Ok(result)
     }
 
@@ -373,11 +400,22 @@ impl SpensoNet {
     /// function_library : TensorFunctionLibrary, optional
     ///     Numerical implementations of broadcast functions. Defaults to the
     ///     built-in function library.
+    /// order : ContractionOrder or str, optional
+    ///     Greedy pair order. Defaults to IntermediateCost.
+    /// parallel : bool, default False
+    ///     Execute independent ready operations concurrently.
     ///
     /// Returns
     /// -------
     /// Tensor
     ///     Resulting components in logical axis order. Dimensions must be concrete.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     ``order`` names no contraction order.
+    /// RuntimeError
+    ///     A contraction or library lookup fails.
     ///
     /// Notes
     /// -----
@@ -394,14 +432,26 @@ impl SpensoNet {
     /// >>> network = TensorNetwork(tensor)
     /// >>> network.to_tensor().shape
     /// (2, 2)
-    #[pyo3(signature=(library=None, *, function_library=None))]
+    /// >>> product = tensor("i", "j") * tensor("j", "k")
+    /// >>> product.to_tensor(order="result_rank", parallel=True)[1, 1]
+    /// 22.0
+    #[pyo3(signature=(library=None, *, function_library=None, order=None, parallel=false))]
     fn to_tensor(
         &self,
         library: Option<&SpensorLibrary>,
         function_library: Option<&SpensorFunctionLibrary>,
+        order: Option<ContractionOrderArg>,
+        parallel: bool,
     ) -> PyResult<Spensor> {
         let mut result = self.clone();
-        result.execute(library, function_library, None, ExecutionMode::All)?;
+        result.execute(
+            library,
+            function_library,
+            None,
+            ExecutionMode::All,
+            order,
+            parallel,
+        )?;
         result.result_tensor(library)
     }
 }

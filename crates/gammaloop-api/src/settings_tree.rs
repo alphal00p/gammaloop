@@ -216,6 +216,12 @@ fn collect_schema_enum_values(root: &JsonValue, node: &JsonValue, values: &mut V
         return;
     };
 
+    if let Some(const_value) = node.get("const").and_then(JsonValue::as_str) {
+        if !values.iter().any(|existing| existing == const_value) {
+            values.push(const_value.to_string());
+        }
+    }
+
     if let Some(enum_values) = node.get("enum").and_then(JsonValue::as_array) {
         for value in enum_values {
             let Some(value) = value.as_str() else {
@@ -394,5 +400,46 @@ fn push_unique_example(values: &mut Vec<String>, example: &JsonValue) {
     };
     if !values.contains(&rendered) {
         values.push(rendered);
+    }
+}
+
+#[cfg(all(test, feature = "cli"))]
+mod tests {
+    use gammalooprs::settings::GlobalSettings;
+
+    use super::schema_at_path;
+    use super::schema_enum_values;
+    use super::serialize_schema;
+
+    #[test]
+    fn schema_enum_values_collects_documented_const_variants() {
+        let schema = serialize_schema::<GlobalSettings>("global settings").unwrap();
+
+        let mode_node = schema_at_path(&schema, "generation.evaluator.spenso_execution_mode")
+            .expect("spenso_execution_mode schema node");
+        assert_eq!(
+            schema_enum_values(&schema, mode_node),
+            vec![
+                "Sequential",
+                "Parallel",
+                "SequentialRef",
+                "SequentialExtract"
+            ]
+        );
+
+        let order_node = schema_at_path(
+            &schema,
+            "generation.evaluator.tensor_network_contraction_order",
+        )
+        .expect("tensor_network_contraction_order schema node");
+        assert_eq!(
+            schema_enum_values(&schema, order_node),
+            vec![
+                "intermediate_cost",
+                "result_rank",
+                "smallest_degree",
+                "dag_work",
+            ]
+        );
     }
 }

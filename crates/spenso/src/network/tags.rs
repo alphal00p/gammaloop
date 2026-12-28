@@ -189,6 +189,10 @@ pub struct SpensoTags {
     pub bracket: Symbol,
     pub pure_scalar: Symbol,
     pub scalar: Symbol,
+    /// Head of the internal handles that component-sharing execution gives
+    /// the definitions it introduces, until it registers the retained ones as
+    /// scalar-store aliases.
+    pub(crate) shared_definition: Symbol,
     pub tensor: String,
     pub tensor_: Symbol,
     pub index: String,
@@ -228,6 +232,44 @@ pub fn scalar_store_alias_index(value: AtomView<'_>) -> Option<usize> {
     };
     match index.get_coeff_view() {
         CoefficientView::Natural(index, 1, 0, 1) => usize::try_from(index).ok(),
+        _ => None,
+    }
+}
+
+/// Returns the internal handle of definition `definition` introduced by the
+/// component-sharing execution identified by `run`.
+pub(crate) fn shared_definition(run: u64, definition: usize) -> Atom {
+    FunctionBuilder::new(SPENSO_TAG.shared_definition)
+        .add_arg(Atom::num(
+            i64::try_from(run).expect("component-sharing run must fit in i64"),
+        ))
+        .add_arg(Atom::num(
+            i64::try_from(definition).expect("shared definition index must fit in i64"),
+        ))
+        .finish()
+}
+
+/// Returns the run and definition index of an internal component-sharing
+/// handle built by [`shared_definition`].
+pub(crate) fn shared_definition_index(value: AtomView<'_>) -> Option<(u64, usize)> {
+    let AtomView::Fun(fun) = value else {
+        return None;
+    };
+    if fun.get_symbol() != SPENSO_TAG.shared_definition || fun.get_nargs() != 2 {
+        return None;
+    }
+    let mut args = fun.iter();
+    let run = natural_u64(args.next()?)?;
+    let definition = natural_index(args.next()?)?;
+    Some((run, definition))
+}
+
+fn natural_u64(index: AtomView<'_>) -> Option<u64> {
+    let AtomView::Num(index) = index else {
+        return None;
+    };
+    match index.get_coeff_view() {
+        CoefficientView::Natural(index, 1, 0, 1) => u64::try_from(index).ok(),
         _ => None,
     }
 }
@@ -956,6 +998,7 @@ impl SpensoTags {
             bracket: symbol!("bracket", print = tensor_print),
             pure_scalar: symbol!("pure_scalar"),
             scalar: symbol!("scalar"),
+            shared_definition: symbol!("shared_definition"),
             dot: symbol!("dot";Symmetric,Linear,Scalar; print = tensor_print,
             norm = |value, out| {
                 if let Some(result) = crate::network::library::symbolic::MetricNormalization::normalize_fixed_basis(value) {

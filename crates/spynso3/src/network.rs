@@ -4,6 +4,7 @@ use pyo3::exceptions::PyImportError;
 use std::{collections::HashMap, ops::Deref, sync::Arc};
 
 pub(crate) mod execution;
+pub(crate) mod terminal;
 
 use pyo3::{
     Borrowed,
@@ -15,30 +16,25 @@ use pyo3::{
 #[cfg(not(feature = "python-stubs"))]
 use pyo3_stub_gen_derive::remove_gen_stub;
 
-use spenso::{
-    iterators::IteratableTensor,
-    network::{
-        ContractScalars, ExecutionResult, MinIntermediateCost, Network, Sequential,
-        SingleSmallestDegree, Steps,
-        library::{
-            FunctionLibrary,
-            function_lib::Wrap,
-            symbolic::{ExplicitKey, TensorLibrary},
-        },
-        parsing::{ParseSettings, ShadowedStructure},
-        store::{NetworkStore, TensorScalarStoreMapping},
-        tags::SPENSO_TAG,
-    },
-    structure::{
-        TensorStructure,
-        abstract_index::AbstractIndex,
-        partial::{PartialIndex, PartialStructure, PartialStructureExt},
-        slot::IsAbstractSlot,
-    },
-    tensors::data::SparseTensor,
-    tensors::parametric::{
-        AtomViewOrConcrete, ConcreteOrParam, MixedTensor, ParamOrConcrete, atomcore::TensorAtomMaps,
-    },
+use spenso::iterators::IteratableTensor;
+use spenso::network::library::FunctionLibrary;
+use spenso::network::library::function_lib::Wrap;
+use spenso::network::library::symbolic::{ExplicitKey, TensorLibrary};
+use spenso::network::parsing::{ParseSettings, ShadowedStructure};
+use spenso::network::store::{NetworkStore, TensorScalarStoreMapping};
+use spenso::network::tags::SPENSO_TAG;
+use spenso::network::{
+    ContractScalars, ContractionOrder as NetworkContractionOrder, ExecutionResult, Network,
+    Sequential, Steps, TensorNetworkError,
+};
+use spenso::structure::TensorStructure;
+use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
+use spenso::structure::slot::IsAbstractSlot;
+use spenso::tensors::data::SparseTensor;
+use spenso::tensors::parametric::atomcore::TensorAtomMaps;
+use spenso::tensors::parametric::{
+    AtomViewOrConcrete, ConcreteOrParam, MixedTensor, ParamOrConcrete,
 };
 use spenso_hep_lib::{FUN_LIB, HEP_LIB};
 use symbolica::{
@@ -159,10 +155,13 @@ fn insert_function_values<'a>(
 
 /// Choose how network execution schedules contractions.
 ///
-/// ``All`` uses the default contraction schedule. ``Single`` selects one
-/// contraction at a time. ``Scalar`` restricts contraction to scalar work.
-/// Use ``execute(n_steps=...)`` to bound the number of execution rounds;
-/// the mode by itself does not bound the total number of rounds.
+/// ``All`` contracts a product completely when it executes it. ``Single``
+/// contracts one tensor pair of a product at a time. Both choose pairs by a
+/// ``ContractionOrder``. ``Scalar`` restricts contraction to scalar work. Use
+/// ``execute(n_steps=...)`` to bound the number of execution rounds; a round
+/// stops after the first ready operation that it rewrites, so it advances one
+/// product rather than every ready one. The mode by itself does not bound the
+/// total number of rounds.
 ///
 /// Examples
 /// --------
@@ -183,15 +182,130 @@ fn insert_function_values<'a>(
 )]
 #[derive(Clone)]
 pub enum ExecutionMode {
-    /// Select one smallest-degree rewrite per step; without `n_steps`, continue until no work remains
+    /// Contract one tensor pair of the first ready product per step; without `n_steps`, continue until no work remains.
     Single,
     /// Restrict each execution step to scalar work.
     Scalar,
-    /// Use the default contraction schedule.
+    /// Contract the first ready product completely per step.
     All,
 }
 
 impl ModuleInit for ExecutionMode {}
+
+/// Choose the greedy order in which execution contracts tensor pairs.
+///
+/// Each order scores the candidate pairs of a product and contracts the best
+/// one first. ``IntermediateCost`` estimates the symbolic size of each
+/// intermediate result; it is the default of ``execute()`` and
+/// ``to_tensor()``. ``ResultRank`` prefers results with fewer free axes.
+/// ``SmallestDegree`` prefers pairs that share the fewest axes; it is the
+/// default of single-pair execution and ``step()``. ``DagWork`` estimates the
+/// work a result adds to the shared expression graph; it is the default of
+/// ``to_shared()``. Every order yields the same result value, up to the
+/// algebraic form of symbolic components and floating-point rounding.
+///
+/// Arguments that take an order also accept its name: ``"intermediate_cost"``,
+/// ``"result_rank"``, ``"smallest_degree"`` or ``"dag_work"``.
+///
+/// Examples
+/// --------
+/// >>> from symbolica.community.tensor import ContractionOrder, Representation, Tensor, TensorName
+/// >>> space = Representation.euc(2)
+/// >>> M = Tensor.dense(TensorName("M")(space, space), [1.0, 2.0, 3.0, 4.0])
+/// >>> network = M("i", "j") * M("j", "k")
+/// >>> network.to_tensor(order=ContractionOrder.ResultRank)[0, 0]
+/// 7.0
+/// >>> network.to_tensor(order="dag_work")[0, 0]
+/// 7.0
+#[cfg_attr(feature = "python-stubs", gen_stub_pyclass_enum)]
+#[pyclass(
+    from_py_object,
+    eq,
+    eq_int,
+    name = "ContractionOrder",
+    module = "symbolica.community.tensor"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContractionOrder {
+    /// Contract the pair with the smallest estimated symbolic intermediate first.
+    IntermediateCost,
+    /// Contract the pair whose result has the fewest free axes first.
+    ResultRank,
+    /// Contract the pair sharing the fewest axes first.
+    SmallestDegree,
+    /// Contract the pair adding the least work to the shared expression graph first.
+    DagWork,
+}
+
+impl ModuleInit for ContractionOrder {}
+
+impl ContractionOrder {
+    const ALL: [Self; 4] = [
+        Self::IntermediateCost,
+        Self::ResultRank,
+        Self::SmallestDegree,
+        Self::DagWork,
+    ];
+
+    /// The name that order arguments accept in place of this value.
+    fn name(self) -> &'static str {
+        match self {
+            Self::IntermediateCost => "intermediate_cost",
+            Self::ResultRank => "result_rank",
+            Self::SmallestDegree => "smallest_degree",
+            Self::DagWork => "dag_work",
+        }
+    }
+}
+
+impl From<ContractionOrder> for NetworkContractionOrder {
+    fn from(order: ContractionOrder) -> Self {
+        match order {
+            ContractionOrder::IntermediateCost => Self::IntermediateCost,
+            ContractionOrder::ResultRank => Self::ResultRank,
+            ContractionOrder::SmallestDegree => Self::SmallestDegree,
+            ContractionOrder::DagWork => Self::DagWork,
+        }
+    }
+}
+
+/// A contraction order given as a `ContractionOrder` or by its name.
+#[derive(Clone, Copy)]
+pub(crate) struct ContractionOrderArg(ContractionOrder);
+
+impl ContractionOrderArg {
+    /// The requested order, or `default` when none was given.
+    pub(crate) fn or(order: Option<Self>, default: ContractionOrder) -> NetworkContractionOrder {
+        order.map_or(default, |Self(order)| order).into()
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for ContractionOrderArg {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        if let Ok(order) = value.extract::<ContractionOrder>() {
+            return Ok(Self(order));
+        }
+        let name = value
+            .extract::<String>()
+            .map_err(|_| PyTypeError::new_err("expected a ContractionOrder or its name"))?;
+        ContractionOrder::ALL
+            .into_iter()
+            .find(|order| order.name() == name)
+            .map(Self)
+            .ok_or_else(|| {
+                let names = ContractionOrder::ALL.map(|order| format!("{:?}", order.name()));
+                PyValueError::new_err(format!(
+                    "unknown contraction order {name:?}; expected one of {}",
+                    names.join(", ")
+                ))
+            })
+    }
+}
+
+#[cfg(feature = "python-stubs")]
+pyo3_stub_gen::impl_stub_type!(ContractionOrderArg = ContractionOrder | String);
 
 impl ModuleInit for SpensoNet {
     fn init(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -636,7 +750,48 @@ fn composition_error(error: composition::TensorCompositionError) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
 
+/// Reports a failed network execution or result extraction.
+pub(crate) fn network_error(
+    error: TensorNetworkError<ExplicitKey<AbstractIndex>, Symbol>,
+) -> PyErr {
+    PyRuntimeError::new_err(error.to_string())
+}
+
 impl SpensoNet {
+    /// Wraps a result of this network as a tensor with the network's logical
+    /// interface and data identity.
+    pub(crate) fn wrap_result(
+        &self,
+        result: ExecutionResult<MixedTensor<f64, ShadowedStructure<AbstractIndex>>>,
+    ) -> Spensor {
+        let descriptor = self.structure.clone();
+        let (name, args) = self
+            .descriptor
+            .clone()
+            .map(|(name, args)| (Some(name), args))
+            .unwrap_or_default();
+        match result {
+            ExecutionResult::One => Spensor::scalar_with_descriptor(
+                ConcreteOrParam::Param(Atom::one()),
+                descriptor,
+                name,
+                args,
+            ),
+            ExecutionResult::Zero => Spensor::scalar_with_descriptor(
+                ConcreteOrParam::Param(Atom::Zero),
+                descriptor,
+                name,
+                args,
+            ),
+            // Network tensors are already stored in canonical Spenso axis
+            // order. The descriptor permutations only record how that storage
+            // maps back to the public logical interface.
+            ExecutionResult::Val(value) => {
+                Spensor::from_storage_with_descriptor(value, descriptor, name, args)
+            }
+        }
+    }
+
     fn semantic_slots(&self) -> Vec<spenso::structure::partial::PartialSlot> {
         self.structure.structure().logical_slots()
     }
@@ -1339,21 +1494,36 @@ impl SpensoNet {
     /// n_steps : int, optional
     ///     Number of execution rounds. None runs the selected strategy to completion.
     /// mode : ExecutionMode, default ExecutionMode.All
-    ///     All uses MinIntermediateCost, which estimates sparse overlap and
-    ///     symbolic intermediate cost when choosing each contraction. Single
-    ///     selects one minimum-degree contraction at a time. Scalar restricts
-    ///     contraction to scalar work.
-    ///     Preprocessing and ready operations may also run in an execution round.
+    ///     All contracts a product completely and Single one tensor pair of
+    ///     it. Scalar restricts contraction to scalar work. A round runs the
+    ///     usual preprocessing, such as self-traces, and stops after the first
+    ///     ready operation that it rewrites.
+    /// order : ContractionOrder or str, optional
+    ///     Greedy pair order of All and Single. Defaults to IntermediateCost
+    ///     for All and SmallestDegree for Single.
+    /// parallel : bool, default False
+    ///     Execute independent ready operations concurrently. Only All without
+    ///     ``n_steps`` runs in parallel. Python callbacks of a function
+    ///     library may then run on worker threads, one at a time.
     ///
     /// Returns
     /// -------
     /// None
     ///     This network's execution progress and stored intermediate values change.
     ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     ``parallel`` is combined with ``n_steps`` or another mode than All,
+    ///     ``order`` is given for Scalar, or ``order`` names no order.
+    /// RuntimeError
+    ///     A contraction or library lookup fails.
+    ///
     /// Notes
     /// -----
     /// Use ``to_tensor()`` to evaluate a copy, or ``step()`` for an intermediate
-    /// copy. ``result_tensor()`` extracts the result after execution.
+    /// copy. ``result_tensor()`` extracts the result after execution. Execution
+    /// releases the GIL; function-library callbacks reacquire it for each call.
     ///
     /// Examples
     /// --------
@@ -1367,58 +1537,83 @@ impl SpensoNet {
     /// >>> network.execute()
     /// >>> network.result_tensor()[1, 0]
     /// 3.0
-    #[pyo3(signature = (library=None,function_library=None, n_steps=None, mode=ExecutionMode::All))]
+    /// >>> from symbolica.community.tensor import ContractionOrder, ExecutionMode
+    /// >>> chain = tensor("i", "j") * tensor("j", "k") * tensor("k", "l")
+    /// >>> chain.execute(n_steps=1, mode=ExecutionMode.Single, order=ContractionOrder.ResultRank)
+    /// >>> chain.status.complete
+    /// False
+    /// >>> chain.execute(mode=ExecutionMode.Single, order="result_rank")
+    /// >>> chain.result_tensor()[0, 0]
+    /// 37.0
+    #[pyo3(signature = (
+        library=None,
+        function_library=None,
+        n_steps=None,
+        mode=ExecutionMode::All,
+        *,
+        order=None,
+        parallel=false,
+    ))]
     pub(crate) fn execute(
         &mut self,
         library: Option<&SpensorLibrary>,
         function_library: Option<&SpensorFunctionLibrary>,
         n_steps: Option<usize>,
         mode: ExecutionMode,
+        order: Option<ContractionOrderArg>,
+        parallel: bool,
     ) -> PyResult<()> {
         let lib = library.map(|l| &l.library).unwrap_or(HEP_LIB.deref());
         let fn_lib = function_library
             .map(|l| &l.library)
             .unwrap_or(FUN_LIB.deref());
-
-        if let Some(n) = n_steps {
-            for _ in 0..n {
-                match mode {
-                    ExecutionMode::All => {
-                        self.network
-                            .execute::<Steps<1>, MinIntermediateCost, _, _, _>(lib, fn_lib)
-                            .map_err(|a| PyRuntimeError::new_err(a.to_string()))?;
-                    }
-                    ExecutionMode::Scalar => {
-                        self.network
-                            .execute::<Steps<1>, ContractScalars, _, _, _>(lib, fn_lib)
-                            .map_err(|a| PyRuntimeError::new_err(a.to_string()))?;
-                    }
-                    ExecutionMode::Single => {
-                        self.network
-                            .execute::<Steps<1>, SingleSmallestDegree<false>, _, _, _>(lib, fn_lib)
-                            .map_err(|a| PyRuntimeError::new_err(a.to_string()))?;
-                    }
-                }
-            }
-        } else {
-            match mode {
+        if parallel && (n_steps.is_some() || !matches!(mode, ExecutionMode::All)) {
+            return Err(PyValueError::new_err(
+                "parallel execution runs ExecutionMode.All to completion and accepts no n_steps",
+            ));
+        }
+        if matches!(mode, ExecutionMode::Scalar) && order.is_some() {
+            return Err(PyValueError::new_err(
+                "ExecutionMode.Scalar contracts no tensor pairs and accepts no order",
+            ));
+        }
+        let network = &mut self.network;
+        // The caller holds the GIL. Python broadcast callbacks attach to the
+        // interpreter from whichever thread evaluates them, including the
+        // Rayon workers of parallel execution, so release the GIL while the
+        // network executes.
+        let executed = Python::attach(|py| {
+            py.detach(|| match mode {
                 ExecutionMode::All => {
-                    self.network
-                        .execute::<Sequential, MinIntermediateCost, _, _, _>(lib, fn_lib)
-                        .map_err(|a| PyRuntimeError::new_err(a.to_string()))?;
-                }
-                ExecutionMode::Scalar => {
-                    self.network
-                        .execute::<Sequential, ContractScalars, _, _, _>(lib, fn_lib)
-                        .map_err(|a| PyRuntimeError::new_err(a.to_string()))?;
+                    let order = ContractionOrderArg::or(order, ContractionOrder::IntermediateCost);
+                    match n_steps {
+                        None if parallel => network.execute_parallel_with_order(order, lib, fn_lib),
+                        None => network.execute_order::<Sequential, _, _, _>(order, lib, fn_lib),
+                        Some(rounds) => (0..rounds).try_for_each(|_| {
+                            network.execute_order::<Steps<1>, _, _, _>(order, lib, fn_lib)
+                        }),
+                    }
                 }
                 ExecutionMode::Single => {
-                    self.network
-                        .execute::<Sequential, SingleSmallestDegree<false>, _, _, _>(lib, fn_lib)
-                        .map_err(|a| PyRuntimeError::new_err(a.to_string()))?;
+                    let order = ContractionOrderArg::or(order, ContractionOrder::SmallestDegree);
+                    match n_steps {
+                        None => network
+                            .execute_incremental_order::<Sequential, _, _, _>(order, lib, fn_lib),
+                        Some(rounds) => (0..rounds).try_for_each(|_| {
+                            network
+                                .execute_incremental_order::<Steps<1>, _, _, _>(order, lib, fn_lib)
+                        }),
+                    }
                 }
-            }
-        }
+                ExecutionMode::Scalar => match n_steps {
+                    None => network.execute::<Sequential, ContractScalars, _, _, _>(lib, fn_lib),
+                    Some(rounds) => (0..rounds).try_for_each(|_| {
+                        network.execute::<Steps<1>, ContractScalars, _, _, _>(lib, fn_lib)
+                    }),
+                },
+            })
+        });
+        executed.map_err(network_error)?;
         crate::citations::Usage::Network.record();
         Ok(())
     }
@@ -1462,40 +1657,12 @@ impl SpensoNet {
     #[pyo3(signature = (library=None))]
     pub(crate) fn result_tensor(&self, library: Option<&SpensorLibrary>) -> PyResult<Spensor> {
         let lib = library.map(|l| &l.library).unwrap_or(HEP_LIB.deref());
-        let descriptor = self.structure.clone();
-        let (name, args) = self
-            .descriptor
-            .clone()
-            .map(|(name, args)| (Some(name), args))
-            .unwrap_or_default();
-
-        Ok(
-            match self
-                .network
-                .result_tensor(lib)
-                .map_err(|s| PyRuntimeError::new_err(s.to_string()))?
-            {
-                ExecutionResult::One => Spensor::scalar_with_descriptor(
-                    ConcreteOrParam::Param(Atom::one()),
-                    descriptor,
-                    name,
-                    args,
-                ),
-                ExecutionResult::Zero => Spensor::scalar_with_descriptor(
-                    ConcreteOrParam::Param(Atom::Zero),
-                    descriptor,
-                    name,
-                    args,
-                ),
-                ExecutionResult::Val(value) => {
-                    let value = value.into_owned();
-                    // Network tensors are already stored in canonical Spenso axis
-                    // order. The descriptor permutations only record how that
-                    // storage maps back to the public logical interface.
-                    Spensor::from_storage_with_descriptor(value, descriptor, name, args)
-                }
-            },
-        )
+        let result = match self.network.result_tensor(lib).map_err(network_error)? {
+            ExecutionResult::One => ExecutionResult::One,
+            ExecutionResult::Zero => ExecutionResult::Zero,
+            ExecutionResult::Val(value) => ExecutionResult::Val(value.into_owned()),
+        };
+        Ok(self.wrap_result(result))
     }
 
     /// Read the scalar value of a completed rank-zero network.
@@ -2881,7 +3048,7 @@ mod tests {
                 .extract::<ConvertibleToSpensoNet>()?
                 .to_net();
 
-            network.execute(None, None, None, ExecutionMode::All)?;
+            network.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = network.result_tensor(None)?;
             assert!(matches!(&result.tensor, ParamOrConcrete::Param(_)));
             let result = Py::new(py, result)?;
@@ -2952,7 +3119,7 @@ mod tests {
                 assert!(network.network.state.is_scalar());
                 assert!(network.descriptor.is_none());
 
-                network.execute(None, None, None, ExecutionMode::All)?;
+                network.execute(None, None, None, ExecutionMode::All, None, false)?;
                 let result = SymComplex::<f64>::try_from(&network.result_scalar()?.expr).unwrap();
                 assert_eq!(result.re, 5.0);
                 assert_eq!(result.im, 0.0);
@@ -3048,7 +3215,7 @@ mod tests {
             assert!(network.network.graph.dangling_indices().is_empty());
             assert!(network.network.state.is_scalar());
 
-            network.execute(Some(&library), None, None, ExecutionMode::All)?;
+            network.execute(Some(&library), None, None, ExecutionMode::All, None, false)?;
             let result = SymComplex::<f64>::try_from(&network.result_scalar()?.expr).unwrap();
             assert_eq!(result.re, 5.);
             assert_eq!(result.im, 0.);
@@ -3112,7 +3279,7 @@ mod tests {
             assert!(vector.network.store.tensors.is_empty());
             let mut product = matrix.contract_ports(ConvertibleToSpensoNet(vector), 1, 0)?;
 
-            product.execute(Some(&library), None, None, ExecutionMode::All)?;
+            product.execute(Some(&library), None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, product.result_tensor(Some(&library))?)?;
             assert_eq!(result.bind(py).get_item(0)?.extract::<f64>()?, 210.);
             assert_eq!(result.bind(py).get_item(1)?.extract::<f64>()?, 430.);
@@ -3183,7 +3350,7 @@ mod tests {
             assert_eq!(network.materialized.rank(), 1);
             assert_eq!(network.network.graph.dangling_indices().len(), 1);
 
-            network.execute(None, None, None, ExecutionMode::All)?;
+            network.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, network.result_tensor(None)?)?;
             assert_eq!(result.bind(py).get_item(0)?.extract::<f64>()?, 8.0);
             assert_eq!(result.bind(py).get_item(1)?.extract::<f64>()?, 10.0);
@@ -3270,7 +3437,7 @@ mod tests {
                         network.structure.structure().logical_slots(),
                         expected_interface
                     );
-                    network.execute(Some(&library), None, None, ExecutionMode::All)?;
+                    network.execute(Some(&library), None, None, ExecutionMode::All, None, false)?;
                     let result = Py::new(py, network.result_tensor(Some(&library))?)?;
                     let values = (0..4)
                         .map(|index| result.bind(py).get_item(index)?.extract::<f64>())
@@ -3337,7 +3504,7 @@ mod tests {
                 .bind(py)
                 .call_method1("replace", (pattern.as_any(), 0, condition.as_any()))?;
             let mut replaced = replaced.extract::<SpensoNet>()?;
-            replaced.execute(None, None, None, ExecutionMode::All)?;
+            replaced.execute(None, None, None, ExecutionMode::All, None, false)?;
 
             assert_eq!(replaced.result_scalar()?.expr, retained);
             Ok(())
@@ -3472,7 +3639,7 @@ mod tests {
             );
 
             let mut executed = product.clone();
-            executed.execute(None, None, None, ExecutionMode::All)?;
+            executed.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, executed.result_tensor(None)?)?;
             // The source array is T[a,b,c] = 6*a + 2*b + c + 1.
             // Summing b against [1,10,100] leaves 666*a + 111*c + 531,
@@ -3493,7 +3660,7 @@ mod tests {
             let mut result = product.contract_ports(ConvertibleToSpensoNet(probe), 0, 0)?;
             assert_eq!(result.semantic_slots(), [named(9)]);
             assert_eq!(result.materialized.structure().logical_slots(), [named(9)]);
-            result.execute(None, None, None, ExecutionMode::All)?;
+            result.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, result.result_tensor(None)?)?;
             assert_eq!(result.bind(py).get_item(0)?.extract::<f64>()?, 4272.);
             assert_eq!(result.bind(py).get_item(1)?.extract::<f64>()?, 8934.);
@@ -3569,7 +3736,7 @@ mod tests {
                     result.materialized.structure().logical_slots(),
                     [named(3), named(9)]
                 );
-                result.execute(None, None, None, ExecutionMode::All)?;
+                result.execute(None, None, None, ExecutionMode::All, None, false)?;
                 let result = Py::new(py, result.result_tensor(None)?)?;
                 for (row, values) in expected.into_iter().enumerate() {
                     for (column, value) in values.into_iter().enumerate() {
@@ -3592,7 +3759,7 @@ mod tests {
                 contracted.materialized.structure().logical_slots(),
                 [named(9)]
             );
-            contracted.execute(None, None, None, ExecutionMode::All)?;
+            contracted.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, contracted.result_tensor(None)?)?;
             assert_eq!(result.bind(py).get_item(0)?.extract::<f64>()?, 182.);
             assert_eq!(result.bind(py).get_item(1)?.extract::<f64>()?, 266.);
@@ -3653,7 +3820,7 @@ mod tests {
                 projected.materialized.structure().logical_slots(),
                 left.semantic_slots()
             );
-            projected.execute(None, None, None, ExecutionMode::All)?;
+            projected.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, projected.result_tensor(None)?)?;
             for mu in 0..2 {
                 for j in 0..3 {
@@ -3709,7 +3876,7 @@ mod tests {
                     .sum::<f64>()
             };
             let mut executed = product.clone();
-            executed.execute(None, None, None, ExecutionMode::All)?;
+            executed.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, executed.result_tensor(None)?)?;
             for mu in 0..2 {
                 for j in 0..3 {
@@ -3729,7 +3896,7 @@ mod tests {
             ]))?;
             assert_eq!(closed.semantic_slots(), [spectator]);
             assert_eq!(closed.materialized.structure().logical_slots(), [spectator]);
-            closed.execute(None, None, None, ExecutionMode::All)?;
+            closed.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, closed.result_tensor(None)?)?;
             for mu in 0..2 {
                 assert_eq!(
@@ -3843,7 +4010,7 @@ mod tests {
                         .sum::<f64>()
                 };
                 let mut executed = projected.clone();
-                executed.execute(None, None, None, ExecutionMode::All)?;
+                executed.execute(None, None, None, ExecutionMode::All, None, false)?;
                 let result = Py::new(py, executed.result_tensor(None)?)?;
                 for i in 0..3 {
                     for j in 0..3 {
@@ -3866,7 +4033,7 @@ mod tests {
                     projected.contract_ports(ConvertibleToSpensoNet(probe), channel.output, 0)?;
                 assert_eq!(contracted.structure.rank(), 3);
                 assert_eq!(contracted.materialized.rank(), 3);
-                contracted.execute(None, None, None, ExecutionMode::All)?;
+                contracted.execute(None, None, None, ExecutionMode::All, None, false)?;
                 let result = Py::new(py, contracted.result_tensor(None)?)?;
                 for i in 0..3 {
                     for mu in 0..2 {
@@ -3883,7 +4050,7 @@ mod tests {
                 let mut traced = projected.trace(None)?;
                 assert_eq!(traced.structure.rank(), 2);
                 assert_eq!(traced.materialized.rank(), 2);
-                traced.execute(None, None, None, ExecutionMode::All)?;
+                traced.execute(None, None, None, ExecutionMode::All, None, false)?;
                 let result = Py::new(py, traced.result_tensor(None)?)?;
                 let named = label == "named";
                 for mu in 0..2 {
@@ -4024,7 +4191,7 @@ mod tests {
             );
             assert_eq!(traced.materialized.rank(), 2);
             assert_eq!(traced.network.graph.dangling_indices().len(), 2);
-            traced.execute(None, None, None, ExecutionMode::All)?;
+            traced.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = Py::new(py, traced.result_tensor(None)?)?;
             for mu in 0..2 {
                 for nu in 0..2 {
@@ -4071,7 +4238,7 @@ mod tests {
             assert!(product.structure.is_scalar());
             assert!(product.materialized.is_scalar());
             assert!(product.network.graph.dangling_indices().is_empty());
-            product.execute(None, None, None, ExecutionMode::All)?;
+            product.execute(None, None, None, ExecutionMode::All, None, false)?;
             let result = SymComplex::<f64>::try_from(&product.result_scalar()?.expr).unwrap();
             // Sum T[i,j,k] U[j,k,i] with both arrays containing 1 through 8.
             assert_eq!(result.re, 190.0);
@@ -4285,7 +4452,7 @@ mod tests {
         library: &SpensorLibrary,
     ) -> PyResult<(usize, Vec<f64>)> {
         let rank = network.structure.rank();
-        network.execute(Some(library), None, None, ExecutionMode::All)?;
+        network.execute(Some(library), None, None, ExecutionMode::All, None, false)?;
         let (values, dtype) = network
             .result_tensor(Some(library))?
             .numeric_components(py)?;
@@ -4426,7 +4593,7 @@ mod tests {
                 .pow(Atom::num(2));
             let square = PythonExpression { expr: square }.into_pyobject(py)?;
             let mut network = SpensoNet::from_expression(square.as_any(), Some(&library))?;
-            network.execute(Some(&library), None, None, ExecutionMode::All)?;
+            network.execute(Some(&library), None, None, ExecutionMode::All, None, false)?;
             let result = network.result_tensor(Some(&library))?;
             assert!(matches!(&result.tensor, ParamOrConcrete::Param(_)));
             let (values, dtype) = result.numeric_components(py)?;

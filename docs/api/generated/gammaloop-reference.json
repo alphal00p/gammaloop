@@ -17635,20 +17635,15 @@
     },
     {
       "path": "cli.global.generation.evaluator.spenso_execution_mode",
-      "value_type": "tuple<ExecutionMode, ContractionMode>",
-      "description": "Spenso execution and contraction modes used by the lowered tensor network.",
+      "value_type": "string",
+      "description": "Scheduling of ready operations while executing the lowered tensor network.",
       "required": false,
-      "default": [
-        "Sequential",
-        "MinResultRank"
-      ],
+      "default": "Sequential",
       "possible_values": [
-        "item 1: Parallel",
-        "item 1: Sequential",
-        "item 1: SequentialExtract",
-        "item 1: SequentialRef",
-        "item 2: MinResultRank",
-        "item 2: SmallestDegree"
+        "Parallel",
+        "Sequential",
+        "SequentialExtract",
+        "SequentialRef"
       ]
     },
     {
@@ -17677,16 +17672,15 @@
     },
     {
       "path": "cli.global.generation.evaluator.tensor_network_contraction_order",
-      "value_type": "TensorNetworkContractionOrder",
+      "value_type": "string",
       "description": "Heuristic used to order tensor-network contractions.",
       "required": false,
       "default": "intermediate_cost",
       "possible_values": [
-        "atom_aware",
-        "entry_aware",
+        "dag_work",
         "intermediate_cost",
-        "result_rank_only",
-        "sparse_atom_aware"
+        "result_rank",
+        "smallest_degree"
       ]
     },
     {

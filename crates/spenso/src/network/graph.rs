@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Debug, Display};
 use std::iter;
 use std::marker::PhantomData;
+use std::mem;
 use std::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 use std::time::Instant;
 
@@ -3108,9 +3109,17 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
 
         let mut op_nodes = Vec::new();
         let mut op_index = BTreeMap::new();
+        let mut tree_parent = BTreeMap::new();
+        let mut tree_depth = BTreeMap::new();
+        tree_depth.insert(root_node, 0usize);
 
         // look for repeated ops nodes along a chain
         for nid in tt.iter_preorder_tree_nodes(&self.graph, root_node) {
+            let depth = tree_depth[&nid];
+            for child in tt.iter_children(nid, &self.graph) {
+                tree_parent.insert(child, nid);
+                tree_depth.insert(child, depth + 1);
+            }
             if let NetworkNode::Op(op) = &self.graph[nid] {
                 let merge_op = match op {
                     NetworkOp::Sum => Some(MergeOp::Sum),
@@ -3126,13 +3135,115 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NetworkGraph<K, FK, Aind> {
         }
         let mut parents = (0..op_nodes.len()).collect::<Vec<_>>();
 
+        // Merging a child `Product` into its parent `Product` exposes the
+        // child's internal contracted dummy labels inside the parent. Skip a
+        // product merge when any of the child's internal slot labels already
+        // appears among the parent group's internal or external slot labels,
+        // so separately sewn subproducts that reuse dummy indices contract
+        // cleanly before entering the outer product.
+        let product_count = op_nodes
+            .iter()
+            .filter(|(_, op)| *op == MergeOp::Product)
+            .count();
+        let mut group_internal: Vec<BTreeSet<LibrarySlot<Aind>>> = Vec::new();
+        let mut group_external: Vec<BTreeSet<LibrarySlot<Aind>>> = Vec::new();
+        if product_count >= 2 {
+            group_internal.resize_with(op_nodes.len(), BTreeSet::new);
+            group_external.resize_with(op_nodes.len(), BTreeSet::new);
+
+            let mark_product_ancestors =
+                |mut node: NodeIndex,
+                 stop: Option<NodeIndex>,
+                 key: LibrarySlot<Aind>,
+                 group_external: &mut [BTreeSet<LibrarySlot<Aind>>]| {
+                    while stop != Some(node) {
+                        if let Some(&idx) = op_index.get(&node)
+                            && op_nodes[idx].1 == MergeOp::Product
+                        {
+                            group_external[idx].insert(key);
+                        }
+                        let Some(&parent) = tree_parent.get(&node) else {
+                            break;
+                        };
+                        node = parent;
+                    }
+                };
+
+            let lca = |mut left: NodeIndex, mut right: NodeIndex| -> Option<NodeIndex> {
+                let mut left_depth = *tree_depth.get(&left)?;
+                let mut right_depth = *tree_depth.get(&right)?;
+                while left_depth > right_depth {
+                    left = *tree_parent.get(&left)?;
+                    left_depth -= 1;
+                }
+                while right_depth > left_depth {
+                    right = *tree_parent.get(&right)?;
+                    right_depth -= 1;
+                }
+                while left != right {
+                    left = *tree_parent.get(&left)?;
+                    right = *tree_parent.get(&right)?;
+                }
+                Some(left)
+            };
+
+            for &u in tree_depth.keys() {
+                if matches!(self.graph[u], NetworkNode::Op(NetworkOp::Product)) {
+                    continue;
+                }
+                for hedge in self.graph.iter_crown(u) {
+                    let NetworkEdge::Slot(slot) = self.graph[[&hedge]] else {
+                        continue;
+                    };
+                    let key = slot.min(slot.dual());
+                    let inv = self.graph.inv(hedge);
+                    if inv == hedge {
+                        mark_product_ancestors(u, None, key, &mut group_external);
+                    } else {
+                        let v = self.graph.node_id(inv);
+                        if matches!(self.graph[v], NetworkNode::Op(NetworkOp::Product)) {
+                            continue;
+                        }
+                        if u < v
+                            && let Some(ancestor) = lca(u, v)
+                        {
+                            mark_product_ancestors(u, Some(ancestor), key, &mut group_external);
+                            mark_product_ancestors(v, Some(ancestor), key, &mut group_external);
+                            if let Some(&idx) = op_index.get(&ancestor)
+                                && op_nodes[idx].1 == MergeOp::Product
+                            {
+                                group_internal[idx].insert(key);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         for index in 0..op_nodes.len() {
             let (node, merge_op) = op_nodes[index];
             for child in tt.iter_children(node, &self.graph) {
                 if let Some(child_index) = op_index.get(&child)
                     && op_nodes[*child_index].1 == merge_op
                 {
-                    union(&mut parents, index, *child_index);
+                    match merge_op {
+                        MergeOp::Sum => union(&mut parents, index, *child_index),
+                        MergeOp::Product => {
+                            let parent_root = find(&mut parents, index);
+                            let child_root = find(&mut parents, *child_index);
+                            if parent_root != child_root {
+                                let collides = group_internal[child_root].iter().any(|key| {
+                                    group_internal[parent_root].contains(key)
+                                        || group_external[parent_root].contains(key)
+                                });
+                                if !collides {
+                                    parents[child_root] = parent_root;
+                                    let child_keys = mem::take(&mut group_internal[child_root]);
+                                    group_internal[parent_root].extend(child_keys);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3353,7 +3464,7 @@ impl<K: Debug, FK: Debug, Aind: AbsInd> NMul for NetworkGraph<K, FK, Aind> {
         let mut mul = Self::mul_graph(all.len() + 1);
 
         let (mut head_inputs, _) = mul.operator_input_hedges(all.len() + 1);
-        let operands = std::iter::once(self).chain(all).collect::<Vec<_>>();
+        let operands = iter::once(self).chain(all).collect::<Vec<_>>();
         let seams = operands
             .iter()
             .map(|operand| (operand.head(), operand.dangling_slot_hedges()))

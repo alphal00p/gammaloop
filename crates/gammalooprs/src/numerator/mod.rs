@@ -14,7 +14,7 @@ use tracing::warn;
 use spenso::network::library::DummyLibrary;
 use spenso::network::parsing::{ParseSettings, ShadowedStructure};
 use spenso::network::store::NetworkStore;
-use spenso::network::{ContractScalars, MinResultRank, Sequential, SingleSmallestDegree, Steps};
+use spenso::network::{ContractScalars, Incremental, MinResultRank, Sequential, Steps};
 use symbolica_utils::SerializableSymbol;
 
 use spenso::tensors::data::DataTensor;
@@ -1542,10 +1542,7 @@ impl Network {
                         .execute::<Steps<1>, ContractScalars, _, _, _>(lib.deref(), fnlib)?,
                     ExecutionMode::Single => self
                         .net
-                        .execute::<Steps<1>, SingleSmallestDegree<false>, _, _, _>(
-                            lib.deref(),
-                            fnlib,
-                        )?,
+                        .execute::<Steps<1>, Incremental, _, _, _>(lib.deref(), fnlib)?,
                 }
             }
         } else {
@@ -1560,10 +1557,7 @@ impl Network {
                 }
                 ExecutionMode::Single => {
                     self.net
-                        .execute::<Sequential, SingleSmallestDegree<false>, _, _, _>(
-                            lib.deref(),
-                            fnlib,
-                        )?;
+                        .execute::<Sequential, Incremental, _, _, _>(lib.deref(), fnlib)?;
                 }
             }
         }

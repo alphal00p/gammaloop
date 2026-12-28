@@ -14,10 +14,11 @@ use tracing::debug;
 
 use crate::settings::GlobalSettings;
 use crate::settings::runtime::LockedRuntimeSettings;
-use crate::utils::serde_utils::{IsDefault, is_false, is_true, is_usize, show_defaults_helper};
+use crate::utils::serde_utils::{IsDefault, is_false, is_true, is_usize};
 use crate::uv::export::UVForestExportSettings;
 use crate::{GammaLoopContext, GammaLoopContextContainer};
 use serde::{Deserialize, Serialize};
+use spenso::network::{ContractionOrder, ExecutionMode as SpensoExecutionMode};
 
 use crate::graph::Graph;
 use crate::integrands::process::ProcessIntegrand;
@@ -45,35 +46,63 @@ pub use selection::{
 };
 pub(crate) use selection::{GraphCutSelectionSubject, GraphSelectionSubject};
 
+/// Greedy pair-selection order used to contract tensor networks.
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[derive(
     Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum TensorNetworkContractionOrder {
-    SparseAtomAware,
-    AtomAware,
-    ResultRankOnly,
-    EntryAware,
+    /// Contract the pair with the smallest estimated symbolic intermediate first.
     #[default]
     IntermediateCost,
+    /// Contract the pair with the smallest result rank first.
+    ResultRank,
+    /// Contract the pair with the fewest matching slots first.
+    SmallestDegree,
+    /// Contract the pair that adds the least work to the shared expression DAG first.
+    DagWork,
 }
 
+impl From<TensorNetworkContractionOrder> for ContractionOrder {
+    fn from(order: TensorNetworkContractionOrder) -> Self {
+        match order {
+            TensorNetworkContractionOrder::IntermediateCost => Self::IntermediateCost,
+            TensorNetworkContractionOrder::ResultRank => Self::ResultRank,
+            TensorNetworkContractionOrder::SmallestDegree => Self::SmallestDegree,
+            TensorNetworkContractionOrder::DagWork => Self::DagWork,
+        }
+    }
+}
+
+/// Scheduling of ready operations while executing a tensor network.
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
 pub enum ExecutionMode {
+    /// Execute ready operations serially against the original graph.
+    #[default]
     Sequential,
+    /// Execute independent ready operations concurrently with Rayon.
     Parallel,
+    /// Execute serially after locating ready operations through borrowed graph views.
     SequentialRef,
+    /// Execute serially by extracting each ready operation's owned subgraph.
     SequentialExtract,
 }
 
-#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-pub enum ContractionMode {
-    SmallestDegree,
-    MinResultRank,
+impl From<ExecutionMode> for SpensoExecutionMode {
+    fn from(mode: ExecutionMode) -> Self {
+        match mode {
+            ExecutionMode::Sequential => Self::Sequential,
+            ExecutionMode::Parallel => Self::Parallel,
+            ExecutionMode::SequentialRef => Self::SequentialRef,
+            ExecutionMode::SequentialExtract => Self::SequentialExtract,
+        }
+    }
 }
+
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
 pub struct EvaluatorSettings {
@@ -160,12 +189,9 @@ pub struct EvaluatorSettings {
     #[serde(default, skip_serializing_if = "is_false")]
     pub verbose: bool,
 
-    /// Spenso execution and contraction modes used by the lowered tensor network.
-    #[serde(
-        default = "evaluator_default_spenso_execution_mode",
-        skip_serializing_if = "is_default_spenso_execution_mode"
-    )]
-    pub spenso_execution_mode: (ExecutionMode, ContractionMode),
+    /// Scheduling of ready operations while executing the lowered tensor network.
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    pub spenso_execution_mode: ExecutionMode,
 }
 
 const fn evaluator_default_iterative_orientation_optimization() -> bool {
@@ -200,14 +226,6 @@ const fn evaluator_default_max_common_pair_distance() -> usize {
     1000
 }
 
-const fn evaluator_default_spenso_execution_mode() -> (ExecutionMode, ContractionMode) {
-    (ExecutionMode::Sequential, ContractionMode::MinResultRank)
-}
-
-fn is_default_spenso_execution_mode(mode: &(ExecutionMode, ContractionMode)) -> bool {
-    show_defaults_helper(mode == &evaluator_default_spenso_execution_mode())
-}
-
 impl Default for EvaluatorSettings {
     fn default() -> Self {
         Self {
@@ -230,7 +248,7 @@ impl Default for EvaluatorSettings {
             max_common_pair_distance: evaluator_default_max_common_pair_distance(),
             tensor_network_contraction_order: TensorNetworkContractionOrder::default(),
             verbose: false,
-            spenso_execution_mode: evaluator_default_spenso_execution_mode(),
+            spenso_execution_mode: ExecutionMode::default(),
         }
     }
 }

@@ -127,29 +127,25 @@ pub trait FastTensorSum: Sized {
     fn fast_tensor_sum(_terms: &[&Self], _sum_start: Option<std::time::Instant>) -> Option<Self> {
         None
     }
-}
 
-pub trait AtomComponentOptimizer {
-    const HORNER_MIN_BYTES: Option<usize> = None;
-}
-
-impl AtomComponentOptimizer for () {}
-
-pub trait AtomComponentOptimizable<CStrat>: Sized {
-    fn optimize_atom_components(self) -> Self;
-}
-
-impl<T> AtomComponentOptimizable<()> for T {
-    fn optimize_atom_components(self) -> Self {
-        self
+    /// Reports whether every stored component belongs to an exact distributive
+    /// domain where adding lazy-sum terms before an exterior product preserves
+    /// exceptional arithmetic (`0 * ∞`, finite fields, non-finite floats).
+    fn is_exact_distributive(&self) -> bool {
+        false
     }
-}
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct HornerAtomComponents<const MIN_BYTE_SIZE: usize = 4096>;
+    /// Reports whether this tensor uses sparse storage with implicit zeros.
+    fn is_sparse_storage(&self) -> bool {
+        false
+    }
 
-impl<const MIN_BYTE_SIZE: usize> AtomComponentOptimizer for HornerAtomComponents<MIN_BYTE_SIZE> {
-    const HORNER_MIN_BYTES: Option<usize> = Some(MIN_BYTE_SIZE);
+    /// Reports whether this tensor's entries are proven to be exact-distributive
+    /// and safe to reassociate across disconnected exterior products alongside
+    /// sparse factors without differing from eager execution.
+    fn is_factorizable_without_eager_fallback(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -292,6 +288,13 @@ pub trait FastTensorSumContractible<Sc>: Sized {
         TensorContractionProfile::unit()
     }
 
+    /// Reports whether multiplying by `scalar` is proven to be exact-distributive
+    /// and safe to keep factored across disconnected exterior products alongside
+    /// sparse factors.
+    fn scalar_is_factorizable(_scalar: &Sc) -> bool {
+        false
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn contraction_pair_estimate(
         &self,
@@ -317,13 +320,29 @@ pub trait TensorCommonFactor<Sc>: Sized {
 impl<T, S> FastTensorSum for DenseTensor<T, S> {}
 impl<T, S, Sc> FastTensorSumContractible<Sc> for DenseTensor<T, S> {}
 impl<T, S, Sc> TensorCommonFactor<Sc> for DenseTensor<T, S> {}
-impl<T, S> FastTensorSum for SparseTensor<T, S> {}
+impl<T, S> FastTensorSum for SparseTensor<T, S> {
+    fn is_sparse_storage(&self) -> bool {
+        true
+    }
+}
 impl<T, S, Sc> FastTensorSumContractible<Sc> for SparseTensor<T, S> {}
 impl<T, S, Sc> TensorCommonFactor<Sc> for SparseTensor<T, S> {}
-impl<T, S> FastTensorSum for DataTensor<T, S> {}
+impl<T, S> FastTensorSum for DataTensor<T, S> {
+    fn is_sparse_storage(&self) -> bool {
+        matches!(self, DataTensor::Sparse(_))
+    }
+}
 impl<T, S, Sc> FastTensorSumContractible<Sc> for DataTensor<T, S> {}
 impl<T, S, Sc> TensorCommonFactor<Sc> for DataTensor<T, S> {}
-impl<T, S: TensorStructure> FastTensorSum for RealOrComplexTensor<T, S> {}
+impl<T, S: TensorStructure> FastTensorSum for RealOrComplexTensor<T, S> {
+    fn is_sparse_storage(&self) -> bool {
+        matches!(
+            self,
+            RealOrComplexTensor::Real(DataTensor::Sparse(_))
+                | RealOrComplexTensor::Complex(DataTensor::Sparse(_))
+        )
+    }
+}
 impl<T, S: TensorStructure, Sc> FastTensorSumContractible<Sc> for RealOrComplexTensor<T, S> {}
 impl<T, S: TensorStructure, Sc> TensorCommonFactor<Sc> for RealOrComplexTensor<T, S> {}
 impl<S> FastTensorSum for TensorShell<S> {}
@@ -335,6 +354,18 @@ impl<S> FastTensorSum for ParamTensor<S>
 where
     S: TensorStructure + Clone + Sync,
 {
+    fn is_exact_distributive(&self) -> bool {
+        ParamTensor::is_exact_distributive(self)
+    }
+
+    fn is_sparse_storage(&self) -> bool {
+        matches!(self.tensor, DataTensor::Sparse(_))
+    }
+
+    fn is_factorizable_without_eager_fallback(&self) -> bool {
+        ParamTensor::is_exact_distributive(self)
+    }
+
     fn fast_tensor_sum(terms: &[&Self], sum_start: Option<std::time::Instant>) -> Option<Self> {
         if terms.len() < 2 {
             return None;
@@ -519,6 +550,10 @@ where
 {
     fn contraction_profile(&self) -> TensorContractionProfile {
         TensorContractionProfile::from_param_tensor(self)
+    }
+
+    fn scalar_is_factorizable(scalar: &Atom) -> bool {
+        ParamTensor::<S>::is_exact_distributive_atom(scalar)
     }
 
     fn contraction_pair_estimate(
@@ -760,6 +795,27 @@ impl<C, S> FastTensorSum for ParamOrConcrete<C, S>
 where
     S: TensorStructure + Clone + Sync,
 {
+    fn is_exact_distributive(&self) -> bool {
+        match self {
+            ParamOrConcrete::Param(param) => param.is_exact_distributive(),
+            ParamOrConcrete::Concrete(_) => false,
+        }
+    }
+
+    fn is_sparse_storage(&self) -> bool {
+        match self {
+            ParamOrConcrete::Param(param) => param.is_sparse_storage(),
+            ParamOrConcrete::Concrete(_) => true,
+        }
+    }
+
+    fn is_factorizable_without_eager_fallback(&self) -> bool {
+        match self {
+            ParamOrConcrete::Param(param) => param.is_exact_distributive(),
+            ParamOrConcrete::Concrete(_) => false,
+        }
+    }
+
     fn fast_tensor_sum(terms: &[&Self], sum_start: Option<std::time::Instant>) -> Option<Self> {
         let param_terms = terms
             .iter()
@@ -785,6 +841,10 @@ where
             ParamOrConcrete::Param(param) => TensorContractionProfile::from_param_tensor(param),
             ParamOrConcrete::Concrete(_) => TensorContractionProfile::unit(),
         }
+    }
+
+    fn scalar_is_factorizable(scalar: &Atom) -> bool {
+        ParamTensor::<S>::is_exact_distributive_atom(scalar)
     }
 
     fn contraction_pair_estimate(
@@ -855,6 +915,13 @@ where
         match self {
             ParamOrConcrete::Param(param) => TensorContractionProfile::from_param_tensor(param),
             ParamOrConcrete::Concrete(_) => TensorContractionProfile::unit(),
+        }
+    }
+
+    fn scalar_is_factorizable(scalar: &ConcreteOrParam<CSc>) -> bool {
+        match scalar {
+            ConcreteOrParam::Param(atom) => ParamTensor::<S>::is_exact_distributive_atom(atom),
+            ConcreteOrParam::Concrete(_) => false,
         }
     }
 
@@ -1778,32 +1845,77 @@ pub struct Network<S, LibKey, FunKey, Aind = AbstractIndex> {
     pub state: NetworkState,
 }
 
+/// Scalar-store entries whose `spenso::scalar(index)` handles stand for their
+/// stored definitions.
+///
+/// Caller aliases come from [`Network::alias_scalar_refs`]. Component-sharing
+/// execution adds the shared subexpressions it keeps; the statistics other
+/// than [`Self::shared_aliases`] describe caller aliases only. The default
+/// value registers no alias.
 #[cfg(feature = "symbolica")]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ScalarAliases {
-    aliased_originals: Vec<bool>,
+    origins: Vec<Option<AliasOrigin>>,
     aliases_created: usize,
     aliased_terms: usize,
     aliased_bytes: usize,
     max_aliased_bytes: usize,
+    shared_aliases: usize,
+}
+
+/// Who registered a scalar alias.
+#[cfg(feature = "symbolica")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum AliasOrigin {
+    /// A caller alias from [`Network::alias_scalar_refs`].
+    Caller,
+    /// A shared definition kept by component-sharing execution.
+    Shared(DefinitionKind),
 }
 
 #[cfg(feature = "symbolica")]
 impl ScalarAliases {
     fn new(scalars: usize) -> Self {
         Self {
-            aliased_originals: vec![false; scalars],
-            aliases_created: 0,
-            aliased_terms: 0,
-            aliased_bytes: 0,
-            max_aliased_bytes: 0,
+            origins: vec![None; scalars],
+            ..Self::default()
         }
+    }
+
+    fn register(&mut self, index: usize, origin: AliasOrigin) {
+        if self.origins.len() <= index {
+            self.origins.resize(index + 1, None);
+        }
+        debug_assert!(
+            self.origins[index].is_none(),
+            "a scalar alias is registered once"
+        );
+        self.origins[index] = Some(origin);
+    }
+
+    /// Registers a shared definition kept by component-sharing execution.
+    fn observe_shared_alias(&mut self, index: usize, kind: DefinitionKind) {
+        self.register(index, AliasOrigin::Shared(kind));
+        self.shared_aliases += 1;
+    }
+
+    /// Every registered alias with its origin.
+    fn origins(&self) -> impl Iterator<Item = (usize, AliasOrigin)> + '_ {
+        self.origins
+            .iter()
+            .enumerate()
+            .filter_map(|(index, origin)| origin.map(|origin| (index, origin)))
+    }
+
+    /// Number of shared definitions registered by component-sharing execution.
+    pub fn shared_aliases(&self) -> usize {
+        self.shared_aliases
     }
 
     fn observe_alias(&mut self, index: usize, scalar: &Atom) {
         let view = scalar.as_view();
         let bytes = view.get_byte_size();
-        self.aliased_originals[index] = true;
+        self.register(index, AliasOrigin::Caller);
         self.aliases_created += 1;
         self.aliased_terms += scalar.nterms();
         self.aliased_bytes += bytes;
@@ -1827,18 +1939,15 @@ impl ScalarAliases {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.aliases_created == 0
+        self.aliases_created == 0 && self.shared_aliases == 0
     }
 
     pub fn is_aliased(&self, index: usize) -> bool {
-        self.aliased_originals.get(index).copied().unwrap_or(false)
+        self.origins.get(index).is_some_and(Option::is_some)
     }
 
     pub fn aliased_indices(&self) -> impl Iterator<Item = usize> + '_ {
-        self.aliased_originals
-            .iter()
-            .enumerate()
-            .filter_map(|(index, is_aliased)| is_aliased.then_some(index))
+        self.origins().map(|(index, _)| index)
     }
 
     pub fn to_aliased_atom<T>(&self, store: &NetworkStore<T, Atom>, root: Atom) -> AliasedAtom {
@@ -2047,7 +2156,17 @@ pub mod library;
 #[doc(hidden)]
 pub mod profile;
 pub mod set;
+#[cfg(feature = "symbolica")]
+mod sharing;
 pub mod store;
+
+#[cfg(feature = "symbolica")]
+use sharing::DefinitionKind;
+#[cfg(feature = "symbolica")]
+#[doc(hidden)]
+pub use sharing::SharingStore;
+#[cfg(feature = "symbolica")]
+pub use sharing::{ComponentSharingPolicy, ComponentSharingStats, SymbolicComponents};
 
 impl<S: TensorScalarStoreMapping, K: Clone, FK: Clone, Aind: AbsInd> TensorScalarStoreMapping
     for Network<S, K, FK, Aind>
@@ -2867,6 +2986,10 @@ pub enum TensorNetworkError<K: Display, FK: Display> {
     /// No contraction rule exists for the two endpoint node kinds.
     #[error("Cannot contract edge between {0} and {1}")]
     CannotContractEdgeBetween(String, String),
+    /// [`ExecutionMode::Parallel`] was requested from an entry point that is
+    /// generic over the store; use [`Network::execute_parallel_with_order`].
+    #[error("parallel execution requires `Network::execute_parallel_with_order`")]
+    ParallelModeUnsupported,
     /// A result was requested from an empty graph.
     #[error("no nodes in the graph")]
     NoNodes,
@@ -3457,10 +3580,13 @@ pub mod parsing;
 // use log::trace;
 pub mod contract;
 pub use contract::{
-    ContractScalars, ContractionStrategy, DEFAULT_EXACT_JOIN_LIMIT, MinIntermediateCost,
-    MinResultRank, MinResultRankWith, PAIR_SCORE_ATOM_AWARE, PAIR_SCORE_ENTRY_AWARE,
-    PAIR_SCORE_INTERMEDIATE_COST, PAIR_SCORE_RESULT_RANK_ONLY, PAIR_SCORE_SPARSE_ATOM_AWARE,
-    ProductContraction, SingleSmallestDegree, SmallestDegree, SmallestDegreeIter,
+    ContractScalars, ContractionOrder, ContractionStrategy, Incremental, MinDagWork,
+    MinIntermediateCost, MinResultRank, ProductComponents, ProductContraction, ProductFactors,
+    SmallestDegree,
+};
+mod factorized;
+pub use factorized::{
+    FactorAxis, FactorizedError, FactorizedLayout, FactorizedProduct, FactorizedResult,
 };
 mod plan;
 pub use plan::{ExecutionPlan, OperandId, ProductPairs};
@@ -4379,13 +4505,22 @@ pub struct SequentialRef;
 /// executing and splicing it back into the graph.
 pub struct SequentialExtract;
 
-/// Names the built-in execution modes for configuration and introspection.
+/// Names the built-in execution modes for runtime configuration.
 ///
-/// [`Network::execute`] selects the corresponding strategy by its generic type,
-/// not by passing this enum at runtime. Parallel execution uses the specialized
-/// [`Network::execute_parallel`] entry point.
+/// [`Network::execute`] selects the corresponding strategy by its generic type;
+/// [`Network::execute_with_order`] dispatches the sequential modes at runtime,
+/// and [`Network::execute_parallel_with_order`] runs [`ExecutionMode::Parallel`]
+/// on a concrete [`NetworkStore`].
+///
+/// ```
+/// use spenso::network::ExecutionMode;
+///
+/// assert_eq!(ExecutionMode::default(), ExecutionMode::Sequential);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ExecutionMode {
     /// Executes ready operations serially against the original graph.
+    #[default]
     Sequential,
     /// Requests concurrent execution of independent ready operations with Rayon.
     ///
@@ -4732,56 +4867,105 @@ where
         K: Display,
         FK: Display,
     {
-        if <C as ContractionStrategy<E, L, K, FK, Aind>>::SUPPORTS_PARTIAL_GRAPH_REWRITE {
-            let mut ignored: SuBitGraph = graph.graph.empty_subgraph();
-            loop {
-                if executor.execute_self_loop_traces_ignoring(graph, lib, &mut ignored)? {
-                    executor.retain_graph_tensors(graph);
-                    continue;
-                }
-
-                profile::bump(Counter::ExecuteIteration, 1);
-                let planned = plan_ready_operation_batch(graph, &ignored);
-                if planned.is_empty() {
-                    break;
-                }
-
-                let mut did_progress = false;
-                for operation in planned {
-                    if execute_operation_in_place::<C, E, FL, L, K, FK, Aind>(
-                        executor,
-                        graph,
-                        &operation,
-                        lib,
-                        fnlib,
-                        &mut ignored,
-                    )? {
-                        did_progress = true;
-                        break;
-                    }
-                }
-
-                if !did_progress {
-                    break;
-                }
-                executor.retain_graph_tensors(graph);
-            }
-
-            if !ignored.is_empty() {
-                graph.delete(&ignored);
-            }
-
-            return Ok(());
-        }
-
-        run_sequential_batches::<C, E, FL, L, K, FK, Aind>(
+        execute_sequential::<C, E, FL, L, K, FK, Aind>(
             executor,
             graph,
             lib,
             fnlib,
-            &mut BatchSchedule::Scan,
+            SequentialScope::Everything,
         )
     }
+}
+
+/// The ready operations that [`execute_sequential`] evaluates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SequentialScope {
+    /// Every ready operation, until none remains.
+    Everything,
+    /// Every ready operation except the root, which stays unevaluated.
+    BelowRoot,
+}
+
+impl SequentialScope {
+    fn select<K: Debug, FK: Debug, Aind: AbsInd>(
+        self,
+        graph: &NetworkGraph<K, FK, Aind>,
+        mut planned: Vec<NetworkOperation<FK>>,
+    ) -> Vec<NetworkOperation<FK>> {
+        if self == Self::BelowRoot {
+            let root = graph.graph.node_id(graph.head());
+            planned.retain(|operation| operation.op_node() != root);
+        }
+        planned
+    }
+}
+
+/// The scheduling loop of [`Sequential`], restricted to `scope`.
+fn execute_sequential<C, E, FL, L, K, FK, Aind>(
+    executor: &mut E,
+    graph: &mut NetworkGraph<K, FK, Aind>,
+    lib: &L,
+    fnlib: &FL,
+    scope: SequentialScope,
+) -> Result<(), TensorNetworkError<K, FK>>
+where
+    C: ContractionStrategy<E, L, K, FK, Aind>,
+    E: ExecuteOp<FL, L, K, FK, Aind>,
+    K: Clone + Debug + Display,
+    FK: Clone + Debug + Display,
+    Aind: AbsInd,
+{
+    if <C as ContractionStrategy<E, L, K, FK, Aind>>::SUPPORTS_PARTIAL_GRAPH_REWRITE {
+        let mut ignored: SuBitGraph = graph.graph.empty_subgraph();
+        loop {
+            if executor.execute_self_loop_traces_ignoring(graph, lib, &mut ignored)? {
+                executor.retain_graph_tensors(graph);
+                continue;
+            }
+
+            profile::bump(Counter::ExecuteIteration, 1);
+            let planned = plan_ready_operation_batch(graph, &ignored);
+            let planned = scope.select(graph, planned);
+            if planned.is_empty() {
+                break;
+            }
+
+            let mut did_progress = false;
+            for operation in planned {
+                if execute_operation_in_place::<C, E, FL, L, K, FK, Aind>(
+                    executor,
+                    graph,
+                    &operation,
+                    lib,
+                    fnlib,
+                    &mut ignored,
+                )? {
+                    did_progress = true;
+                    break;
+                }
+            }
+
+            if !did_progress {
+                break;
+            }
+            executor.retain_graph_tensors(graph);
+        }
+
+        if !ignored.is_empty() {
+            graph.delete(&ignored);
+        }
+
+        return Ok(());
+    }
+
+    run_sequential_batches::<C, E, FL, L, K, FK, Aind>(
+        executor,
+        graph,
+        lib,
+        fnlib,
+        scope,
+        &mut BatchSchedule::Scan,
+    )
 }
 
 /// Where [`run_sequential_batches`] takes its ready-operation batches from.
@@ -4835,7 +5019,8 @@ fn check_replayed_batch<K: Debug + Display, FK: Debug + Display, Aind: AbsInd>(
 }
 
 /// Executes ready-operation batches of a non-partial contraction strategy until
-/// none remains, taking the batches from `schedule`.
+/// none remains, taking the batches from `schedule` and restricting them to
+/// `scope`.
 ///
 /// Every batch first traces the self-loops that the previous batch created,
 /// which only depends on the graph structure. A replayed batch is checked
@@ -4846,6 +5031,7 @@ fn run_sequential_batches<C, E, FL, L, K, FK, Aind>(
     graph: &mut NetworkGraph<K, FK, Aind>,
     lib: &L,
     fnlib: &FL,
+    scope: SequentialScope,
     schedule: &mut BatchSchedule<'_, FK>,
 ) -> Result<(), TensorNetworkError<K, FK>>
 where
@@ -4868,7 +5054,9 @@ where
         let mut scanned = Vec::new();
         let planned: &[PlannedOperation<FK>] = match schedule {
             BatchSchedule::Scan | BatchSchedule::Record(_) => {
-                scanned = plan_ready_operation_batch(graph, &ignored)
+                let ready = plan_ready_operation_batch(graph, &ignored);
+                scanned = scope
+                    .select(graph, ready)
                     .into_iter()
                     .map(PlannedOperation::scanned)
                     .collect();
@@ -4886,8 +5074,13 @@ where
                         check_replayed_batch(graph, batch, &ignored, *same_op)?;
                         batch
                     }
-                    None if plan_ready_operation_batch(graph, &ignored).is_empty() => break,
-                    None => return Err(plan_mismatch()),
+                    None => {
+                        let ready = plan_ready_operation_batch(graph, &ignored);
+                        if scope.select(graph, ready).is_empty() {
+                            break;
+                        }
+                        return Err(plan_mismatch());
+                    }
                 }
             }
         };
@@ -5203,6 +5396,17 @@ impl Parallel {
 /// graph and contraction strategies.
 pub trait ExecuteOp<FL, L, K, FK, Aind>: Sized + NetworkStoreAccess {
     // type LibStruct;
+    /// Resolves and inspects every library-backed tensor leaf in `graph` when
+    /// the store requests upfront library inspection.
+    fn inspect_graph_library_tensors(
+        &mut self,
+        graph: &NetworkGraph<K, FK, Aind>,
+        lib: &L,
+    ) -> Result<(), Box<TensorNetworkError<K, FK>>>
+    where
+        K: Display,
+        FK: Display;
+
     /// Contracts one trace represented by a tensor-leaf self-loop.
     ///
     /// Returns `true` when the graph was rewritten and should be scanned again.
@@ -5321,9 +5525,365 @@ where
             + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
         Sc: Clone,
     {
-        self.begin_execution::<LT, L, FL>(lib)?;
-        Strat::execute_all::<C>(&mut self.store, &mut self.graph, lib, fn_lib)?;
-        self.complete_execution::<LT, L, FL>()
+        execute_graph::<Strat, C, Store, L, FL, K, FK, Aind>(
+            &mut self.graph,
+            &mut self.store,
+            lib,
+            fn_lib,
+        )?;
+        self.state = self.graph.state();
+        Ok(())
+    }
+
+    /// Contracts this network sequentially with [`MinIntermediateCost`].
+    ///
+    /// Shorthand for [`Self::execute`] with [`Sequential`] scheduling and the
+    /// default [`ContractionOrder`].
+    ///
+    /// ```
+    /// # use std::error::Error;
+    /// use spenso::network::library::panicing::ErroringLibrary;
+    /// use spenso::network::library::{DummyKey, DummyLibrary};
+    /// use spenso::network::store::NetworkStore;
+    /// use spenso::network::{ExecutionResult, Network};
+    /// use spenso::structure::representation::{Euclidean, RepName};
+    /// use spenso::structure::{OrderedStructure, TensorStructure};
+    /// use spenso::tensors::data::DenseTensor;
+    ///
+    /// type Tensor = DenseTensor<f64, OrderedStructure<Euclidean>>;
+    /// type Net = Network<NetworkStore<Tensor, f64>, DummyKey, DummyKey>;
+    ///
+    /// let vector = |data: Vec<f64>| {
+    ///     let structure = OrderedStructure::new(vec![Euclidean {}.new_slot(2, 0)]).into_canonical();
+    ///     Net::from_tensor(DenseTensor::from_storage_data(data, structure).unwrap())
+    /// };
+    /// let mut network = vector(vec![1.0, 2.0]) * vector(vec![3.0, 4.0]);
+    /// network.contract(
+    ///     &DummyLibrary::<Tensor, DummyKey>::new(),
+    ///     &ErroringLibrary::<DummyKey>::new(),
+    /// )?;
+    /// let ExecutionResult::Val(value) = network.result_scalar()? else {
+    ///     panic!("the dot product has a value");
+    /// };
+    /// assert_eq!(*value, 11.0);
+    /// # Ok::<(), Box<dyn Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Has the same failure behavior as [`Self::execute`].
+    pub fn contract<LT, L, FL>(
+        &mut self,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+        MinIntermediateCost: ContractionStrategy<Store, L, K, FK, Aind>,
+    {
+        self.contract_with::<MinIntermediateCost, LT, L, FL>(lib, fn_lib)
+    }
+
+    /// Contracts this network sequentially with the contraction strategy `C`.
+    ///
+    /// Shorthand for [`Self::execute`] with [`Sequential`] scheduling.
+    ///
+    /// # Errors
+    ///
+    /// Has the same failure behavior as [`Self::execute`].
+    pub fn contract_with<C, LT, L, FL>(
+        &mut self,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        C: ContractionStrategy<Store, L, K, FK, Aind>,
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+    {
+        self.execute::<Sequential, C, LT, L, FL>(lib, fn_lib)
+    }
+
+    /// Executes this network with an execution mode and a contraction order
+    /// chosen at runtime.
+    ///
+    /// Each [`ContractionOrder`] selects its strategy ([`MinIntermediateCost`],
+    /// [`MinResultRank`], [`SmallestDegree`] or [`MinDagWork`]) and each
+    /// sequential [`ExecutionMode`] its scheduling strategy, then this calls
+    /// [`Self::execute`]. Parallel execution needs a concrete [`NetworkStore`]
+    /// and thread-safe payloads, so it has its own entry point,
+    /// [`Self::execute_parallel_with_order`]; keeping it out of this method
+    /// leaves sequential execution available to every store.
+    ///
+    /// ```
+    /// # use std::error::Error;
+    /// use spenso::network::library::panicing::ErroringLibrary;
+    /// use spenso::network::library::{DummyKey, DummyLibrary};
+    /// use spenso::network::store::NetworkStore;
+    /// use spenso::network::{ContractionOrder, ExecutionMode, ExecutionResult, Network};
+    /// use spenso::structure::representation::{Euclidean, RepName};
+    /// use spenso::structure::{OrderedStructure, TensorStructure};
+    /// use spenso::tensors::data::DenseTensor;
+    ///
+    /// type Tensor = DenseTensor<f64, OrderedStructure<Euclidean>>;
+    /// type Net = Network<NetworkStore<Tensor, f64>, DummyKey, DummyKey>;
+    ///
+    /// let vector = |data: Vec<f64>| {
+    ///     let structure = OrderedStructure::new(vec![Euclidean {}.new_slot(2, 0)]).into_canonical();
+    ///     Net::from_tensor(DenseTensor::from_storage_data(data, structure).unwrap())
+    /// };
+    /// let mut network = vector(vec![1.0, 2.0]) * vector(vec![3.0, 4.0]);
+    /// network.execute_with_order(
+    ///     ExecutionMode::Sequential,
+    ///     ContractionOrder::ResultRank,
+    ///     &DummyLibrary::<Tensor, DummyKey>::new(),
+    ///     &ErroringLibrary::<DummyKey>::new(),
+    /// )?;
+    /// let ExecutionResult::Val(value) = network.result_scalar()? else {
+    ///     panic!("the dot product has a value");
+    /// };
+    /// assert_eq!(*value, 11.0);
+    /// # Ok::<(), Box<dyn Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TensorNetworkError::ParallelModeUnsupported`] for
+    /// [`ExecutionMode::Parallel`]. Otherwise has the same failure behavior as
+    /// [`Self::execute`].
+    pub fn execute_with_order<LT, L, FL>(
+        &mut self,
+        mode: ExecutionMode,
+        order: ContractionOrder,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+        MinIntermediateCost: ContractionStrategy<Store, L, K, FK, Aind>,
+        MinResultRank: ContractionStrategy<Store, L, K, FK, Aind>,
+        SmallestDegree: ContractionStrategy<Store, L, K, FK, Aind>,
+        MinDagWork: ContractionStrategy<Store, L, K, FK, Aind>,
+    {
+        match mode {
+            ExecutionMode::Sequential => {
+                self.execute_order::<Sequential, LT, L, FL>(order, lib, fn_lib)
+            }
+            ExecutionMode::SequentialRef => {
+                self.execute_order::<SequentialRef, LT, L, FL>(order, lib, fn_lib)
+            }
+            ExecutionMode::SequentialExtract => {
+                self.execute_order::<SequentialExtract, LT, L, FL>(order, lib, fn_lib)
+            }
+            ExecutionMode::Parallel => Err(TensorNetworkError::ParallelModeUnsupported),
+        }
+    }
+
+    /// Executes this network with the scheduling strategy `Strat` and the
+    /// contraction strategy `order` names.
+    ///
+    /// This is the counterpart of [`Self::execute_with_order`] for a
+    /// scheduling strategy fixed at compile time, such as a bounded
+    /// [`Steps`]:
+    ///
+    /// ```
+    /// # use std::error::Error;
+    /// use spenso::network::library::panicing::ErroringLibrary;
+    /// use spenso::network::library::{DummyKey, DummyLibrary};
+    /// use spenso::network::store::NetworkStore;
+    /// use spenso::network::{ContractionOrder, ExecutionResult, Network, Steps};
+    /// use spenso::structure::representation::{Euclidean, RepName};
+    /// use spenso::structure::{OrderedStructure, TensorStructure};
+    /// use spenso::tensors::data::DenseTensor;
+    ///
+    /// type Tensor = DenseTensor<f64, OrderedStructure<Euclidean>>;
+    /// type Net = Network<NetworkStore<Tensor, f64>, DummyKey, DummyKey>;
+    ///
+    /// let vector = |data: Vec<f64>| {
+    ///     let structure = OrderedStructure::new(vec![Euclidean {}.new_slot(2, 0)]).into_canonical();
+    ///     Net::from_tensor(DenseTensor::from_storage_data(data, structure).unwrap())
+    /// };
+    /// let mut network = vector(vec![1.0, 2.0]) * vector(vec![3.0, 4.0]);
+    /// network.execute_order::<Steps<1>, _, _, _>(
+    ///     ContractionOrder::DagWork,
+    ///     &DummyLibrary::<Tensor, DummyKey>::new(),
+    ///     &ErroringLibrary::<DummyKey>::new(),
+    /// )?;
+    /// let ExecutionResult::Val(value) = network.result_scalar()? else {
+    ///     panic!("the dot product has a value");
+    /// };
+    /// assert_eq!(*value, 11.0);
+    /// # Ok::<(), Box<dyn Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Has the same failure behavior as [`Self::execute`].
+    pub fn execute_order<Strat, LT, L, FL>(
+        &mut self,
+        order: ContractionOrder,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        Strat: ExecutionStrategy<Store, FL, L, K, FK, Aind>,
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+        MinIntermediateCost: ContractionStrategy<Store, L, K, FK, Aind>,
+        MinResultRank: ContractionStrategy<Store, L, K, FK, Aind>,
+        SmallestDegree: ContractionStrategy<Store, L, K, FK, Aind>,
+        MinDagWork: ContractionStrategy<Store, L, K, FK, Aind>,
+    {
+        match order {
+            ContractionOrder::IntermediateCost => {
+                self.execute::<Strat, MinIntermediateCost, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::ResultRank => {
+                self.execute::<Strat, MinResultRank, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::SmallestDegree => {
+                self.execute::<Strat, SmallestDegree, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::DagWork => self.execute::<Strat, MinDagWork, LT, L, FL>(lib, fn_lib),
+        }
+    }
+
+    /// Executes this network with the scheduling strategy `Strat` and the
+    /// [`Incremental`] form of the contraction strategy `order` names, which
+    /// contracts one pair of a product per rewrite.
+    ///
+    /// A scheduling iteration tries the ready operations in order and stops
+    /// after the first one that it rewrites successfully. With
+    /// [`Steps<1>`](Steps) this therefore contracts one pair of one ready
+    /// product, not one pair of every ready product; with [`Sequential`] it
+    /// runs to completion one pair at a time:
+    ///
+    /// ```
+    /// # use std::error::Error;
+    /// use spenso::network::library::panicing::ErroringLibrary;
+    /// use spenso::network::library::{DummyKey, DummyLibrary};
+    /// use spenso::network::store::NetworkStore;
+    /// use spenso::network::{ContractionOrder, ExecutionResult, Network, Sequential, Steps};
+    /// use spenso::structure::representation::{Euclidean, RepName};
+    /// use spenso::structure::{OrderedStructure, TensorStructure};
+    /// use spenso::tensors::data::DenseTensor;
+    ///
+    /// type Tensor = DenseTensor<f64, OrderedStructure<Euclidean>>;
+    /// type Net = Network<NetworkStore<Tensor, f64>, DummyKey, DummyKey>;
+    ///
+    /// let tensor = |slots: &[usize], data: Vec<f64>| {
+    ///     let slots = slots.iter().map(|&id| Euclidean {}.new_slot(2, id)).collect();
+    ///     let structure = OrderedStructure::new(slots).into_canonical();
+    ///     Net::from_tensor(DenseTensor::from_storage_data(data, structure).unwrap())
+    /// };
+    /// let tensors = DummyLibrary::<Tensor, DummyKey>::new();
+    /// let functions = ErroringLibrary::<DummyKey>::new();
+    /// // u[i] M[i,j] w[j] needs two pair contractions.
+    /// let mut network = tensor(&[0], vec![1.0, 2.0])
+    ///     * tensor(&[0, 1], vec![1.0, 0.0, 0.0, 3.0])
+    ///     * tensor(&[1], vec![3.0, 4.0]);
+    /// network.execute_incremental_order::<Steps<1>, _, _, _>(
+    ///     ContractionOrder::ResultRank,
+    ///     &tensors,
+    ///     &functions,
+    /// )?;
+    /// assert!(network.result_scalar().is_err());
+    /// network.execute_incremental_order::<Sequential, _, _, _>(
+    ///     ContractionOrder::ResultRank,
+    ///     &tensors,
+    ///     &functions,
+    /// )?;
+    /// let ExecutionResult::Val(value) = network.result_scalar()? else {
+    ///     panic!("the bilinear form has a value");
+    /// };
+    /// assert_eq!(*value, 27.0);
+    /// # Ok::<(), Box<dyn Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Has the same failure behavior as [`Self::execute`].
+    pub fn execute_incremental_order<Strat, LT, L, FL>(
+        &mut self,
+        order: ContractionOrder,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        Strat: ExecutionStrategy<Store, FL, L, K, FK, Aind>,
+        K: Display + Clone + Debug,
+        FK: Display + Clone + Debug,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        Store: ExecuteOp<FL, L, K, FK, Aind>,
+        T: Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone,
+        Incremental<MinIntermediateCost>: ContractionStrategy<Store, L, K, FK, Aind>,
+        Incremental<MinResultRank>: ContractionStrategy<Store, L, K, FK, Aind>,
+        Incremental<SmallestDegree>: ContractionStrategy<Store, L, K, FK, Aind>,
+        Incremental<MinDagWork>: ContractionStrategy<Store, L, K, FK, Aind>,
+    {
+        match order {
+            ContractionOrder::IntermediateCost => {
+                self.execute::<Strat, Incremental<MinIntermediateCost>, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::ResultRank => {
+                self.execute::<Strat, Incremental<MinResultRank>, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::SmallestDegree => {
+                self.execute::<Strat, Incremental<SmallestDegree>, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::DagWork => {
+                self.execute::<Strat, Incremental<MinDagWork>, LT, L, FL>(lib, fn_lib)
+            }
+        }
     }
 
     #[allow(clippy::result_large_err)]
@@ -5369,6 +5929,7 @@ where
             &mut self.graph,
             lib,
             fn_lib,
+            SequentialScope::Everything,
             &mut BatchSchedule::Record(&mut plan),
         )?;
         self.complete_execution::<LT, L, FL>()?;
@@ -5427,6 +5988,7 @@ where
             &mut self.graph,
             lib,
             fn_lib,
+            SequentialScope::Everything,
             &mut BatchSchedule::Replay {
                 plan,
                 next: 0,
@@ -5509,20 +6071,7 @@ where
         LT: LibraryTensor<WithIndices = T>,
         Store: ExecuteOp<FL, L, K, FK, Aind>,
     {
-        if self.graph.has_bound_ports() {
-            return Err(
-                eyre::eyre!("materialize bound tensor ports before component execution").into(),
-            );
-        }
-        {
-            let _span = profile::span(Timer::MergeOps);
-            profile::bump(Counter::MergeOps, 1);
-            self.merge_ops();
-        }
-        if self.store.execute_self_loop_traces(&mut self.graph, lib)? {
-            self.store.retain_graph_tensors(&mut self.graph);
-        }
-        Ok(())
+        begin_graph_execution::<Store, L, FL, K, FK, Aind>(&mut self.graph, &mut self.store, lib)
     }
 
     /// Materializes a terminal lazy sum, drops unreferenced values, and
@@ -5543,32 +6092,124 @@ where
             + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
         Sc: Clone,
     {
-        // Automatic deferral is internal to execution. Keep the ordinary
-        // terminal result available through result(), including sums below a
-        // negation or a product. Explicit lazy execution retains its opt-in API.
-        if !profile::lazy_tensor_sums()
-            && let Ok((NetworkNode::Leaf(leaf), root, _)) = self.graph.result()
-        {
-            let materialized = match leaf {
-                NetworkLeaf::TensorSum(indices) => {
-                    Some(materialize_tensor_sum(&mut self.store, indices, None))
-                }
-                NetworkLeaf::ScaledTensorSum(terms) => {
-                    Some(materialize_scaled_tensors(&mut self.store, terms, None))
-                }
-                _ => None,
-            };
-            if let Some(leaf) = materialized {
-                self.graph.graph[root] = NetworkNode::Leaf(leaf);
-                self.graph.invalidate_logical_layout(root);
-                self.store
-                    .set_stored_leaf_order(&mut self.graph, root, None)?;
-            }
-        }
-        self.store.retain_graph_tensors(&mut self.graph);
+        complete_graph_execution::<Store, L, FL, K, FK, Aind>(&mut self.graph, &mut self.store)?;
         self.state = self.graph.state();
         Ok(())
     }
+}
+
+/// Shared in-place execution driver behind [`Network::execute`] and
+/// component-sharing execution.
+///
+/// It prepares the graph ([`begin_graph_execution`]), runs `Strat`, and
+/// completes the result ([`complete_graph_execution`]). The executor owns every
+/// payload the graph references.
+fn execute_graph<Strat, C, E, L, FL, K, FK, Aind>(
+    graph: &mut NetworkGraph<K, FK, Aind>,
+    executor: &mut E,
+    lib: &L,
+    fn_lib: &FL,
+) -> Result<(), TensorNetworkError<K, FK>>
+where
+    Strat: ExecutionStrategy<E, FL, L, K, FK, Aind>,
+    C: ContractionStrategy<E, L, K, FK, Aind>,
+    E: ExecuteOp<FL, L, K, FK, Aind>,
+    E::Tensor: Clone
+        + Ref
+        + FastTensorSum
+        + ScalarMul<E::Scalar, Output = E::Tensor>
+        + for<'a> AddAssign<<E::Tensor as Ref>::Ref<'a>>,
+    E::Scalar: Clone,
+    K: Display + Clone + Debug,
+    FK: Display + Clone + Debug,
+    Aind: AbsInd,
+{
+    begin_graph_execution::<E, L, FL, K, FK, Aind>(graph, executor, lib)?;
+    Strat::execute_all::<C>(executor, graph, lib, fn_lib)?;
+    complete_graph_execution::<E, L, FL, K, FK, Aind>(graph, executor)
+}
+
+/// Prepares `graph` for execution: rejects bound ports, merges nested sums and
+/// products, and traces the self-loops present before execution.
+fn begin_graph_execution<E, L, FL, K, FK, Aind>(
+    graph: &mut NetworkGraph<K, FK, Aind>,
+    executor: &mut E,
+    lib: &L,
+) -> Result<(), TensorNetworkError<K, FK>>
+where
+    E: ExecuteOp<FL, L, K, FK, Aind>,
+    K: Display + Clone + Debug,
+    FK: Display + Clone + Debug,
+    Aind: AbsInd,
+{
+    ensure_unbound_ports(graph)?;
+    {
+        let _span = profile::span(Timer::MergeOps);
+        profile::bump(Counter::MergeOps, 1);
+        graph.merge_ops();
+    }
+    if executor.execute_self_loop_traces(graph, lib)? {
+        executor.retain_graph_tensors(graph);
+    }
+    Ok(())
+}
+
+/// Materializes a terminal lazy sum of `graph` and drops the values it no
+/// longer references.
+fn complete_graph_execution<E, L, FL, K, FK, Aind>(
+    graph: &mut NetworkGraph<K, FK, Aind>,
+    executor: &mut E,
+) -> Result<(), TensorNetworkError<K, FK>>
+where
+    E: ExecuteOp<FL, L, K, FK, Aind>,
+    E::Tensor: Clone
+        + Ref
+        + FastTensorSum
+        + ScalarMul<E::Scalar, Output = E::Tensor>
+        + for<'a> AddAssign<<E::Tensor as Ref>::Ref<'a>>,
+    E::Scalar: Clone,
+    K: Display + Clone + Debug,
+    FK: Display + Clone + Debug,
+    Aind: AbsInd,
+{
+    // Automatic deferral is internal to execution. Keep the ordinary
+    // terminal result available through result(), including sums below a
+    // negation or a product. Explicit lazy execution retains its opt-in API.
+    if !profile::lazy_tensor_sums()
+        && let Ok((NetworkNode::Leaf(leaf), root, _)) = graph.result()
+    {
+        let materialized = match leaf {
+            NetworkLeaf::TensorSum(indices) => {
+                Some(materialize_tensor_sum(executor, indices, None))
+            }
+            NetworkLeaf::ScaledTensorSum(terms) => {
+                Some(materialize_scaled_tensors(executor, terms, None))
+            }
+            _ => None,
+        };
+        if let Some(leaf) = materialized {
+            graph.graph[root] = NetworkNode::Leaf(leaf);
+            graph.invalidate_logical_layout(root);
+            executor.set_stored_leaf_order(graph, root, None)?;
+        }
+    }
+    executor.retain_graph_tensors(graph);
+    Ok(())
+}
+
+/// Rejects component execution of a graph with bound tensor ports.
+fn ensure_unbound_ports<K, FK, Aind>(
+    graph: &NetworkGraph<K, FK, Aind>,
+) -> Result<(), TensorNetworkError<K, FK>>
+where
+    K: Display + Debug,
+    FK: Display + Debug,
+    Aind: AbsInd,
+{
+    if graph.has_bound_ports() {
+        return Err(eyre!("materialize bound tensor ports before component execution").into());
+    }
+    Ok(())
 }
 
 fn execute_next_self_loop_trace<LT, L, K, FK, Aind, Store>(
@@ -5816,6 +6457,67 @@ where
         // Match the terminal materialization contract of sequential execution.
         self.complete_execution::<LT, L, FL>()
     }
+
+    /// Executes independent ready operations in parallel with the contraction
+    /// strategy `order` names.
+    ///
+    /// This is the runtime-order counterpart of [`Self::execute_parallel`] and
+    /// runs [`ExecutionMode::Parallel`], which the store-generic
+    /// [`Self::execute_with_order`] rejects. See [`Self::execute_with_order`]
+    /// for a runnable example of choosing a [`ContractionOrder`] at runtime.
+    ///
+    /// # Errors
+    ///
+    /// Has the same failure behavior as [`Self::execute_parallel`].
+    pub fn execute_parallel_with_order<LT, L, FL>(
+        &mut self,
+        order: ContractionOrder,
+        lib: &L,
+        fn_lib: &FL,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        K: Display + Clone + Debug + Send + Sync,
+        FK: Display + Clone + Debug + Send + Sync,
+        L: Library<S, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Sc, Key = FK> + Sync,
+        LT: LibraryTensor<WithIndices = T>,
+        NetworkStore<T, Sc>: ExecuteOp<FL, L, K, FK, Aind, Tensor = T, Scalar = Sc>,
+        for<'a> NetworkStoreOverlay<'a, T, Sc>:
+            ExecuteOp<FL, L, K, FK, Aind, Tensor = T, Scalar = Sc>,
+        MinIntermediateCost: ContractionStrategy<NetworkStore<T, Sc>, L, K, FK, Aind>,
+        for<'a> MinIntermediateCost:
+            ContractionStrategy<NetworkStoreOverlay<'a, T, Sc>, L, K, FK, Aind>,
+        MinResultRank: ContractionStrategy<NetworkStore<T, Sc>, L, K, FK, Aind>,
+        for<'a> MinResultRank: ContractionStrategy<NetworkStoreOverlay<'a, T, Sc>, L, K, FK, Aind>,
+        SmallestDegree: ContractionStrategy<NetworkStore<T, Sc>, L, K, FK, Aind>,
+        for<'a> SmallestDegree: ContractionStrategy<NetworkStoreOverlay<'a, T, Sc>, L, K, FK, Aind>,
+        MinDagWork: ContractionStrategy<NetworkStore<T, Sc>, L, K, FK, Aind>,
+        for<'a> MinDagWork: ContractionStrategy<NetworkStoreOverlay<'a, T, Sc>, L, K, FK, Aind>,
+        T: Clone
+            + Send
+            + Sync
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Sc, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        Sc: Clone + Send + Sync,
+        Aind: Send + Sync,
+    {
+        match order {
+            ContractionOrder::IntermediateCost => {
+                self.execute_parallel::<MinIntermediateCost, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::ResultRank => {
+                self.execute_parallel::<MinResultRank, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::SmallestDegree => {
+                self.execute_parallel::<SmallestDegree, LT, L, FL>(lib, fn_lib)
+            }
+            ContractionOrder::DagWork => {
+                self.execute_parallel::<MinDagWork, LT, L, FL>(lib, fn_lib)
+            }
+        }
+    }
 }
 
 impl<LT, L, K, FK, FL, Aind, Store> ExecuteOp<FL, L, K, FK, Aind> for Store
@@ -5857,6 +6559,23 @@ where
     <<Store::Tensor as HasStructure>::Structure as TensorStructure>::Slot:
         IsAbstractSlot<Aind = Aind>,
 {
+    fn inspect_graph_library_tensors(
+        &mut self,
+        graph: &NetworkGraph<K, FK, Aind>,
+        lib: &L,
+    ) -> Result<(), Box<TensorNetworkError<K, FK>>> {
+        if !self.needs_library_tensor_inspection() {
+            return Ok(());
+        }
+        for (node, _, data) in graph.graph.iter_nodes() {
+            if matches!(data, NetworkNode::Leaf(NetworkLeaf::LibraryKey { .. })) {
+                let tensor = Store::Tensor::from(graph.get_lib_data(lib, node).map_err(Box::new)?);
+                self.inspect_library_tensor(tensor);
+            }
+        }
+        Ok(())
+    }
+
     fn execute_self_loop_traces(
         &mut self,
         graph: &mut NetworkGraph<K, FK, Aind>,
@@ -6374,7 +7093,7 @@ where
                 if let NetworkNode::Leaf(leaf) = &graph.graph[child_id] {
                     let new_node = match leaf {
                         NetworkLeaf::Scalar(s) => {
-                            let s = self.scalar_ref(*s).clone();
+                            let s = self.function_scalar_argument(self.scalar_ref(*s).clone());
                             let s = fn_lib.apply_scalar(&f, s)?;
                             let pos = self.push_scalar(s);
 
@@ -6387,7 +7106,7 @@ where
                             NetworkLeaf::LocalTensor(pos)
                         }
                         NetworkLeaf::LocalTensor(t) => {
-                            let t = self.tensor(*t).clone();
+                            let t = self.function_argument(self.tensor(*t).clone());
                             let t = fn_lib.apply(&f, t)?;
                             let pos = self.push_tensor(t);
                             NetworkLeaf::LocalTensor(pos)
@@ -6398,7 +7117,7 @@ where
                             let NetworkLeaf::LocalTensor(index) = materialized else {
                                 unreachable!("materialized tensor sum is a local tensor")
                             };
-                            let t = self.tensor(index).clone();
+                            let t = self.function_argument(self.tensor(index).clone());
                             let t = fn_lib.apply(&f, t)?;
                             let pos = self.push_tensor(t);
                             NetworkLeaf::LocalTensor(pos)
@@ -6412,7 +7131,7 @@ where
                             let NetworkLeaf::LocalTensor(index) = materialized else {
                                 unreachable!("materialized tensor term is a local tensor")
                             };
-                            let t = self.tensor(index).clone();
+                            let t = self.function_argument(self.tensor(index).clone());
                             let t = fn_lib.apply(&f, t)?;
                             let pos = self.push_tensor(t);
                             NetworkLeaf::LocalTensor(pos)
@@ -6423,7 +7142,7 @@ where
                             let NetworkLeaf::LocalTensor(index) = materialized else {
                                 unreachable!("materialized tensor terms are a local tensor")
                             };
-                            let t = self.tensor(index).clone();
+                            let t = self.function_argument(self.tensor(index).clone());
                             let t = fn_lib.apply(&f, t)?;
                             let pos = self.push_tensor(t);
                             NetworkLeaf::LocalTensor(pos)

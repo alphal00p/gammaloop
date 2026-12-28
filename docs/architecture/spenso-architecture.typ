@@ -2,7 +2,7 @@
 
 #quote(block: true)[
 #strong[Status:] Current implementation architecture, audited against the Spenso source on
-2026-10-01; changed source scopes reviewed 2026-10-12.
+2026-10-01; changed source scopes reviewed 2026-12-28.
 
 This note covers the `spenso` Rust crate. `spenso-macros`, `spenso-hep-lib`, and `spynso3` are
 separate packages: they provide derives, concrete physics tensors, and a Python adapter rather
@@ -127,6 +127,18 @@ same checked trace for library and stored leaves. Components of a symbolic tenso
 a concrete offset are labelled by root coordinates (`TensorStructure::component_label`), so a
 restriction keeps the labels of the original components.
 
+Parametric `Atom` contractions try two specialized kernels before the generic one. A selector
+(`tensors::parametric::selector_contract`) has exactly one non-zero entry per contracted
+coordinate: a rank-one one-hot vector picks a coordinate and a rank-two signed permutation
+relabels coordinates, so contracting it copies, negates, or scales target components without
+symbolic multiplication. Otherwise `grouped_contract` collects every product of one output
+component and normalizes them with a single `Atom::sum`, instead of rebuilding the partial sum
+for each term; single-slot kernels address output components through an `OutputLayout`, so
+interleaved merges need no per-component index expansion. Grouping applies only when every
+summand is in the exact distributive rational domain, because batching would otherwise change
+the cancellation order of mixed numeric domains. Shapes or coefficients that neither kernel
+accepts fall through to the generic kernel.
+
 == Network representation and execution
 
 `Network<S, LibKey, FunKey, Aind>` owns three independent pieces of state:
@@ -183,6 +195,78 @@ inside products. `Sequential`, bounded `Steps`, and extraction-based variants sh
 storage plus per-worker overlays, then rebases newly appended store indexes before graph
 replacement. It deliberately falls back to sequential execution when Symbolica's Rayon support
 is disabled or the contraction strategy performs partial graph rewrites.
+
+=== Contraction orders
+
+`ContractionOrder` names the four greedy pair-selection strategies at runtime:
+`MinIntermediateCost` (the default), `MinResultRank`, `SmallestDegree`, and `MinDagWork`. The
+three scored strategies each implement `PairScorePolicy`, a constant `ORDER` of `ScoreKey`s that
+is compared lexicographically, most significant first, over one shared pair profile.
+`MinIntermediateCost` leads with estimated output bytes and symbolic work, `MinResultRank` with
+the rank of the pair result, and `MinDagWork` with the estimated entry products plus the shared
+definitions the pair is expected to introduce, read from the executing store's sharing profile.
+`ORDER` also decides which estimates are computed: sparse-join estimates, capped product counts,
+and the sharing profile are evaluated only when a key reads them. `SmallestDegree` is unscored: it
+takes the pair with the fewest matched slots. Every strategy contracts matched pairs before it
+takes an exterior product.
+
+`Incremental<C, N>` is the partial-graph-rewrite form of `C`: each call contracts at most `N`
+pairs of a product in place, so a bounded `Steps` scheduler interleaves products pair by pair.
+It reuses the pair selectors of the complete strategies, so both forms of one order choose the
+same pairs. `execute_with_order`, `execute_order::<Strat>`, `execute_incremental_order::<Strat>`,
+and `execute_parallel_with_order` dispatch a runtime `ContractionOrder` to these types.
+
+=== Execution plans
+
+`execute_recorded` returns an `ExecutionPlan`: the ready-operation batches of a sequential run
+and, for each product, the `ProductPairs` it contracted, identified by operand position.
+`execute_with_plan` first checks that the graph structure and slot connectivity match, then
+replays the batches without rescanning the graph and contracts recorded pairs without rescoring.
+A recorded pair is replayed only when it passes the checks of fresh selection: neither operand
+repeats a slot beyond what `OrderedStructure::merge` accepts, the operands share no unmatched
+non-self-dual slot, no matched slot has two compatible axes on one operand, and the matched slot
+labels agree with the graph slot edges between the sources. `merge` itself requires strictly
+sorted base and dual partitions and at most a matching pair among equal self-dual slots. When
+values or relabelled ports make a recorded pair unavailable, replay stops and the strategy
+contracts the remaining operands, so replay never contracts an invalid pair. Strategies that
+rewrite products in place, including every `Incremental` form, are neither recorded nor
+replayed.
+
+=== Factorized execution
+
+`execute_factorized::<C>` evaluates every operation below a root product, then contracts each
+connected slot component of that product on its own. It returns `FactorizedResult::One`,
+`Zero`, or `Product`. A `FactorizedProduct` holds the disconnected factors, the overall scale
+collected from scalar factors and closed components, and a `FactorizedLayout` that maps the axes
+of their exterior product to factor axes and to the logical order of the original leaves.
+`materialize` builds that exterior product on request with the slots and storage kind of
+ordinary execution. Its components agree exactly over exact scalars; floating-point evaluation
+order and unexpanded symbolic forms can differ. The layout merges factor structures under the
+same `OrderedStructure::merge` invariants, so it refuses factors that repeat a slot or share
+identical slots that do not match themselves. Reassociating an exterior product is exact only
+for exact-distributive payloads, so a root product with other operands, such as floating-point
+or sparse tensors with non-ordinary coefficients, falls back to eager execution and at most one
+factor; so does a root that is not a product. Factorized execution has no sharing store, so
+`MinDagWork` scores product counts there.
+
+=== DAG sharing of symbolic components
+
+Eager symbolic contraction copies each intermediate component into every later component that
+uses it, so repeated contractions can grow exponentially. `execute_with_sharing::<C>` runs a
+sequential execution of an `Atom`-valued `NetworkStore` that stores each large intermediate
+subexpression once. `ComponentSharingPolicy` shares subexpressions whose encoded size reaches
+`min_bytes` and that mention no `protected` symbol, directly or through a handle; numbers,
+variables, and handles are never shared, and function calls only as a whole. During execution,
+definitions live in that run's interner behind `spenso::shared_definition(run, index)` handles.
+Afterwards, definitions the result uses at least twice become scalar-store entries with
+`spenso::scalar(index)` handles recorded in `ScalarAliases`; definitions used once are inlined
+and unreachable ones are pruned, as `ComponentSharingStats` reports. The result is a DAG of the
+surviving components and the alias definitions they reach. `resolve_scalar_aliases` substitutes
+the definitions back, and `alias_definitions` lists retained handles with their definitions in
+dependency order, so each definition mentions only earlier handles. Before changing anything,
+the execution rejects aliases that do not describe this network's scalar store or that refer to
+themselves. A failure later is non-transactional: definitions introduced before it remain
+registered, so stored components stay resolvable.
 
 === Symbolic parallelism and optimized sums
 
@@ -253,6 +337,27 @@ parametric tensors, parsing, state-aware decoding, and Linnet's Symbolica adapte
 only adds PyO3 extraction for Spenso's complex scalar type; the full Python tensor surface lives
 in `spynso3`. `python-stubs` adds stub metadata and implies `python`.
 
+`spynso3` exposes the execution forms above without a second engine. `TensorNetwork.execute`,
+`step`, and `to_tensor`, and `TensorExpression.to_tensor`, accept a keyword `order`: a
+`ContractionOrder` or its name. Complete execution defaults to `intermediate_cost`;
+`ExecutionMode.Single` defaults to `smallest_degree` and runs the matching `Incremental`
+strategy. A bounded round is one `Steps<1>` iteration, which stops after the first ready
+operation that it rewrites. `parallel=True` selects `execute_parallel_with_order` and applies
+only to complete `ExecutionMode.All` runs; `step` accepts `parallel=False` only. Execution
+releases the GIL, because Python callbacks of a function library attach to the interpreter
+from the Rayon workers that evaluate them. `TensorNetwork.to_factorized` returns a frozen
+`FactorizedTensor` that wraps a `FactorizedResult`. Its Python view folds rank-zero factors
+into `scale`, so a scalar result has no factors, while `materialize` combines the wrapped
+result and equals `to_tensor`, storage kind included. Each remaining factor is a tensor over
+its subset of the network axes, in logical order, whose positions `factor_axes` reports, with
+the reserved tensor head `spenso::factor` and its position as first argument. Module
+initialization declares that head; a conflicting symbol created before the import makes
+`to_factorized` raise instead of panicking.
+`TensorNetwork.to_shared` returns a `SharedTensor` with the result tensor, its retained
+`definitions` in dependency order, `SharingStats`, and `resolve`; it defaults to `dag_work`,
+which scores the shared DAG work directly. Its options mirror `ComponentSharingPolicy`:
+`min_bytes` and `protected`.
+
 Structures, dense and sparse tensors, `DataTensor`, `NetworkGraph`, `NetworkStore`, and
 `Network` derive Serde and bincode representations when their generic fields support them.
 Under `symbolica`, selected types also decode through Symbolica's state map. These are type-level
@@ -298,6 +403,11 @@ for untrusted or dynamically inferred inputs.
   finishes Linnet's deferred node identifications before later scheduling.
 - Parse depth and shorthand settings can change graph granularity without changing the external
   tensor structure that opaque leaves report.
+- A replayed product pair passes the same slot checks as a freshly selected pair; replay never
+  contracts a pair that fresh selection would refuse.
+- No payload mentions a shared-definition handle or the store index of a scalar-alias handle
+  except through sharing, and each retained alias definition refers only to aliases that precede
+  it in dependency order.
 
 == Verification and related documentation
 

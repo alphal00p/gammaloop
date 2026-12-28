@@ -38,9 +38,10 @@ THRESHOLDS = {
         for method in EVALUATOR_METHODS
     },
 }
-# Native `idenso` operations take tens of milliseconds; one millisecond is
-# below their relative limit and only guards much shorter future operations.
-IDENSO_THRESHOLD = (0.15, 1e-3)
+# Native `idenso` and `spenso` operations take milliseconds or more; one
+# millisecond is below their relative limit and only guards much shorter
+# future operations.
+NATIVE_THRESHOLD = (0.15, 1e-3)
 
 
 def positive_number(value, label):
@@ -208,9 +209,11 @@ class Fixture:
             if representation is not None:
                 raise ValueError("Diagram grouping has no representation")
             return GroupingFixture.from_workload(suite, workload, input_root)
+        if workload["family"] in NATIVE_FIXTURES:
+            return NATIVE_FIXTURES[workload["family"]].from_workload(
+                suite, workload, input_root
+            )
         family = suite[workload["family"]]
-        if workload["family"] == "idenso":
-            return IdensoFixture.from_workload(suite, workload, input_root)
         config = suite["settings"] | {
             key: value for key, value in family.items() if key not in ("card", "corpus")
         }
@@ -328,7 +331,7 @@ levels = [{ precision = "Double", three_dimensional_representation = "$represent
         self.corpus = corpus
         self.config = config
         self.precise = config.get("family") == "precise"
-        self.idenso = False
+        self.native = None
         self.representation = None
         self.certified_imaginary_zero = None
         self.shared_card = None
@@ -832,32 +835,26 @@ class GroupingFixture(Fixture):
         )
 
 
-class IdensoFixture(Fixture):
-    """One case of `idenso_sample.rs`, for operations without a CLI card.
+class NativeFixture(Fixture):
+    """One case of a native producer `<family>_sample.rs`, for operations
+    without a CLI card.
 
     The producer owns the workload and the exact canonical witness. This adapter
     checks its report and hands the gate one numeric vector: for every operation
-    the eight words of SHA-256(canonical string), the term and the slot count, and
-    the eight words of the ordered slots' SHA-256.
+    the eight words of SHA-256(canonical string), the term and the slot count, the
+    eight words of the ordered slots' SHA-256, and any numbers that the family
+    adds through `shape`.
     """
 
-    CONTRACT = (
-        "exact-canonical-form-v1",
-        {
-            "description": "Canonical results have the same SHA-256, term count and ordered slots across revisions and iterations",
-            "included": [
-                "Public idenso reductions of freshly admitted tensors",
-                "Exact canonical-form validation",
-            ],
-            "excluded": ["Compilation", "Admission", "Canonicalization", "Warmup"],
-        },
-    )
+    FAMILY = None
+    CONTRACT = None
+    SCOPE = None
     GROUP = "canonical"
     METRIC_SUFFIX = "_seconds_per_sample"
 
     @classmethod
     def from_workload(cls, suite, workload, input_root):
-        family = suite["idenso"]
+        family = suite[cls.FAMILY]
         config = (
             {key: suite["settings"][key] for key in ("schema_version", "pairs")}
             | {key: value for key, value in family.items() if key != "corpus"}
@@ -867,7 +864,7 @@ class IdensoFixture(Fixture):
                 for key, value in workload.items()
                 if key in ("required_metrics", "iterations")
             }
-            | {"family": "idenso"}
+            | {"family": cls.FAMILY}
         )
         corpus = family["corpus"] | {"case": workload["case"]}
         return cls(corpus, config, input_root)
@@ -878,14 +875,14 @@ class IdensoFixture(Fixture):
         self.corpus = corpus
         self.config = config
         self.precise = False
-        self.idenso = True
+        self.native = self.FAMILY
         self.representation = None
         self.certified_imaginary_zero = None
         self.hashes = self.fingerprints()
         if config["schema_version"] != 2 or config["pairs"] != 5:
             raise ValueError("The performance gate requires schema 2 and five pairs")
         if not re.fullmatch(r"[A-Za-z0-9_-]+", corpus["case"]):
-            raise ValueError("Invalid idenso case")
+            raise ValueError(f"Invalid {self.FAMILY} case")
         self.metrics = config["required_metrics"]
         if (
             not isinstance(self.metrics, list)
@@ -897,13 +894,13 @@ class IdensoFixture(Fixture):
             )
             or len(set(self.metrics)) != len(self.metrics)
         ):
-            raise ValueError("Unexpected required idenso metrics")
+            raise ValueError(f"Unexpected required {self.FAMILY} metrics")
         self.operations = [
             metric.removesuffix(self.METRIC_SUFFIX) for metric in self.metrics
         ]
         # A canonical form is either identical or wrong.
         if config["correctness_tolerance"] != {"absolute": 0, "relative": 0}:
-            raise ValueError("Canonical idenso results require exact agreement")
+            raise ValueError(f"Canonical {self.FAMILY} results require exact agreement")
         self.timeout = positive_number(
             config["fixture_timeout_seconds"], "Fixture timeout"
         )
@@ -911,26 +908,35 @@ class IdensoFixture(Fixture):
             raise ValueError("The fixture timeout exceeds its family's budget")
         self.iterations = config["iterations"]
         if type(self.iterations) is not int or self.iterations < 1:
-            raise ValueError("An idenso case requires a positive iteration count")
+            raise ValueError(
+                f"A {self.FAMILY} case requires a positive iteration count"
+            )
         self.methods = [self.GROUP]
         self.reference = self.GROUP
+
+    @property
+    def producer(self):
+        return self.FAMILY.capitalize() + " producer"
 
     @staticmethod
     def digest_words(message):
         digest = hashlib.sha256(message).digest()
         return [int.from_bytes(digest[i : i + 4], "big") for i in range(0, 32, 4)]
 
-    @classmethod
-    def slots_words(cls, slots):
+    def slots_words(self, slots):
         """The digest of the ordered slots, as `Digest::ordered` computes it."""
         if not isinstance(slots, list) or any(
             not isinstance(slot, str) for slot in slots
         ):
-            raise ValueError("Idenso producer reported malformed canonical slots")
+            raise ValueError(f"{self.producer} reported malformed canonical slots")
         encoded = [slot.encode() for slot in slots]
-        return cls.digest_words(
+        return self.digest_words(
             b"".join(len(slot).to_bytes(8, "big") + slot for slot in encoded)
         )
+
+    def shape(self, operation, terms):
+        """The family's further exact outputs and metadata of one operation."""
+        return [], {}
 
     def result(self, path, commit):
         """Validate one private report and split off its numeric evidence."""
@@ -945,9 +951,9 @@ class IdensoFixture(Fixture):
             or type(iterations) is not int
             or iterations != self.iterations
         ):
-            raise ValueError("Idenso producer changed revision, case or iterations")
+            raise ValueError(f"{self.producer} changed revision, case or iterations")
         if [operation["name"] for operation in value["operations"]] != self.operations:
-            raise ValueError("Idenso producer changed the measured operations")
+            raise ValueError(f"{self.producer} changed the measured operations")
         metrics, output, metadata = {}, [], {"timed_iterations": iterations}
         for metric, operation in zip(self.metrics, value["operations"]):
             name = operation["name"]
@@ -959,7 +965,7 @@ class IdensoFixture(Fixture):
             if len(samples) != iterations or not math.isclose(
                 statistics.mean(samples), mean, rel_tol=1e-6
             ):
-                raise ValueError("Idenso producer reported inconsistent timings")
+                raise ValueError(f"{self.producer} reported inconsistent timings")
             words = operation["canonical_sha256_words"]
             if (
                 len(words) != 8
@@ -967,7 +973,7 @@ class IdensoFixture(Fixture):
                 or "".join(f"{word:08x}" for word in words)
                 != operation["canonical_sha256"]
             ):
-                raise ValueError("Idenso producer reported a malformed SHA-256")
+                raise ValueError(f"{self.producer} reported a malformed SHA-256")
             slots = operation["canonical_slots"]
             slots_words = self.slots_words(slots)
             reported_words = operation["canonical_slots_sha256_words"]
@@ -977,7 +983,7 @@ class IdensoFixture(Fixture):
                 or reported_words != slots_words
             ):
                 raise ValueError(
-                    "Idenso producer reported a wrong ordered-slot SHA-256"
+                    f"{self.producer} reported a wrong ordered-slot SHA-256"
                 )
             terms, slot_count = operation["canonical_terms"], operation["slot_count"]
             if (
@@ -986,11 +992,14 @@ class IdensoFixture(Fixture):
                 or type(slot_count) is not int
                 or slot_count != len(slots)
             ):
-                raise ValueError("Idenso producer reported an invalid canonical shape")
+                raise ValueError(f"{self.producer} reported an invalid canonical shape")
             if operation["warmup_agrees"] is not True:
-                raise ValueError("Timed idenso results disagree with their warmup")
+                raise ValueError(
+                    f"Timed {self.FAMILY} results disagree with their warmup"
+                )
+            shape, shape_metadata = self.shape(operation, terms)
             metrics[metric] = mean
-            output += [*words, terms, slot_count, *slots_words]
+            output += [*words, terms, slot_count, *slots_words, *shape]
             # The hex digest and slot strings stay in the private report.
             metadata[name] = {
                 "admit_seconds_per_sample": positive_number(
@@ -998,6 +1007,7 @@ class IdensoFixture(Fixture):
                 ),
                 "canonical_terms": terms,
                 "slot_count": slot_count,
+                **shape_metadata,
             }
         return metrics, {self.GROUP: output}, metadata
 
@@ -1016,6 +1026,77 @@ class IdensoFixture(Fixture):
             deadline,
         )
         return self.result(report, commit)
+
+
+class IdensoFixture(NativeFixture):
+    """One case of `idenso_sample.rs`: reductions of freshly admitted tensors."""
+
+    FAMILY = "idenso"
+    CONTRACT = (
+        "exact-canonical-form-v1",
+        {
+            "description": "Canonical results have the same SHA-256, term count and ordered slots across revisions and iterations",
+            "included": [
+                "Public idenso reductions of freshly admitted tensors",
+                "Exact canonical-form validation",
+            ],
+            "excluded": ["Compilation", "Admission", "Canonicalization", "Warmup"],
+        },
+    )
+    SCOPE = "Mean native reduction seconds in one fresh process; admission, warmup and canonicalization excluded"
+
+
+class SpensoFixture(NativeFixture):
+    """One case of `spenso_sample.rs`: contractions of freshly admitted tensors.
+
+    Besides the common witness, each operation adds its result's storage (zero
+    for dense, one for sparse), component count, nonzero component count and
+    the number of contractions timed per sample, so a producer that times fewer
+    contractions per sample cannot pass as faster.
+    The canonical string covers every expanded component in flat-index order.
+    """
+
+    FAMILY = "spenso"
+    CONTRACT = (
+        "exact-expanded-tensor-v1",
+        {
+            "description": "Contraction results have the same storage, ordered slots, component and nonzero counts, expanded term count and SHA-256 of their expanded components, and each sample times the same number of contractions, across revisions and iterations",
+            "included": [
+                "Public spenso ParamTensor contractions of freshly admitted operands",
+                "Exact expanded-component validation",
+            ],
+            "excluded": ["Compilation", "Admission", "Expansion", "Warmup"],
+        },
+    )
+    SCOPE = "Mean native contraction seconds per sample in one fresh process; admission, warmup and expansion excluded"
+    STORAGE = ("dense", "sparse")
+
+    def shape(self, operation, terms):
+        storage = operation["storage"]
+        components = operation["components"]
+        nonzero = operation["nonzero_components"]
+        repetitions = operation["repetitions"]
+        if (
+            storage not in self.STORAGE
+            or type(components) is not int
+            or components < 1
+            or type(nonzero) is not int
+            or not 0 < nonzero <= min(components, terms)
+            or type(repetitions) is not int
+            or repetitions < 1
+        ):
+            raise ValueError(f"{self.producer} reported an invalid tensor shape")
+        return [self.STORAGE.index(storage), components, nonzero, repetitions], {
+            "storage_is_sparse": self.STORAGE.index(storage),
+            "components": components,
+            "nonzero_components": nonzero,
+            "repetitions": repetitions,
+        }
+
+
+NATIVE_FIXTURES = {
+    fixture.FAMILY: fixture for fixture in (IdensoFixture, SpensoFixture)
+}
 
 
 def run_cli(command, repository, log_path, deadline, *, logfile_filter="off"):
@@ -1696,18 +1777,20 @@ def run_case(args, suite, name):
     from gammabench.snapshot import sha256
 
     fixture = Fixture.from_suite(suite, name, args.input_root)
-    if fixture.idenso:
+    if fixture.native:
         # The producers replace the CLI as the measured executables. The CLI's
         # package identity does not describe them, but its build context does.
         producers = {
-            side + "_binary": getattr(args, side + "_idenso_producer", None)
+            side + "_binary": getattr(args, f"{side}_{fixture.native}_producer", None)
             for side in ("baseline", "candidate")
         }
         if any(
             producer is None or not producer.is_file()
             for producer in producers.values()
         ):
-            raise ValueError("An idenso case requires both source-bound producers")
+            raise ValueError(
+                f"A {fixture.native} case requires both source-bound producers"
+            )
         build = {
             side: {"context": value.get("context", {})}
             for side, value in getattr(args, "build", {}).items()
@@ -1773,7 +1856,7 @@ def run_case(args, suite, name):
         }
         for side in ("baseline", "candidate")
     }
-    if not fixture.idenso:
+    if not fixture.native:
         binding = hyperfine.resolve()
         tools["hyperfine"] = {
             "kind": "executable",
@@ -1807,12 +1890,12 @@ def run_case(args, suite, name):
             "unit": "bytes"
             if metric.endswith("bytes")
             else "s/sample"
-            if metric.startswith("warm_runtime") or fixture.idenso
+            if metric.startswith("warm_runtime") or fixture.native
             else "s",
             "direction": "lower",
             "result_field": "metrics." + metric,
-            "scope": "Mean native reduction seconds in one fresh process; admission, warmup and canonicalization excluded"
-            if fixture.idenso
+            "scope": fixture.SCOPE
+            if fixture.native
             else "Hyperfine 2.0.0 complete generation CLI process including import and state save"
             if metric == "generation_seconds"
             else "Native whole-generation peak RAM"
@@ -1914,13 +1997,13 @@ def run_case(args, suite, name):
             task.pop("process_measurements")
             task["tool_ids"].append(side + "-producer")
             task["argv"].extend(["--producer", "{tool:" + side + "-producer}"])
-    if fixture.idenso:
+    if fixture.native:
         for task in definition["tasks"]:
             task.pop("process_measurements")
             task["tool_ids"].remove("hyperfine")
     thresholds = (
-        dict.fromkeys(fixture.metrics, IDENSO_THRESHOLD)
-        if fixture.idenso
+        dict.fromkeys(fixture.metrics, NATIVE_THRESHOLD)
+        if fixture.native
         else THRESHOLDS
     )
     policy = {
@@ -1979,8 +2062,8 @@ def sample_main():
     parser.add_argument("--producer", type=Path)
     args = parser.parse_args(sys.argv[2:])
     value = json.loads(args.fixture.read_text())
-    if value["config"].get("family") == "idenso":
-        fixture = IdensoFixture(
+    if value["config"].get("family") in NATIVE_FIXTURES:
+        fixture = NATIVE_FIXTURES[value["config"]["family"]](
             value["corpus"], value["config"], args.fixture.parent / "inputs"
         )
         metrics, outputs, metadata = fixture.measure(
@@ -2115,11 +2198,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for side in ("baseline", "candidate"):
         parser.add_argument(
-            f"--{side}-binary", type=Path, help="CLI, unused by idenso cases"
+            f"--{side}-binary", type=Path, help="CLI, unused by native cases"
         )
         parser.add_argument(f"--{side}-commit", required=True)
         parser.add_argument(f"--{side}-precise-producer", type=Path)
-        parser.add_argument(f"--{side}-idenso-producer", type=Path)
+        for family in NATIVE_FIXTURES:
+            parser.add_argument(f"--{side}-{family}-producer", type=Path)
     parser.add_argument(
         "--input-root",
         type=Path,
@@ -2133,7 +2217,7 @@ def main():
         "--lane",
         choices=("fast", "slow", "all"),
         default="fast",
-        help="Default: twenty-one revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
+        help="Default: twenty-two revision comparisons and one LTD/CFF comparison; slow generation needs a >=30GB host",
     )
     parser.add_argument(
         "--work-dir",
@@ -2158,7 +2242,11 @@ def main():
         for side in ("baseline", "candidate"):
             if not re.fullmatch(r"[0-9a-f]{40}", getattr(args, side + "_commit")):
                 raise ValueError("Commit identities must be complete hexadecimal SHA1s")
-            for kind in ("binary", "precise_producer", "idenso_producer"):
+            for kind in (
+                "binary",
+                "precise_producer",
+                *(family + "_producer" for family in NATIVE_FIXTURES),
+            ):
                 executable = getattr(args, f"{side}_{kind}")
                 if executable is None:
                     continue
@@ -2202,7 +2290,7 @@ def main():
         if any(name not in cases for name in names):
             raise ValueError("Unknown performance case")
         if None in (args.baseline_binary, args.candidate_binary) and any(
-            cases[name][0]["family"] != "idenso" for name in names
+            cases[name][0]["family"] not in NATIVE_FIXTURES for name in names
         ):
             raise ValueError("CLI cases require both CLI binaries")
         args.work_dir.mkdir(parents=True, exist_ok=False)

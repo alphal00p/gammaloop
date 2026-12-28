@@ -1285,15 +1285,15 @@ The greedy score first estimates copied symbolic payload, then symbolic normaliz
 
 These scores estimate work before cancellations. They are not physical memory bounds or a prediction of the globally best contraction sequence. They use existing structure and scalar-size profiles, with saturating arithmetic; the planner performs no speculative contractions or numerator expansion. A higher rank intermediate can therefore be preferred when its estimated cost is lower. Performance claims require identical-input measurements of both time and memory.
 
-The previous sparse-aware preset and all other presets remain explicit choices. To restore the preceding production configuration in a run card, use:
+Four contraction orders are available: `intermediate_cost` (default, selecting `MinIntermediateCost`), `result_rank` (`MinResultRank`), `smallest_degree` (`SmallestDegree`), and `dag_work` (`MinDagWork`, which uses its product-count-first fallback on ordinary non-sharing stores). Scheduling is configured independently via `spenso_execution_mode` (`"Sequential"`, `"Parallel"`, `"SequentialRef"`, or `"SequentialExtract"`). To select the rank-first order in a run card, use:
 
 ```toml
 [cli_settings.global.generation.evaluator]
-spenso_execution_mode = ["Sequential", "MinResultRank"]
-tensor_network_contraction_order = "sparse_atom_aware"
+spenso_execution_mode = "Sequential"
+tensor_network_contraction_order = "result_rank"
 ```
 
-Within a running session, switch the preset with the existing command `set global kv global.generation.evaluator.tensor_network_contraction_order=sparse_atom_aware`. Use `intermediate_cost` to select the default again. The preset applies to `ContractionMode::MinResultRank` with the supported sequential executors; explicit `SmallestDegree` selection is unchanged. The existing `bnl_evaluator_atom_mwe` diagnostic exposes the same choices through `--contraction-order`, using hyphenated names such as `intermediate-cost`.
+Within a running session, switch the preset with `set global kv global.generation.evaluator.tensor_network_contraction_order=result_rank`. Use `intermediate_cost` to select the default again. The `bnl_evaluator_atom_mwe` diagnostic exposes the same four orders through `--contraction-order`, using hyphenated names (`intermediate-cost`, `result-rank`, `smallest-degree`, `dag-work`).
 
 == Lifecycle and Data Flow
 <lifecycle-and-data-flow>

@@ -48,8 +48,7 @@ use spenso::network::parsing::{
 use spenso::network::store::{NetworkStore, TensorScalarStoreMapping};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::network::{
-    ExecutionPlan, MinIntermediateCost, MinResultRankWith, Network, PAIR_SCORE_ENTRY_AWARE,
-    TensorNetworkError,
+    ExecutionPlan, MinIntermediateCost, MinResultRank, Network, TensorNetworkError,
 };
 use spenso::shadowing::{Collectable, TensorCollectFilter};
 use spenso::structure::Canonicalized;
@@ -4160,9 +4159,9 @@ enum SampleExecutionMode {
 }
 
 /// The contraction order of [`SampleExecutionMode::Point`] and [`ModularSector`], which ranks
-/// pairs by result rank, stored-entry work, atom work, and contraction degree without
-/// sparse-join estimation.
-type PointContraction = MinResultRankWith<PAIR_SCORE_ENTRY_AWARE>;
+/// pairs by result rank first and breaks ties by the estimated stored entries, the dense size,
+/// and the entry and atom work of the pair result ([`MinResultRank`]).
+type PointContraction = MinResultRank;
 
 /// One color sector of a [`SampleEvaluator`]: its contracted, canonical color factor and its
 /// Lorentz part lowered to a tensor network, with the contraction order of that network in

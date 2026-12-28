@@ -144,9 +144,11 @@ impl<FK: Clone> GraphStructure<FK> {
 /// Replaying a plan executes the same operations in the same order without
 /// rescanning intermediate batches for ready operations or rescoring tensor
 /// pairs. It is valid for every network with the same graph structure and slot
-/// connectivity as the recorded one, whatever its tensor and scalar values: if
-/// those values make a recorded pair unavailable, the product contracts its
-/// remaining operands with its own strategy. A network with a different graph
+/// connectivity as the recorded one, whatever its tensor and scalar values or
+/// slot labels: if those values make a recorded pair unavailable, or relabelled
+/// ports make it fail the slot-label, graph-edge or reused-dummy checks of fresh
+/// pair selection, the product contracts its remaining operands with its own
+/// strategy. A network with a different graph
 /// or slot connectivity is rejected with
 /// [`TensorNetworkError::ExecutionPlanMismatch`].
 ///

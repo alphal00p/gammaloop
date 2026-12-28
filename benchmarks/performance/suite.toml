@@ -246,6 +246,31 @@ required_metrics = [
   "bmhv_spectator_seconds_per_sample",
 ]
 
+# Contractions of the `spenso` crate that no CLI card isolates. `spenso_sample.rs`
+# owns each case's workload; the runner compares each result's storage, slots,
+# component counts and expanded components exactly. Cases declare their
+# `required_metrics` and may override `iterations` as in the `idenso` family.
+[spenso]
+fixture_timeout_seconds = 120
+iterations = 5
+required_metrics = [
+  "grouped_single_dense_seconds_per_sample",
+  "grouped_interleaved_dense_seconds_per_sample",
+  "selector_dense_seconds_per_sample",
+  "selector_sparse_seconds_per_sample",
+]
+correctness_tolerance = { absolute = 0.0, relative = 0.0 }
+
+[spenso.corpus]
+inputs = [
+  "benchmarks/performance/spenso_sample.rs",
+  "benchmarks/performance/spenso_sample.nix",
+]
+
+[workloads.param-contraction]
+family = "spenso"
+case = "param-contraction"
+
 [workloads.gl638-overlap-subspace]
 family = "thresholds"
 process = "epem_ttxh"

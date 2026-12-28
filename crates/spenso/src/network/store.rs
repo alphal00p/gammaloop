@@ -1,13 +1,12 @@
 use std::fmt::Debug;
+use std::ops::AddAssign;
 
 use serde::{Deserialize, Serialize};
 
 use crate::structure::slot::AbsInd;
 
-use super::{
-    graph::{NetworkGraph, ScalarRef},
-    profile::{self, Counter, Timer},
-};
+use super::graph::{NetworkGraph, ScalarRef, ScaledTensorRef};
+use super::profile::{self, Counter, Timer};
 
 pub trait TensorScalarStore: Default + TensorScalarStoreMapping {
     /// Tensor indices are local to the current graph and may change during execution.
@@ -23,6 +22,12 @@ pub trait TensorScalarStore: Default + TensorScalarStoreMapping {
     fn n_tensors(&self) -> usize;
     fn n_scalars(&self) -> usize;
     fn extend(&mut self, other: Self);
+
+    /// Discards the scalars added after the store held `len` of them.
+    ///
+    /// No graph may still reference a discarded scalar. Execution uses this
+    /// to drop temporaries of a result it has already copied out.
+    fn truncate_scalars(&mut self, len: usize);
 
     /// Keep the specified payloads in the given order, moving each value once.
     /// Indices must be unique and in bounds. Parser construction uses this to
@@ -43,12 +48,209 @@ pub trait NetworkStoreAccess {
     fn push_tensor(&mut self, tensor: Self::Tensor) -> usize;
     fn push_scalar(&mut self, scalar: Self::Scalar) -> usize;
 
+    /// Returns the tensor an opaque function-library callback observes.
+    ///
+    /// Stores that rewrite payloads in terms of internal handles must resolve
+    /// those handles here, so callbacks see the same values as without them.
+    #[cfg_attr(
+        feature = "symbolica",
+        doc = "",
+        doc = "The executor of [`Network::execute_with_sharing`] resolves its shared",
+        doc = "definitions here; see that method for an example.",
+        doc = "",
+        doc = "[`Network::execute_with_sharing`]: super::Network::execute_with_sharing"
+    )]
+    fn function_argument(&self, tensor: Self::Tensor) -> Self::Tensor {
+        tensor
+    }
+
+    /// Returns the scalar an opaque function-library callback observes.
+    ///
+    /// This is the scalar counterpart of [`Self::function_argument`].
+    #[cfg_attr(
+        feature = "symbolica",
+        doc = "",
+        doc = "The executor of [`Network::execute_with_sharing`] resolves its shared",
+        doc = "definitions here; see that method for an example.",
+        doc = "",
+        doc = "[`Network::execute_with_sharing`]: super::Network::execute_with_sharing"
+    )]
+    fn function_scalar_argument(&self, scalar: Self::Scalar) -> Self::Scalar {
+        scalar
+    }
+
+    /// Reports whether this store inspects library-backed tensors before
+    /// execution begins.
+    fn needs_library_tensor_inspection(&self) -> bool {
+        false
+    }
+
+    /// Inspects a library-backed tensor resolved from the graph before
+    /// execution performs arithmetic with it.
+    fn inspect_library_tensor(&mut self, _tensor: Self::Tensor) {}
+
+    /// Reports the sharing thresholds with which this store rewrites the
+    /// payloads it receives, or `None` when it introduces no shared
+    /// definitions.
+    ///
+    /// Pair scoring reads this to estimate how many definitions a contraction
+    /// introduces; see [`SharingCostProfile`]. The query never changes the
+    /// store. Stores that do not share, and sharing stores that have stopped
+    /// introducing definitions (for example after observing a finite-field
+    /// coefficient), return `None`.
+    fn sharing_cost_profile(&self) -> Option<SharingCostProfile> {
+        None
+    }
+
+    /// Classifies the explicitly stored symbolic components of the tensor of
+    /// `term`, multiplied by its scale, under the active sharing policy.
+    ///
+    /// The query never changes the store. Stores for which
+    /// [`Self::sharing_cost_profile`] is `None` report zero counts, and so do
+    /// sharing stores for tensors whose components they cannot visit, which
+    /// pair scoring treats as having no shareable components.
+    fn shared_component_counts(&self, _term: &ScaledTensorRef) -> SharedComponentCounts {
+        SharedComponentCounts::default()
+    }
+
     /// Drop unused tensors after installing a complete execution wave.
     /// The graph must include every pending reference to this store.
     fn retain_graph_tensors<K: Debug, FK: Debug, Aind: AbsInd>(
         &mut self,
         graph: &mut NetworkGraph<K, FK, Aind>,
     );
+}
+
+/// Sharing thresholds that a store applies to the payloads it receives, as
+/// seen by pair scoring.
+///
+/// A store that shares symbolic subexpressions replaces every unprotected
+/// subexpression of at least `min_bytes` encoded bytes by a handle and
+/// records its body once as a definition. The DAG-aware strategy
+/// [`MinDagWork`] uses these sizes to estimate how many definitions a
+/// contraction introduces.
+///
+/// Ordinary stores report no profile, so DAG-aware scoring falls back to
+/// counting products:
+///
+/// ```rust
+/// use spenso::network::graph::ScaledTensorRef;
+/// use spenso::network::store::{
+///     NetworkStore, NetworkStoreAccess, SharedComponentCounts, TensorScalarStore,
+/// };
+///
+/// let mut store = NetworkStore::<f64, f64>::default();
+/// let index = store.add_tensor(2.0);
+/// assert_eq!(store.sharing_cost_profile(), None);
+/// assert_eq!(
+///     store.shared_component_counts(&ScaledTensorRef::tensor(index)),
+///     SharedComponentCounts::default()
+/// );
+/// ```
+///
+/// [`MinDagWork`]: super::MinDagWork
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SharingCostProfile {
+    /// Minimum encoded size, in bytes, of a subexpression that becomes a
+    /// shared definition.
+    pub min_bytes: usize,
+    /// Encoded size, in bytes, at which pair scoring counts every handle that
+    /// replaces a shared subexpression.
+    ///
+    /// This is a fixed reference size rather than the size of any particular
+    /// handle, whose encoding grows with its definition index and may depend
+    /// on an execution identifier, so that scores are reproducible.
+    pub handle_bytes: usize,
+}
+
+/// Classification of the explicitly stored symbolic components of one tensor
+/// under the active sharing policy.
+///
+/// Concrete payloads and sparse defaults are not components, so a concrete
+/// tensor reports no symbolic components. Numeric and zero components are
+/// tracked separately from the profile of the tensor, so that pair scoring
+/// recognizes numeric and all-zero tensors, including scaled ones. See
+/// [`SharingCostProfile`] for the query that produces these counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SharedComponentCounts {
+    /// Explicitly stored symbolic components.
+    pub symbolic: usize,
+    /// Symbolic components that mention a protected symbol, directly or
+    /// through an alias definition, and therefore stay visible.
+    pub protected: usize,
+    /// Symbolic components that are numbers, zero included.
+    pub numeric: usize,
+    /// Symbolic components that are zero.
+    pub zero: usize,
+    /// Total encoded size of the symbolic components, counting every internal
+    /// handle at [`SharingCostProfile::handle_bytes`].
+    pub bytes: usize,
+    /// Largest encoded size of one symbolic component, measured like
+    /// [`Self::bytes`].
+    pub max_bytes: usize,
+}
+
+impl SharedComponentCounts {
+    /// Symbolic components whose subexpressions may become shared
+    /// definitions.
+    ///
+    /// ```rust
+    /// use spenso::network::store::SharedComponentCounts;
+    ///
+    /// let counts = SharedComponentCounts {
+    ///     symbolic: 4,
+    ///     protected: 1,
+    ///     ..SharedComponentCounts::default()
+    /// };
+    /// assert_eq!(counts.unprotected(), 3);
+    /// ```
+    pub fn unprotected(&self) -> usize {
+        self.symbolic.saturating_sub(self.protected)
+    }
+
+    /// The counts of these components multiplied by a scalar whose own
+    /// classification, as a single component, is `scale`.
+    ///
+    /// A zero scale makes every component zero. A nonzero numeric scale
+    /// changes no classification. Any other scale makes every nonzero
+    /// component symbolic, and protected when the scale is protected. Sizes
+    /// stay those of the unscaled components.
+    #[cfg(feature = "symbolica")]
+    pub(crate) fn scaled_by(self, scale: Self) -> Self {
+        if scale.zero > 0 {
+            return Self {
+                protected: 0,
+                numeric: self.symbolic,
+                zero: self.symbolic,
+                ..self
+            };
+        }
+        if scale.numeric > 0 {
+            return self;
+        }
+        Self {
+            protected: if scale.protected > 0 {
+                self.symbolic.saturating_sub(self.zero)
+            } else {
+                self.protected
+            },
+            numeric: self.zero,
+            ..self
+        }
+    }
+}
+
+impl AddAssign for SharedComponentCounts {
+    /// Accumulates the counts of another tensor or component, such as another
+    /// term of a lazy tensor sum, saturating at `usize::MAX`.
+    fn add_assign(&mut self, other: Self) {
+        self.symbolic = self.symbolic.saturating_add(other.symbolic);
+        self.protected = self.protected.saturating_add(other.protected);
+        self.numeric = self.numeric.saturating_add(other.numeric);
+        self.zero = self.zero.saturating_add(other.zero);
+        self.bytes = self.bytes.saturating_add(other.bytes);
+        self.max_bytes = self.max_bytes.max(other.max_bytes);
+    }
 }
 
 pub trait TensorScalarStoreMapping: Sized {
@@ -368,6 +570,11 @@ impl<T, S> TensorScalarStore for NetworkStore<T, S> {
 
     fn n_scalars(&self) -> usize {
         self.scalar.len()
+    }
+
+    fn truncate_scalars(&mut self, len: usize) {
+        self.scalar.truncate(len);
+        self.scalar_aliases.truncate(len);
     }
 
     fn extend(&mut self, other: Self) {

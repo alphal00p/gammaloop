@@ -180,8 +180,10 @@ and `1/n` for cyclic rotations.
 - `Tensor` owns dense or sparse data with a `TensorExpression` as its exact structure.
   Register a named tensor in a `TensorLibrary` for reuse by symbolic networks.
 - `TensorNetwork` owns an expression graph. `ExecutionMode` selects the rewrite strategy:
-  one smallest-degree rewrite per step, scalar work only, or the general smallest-degree strategy.
-  Use `n_steps`, not the mode, to bound how many execution steps run.
+  one tensor pair per step, scalar work only, or complete products; `ContractionOrder`
+  selects which pair is contracted first. Use `n_steps`, not the mode, to bound how many
+  execution steps run. `to_factorized()` and `to_shared()` return the terminal
+  `FactorizedTensor` and `SharedTensor` forms described under execution.
 - `TensorEvaluator` substitutes repeated numerical parameter batches into a symbolic tensor;
   its compiled counterpart owns the generated native evaluator.
 
@@ -515,6 +517,93 @@ one native Single step, including the executor's normal preprocessing. Self trac
 can therefore run before a reported ready operation. Repeat `step`, inspect or display
 the returned network, or execute it to completion.
 
+=== Contraction order and parallel execution
+
+Every executing method takes a keyword-only `order`: a `ContractionOrder` or its name.
+The orders are greedy pair scores, recomputed after every contraction:
+
+- `IntermediateCost` (`"intermediate_cost"`) estimates the symbolic size of each
+  intermediate result. It is the default of `execute()`, `to_tensor()` and
+  `to_factorized()`.
+- `ResultRank` (`"result_rank"`) prefers results with fewer free axes.
+- `SmallestDegree` (`"smallest_degree"`) prefers pairs sharing the fewest axes. It is the
+  default of `ExecutionMode.Single` and `step()`.
+- `DagWork` (`"dag_work"`) estimates the work a result adds to the shared expression
+  graph. It is the default of `to_shared()`.
+
+`ExecutionMode.Single` contracts one tensor pair with any order. With `n_steps`, an execution
+round stops after the first ready operation it rewrites, so it advances one product rather
+than every ready one.
+`parallel=True` evaluates independent ready operations concurrently; it applies to
+`ExecutionMode.All` without `n_steps` (and to `to_tensor()`), and raises `ValueError`
+otherwise, as in `step(parallel=True)`. Execution releases the GIL, so the Python callbacks
+of a `TensorFunctionLibrary` may run on worker threads, one at a time.
+`ExecutionMode.Scalar` contracts no tensor pairs and rejects an `order`.
+The order changes the cost and the algebraic form of symbolic components, not their value.
+
+// docs-example: compile
+```python
+from symbolica.community.tensor import ContractionOrder, ExecutionMode, Representation, Tensor, TensorName
+
+rep = Representation.euc(2)
+M = Tensor.dense(TensorName("M")(rep, rep), [1.0, 2.0, 3.0, 4.0])
+chain = M("i", "j") * M("j", "k") * M("k", "l")
+assert chain.to_tensor(order=ContractionOrder.ResultRank, parallel=True)[0, 0] == 37.0
+chain.execute(n_steps=1, mode=ExecutionMode.Single, order="dag_work")
+assert not chain.status.complete
+```
+
+=== Factorized and shared results
+
+`network.to_factorized(...)` evaluates a copy but contracts each connected component of the
+root product separately. The returned `FactorizedTensor` holds the contracted `factors` with
+open axes and one `scale` collecting the scalar operands, the components that close into
+scalars, and rank-zero tensors; a scalar result therefore has no factors. `materialize()`
+builds the exterior product times the scale, which is the tensor of `to_tensor()` with the same
+dense or sparse storage; keeping the factors apart avoids that product, whose size multiplies
+the factor sizes. The factor order is unspecified: `factor_axes` lists, for each factor, the
+positions of its axes in `network.axes`, which locate it even when its axes are unresolved.
+Each factor keeps the labels and relative order of those axes, and its expression is the
+reserved `spenso::factor(position, ...)`; the module declares that head when it is imported.
+Factors stay apart only for exact symbolic or rational components; floating-point components
+are contracted into one factor, since reassociating them could change rounding.
+
+`network.to_shared(...)` evaluates a copy while replacing every large subexpression that the
+components would repeat by a handle `spenso::scalar(n)`. The returned `SharedTensor` holds
+the components with handles (`tensor`), the handle bodies in dependency order
+(`definitions`), and `SharingStats`; `resolve()` substitutes the bodies back. `min_bytes`
+(default 256) is the minimum encoded size of a shared subexpression, and `protected` lists
+variables or function heads whose enclosing subexpressions stay visible. Numeric
+components are never shared, and sharing execution is sequential.
+
+// docs-example: compile
+```python
+from symbolica import S
+from symbolica.community.tensor import Representation, Tensor, TensorName
+
+rep = Representation.euc(2)
+u = Tensor.dense(TensorName("u")(rep), [S("x"), S("y")])
+network = u("i") * u("i") * u("j") * u("k")
+factorized = network.to_factorized()
+assert len(factorized) == 2 and factorized.scale == S("x") ** 2 + S("y") ** 2
+assert sorted(factorized.factor_axes) == [(0,), (1,)]
+assert (factorized.materialize()[0, 1] - network.to_tensor()[0, 1]).expand() == 0
+
+
+def entries(name):
+    return [S(f"{name}{n}") + S("x") * S(f"{name}{n + 1}") for n in range(4)]
+
+
+a = Tensor.dense(TensorName("a")(rep, rep), entries("a"))
+b = Tensor.dense(TensorName("b")(rep, rep), entries("b"))
+chain = a("i", "j") * b("j", "k") * a("k", "l") * b("l", "m")
+shared = chain.to_shared(min_bytes=32)
+assert len(shared.definitions) == shared.stats.retained > 0
+for handle, body in shared.definitions:
+    print(handle, "=", body)
+assert (shared.resolve()[1, 1] - chain.to_tensor()[1, 1]).expand() == 0
+```
+
 `expression.contract(...)` performs structural contractions and optional
 chain or trace collection without evaluating algebraic identities. Independently,
 `expression.simplify_algebra(...)` selects gamma, color, and epsilon families
@@ -737,14 +826,15 @@ representations. Its Print tab shows text, Typst and LaTeX output calls.
 the existing display options. Large catalogues show a bounded preview while
 `keys()` and `items()` continue to expose every stored entry.
 
-`ExecutionMode.Single` selects the smallest-degree single-rewrite strategy, but execution still
+`ExecutionMode.Single` contracts one tensor pair per step, but execution still
 continues while work remains unless it is bounded; use `n_steps=1` to inspect exactly one step.
 `Scalar` processes scalar work while retaining tensor structure, and `All` attempts the complete
 available execution. A successful `execute()` does not make `result_scalar()` appropriate for a tensor result; choose
 `result_tensor()` or `result_scalar()` according to the remaining structure. Exact behavior is
 linked from #link("reference/python/spynso3/TensorNetwork/#exports-tensornetwork-execute-method")[`execute`],
 #link("reference/python/spynso3/TensorNetwork/#exports-tensornetwork-result-tensor-method")[`result_tensor`],
-and #link("reference/python/spynso3/ExecutionMode/")[`ExecutionMode`].
+#link("reference/python/spynso3/ExecutionMode/")[`ExecutionMode`], and
+#link("reference/python/spynso3/ContractionOrder/")[`ContractionOrder`].
 
 #callout("Interpret a network failure by ownership", [
   A missing-library error means a symbolic tensor name has no registered data. A result-kind

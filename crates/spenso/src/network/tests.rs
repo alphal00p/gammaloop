@@ -1675,9 +1675,7 @@ fn in_place_product_rewrites_follow_operands_across_node_compaction() {
     use crate::network::library::panicing::ErroringLibrary;
     use crate::network::library::{DummyLibrary, DummyLibraryTensor};
     use crate::network::store::NetworkStore;
-    use crate::network::{
-        ExecutionResult, Network, Sequential, SmallestDegree, SmallestDegreeIter,
-    };
+    use crate::network::{ExecutionResult, Incremental, Network, Sequential, SmallestDegree};
     use crate::structure::OrderedStructure;
     use crate::structure::representation::{Euclidean, RepName};
     use crate::tensors::data::DenseTensor;
@@ -1719,7 +1717,9 @@ fn in_place_product_rewrites_follow_operands_across_node_compaction() {
     };
     let mut actual = original;
     actual
-        .execute::<Sequential, SmallestDegreeIter<16>, LibTensor, Lib, FnLib>(&lib, &fn_lib)
+        .execute::<Sequential, Incremental<SmallestDegree, 16>, LibTensor, Lib, FnLib>(
+            &lib, &fn_lib,
+        )
         .unwrap();
     let ExecutionResult::Val(actual) = actual.result_tensor::<LibTensor, Lib>(&lib).unwrap() else {
         panic!("expected the tensor with the open chain end");
@@ -2521,12 +2521,15 @@ fn incompatible_network_state_additions_still_panic() {
 mod reindex_after_contraction {
     use std::collections::BTreeMap;
 
+    use crate::network::ExecutionResult;
     use crate::{
         network::{
-            ContractionStrategy, MinResultRank, Network, NetworkLeaf, NetworkNode, ProductPairs,
-            Sequential, SequentialExtract, SequentialRef, SingleSmallestDegree, SmallestDegree,
-            Steps, TensorNetworkError,
-            graph::{NetworkGraph, NetworkGraphError, NetworkOperation},
+            ContractionStrategy, Incremental, MinDagWork, MinIntermediateCost, MinResultRank,
+            Network, NetworkLeaf, NetworkNode, OperandId, ProductContraction, ProductPairs,
+            Sequential, SequentialExtract, SequentialRef, SmallestDegree, Steps,
+            TensorNetworkError,
+            contract::structures_violate_merge_slot_invariants,
+            graph::{NMul, NetworkGraph, NetworkGraphError, NetworkOperation},
             library::{
                 DummyKey, DummyLibrary, DummyLibraryTensor, FunctionLibrary, FunctionLibraryError,
                 panicing::ErroringLibrary,
@@ -2534,9 +2537,9 @@ mod reindex_after_contraction {
             store::NetworkStore,
         },
         structure::{
-            OrderedStructure, StructureError, TensorStructure,
+            OrderedStructure, StructureContract, StructureError, TensorStructure,
             abstract_index::AbstractIndex,
-            representation::{Euclidean, LibraryRep, LibrarySlot, RepName},
+            representation::{Euclidean, LibraryRep, LibrarySlot, Lorentz, RepName},
             slot::IsAbstractSlot,
         },
         tensors::data::{DenseTensor, GetTensorData, SetTensorData},
@@ -3260,7 +3263,7 @@ mod reindex_after_contraction {
         let pair = || dense(&[a, a, b], |_| 2.) * dense(&[b, c], |_| 3.);
         let step = |network: &mut Net| {
             network
-                .execute::<Steps<1>, SingleSmallestDegree<false>, DummyLibraryTensor<Tensor>, _, _>(
+                .execute::<Steps<1>, Incremental, DummyLibraryTensor<Tensor>, _, _>(
                     &DummyLibrary::<Tensor, DummyKey>::new(),
                     &ErroringLibrary::<DummyKey>::new(),
                 )
@@ -3281,6 +3284,15 @@ mod reindex_after_contraction {
         assert!(three.graph.result().is_err());
         step(&mut three);
         assert_components(&three, &components(4, 240.));
+
+        // `Incremental<SmallestDegree, 1>` folds scalars before and after its
+        // single pair rewrite, so `2 * A(i) * B(i)` completes in one step.
+        let mut scaled_pair = Net::from_scalar(2.0) * dense(&[a], |_| 3.0) * dense(&[a], |_| 5.0);
+        step(&mut scaled_pair);
+        let ExecutionResult::Val(value) = scaled_pair.result_scalar().unwrap() else {
+            panic!("expected scalar result after one Incremental<SmallestDegree, 1> step");
+        };
+        assert_eq!(*value, 60.0);
     }
 
     /// Parallel execution traces summand self-loops before merging the sum,
@@ -3311,6 +3323,456 @@ mod reindex_after_contraction {
         execute_parallel(&mut network);
         assert_components(&network, &expected);
     }
+
+    /// A plan recorded on the flat product `A[i,x,y] B[i,j] C[k,j]` contracts
+    /// the lowest-rank pair `B C` first. Relabelling the free port `k` to `i`
+    /// keeps the graph signature but makes `B C` match `i` and `j` while the
+    /// graph joins them only through `j`, so replay must reject that pair as
+    /// fresh selection does and still return `A`, not `2 A`.
+    #[test]
+    fn replay_rejects_pairs_that_sum_a_relabelled_free_port() {
+        let [i, x, y, j, k] = [1, 2, 3, 4, 5].map(slot);
+        let a = |l: &BTreeMap<usize, usize>| {
+            1.0 + 2.0 * l[&1] as f64 + 3.0 * l[&2] as f64 + 5.0 * l[&3] as f64
+        };
+        let identity = |first: usize, second: usize| {
+            move |l: &BTreeMap<usize, usize>| f64::from(u8::from(l[&first] == l[&second]))
+        };
+        let flat = || {
+            let mut network = dense(&[i, x, y], a)
+                * dense(&[i, j], identity(1, 4))
+                * dense(&[k, j], identity(5, 4));
+            network.merge_ops();
+            network
+        };
+        let lib = DummyLibrary::<Tensor, DummyKey>::new();
+        let functions = ErroringLibrary::<DummyKey>::new();
+        let plan = flat()
+            .execute_recorded::<MinResultRank, DummyLibraryTensor<Tensor>, _, _>(&lib, &functions)
+            .unwrap();
+        let template = flat();
+        let product = plan
+            .batches
+            .iter()
+            .flatten()
+            .find(|planned| !planned.pairs.as_slice().is_empty())
+            .unwrap();
+        let first_ranks = product.pairs.as_slice()[0].map(|id| {
+            let child = product.operation.children()[id.as_index()];
+            template.graph.slots(child).len()
+        });
+        assert_eq!(first_ranks, [2, 2], "the plan contracts `B C` first");
+
+        let relabelled = || flat().reindex_ports(&[(k, i)]).unwrap();
+        let expected: Components = assignments(3)
+            .map(|values| {
+                let labels = BTreeMap::from([(1, values[0]), (2, values[1]), (3, values[2])]);
+                (labelled(&[i, x, y], &values), a(&labels))
+            })
+            .collect();
+        let mut fresh = relabelled();
+        fresh
+            .execute::<Sequential, MinResultRank, DummyLibraryTensor<Tensor>, _, _>(
+                &lib, &functions,
+            )
+            .unwrap();
+        assert_components(&fresh, &expected);
+        let mut replayed = relabelled();
+        replayed
+            .execute_with_plan::<MinResultRank, DummyLibraryTensor<Tensor>, _, _>(
+                &plan, &lib, &functions,
+            )
+            .unwrap();
+        assert_components(&replayed, &expected);
+    }
+
+    /// `D[x,j] E[i,j,y] C[i,j] A[i,x] B[i,j]` with `y` relabelled to `x`
+    /// reuses dummy labels, and contracting `A D` first leaves no completion.
+    /// Fresh selection rejects that pair; a plan replaying it must fall back
+    /// to the strategy and return the fresh result instead of stalling.
+    #[test]
+    fn replay_rejects_pairs_that_deadlock_reused_dummies() {
+        let [i, j, x, y] = [1, 2, 3, 4].map(slot);
+        let value = |weight: f64| {
+            move |l: &BTreeMap<usize, usize>| {
+                weight + l.iter().map(|(label, v)| (label * v) as f64).sum::<f64>()
+            }
+        };
+        let network = || {
+            let mut network = dense(&[x, j], value(1.0)).n_mul([
+                dense(&[i, j, y], value(2.0)),
+                dense(&[i, j], value(3.0)),
+                dense(&[i, x], value(4.0)),
+                dense(&[i, j], value(5.0)),
+            ]);
+            network.merge_ops();
+            network.reindex_ports(&[(y, x)]).unwrap()
+        };
+        let lib = DummyLibrary::<Tensor, DummyKey>::new();
+        let functions = ErroringLibrary::<DummyKey>::new();
+        let mut fresh = network();
+        let mut plan = fresh
+            .execute_recorded::<MinResultRank, DummyLibraryTensor<Tensor>, _, _>(&lib, &functions)
+            .unwrap();
+        let template = network();
+        let product = plan
+            .batches
+            .iter_mut()
+            .flatten()
+            .find(|planned| !planned.pairs.as_slice().is_empty())
+            .unwrap();
+        let operand = |mut slots: [LibrarySlot<AbstractIndex>; 2]| {
+            slots.sort();
+            let position = product
+                .operation
+                .children()
+                .iter()
+                .position(|child| {
+                    let mut child_slots = template.graph.slots(*child);
+                    child_slots.sort();
+                    child_slots == slots
+                })
+                .unwrap();
+            OperandId(u32::try_from(position).unwrap())
+        };
+        product.pairs = ProductPairs(vec![[operand([i, x]), operand([x, j])]]);
+
+        let mut replayed = network();
+        replayed
+            .execute_with_plan::<MinResultRank, DummyLibraryTensor<Tensor>, _, _>(
+                &plan, &lib, &functions,
+            )
+            .unwrap();
+        let (ExecutionResult::Val(fresh_result), ExecutionResult::Val(replayed_result)) = (
+            fresh.result_tensor(&lib).unwrap(),
+            replayed.result_tensor(&lib).unwrap(),
+        ) else {
+            panic!("both executions produce a tensor");
+        };
+        assert_eq!(replayed_result.structure, fresh_result.structure);
+        assert_eq!(replayed_result.data, fresh_result.data);
+    }
+
+    /// `A[i] B[k,i]` with `A = [1,0]` and `B = [[1,2],[3,4]]` and the free
+    /// port `k` relabelled to the dummy `i` leaves `B` with two `i` axes, of
+    /// which only one is joined to `A`. Contraction by slot label cannot tell
+    /// them apart, so fresh execution and replay of a plan recorded before the
+    /// relabelling must both refuse the pair instead of summing whichever axis
+    /// sorts first: `[1,2]` when it is the free port, `[1,3]` by luck when it
+    /// is the dummy.
+    #[test]
+    fn ambiguous_matched_axis_after_relabelling_is_refused() {
+        for (dummy, free) in [(2, 1), (1, 2)] {
+            let [i, k] = [dummy, free].map(slot);
+            let flat = || {
+                let mut network = dense(&[i], move |l| f64::from(u8::from(l[&dummy] == 0)))
+                    * dense(&[k, i], move |l| {
+                        1.0 + l[&dummy] as f64 + 2.0 * l[&free] as f64
+                    });
+                network.merge_ops();
+                network
+            };
+            let relabelled = || flat().reindex_ports(&[(k, i)]).unwrap();
+            let lib = DummyLibrary::<Tensor, DummyKey>::new();
+            let functions = ErroringLibrary::<DummyKey>::new();
+            let plan = flat()
+                .execute_recorded::<MinResultRank, DummyLibraryTensor<Tensor>, _, _>(
+                    &lib, &functions,
+                )
+                .unwrap();
+            assert!(
+                plan.batches
+                    .iter()
+                    .flatten()
+                    .any(|planned| !planned.pairs.as_slice().is_empty()),
+                "the plan records the pair `A B`"
+            );
+
+            let fresh_rank = relabelled()
+                .execute::<Sequential, MinResultRank, DummyLibraryTensor<Tensor>, _, _>(
+                    &lib, &functions,
+                );
+            let fresh_degree = relabelled()
+                .execute::<Sequential, SmallestDegree, DummyLibraryTensor<Tensor>, _, _>(
+                    &lib, &functions,
+                );
+            let replayed = relabelled()
+                .execute_with_plan::<MinResultRank, DummyLibraryTensor<Tensor>, _, _>(
+                    &plan, &lib, &functions,
+                );
+            for (name, outcome) in [
+                ("fresh MinResultRank", fresh_rank),
+                ("fresh SmallestDegree", fresh_degree),
+                ("replay", replayed),
+            ] {
+                let Err(error) = outcome else {
+                    panic!("{name} contracted an ambiguous axis (dummy {dummy}, free {free})");
+                };
+                assert!(
+                    error.to_string().contains("did not collapse to one leaf"),
+                    "{name}: unexpected error {error}"
+                );
+            }
+        }
+    }
+
+    /// Contracts the pair of largest matching degree that
+    /// [`ProductContraction::best_tensor_pair_by`] selects until none is left,
+    /// as a custom strategy built on the public pair selector would.
+    struct MaxDegreeByTensor;
+
+    impl
+        ContractionStrategy<
+            NetworkStore<Tensor, f64>,
+            DummyLibrary<Tensor, DummyKey>,
+            DummyKey,
+            DummyKey,
+            AbstractIndex,
+        > for MaxDegreeByTensor
+    {
+        fn contract(
+            store: &mut NetworkStore<Tensor, f64>,
+            graph: &NetworkGraph<DummyKey, DummyKey>,
+            operation: &NetworkOperation<DummyKey>,
+            library: &DummyLibrary<Tensor, DummyKey>,
+            _replay: Option<&ProductPairs>,
+            _record: Option<&mut ProductPairs>,
+        ) -> Result<NetworkLeaf<DummyKey>, TensorNetworkError<DummyKey, DummyKey>> {
+            let mut product = ProductContraction::from_operation(graph, operation)?;
+            while let Some((left, right, _, _)) =
+                product.best_tensor_pair_by::<_, u32, true>(store, |_, _, degree, _, _| degree)
+            {
+                product.contract_pair::<DummyLibraryTensor<Tensor>, Tensor, _, f64, (), _, _>(
+                    left, right, store, graph, library,
+                )?;
+            }
+            product
+                .finish::<DummyLibraryTensor<Tensor>, Tensor, _, f64, _, _>(store, graph, library)
+        }
+    }
+
+    /// `A[i] B[k,i]` with `A = [1,0]` and `B = [[1,2],[3,4]]` contracts to
+    /// `[1,3]`. After the free port `k` is relabelled to the dummy `i`, the
+    /// public [`ProductContraction::best_tensor_pair_by`] must not offer the
+    /// ambiguous pair to a custom strategy, which would otherwise contract the
+    /// free axis and return `[1,2]`.
+    #[test]
+    fn best_tensor_pair_by_refuses_ambiguous_matched_axis() {
+        for (dummy, free) in [(2, 1), (1, 2)] {
+            let [i, k] = [dummy, free].map(slot);
+            let flat = || {
+                let mut network = dense(&[i], move |l| f64::from(u8::from(l[&dummy] == 0)))
+                    * dense(&[k, i], move |l| {
+                        1.0 + l[&dummy] as f64 + 2.0 * l[&free] as f64
+                    });
+                network.merge_ops();
+                network
+            };
+            let lib = DummyLibrary::<Tensor, DummyKey>::new();
+            let functions = ErroringLibrary::<DummyKey>::new();
+
+            let mut unambiguous = flat();
+            unambiguous
+                .execute::<Sequential, MaxDegreeByTensor, DummyLibraryTensor<Tensor>, _, _>(
+                    &lib, &functions,
+                )
+                .unwrap();
+            let expected: Components = (0..2)
+                .map(|value| {
+                    (
+                        vec![(AbstractIndex::from(free), value)],
+                        1.0 + 2.0 * value as f64,
+                    )
+                })
+                .collect();
+            assert_components(&unambiguous, &expected);
+
+            let outcome = flat()
+                .reindex_ports(&[(k, i)])
+                .unwrap()
+                .execute::<Sequential, MaxDegreeByTensor, DummyLibraryTensor<Tensor>, _, _>(
+                    &lib, &functions,
+                );
+            let Err(error) = outcome else {
+                panic!(
+                    "best_tensor_pair_by offered an ambiguous axis (dummy {dummy}, free {free})"
+                );
+            };
+            assert!(
+                error.to_string().contains("did not collapse to one leaf"),
+                "unexpected error {error}"
+            );
+        }
+    }
+
+    fn lorentz(index: usize) -> LibrarySlot<AbstractIndex> {
+        Lorentz {}
+            .new_slot::<AbstractIndex, _, _>(2, index)
+            .to_lib()
+    }
+
+    fn lorentz_dual(index: usize) -> LibrarySlot<AbstractIndex> {
+        Lorentz {}
+            .dual()
+            .new_slot::<AbstractIndex, _, _>(2, index)
+            .to_lib()
+    }
+
+    fn dummy(index: usize) -> LibrarySlot<AbstractIndex> {
+        LibraryRep::Dummy.new_slot::<AbstractIndex, _, _>(2, index)
+    }
+
+    /// The merge preconditions of [`OrderedStructure`] forbid an operand that
+    /// repeats a non-self-dual slot or carries a self-matching self-dual slot
+    /// three times, and operands that share a slot that does not match itself.
+    /// They accept a self-traceable pair of opposite variance, a repeated
+    /// self-dual slot, and any number of equal `Dummy` slots, which are
+    /// self-dual but match no slot, on one operand.
+    #[test]
+    fn merge_slot_invariants_follow_ordered_structure_merge() {
+        let structure =
+            |slots: Vec<LibrarySlot<AbstractIndex>>| OrderedStructure::new(slots).into_canonical();
+        let other = structure(vec![slot(3)]);
+        for slots in [
+            vec![lorentz(2), lorentz_dual(2)],
+            vec![slot(2), slot(2)],
+            vec![lorentz(1), lorentz(2)],
+            vec![dummy(2), dummy(2)],
+            vec![dummy(2), dummy(2), dummy(2)],
+        ] {
+            let operand = structure(slots);
+            assert!(!structures_violate_merge_slot_invariants(&operand, &other));
+            assert!(!structures_violate_merge_slot_invariants(&other, &operand));
+            operand.merge(&other).unwrap();
+            other.merge(&operand).unwrap();
+        }
+        for slots in [
+            vec![lorentz(2), lorentz(2)],
+            vec![lorentz_dual(2), lorentz_dual(2)],
+            vec![slot(2), slot(2), slot(2)],
+        ] {
+            let operand = structure(slots);
+            assert!(structures_violate_merge_slot_invariants(&operand, &other));
+            assert!(structures_violate_merge_slot_invariants(&other, &operand));
+        }
+        for (left, right) in [
+            (vec![lorentz(2)], vec![lorentz(2), slot(3)]),
+            (vec![dummy(2)], vec![dummy(2)]),
+            (vec![dummy(2), dummy(2)], vec![dummy(2), slot(3)]),
+        ] {
+            let (left, right) = (structure(left), structure(right));
+            assert!(structures_violate_merge_slot_invariants(&left, &right));
+            assert!(structures_violate_merge_slot_invariants(&right, &left));
+        }
+    }
+
+    /// `A[i-] B[k+,i+] C[j]` with the free Lorentz port `k+` relabelled to
+    /// the dummy `i+` leaves `B` with the slot `i+` twice. Every strategy must
+    /// refuse each pair with `B`, including the disjoint exterior pair `B C`
+    /// whose merge would break the strictly increasing base slots that
+    /// [`OrderedStructure`] merging asserts, and return an error instead of
+    /// panicking.
+    #[test]
+    fn repeated_non_self_dual_slot_after_relabelling_is_refused() {
+        let [i, k, j] = [2, 1, 3];
+        let flat = || {
+            let mut network = dense(&[lorentz_dual(i)], |l| 1.0 + l[&2] as f64)
+                * dense(&[lorentz(k), lorentz(i)], |l| {
+                    1.0 + l[&2] as f64 + 2.0 * l[&1] as f64
+                })
+                * dense(&[slot(j)], |l| 3.0 + l[&3] as f64);
+            network.merge_ops();
+            network
+        };
+        let relabelled = || flat().reindex_ports(&[(lorentz(k), lorentz(i))]).unwrap();
+        let lib = DummyLibrary::<Tensor, DummyKey>::new();
+        let functions = ErroringLibrary::<DummyKey>::new();
+
+        let mut unambiguous = flat();
+        unambiguous
+            .execute::<Sequential, MinResultRank, DummyLibraryTensor<Tensor>, _, _>(
+                &lib, &functions,
+            )
+            .unwrap();
+
+        let outcomes = [
+            (
+                "MinResultRank",
+                relabelled()
+                    .execute::<Sequential, MinResultRank, DummyLibraryTensor<Tensor>, _, _>(
+                        &lib, &functions,
+                    ),
+            ),
+            (
+                "MinIntermediateCost",
+                relabelled()
+                    .execute::<Sequential, MinIntermediateCost, DummyLibraryTensor<Tensor>, _, _>(
+                        &lib, &functions,
+                    ),
+            ),
+            (
+                "MinDagWork",
+                relabelled().execute::<Sequential, MinDagWork, DummyLibraryTensor<Tensor>, _, _>(
+                    &lib, &functions,
+                ),
+            ),
+            (
+                "SmallestDegree",
+                relabelled()
+                    .execute::<Sequential, SmallestDegree, DummyLibraryTensor<Tensor>, _, _>(
+                        &lib, &functions,
+                    ),
+            ),
+            (
+                "MaxDegreeByTensor",
+                relabelled()
+                    .execute::<Sequential, MaxDegreeByTensor, DummyLibraryTensor<Tensor>, _, _>(
+                        &lib, &functions,
+                    ),
+            ),
+        ];
+        for (name, outcome) in outcomes {
+            let Err(error) = outcome else {
+                panic!("{name} contracted an operand that repeats `i+`");
+            };
+            assert!(
+                error.to_string().contains("did not collapse to one leaf"),
+                "{name}: unexpected error {error}"
+            );
+        }
+
+        for (name, outcome) in [
+            (
+                "factorized MinResultRank",
+                relabelled()
+                    .execute_factorized::<MinResultRank, DummyLibraryTensor<Tensor>, _, _>(
+                        &lib, &functions,
+                    )
+                    .map(|_| ()),
+            ),
+            (
+                "factorized MinIntermediateCost",
+                relabelled()
+                    .execute_factorized::<MinIntermediateCost, DummyLibraryTensor<Tensor>, _, _>(
+                        &lib, &functions,
+                    )
+                    .map(|_| ()),
+            ),
+            (
+                "factorized MinDagWork",
+                relabelled()
+                    .execute_factorized::<MinDagWork, DummyLibraryTensor<Tensor>, _, _>(
+                        &lib, &functions,
+                    )
+                    .map(|_| ()),
+            ),
+        ] {
+            assert!(
+                outcome.is_err(),
+                "{name} contracted an operand that repeats `i+`"
+            );
+        }
+    }
 }
 
 /// Recording and replaying [`ExecutionPlan`]s.
@@ -3324,10 +3786,9 @@ mod execution_plan {
     use crate::network::library::{DummyKey, DummyLibrary, DummyLibraryTensor};
     use crate::network::store::NetworkStore;
     use crate::network::{
-        ContractionStrategy, ExecutionPlan, ExecutionResult, MinIntermediateCost, MinResultRank,
-        Network, NetworkLeaf, NetworkNode, NetworkOp, OperandId, PAIR_SCORE_SPARSE_ATOM_AWARE,
-        ProductContraction, ProductPairs, Sequential, SmallestDegree, SmallestDegreeIter,
-        TensorNetworkError,
+        ContractionStrategy, ExecutionPlan, ExecutionResult, Incremental, MinIntermediateCost,
+        MinResultRank, Network, NetworkLeaf, NetworkNode, NetworkOp, OperandId, ProductContraction,
+        ProductPairs, Sequential, SmallestDegree, TensorNetworkError,
     };
     use crate::structure::OrderedStructure;
     use crate::structure::abstract_index::AbstractIndex;
@@ -3554,7 +4015,7 @@ mod execution_plan {
             let mut product = ProductContraction::from_operation(graph, operation)?
                 .with_pair_logging(record.is_some());
             if let Some(replay) = replay {
-                product.replay::<LibTensor, Tensor, Lib, f64, (), (), DummyKey, Store>(
+                product.replay::<LibTensor, Tensor, Lib, f64, (), DummyKey, Store>(
                     replay, executor, graph, lib,
                 )?;
             }
@@ -3567,11 +4028,9 @@ mod execution_plan {
                 Lib,
                 f64,
                 (),
-                (),
                 DummyKey,
                 Store,
-                PAIR_SCORE_SPARSE_ATOM_AWARE,
-                20_000,
+                MinResultRank,
             >(executor, graph, lib)?
             {
                 FALLBACK_SCORES.fetch_add(1, Ordering::Relaxed);
@@ -3585,11 +4044,9 @@ mod execution_plan {
                 Lib,
                 f64,
                 (),
-                (),
                 DummyKey,
                 Store,
-                PAIR_SCORE_SPARSE_ATOM_AWARE,
-                20_000,
+                MinResultRank,
             >(executor, graph, lib)?
             {
                 FALLBACK_SCORES.fetch_add(1, Ordering::Relaxed);
@@ -3672,14 +4129,14 @@ mod execution_plan {
             Err(TensorNetworkError::ExecutionPlanMismatch)
         ));
         assert!(matches!(
-            network().execute_recorded::<SmallestDegreeIter<1>, LibTensor, Lib, FnLib>(
+            network().execute_recorded::<Incremental<SmallestDegree, 1>, LibTensor, Lib, FnLib>(
                 &Lib::new(),
                 &FnLib::new()
             ),
             Err(TensorNetworkError::UnsupportedPlanStrategy)
         ));
         assert!(matches!(
-            network().execute_with_plan::<SmallestDegreeIter<1>, LibTensor, Lib, FnLib>(
+            network().execute_with_plan::<Incremental<SmallestDegree, 1>, LibTensor, Lib, FnLib>(
                 &plan,
                 &Lib::new(),
                 &FnLib::new()
@@ -3883,9 +4340,7 @@ mod modular_network {
     use crate::network::parsing::{ParseSettings, ShadowedStructure, StrictTensorFilter};
     use crate::network::store::{NetworkStore, TensorScalarStoreMapping};
     use crate::network::tags::SPENSO_TAG;
-    use crate::network::{
-        MinIntermediateCost, MinResultRankWith, Network, PAIR_SCORE_ENTRY_AWARE, Sequential,
-    };
+    use crate::network::{MinIntermediateCost, MinResultRank, Network, Sequential};
     use crate::structure::abstract_index::AbstractIndex;
     use crate::structure::representation::{
         Euclidean, LibraryRep, Minkowski, RepName, Representation,
@@ -3902,7 +4357,7 @@ mod modular_network {
     type ResidueTensor = DataTensor<Residue, Structure>;
     type ResidueLibrary = TensorLibrary<DataTensor<Residue, Key>, AbstractIndex>;
     type ResidueNetwork = Network<NetworkStore<ResidueTensor, Residue>, Key, Symbol>;
-    type Contraction = MinResultRankWith<PAIR_SCORE_ENTRY_AWARE>;
+    type Contraction = MinResultRank;
 
     fn complex(re: i64, im: i64) -> Atom {
         Atom::num(re) + Atom::i() * im

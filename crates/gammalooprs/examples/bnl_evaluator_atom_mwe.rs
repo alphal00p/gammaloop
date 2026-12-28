@@ -24,9 +24,7 @@ use spenso::network::parsing::{
 };
 use spenso::network::store::NetworkStore;
 use spenso::network::{
-    DEFAULT_EXACT_JOIN_LIMIT, ExecutionResult, MinIntermediateCost, MinResultRank,
-    MinResultRankWith, Network, PAIR_SCORE_ATOM_AWARE, PAIR_SCORE_ENTRY_AWARE,
-    PAIR_SCORE_RESULT_RANK_ONLY, ScalarAliases, Sequential, SmallestDegree,
+    ExecutionMode, ExecutionResult, Network, ScalarAliases, Sequential, SmallestDegree,
 };
 use spenso::shadowing::TensorCollectExt;
 use spenso::shadowing::symbolica_utils::LogPrint;
@@ -37,48 +35,6 @@ use symbolica::parser::ParseSettings as SymbolicaParseSettings;
 use symbolica::wrap_input;
 use tabled::builder::Builder;
 use tabled::settings::Style;
-
-macro_rules! execute_concrete_network {
-    ($net:expr, $order:expr) => {
-        match $order {
-            TensorNetworkContractionOrder::IntermediateCost => $net.execute::<
-                Sequential,
-                MinIntermediateCost,
-                _,
-                _,
-                _,
-            >(TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()),
-            TensorNetworkContractionOrder::SparseAtomAware => $net.execute::<
-                Sequential,
-                MinResultRank,
-                _,
-                _,
-                _,
-            >(TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()),
-            TensorNetworkContractionOrder::AtomAware => $net.execute::<
-                Sequential,
-                MinResultRankWith<{ PAIR_SCORE_ATOM_AWARE }, { DEFAULT_EXACT_JOIN_LIMIT }>,
-                _,
-                _,
-                _,
-            >(TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()),
-            TensorNetworkContractionOrder::ResultRankOnly => $net.execute::<
-                Sequential,
-                MinResultRankWith<{ PAIR_SCORE_RESULT_RANK_ONLY }, { DEFAULT_EXACT_JOIN_LIMIT }>,
-                _,
-                _,
-                _,
-            >(TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()),
-            TensorNetworkContractionOrder::EntryAware => $net.execute::<
-                Sequential,
-                MinResultRankWith<{ PAIR_SCORE_ENTRY_AWARE }, { DEFAULT_EXACT_JOIN_LIMIT }>,
-                _,
-                _,
-                _,
-            >(TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()),
-        }
-    };
-}
 
 #[derive(Debug, Clone, Copy)]
 enum TermSelection {
@@ -402,8 +358,13 @@ fn main() -> Result<()> {
     print_metric_table("network_execute", [("status", "start".to_owned())]);
     io::stdout().flush()?;
     let execute_started = Instant::now();
-    execute_concrete_network!(net, config.contraction_order)
-        .wrap_err("failed to execute evaluator atom tensor network")?;
+    net.execute_with_order(
+        ExecutionMode::Sequential,
+        config.contraction_order.into(),
+        TENSORLIB.read().unwrap().deref(),
+        FUN_LIB.deref(),
+    )
+    .wrap_err("failed to execute evaluator atom tensor network")?;
     let execute_elapsed = execute_started.elapsed();
     print_metric_table(
         "network_execute",
@@ -610,7 +571,7 @@ impl Config {
                 "--contraction-order" => {
                     let Some(order) = args.next() else {
                         bail!(
-                            "--contraction-order requires intermediate-cost, sparse-atom-aware, atom-aware, result-rank-only, or entry-aware"
+                            "--contraction-order requires intermediate-cost, result-rank, smallest-degree, or dag-work"
                         );
                     };
                     contraction_order = parse_contraction_order(&order)?;
@@ -703,10 +664,9 @@ fn looks_like_selector(value: &str) -> bool {
 fn parse_contraction_order(value: &str) -> Result<TensorNetworkContractionOrder> {
     match value {
         "intermediate-cost" => Ok(TensorNetworkContractionOrder::IntermediateCost),
-        "sparse-atom-aware" => Ok(TensorNetworkContractionOrder::SparseAtomAware),
-        "atom-aware" => Ok(TensorNetworkContractionOrder::AtomAware),
-        "result-rank-only" => Ok(TensorNetworkContractionOrder::ResultRankOnly),
-        "entry-aware" => Ok(TensorNetworkContractionOrder::EntryAware),
+        "result-rank" => Ok(TensorNetworkContractionOrder::ResultRank),
+        "smallest-degree" => Ok(TensorNetworkContractionOrder::SmallestDegree),
+        "dag-work" => Ok(TensorNetworkContractionOrder::DagWork),
         _ => {
             bail!("unknown contraction order {value:?}");
         }
@@ -716,10 +676,9 @@ fn parse_contraction_order(value: &str) -> Result<TensorNetworkContractionOrder>
 fn contraction_order_label(order: TensorNetworkContractionOrder) -> &'static str {
     match order {
         TensorNetworkContractionOrder::IntermediateCost => "intermediate-cost",
-        TensorNetworkContractionOrder::SparseAtomAware => "sparse-atom-aware",
-        TensorNetworkContractionOrder::AtomAware => "atom-aware",
-        TensorNetworkContractionOrder::ResultRankOnly => "result-rank-only",
-        TensorNetworkContractionOrder::EntryAware => "entry-aware",
+        TensorNetworkContractionOrder::ResultRank => "result-rank",
+        TensorNetworkContractionOrder::SmallestDegree => "smallest-degree",
+        TensorNetworkContractionOrder::DagWork => "dag-work",
     }
 }
 
@@ -736,7 +695,7 @@ fn print_usage() {
     println!("--dump-aliased writes the post-execution aliased atom JSON dump");
     println!("--dump-scalar-aliases-md writes aliased scalar-store log_print markdown");
     println!(
-        "--contraction-order selects intermediate-cost (default), sparse-atom-aware, atom-aware, result-rank-only, or entry-aware"
+        "--contraction-order selects intermediate-cost (default), result-rank, smallest-degree, or dag-work"
     );
     println!("--symbolic-net executes a SymbolicTensor network and aliases scalar-store atoms");
     println!(
@@ -1371,7 +1330,13 @@ fn run_symbolic_then_concrete(
     print_metric_table("concrete_network_execute", [("status", "start".to_owned())]);
     io::stdout().flush()?;
     let concrete_execute_started = Instant::now();
-    execute_concrete_network!(concrete_net, config.contraction_order)
+    concrete_net
+        .execute_with_order(
+            ExecutionMode::Sequential,
+            config.contraction_order.into(),
+            TENSORLIB.read().unwrap().deref(),
+            FUN_LIB.deref(),
+        )
         .wrap_err("failed to execute concrete tensor network")?;
     let concrete_execute_elapsed = concrete_execute_started.elapsed();
     print_metric_table(
