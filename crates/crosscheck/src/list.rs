@@ -165,7 +165,8 @@ impl TryFrom<String> for Argument {
 #[serde(deny_unknown_fields)]
 pub struct Expected {
     pub file: String,
-    /// The digest of the whole output.
+    /// The digest of the whole output. Only `like` sees that an output is taken from an input: a
+    /// folder that is put together from input files, or a text that is only unpacked, passes here.
     pub sha256: Option<String>,
     /// The input to which the output must be equal.
     pub like: Option<String>,

@@ -17,7 +17,7 @@ use linnet::half_edge::{
     subgraph::{ModifySubSet, SuBitGraph},
 };
 use spenso::{
-    network::tags::SPENSO_TAG,
+    network::{library::symbolic::ETS, tags::SPENSO_TAG},
     structure::representation::{Minkowski, RepName},
 };
 use symbolica::{
@@ -27,9 +27,10 @@ use symbolica::{
 use vakint::Vakint;
 
 use crate::{
-    graph::{Graph, parse::IntoFinalizedRuntimeGraph},
+    graph::{Autogen, Graph, parse::IntoFinalizedRuntimeGraph},
     initialisation::test_initialise,
     model::Model,
+    numerator::aind::Aind,
     utils::{GS, load_generic_model},
     uv::{
         UVgenerationSettings,
@@ -38,7 +39,7 @@ use crate::{
     },
 };
 
-use super::{RStarPlan, UvChildrenRoute};
+use super::{RStarPlan, UvChildrenRoute, VacuumTopology};
 
 fn mass() -> Atom {
     Atom::var(symbol!("massive_r_regression_mass"; Scalar))
@@ -276,30 +277,45 @@ fn assert_identity_with_numerators(case: StressCase) -> Result<()> {
 /// streamed result goes on: the forest and R* poles are computed from the
 /// linearised factor-by-factor routing. Returns the stream checks per stage.
 fn assert_identity_with_numerators_linearized(case: StressCase) -> Result<CheckTally> {
+    linearized(case.0, || identity_with_numerators(case))
+}
+
+fn linearized(name: &str, identity: impl FnOnce() -> Result<()>) -> Result<CheckTally> {
     let (result, tally) = super::linearize::with_linearize(true, || {
         assert!(super::linearize::enabled());
-        with_algebraic_check(|| identity_with_numerators(case))
+        with_algebraic_check(identity)
     });
     result?;
     eprintln!(
-        "{}: stream checks with the linearisation on, per stage (identical, algebraic only): {tally:?}",
-        case.0
+        "{name}: stream checks with the linearisation on, per stage (identical, algebraic only): {tally:?}"
     );
     let (identical, algebraic) = tally.get("momentum_routing").copied().unwrap_or_default();
     assert!(
         identical + algebraic > 0,
-        "{}: the momentum routing was never checked",
-        case.0
+        "{name}: the momentum routing was never checked"
     );
     Ok(tally)
 }
 
-fn identity_with_numerators((name, edges, numerators): StressCase) -> Result<()> {
+fn identity_with_numerators(case: StressCase) -> Result<()> {
+    identity_of_graphs(case, true, |topology, model, attachments| {
+        topology.monomial_graph(model, &mass(), attachments)
+    })
+}
+
+/// The identity with the graph that `graph_of` makes of the topology and the
+/// attachments of a monomial. The R* route makes its graphs itself: `rstar`
+/// is only for those of [`VacuumTopology::monomial_graph`].
+fn identity_of_graphs(
+    (name, edges, numerators): StressCase,
+    rstar: bool,
+    graph_of: impl Fn(&VacuumTopology, &Model, &[Vec<usize>]) -> Result<Graph>,
+) -> Result<()> {
     test_initialise()?;
     let model = load_generic_model("scalars");
     let settings = super::tests::settings();
     let vakint = Vakint::new()?;
-    let topology = super::VacuumTopology {
+    let topology = VacuumTopology {
         name: name.into(),
         edges: edges.to_vec(),
         numerators: numerators
@@ -309,7 +325,7 @@ fn identity_with_numerators((name, edges, numerators): StressCase) -> Result<()>
     };
     let (mut poles, mut direct, mut delta_forest) = (Atom::Zero, Atom::Zero, Atom::Zero);
     for monomial in topology.numerator_monomials(&mass()) {
-        let graph = topology.monomial_graph(&model, &mass(), &monomial.attachments)?;
+        let graph = graph_of(&topology, &model, &monomial.attachments)?;
         // Massive R children (the R* route, the default, needs a massless graph).
         let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(0), &settings)?
             .with_uv_children(UvChildrenRoute::Massive);
@@ -329,9 +345,12 @@ fn identity_with_numerators((name, edges, numerators): StressCase) -> Result<()>
     }
     let direct = direct.series(GS.dim_epsilon, 0, -1)?.to_atom().expand();
     let poles = poles.series(GS.dim_epsilon, 0, -1)?.to_atom().expand();
-    let (delta_rstar, _) =
-        topology.overall_counterterm_rstar(&model, &mass(), &vakint, &settings)?;
-    for (route, delta) in [("forest", delta_forest), ("R*", delta_rstar)] {
+    let mut deltas = vec![("forest", delta_forest)];
+    if rstar {
+        let (delta, _) = topology.overall_counterterm_rstar(&model, &mass(), &vakint, &settings)?;
+        deltas.push(("R*", delta));
+    }
+    for (route, delta) in deltas {
         assert!(
             !delta.contains_symbol(GS.m_uv_vacuum),
             "{name}: Delta ({route}) depends on m_uv"
@@ -406,6 +425,49 @@ fn numerator_straddling_a_one_vertex_reducible_subgraph_linearized() -> Result<(
 #[test]
 fn numerator_straddling_a_disconnected_spinney_linearized() {
     assert_siblings_refuse(assert_identity_with_numerators_linearized(N5));
+}
+
+/// A graph of n5 with an index of its own in each bubble. The metric that joins
+/// the two is the numerator of the line `1 - 2`, which is in neither bubble.
+/// Delta by R* is not compared for this case.
+fn n5_with_two_indices(
+    topology: &VacuumTopology,
+    model: &Model,
+    attachments: &[Vec<usize>],
+) -> Result<Graph> {
+    let mut attachments = attachments.to_vec();
+    let joined = attachments[0] == [0] && attachments[2] == [0];
+    if joined {
+        attachments[2] = vec![1];
+    }
+    let mut graph = topology.monomial_graph(model, &mass(), &attachments)?;
+    if joined {
+        let slot = |factor: u16| {
+            let index: Atom = Aind::Edge(4000 + factor, 1).into();
+            Minkowski {}.new_rep(GS.dim).to_symbolic([index])
+        };
+        graph.underlying[EdgeIndex::from(4)].num =
+            Autogen::explicit(function!(ETS.metric, slot(0), slot(1)));
+    }
+    Ok(graph)
+}
+
+/// n5 ([`N5`]) with two indices, linearisation off.
+#[test]
+fn numerator_straddling_a_disconnected_spinney_with_two_indices() -> Result<()> {
+    super::linearize::with_linearize(false, || identity_of_graphs(N5, false, n5_with_two_indices))
+}
+
+/// n5 ([`N5`]) with two indices, linearisation on.
+#[test]
+fn numerator_straddling_a_disconnected_spinney_with_two_indices_linearized() -> Result<()> {
+    let tally = linearized(N5.0, || identity_of_graphs(N5, false, n5_with_two_indices))?;
+    let (_, algebraic) = tally["momentum_routing"];
+    assert!(
+        algebraic > 0,
+        "n5: the linearised momentum routing is now spelled as the whole map's; this test no longer exercises a different spelling than the off-mode test"
+    );
+    Ok(())
 }
 
 /// `power_distributions` with a line of power 0: no underflow, the absent

@@ -494,6 +494,29 @@ fn an_output_with_the_digest_of_an_input_needs_like() {
     );
 }
 
+/// So would the digest of a file or a folder in an input, which the list does not know.
+#[test]
+fn an_output_with_the_digest_of_a_part_of_an_input_is_not_run() {
+    for part in ["below/sum.json", "below"] {
+        let case = Case::new();
+        let store = case.options.inputs[0].join("store");
+        fs::create_dir_all(store.join("below")).unwrap();
+        fs::write(store.join("below/sum.json"), "1\n").unwrap();
+        let (sha256, bytes, files) = digest::folder(&store).unwrap();
+        let store_input = input("store", "")
+            .replace(&digest::sha256_of(b""), &sha256)
+            .replace("bytes = 0", &format!("bytes = {bytes}\nfiles = {files}"));
+        let digest = match part {
+            "below" => digest::folder(&store.join(part)).unwrap().0,
+            _ => digest::sha256_of(b"1\n"),
+        };
+        let by_digest = format!("expected = [{{ file = \"sum.json\", sha256 = \"{digest}\" }}]\n");
+        let entry = entry("sum", [TERMS, LOWER, ACCEPTED], &by_digest);
+        let reason = format!("`sha256` is that of {part} in the input \"store\": make it an input");
+        not_run(case.verdict(&list(&[entry + &store_input])), &reason);
+    }
+}
+
 #[test]
 fn a_program_that_ends_well_and_writes_nothing_is_different() {
     let case = Case::new();

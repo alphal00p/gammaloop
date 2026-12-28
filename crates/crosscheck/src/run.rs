@@ -1,7 +1,7 @@
 //! The run of the entries of a list.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     fs::{self, File, TryLockError},
     io::{self, Write},
@@ -520,6 +520,7 @@ impl Run<'_> {
             })?);
         }
         fs::create_dir_all(folder)?;
+        let digest_expected = entry.expected.iter().any(|e| e.sha256.is_some());
         for (input, found) in entry.inputs.iter().zip(found) {
             let copy = folder.join(&input.name);
             found.copy_to(&copy)?;
@@ -530,6 +531,23 @@ impl Run<'_> {
                     "the input {:?} changed after it was found: its copy has the digest {sha256}",
                     input.name
                 )));
+            }
+            // The list is refused if an expected digest is that of an input itself.
+            if digest_expected && input.files.is_some() {
+                let files = digest::files_below(&copy)?;
+                let parts = files.iter().flat_map(|name| Path::new(name).ancestors());
+                for part in parts.collect::<BTreeSet<_>>() {
+                    let sha256 = digest_of(&copy.join(part))?;
+                    let same = |expected: &Expected| expected.sha256.as_ref() == Some(&sha256);
+                    if entry.expected.iter().any(same) {
+                        return Err(not_run(format!(
+                            "an expected `sha256` is that of {} in the input {:?}: make it an \
+                             input of its own and use `like`",
+                            part.display(),
+                            input.name
+                        )));
+                    }
+                }
             }
         }
         for name in &entry.programs {

@@ -49,7 +49,8 @@ ultraviolet forest. They also reach calculations that do not use that scheme.
   support such graphs: they stop with `Union not implemented`, and they do not refuse a product of
   which one part is not subtracted. Use the default `hedge_poset`.
 - *Stored counterterms.* Start a new store for `DeltaBackingStore`: rows of older versions can lack
-  the product named above. The number `DELTA_SEMANTICS` in the key of a row is now 2, so the
+  the product named above, or hold a value for a graph that is refused now, since one index name
+  stands for two sums in it. The number `DELTA_SEMANTICS` in the key of a row is now 3, so the
   program does not find such rows any more.
 - *The degree of divergence when a leading power cancels.* A subgraph whose leading power of the
   loop momentum cancels between the terms of its vertices was treated as power divergent. With the

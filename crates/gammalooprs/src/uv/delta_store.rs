@@ -69,7 +69,9 @@ impl StoreMode {
 pub const KEY_FORMAT: u16 = 2;
 /// 2: the product of the counterterms of disjoint divergent loops is always in the value. Rows of
 /// semantics 1 can lack it for some numberings of the edges and are not served any more.
-pub const DELTA_SEMANTICS: u16 = 2;
+/// 3: a graph in which one index name stands for two sums has no value. Rows of semantics 2 can
+/// hold a wrong one.
+pub const DELTA_SEMANTICS: u16 = 3;
 pub const KIND_RSTAR_CHILD: &str = "rstar-child-delta";
 
 /// A stored row as the backend returns it.
