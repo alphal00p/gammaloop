@@ -1460,18 +1460,25 @@ impl SymbolicTensor<PartialStructure> {
         mode: CollectionMode,
         finalize: Option<&mut CollectionFinalizer<'_>>,
         select: impl FnMut(AtomView<'_>) -> bool,
-        step: impl FnMut(Self, bool, &mut Self) -> Result<Self>,
+        mut step: impl FnMut(Self, bool, &mut Self) -> Result<Self>,
     ) -> Result<Self> {
-        self.collect_rows(mode, finalize.map(Finalizer::WithSpectators), select, step)
+        self.collect_rows(
+            mode,
+            finalize.map(Finalizer::WithSpectators),
+            select,
+            |selected, complete, coefficient, _| step(selected, complete, coefficient),
+        )
     }
 
     /// Row kernels never receive the graph's unchanged spectator factors.
+    /// Each step may still read their expressions: the factors of the
+    /// enclosing product that no row contains, which multiply every row.
     pub(crate) fn collect_rows_with_map(
         &self,
         mode: CollectionMode,
         finalize: &mut dyn FnMut(&mut CollectionStates) -> Result<()>,
         select: impl FnMut(AtomView<'_>) -> bool,
-        step: impl FnMut(Self, bool, &mut Self) -> Result<Self>,
+        step: impl FnMut(Self, bool, &mut Self, &[AtomView<'_>]) -> Result<Self>,
     ) -> Result<Self> {
         self.collect_rows(mode, Some(Finalizer::Rows(finalize)), select, step)
     }
@@ -1481,7 +1488,7 @@ impl SymbolicTensor<PartialStructure> {
         mode: CollectionMode,
         mut finalize: Option<Finalizer<'_, '_>>,
         mut select: impl FnMut(AtomView<'_>) -> bool,
-        mut step: impl FnMut(Self, bool, &mut Self) -> Result<Self>,
+        mut step: impl FnMut(Self, bool, &mut Self, &[AtomView<'_>]) -> Result<Self>,
     ) -> Result<Self> {
         self.proofs.require_admitted()?;
         let mut input = CollectionInput::new(self, &mut select, mode);
@@ -1626,6 +1633,10 @@ impl SymbolicTensor<PartialStructure> {
             };
             factors.push((node, compiled));
         }
+        let spectator_expressions = spectators
+            .iter()
+            .map(|value| value.expression.as_view())
+            .collect::<Vec<_>>();
         let values = &input.values;
         let scalar = PartialStructure::from_logical_slots([]);
         let one = Self::from_validated_parts(Atom::one(), scalar);
@@ -1679,6 +1690,7 @@ impl SymbolicTensor<PartialStructure> {
                             monomial.clone(),
                             level + 1 == factors.len(),
                             &mut coefficient,
+                            &spectator_expressions,
                         )?
                     };
                     frontier = frontier.max(mapped.work.frontier());
@@ -4520,7 +4532,7 @@ mod tests {
                 CollectionMode::Monomials,
                 &mut |_| Ok(()),
                 select,
-                |value, _, _| Ok(value),
+                |value, _, _, _| Ok(value),
             )
             .unwrap();
         assert!(published >= 2);
@@ -5589,7 +5601,7 @@ mod planning_tests {
                 CollectionMode::Monomials,
                 &mut |_| Ok(()),
                 select,
-                |value, _, _| Ok(value),
+                |value, _, _, _| Ok(value),
             )
             .unwrap();
         assert_eq!(including_spectators - PUBLISHED_TAPE_REGIONS.get(), 2);

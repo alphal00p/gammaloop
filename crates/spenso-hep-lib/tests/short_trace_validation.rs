@@ -6,11 +6,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Once;
 
-use idenso::dirac::GammaSimplifySettings;
-use idenso::epsilon::EPSILON_SYMBOL;
+use idenso::dirac::{AGS, GammaSimplifySettings};
+use idenso::epsilon::{EPSILON_SYMBOL, EpsilonConvention};
 use idenso::representations::{self, Bispinor};
 use idenso::tensor::{AlgebraSettings, ContractSettings, SymbolicTensor};
-use idenso::{gamma, gamma5};
+use idenso::{gamma, gamma0, gamma5};
 use spenso::algebra::upgrading_arithmetic::FallibleSub;
 use spenso::iterators::IteratableTensor;
 use spenso::network::library::symbolic::{ETS, ExplicitKey, TensorLibrary};
@@ -25,7 +25,7 @@ use spenso::tensors::data::{DenseTensor, SparseOrDense};
 use spenso::tensors::parametric::{MixedTensor, ParamTensor};
 use spenso::{chain, trace};
 use spenso_hep_lib::{FUN_LIB, HepNet, HepTensor};
-use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
 use symbolica::coefficient::CoefficientView;
 use symbolica::{function, symbol};
 
@@ -773,10 +773,10 @@ enum IndexOrder {
     Reversed,
 }
 
-/// A gamma of an open chain whose repeated letters contract inside it.
+/// A gamma of a test word.
 #[derive(Clone, Copy, Debug)]
 enum ChainLetter {
-    /// A Lorentz dummy occurring twice in the chain.
+    /// A Lorentz dummy occurring twice in the chain or product.
     Summed(usize),
     /// A gamma slashed by the validation momentum with this position.
     Slash(usize),
@@ -828,6 +828,70 @@ const REPEATED_SLASHES: &[ChainLetter] =
     &[Slash(0), Slash(1), Slash(2), Slash(0), Slash(3), Slash(1)];
 const SLASHES_AROUND_A_PAIR: &[ChainLetter] =
     &[Slash(0), Summed(0), Slash(1), Slash(0), Summed(0), Slash(2)];
+/// Traces sharing two dummies, each also sharing two with the chain below.
+const TWO_TRACES: [&[ChainLetter]; 2] = [
+    &[Summed(0), Slash(0), Summed(1), Slash(1)],
+    &[
+        Summed(1),
+        Slash(2),
+        Summed(0),
+        Summed(2),
+        Slash(3),
+        Summed(3),
+    ],
+];
+const CHAIN_OF_TWO_TRACES: &[ChainLetter] = &[Summed(3), Slash(4), Summed(2)];
+/// A two-gamma trace between two traces it links.
+const THREE_TRACES: [&[ChainLetter]; 3] = [
+    &[Summed(0), Summed(1)],
+    &[Summed(1), Slash(0), Summed(2), Slash(1)],
+    &[Summed(2), Slash(2), Summed(0), Slash(3)],
+];
+/// Traces whose merged word keeps ten slashes, the shortest word whose
+/// polynomial is not unique in four dimensions.
+const TEN_SLASHES: [&[ChainLetter]; 2] = [
+    &[Summed(0), Slash(0)],
+    &[
+        Summed(0),
+        Slash(1),
+        Slash(2),
+        Slash(3),
+        Slash(4),
+        Slash(5),
+        Slash(6),
+        Slash(7),
+        Slash(8),
+        Slash(9),
+    ],
+];
+
+/// A spinor matrix around the shared gammas of an open chain.
+#[derive(Clone, Copy, Debug)]
+enum ChainMatrix {
+    Gamma0,
+    Gamma5,
+    ProjectorPlus,
+    ProjectorMinus,
+}
+
+use ChainMatrix::{Gamma0, Gamma5, ProjectorMinus, ProjectorPlus};
+
+impl ChainMatrix {
+    fn atom(self) -> Atom {
+        let projector = |symbol| {
+            FunctionBuilder::new(symbol)
+                .add_arg(Atom::var(SPENSO_TAG.chain_in))
+                .add_arg(Atom::var(SPENSO_TAG.chain_out))
+                .finish()
+        };
+        match self {
+            Self::Gamma0 => gamma0!(),
+            Self::Gamma5 => gamma5!(),
+            Self::ProjectorPlus => projector(AGS.projp),
+            Self::ProjectorMinus => projector(AGS.projm),
+        }
+    }
+}
 
 impl Dimension {
     fn symbol() -> Atom {
@@ -867,13 +931,24 @@ impl TraceEvaluation {
     }
 
     fn simplify_with(expression: &Atom, settings: GammaSimplifySettings) -> Atom {
+        Self::simplify_in(expression, settings, EpsilonConvention::default())
+    }
+
+    fn simplify_in(
+        expression: &Atom,
+        settings: GammaSimplifySettings,
+        convention: EpsilonConvention,
+    ) -> Atom {
         SymbolicTensor::infer(expression.clone())
             .unwrap()
-            .simplify_algebra(&AlgebraSettings {
-                gamma: Some(settings),
-                epsilon: true,
-                ..Default::default()
-            })
+            .simplify_algebra(
+                &AlgebraSettings {
+                    gamma: Some(settings),
+                    epsilon: true,
+                    ..Default::default()
+                }
+                .with_epsilon_convention(convention),
+            )
             .unwrap()
             .contract(ContractSettings {
                 collect_chains: false,
@@ -951,12 +1026,13 @@ impl TraceEvaluation {
         })
     }
 
-    /// `Tr(A) chain(B)`, where the open chain `B` carries the shared dummies
-    /// of `A` reversed.
+    /// `Tr(A) chain(L B R)`, where the open chain carries the shared dummies
+    /// of `A` reversed in `B`, between the spinor matrices `L` and `R`.
     fn trace_chain(
         &self,
         [trace_length, chain_length, shared]: [usize; 3],
         dimension: Dimension,
+        [before, after]: [&[ChainMatrix]; 2],
     ) -> Atom {
         let [start, end] = Self::spinor_endpoints();
         let closed = trace!(&Bispinor {}.new_rep(4); self.sharing_word(
@@ -965,13 +1041,53 @@ impl TraceEvaluation {
             0,
             IndexOrder::Forward,
         ));
-        let open = chain!(start, end; self.sharing_word(
+        let word = self.sharing_word(
             dimension,
             [chain_length, shared],
             Self::SECOND_WORD_MOMENTA,
             IndexOrder::Reversed,
-        ));
+        );
+        let open = chain!(start, end; before
+            .iter()
+            .map(|matrix| matrix.atom())
+            .chain(word)
+            .chain(after.iter().map(|matrix| matrix.atom())));
         closed * open
+    }
+
+    /// The gammas of `letters`, with slashes by the validation momenta.
+    fn word(&self, dimension: Dimension, letters: &[ChainLetter]) -> Vec<Atom> {
+        let dimension = dimension.atom();
+        let mink = symbol!("spenso::mink");
+        letters
+            .iter()
+            .map(|&letter| match letter {
+                Summed(label) => gamma!(function!(
+                    mink,
+                    &dimension,
+                    Atom::var(symbol!(format!("open_chain_validation_mu{label}")))
+                )),
+                Slash(position) => gamma!(function!(
+                    self.momenta[position].get_symbol().unwrap(),
+                    function!(mink, &dimension)
+                )),
+            })
+            .collect()
+    }
+
+    /// The four-dimensional traces of `traces` times the open chain of
+    /// `chain`, sharing their summed letters.
+    fn words(&self, traces: &[&[ChainLetter]], chain: Option<&[ChainLetter]>) -> Atom {
+        let spin = Bispinor {}.new_rep(4);
+        let [start, end] = Self::spinor_endpoints();
+        Atom::product(
+            traces
+                .iter()
+                .map(|letters| trace!(&spin; self.word(Dimension::Four, letters)))
+                .chain(
+                    chain.map(|letters| chain!(start, end; self.word(Dimension::Four, letters))),
+                ),
+        )
     }
 
     #[track_caller]
@@ -1013,7 +1129,7 @@ impl TraceEvaluation {
     /// closures of it, so no matrix error can hide orthogonally to a probe.
     fn assert_trace_chain((shape, dimension): ([usize; 3], Dimension)) {
         let evaluations = [0, 1, 2].map(Self::generic);
-        let expression = evaluations[0].trace_chain(shape, dimension);
+        let expression = evaluations[0].trace_chain(shape, dimension, [&[], &[]]);
         let simplified = Self::simplify(&expression);
         let [trace_length, chain_length, shared] = shape;
         let label =
@@ -1032,22 +1148,103 @@ impl TraceEvaluation {
         assert!(nonzero, "{label} must be nontrivial");
     }
 
+    /// Compare every spinor component of a four-dimensional trace-chain
+    /// product whose chain has spinor matrices around its shared gammas, in
+    /// both chain orderings.
+    fn assert_trace_chain_between((shape, around): ([usize; 3], [&[ChainMatrix]; 2])) {
+        let evaluations = [0, 1, 2].map(Self::generic);
+        let expression = evaluations[0].trace_chain(shape, Dimension::Four, around);
+        let [trace_length, chain_length, shared] = shape;
+        for settings in [
+            GammaSimplifySettings::repeated_pairs(),
+            GammaSimplifySettings::canonical(),
+        ] {
+            let simplified = Self::simplify_with(&expression, settings);
+            let label = format!(
+                "trace {trace_length} x chain {chain_length} around {around:?}, shared {shared}, {:?}",
+                settings.chain_ordering
+            );
+            Self::assert_rewritten(&expression, &simplified, &label);
+            let mut nonzero = false;
+            for (sample, evaluation) in evaluations.iter().enumerate() {
+                nonzero |= evaluation.assert_open_simplification(
+                    &expression,
+                    &simplified,
+                    &format!("{label}, sample {sample}"),
+                );
+            }
+            assert!(nonzero, "{label} must be nontrivial");
+        }
+    }
+
+    /// Two axial traces sharing several indices merge into ordinary traces,
+    /// so every epsilon convention gives the same epsilon-free value.
+    fn assert_coupled_axial_conventions(shape: [usize; 2]) {
+        let evaluations = [0, 1, 2].map(Self::generic);
+        let expression = evaluations[0].coupled_traces(shape, Chirality::Axial, Dimension::Four);
+        for convention in [
+            EpsilonConvention::ImaginaryMinus,
+            EpsilonConvention::ImaginaryPlus,
+            EpsilonConvention::RealPlus,
+            EpsilonConvention::RealMinus,
+        ] {
+            let simplified =
+                Self::simplify_in(&expression, GammaSimplifySettings::default(), convention);
+            let [length, shared] = shape;
+            let label = format!("axial traces {length}x{length}, shared {shared}, {convention:?}");
+            Self::assert_rewritten(&expression, &simplified, &label);
+            assert!(
+                !simplified.contains_symbol(*EPSILON_SYMBOL),
+                "{label} must merge without epsilon: {simplified}"
+            );
+            let mut nonzero = false;
+            for (sample, evaluation) in evaluations.iter().enumerate() {
+                let value = evaluation.assert_simplification(
+                    &expression,
+                    &simplified,
+                    &format!("{label}, sample {sample}"),
+                );
+                nonzero |= !value.is_zero();
+            }
+            assert!(nonzero, "{label} must be nontrivial");
+        }
+    }
+
+    /// Compare a four-dimensional product of several coupled words: scalar
+    /// values of closed products, every spinor component with a chain.
+    fn assert_coupled_words(
+        (traces, chain, settings): (
+            &[&[ChainLetter]],
+            Option<&[ChainLetter]>,
+            GammaSimplifySettings,
+        ),
+    ) {
+        let evaluations = [0, 1, 2].map(Self::generic);
+        let expression = evaluations[0].words(traces, chain);
+        let simplified = Self::simplify_with(&expression, settings);
+        let label = format!(
+            "traces {traces:?} and chain {chain:?}, {:?}",
+            settings.chain_ordering
+        );
+        Self::assert_rewritten(&expression, &simplified, &label);
+        let mut nonzero = false;
+        for (sample, evaluation) in evaluations.iter().enumerate() {
+            let label = format!("{label}, sample {sample}");
+            nonzero |= if chain.is_some() {
+                evaluation.assert_open_simplification(&expression, &simplified, &label)
+            } else {
+                !evaluation
+                    .assert_simplification(&expression, &simplified, &label)
+                    .is_zero()
+            };
+        }
+        assert!(nonzero, "{label} must be nontrivial");
+    }
+
     /// The open chain of `letters`, with slashes by the validation momenta.
     fn open_chain(&self, dimension: Dimension, letters: &[ChainLetter]) -> Atom {
         let [start, end] = Self::spinor_endpoints();
-        let dimension = dimension.atom();
-        let mink = symbol!("spenso::mink");
-        chain!(start, end; letters.iter().map(|&letter| match letter {
-            Summed(label) => gamma!(function!(
-                mink,
-                &dimension,
-                Atom::var(symbol!(format!("open_chain_validation_mu{label}")))
-            )),
-            Slash(position) => gamma!(function!(
-                self.momenta[position].get_symbol().unwrap(),
-                function!(mink, &dimension)
-            )),
-        }))
+        chain!(start, end; self.word(dimension, letters))
     }
 
     /// Compare every spinor component of an open chain whose repeated
@@ -1168,7 +1365,8 @@ fn trace_chain_symbolic_dimension_matches_exact_polynomials() {
                 * (Atom::num(15) * d.pow(3) - Atom::num(30) * d.pow(2) + Atom::num(16) * &d),
         ),
     ] {
-        let expression = evaluation.trace_chain([length, length, length], Dimension::Symbolic);
+        let expression =
+            evaluation.trace_chain([length, length, length], Dimension::Symbolic, [&[], &[]]);
         let simplified = TraceEvaluation::simplify(&expression);
         assert_eq!(
             (&simplified - coefficient * &identity).expand(),
@@ -1233,10 +1431,17 @@ trace_cases!(assert_coupled_traces;
     coupled_traces_6x6_shared_6: ([6, 6], Chirality::Vector, Dimension::Four),
     coupled_traces_8x8_shared_4: ([8, 4], Chirality::Vector, Dimension::Four),
     coupled_traces_8x8_shared_6: ([8, 6], Chirality::Vector, Dimension::Four),
+    coupled_traces_8x8_shared_3: ([8, 3], Chirality::Vector, Dimension::Four),
+    // Merged traces would keep twelve gammas, so these stay apart.
+    coupled_traces_8x8_shared_2: ([8, 2], Chirality::Vector, Dimension::Four),
     disjoint_traces_6x6: ([6, 0], Chirality::Vector, Dimension::Four),
     coupled_axial_traces_4x4_shared_2: ([4, 2], Chirality::Axial, Dimension::Four),
+    coupled_axial_traces_6x6_shared_2: ([6, 2], Chirality::Axial, Dimension::Four),
     coupled_axial_traces_6x6_shared_4: ([6, 4], Chirality::Axial, Dimension::Four),
     coupled_axial_traces_6x6_shared_6: ([6, 6], Chirality::Axial, Dimension::Four),
+    coupled_axial_traces_8x8_shared_3: ([8, 3], Chirality::Axial, Dimension::Four),
+    coupled_axial_traces_8x8_shared_4: ([8, 4], Chirality::Axial, Dimension::Four),
+    coupled_axial_traces_8x8_shared_6: ([8, 6], Chirality::Axial, Dimension::Four),
     disjoint_axial_traces_6x6: ([6, 0], Chirality::Axial, Dimension::Four),
     symbolic_dimension_coupled_traces_4x4_shared_2: ([4, 2], Chirality::Vector, Dimension::Symbolic),
     symbolic_dimension_coupled_traces_4x4_shared_4: ([4, 4], Chirality::Vector, Dimension::Symbolic),
@@ -1252,10 +1457,45 @@ trace_cases!(assert_trace_chain;
     trace_chain_6_4_shared_2: ([6, 4, 2], Dimension::Four),
     trace_chain_6_5_shared_4: ([6, 5, 4], Dimension::Four),
     trace_chain_8_6_shared_4: ([8, 6, 4], Dimension::Four),
+    trace_chain_2_4_shared_1: ([2, 4, 1], Dimension::Four),
+    trace_chain_6_5_shared_3: ([6, 5, 3], Dimension::Four),
+    trace_chain_8_6_shared_2: ([8, 6, 2], Dimension::Four),
+    trace_chain_10_7_shared_3: ([10, 7, 3], Dimension::Four),
     symbolic_dimension_trace_chain_4_3_shared_2: ([4, 3, 2], Dimension::Symbolic),
     symbolic_dimension_trace_chain_6_4_shared_2: ([6, 4, 2], Dimension::Symbolic),
     symbolic_dimension_trace_chain_6_5_shared_4: ([6, 5, 4], Dimension::Symbolic),
     symbolic_dimension_trace_chain_8_6_shared_4: ([8, 6, 4], Dimension::Symbolic),
+);
+trace_cases!(assert_trace_chain_between;
+    trace_chain_between_gamma5_and_projector: ([4, 3, 2], [&[Gamma5], &[ProjectorPlus]]),
+    trace_chain_between_projector_and_gamma0_gamma5: (
+        [6, 4, 2],
+        [&[ProjectorMinus], &[Gamma0, Gamma5]],
+    ),
+    two_gamma_trace_chain_between_gamma0_and_gamma5: ([2, 3, 1], [&[Gamma0], &[Gamma5]]),
+    trace_chain_after_projector_and_gamma0: ([6, 5, 3], [&[ProjectorPlus, Gamma0], &[]]),
+);
+trace_cases!(assert_coupled_axial_conventions;
+    axial_traces_4x4_shared_2_in_every_convention: [4, 2],
+    axial_traces_6x6_shared_2_in_every_convention: [6, 2],
+);
+trace_cases!(assert_coupled_words;
+    two_traces_and_a_chain: (
+        &TWO_TRACES[..],
+        Some(CHAIN_OF_TWO_TRACES),
+        GammaSimplifySettings::repeated_pairs(),
+    ),
+    two_traces_and_a_canonical_chain: (
+        &TWO_TRACES[..],
+        Some(CHAIN_OF_TWO_TRACES),
+        GammaSimplifySettings::canonical(),
+    ),
+    three_traces: (&THREE_TRACES[..], None, GammaSimplifySettings::default()),
+    two_traces_keeping_ten_slashes: (
+        &TEN_SLASHES[..],
+        None,
+        GammaSimplifySettings::default(),
+    ),
 );
 trace_cases!(assert_open_chain;
     open_chain_long_sandwich: LONG_SANDWICH,

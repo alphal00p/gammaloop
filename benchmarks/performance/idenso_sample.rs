@@ -67,6 +67,10 @@ impl Case {
             name: "dirac-open-chain-kernel",
             operations: OpenChains::operations,
         },
+        Self {
+            name: "dirac-4d-chisholm-merging",
+            operations: CoupledWords::operations,
+        },
     ];
 
     fn named(name: &str) -> Result<&'static Self> {
@@ -504,21 +508,104 @@ impl OpenChains {
         Self::chain(self.word(Self::CHAIN_GAMMAS, 0, (0..4).map(|k| (k * quarter, k % 2))))
     }
 
+    /// A word of `length` gammas that carries the summed slots `labels` spread
+    /// evenly over it, and the slashed momenta from `first` on elsewhere.
+    fn spread_word(
+        &self,
+        length: usize,
+        first: usize,
+        labels: impl ExactSizeIterator<Item = usize>,
+    ) -> Vec<Atom> {
+        let shared = labels.len();
+        let positions = (0..shared).map(|k| k * length / shared);
+        self.word(length, first, positions.zip(labels))
+    }
+
     /// A closed trace times an open chain that carries the summed indices of the
     /// trace in reverse order, both spread evenly over their words.
     fn trace_chain(&self) -> Atom {
-        let spread = |length: usize| (0..Self::SHARED).map(move |k| k * length / Self::SHARED);
-        let closed = self.word(
-            Self::TRACE_GAMMAS,
-            0,
-            spread(Self::TRACE_GAMMAS).zip(0..Self::SHARED),
-        );
-        let open = self.word(
+        let closed = self.spread_word(Self::TRACE_GAMMAS, 0, 0..Self::SHARED);
+        let open = self.spread_word(
             Self::TRACED_CHAIN_GAMMAS,
             Self::TRACE_GAMMAS,
-            spread(Self::TRACED_CHAIN_GAMMAS).zip((0..Self::SHARED).rev()),
+            (0..Self::SHARED).rev(),
         );
         trace!(bis!(4); closed) * Self::chain(open)
+    }
+}
+
+/// Four-dimensional traces coupled to another word through summed indices.
+///
+/// Each product pairs a closed trace with a second trace or an open chain that
+/// carries its summed Lorentz indices in reverse order, so evaluating the words
+/// apart multiplies two pairing polynomials before the shared indices contract.
+/// At most eight momenta enter a closed product and four an open chain, too few
+/// for a dimension-dependent relation between the surviving invariants or
+/// canonically ordered words. The expanded witness is then the same for every
+/// order of the Dirac identities.
+struct CoupledWords {
+    words: OpenChains,
+}
+
+impl CoupledWords {
+    /// Gammas, besides any gamma5, of two equally long traces and the number of
+    /// indices that they share.
+    const TRACES: [usize; 2] = [8, 4];
+    /// Gammas of a trace and of the open chain that shares `TRACED` indices.
+    const TRACE_CHAIN: [usize; 2] = [8, 8];
+    const TRACED: usize = 6;
+
+    fn operations() -> Result<Vec<Operation>> {
+        let case = Self {
+            words: OpenChains {
+                lorentz: Minkowski {}.new_rep(4),
+            },
+        };
+        let settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::canonical()),
+            epsilon: true,
+            ..Default::default()
+        };
+        Ok(vec![
+            Operation::expanded_algebra(
+                "coupled_4d_8x8_shared4",
+                case.traces(None),
+                settings.clone(),
+            ),
+            Operation::expanded_algebra(
+                "coupled_4d_axial_8x8_shared4",
+                case.traces(Some(gamma5!())),
+                settings.clone(),
+            ),
+            Operation::expanded_algebra(
+                "trace_chain_4d_tr8_chain8_shared6",
+                case.trace_chain(),
+                settings,
+            ),
+        ])
+    }
+
+    /// The gammas of two words of the given lengths. The first carries the
+    /// summed slots from zero on, and the second the same slots reversed.
+    fn coupled(&self, [first, second]: [usize; 2], shared: usize) -> [Vec<Atom>; 2] {
+        [
+            self.words.spread_word(first, 0, 0..shared),
+            self.words.spread_word(second, first, (0..shared).rev()),
+        ]
+    }
+
+    /// The two equally long traces, each after the matrix `lead` if given.
+    fn traces(&self, lead: Option<Atom>) -> Atom {
+        let [length, shared] = Self::TRACES;
+        Atom::product(
+            self.coupled([length; 2], shared)
+                .map(|word| trace!(bis!(4); lead.iter().cloned().chain(word))),
+        )
+    }
+
+    fn trace_chain(&self) -> Atom {
+        let [closed, open] = self.coupled(Self::TRACE_CHAIN, Self::TRACED);
+        trace!(bis!(4); closed) * OpenChains::chain(open)
     }
 }
 
@@ -837,6 +924,8 @@ mod tests {
     use super::*;
     use idenso::color::CS;
     use idenso::dirac::AGS;
+    use idenso::epsilon::EPSILON_SYMBOL;
+    use spenso::network::parsing::AtomStructureExt;
 
     #[test]
     fn digest_matches_the_nist_vectors_and_padding_boundaries() {
@@ -1023,6 +1112,79 @@ mod tests {
         assert_eq!(
             sandwich.measure(NonZeroUsize::MIN).unwrap().witness,
             witnesses[0]
+        );
+    }
+
+    #[test]
+    fn licensed_coupled_words_contract_every_shared_index_deterministically() {
+        let case = Case::named("dirac-4d-chisholm-merging").unwrap();
+        representations::initialize();
+        let operations = (case.operations)().unwrap();
+        assert_eq!(
+            operations
+                .iter()
+                .map(|operation| operation.name)
+                .collect::<Vec<_>>(),
+            [
+                "coupled_4d_8x8_shared4",
+                "coupled_4d_axial_8x8_shared4",
+                "trace_chain_4d_tr8_chain8_shared6",
+            ]
+        );
+        let mut witnesses = Vec::new();
+        for (operation, slots) in operations.iter().zip([0, 0, 2]) {
+            let first = operation.measure(NonZeroUsize::MIN).unwrap().witness;
+            assert_eq!(operation.measure(NonZeroUsize::MIN).unwrap().witness, first);
+            assert!(first.terms > 0, "{}", operation.name);
+            assert_eq!(first.slots.len(), slots, "{}", operation.name);
+            for head in [SPENSO_TAG.trace, AGS.gamma5, *EPSILON_SYMBOL] {
+                assert!(
+                    !first.expression.contains_symbol(head),
+                    "{}",
+                    operation.name
+                );
+            }
+            // The reduction contracts every summed slot of the input. The
+            // witness cannot show it: canonicalization writes each scalar
+            // product of momenta with a summed slot of its own.
+            assert!(operation.input.has_repeated_explicit_indices());
+            let input = Tensor::infer(operation.input.clone()).unwrap();
+            let reduced = (operation.reduce)(&input).unwrap();
+            assert!(
+                !reduced.expression().has_repeated_explicit_indices(),
+                "{}",
+                operation.name
+            );
+            assert_eq!(first.digest, Digest::sha256(first.canonical.as_bytes()));
+            witnesses.push(first);
+        }
+        // The four-dimensional identity Tr(gamma^mu S) gamma_mu = 2 (S + S^rev)
+        // for the slot that leads the trace and the word between the gammas
+        // before and after its partner in the chain.
+        let coupled = CoupledWords {
+            words: OpenChains {
+                lorentz: Minkowski {}.new_rep(4),
+            },
+        };
+        let [closed, open] = coupled.coupled(CoupledWords::TRACE_CHAIN, CoupledWords::TRACED);
+        let partner = open.iter().position(|gamma| *gamma == closed[0]).unwrap();
+        let word = closed[1..].to_vec();
+        let reversed = word.iter().rev().cloned().collect::<Vec<_>>();
+        let merged = [word, reversed].map(|middle| {
+            OpenChains::chain([&open[..partner], &middle, &open[partner + 1..]].concat())
+        });
+        let merged = Operation::expanded_algebra(
+            "trace_chain_4d_tr8_chain8_shared6",
+            Atom::num(2) * Atom::sum(merged),
+            AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::canonical()),
+                epsilon: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            merged.measure(NonZeroUsize::MIN).unwrap().witness,
+            witnesses[2]
         );
     }
 }

@@ -142,6 +142,11 @@ class ProducerTests(unittest.TestCase):
         "bmhv-settled-summands": ("simplify", "projection"),
         "colour-first-scheduling": ("colour_zero", "fierz_trace", "bmhv_spectator"),
         "dirac-open-chain-kernel": ("chain_4d", "chain_dd", "trace_chain_dd"),
+        "dirac-4d-chisholm-merging": (
+            "coupled_4d_8x8_shared4",
+            "coupled_4d_axial_8x8_shared4",
+            "trace_chain_4d_tr8_chain8_shared6",
+        ),
     }
 
     IDENSO_SLOTS = ("PRIVATE-SLOT-mu", "PRIVATE-SLOT-nu")
@@ -713,6 +718,7 @@ class ProducerTests(unittest.TestCase):
                 "bmhv-settled-summands",
                 "colour-first-scheduling",
                 "dirac-open-chain-kernel",
+                "dirac-4d-chisholm-merging",
                 "gl04-q1-squared-ltd-vs-cff-4d",
                 "ew-diagram-grouping",
             },
@@ -1784,7 +1790,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 26)
+        self.assertEqual(len(main_cases), 27)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -1841,7 +1847,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 27)
+        self.assertEqual(len(names), 28)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -2768,7 +2774,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 27), ("slow", 1), ("all", 28)):
+        for lane, count in (("fast", 28), ("slow", 1), ("all", 29)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
@@ -3106,6 +3112,9 @@ disable_threshold_subtraction = false
 
     def test_dirac_open_chain_case_gates_each_exact_operation(self):
         self.assert_idenso_case_gates_each_exact_operation("dirac-open-chain-kernel")
+
+    def test_dirac_chisholm_merging_case_gates_each_exact_operation(self):
+        self.assert_idenso_case_gates_each_exact_operation("dirac-4d-chisholm-merging")
 
     def test_multigraph_scalar_fixture_hashes_all_inputs_and_combines_dot(self):
         for route in ("orientation-3d", "explicit-3d", "projected-4d"):
