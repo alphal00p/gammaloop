@@ -96,6 +96,9 @@ body:has(.linnet-playground) .docs-toc { display: none; }
    source's row, so the numbers scroll out with the text and never run past an error. */
 .lp-gutter { position: absolute; grid-area: 1 / 1 / 2 / 2; top: 0; right: calc(100% + 1px); bottom: 0; overflow: hidden; min-width: var(--code-gutter); width: max-content; padding: .6rem 9px 0 0; color: var(--ink-muted); text-align: right; white-space: nowrap; user-select: none; }
 .lp-lines span { display: block; }
+/* The lines of the graph shown, when the source holds several: a bar against the frame. */
+.lp-lines .lp-in-graph { position: relative; color: var(--ink-strong); }
+.lp-lines .lp-in-graph::after { content: ""; position: absolute; top: 0; right: -6px; bottom: 0; width: 2px; background: var(--link); }
 .lp-lines .lp-wrong { color: var(--syntax-keyword); font-weight: 600; }
 .lp-code { position: relative; overflow: hidden; }
 .lp-highlight, .lp-input, .lp-mirror { padding: .6rem var(--lp-inset); white-space: pre; }
@@ -175,6 +178,41 @@ body:has(.linnet-playground) .docs-toc { display: none; }
 /* The SVG's selection bar docks below it in place of the hint; JS reserves its rendered height. */
 .lp-styled { bottom: var(--lp-styled-bottom, 2.75rem); display: grid; align-items: center; }
 .lp-canvas:has(> .linnet-selection-popup) .lp-hint { visibility: hidden; }
+
+/* Every graph of a source with several: framed tiles, two abreast for a few graphs,
+   as many as fit for more, one on a narrow drawing. */
+.lp-grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: .75rem; overflow-y: auto; overscroll-behavior: contain; padding: .75rem; background: var(--surface); scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.lp-grid.lp-grid-many { grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
+.lp-gridded > .linnet-selection-popup { display: none; }
+.lp-card { position: relative; display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--hairline); background: var(--surface); cursor: pointer; transition: border-color 150ms ease; }
+.lp-card:hover { border-color: color-mix(in srgb, var(--link) 45%, var(--hairline)); }
+/* The graph shown takes the frame's corner marks, in the accent. */
+.lp-card.lp-active { border-color: var(--link); }
+.lp-card.lp-active::before, .lp-card.lp-active::after { content: ""; position: absolute; z-index: 1; width: .5rem; height: .5rem; border-color: var(--link); pointer-events: none; }
+.lp-card.lp-active::before { top: -3px; left: -3px; border-top: 2px solid; border-left: 2px solid; }
+.lp-card.lp-active::after { right: -3px; bottom: -3px; border-right: 2px solid; border-bottom: 2px solid; }
+.lp-card-head { display: flex; align-items: center; gap: .5rem; height: 2rem; min-width: 0; padding-left: .6rem; border-bottom: 1px solid var(--hairline); color: var(--ink-muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.lp-active .lp-card-head { background: var(--accent-soft); }
+.lp-card-title { flex: 1; min-width: 0; overflow: hidden; color: var(--ink-strong); text-overflow: ellipsis; white-space: nowrap; }
+.lp-active .lp-card-title { color: var(--link-deep); font-weight: 600; }
+.lp-card-counts { flex: none; white-space: nowrap; }
+.lp-card-line { flex: none; height: 100%; padding: 0 .55rem; border: 0; border-left: 1px solid var(--hairline); border-radius: 0; outline-offset: -2px; background: transparent; color: var(--ink-muted); font: 500 .7rem/1 var(--font-mono); cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+.lp-card-line:hover { background: var(--nav-hover); color: var(--link); }
+.lp-card-open { display: block; width: 100%; padding: 0; border: 0; border-radius: 0; outline-offset: -2px; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.lp-card-preview { position: relative; display: grid; place-items: center; overflow: hidden; aspect-ratio: 4 / 3; padding: .6rem; }
+.lp-card-preview > svg { display: block; width: 100%; height: 100%; }
+.lp-card-wait { color: var(--ink-muted); font-size: .75rem; }
+/* A card being drawn again keeps its last drawing, faded, under a running hairline. */
+.lp-pending .lp-card-preview > svg { opacity: .35; transition: opacity 150ms ease; }
+.lp-pending .lp-card-preview::before { content: ""; position: absolute; top: 0; left: 0; width: 30%; height: 1px; background: var(--link); animation: lp-card-wait 1.1s ease-in-out infinite alternate; }
+@keyframes lp-card-wait { to { transform: translateX(233%); } }
+/* A graph that took the grid's whole limit is drawn as far as it got. */
+.lp-card-partial .lp-card-preview::after { content: "unsettled"; position: absolute; right: .4rem; bottom: .3rem; color: var(--ink-muted); font-size: .65rem; }
+.lp-card-error { display: -webkit-box; overflow: hidden; max-width: 100%; padding: .4rem .6rem; border-left: 2px solid var(--syntax-keyword); color: var(--ink); font-size: .75rem; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 5; }
+.lp-card-failed .lp-card-preview { place-items: center start; background: color-mix(in srgb, var(--syntax-keyword) 5%, var(--surface)); }
+@container (max-width: 25.99rem) {
+  .lp-grid, .lp-grid.lp-grid-many { grid-template-columns: minmax(0, 1fr); gap: .6rem; padding: .6rem; }
+}
 /* The toolbar already names the solver. */
 @container (max-width: 22rem) {
   .linnet-playground .lp-meta { font-size: .69rem; }
@@ -252,9 +290,14 @@ body:has(.linnet-playground) .docs-toc { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .linnet-playground * { transition: none !important; }
+  .lp-pending .lp-card-preview::before { animation: none; width: 100%; }
 }
 @media print {
   .linnet-playground :is(.lp-source, .lp-bar, .lp-footer, .lp-hint) { display: none; }
   .lp-frame { display: block; height: 30rem; }
   .lp-view { height: 100%; }
+  /* Every card prints, in the page's flow. */
+  .lp-frame:has(.lp-gridded), .lp-frame:has(.lp-gridded) .lp-view { height: auto; }
+  .lp-canvas.lp-gridded, .lp-grid { position: static; overflow: visible; height: auto; }
+  .lp-card { break-inside: avoid; }
 }

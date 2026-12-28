@@ -26,8 +26,10 @@ With ImPrEd, Force, or Anneal, drag a vertex, an edge, or a leg while the solver
 double-click a vertex to pin it. ImPrEd keeps every move free of new crossings.
 
 A source can hold several graphs, such as a DOT file of GammaLoop diagrams. The _Graph_ bar then
-switches between them, keeping the solver and its settings, and the exports hold only the graph
-shown.
+switches between them, keeping the solver and its settings, and exports contain only the selected
+graph. _Grid_ shows an overview of all graphs: click a card to open that graph, or its line number
+to jump to its source. Moving the cursor through the source selects the graph under it, and the
+line numbers mark its lines.
 
 The page runs Linnest's Rust code as WebAssembly in your browser. Your graph never leaves the
 page, and there is no Python runtime to download.
