@@ -2233,6 +2233,42 @@ proptest! {
 }
 
 #[test]
+fn a_weight_without_a_bound_separates_classes() {
+    // Fields 1 and 3 have the same rules up to the weight, so they form one class without it.
+    // The self-loops of a class are tried together, those of field 2 in between otherwise.
+    let line = |field| {
+        let (stub, scalar) = (Stub::incoming(field), Stub::undirected(2));
+        vec![stub.clone(), stub.flipped(), scalar]
+    };
+    let tadpoles = || {
+        let rules = [line(1), vec![Stub::undirected(2); 3], line(3)];
+        configure(fixture([(1, Stub::undirected(2))], rules), |query| {
+            let structure = Structure {
+                self_loops: true,
+                ..query.structure.clone()
+            };
+            query.structure(structure).loops(1..=1)
+        })
+    };
+    let loops = |fixture: Fixture| -> Vec<_> {
+        run(fixture)
+            .iter()
+            .map(|d| {
+                (
+                    edges_and_legs(d.graph()).0[0].2,
+                    d.automorphism_count.unwrap(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(loops(tadpoles()), [(1, 1), (3, 1), (2, 2)]);
+    assert_eq!(
+        loops(weighted(tadpoles(), [1, 0, -1], ..)),
+        [(1, 1), (2, 2), (3, 1)]
+    );
+}
+
+#[test]
 fn requests_proven_empty_are_not_searched() {
     let e = Stub::incoming(ELECTRON);
     // charge: two incoming electrons
