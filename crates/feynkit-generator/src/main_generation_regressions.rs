@@ -422,8 +422,8 @@ fn ghost_box_reflection_preserves_the_derivative_momentum_chart() {
                 fixture.chart(&sorted, false),
                 fixture.chart(&repeated, false)
             );
-            process
-                .normalize_fermion_flows(&sorted, &fixture.model)
+            let lines = FermionLines::new(&sorted, &fixture.model).unwrap();
+            ResolvedProcess::normalize_fermion_flows(&lines, &fixture.model)
                 .unwrap()
                 .graph
         });
@@ -466,14 +466,14 @@ fn cp_preserves_neutral_adjoint_ghost_derivative_flow() {
     let normalized =
         [(false, false), (false, true), (true, false), (true, true)].map(|(reverse, storage)| {
             let sorted = canonical(reverse, storage, true);
-            let normalized = process
-                .normalize_fermion_flows(&sorted, &fixture.model)
-                .unwrap();
-            let repeated = process
-                .normalize_fermion_flows(&normalized.graph, &fixture.model)
-                .unwrap();
-            assert!(!normalized.signs.external_ordering_negative);
-            assert!(!repeated.signs.external_ordering_negative);
+            let normalize = |graph: &GeneratedGraph| {
+                let mut lines = FermionLines::new(graph, &fixture.model).unwrap();
+                let signs = process.fermion_signs(&mut lines).unwrap();
+                assert!(!signs.external_ordering_negative);
+                ResolvedProcess::normalize_fermion_flows(&lines, &fixture.model).unwrap()
+            };
+            let normalized = normalize(&sorted);
+            let repeated = normalize(&normalized.graph);
             assert!(normalized.graph.vertices().eq(repeated.graph.vertices()));
             assert_eq!(
                 fixture.chart(&normalized.graph, false),
