@@ -817,7 +817,7 @@ impl IndexAliases {
         // labels that all other indices leave free instead of exposing that counter.
         let mut dummies = Vec::new();
         for (_, (representation, index, source, palette)) in pending {
-            let IndexPalette::Cyclic { start, .. } = &palette else {
+            let IndexPalette::Cyclic { start, labels } = &palette else {
                 unreachable!()
             };
             let Some((head, arguments)) = Self::compound(source.as_view()) else {
@@ -851,7 +851,13 @@ impl IndexAliases {
                 };
                 (*start, base.with_bottom(suffix))
             } else {
-                let position = Self::alphabet_position(source.as_view(), head, &arguments, *start);
+                let position = Self::alphabet_position(
+                    source.as_view(),
+                    head,
+                    &arguments,
+                    *start,
+                    labels.len(),
+                );
                 let Some(display) = palette.resolve(position) else {
                     continue;
                 };
@@ -973,16 +979,48 @@ impl IndexAliases {
         head: Symbol,
         arguments: &[usize],
         start: usize,
+        letters: usize,
     ) -> usize {
         let (lane, rank) = Self::alphabet_lane(head, arguments);
-        let position = Self::lane_position(
+        let position = Self::palette_position(
             lane,
             rank,
             Self::stable_hash(&source.to_canonical_string()),
             start as u64,
+            letters as u64,
             Self::last_position() as u64,
         );
-        usize::try_from(position).expect("lane positions do not exceed the last usize position")
+        usize::try_from(position).expect("palette positions do not exceed the last usize position")
+    }
+
+    /// The position of a lane rank in a palette of `letters` labels from `start` to `last`.
+    ///
+    /// The first cycle, whose labels carry no subscript, belongs to the primary
+    /// half-edges `hedge(0, 1)` to `hedge(letters - 1, 1)`: with the built-in palettes
+    /// they read `a, b, c, d` or `μ, ν, ρ, σ`. Every other index takes its lane
+    /// position in the later cycles, from `start + letters` on, where the remaining
+    /// primary half-edges continue the half-edge lane from rank zero. A palette with
+    /// no position after its first cycle reserves nothing and lays its lanes out from
+    /// `start`.
+    fn palette_position(
+        lane: u64,
+        rank: Option<u64>,
+        hash: u64,
+        start: u64,
+        letters: u64,
+        last: u64,
+    ) -> u64 {
+        if last - start < letters {
+            return Self::lane_position(lane, rank, hash, start, last);
+        }
+        let lanes_start = start + letters;
+        match (lane, rank) {
+            (0, Some(rank)) if rank < letters => start + rank,
+            (0, Some(rank)) => {
+                Self::lane_position(lane, Some(rank - letters), hash, lanes_start, last)
+            }
+            (lane, rank) => Self::lane_position(lane, rank, hash, lanes_start, last),
+        }
     }
 
     /// The position of a rank in its lane, between `start` and `last` inclusive.
@@ -991,6 +1029,12 @@ impl IndexAliases {
     /// everything else. Five is coprime to the length of the built-in palettes, so
     /// consecutive owners cycle through different letters. The lower half of each lane
     /// holds exact ranks. Larger ranks are hashed into the upper half of the same lane.
+    ///
+    /// Preferred positions are injective only within the exact-rank range, and only
+    /// while at least `2 * ALPHABET_LANES` positions remain from `start`. With fewer
+    /// remaining positions, or for hashed larger ranks, distinct indices of one lane
+    /// can share a preferred position; the allocator in [`Self::for_slots`] then
+    /// displaces the later index to the next free label.
     fn lane_position(lane: u64, rank: Option<u64>, hash: u64, start: u64, last: u64) -> u64 {
         // A lower bound than 64-bit targets need keeps hashed subscripts shorter.
         const MAX_EXACT_RANKS: u64 = 1 << 48;
@@ -1008,8 +1052,11 @@ impl IndexAliases {
 
     /// The lane of a graph index and its rank there, unless the rank overflows.
     ///
-    /// Graph heads have injective ranks. The names of other heads enter through a
-    /// 16-bit hash, which keeps subscripts short.
+    /// Graph half-edges, edges and vertices are numbered from zero, so the primary
+    /// index `head(n, 1)` of each takes rank `n` in the lane of its head. Every other
+    /// index enters the last lane through an injective pairing of its arguments and
+    /// head kind. The names of non-graph heads enter that pairing through a 16-bit
+    /// hash, which keeps subscripts short.
     fn alphabet_lane(head: Symbol, arguments: &[usize]) -> (u64, Option<u64>) {
         const NAME_HASHES: u64 = 1 << 16;
         let kind = match head.get_name() {
@@ -1020,8 +1067,8 @@ impl IndexAliases {
         };
         let owner = arguments[0] as u64;
         let local = arguments.get(1).map(|local| *local as u64);
-        if kind < 3 && owner >= 1 && local == Some(1) {
-            return (kind, Some(owner - 1));
+        if kind < 3 && local == Some(1) {
+            return (kind, Some(owner));
         }
         let rank = || {
             // Cantor pairing, where zero stands for an absent local label.
@@ -3157,6 +3204,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 mod tests {
     use super::*;
     use idenso::CookSettings;
+    use idenso::representations::ColorAdjoint;
     use spenso::algebra::complex::RealOrComplex;
     use spenso::network::parsing::ShadowedStructure;
     use spenso::network::tags::SPENSO_TAG;
@@ -3166,7 +3214,9 @@ mod tests {
     use spenso::structure::concrete_index::FlatIndex;
     use spenso::structure::dimension::Dimension;
     use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
-    use spenso::structure::representation::{ExtendibleReps, LibraryRep, RepName, Representation};
+    use spenso::structure::representation::{
+        ExtendibleReps, LibraryRep, Minkowski, RepName, Representation,
+    };
     use spenso::structure::slot::IsAbstractSlot;
     use spenso::tensors::data::{DenseTensor, SparseTensor};
     use spenso::tensors::parametric::ConcreteOrParam;
@@ -3319,8 +3369,8 @@ mod tests {
 
     #[test]
     fn compound_index_aliases_share_contractions_without_changing_exact_atoms() {
-        let first = graph_index("gammalooprs::hedge", &[1, 1]);
-        let second = graph_index("gammalooprs::hedge", &[2, 1]);
+        let first = graph_index("gammalooprs::hedge", &[0, 1]);
+        let second = graph_index("gammalooprs::hedge", &[1, 1]);
         let tensor = indexed_test_tensor([first.clone(), second.clone()]);
         let atom = tensor.clone()
             * indexed_test_tensor([first.clone()])
@@ -3329,9 +3379,9 @@ mod tests {
         let exact_tree = render_atom_tree(&atom).unwrap();
         let aliases = IndexAliases::for_atom(&atom, "alphabet");
         assert_eq!(aliases.entries.len(), 2);
-        let numbered = indexed_test_tensor([Atom::num(1), Atom::num(6)])
+        let numbered = indexed_test_tensor([Atom::num(1), Atom::num(2)])
             * indexed_test_tensor([Atom::num(1)])
-            * indexed_test_tensor([Atom::num(6)]);
+            * indexed_test_tensor([Atom::num(2)]);
         for mode in [
             TensorDisplayMode::Plain,
             TensorDisplayMode::Latex,
@@ -3472,7 +3522,7 @@ mod tests {
             Atom::var(manual),
             Atom::num(5),
         ];
-        indices.extend((1..=5).map(|i| graph_index("gammalooprs::hedge", &[i, 1])));
+        indices.extend([0, 4, 5, 6, 7].map(|i| graph_index("gammalooprs::hedge", &[i, 1])));
         let atom = indexed_test_tensor(indices);
         let aliases = IndexAliases::for_atom(&atom, "alphabet");
         let mut positions = aliases
@@ -3481,8 +3531,9 @@ mod tests {
             .filter_map(|(position, _)| *position)
             .collect::<Vec<_>>();
         positions.sort();
-        // Only the first half-edge is displaced, past the taken ν and ρ.
-        assert_eq!(positions, [4, 6, 11, 16, 21]);
+        // Only hedge(0, 1) and hedge(4, 1) are displaced: the first past the taken
+        // ν and ρ to σ, the second past the numeral 5 to the next position.
+        assert_eq!(positions, [4, 6, 10, 15, 20]);
         let raw = DisplaySettings {
             index_style: "raw".to_owned(),
             ..DisplaySettings::default()
@@ -3510,16 +3561,99 @@ mod tests {
         let labels = indices.iter().map(alphabet_label).collect::<HashSet<_>>();
         assert_eq!(labels.len(), indices.len(), "{labels:?}");
 
+        // hedge(0, 1) to hedge(3, 1) take the subscriptless cycle. The lanes start
+        // with the next cycle, at position 5, where the half-edge lane continues.
         let hedge = |owner| graph_index("gammalooprs::hedge", &[owner, 1]);
         for (index, position) in [
-            (hedge(1), 1),
-            (hedge(2), 6),
-            (hedge(3), 11),
-            (hedge(4), 16),
-            (graph_index("gammalooprs::edge", &[3, 1]), 12),
-            (graph_index("gammalooprs::vertex", &[2, 1]), 8),
+            (hedge(0), 1),
+            (hedge(1), 2),
+            (hedge(2), 3),
+            (hedge(3), 4),
+            (hedge(4), 5),
+            (hedge(5), 10),
+            (graph_index("gammalooprs::edge", &[0, 1]), 6),
+            (graph_index("gammalooprs::edge", &[2, 1]), 16),
+            (graph_index("gammalooprs::vertex", &[0, 1]), 7),
+            (graph_index("gammalooprs::vertex", &[1, 1]), 12),
         ] {
             assert_eq!(alphabet_label(&index), alphabet_label(&Atom::num(position)));
+        }
+    }
+
+    #[test]
+    fn primary_half_edges_take_the_subscriptless_cycle_in_every_display() {
+        let hedge = |owner| graph_index("gammalooprs::hedge", &[owner, 1]);
+        // hedge(0, 1) to hedge(3, 1) take the four letters without a subscript.
+        // hedge(4, 1), edge(0, 1) and vertex(0, 1) start the next cycle.
+        let graph_indices = [
+            hedge(0),
+            hedge(1),
+            hedge(2),
+            hedge(3),
+            hedge(4),
+            graph_index("gammalooprs::edge", &[0, 1]),
+            graph_index("gammalooprs::vertex", &[0, 1]),
+        ];
+        for (rep, dimension, letters) in [
+            (
+                LibraryRep::from(ColorAdjoint {}),
+                Atom::num(8),
+                ["a", "b", "c", "d"].map(|letter| format!("<mi>{letter}</mi>")),
+            ),
+            (
+                LibraryRep::from(Minkowski {}),
+                Atom::var(symbol!("display_index_tests::D")),
+                ["𝜇", "𝜈", "𝜌", "𝜎"]
+                    .map(|letter| format!("<mi mathvariant=\"normal\">{letter}</mi>")),
+            ),
+        ] {
+            let tensor = |indices: &[Atom]| {
+                indices
+                    .iter()
+                    .fold(
+                        FunctionBuilder::new(spenso::tensor_symbol!("display_index_tests::T")),
+                        |tensor, index| {
+                            tensor.add_arg(rep.to_symbolic([dimension.clone(), index.clone()]))
+                        },
+                    )
+                    .finish()
+            };
+            let graph = tensor(&graph_indices);
+            let numbered = tensor(&(1..=7).map(Atom::num).collect::<Vec<_>>());
+            let value = SymbolicTensor::<PartialStructure>::infer(graph.clone()).unwrap();
+            let expected = format_atom(&numbered, false);
+            assert_eq!(format_atom(&graph, false), expected);
+            assert_eq!(format_structured(&value, false), expected);
+            for mode in [TensorDisplayMode::Latex, TensorDisplayMode::Typst] {
+                assert_eq!(
+                    format_atom_with_mode(&graph, mode, false),
+                    format_atom_with_mode(&numbered, mode, false)
+                );
+            }
+
+            Python::initialize();
+            let settings = DisplaySettings::default();
+            let (atom_html, structure_html) = Python::attach(|py| {
+                (
+                    atom_to_html(py, &graph, &settings, None).unwrap(),
+                    structured_to_html(py, &value, &settings, None).unwrap(),
+                )
+            });
+            for html in [atom_html, structure_html] {
+                for (offset, letter) in letters.iter().enumerate() {
+                    let subscripted = format!("<msub>{letter}<mi>1</mi></msub>");
+                    // Every letter appears once without a subscript, and the first
+                    // three again with subscript 1.
+                    assert_eq!(
+                        html.matches(letter.as_str()).count()
+                            - html.matches(&format!("<msub>{letter}")).count(),
+                        1,
+                        "{letter}: {html}"
+                    );
+                    assert_eq!(html.contains(&subscripted), offset < 3, "{letter}: {html}");
+                }
+                assert!(!html.contains(">32<"), "{html}");
+            }
         }
     }
 
@@ -3531,17 +3665,17 @@ mod tests {
             let tensor = indexed_test_tensor(indices.iter().cloned());
             IndexAliases::for_atom(&tensor, "alphabet").entries[&(rep, index.clone())].0
         };
-        let (second, fourth) = (hedge(2), hedge(4));
-        let edge = graph_index("gammalooprs::edge", &[2, 1]);
-        assert_eq!(position(slice::from_ref(&second), &second), Some(6));
-        assert_eq!(position(&[fourth, second.clone()], &second), Some(6));
+        let (second, fourth) = (hedge(1), hedge(3));
+        assert_eq!(position(slice::from_ref(&second), &second), Some(2));
+        assert_eq!(position(&[fourth, second.clone()], &second), Some(2));
 
-        // The explicit index has the letter of the half-edge, which passes the edge
-        // at position 7 and takes the next free one.
-        let indices = [Atom::num(6), second.clone(), edge.clone()];
-        assert_eq!(position(&indices[..2], &second), Some(7));
-        assert_eq!(position(&indices, &second), Some(8));
-        assert_eq!(position(&indices, &edge), Some(7));
+        // The explicit index has the letter of hedge(4, 1), which passes edge(0, 1)
+        // at position 6 and takes the next free one.
+        let (fifth, edge) = (hedge(4), graph_index("gammalooprs::edge", &[0, 1]));
+        let indices = [Atom::num(5), fifth.clone(), edge.clone()];
+        assert_eq!(position(&indices[..2], &fifth), Some(6));
+        assert_eq!(position(&indices, &fifth), Some(7));
+        assert_eq!(position(&indices, &edge), Some(6));
     }
 
     #[test]
@@ -3556,18 +3690,18 @@ mod tests {
             assert_eq!(alphabet_label(&single), alphabet_label(&Atom::num(1)));
         }
 
-        // Number 1 displaces hedge(1, 1) past the edge and the vertex to position 4.
-        // The dummies follow in numeric order and skip hedge(2, 1) at 6.
+        // Number 1 displaces hedge(0, 1) past hedge(1, 1) to position 3. The dummies
+        // follow in numeric order and skip the edge and the vertex at 6 and 7.
         let hedge = |owner| graph_index("gammalooprs::hedge", &[owner, 1]);
         let indices = [
-            (dummy(10), 7),
-            (dummy(9), 5),
+            (dummy(10), 5),
+            (dummy(9), 4),
             (dummy(100), 8),
             (Atom::num(1), 0),
-            (hedge(1), 4),
-            (hedge(2), 6),
-            (graph_index("gammalooprs::edge", &[1, 1]), 2),
-            (graph_index("gammalooprs::vertex", &[1, 1]), 3),
+            (hedge(0), 3),
+            (hedge(1), 2),
+            (graph_index("gammalooprs::edge", &[0, 1]), 6),
+            (graph_index("gammalooprs::vertex", &[0, 1]), 7),
         ];
         let tensor = indexed_test_tensor(indices.iter().map(|(index, _)| index.clone()));
         let aliases = IndexAliases::for_atom(&tensor, "alphabet");
@@ -3634,17 +3768,139 @@ mod tests {
             }
         }
 
-        // Truncated to 32 bits, the position of edge(858993460, 1) is that of hedge(1, 1).
+        // Truncated to 32 bits, the position of edge(858993459, 1) is that of hedge(4, 1).
         let edge = graph_index("gammalooprs::edge", &[1]);
         let head = edge.as_fun_view().unwrap().get_symbol();
-        let (lane, rank) = IndexAliases::alphabet_lane(head, &[858_993_460, 1]);
-        let position = |last| IndexAliases::lane_position(lane, rank, 0, 1, last);
-        assert_eq!(position(i64::MAX.unsigned_abs()), (1 << 32) + 1);
+        let (lane, rank) = IndexAliases::alphabet_lane(head, &[858_993_459, 1]);
+        let position = |last| IndexAliases::palette_position(lane, rank, 0, 1, 4, last);
+        assert_eq!(position(i64::MAX.unsigned_abs()), (1 << 32) + 5);
         // On 32 bits it takes the first hashed position of the edge lane instead.
         assert_eq!(
             position(u64::from(u32::MAX)),
-            429_496_729 * ALPHABET_LANES + 2
+            429_496_729 * ALPHABET_LANES + 6
         );
+    }
+
+    #[test]
+    fn colliding_preferred_positions_near_the_last_position_are_displaced() {
+        let last = IndexAliases::last_position();
+        let hedge = |owner| graph_index("gammalooprs::hedge", &[owner, 1]);
+        let edge = |owner| graph_index("gammalooprs::edge", &[owner, 1]);
+        let mut indices = (0..7).map(hedge).collect::<Vec<_>>();
+        indices.extend((0..2).map(edge));
+        let preferred = |index: &Atom, start| {
+            let (head, arguments) = IndexAliases::compound(index.as_view()).unwrap();
+            IndexAliases::alphabet_position(index.as_view(), head, &arguments, start, 4)
+        };
+        // A palette starting at `last - 12` leaves nine lane positions after its first
+        // cycle, too few for exact ranks: edge(0, 1) and edge(1, 1) both prefer
+        // `last - 7`. Starting at `last - 16` leaves thirteen, one exact rank per lane,
+        // so hedge(5, 1) and hedge(6, 1) share their hashed position `last - 7`.
+        for (start, colliding) in [
+            (last - 12, [edge(0), edge(1)]),
+            (last - 16, [hedge(5), hedge(6)]),
+        ] {
+            let [first, second] = colliding.map(|index| preferred(&index, start));
+            assert_eq!((first, second), (last - 7, last - 7));
+            let rep = LibraryRep::new_dual_with_index_palette(
+                &format!("display_index_tests::near_last_{}", last - start),
+                IndexPalette::cyclic(
+                    start,
+                    ["alpha", "beta", "gamma", "delta"]
+                        .map(|name| IndexDisplay::symbol(name).unwrap()),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let tensor = indices.iter().fold(
+                FunctionBuilder::new(spenso::tensor_symbol!("display_index_tests::NearLast")),
+                |tensor, index| tensor.add_arg(rep.to_symbolic([Atom::num(4), index.clone()])),
+            );
+            // The allocator displaces each collision to a distinct free label.
+            let aliases = IndexAliases::for_atom(&tensor.finish(), "alphabet");
+            assert_eq!(aliases.entries.len(), indices.len());
+            let positions = aliases
+                .entries
+                .values()
+                .map(|(position, _)| position.unwrap())
+                .collect::<HashSet<_>>();
+            assert_eq!(positions.len(), indices.len(), "{positions:?}");
+            assert!(
+                positions
+                    .iter()
+                    .all(|position| (start..=last).contains(position))
+            );
+            let labels = aliases
+                .entries
+                .values()
+                .map(|(_, display)| IndexAliases::label_key(display))
+                .collect::<HashSet<_>>();
+            assert_eq!(labels.len(), indices.len());
+        }
+    }
+
+    #[test]
+    fn palette_positions_reserve_the_first_cycle_and_stay_injective() {
+        let heads = ["hedge", "edge", "vertex", "custom"].map(|head| {
+            graph_index(&format!("gammalooprs::{head}"), &[1])
+                .as_fun_view()
+                .unwrap()
+                .get_symbol()
+        });
+        for last in [u64::from(u32::MAX), i64::MAX.unsigned_abs()] {
+            for letters in [1, 2, 3, 4, 64] {
+                for start in [0, 1, 1000] {
+                    let mut positions = HashSet::new();
+                    for (kind, head) in heads.iter().enumerate() {
+                        // The name hash of other heads lifts their pairings above the
+                        // exact ranks of 32-bit targets beyond a few owners.
+                        let owners = if kind < 3 {
+                            3 * letters as usize + 10
+                        } else {
+                            8
+                        };
+                        for owner in 0..owners {
+                            for local in [None, Some(0), Some(1), Some(2), Some(7)] {
+                                let arguments = match local {
+                                    Some(local) => vec![owner, local],
+                                    None => vec![owner],
+                                };
+                                let (lane, rank) = IndexAliases::alphabet_lane(*head, &arguments);
+                                let position = IndexAliases::palette_position(
+                                    lane, rank, 7, start, letters, last,
+                                );
+                                assert!(positions.insert(position), "{arguments:?} {position}");
+                                if kind == 0 && local == Some(1) && (owner as u64) < letters {
+                                    assert_eq!(position, start + owner as u64);
+                                } else {
+                                    assert!(position >= start + letters, "{position}");
+                                }
+                            }
+                        }
+                    }
+                }
+                // Palettes that start near the last position stay in range, and
+                // reserve the first cycle whenever a position follows it.
+                for start in last - letters - 9..=last {
+                    for (kind, head) in heads.iter().enumerate() {
+                        for owner in [0, 1, letters as usize, usize::MAX] {
+                            let arguments = [owner, 1];
+                            let (lane, rank) = IndexAliases::alphabet_lane(*head, &arguments);
+                            for hash in [0, u64::MAX] {
+                                let position = IndexAliases::palette_position(
+                                    lane, rank, hash, start, letters, last,
+                                );
+                                assert!((start..=last).contains(&position), "{position}");
+                                if last - start >= letters {
+                                    let primary = kind == 0 && (owner as u64) < letters;
+                                    assert_eq!(position < start + letters, primary);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -3906,7 +4162,7 @@ mod tests {
             IndexPalette::cyclic(1, [IndexDisplay::symbol("zeta").unwrap()]).unwrap(),
         )
         .unwrap();
-        let index = graph_index("gammalooprs::hedge", &[1, 1]);
+        let index = graph_index("gammalooprs::hedge", &[0, 1]);
         let slot = rep.to_symbolic([Atom::num(4), index.clone()]);
         let dual = rep.dual().to_symbolic([Atom::num(4), index.clone()]);
         let hidden = indexed_test_tensor([graph_index("display_index_tests::hedge", &[9, 1])]);

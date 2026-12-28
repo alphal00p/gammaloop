@@ -1937,7 +1937,35 @@ anchor = "pub struct AlgebraSettings {"
 # No-impact attestation 2026-12-21: DomainPlan owns the bounded BMHV SettledSummands
 # cache, which discards its entries when the BMHV spaces, rules or word-memo use change;
 # AlgebraSettings, scheduling, budgets, and ReductionPolicy are unchanged.
-digest = "023f0dea23f3f58ec2b6a745be37b83b2cb219fe"
+# No-impact attestation 2026-12-27: test imports move to module scope and a test
+# covers a scalar color sum kept as a spectator by BMHV embedding distribution;
+# AlgebraSettings and the planner are unchanged.
+# Reviewed 2026-12-27: the planner runs eligible color work before the Dirac,
+# BMHV, Larin and epsilon families, and scalar gram/cas/idx invariants are color
+# work only under a policy that evaluates them; the Idenso note records both.
+# Reviewed 2026-12-27: tests cover reducible colour lines (an identity line beside
+# an opaque matrix, joinable fundamental lines) with and without settled
+# invariants under `AlgebraContraction::None`, a settled adjoint line beside
+# invariants without a colour round, a colour or Lorentz trace beside an open
+# bispinor metric and an empty bispinor chain beside a colour trace with colour
+# disabled, and a bracketed Larin reciprocal with colour-zero and Fierz colour
+# factors; the planner is unchanged.
+# Reviewed 2026-12-27: tests cover an open adjoint-line sum squared beside a settled
+# invariant, which the colour power rule distributes in one round to a settled
+# result, and an empty bispinor line between supplied vectors, which schedules no
+# gamma round while its colour counterpart still closes; the planner is unchanged.
+# Reviewed 2026-12-27: a test covers a bispinor line between supplied vectors
+# whose reducible word writes only a Minkowski slot, which schedules no gamma
+# round under `AlgebraContraction::None` with or without a pass cap; the planner
+# is unchanged.
+# Reviewed 2026-12-26: AlgebraSettings gains opt-in collect_factors. The outer
+# reduction collects the factors of its finished result once through
+# with_collected_factors, which gives a sum's closed pairs that an enclosing factor
+# also writes fresh dummies and keeps tensor-bearing powers whole, and records
+# completion on the collected result; intermediate passes, isolated BMHV words and
+# typed scalar power payloads stay uncollected, as the Idenso note describes.
+# Scheduling, budgets, and the other ReductionPolicy semantics are unchanged.
+digest = "0918ea3e15829eb40e70bfbff96802ea77e10ab6"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1964,7 +1992,29 @@ anchor = "pub(crate) struct DomainObservations {"
 # Reviewed 2026-12-18: observation recognizes trace/chain factor containers via
 # `shadowing::is_factor_container`; observation sharing and validation are unchanged.
 # Reviewed 2026-12-20: updated test fixtures for retired persisted `ExplicitIndexOccurrences`; observation sharing and validation are unchanged.
-digest = "32d2b8d8f0a4e047a012e9f7489eb2048b507280"
+# Reviewed 2026-12-27: observations count traces over color representations apart
+# from Dirac traces for color candidacy and fixed-point invalidation, and report a
+# result whose only color candidates are scalar gram/cas/idx invariants; the Idenso
+# note records the trace split.
+# Reviewed 2026-12-27: traces and chains count by the algebra of their
+# representation. Colour traces, colour chains whose word is empty or holds an
+# identity line, and fundamental lines are colour work under every policy;
+# settled invariants beside a line of opaque adjoint or sextet matrices need no
+# colour round, while another colour slot keeps colour scheduled. Only bispinor
+# traces and bispinor chains whose word is empty or holds an identity line are
+# gamma work without a gamma matrix; the Idenso note records both.
+# Reviewed 2026-12-27: an integer power of a sum leaves the adjoint and sextet
+# lines of its base unsettled, since the colour power rule distributes it, so
+# invariants beside it keep colour scheduled; the distributed products settle
+# again. A bispinor chain is gamma work only when the gamma collector reads it
+# through an explicit or compact endpoint or a written word slot, so a line
+# between supplied rank-one vectors is none; colour lines keep compact endpoints,
+# which the colour kernel closes. The Idenso note records both.
+# Reviewed 2026-12-27: the bispinor-chain test reuses the gamma collector's
+# `TensorCollectFilter::Reps` over the bispinor representation, so a word slot of
+# another representation, such as a Minkowski slot of an opaque matrix, makes no
+# gamma work; the Idenso note records the bispinor-only read.
+digest = "815a1c66f7f108e346dc8e131009e7b0f7993a23"
 
 
 [[section.note.scope]]
@@ -3097,7 +3147,11 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Reviewed 2026-12-26 (pending owner confirmation): alphal00p-docs-builder runtimeTest roots
 # add crates/linnest/typst/examples/map-style.typ, imported by the upgraded Linnest manual;
 # production and runtime source-tier ownership and producer boundaries are unchanged.
-digest = "398adff1cefacefac0c5d86a2002388f0e73f454"
+# No-impact attestation 2026-12-27 (pending owner confirmation): feynkit-py runtimeTest
+# roots add docs/api/python, whose published HEPKit stubs link to the generated stubs, for
+# the stub documentation guard test; production and runtime source-tier ownership and
+# producer boundaries are unchanged.
+digest = "c5a05237ee56259324ca6bdd11ca347dc442d81e"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

@@ -5,12 +5,15 @@ use serde_json::json;
 mod execution;
 mod groups;
 mod hooks;
+#[macro_use]
+mod parameter_docs;
 #[cfg(feature = "python-stubs")]
 #[macro_use]
 mod overloads;
 mod reports;
 mod requests;
 pub(crate) mod results;
+#[macro_use]
 mod specs;
 
 pub use groups::{PyDiagramGroup, PyGroupMember};
@@ -543,16 +546,72 @@ impl<const UNBOUNDED: bool> PyStubType for OrderRangeInput<UNBOUNDED> {
     }
 }
 
-// Docstrings of the eager `Process` methods whose stubs are overloaded on ``numerators``: the
-// runtime method and both stub overloads share one text.
+// Docstrings of the `Process` generation methods. Their stubs are registered below with the same
+// text, since `pyo3-stub-gen` reads only literal docstrings; the generating methods share both
+// stub overloads on ``numerators``.
+
+macro_rules! process_amplitude_request_doc {
+    () => {
+        concat!(
+            r#"Create a reusable request for this process's amplitude diagrams.
+
+Only ``loops`` is required: ``loops=1`` asks for the one-loop diagrams and
+``loops=(0, 1)`` for trees and one-loop diagrams together. Optionally constrain the
+coupling ``orders`` (for example ``{"QED": 2}``), restrict the particles and vertices
+(``exclude_particles=["H"]``), or select topologies (``one_pi=True`` for 1PI diagrams,
+``amputated=True``, or QGRAF options such as ``qgraf=["onepi", "nosnail"]``).
+A process with no external particles, ``model.process([], [])``, yields vacuum diagrams.
+
+The restriction and topology keywords build the ``Restrict`` and ``TopologyRules``
+that ``restrict=`` and ``topology=`` otherwise take; pass each group in one form only.
+Inline topology keywords start from ``TopologyRules.qgraf(qgraf)``, from
+``TopologyRules.amputated()`` for ``amputated=True``, or from ``TopologyRules()``, and
+the field keywords override that start.
+
+Creating the request does no work. Refine it with chained methods such as
+``snails()`` or ``exclude_particles([...])``, each returning a new request, then call
+``generate_diagrams()``, ``amplitude()``, ``count()`` or ``generate()``. For a single
+result, ``generate_diagrams()`` and ``amplitude()`` on the process take the same
+keywords.
+
+Examples
+--------
+Using the setup in the ``Process`` class example:
+
+>>> request = process.amplitude_request(loops=0, orders={"QED": 2})
+>>> assert request.count().complete
+>>> explicit = process.amplitude_request(loops=hep.diagram.Loops.total(0))
+>>> assert repr(request.loops) == repr(explicit.loops)
+>>> loop = process.amplitude_request(loops=1, one_pi=True, exclude_particles=["H"])
+>>> chained = process.amplitude_request(loops=1).one_pi().exclude_particles(["H"])
+>>> assert repr(loop.topology()) == repr(chained.topology()) == repr(hep.diagram.TopologyRules.one_pi())
+
+Parameters
+----------
+"#,
+            amplitude_request_parameters_doc!(),
+            r#"
+
+Raises
+------
+TypeError
+    If restrict or topology is combined with any non-None keyword of its group
+    (including ``amputated=False`` or ``one_pi=False``), if one_pi is combined with
+    bridges, or if qgraf is combined with one_pi, amputated or bridges.
+ValueError
+    If qgraf names a QGRAF option without a topology-rule equivalent."#
+        )
+    };
+}
 
 macro_rules! process_generate_diagrams_doc {
     () => {
-        "Generate this process's amplitude diagrams and apply the Feynman rules: the usual way
+        concat!(
+            r#"Generate this process's amplitude diagrams and apply the Feynman rules: the usual way
 to obtain diagrams.
 
 Returns a ``FeynmanDiagramSet`` of ``FeynmanDiagram`` objects with numerators; pass
-``name_prefix=\"D\"`` to name them ``D0``, ``D1``, ... With ``numerators=False`` it returns
+``name_prefix="D"`` to name them ``D0``, ``D1``, ... With ``numerators=False`` it returns
 the compact ``DiagramSet`` instead, to inspect or select before
 ``DiagramSet.apply_feynman_rules()``. The keywords describing what to generate are those of
 ``amplitude_request``: ``process.generate_diagrams(loops=1, one_pi=True)`` equals
@@ -562,42 +621,22 @@ Examples
 --------
 Using the setup in the ``Process`` class example:
 
->>> diagrams = process.generate_diagrams(loops=0, name_prefix=\"D\")
->>> assert all(diagram.name.startswith(\"D\") for diagram in diagrams)
+>>> diagrams = process.generate_diagrams(loops=0, name_prefix="D")
+>>> assert all(diagram.name.startswith("D") for diagram in diagrams)
 >>> compact = process.generate_diagrams(loops=0, numerators=False, threads=1)
 >>> assert len(compact.apply_feynman_rules()) == len(diagrams)
 
 Parameters
 ----------
-loops, orders, restrict, symmetrize : see ``Process.amplitude_request``
-    Loop order, coupling orders, restrictions and external-leg symmetrization.
-only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.amplitude_request``
-    Inline Restrict clauses.
-topology, one_pi, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.amplitude_request``
-    Topology rules, or their inline presets and fields.
-max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.amplitude_request``
-    Further inline topology fields.
-prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
-    Generation hooks.
-numerators : bool
-    True (the default) to apply the Feynman rules, False for compact diagrams.
-prefactor : Expression | None
-    NumeratorOptions field: global numerator prefactor. Requires numerators=True.
-projector : Expression | None
-    NumeratorOptions field: optional numerator projector. Requires numerators=True.
-name_prefix : Naming | str | None
-    NumeratorOptions field: diagram-name prefix such as ``\"D\"``, or a naming policy;
-    None requests no names. Requires numerators=True.
-filter_zero_color : bool
-    NumeratorOptions field: True removes diagrams whose color numerator vanishes and
-    requires numerators=True. Defaults to False.
-loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
-    numerators=True.
-run : Run | None
-    Execution settings, cancellation, and progress. Mutually exclusive with threads.
-threads : int | None
-    Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+"#,
+            amplitude_request_parameters_doc!(),
+            "\n",
+            numerators_parameter_doc!(),
+            "\n",
+            numerator_option_parameters_doc!(" Requires numerators=True."),
+            "\n",
+            execution_parameters_doc!(),
+            r#"
 
 Raises
 ------
@@ -606,13 +645,109 @@ TypeError
     (including filter_zero_color=True) is given with numerators=False, or if run is
     combined with threads.
 ValueError
-    If qgraf names a QGRAF option without a topology-rule equivalent."
+    If qgraf names a QGRAF option without a topology-rule equivalent."#
+        )
+    };
+}
+
+macro_rules! process_amplitude_doc {
+    () => {
+        concat!(
+            r#"Generate this process's amplitude diagrams, apply the Feynman rules and sum them
+coherently into an ``Amplitude``.
+
+Equal to ``amplitude_request(...).amplitude(...)``, or to
+``generate_diagrams(...).to_amplitude(...)`` under one Run. The keywords describing
+what to generate are those of ``amplitude_request``; amplitude settings go inline as
+``dimension=`` and ``real=``, and numerator settings as in ``generate_diagrams``. For
+complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
+``amplitude_request(...).generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
+
+Examples
+--------
+Using the setup in the ``Process`` class example:
+
+>>> amplitude = process.amplitude(loops=0)
+>>> squared = amplitude.squared()
+>>> in_four = process.amplitude(loops=0, orders={"QED": 2}, dimension=4, name_prefix="D")
+
+Parameters
+----------
+"#,
+            amplitude_request_parameters_doc!(),
+            "\n",
+            amplitude_option_parameters_doc!(),
+            "\n",
+            numerator_option_parameters_doc!(""),
+            "\n",
+            execution_parameters_doc!(),
+            r#"
+
+Raises
+------
+TypeError
+    For conflicting request keywords as in ``amplitude_request``, or if run is
+    combined with threads.
+ValueError
+    If qgraf names a QGRAF option without a topology-rule equivalent."#
+        )
+    };
+}
+
+macro_rules! process_cross_section_request_doc {
+    () => {
+        concat!(
+            r#"Create a reusable request for this process's cross-section graphs.
+
+Each generated forward-scattering graph glues an amplitude to a conjugate amplitude,
+and its physical cuts (Cutkosky cuts through the final state) are enumerated as well.
+``loops`` counts the loops of the whole forward graph, so a two-particle final state
+starts at ``loops=1`` at tree level and each further order adds real and virtual
+corrections. ``cuts`` restricts which cuts are kept; the other keywords match
+``amplitude_request``.
+
+There is no ``one_pi=`` keyword: the forward graph of a two-particle final state
+already contains a loop at tree level, and a 1PI requirement removes its physical
+s-channel bridges. Pass ``bridges=`` or ``topology=`` to bound bridges deliberately.
+
+Creating the request does no work. Refine it with chained methods such as
+``cuts(...)`` or ``snails()``, then call ``generate_diagrams()``, ``count()`` or
+``generate()``; ``Process.cross_section`` takes the same keywords for a single result.
+
+Examples
+--------
+Using the setup in the ``Process`` class example:
+
+>>> forward = process.cross_section_request(loops=1, cuts=hep.diagram.Cuts(blobs=1, spectators=0))
+>>> compact = forward.generate()
+>>> explicit = process.cross_section_request(loops=hep.diagram.Loops.forward(1),
+...     cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)))
+>>> assert repr(forward.loops) == repr(explicit.loops)
+>>> photons = process.cross_section_request(loops=1, only_particles=["e-", "a"], snails="all")
+>>> assert photons.topology().snails.enabled()"#,
+            r#"
+
+Parameters
+----------
+"#,
+            cross_section_request_parameters_doc!(),
+            r#"
+
+Raises
+------
+TypeError
+    If restrict or topology is combined with any non-None keyword of its group
+    (including ``amputated=False``), or if qgraf is combined with amputated or bridges.
+ValueError
+    If qgraf names a QGRAF option without a topology-rule equivalent."#
+        )
     };
 }
 
 macro_rules! process_cross_section_doc {
     () => {
-        "Generate this process's cross-section graphs and apply the Feynman rules.
+        concat!(
+            r#"Generate this process's cross-section graphs and apply the Feynman rules.
 
 Returns a ``FeynmanDiagramSet`` of forward-scattering graphs with their physical cuts and
 numerators; with ``numerators=False`` it returns the compact ``DiagramSet`` instead. The
@@ -625,42 +760,21 @@ Examples
 Using the setup in the ``Process`` class example:
 
 >>> one_cut = hep.diagram.Cuts(blobs=1, spectators=0)
->>> graphs = process.cross_section(loops=1, cuts=one_cut, snails=\"all\", name_prefix=\"S\")
->>> compact = process.cross_section(loops=1, cuts=one_cut, snails=\"all\", numerators=False)
+>>> graphs = process.cross_section(loops=1, cuts=one_cut, snails="all", name_prefix="S")
+>>> compact = process.cross_section(loops=1, cuts=one_cut, snails="all", numerators=False)
 >>> assert len(graphs) == len(compact)
 
 Parameters
 ----------
-loops, orders, restrict, cuts, symmetrize : see ``Process.cross_section_request``
-    Forward loop order, coupling orders, restrictions, physical cuts and external-leg
-    symmetrization.
-only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.cross_section_request``
-    Inline Restrict clauses.
-topology, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.cross_section_request``
-    Topology rules, or their inline presets and fields.
-max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.cross_section_request``
-    Further inline topology fields.
-prune_skeletons, prune_dressings, select : see ``Process.cross_section_request``
-    Generation hooks.
-numerators : bool
-    True (the default) to apply the Feynman rules, False for compact graphs.
-prefactor : Expression | None
-    NumeratorOptions field: global numerator prefactor. Requires numerators=True.
-projector : Expression | None
-    NumeratorOptions field: optional numerator projector. Requires numerators=True.
-name_prefix : Naming | str | None
-    NumeratorOptions field: graph-name prefix such as ``\"S\"``, or a naming policy; None
-    requests no names. Requires numerators=True.
-filter_zero_color : bool
-    NumeratorOptions field: True removes graphs whose color numerator vanishes and
-    requires numerators=True. Defaults to False.
-loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    NumeratorOptions field: loop-momentum edges keyed by graph, ID, or name. Requires
-    numerators=True.
-run : Run | None
-    Execution settings, cancellation, and progress. Mutually exclusive with threads.
-threads : int | None
-    Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+"#,
+            cross_section_request_parameters_doc!(),
+            "\n",
+            numerators_parameter_doc!(),
+            "\n",
+            numerator_option_parameters_doc!(" Requires numerators=True."),
+            "\n",
+            execution_parameters_doc!(),
+            r#"
 
 Raises
 ------
@@ -669,7 +783,8 @@ TypeError
     setting (including filter_zero_color=True) is given with numerators=False, or if run is
     combined with threads.
 ValueError
-    If qgraf names a QGRAF option without a topology-rule equivalent."
+    If qgraf names a QGRAF option without a topology-rule equivalent."#
+        )
     };
 }
 
@@ -925,114 +1040,8 @@ impl PyProcess {
             ..self.clone()
         })
     }
-    /// Create a reusable request for this process's amplitude diagrams.
-    ///
-    /// Only ``loops`` is required: ``loops=1`` asks for the one-loop diagrams and
-    /// ``loops=(0, 1)`` for trees and one-loop diagrams together. Optionally constrain the
-    /// coupling ``orders`` (for example ``{"QED": 2}``), restrict the particles and vertices
-    /// (``exclude_particles=["H"]``), or select topologies (``one_pi=True`` for 1PI diagrams,
-    /// ``amputated=True``, or QGRAF options such as ``qgraf=["onepi", "nosnail"]``).
-    /// A process with no external particles, ``model.process([], [])``, yields vacuum diagrams.
-    ///
-    /// The restriction and topology keywords build the ``Restrict`` and ``TopologyRules``
-    /// that ``restrict=`` and ``topology=`` otherwise take; pass each group in one form only.
-    /// Inline topology keywords start from ``TopologyRules.qgraf(qgraf)``, from
-    /// ``TopologyRules.amputated()`` for ``amputated=True``, or from ``TopologyRules()``, and
-    /// the field keywords override that start.
-    ///
-    /// Creating the request does no work. Refine it with chained methods such as
-    /// ``snails()`` or ``exclude_particles([...])``, each returning a new request, then call
-    /// ``generate_diagrams()``, ``amplitude()``, ``count()`` or ``generate()``. For a single
-    /// result, ``generate_diagrams()`` and ``amplitude()`` on the process take the same
-    /// keywords.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Process`` class example:
-    ///
-    /// >>> request = process.amplitude_request(loops=0, orders={"QED": 2})
-    /// >>> assert request.count().complete
-    /// >>> explicit = process.amplitude_request(loops=hep.diagram.Loops.total(0))
-    /// >>> assert repr(request.loops) == repr(explicit.loops)
-    /// >>> loop = process.amplitude_request(loops=1, one_pi=True, exclude_particles=["H"])
-    /// >>> chained = process.amplitude_request(loops=1).one_pi().exclude_particles(["H"])
-    /// >>> assert repr(loop.topology()) == repr(chained.topology()) == repr(hep.diagram.TopologyRules.one_pi())
-    ///
-    /// Parameters
-    /// ----------
-    /// loops : Loops | int | tuple[int, int]
-    ///     Number of loops, such as ``1``, or an inclusive ``(minimum, maximum)`` range;
-    ///     both mean ``Loops.total(...)``. An explicit Loops must count total loops.
-    /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-    ///     Coupling-order constraints. A mapping such as ``{"QED": 2}`` constrains plain
-    ///     orders, exactly as ``Orders(plain=...)``; use Orders for squared orders.
-    /// restrict : Restrict or None, optional
-    ///     Allowed or excluded particles and vertices, checked against the model. Mutually
-    ///     exclusive with the four restriction keywords below.
-    /// only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
-    ///     Inline Restrict clause: allowed internal particle species.
-    /// exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
-    ///     Inline Restrict clause: excluded internal particle species.
-    /// only_vertices : sequence[VertexRule | str] or None, optional
-    ///     Inline Restrict clause: allowed vertex rules.
-    /// exclude_vertices : sequence[VertexRule | str] or None, optional
-    ///     Inline Restrict clause: excluded vertex rules.
-    /// topology : TopologyRules or None, optional
-    ///     Topology rules such as ``TopologyRules.one_pi()``; None keeps every topology.
-    ///     Mutually exclusive with the topology keywords below.
-    /// one_pi : bool | 'loops' or None, optional
-    ///     Inline topology field: True keeps one-particle irreducible (1PI) diagrams at every
-    ///     loop order, and ``"loops"`` keeps trees and requires 1PI from one loop on.
-    ///     Mutually exclusive with bridges and qgraf.
-    /// amputated : bool or None, optional
-    ///     Inline topology preset: True starts from ``TopologyRules.amputated()``, vetoing
-    ///     self-energy insertions on external legs, tadpoles and snails.
-    /// qgraf : str | sequence[str] or None, optional
-    ///     Inline topology preset: QGRAF options, as in ``TopologyRules.qgraf``. Mutually
-    ///     exclusive with one_pi, amputated and bridges.
-    /// bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
-    ///     Inline topology field: bridge policy; an int ``n`` means ``Bridges.at_most(n)``.
-    /// self_loops : bool or None, optional
-    ///     Inline topology field: allow graph edges joining a vertex to itself.
-    /// zero_flow_edges : bool or None, optional
-    ///     Inline topology field: allow edges carrying identically zero momentum.
-    /// max_vertices : int or None, optional
-    ///     Inline topology field: upper bound on the number of internal vertices.
-    /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-    ///     Inline topology field: veto of self-energy insertions on external legs whose loop
-    ///     carries the leg momentum, as GammaLoop's ``--filter-selfenergies``.
-    /// leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-    ///     Inline topology field: veto of every loop insertion on an external leg, snails and
-    ///     tadpoles cut off with the leg included, as QGRAF's ``onshell``.
-    /// tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-    ///     Inline topology field: tadpole veto.
-    /// snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-    ///     Inline topology field: snail veto.
-    /// fermion_loops : Range | int | tuple[int, int | None] or None, optional
-    ///     Inline topology field: allowed number of closed fermion loops.
-    /// factorized_loops : Range | int | tuple[int, int | None] or None, optional
-    ///     Inline topology field: allowed number of factorized loops.
-    /// symmetrize : Symmetrize or None, optional
-    ///     Symmetrize over permutations of the external legs; off by default.
-    /// prune_skeletons : Callable[[SkeletonView], bool] or None, optional
-    ///     Called on partial particle-agnostic topologies while they grow; return False to
-    ///     prune the topology and every diagram grown from it. Same as
-    ///     ``AmplitudeRequest.prune_skeletons``.
-    /// prune_dressings : Callable[[DressingView], bool] or None, optional
-    ///     Called on partial particle assignments; return False to prune the assignment and
-    ///     every refinement. Same as ``AmplitudeRequest.prune_dressings``.
-    /// select : Callable[[GenerationDiagramView], bool] or None, optional
-    ///     Called once on every complete diagram; return False to drop it. Same as
-    ///     ``AmplitudeRequest.select``.
-    ///
-    /// Raises
-    /// ------
-    /// TypeError
-    ///     If restrict or topology is combined with any non-None keyword of its group
-    ///     (including ``amputated=False`` or ``one_pi=False``), if one_pi is combined with
-    ///     bridges, or if qgraf is combined with one_pi, amputated or bridges.
-    /// ValueError
-    ///     If qgraf names a QGRAF option without a topology-rule equivalent.
+    #[doc = process_amplitude_request_doc!()]
+    #[gen_stub(skip)]
     #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, one_pi=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None))]
     #[allow(
         clippy::too_many_arguments,
@@ -1184,65 +1193,8 @@ impl PyProcess {
         request.core.generate(py, numerators, fields, run, threads)
     }
 
-    /// Generate this process's amplitude diagrams, apply the Feynman rules and sum them
-    /// coherently into an ``Amplitude``.
-    ///
-    /// Equal to ``amplitude_request(...).amplitude(...)``, or to
-    /// ``generate_diagrams(...).to_amplitude(...)`` under one Run. The keywords describing
-    /// what to generate are those of ``amplitude_request``; amplitude settings go inline as
-    /// ``dimension=`` and ``real=``, and numerator settings as in ``generate_diagrams``. For
-    /// complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
-    /// ``amplitude_request(...).generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Process`` class example:
-    ///
-    /// >>> amplitude = process.amplitude(loops=0)
-    /// >>> squared = amplitude.squared()
-    /// >>> in_four = process.amplitude(loops=0, orders={"QED": 2}, dimension=4, name_prefix="D")
-    ///
-    /// Parameters
-    /// ----------
-    /// loops, orders, restrict, symmetrize : see ``Process.amplitude_request``
-    ///     Loop order, coupling orders, restrictions and external-leg symmetrization.
-    /// only_particles, exclude_particles, only_vertices, exclude_vertices : see ``Process.amplitude_request``
-    ///     Inline Restrict clauses.
-    /// topology, one_pi, amputated, qgraf, bridges, self_loops, zero_flow_edges : see ``Process.amplitude_request``
-    ///     Topology rules, or their inline presets and fields.
-    /// max_vertices, self_energies, leg_insertions, tadpoles, snails, fermion_loops, factorized_loops : see ``Process.amplitude_request``
-    ///     Further inline topology fields.
-    /// prune_skeletons, prune_dressings, select : see ``Process.amplitude_request``
-    ///     Generation hooks.
-    /// dimension : Expression | int | None
-    ///     AmplitudeOptions field: Lorentz dimension; None keeps the default.
-    /// real : sequence[Expression] | None
-    ///     AmplitudeOptions field: additional expressions treated as real under complex
-    ///     conjugation.
-    /// prefactor : Expression | None
-    ///     NumeratorOptions field: global numerator prefactor.
-    /// projector : Expression | None
-    ///     NumeratorOptions field: optional numerator projector.
-    /// name_prefix : Naming | str | None
-    ///     NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
-    ///     None requests no names.
-    /// filter_zero_color : bool
-    ///     NumeratorOptions field: True removes diagrams whose color numerator vanishes.
-    ///     Defaults to False.
-    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    ///     NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
-    /// run : Run | None
-    ///     Execution settings, cancellation, and progress. Mutually exclusive with threads.
-    /// threads : int | None
-    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
-    ///
-    /// Raises
-    /// ------
-    /// TypeError
-    ///     For conflicting request keywords as in ``amplitude_request``, or if run is
-    ///     combined with threads.
-    /// ValueError
-    ///     If qgraf names a QGRAF option without a topology-rule equivalent.
+    #[doc = process_amplitude_doc!()]
+    #[gen_stub(skip)]
     #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, one_pi=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None, dimension=None, real=None, prefactor=None, projector=None, name_prefix=None, filter_zero_color=false, loop_momentum_bases=None, run=None, threads=None))]
     #[allow(
         clippy::too_many_arguments,
@@ -1326,107 +1278,8 @@ impl PyProcess {
             .amplitude(py, amplitude_options, fields, run, threads)
     }
 
-    /// Create a reusable request for this process's cross-section graphs.
-    ///
-    /// Each generated forward-scattering graph glues an amplitude to a conjugate amplitude,
-    /// and its physical cuts (Cutkosky cuts through the final state) are enumerated as well.
-    /// ``loops`` counts the loops of the whole forward graph, so a two-particle final state
-    /// starts at ``loops=1`` at tree level and each further order adds real and virtual
-    /// corrections. ``cuts`` restricts which cuts are kept; the other keywords match
-    /// ``amplitude_request``.
-    ///
-    /// There is no ``one_pi=`` keyword: the forward graph of a two-particle final state
-    /// already contains a loop at tree level, and a 1PI requirement removes its physical
-    /// s-channel bridges. Pass ``bridges=`` or ``topology=`` to bound bridges deliberately.
-    ///
-    /// Creating the request does no work. Refine it with chained methods such as
-    /// ``cuts(...)`` or ``snails()``, then call ``generate_diagrams()``, ``count()`` or
-    /// ``generate()``; ``Process.cross_section`` takes the same keywords for a single result.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Process`` class example:
-    ///
-    /// >>> forward = process.cross_section_request(loops=1, cuts=hep.diagram.Cuts(blobs=1, spectators=0))
-    /// >>> compact = forward.generate()
-    /// >>> explicit = process.cross_section_request(loops=hep.diagram.Loops.forward(1),
-    /// ...     cuts=hep.diagram.Cuts(blobs=hep.diagram.Range.exact(1), spectators=hep.diagram.Range.exact(0)))
-    /// >>> assert repr(forward.loops) == repr(explicit.loops)
-    /// >>> photons = process.cross_section_request(loops=1, only_particles=["e-", "a"], snails="all")
-    /// >>> assert photons.topology().snails.enabled()
-    ///
-    /// Parameters
-    /// ----------
-    /// loops : Loops | int | tuple[int, int]
-    ///     Number of loops of the forward graph, or an inclusive ``(minimum, maximum)``
-    ///     range; both mean ``Loops.forward(...)``. An explicit Loops must be forward.
-    /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional
-    ///     Plain, squared, and perturbative coupling-order constraints. A mapping such as
-    ///     ``{"QED": 2}`` constrains plain orders, exactly as ``Orders(plain=...)``.
-    /// restrict : Restrict or None, optional
-    ///     Allowed or excluded particles and vertices, checked against the model. Mutually
-    ///     exclusive with the four restriction keywords below.
-    /// only_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
-    ///     Inline Restrict clause: allowed internal particle species.
-    /// exclude_particles : sequence[Particle | ParticleSelector | str | int] or None, optional
-    ///     Inline Restrict clause: excluded internal particle species.
-    /// only_vertices : sequence[VertexRule | str] or None, optional
-    ///     Inline Restrict clause: allowed vertex rules.
-    /// exclude_vertices : sequence[VertexRule | str] or None, optional
-    ///     Inline Restrict clause: excluded vertex rules.
-    /// topology : TopologyRules or None, optional
-    ///     Topology rules for the forward graphs; None keeps every topology. Mutually
-    ///     exclusive with the topology keywords below.
-    /// amputated : bool or None, optional
-    ///     Inline topology preset: True starts from ``TopologyRules.amputated()``.
-    /// qgraf : str | sequence[str] or None, optional
-    ///     Inline topology preset: QGRAF options, as in ``TopologyRules.qgraf``. Mutually
-    ///     exclusive with amputated and bridges.
-    /// bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int or None, optional
-    ///     Inline topology field: bridge policy of the forward graphs; an int ``n`` means
-    ///     ``Bridges.at_most(n)``.
-    /// self_loops : bool or None, optional
-    ///     Inline topology field: allow graph edges joining a vertex to itself.
-    /// zero_flow_edges : bool or None, optional
-    ///     Inline topology field: allow edges carrying identically zero momentum.
-    /// max_vertices : int or None, optional
-    ///     Inline topology field: upper bound on the number of internal vertices.
-    /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-    ///     Inline topology field: veto of self-energy insertions on external legs whose loop
-    ///     carries the leg momentum, as GammaLoop's ``--filter-selfenergies``.
-    /// leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-    ///     Inline topology field: veto of every loop insertion on an external leg, snails and
-    ///     tadpoles cut off with the leg included, as QGRAF's ``onshell``.
-    /// tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-    ///     Inline topology field: tadpole veto.
-    /// snails : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
-    ///     Inline topology field: snail veto.
-    /// fermion_loops : Range | int | tuple[int, int | None] or None, optional
-    ///     Inline topology field: allowed number of closed fermion loops.
-    /// factorized_loops : Range | int | tuple[int, int | None] or None, optional
-    ///     Inline topology field: allowed number of factorized loops.
-    /// cuts : Cuts or None, optional
-    ///     Which physical cuts to keep; blobs and spectators are unrestricted by default.
-    /// symmetrize : Symmetrize or None, optional
-    ///     Symmetrize over permutations of the external legs; off by default.
-    /// prune_skeletons : Callable[[SkeletonView], bool] or None, optional
-    ///     Called on partial particle-agnostic topologies while they grow; return False to
-    ///     prune the topology and every diagram grown from it. Same as
-    ///     ``CrossSectionRequest.prune_skeletons``.
-    /// prune_dressings : Callable[[DressingView], bool] or None, optional
-    ///     Called on partial particle assignments; return False to prune the assignment and
-    ///     every refinement. Same as ``CrossSectionRequest.prune_dressings``.
-    /// select : Callable[[GenerationDiagramView], bool] or None, optional
-    ///     Called once on every complete diagram; return False to drop it. Same as
-    ///     ``CrossSectionRequest.select``.
-    ///
-    /// Raises
-    /// ------
-    /// TypeError
-    ///     If restrict or topology is combined with any non-None keyword of its group
-    ///     (including ``amputated=False``), or if qgraf is combined with amputated or bridges.
-    /// ValueError
-    ///     If qgraf names a QGRAF option without a topology-rule equivalent.
+    #[doc = process_cross_section_request_doc!()]
+    #[gen_stub(skip)]
     #[pyo3(signature=(*, loops, orders=None, restrict=None, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None, topology=None, amputated=None, qgraf=None, bridges=None, self_loops=None, zero_flow_edges=None, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None, cuts=None, symmetrize=None, prune_skeletons=None, prune_dressings=None, select=None))]
     #[allow(
         clippy::too_many_arguments,
@@ -1579,11 +1432,40 @@ impl PyProcess {
     }
 }
 
-// Typed overloads of the eager methods whose result depends on ``numerators``.
+// Typed stubs of the `Process` generation methods: single signatures for the request and
+// amplitude methods, and overloads of the eager methods whose result depends on ``numerators``.
 #[cfg(feature = "python-stubs")]
 submit_overloads!(
     PyProcess,
     [
+        stub_method!(
+            "amplitude_request",
+            process_amplitude_request_doc!(),
+            PyAmplitudeRequest,
+            amplitude_request_stub_params!(),
+        ),
+        stub_method!(
+            "amplitude",
+            process_amplitude_doc!(),
+            PyAmplitude,
+            amplitude_request_stub_params!(
+                stub_param!(KeywordOnly dimension: Option<ConvertibleToExpression> = "None"),
+                stub_param!(KeywordOnly real: Option<Vec<PythonExpression>> = "None"),
+                stub_param!(KeywordOnly prefactor: Option<PythonExpression> = "None"),
+                stub_param!(KeywordOnly projector: Option<PythonExpression> = "None"),
+                stub_param!(KeywordOnly name_prefix: Option<NamingInput> = "None"),
+                stub_param!(KeywordOnly filter_zero_color: bool = "False"),
+                stub_param!(KeywordOnly loop_momentum_bases: Option<LoopMomentumBases> = "None"),
+                stub_param!(KeywordOnly run: Option<PyRun> = "None"),
+                stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
+            ),
+        ),
+        stub_method!(
+            "cross_section_request",
+            process_cross_section_request_doc!(),
+            PyCrossSectionRequest,
+            cross_section_request_stub_params!(),
+        ),
         stub_overload!(
             "generate_diagrams",
             process_generate_diagrams_doc!(),
@@ -2270,25 +2152,91 @@ impl PyCancellationToken {
         self.inner.is_cancelled()
     }
 }
-/// Execution controls and an optional invoking-thread progress callback.
-/// ``thread_safe=True`` permits typed predicates to run on one reused callback worker.
-/// Worker predicates may inspect typed fields, but ``graph()`` and ``complete_graph()``
-/// raise ``RuntimeError`` because mutable Graph snapshots require the calling thread.
-/// Progress remains on the invoking thread; WebAssembly always runs callbacks inline.
-/// This permission makes no parallel acceleration guarantee. Progress accepts None or
-/// True to continue and False to cancel; other return values raise TypeError.
-///
-/// Native stages share a worker pool for this Run and its active executions.
-/// Overlapping executions use temporary pools. A shared-pool initialization failure
-/// stays cached; construct a new Run to retry. With ``threads=1``, stages run on the
-/// caller without creating a pool.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> run = hep.diagram.Run(threads=1)
-/// >>> process = hep.Model.standard_model().process(["e-", "e+"], ["a", "a"])
-/// >>> counts = process.amplitude_request(loops=hep.diagram.Loops.total(0)).count(run=run)
+// The constructor sections of `Run`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! run_constructor_doc {
+    () => {
+        r#"Parameters
+----------
+threads : int or None, optional
+    Positive cap on the concurrent native worker threads; ``1`` runs every stage,
+    including numerator construction and grouping, serially without a worker pool,
+    still on the coordinator thread of the execution rather than the calling thread.
+    None uses the native default.
+classes : hep.diagram.Classes or None, optional
+    Flavour-class search policy for this execution: whether interchangeable directed
+    lines, such as quark flavours, are first assigned as one flavour class and refined
+    into particles afterwards, or every particle is searched directly. The result is
+    the same; None uses Classes.auto().
+parallel : bool, optional
+    Permit the native search to run in parallel, default True; WebAssembly always
+    runs inline.
+check_heredity : bool, optional
+    Debugging aid for the pruning hooks: search without pruning partial states, mark
+    the ones a hook rejects, and raise an error when a completed diagram grown from a
+    rejected state is accepted, which means the hook was not hereditary. Slower;
+    default False.
+cancellation : CancellationToken or None, optional
+    Shared cancellation flag: cancelling the token from another thread or a callback
+    stops the generation. None creates a fresh token for this Run.
+progress : callable, str or None, optional
+    Defaults to "auto": show a live Marimo progress bar (for stages with a known
+    total) or spinner (for unknown totals) when running in a Marimo notebook.
+    Pass None to disable progress display, or a calling-thread observer receiving
+    each stage's latest snapshot (at most every 150 ms).
+thread_safe : bool, optional
+    Allow typed hook predicates to run on one reused callback worker thread instead
+    of the calling thread. Such predicates may inspect typed fields, but ``graph()``
+    and ``complete_graph()`` snapshots require False. Default False."#
+    };
+}
+
+macro_rules! run_class_doc {
+    () => {
+        concat!(
+            r#"Execution controls and an optional invoking-thread progress callback.
+``thread_safe=True`` permits typed predicates to run on one reused callback worker.
+Worker predicates may inspect typed fields, but ``graph()`` and ``complete_graph()``
+raise ``RuntimeError`` because mutable Graph snapshots require the calling thread.
+Progress remains on the invoking thread; WebAssembly always runs callbacks inline.
+This permission makes no parallel acceleration guarantee. Progress accepts None or
+True to continue and False to cancel; other return values raise TypeError.
+
+Native stages share a worker pool for this Run and its active executions.
+Overlapping executions use temporary pools. A shared-pool initialization failure
+stays cached; construct a new Run to retry. With ``threads=1``, stages run serially
+without creating a pool. Native execution still runs on a coordinator thread that each
+execution spawns, never on the calling thread.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> run = hep.diagram.Run(threads=1)
+>>> process = hep.Model.standard_model().process(["e-", "e+"], ["a", "a"])
+>>> counts = process.amplitude_request(loops=hep.diagram.Loops.total(0)).count(run=run)"#,
+            "\n\n",
+            run_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! run_new_doc {
+    () => {
+        concat!(
+            r#"Construct execution controls.
+
+Examples
+--------
+Using the setup in the ``Run`` class example:
+
+>>> run = hep.diagram.Run(threads=1, progress=lambda update: None)"#,
+            "\n\n",
+            run_constructor_doc!()
+        )
+    };
+}
+
+#[doc = run_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(name = "Run", module = "symbolica.community.hepkit.diagram")]
 pub struct PyRun {
@@ -2296,6 +2244,70 @@ pub struct PyRun {
     progress: Option<Py<PyAny>>,
     thread_safe: bool,
 }
+
+/// The docstrings of a generation class whose constructor sections are shared macros.
+///
+/// PyO3 shows the class docstring, not the `#[new]` docstring, in `help(Class)`, so the
+/// `Parameters` of each constructor are composed into both. `pyo3-stub-gen` reads only literal
+/// docstrings, so the stub generator sets the class and `__new__` docstrings from this table.
+#[cfg(any(test, feature = "python-stubs"))]
+pub(crate) struct ConstructorDoc {
+    /// The Rust type of the class, which keys the stub inventory.
+    #[cfg(feature = "python-stubs")]
+    pub(crate) type_id: fn() -> std::any::TypeId,
+    /// The runtime Python class, whose docstring the tests compare.
+    #[cfg(test)]
+    pub(crate) type_object: for<'py> fn(Python<'py>) -> Bound<'py, pyo3::types::PyType>,
+    pub(crate) class_doc: &'static str,
+    pub(crate) new_doc: &'static str,
+}
+
+/// One [`ConstructorDoc`] from the `{prefix}_class_doc!` and `{prefix}_new_doc!` macros.
+#[cfg(any(test, feature = "python-stubs"))]
+macro_rules! constructor_doc {
+    ($class:ty, $class_doc:ident, $new_doc:ident) => {
+        ConstructorDoc {
+            #[cfg(feature = "python-stubs")]
+            type_id: std::any::TypeId::of::<$class>,
+            #[cfg(test)]
+            type_object: <$class as pyo3::PyTypeInfo>::type_object,
+            class_doc: $class_doc!(),
+            new_doc: $new_doc!(),
+        }
+    };
+}
+
+/// Every generation class whose constructor sections are shared macros.
+#[cfg(any(test, feature = "python-stubs"))]
+pub(crate) const CONSTRUCTOR_DOCS: [ConstructorDoc; 11] = [
+    constructor_doc!(PyOrders, orders_class_doc, orders_new_doc),
+    constructor_doc!(PyRestrict, restrict_class_doc, restrict_new_doc),
+    constructor_doc!(
+        PyTopologyRules,
+        topology_rules_class_doc,
+        topology_rules_new_doc
+    ),
+    constructor_doc!(
+        PyCutAmplitude,
+        cut_amplitude_class_doc,
+        cut_amplitude_new_doc
+    ),
+    constructor_doc!(PyCuts, cuts_class_doc, cuts_new_doc),
+    constructor_doc!(PySymmetrize, symmetrize_class_doc, symmetrize_new_doc),
+    constructor_doc!(
+        PyNumeratorOptions,
+        numerator_options_class_doc,
+        numerator_options_new_doc
+    ),
+    constructor_doc!(PySelection, selection_class_doc, selection_new_doc),
+    constructor_doc!(PyGrouping, grouping_class_doc, grouping_new_doc),
+    constructor_doc!(
+        PyAmplitudeOptions,
+        amplitude_options_class_doc,
+        amplitude_options_new_doc
+    ),
+    constructor_doc!(PyRun, run_class_doc, run_new_doc),
+];
 impl PyRun {
     /// Resolve `run=` against the inline `threads=` shorthand of a staged method. `threads=n`
     /// builds the controls of `Run(threads=n)`, validated by the same constructor; None means
@@ -2326,33 +2338,7 @@ impl PyRun {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyRun {
-    /// Construct execution controls.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in the ``Run`` class example:
-    ///
-    /// >>> run = hep.diagram.Run(threads=1, progress=lambda update: None)
-    ///
-    /// Parameters
-    /// ----------
-    /// threads : int or None, optional
-    ///     Positive native worker limit; None uses the native default.
-    /// classes : hep.diagram.Classes or None, optional
-    ///     Flavour-class search policy for this execution; None uses Classes.auto().
-    /// parallel : bool, optional
-    ///     Permit native parallel search, default True; WebAssembly runs inline.
-    /// check_heredity : bool, optional
-    ///     Check that pruning callbacks preserve hereditary rejection.
-    /// cancellation : CancellationToken or None, optional
-    ///     Shared cancellation flag; None creates an execution control token.
-    /// progress : callable, str or None, optional
-    ///     Defaults to "auto": show a live Marimo progress bar (for stages with a known
-    ///     total) or spinner (for unknown totals) when running in a Marimo notebook.
-    ///     Pass None to disable progress display, or a calling-thread observer receiving
-    ///     each stage's latest snapshot (at most every 150 ms).
-    /// thread_safe : bool, optional
-    ///     Opt into one reused predicate worker; Graph snapshots require False.
+    #[doc = run_new_doc!()]
     #[new]
     #[pyo3(
         signature=(*, threads=None, classes=None, parallel=true, check_heredity=false, cancellation=None, progress=Some(Python::attach(|py| PyString::new(py, "auto").into_any().unbind())), thread_safe=false),

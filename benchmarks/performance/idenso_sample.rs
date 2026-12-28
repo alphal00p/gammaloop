@@ -17,16 +17,17 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eyre::{ContextCompat, Result, WrapErr, bail, ensure};
+use idenso::color::ColorSimplifySettings;
 use idenso::dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings};
 use idenso::epsilon;
 use idenso::representations;
-use idenso::tensor::{AlgebraSettings, ReductionStatus, SymbolicTensor};
-use idenso::{bis, gamma};
+use idenso::tensor::{AlgebraContraction, AlgebraSettings, ReductionStatus, SymbolicTensor};
+use idenso::{bis, color_t, gamma, gamma5};
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
-use spenso::structure::representation::{Minkowski, Representation};
+use spenso::structure::representation::{Minkowski, RepName, Representation};
 use spenso::structure::slot::IsAbstractSlot;
 use spenso::trace;
 use symbolica::prelude::*;
@@ -40,6 +41,10 @@ struct Operation {
     name: &'static str,
     input: Atom,
     reduce: Box<Reduction>,
+    /// Brings a reduced result into the form that its witness records,
+    /// outside the timed reduction. Without one the witness records the
+    /// reduced result itself.
+    canonicalize: Option<Box<Reduction>>,
 }
 
 /// One entry of the benchmark table.
@@ -49,10 +54,16 @@ struct Case {
 }
 
 impl Case {
-    const ALL: &[Self] = &[Self {
-        name: "bmhv-settled-summands",
-        operations: SettledSummands::operations,
-    }];
+    const ALL: &[Self] = &[
+        Self {
+            name: "bmhv-settled-summands",
+            operations: SettledSummands::operations,
+        },
+        Self {
+            name: "colour-first-scheduling",
+            operations: ColourFirst::operations,
+        },
+    ];
 
     fn named(name: &str) -> Result<&'static Self> {
         Self::ALL
@@ -111,11 +122,13 @@ impl SettledSummands {
                     );
                     Ok(reduced)
                 }),
+                canonicalize: None,
             },
             Operation {
                 name: "projection",
                 input: case.projection_input(),
                 reduce: Box::new(move |tensor| Ok(spaces.physical_projection(tensor)?)),
+                canonicalize: None,
             },
         ])
     }
@@ -271,6 +284,146 @@ impl SettledSummands {
     }
 }
 
+/// Colour factors beside expensive Dirac words.
+///
+/// Colour indices are disjoint from the Dirac and Lorentz ones, and a closed
+/// colour word reduces to zero or to a short sum of scalar invariants. Every
+/// operation pairs such a factor with Dirac traces whose evaluation dominates:
+/// a colour-zero word removes its Dirac factor before evaluation, and the
+/// invariants of a Fierz word or a weighted invariant sum stay one spectator
+/// factor that neither another colour round nor a BMHV embedding distribution
+/// needs to revisit. The witness expands the result, outside the timed
+/// reduction, so that its canonical form does not depend on where a scheduler
+/// left that factor.
+struct ColourFirst;
+
+impl ColourFirst {
+    const VECTORS: usize = 4;
+    /// Gammas of the Dirac trace beside a colour-zero word.
+    const ZERO_GAMMAS: usize = 12;
+    /// Gammas of the four-dimensional trace beside a Fierz word.
+    const FIERZ_GAMMAS: usize = 12;
+    /// Gammas after the gamma5 of the BMHV trace beside the invariant sum.
+    const BMHV_GAMMAS: usize = 6;
+    /// Weighted scalar colour invariants of the BMHV spectator.
+    const INVARIANTS: [&str; 4] = [
+        "cas(2,cof(3))",
+        "cas(2,coad(8))",
+        "idx(2,cof(3))",
+        "idx(2,coad(8))",
+    ];
+
+    fn operations() -> Result<Vec<Operation>> {
+        let spaces = BmhvSpaces::new(
+            symbol!("idenso_sample::colour_d"),
+            symbol!("idenso_sample::colour_dh"),
+        )?;
+        let lorentz = Minkowski {}.new_rep(symbol!("idenso_sample::colour_D"));
+        let four_dimensional = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default()),
+            color: Some(ColorSimplifySettings::default()),
+            contract: AlgebraContraction::Dots,
+            ..Default::default()
+        };
+        let bmhv = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces))),
+            epsilon: true,
+            ..four_dimensional.clone()
+        };
+        let short = Self::trace(lorentz, 4, false);
+        Ok(vec![
+            // The colour-zero summand vanishes; the Fierz summand keeps the
+            // result nonzero.
+            Self::operation(
+                "colour_zero",
+                Self::colour_word(true) * Self::trace(lorentz, Self::ZERO_GAMMAS, false)
+                    + Self::colour_word(false) * short,
+                four_dimensional.clone(),
+            ),
+            Self::operation(
+                "fierz_trace",
+                Self::colour_word(false) * Self::trace(lorentz, Self::FIERZ_GAMMAS, false),
+                four_dimensional,
+            ),
+            Self::operation(
+                "bmhv_spectator",
+                Self::spectator() * Self::trace(spaces.full_rep(), Self::BMHV_GAMMAS, true),
+                bmhv,
+            ),
+        ])
+    }
+
+    fn operation(name: &'static str, input: Atom, settings: AlgebraSettings) -> Operation {
+        Operation {
+            name,
+            input,
+            reduce: Box::new(move |tensor| {
+                let reduced = tensor.simplify_algebra(&settings)?;
+                ensure!(
+                    reduced.reduction_status() == ReductionStatus::Complete,
+                    "{name} did not reach a fixed point"
+                );
+                Ok(reduced)
+            }),
+            canonicalize: Some(Box::new(|reduced| Ok(reduced.expanded(None, false)?))),
+        }
+    }
+
+    /// A sum of weighted scalar colour invariants, as a colour reduction
+    /// leaves it beside couplings.
+    fn spectator() -> Atom {
+        Atom::sum(
+            Self::INVARIANTS
+                .iter()
+                .enumerate()
+                .map(|(k, invariant)| {
+                    Atom::var(symbol!(&format!("idenso_sample::colour_c{k}")))
+                        * parse!(invariant, default_namespace = "spenso")
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    /// Four generators on closed fundamental lines: the colour-zero product
+    /// Tr(T^a) Tr(T^a T^b T^b), or the Fierz word Tr(T^a T^b T^a T^b).
+    fn colour_word(zero: bool) -> Atom {
+        if zero {
+            color_t!([8, 98601], [3, 98611], [3, 98611])
+                * color_t!([8, 98601], [3, 98612], [3, 98613])
+                * color_t!([8, 98602], [3, 98613], [3, 98614])
+                * color_t!([8, 98602], [3, 98614], [3, 98612])
+        } else {
+            color_t!([8, 98601], [3, 98611], [3, 98612])
+                * color_t!([8, 98602], [3, 98612], [3, 98613])
+                * color_t!([8, 98601], [3, 98613], [3, 98614])
+                * color_t!([8, 98602], [3, 98614], [3, 98611])
+        }
+    }
+
+    /// A closed Dirac word of `length` gammas in `space`, led by gamma5 when
+    /// `axial`, with every Lorentz index contracted into one of four vectors.
+    fn trace(space: Representation<Minkowski>, length: usize, axial: bool) -> Atom {
+        let slots = (0..length)
+            .map(|index| space.to_symbolic([Atom::num(98620 + index as i64)]))
+            .collect::<Vec<_>>();
+        let word = axial
+            .then(|| gamma5!())
+            .into_iter()
+            .chain(slots.iter().map(|slot| gamma!(slot)))
+            .collect::<Vec<_>>();
+        slots.iter().enumerate().fold(
+            trace!(bis!(4); word),
+            |product, (index, slot)| {
+                let name = format!("idenso_sample::colour_p{}", index % Self::VECTORS);
+                product
+                    * FunctionBuilder::new(SPENSO_TAG.rank_one_tensor_symbol(&name))
+                        .add_arg(slot)
+                        .finish()
+            },
+        )
+    }
+}
+
 /// The timings and canonical witness of one operation.
 struct Measurement {
     operation: &'static str,
@@ -285,7 +438,7 @@ impl Operation {
     /// untimed warmup supplies the witness that every iteration must reproduce.
     fn measure(&self, iterations: NonZeroUsize) -> Result<Measurement> {
         let iterations = iterations.get();
-        let expected = Witness::of(&(self.reduce)(&Tensor::infer(self.input.clone())?)?)?;
+        let expected = self.witness(&(self.reduce)(&Tensor::infer(self.input.clone())?)?)?;
         let mut measurement = Measurement {
             operation: self.name,
             admit: Vec::with_capacity(iterations),
@@ -301,12 +454,20 @@ impl Operation {
             let reduced = hint::black_box((self.reduce)(hint::black_box(&tensor))?);
             measurement.reduce.push(started.elapsed());
             ensure!(
-                Witness::of(&reduced)? == measurement.witness,
+                self.witness(&reduced)? == measurement.witness,
                 "a timed {} result differs from its warmup",
                 self.name
             );
         }
         Ok(measurement)
+    }
+
+    /// The witness of `reduced`, after the untimed canonicalization.
+    fn witness(&self, reduced: &Tensor) -> Result<Witness> {
+        match &self.canonicalize {
+            Some(canonicalize) => Witness::of(&canonicalize(reduced)?),
+            None => Witness::of(reduced),
+        }
     }
 }
 
@@ -558,6 +719,8 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use idenso::color::CS;
+    use idenso::dirac::AGS;
 
     #[test]
     fn digest_matches_the_nist_vectors_and_padding_boundaries() {
@@ -651,5 +814,49 @@ mod tests {
             assert_eq!(first.slots_digest, Digest::ordered(&first.slots));
         }
         assert!(Case::named("absent").is_err());
+    }
+
+    #[test]
+    fn licensed_colour_first_cases_reduce_every_word_deterministically() {
+        let case = Case::named("colour-first-scheduling").unwrap();
+        representations::initialize();
+        let operations = (case.operations)().unwrap();
+        assert_eq!(
+            operations
+                .iter()
+                .map(|operation| operation.name)
+                .collect::<Vec<_>>(),
+            ["colour_zero", "fierz_trace", "bmhv_spectator"]
+        );
+        let mut witnesses = Vec::new();
+        for operation in &operations {
+            let first = operation.measure(NonZeroUsize::MIN).unwrap().witness;
+            assert_eq!(operation.measure(NonZeroUsize::MIN).unwrap().witness, first);
+            assert!(first.terms > 0, "{}", operation.name);
+            assert!(first.slots.is_empty(), "{} is no closed scalar", operation.name);
+            // Every colour line and Dirac word is evaluated.
+            for head in [SPENSO_TAG.trace, SPENSO_TAG.chain, CS.t, AGS.gamma, AGS.gamma5] {
+                assert!(!first.expression.contains_symbol(head), "{}", operation.name);
+            }
+            assert_eq!(first.digest, Digest::sha256(first.canonical.as_bytes()));
+            witnesses.push(first);
+        }
+        // The colour-zero summand vanishes and leaves the Fierz summand alone.
+        let settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default()),
+            color: Some(ColorSimplifySettings::default()),
+            contract: AlgebraContraction::Dots,
+            ..Default::default()
+        };
+        let lorentz = Minkowski {}.new_rep(symbol!("idenso_sample::colour_D"));
+        let fierz = ColourFirst::operation(
+            "colour_zero",
+            ColourFirst::colour_word(false) * ColourFirst::trace(lorentz, 4, false),
+            settings,
+        );
+        assert_eq!(
+            fierz.measure(NonZeroUsize::MIN).unwrap().witness,
+            witnesses[0]
+        );
     }
 }

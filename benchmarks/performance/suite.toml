@@ -235,6 +235,17 @@ inputs = [
 family = "idenso"
 case = "bmhv-settled-summands"
 
+# Colour factors beside expensive Dirac traces: colour-zero and Fierz words beside
+# four-dimensional traces, and weighted colour invariants beside a BMHV gamma5 trace.
+[workloads.colour-first-scheduling]
+family = "idenso"
+case = "colour-first-scheduling"
+required_metrics = [
+  "colour_zero_seconds_per_sample",
+  "fierz_trace_seconds_per_sample",
+  "bmhv_spectator_seconds_per_sample",
+]
+
 [workloads.gl638-overlap-subspace]
 family = "thresholds"
 process = "epem_ttxh"

@@ -162,6 +162,7 @@ pub fn stub_info() -> StubResult<StubInfo> {
         })?;
         module.doc = doc.to_owned();
         normalize_defaults(module);
+        apply_constructor_docs(module);
         validate_stub_documentation(&module.to_string())?;
     }
     Ok(info)
@@ -214,6 +215,20 @@ pub fn stub_source(module: &Module) -> String {
 
 fn diagram_module() -> String {
     format!("{PACKAGE}.diagram")
+}
+
+/// Set the class and `__new__` docstrings composed from shared macros, which the derived stubs
+/// cannot read; see [`ConstructorDoc`](crate::generation::ConstructorDoc).
+fn apply_constructor_docs(module: &mut Module) {
+    for doc in &crate::generation::CONSTRUCTOR_DOCS {
+        let Some(class) = module.class.get_mut(&(doc.type_id)()) else {
+            continue;
+        };
+        class.doc = doc.class_doc;
+        for method in class.methods.get_mut("__new__").into_iter().flatten() {
+            method.doc = doc.new_doc;
+        }
+    }
 }
 
 /// Render non-literal Rust default expressions as clean Python stub literals.
@@ -354,8 +369,82 @@ def section_body(doc, heading):
             break
     return [line.strip() for line in lines[start:end] if line.strip()]
 
+def parameter_entries(doc):
+    """The unindented ``name : type`` header lines of the Parameters section."""
+    lines = doc.splitlines()
+    try:
+        start = lines.index("Parameters") + 2
+    except ValueError:
+        return []
+    entries = []
+    for index in range(start, len(lines)):
+        line = lines[index]
+        if index + 1 < len(lines) and line.strip() and set(lines[index + 1].strip()) == {"-"}:
+            break
+        if line and not line[0].isspace() and ":" in line:
+            entries.append(line)
+    return entries
+
+def section_count(doc, heading):
+    """The number of ``heading`` lines underlined with dashes."""
+    lines = doc.splitlines()
+    return sum(
+        1
+        for index in range(len(lines) - 1)
+        if lines[index].strip() == heading
+        and len(lines[index + 1].strip()) >= 3
+        and set(lines[index + 1].strip()) == {"-"}
+    )
+
+def audit_parameter_entries(owner, doc):
+    """One Parameters section, where every parameter has its own entry and a type, never a
+    cross-reference."""
+    if section_count(doc, "Parameters") > 1:
+        errors.append(f"{owner} has more than one Parameters section")
+    for entry in parameter_entries(doc):
+        names, annotation = entry.split(":", 1)
+        names = names.strip()
+        if "," in names:
+            errors.append(f"{owner} groups parameters in one entry: {names}")
+        if "see " in annotation.lower():
+            errors.append(f"{owner} gives a cross-reference as the type of {names}")
+    for shortcut in ("Further inline", "Same as "):
+        if shortcut in doc:
+            errors.append(f"{owner} refers elsewhere with {shortcut.strip()!r}")
+
+# Private protocol helpers, such as ``_DiagramExplorer``, are not public API.
+private = {
+    id(child)
+    for node in ast.walk(tree)
+    if isinstance(node, ast.ClassDef) and node.name.startswith("_")
+    for child in ast.walk(node)
+}
+
+def is_staticmethod(function):
+    return any(
+        (isinstance(decorator, ast.Name) and decorator.id == "staticmethod")
+        or (isinstance(decorator, ast.Attribute) and decorator.attr == "staticmethod")
+        for decorator in function.decorator_list
+    )
+
+# The implicit first argument, ``self`` or ``cls``, of every instance and class method;
+# standalone functions and static methods document all of their arguments.
+implicit = set()
 for node in ast.walk(tree):
+    if not isinstance(node, ast.ClassDef):
+        continue
+    for child in node.body:
+        if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) or is_staticmethod(child):
+            continue
+        positional = [*child.args.posonlyargs, *child.args.args]
+        if positional and positional[0].arg in {"self", "cls"}:
+            implicit.add(id(positional[0]))
+
+for node in ast.walk(tree):
+    if id(node) in private:
+        continue
     if isinstance(node, ast.ClassDef):
+        audit_parameter_entries(f"class {node.name}", ast.get_docstring(node) or "")
         doc = ast.get_docstring(node) or ""
         if "Examples\n--------" not in doc:
             errors.append(f"class {node.name} has no Examples section")
@@ -381,7 +470,7 @@ for node in ast.walk(tree):
         *node.args.args,
         *node.args.kwonlyargs,
     ]
-    arguments = [argument for argument in arguments if argument.arg not in {"self", "cls"}]
+    arguments = [argument for argument in arguments if id(argument) not in implicit]
     if node.args.vararg is not None:
         arguments.append(node.args.vararg)
     if node.args.kwarg is not None:
@@ -390,9 +479,7 @@ for node in ast.walk(tree):
     has_parameters = "Parameters\n----------" in doc
     parameters = section_body(doc, "Parameters")
     documented_parameters = set()
-    for line in parameters or []:
-        if ":" not in line:
-            continue
+    for line in parameter_entries(doc):
         names = line.split(":", 1)[0]
         documented_parameters.update(
             name.strip().lstrip("*") for name in names.split(",")
@@ -421,6 +508,7 @@ for node in ast.walk(tree):
         errors.append(f"callable {node.name} puts Parameters before Examples")
     if "isinstance(" in doc or "is None or" in doc:
         errors.append(f"callable {node.name} uses a type-check-only example")
+    audit_parameter_entries(f"callable {node.name}", doc)
 
 if errors:
     raise AssertionError("invalid FeynKit API documentation:\n" + "\n".join(errors))
@@ -444,6 +532,9 @@ if errors:
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::Path;
+
     use super::*;
 
     #[test]
@@ -610,5 +701,248 @@ class Generator:
                 .to_string()
                 .contains("callable generate omits parameters: options")
         );
+    }
+
+    #[test]
+    fn documentation_audit_rejects_grouped_and_cross_referenced_parameters() {
+        let error = validate_stub_documentation(
+            r#"
+class Cuts:
+    """Cut constraints.
+
+    Examples
+    --------
+    >>> cuts = Cuts()
+
+    Parameters
+    ----------
+    blobs, spectators : int
+        Counts.
+    """
+
+    def refine(self, rules: object, tadpoles: object) -> object:
+        """Refine the request.
+
+        Examples
+        --------
+        >>> cuts.refine(rules, "all")
+
+        Parameters
+        ----------
+        rules : see TopologyRules
+            Further inline topology fields.
+        tadpoles : Veto
+            Same as snails.
+        """
+        ...
+"#,
+        )
+        .unwrap_err()
+        .to_string();
+
+        for expected in [
+            "class Cuts groups parameters in one entry: blobs, spectators",
+            "callable refine gives a cross-reference as the type of rules",
+            "callable refine refers elsewhere with 'Further inline'",
+            "callable refine refers elsewhere with 'Same as'",
+        ] {
+            assert!(
+                error.contains(expected),
+                "{expected:?} missing from {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn documentation_audit_skips_private_protocols() {
+        validate_stub_documentation(
+            r#"
+class _Explorer(typing.Protocol):
+    def close(self) -> None: ...
+"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn documentation_audit_rejects_duplicate_sections_compact_groups_and_bare_self() {
+        let error = validate_stub_documentation(
+            r#"
+class Cuts:
+    """Cut constraints.
+
+    Examples
+    --------
+    >>> cuts = Cuts()
+
+    Parameters
+    ----------
+    blobs : int
+        Blob count.
+
+    Parameters
+    ----------
+    spectators : int
+        Spectator count.
+    """
+
+    def refine(self, blobs: int, spectators: int) -> object:
+        """Refine the cuts.
+
+        Examples
+        --------
+        >>> cuts.refine(1, 0)
+
+        Parameters
+        ----------
+        blobs,spectators: int
+            Counts.
+        """
+        ...
+
+    @staticmethod
+    def build(cls: object) -> object:
+        """Build cuts.
+
+        Examples
+        --------
+        >>> Cuts.build(Cuts)
+        """
+        ...
+
+def standalone(self: object, cls: object) -> object:
+    """A function.
+
+    Examples
+    --------
+    >>> standalone(1, 2)
+    """
+    ...
+"#,
+        )
+        .unwrap_err()
+        .to_string();
+
+        for expected in [
+            "class Cuts has more than one Parameters section",
+            "callable refine groups parameters in one entry: blobs,spectators",
+            "callable build has undocumented parameters",
+            "callable standalone has undocumented parameters",
+        ] {
+            assert!(
+                error.contains(expected),
+                "{expected:?} missing from {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn documentation_audit_exempts_only_implicit_method_arguments() {
+        validate_stub_documentation(
+            r#"
+class Cuts:
+    """Cut constraints.
+
+    Examples
+    --------
+    >>> cuts = Cuts()
+    """
+
+    def __new__(cls) -> Cuts:
+        """Construct cuts.
+
+        Examples
+        --------
+        >>> Cuts()
+        """
+        ...
+
+    @classmethod
+    def default(cls) -> Cuts:
+        """Default cuts.
+
+        Examples
+        --------
+        >>> Cuts.default()
+        """
+        ...
+
+    def copy(self) -> Cuts:
+        """Copy the cuts.
+
+        Examples
+        --------
+        >>> cuts.copy()
+        """
+        ...
+"#,
+        )
+        .unwrap();
+    }
+
+    /// The package stub and every submodule stub published in `directory`.
+    fn published_stubs(directory: &Path) -> Result<Vec<PathBuf>, String> {
+        let mut expected = vec![PathBuf::from("feynkit-community.pyi")];
+        expected.extend(
+            GENERATOR_OWNED_SUBMODULES
+                .iter()
+                .map(|name| PathBuf::from(format!("hepkit-{name}.pyi"))),
+        );
+        let missing = expected
+            .iter()
+            .filter(|name| !directory.join(name).is_file())
+            .map(|name| name.display().to_string())
+            .collect::<Vec<_>>();
+        if missing.is_empty() {
+            Ok(expected.iter().map(|name| directory.join(name)).collect())
+        } else {
+            Err(format!(
+                "{} lacks the published stubs {}",
+                directory.display(),
+                missing.join(", ")
+            ))
+        }
+    }
+
+    #[test]
+    fn published_stub_lookup_requires_the_package_stub() {
+        let directory = tempfile::tempdir().unwrap();
+        for submodule in SUBMODULES {
+            fs::write(
+                directory
+                    .path()
+                    .join(format!("hepkit-{}.pyi", submodule.name)),
+                "",
+            )
+            .unwrap();
+        }
+        let error = published_stubs(directory.path()).unwrap_err();
+        assert!(
+            error.ends_with("lacks the published stubs feynkit-community.pyi"),
+            "{error}"
+        );
+        fs::write(directory.path().join("feynkit-community.pyi"), "").unwrap();
+        assert_eq!(
+            published_stubs(directory.path()).unwrap().len(),
+            SUBMODULES.len() + 1
+        );
+    }
+
+    /// The published HEPKit stubs document every public class, method and parameter on its own.
+    #[test]
+    fn published_hepkit_stubs_document_every_parameter_individually() {
+        let workspace_root = env::var_os("GAMMALOOP_WORKSPACE_ROOT")
+            .or_else(|| env::var_os("NEXTEST_WORKSPACE_ROOT"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let stubs = published_stubs(&workspace_root.join("docs/api/python"))
+            .unwrap_or_else(|error| panic!("{error}"));
+        for stub in stubs {
+            let source = fs::read_to_string(&stub)
+                .unwrap_or_else(|error| panic!("cannot read {}: {error}", stub.display()));
+            if let Err(error) = validate_stub_documentation(&source) {
+                panic!("{}: {error}", stub.display());
+            }
+        }
     }
 }

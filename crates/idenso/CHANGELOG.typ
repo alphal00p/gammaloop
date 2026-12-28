@@ -50,6 +50,33 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 - `simplify_algebra` now keeps its input when a complete epsilon simplification
   round rewrites no row, preventing an oscillation between epsilon monomial
   regrouping and colour distribution when both families are enabled together.
+- `simplify_algebra` reduces an eligible colour factor before the Dirac,
+  BMHV, Larin and epsilon families, so a colour-zero product vanishes without
+  evaluating its Dirac words. A Dirac trace beside colour slots, or scalar
+  `gram`, `cas` and `idx` invariants that the colour policy does not evaluate,
+  no longer schedules another colour round, nor does a line of opaque adjoint
+  or sextet matrices beside them unless it lies in the base of an integer power
+  of a sum, which the colour power rule distributes. A colour chain whose word
+  is empty or holds an identity line, and a fundamental line that can join
+  another, are colour work under every policy. Only a trace over a bispinor
+  representation or a bispinor chain whose word is empty or holds an identity
+  line makes a trace gamma work, so a colour or Lorentz trace beside an open
+  bispinor port no longer schedules a gamma round, while an empty bispinor chain
+  beside one still closes. Such a bispinor chain is gamma work only through an
+  endpoint or word slot that the gamma collector reads, so a line between two
+  supplied rank-one vectors no longer schedules a gamma round that cannot reach
+  it.
+- BMHV embedding distribution expands only the factors in which an embedding
+  and a partner export its full slot, keeping every other factor, such as a
+  scalar colour sum, as an undistributed spectator. A private pair that a sum
+  closes under the name of that slot, or a bare scalar slot, no longer selects
+  the sum. The distributed sums keep their private pairs apart from each other
+  and from every spectator slot, even a sum that cancels, instead of writing an
+  index three times, and each fresh dummy keeps the producer owner of the pair
+  it renames and the raw ports of the leaf it rebuilds. The copies of a raised
+  rewritten base, in the BMHV tensor rules, `BmhvSpaces::embed_in_full_space`
+  and Larin Dirac rewriting, rename their pairs into the same record, so a square
+  of a distributed sum keeps both as well.
 
 === Added
 

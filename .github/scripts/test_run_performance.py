@@ -137,19 +137,54 @@ class ProducerTests(unittest.TestCase):
 
     IDENSO_CASE = "bmhv-settled-summands"
 
+    # The operations which each registered `idenso_sample.rs` case times.
+    IDENSO_OPERATIONS = {
+        "bmhv-settled-summands": ("simplify", "projection"),
+        "colour-first-scheduling": ("colour_zero", "fierz_trace", "bmhv_spectator"),
+    }
+
     IDENSO_SLOTS = ("PRIVATE-SLOT-mu", "PRIVATE-SLOT-nu")
 
     def synthetic_idenso_producer(
-        self, name, commit, digest="canonical", seconds=0.05, slots=IDENSO_SLOTS
+        self,
+        name,
+        commit,
+        digest="canonical",
+        seconds=0.05,
+        slots=IDENSO_SLOTS,
+        case=IDENSO_CASE,
     ):
-        """An executable with the report contract of idenso_sample.rs."""
+        """An executable with the report contract of idenso_sample.rs.
+
+        It answers every registered case and returns the report of `case`.
+        """
+        reports = {
+            registered: self.synthetic_idenso_report(
+                registered, commit, digest, seconds, slots
+            )
+            for registered in self.IDENSO_OPERATIONS
+        }
+        iterations = self.suite["idenso"]["iterations"]
+        path = self.directory / name
+        path.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            f"reports = json.loads({json.dumps(reports)!r})\n"
+            f"assert sys.argv[2] == {str(iterations)!r}\n"
+            "Path(sys.argv[3]).write_text(json.dumps(reports[sys.argv[1]]))\n"
+        )
+        path.chmod(0o755)
+        return path, reports[case]
+
+    def synthetic_idenso_report(self, case, commit, digest, seconds, slots):
         iterations = self.suite["idenso"]["iterations"]
         encoded = b"".join(
             len(slot).to_bytes(8, "big") + slot.encode() for slot in slots
         )
         slots_digest = producer.hashlib.sha256(encoded).hexdigest()
         operations = []
-        for operation in ("simplify", "projection"):
+        for operation in self.IDENSO_OPERATIONS[case]:
             sha256 = producer.hashlib.sha256(f"{operation}:{digest}".encode())
             words = [int(sha256.hexdigest()[i : i + 8], 16) for i in range(0, 64, 8)]
             operations.append(
@@ -169,26 +204,15 @@ class ProducerTests(unittest.TestCase):
                     "canonical_slots": list(slots),
                 }
             )
-        report = {
+        return {
             "commit": commit,
-            "case": self.IDENSO_CASE,
+            "case": case,
             "warmup_iterations": 1,
             "timed_iterations": iterations,
             "operations": operations,
         }
-        path = self.directory / name
-        path.write_text(
-            f"#!{sys.executable}\n"
-            "import sys\n"
-            "from pathlib import Path\n"
-            f"assert sys.argv[1] == {self.IDENSO_CASE!r}\n"
-            f"assert sys.argv[2] == {str(iterations)!r}\n"
-            f"Path(sys.argv[3]).write_text({json.dumps(report)!r})\n"
-        )
-        path.chmod(0o755)
-        return path, report
 
-    def run_idenso_case(self, name, baseline, candidate, build=None):
+    def run_idenso_case(self, name, baseline, candidate, build=None, case=IDENSO_CASE):
         args = Namespace(
             baseline_commit="a" * 40,
             candidate_commit="b" * 40,
@@ -201,7 +225,7 @@ class ProducerTests(unittest.TestCase):
             output_dir=self.directory / f"{name}-public",
             build=build or {},
         )
-        return producer.run_case(args, self.suite, self.IDENSO_CASE), args.output_dir
+        return producer.run_case(args, self.suite, case), args.output_dir
 
     def read_result(self, value):
         path = self.directory / "bench.json"
@@ -682,6 +706,7 @@ class ProducerTests(unittest.TestCase):
                 "gl638-overlap-subspace",
                 "paper-massless-soft-cff4d-arb",
                 "bmhv-settled-summands",
+                "colour-first-scheduling",
                 "gl04-q1-squared-ltd-vs-cff-4d",
                 "ew-diagram-grouping",
             },
@@ -1342,7 +1367,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 20)
+        self.assertEqual(len(main_cases), 21)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -1382,7 +1407,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 21)
+        self.assertEqual(len(names), 22)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -2309,7 +2334,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 21), ("slow", 1), ("all", 22)):
+        for lane, count in (("fast", 22), ("slow", 1), ("all", 23)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
@@ -2615,6 +2640,34 @@ disable_threshold_subtraction = false
         original = producer.Fixture.from_suite(suite, self.IDENSO_CASE, self.repository)
         self.assertEqual(original.operations, ["simplify", "projection"])
         self.assertEqual(original.iterations, self.suite["idenso"]["iterations"])
+
+    def test_colour_first_case_gates_each_exact_operation(self):
+        from gammabench.snapshot import load, verify
+
+        case = "colour-first-scheduling"
+        operations = self.IDENSO_OPERATIONS[case]
+        fixture = producer.Fixture.from_suite(self.suite, case, self.repository)
+        self.assertEqual(fixture.corpus["case"], case)
+        self.assertEqual(fixture.operations, list(operations))
+        self.assertEqual(fixture.iterations, self.suite["idenso"]["iterations"])
+        self.assertEqual(fixture.timeout, 120)
+        baseline, _ = self.synthetic_idenso_producer("baseline", "a" * 40, case=case)
+        candidate, _ = self.synthetic_idenso_producer("candidate", "b" * 40, case=case)
+        status, output = self.run_idenso_case(
+            "colour-first", baseline, candidate, case=case
+        )
+        self.assertEqual(status, 0)
+        verify(output / "discovery")
+        records = load(output / "discovery")["records"]
+        self.assertEqual(len(records), 10)
+        for record in records:
+            result = record["result"]
+            self.assertEqual(
+                set(result["metrics"]),
+                {f"{operation}_seconds_per_sample" for operation in operations},
+            )
+            # Sixteen digest words, the term and the slot count per operation.
+            self.assertEqual(len(result["outputs"]["canonical"]), 18 * len(operations))
 
     def test_multigraph_scalar_fixture_hashes_all_inputs_and_combines_dot(self):
         for route in ("orientation-3d", "explicit-3d", "projected-4d"):
