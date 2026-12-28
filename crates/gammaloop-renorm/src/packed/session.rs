@@ -4,6 +4,9 @@
 //! graph gets its own run (its own folder `runs/<place>.<attempt>/`), and one process makes the runs of up to
 //! `graphs_per_process` graphs one after the other. When a process ends early (wall limit, memory guard, crash) the
 //! next one starts at the first graph without a seal: a sealed graph is never computed again, whoever died.
+//! An engine also ends its process behind a graph without a value (refused or failed), whose run is sealed as that: the
+//! graphs behind it go on in the next process, and nothing is counted against them. The number of processes has no limit
+//! of its own; each of these seals at least one graph.
 //!
 //! The rules that decide on a graph without a seal are one pure function, [`next_step`], on the graph's history of cuts:
 //! - `timed_out`: a graph can be much slower behind others in a process than alone, so a time-out there is no verdict.
@@ -788,7 +791,9 @@ impl Session<'_> {
         let mut began = at > 0;
         // the run it was killed for was sealed before the kill arrived: the one behind it is not to blame
         let late = killed.as_ref().is_some_and(|k| k.0 < at);
-        if late && at < runs.len() && engine.seal(&runs[at])? == Seal::NotBegun {
+        // nor is one behind a graph without a value, where the engine ends its process
+        let without_value = at > 0 && live.done.get(&runs[at - 1].graph).is_some_and(|o| o.state != GraphState::Ok);
+        if (late || without_value) && at < runs.len() && engine.seal(&runs[at])? == Seal::NotBegun {
             for run in &runs[at..] {
                 std::fs::remove_dir_all(&run.dir)?;
                 live.attempts[run.graph] -= 1;

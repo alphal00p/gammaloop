@@ -1293,10 +1293,16 @@ fn control_runs(pack: &Pack, graphs: Vec<(&PackedGraph, Option<(usize, String)>)
 /// Every run of the graphs `open`, none of which has a value, in the order of the session.
 fn failed_runs(pack: &Pack, open: &BTreeMap<String, GraphState>) -> Result<BTreeMap<String, Vec<FailedRun>>> {
     let mut out: BTreeMap<String, Vec<FailedRun>> = open.keys().map(|id| (id.clone(), Vec::new())).collect();
+    let ends: BTreeMap<&String, &PackedGraph> = pack.open_graphs().map(|g| (&g.id, g)).collect();
     for line in std::str::from_utf8(pack.member("session"))?.lines().filter(|_| !open.is_empty()) {
         let (graph, run) = match serde_json::from_str(line).wrap_err("the member session")? {
             Event::Cut { graph, why, detail, .. } => (graph, FailedRun { why: Some(why), detail }),
-            Event::Sealed { graph, state, .. } => (graph, FailedRun { why: None, detail: format!("{state:?}") }),
+            Event::Sealed { graph, state, .. } => {
+                // the pack has the reason of the run that stands for the graph
+                let reason = ends.get(&graph).filter(|g| g.state == state).map_or("", |g| g.detail.as_str());
+                let detail = format!("{state:?}: {reason}");
+                (graph, FailedRun { why: None, detail })
+            }
             _ => continue,
         };
         if let Some(runs) = out.get_mut(&graph) {

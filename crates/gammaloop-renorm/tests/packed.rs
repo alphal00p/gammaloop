@@ -330,6 +330,74 @@ fn planted_failures_leave_their_graphs_open_and_every_other_graph_done() {
     assert_eq!(w.events("item_start").len(), starts);
 }
 
+/// The engine ends its process at a graph without a value. The graphs behind it get their values in the next processes, no
+/// graph is evaluated twice or charged with the end of another one, and the verdict names the reason. A run whose last
+/// line is missing, cut, or not of its graph and record is a crash.
+#[test]
+fn a_packet_goes_on_behind_a_graph_without_a_value() {
+    use GraphState::*;
+    const CRASHED: &[&[usize]] = &[&[0, 1, 2, 3, 4], &[2, 3, 4], &[2, 3, 4], &[3, 4]];
+    type Planted = (usize, &'static str, GraphState);
+    let rows: [(&[Planted], &[&[usize]]); 10] = [
+        (&[(0, "refuse", Refused)], &[&[0, 1, 2, 3, 4], &[1, 2, 3, 4]]),
+        (&[(2, "refuse", Refused)], &[&[0, 1, 2, 3, 4], &[3, 4]]),
+        (&[(4, "refuse", Refused)], &[&[0, 1, 2, 3, 4]]),
+        (&[(1, "refuse", Refused), (3, "refuse", Refused)], &[&[0, 1, 2, 3, 4], &[2, 3, 4], &[4]]),
+        (&[(1, "refuse", Refused), (2, "fail", Failed)], &[&[0, 1, 2, 3, 4], &[2, 3, 4], &[3, 4]]),
+        (
+            &[(0, "refuse", Refused), (1, "refuse", Refused), (2, "refuse", Refused), (3, "refuse", Refused), (4, "refuse", Refused)],
+            &[&[0, 1, 2, 3, 4], &[1, 2, 3, 4], &[2, 3, 4], &[3, 4], &[4]],
+        ),
+        (&[(2, "refuse killed", Crashed)], CRASHED),
+        (&[(2, "refuse cut", Crashed)], CRASHED),
+        (&[(2, "refuse digest", Crashed)], CRASHED),
+        (&[(2, "refuse graph", Crashed)], CRASHED),
+    ];
+    let plant: Vec<(String, &str)> =
+        rows.iter().enumerate().flat_map(|(chunk, (graphs, _))| graphs.iter().map(move |(g, order, _)| (format!("B_B#{chunk}:{g}"), *order))).collect();
+    let plant: Vec<(&str, &str)> = plant.iter().map(|(at, order)| (at.as_str(), *order)).collect();
+    let w = world(&[("B_B", 0, rows.len())], 5, &plant, &operations(5.0, 0.0, ""));
+    let o = w.drive();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let mut open = Vec::new();
+    for (chunk, (graphs, processes)) in rows.iter().enumerate() {
+        let p = w.pack("B_B", &format!("c{chunk}"));
+        let place = |id: &String| p.index.graphs.iter().position(|g| g.id == *id).unwrap();
+        let (mut told, mut sealed, mut cuts) = (Vec::new(), Vec::new(), 0);
+        for e in session(&p) {
+            match e {
+                Event::Process { graphs, .. } => told.push(graphs.iter().map(place).collect::<Vec<_>>()),
+                Event::Sealed { graph, .. } => sealed.push(place(&graph)),
+                Event::Cut { graph, .. } => {
+                    assert_eq!(place(&graph), 2, "chunk {chunk}: the graph behind is not charged");
+                    cuts += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(told, *processes, "chunk {chunk}");
+        let state = |at: usize| graphs.iter().find(|(g, ..)| *g == at).map_or(Ok, |(.., state)| *state);
+        let crashed = (0..5).any(|g| state(g) == Crashed);
+        assert_eq!(cuts, if crashed { 3 } else { 0 }, "chunk {chunk}");
+        assert_eq!(sealed, (0..5).filter(|g| state(*g) != Crashed).collect::<Vec<_>>(), "chunk {chunk}: every other graph once, in order");
+        for (at, g) in p.index.graphs.iter().enumerate() {
+            assert_eq!((g.state, g.attempts), (state(at), if state(at) == Crashed { 3 } else { 1 }), "chunk {chunk}, graph {at}");
+            let (word, reason) = match g.state {
+                Refused => ("refused", " (ordered)"),
+                Failed => ("failed", " (ordered)"),
+                Crashed => ("crashed", ""),
+                _ => continue,
+            };
+            open.push(format!("B_B\tB_B#{chunk}: {} is {word}{reason}, and no cut closes it", g.id));
+        }
+    }
+    let c = w.gate("gate", &[], None);
+    let mut why: Vec<String> = c.why.into_iter().filter(|r| r.ends_with("no cut closes it")).collect();
+    why.sort();
+    open.sort();
+    assert_eq!((c.verdict.accepted, open.len(), why), (false, 16, open));
+}
+
 #[test]
 fn a_graph_slow_only_behind_others_runs_again_alone_and_a_class_can_have_a_process_per_graph() {
     let plant = [("B_B#0:2", "slow_in_company 60"), ("H_H#0:2", "slow_in_company 60"), ("H_H#0:3", "needs 60")];
@@ -917,7 +985,7 @@ fn a_class_passes_only_with_the_answer_of_the_checker_to_every_pack() {
     w.answer("p");
     let c = w.gate("answered", &[], Some("p"));
     assert_eq!((c.verdict.accepted, c.verdict.passed), (false, 2), "{:?}", c.why);
-    assert_eq!(c.why, ["H_H\tH_H#0: H_H-00000001 is refused, and no cut closes it"]);
+    assert_eq!(c.why, ["H_H\tH_H#0: H_H-00000001 is refused (ordered), and no cut closes it"]);
     // the flagged graph passes by its proof and is not clean, the refused one has no record to be clean
     assert_eq!(c.verdict.clean, BTreeMap::from([("B_B".to_owned(), 8), ("B_gh_B".to_owned(), 7), ("H_H".to_owned(), 3)]));
     assert_eq!(c.verdict.checkers["graph"], checker("p"));
@@ -1585,9 +1653,11 @@ fn a_run_takes_its_units_from_the_archives_of_a_cluster() {
     assert_eq!(names, ["c0.1_0_0.tar.zst", "c0.2_0_0.tar.zst"]);
     assert!(u["attempts"]["not_complete"][0].as_str().unwrap().starts_with("c0.3_0_0.tar.zst: no side file"), "{u}");
     assert_eq!(u["attempts"]["chunk_table_sha256"], w.index.chunk_table_sha256.as_str());
-    // every graph of the first archive has a second result, and it is equal
+    // every graph of the first archive with a value has a second one, and it is equal; the four runs of the refused graph
+    // are void, and none of them must repeat another
     let repeats = u["repeats"].as_array().unwrap();
-    assert!(repeats.len() == 6 && repeats.iter().all(|r| r["compared"]["result"] == "equal"), "{repeats:?}");
+    assert_eq!((graph(&a, 3).attempts, repeats.iter().filter(|r| r["id"] == "B_B-00000003").count()), (4, 0));
+    assert!(repeats.len() == 5 && repeats.iter().all(|r| r["compared"]["result"] == "equal"), "{repeats:?}");
     assert_eq!(std::str::from_utf8(a.member("void")).unwrap().lines().count(), 2, "the two first runs of graph 1");
     let b = w.pack("B_B", "c1");
     assert_eq!(states(&b), [Ok, Ok, Crashed, Ok, NotStarted, Ok]);
@@ -1675,6 +1745,30 @@ fn a_value_after_a_failed_run_counts_when_another_run_has_it_too() {
     }
 }
 
+/// A first run that failed is void: the value of the second one counts, and needs another run beside it.
+#[test]
+fn a_value_after_a_void_run_is_the_value_of_its_graph() {
+    let w = world(&[("B_B", 0, 1)], 6, &[("B_B#0:2", "below 2 fail")], &operations(5.0, 0.0, ""));
+    let s = Store::new(&w, "cluster", |_| ());
+    s.unit(&w, "B_B", 0, "1_0_0", |_| ());
+    s.give(&w.run);
+    let o = w.drive();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let p = w.pack("B_B", "c0");
+    assert!(p.index.graphs.iter().all(|g| g.state == GraphState::Ok));
+    assert_eq!((graph(&p, 2).attempts, graph(&p, 2).pass), (2, 2));
+    let ends: Vec<GraphState> = session(&p)
+        .iter()
+        .filter_map(|e| match e {
+            Event::Sealed { graph, state, .. } if graph == "B_B-00000002" => Some(*state),
+            _ => None,
+        })
+        .collect();
+    assert_eq!((ends, &usage(&p)["repeats"]), (vec![GraphState::Failed, GraphState::Ok], &json!([])));
+    let of_pack = second_value::of_pack(&p, &usage(&p)).unwrap();
+    assert_eq!(of_pack, BTreeMap::from([("B_B-00000002".to_owned(), "2 runs, 1 of them with a value".to_owned())]));
+}
+
 /// Gives the engine's record of a graph's attempt in an archive another text and seals it again.
 fn reseal(a: &mut Archive, at: &str, change: impl FnOnce(&mut Value)) {
     let (records, journal) = (format!("{at}/records.jsonl"), format!("{at}/records.jsonl.journal"));
@@ -1714,7 +1808,7 @@ fn a_graph_with_a_doubtful_run_needs_a_second_value() {
     std::fs::copy(&first, &copy).unwrap();
     let side = std::fs::read_to_string(first.with_file_name("c0.1_1_0.tar.zst.json")).unwrap();
     std::fs::write(first.with_file_name("c0.1_1_0.w2.tar.zst.json"), side.replace("c0.1_1_0.tar.zst", "c0.1_1_0.w2.tar.zst")).unwrap();
-    let listed = [(0, "attempts 2"), (1, "the 5 lines begin, started, started, done, finished"), (2, "2 runs, 1 of them with a value"), (3, "left no value"), (4, "was cut"), (5, "was cut"), (6, "did not end by itself with 0")];
+    let listed = [(0, "attempts 2"), (1, "the 5 lines begin, started, started, done, finished"), (2, "2 runs, 1 of them with a value"), (3, "2 runs, 0 of them with a value"), (4, "was cut"), (5, "was cut"), (6, "did not end by itself with 0")];
     let (rc, look) = s.look(&w);
     let of_look: BTreeMap<String, String> = serde_json::from_value(look["compute_again"].clone()).unwrap();
     assert_eq!((rc, look["graphs_with_two_values"].as_u64(), look["same_publication"].as_array().map(Vec::len)), (0, Some(0), Some(1)), "{look}");

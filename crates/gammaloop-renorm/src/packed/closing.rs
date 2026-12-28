@@ -176,6 +176,21 @@ fn state_name(state: GraphState) -> String {
     serde_json::to_value(state).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
+/// The most characters of a reason in the verdict; the pack has it whole.
+const REASON: usize = 200;
+
+/// In brackets why the graph `id` of a unit was refused or failed, by its sealed record; nothing for any other end.
+fn reason_of(closing: &ForClosing, id: &str, state: GraphState) -> String {
+    let runs = closing.failed.get(id).filter(|_| matches!(state, GraphState::Refused | GraphState::Failed));
+    let sealed = runs.into_iter().flatten().rev().find(|run| run.why.is_none());
+    match sealed.and_then(|run| run.detail.split_once(": ")) {
+        Some((_, text)) if !text.is_empty() => {
+            format!(" ({})", super::gate::one_line(text).chars().take(REASON).collect::<String>())
+        }
+        _ => String::new(),
+    }
+}
+
 /// A held graph with the sha256 of its record and its groups.
 type NamedHeld<'a> = (&'a String, &'a String, BTreeSet<&'a Group>);
 
@@ -563,7 +578,7 @@ fn class_lacks(base: &ClosingRun, cuts: &[ClosingRun], class: &str, judges: &Jud
         }
     }
     for (id, (u, state)) in open.iter().filter(|(id, _)| !closed.contains_key(**id)) {
-        out.push(format!("{}: {id} is {}, and no cut closes it", u.unit, state_name(*state)));
+        out.push(format!("{}: {id} is {}{}, and no cut closes it", u.unit, state_name(*state), reason_of(&u.closing, id, *state)));
     }
     // the list of one run holds in all of them
     let runs = || std::iter::once(base).chain(cuts);
@@ -630,7 +645,18 @@ mod tests {
 
     use super::*;
     use crate::packed::standin::{MadeClass, make_inputs, write_sealed_graphs};
-    use crate::packed::unit::Compared;
+    use crate::packed::session::Why;
+    use crate::packed::unit::{Compared, FailedRun};
+
+    #[test]
+    fn the_reason_of_a_refusal_is_one_short_line() {
+        let run = |why: Option<Why>, detail: String| FailedRun { why, detail };
+        let runs = vec![run(Some(Why::Crashed), "killed".into()), run(None, format!("Refused: a\nb: {}", "ü".repeat(300))), run(Some(Why::Memory), "too much".into())];
+        let closing = ForClosing { failed: BTreeMap::from([("g".to_owned(), runs)]), ..ForClosing::default() };
+        assert_eq!(reason_of(&closing, "g", GraphState::Refused), format!(" (a b: {})", "ü".repeat(195)));
+        assert_eq!(reason_of(&closing, "g", GraphState::Memory), "");
+        assert_eq!(reason_of(&closing, "h", GraphState::Refused), "");
+    }
 
     /// A judged run of one class with two chunks of three graphs, in which `B_B-00001001` timed out and `B_B-00000002` has
     /// a flagged part, and the right answers of a checker.

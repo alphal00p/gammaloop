@@ -19,7 +19,7 @@ use eyre::{eyre, WrapErr};
 use feynkit_graph::routing::LmbError as RoutingError;
 use feynkit_renorm::direct_completion::{
     self, Binding, RecordsScheme, DIRECT_SCHEME, GROUP_RECORD, GROUP_SHA256, LORENTZ_SCHEME, RECORDS_BYTES,
-    RECORDS_SHA256, STOPPED_EVENT,
+    RECORDS_SHA256, STATUS, STOPPED_EVENT,
 };
 use gammalooprs::graph::{edge::PossibleParticle, Graph, LmbError};
 use gammalooprs::model::{Model, ModelGammaLoopExt};
@@ -1914,7 +1914,7 @@ where
     let total = graphs.len();
     // every graph, then (direct) the group file and the sync of the outputs: a failure or a panic in between makes a
     // direct run void (`stopped`), written below with the counts so far; a graph without a value ends the run
-    let run = catch_unwind(AssertUnwindSafe(|| -> Result<Option<(String, GraphEnd)>> {
+    let run = catch_unwind(AssertUnwindSafe(|| -> Result<Option<(GraphEnd, Value)>> {
         for (index, graph) in graphs.iter().enumerate() {
             let id = graph.name.clone();
             if previous.recorded.contains(&id) {
@@ -2115,7 +2115,11 @@ where
                 seconds
             );
             if let Some(end) = end {
-                return Ok(Some((id, end)));
+                // a direct run binds the bytes of its records in the line that ends it
+                if bound.is_some() {
+                    records.sync_all()?;
+                }
+                return Ok(Some((end, record)));
             }
         }
         // The group file from the run's OWN records, then the outputs synced, before the `finished` line
@@ -2138,22 +2142,28 @@ where
         Ok(Ok(ended)) => ended,
         Ok(Err(error)) => {
             if bound.is_some() {
-                let error = format!("{error:#}");
-                write_void_line(&mut journal, "error", None, Some(&error), &constants);
+                write_void_line(&mut journal, "error", json!({"error": format!("{error:#}")}), &constants);
             }
             return Err(error);
         }
         Err(panic) => {
             if bound.is_some() {
-                write_void_line(&mut journal, "panic", None, None, &constants);
+                write_void_line(&mut journal, "panic", json!({}), &constants);
             }
             std::panic::resume_unwind(panic);
         }
     };
-    if let Some((id, end)) = ended {
+    if let Some((end, record)) = ended {
         let reason = end.reason();
-        if direct {
-            write_void_line(&mut journal, reason, Some(&id), None, &constants);
+        let id = record["id"].as_str().unwrap_or_default();
+        if let Some(bound) = &bound {
+            let mut graph = json!({"id": id, STATUS: record["status"], "error": record["error"]});
+            if !record["refusal"].is_null() {
+                graph["refusal"] = record["refusal"].clone();
+            }
+            graph[RECORDS_SHA256] = bound.binding.sha256_hex().into();
+            graph[RECORDS_BYTES] = bound.binding.bytes().into();
+            write_void_line(&mut journal, reason, graph, &constants);
             warn!(
                 "graph '{id}': {reason}: the direct run is void (its journal ends with stopped; \
                  redo it on fresh paths); ending the process"
@@ -2388,25 +2398,22 @@ fn create_direct_outputs(records: &Path, journal: &Path, group: Option<&Path>) -
     })
 }
 
-/// The terminal line of a void direct run that the process survived: `stopped` with `void: true`, the reason, the id of
-/// the graph that ended the run (when a graph without a value did), the error and the three flagged-group counts of the
-/// records written so far. Nothing is renamed, moved or removed; the files stay as the void attempt's diagnostic. A
-/// failed write is logged (the run is void either way: no `finished` line).
+/// The terminal line of a void direct run that the process survived: `stopped` with `void: true`, the reason, the three
+/// flagged-group counts of the records written so far, and what `more` says: the error, or, if a graph without a value
+/// ended the run, its id, status and reason and the binding of the records file ([`direct_completion::verify_direct_stop`]).
+/// Nothing is renamed, moved or removed; the files stay as the void attempt's diagnostic. A failed write is logged (the
+/// run is void either way: no `finished` line).
 fn write_void_line(
     journal: &mut File,
     reason: &str,
-    id: Option<&str>,
-    error: Option<&str>,
+    more: Value,
     counts: &DirectCounts,
 ) {
     let mut stopped = json!({
         "event": STOPPED_EVENT, "reason": reason, "void": true, "direct_constants": counts.0, "utc": utc_now(),
     });
-    if let Some(id) = id {
-        stopped["id"] = id.into();
-    }
-    if let Some(error) = error {
-        stopped["error"] = error.into();
+    for (field, value) in more.as_object().into_iter().flatten() {
+        stopped[field] = value.clone();
     }
     if let Err(failure) = append_line(journal, &stopped) {
         warn!("the void direct run's stopped line could not be written: {failure:#}");
@@ -3846,6 +3853,7 @@ mod tests {
             assert_eq!(journal[2]["attempts"], 1, "{name}");
             let stopped = &journal[3];
             assert_eq!(stopped["id"], records[0]["id"], "{stopped}");
+            assert_eq!(stopped["status"], records[0]["status"], "{stopped}");
             assert_eq!(stopped["reason"], end.reason(), "{stopped}");
             Ok(records[0].clone())
         };
@@ -4031,6 +4039,13 @@ mod tests {
         let stopped = &journal[5];
         assert_eq!((&stopped["void"], &stopped["id"]), (&json!(true), &json!("b")), "{stopped}");
         assert_eq!(stopped["reason"], "refused", "{stopped}");
+        // the line says what the record says, and binds the records file: both records of it
+        assert_eq!((&stopped["status"], &stopped["refusal"]), (&json!("refused"), &records[1]["refusal"]), "{stopped}");
+        assert!(stopped["error"].is_string() && stopped["error"] == records[1]["error"], "{stopped}");
+        let (written, text) = (fs::read(&path)?, fs::read(journal_path(&path))?);
+        let stop = direct_completion::verify_direct_stop(&path, &text, &written).map_err(|error| eyre!(error))?;
+        assert_eq!((stop.id.as_str(), stop.status.as_str()), ("b", "refused"));
+        assert!(direct_completion::verify_direct_stop(&path, &text, &written[1..]).is_err());
         let one = json!({"no_flagged_group": 1, "flagged_all_resolved": 0, "unresolved": 0});
         assert_eq!(stopped["direct_constants"], one, "the record of the first graph");
         assert_eq!(fs::metadata(&group)?.len(), 0, "no group record");

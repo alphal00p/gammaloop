@@ -884,6 +884,8 @@ impl Attempts {
         for (graph, g) in graphs.iter().enumerate() {
             let mut result: Option<(String, Outcome)> = None;
             let mut last: Option<Outcome> = None;
+            // the first run that ended its process at the graph without a value
+            let mut without_value: Option<Outcome> = None;
             let mut tried = 0;
             let tries = archives.iter().filter_map(|a| Some((a, a.graphs.get(&g.id)?))).flat_map(|(a, l)| l.attempts.iter().map(move |t| (a, t)));
             for (n, (a, t)) in (1u32..).zip(tries) {
@@ -947,11 +949,16 @@ impl Attempts {
                             state,
                         });
                         engine.sealed(&run, state, true)?;
-                        match &result {
-                            Some((first, _)) => repeats.push(Repeat { graph, first: first.clone(), other: name.clone(), state, detail, run: run.dir }),
-                            None => {
-                                (o.state, o.detail, o.seconds, o.run) = (state, detail, seconds, Some(run.dir));
-                                result = Some((name, o));
+                        // such a run is void: its reason is kept, and it is no result that a later attempt must repeat
+                        if state != GraphState::Ok && t.code != Some(0) {
+                            without_value.get_or_insert(Outcome { state, detail, seconds, run: Some(run.dir), ..o });
+                        } else {
+                            match &result {
+                                Some((first, _)) => repeats.push(Repeat { graph, first: first.clone(), other: name.clone(), state, detail, run: run.dir }),
+                                None => {
+                                    (o.state, o.detail, o.seconds, o.run) = (state, detail, seconds, Some(run.dir));
+                                    result = Some((name, o));
+                                }
                             }
                         }
                     }
@@ -991,7 +998,7 @@ impl Attempts {
                     warnings: warning_kinds(log)?,
                 });
             }
-            let mut o = result.map(|(_, o)| o).or(last).unwrap_or_else(|| Outcome {
+            let mut o = result.map(|(_, o)| o).or(without_value).or(last).unwrap_or_else(|| Outcome {
                 state: GraphState::NotStarted,
                 detail: "no process of it in a complete archive".into(),
                 attempts: 0,

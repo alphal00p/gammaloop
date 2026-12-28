@@ -9,6 +9,8 @@
 //! ([`RECORDS_SHA256`], [`RECORDS_BYTES`]) and, when it wrote one, of its group file ([`GROUP_SHA256`],
 //! [`GROUP_RECORD`]). Nothing is published, renamed, moved or removed: a run that stops (a wall limit, a writer error)
 //! appends `stopped` with `void: true`, and a run the process does not survive has no terminal line; both are void.
+//! A run that ends at a graph without a value says so in that line, with the digest of its records file: whoever keeps
+//! the books of a campaign reads there that the graph was refused or failed ([`verify_direct_stop`]). The run stays void.
 //!
 //! Refused by name (`DirectRunNotFinished`): a journal whose last line is not a `finished` line with the binding (a
 //! running attempt, a void run, a killed run, a legacy run without the binding, a line appended after `finished`), no
@@ -50,6 +52,8 @@ pub const UNREADABLE: &str = "DirectCompletionUnreadable";
 pub const FINISHED_EVENT: &str = "finished";
 /// The journal line that ends a void run (`event`).
 pub const STOPPED_EVENT: &str = "stopped";
+/// The field of a `stopped` line that a graph without a value caused: the status of its record, `refused` or `failed`.
+pub const STATUS: &str = "status";
 /// The field of the `finished` line: the sha256 of the records file's bytes (64 lowercase hex digits).
 pub const RECORDS_SHA256: &str = "records_sha256";
 /// The field of the `finished` line: the number of bytes of the records file.
@@ -193,6 +197,33 @@ pub fn verify_direct_journal(records: &Path, journal: &[u8], bytes: &[u8]) -> Re
     compare(records, finished, &binding.sha256_hex(), binding.bytes())
 }
 
+/// How a direct run ended at a graph without a value ([`verify_direct_stop`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WithoutValue {
+    /// The graph.
+    pub id: String,
+    /// The status of its record: `refused` or `failed`.
+    pub status: String,
+}
+
+/// The graph without a value at which the void direct run with this journal and these bytes of its records file ended.
+/// The last line of the journal must be whole, `stopped` and void, name the graph and its status, and bind the bytes;
+/// the wall limit, an error of the writer and a killed process leave no such line. It is an entry for the books of a
+/// campaign and gives no reader a value: [`verify_direct_completion`] refuses the run.
+pub fn verify_direct_stop(records: &Path, journal: &[u8], bytes: &[u8]) -> Result<WithoutValue, CompletionError> {
+    let line = last_line_of(records, journal)?;
+    let status = line[STATUS].as_str().filter(|status| ["refused", "failed"].contains(status));
+    let (Some(id), Some(status), true) = (line["id"].as_str(), status, line["void"] == true && line["event"] == STOPPED_EVENT) else {
+        return Err(refused(records, "the journal's last line does not say that the run stopped at a graph without a value"));
+    };
+    let mut binding = Binding::new();
+    binding.update(bytes);
+    if line[RECORDS_SHA256].as_str() != Some(&binding.sha256_hex()) || line[RECORDS_BYTES].as_u64() != Some(binding.bytes()) {
+        return Err(refused(records, "the records file does not hold the bytes that the stopped line binds"));
+    }
+    Ok(WithoutValue { id: id.to_owned(), status: status.to_owned() })
+}
+
 fn digest_of(file: File) -> std::io::Result<(String, u64)> {
     let mut reader = BufReader::with_capacity(1 << 20, file);
     let mut binding = Binding::new();
@@ -216,8 +247,8 @@ fn bound_finished_line(records: &Path) -> Result<Value, CompletionError> {
     finished_line_of(records, &text)
 }
 
-/// [`bound_finished_line`] on the journal's bytes.
-fn finished_line_of(records: &Path, text: &[u8]) -> Result<Value, CompletionError> {
+/// The journal's last line, whole and JSON.
+fn last_line_of(records: &Path, text: &[u8]) -> Result<Value, CompletionError> {
     let Some(body) = text.strip_suffix(b"\n") else {
         return Err(refused(records, "the journal has no complete last line (an empty journal or a cut write)"));
     };
@@ -225,8 +256,12 @@ fn finished_line_of(records: &Path, text: &[u8]) -> Result<Value, CompletionErro
         Some(end) => &body[end + 1..],
         None => body,
     };
-    let line: Value = serde_json::from_slice(last)
-        .map_err(|_| refused(records, "the journal's last line is not a JSON object"))?;
+    serde_json::from_slice(last).map_err(|_| refused(records, "the journal's last line is not a JSON object"))
+}
+
+/// [`bound_finished_line`] on the journal's bytes.
+fn finished_line_of(records: &Path, text: &[u8]) -> Result<Value, CompletionError> {
+    let line = last_line_of(records, text)?;
     let event = line["event"].as_str().unwrap_or("?");
     if event != FINISHED_EVENT {
         let why = match event {
@@ -565,6 +600,40 @@ mod tests {
         assert_eq!(whole.sha256_hex(), parts.sha256_hex());
         assert_eq!(whole.bytes(), 9);
         assert_eq!(journal_path(Path::new("dir/records.jsonl")), PathBuf::from("dir/records.jsonl.journal"));
+    }
+
+    /// The line of a run that ended at a graph without a value is read as that and nothing else, and it completes no run.
+    #[test]
+    fn a_stopped_line_names_its_graph_and_binds_the_records() {
+        let (at, records) = (Path::new("records.jsonl"), b"{\"id\":\"g\",\"status\":\"refused\"}\n");
+        let mut binding = Binding::new();
+        binding.update(records);
+        let line = serde_json::json!({
+            "event": STOPPED_EVENT, "void": true, "id": "g", STATUS: "refused",
+            RECORDS_SHA256: binding.sha256_hex(), RECORDS_BYTES: binding.bytes(),
+        });
+        let read = |line: &Value| verify_direct_stop(at, format!("{{}}\n{line}\n").as_bytes(), records);
+        assert_eq!(read(&line), Ok(WithoutValue { id: "g".into(), status: "refused".into() }));
+        let refusal = verify_direct_journal(at, format!("{line}\n").as_bytes(), records).expect_err("a void run");
+        assert_eq!(refusal.name(), NOT_FINISHED);
+        for (field, value) in [
+            ("event", Value::from(FINISHED_EVENT)),
+            ("void", false.into()),
+            ("id", Value::Null),
+            (STATUS, "ok".into()),
+            (STATUS, Value::Null),
+            (RECORDS_SHA256, "0".repeat(64).into()),
+            (RECORDS_BYTES, (binding.bytes() + 1).into()),
+        ] {
+            let mut other = line.clone();
+            other[field] = value;
+            assert!(read(&other).is_err(), "{other}");
+        }
+        let text = line.to_string();
+        for cut in [&text[..], &text[..text.len() / 2], ""] {
+            assert!(verify_direct_stop(at, cut.as_bytes(), records).is_err(), "{cut}");
+        }
+        assert!(verify_direct_stop(at, format!("{text}\n").as_bytes(), b"other bytes").is_err());
     }
 
     /// Json-strict's rule on a first line. A name twice in ONE object is found at any depth and after decoding; the

@@ -590,6 +590,54 @@ fn a_sealed_run_is_one_graph_with_its_reason() {
     assert!(!timed_out(b"") && !timed_out(b"{\"event\":\"stop"));
 }
 
+/// A run that ended at a graph without a value is sealed as that by its last line. The engine killed before that line,
+/// half of the line, one that binds other bytes, one of another graph or status, and the line of the wall limit seal
+/// nothing.
+#[test]
+fn a_run_that_stopped_at_a_graph_without_a_value_is_sealed_as_that() {
+    use feynkit_renorm::direct_completion::{DIRECT_SCHEME, LORENTZ_SCHEME};
+    let dir = tempfile::tempdir().unwrap();
+    let route = route(Value::Null, &bare_model());
+    let run = Run { graph: 0, id: "g".into(), dot: PathBuf::new(), dir: dir.path().to_owned(), attempt: 1, wall_s: 1.0 };
+    let records = |status: &str| {
+        format!("{}\n", json!({"id": "g", "status": status, "refusal": "OpenLine", "error": "an open line"}))
+    };
+    let begun = |status: &str| {
+        let begin = json!({"event": "begin", LORENTZ_SCHEME: DIRECT_SCHEME});
+        format!("{begin}\n{}\n", json!({"event": "done", "id": "g", "status": status, "seconds": 2.5}))
+    };
+    let line = |id: &str, status: &str, of: &str| {
+        let line = json!({"event": "stopped", "reason": status, "void": true, "id": id, "status": status, "records_sha256": sha256_hex(of.as_bytes()), "records_bytes": of.len()});
+        format!("{line}\n")
+    };
+    let seal = |status: &str, end: &str| {
+        std::fs::write(run.records(), records(status)).unwrap();
+        std::fs::write(run.journal(), begun(status) + end).unwrap();
+        route.seal(&run).unwrap()
+    };
+    let why = "[OpenLine] an open line".to_owned();
+    for (status, state) in [("refused", GraphState::Refused), ("failed", GraphState::Failed)] {
+        let own = line("g", status, &records(status));
+        assert_eq!(seal(status, &own), Seal::Sealed { state, detail: why.clone(), seconds: 2.5 });
+        let other = if status == "refused" { "failed" } else { "refused" };
+        for (what, end) in [
+            ("killed", String::new()),
+            ("cut", own[..own.len() / 2].to_owned()),
+            ("without its end", own[..own.len() - 1].to_owned()),
+            ("other bytes", line("g", status, "other bytes")),
+            ("another graph", line("h", status, &records(status))),
+            ("another status", line("g", other, &records(status))),
+            ("not void", own.replace("\"void\":true", "\"void\":false")),
+        ] {
+            assert_eq!(seal(status, &end), Seal::Open { timed_out: false }, "{status}, {what}");
+        }
+        let limit = format!("{}\n", json!({"event": "stopped", "reason": "wall limit", "id": "g", "void": true}));
+        assert_eq!(seal(status, &limit), Seal::Open { timed_out: true });
+    }
+    // a record with a value is sealed by the line of a finished run alone
+    assert_eq!(seal("ok", &line("g", "ok", &records("ok"))), Seal::Open { timed_out: false });
+}
+
 #[test]
 fn receipts_stand_only_with_the_bytes_their_journal_states() {
     let file = b"{\"event\":\"open\"}\n{\"event\":\"end\",\"calls\":1}\n";

@@ -3,7 +3,8 @@
 //! NOTHING HERE COMPUTES PHYSICS, and the driver of a real run does not offer it: the program
 //! `gammaloop-renorm-standin` alone registers the back-end. The stand-in engine reads the same command file as the
 //! engine ([`super::unit::command_file`]), makes one run per graph in the same way (a journal sealed by its last line,
-//! an own watchdog that voids the run) and invents small whole numbers as values from the graph's name.
+//! an own watchdog that voids the run, the end of the process at a graph without a value) and invents small whole numbers
+//! as values from the graph's name.
 //!
 //! A graph's DOT file may order a failure in a line `// standin: WORDS`:
 //!
@@ -15,7 +16,8 @@
 //! | `kill_in_company` | the same, unless the graph is the first of its process |
 //! | `memory MB` | the engine takes and holds `MB` of memory |
 //! | `memory_in_company MB` | the same, unless the graph is the first of its process |
-//! | `refuse`, `fail` | a sealed record with that status |
+//! | `refuse`, `fail` | a record with that status, which the last line of the journal names, and the end of the process |
+//! | `refuse HOW` | the same, but `killed`: a kill between the record and that line; `cut`: half of the line; `digest`: the digest of other bytes in it; `graph`: the name of another graph |
 //! | `exit N` | the engine ends with the code `N` right behind the seal of the graph |
 //! | `import` | the engine ends when it imports the graph, before any run of it |
 //! | `space` | the record names the other external space |
@@ -32,6 +34,7 @@
 //! | `foreign` | the graph has no place in the run: the route refuses it |
 //! | `unless NAME=VALUE WORDS` | what `WORDS` order, unless the engine's environment has this variable with this value |
 //! | `alone WORDS` | what `WORDS` order, if the graph is the only one of its process |
+//! | `below S WORDS` | what `WORDS` order, if the wall limit is below `S` seconds |
 //! | `once WORDS` | what `WORDS` order, only in the first run of this copy of the DOT file |
 
 use std::collections::BTreeMap;
@@ -68,6 +71,8 @@ use crate::fsutil::{sha256_file, sha256_hex};
 pub const NAME: &str = "packed-standin";
 /// The exit code of the engine's own watchdog.
 const WATCHDOG_EXIT: i32 = 124;
+/// The exit codes of the engine behind a graph that was refused or failed.
+const WITHOUT_VALUE_EXIT: [(&str, i32); 2] = [("refused", 120), ("failed", 121)];
 
 /// The values of a record: key -> whole number.
 type Keys = BTreeMap<String, i64>;
@@ -202,13 +207,16 @@ fn one_run(dot: &Path, records: &Path, wall: f64, space: Option<&str>, model: &s
         seconds: 0.0,
     };
     let mut held: Vec<Vec<u8>> = Vec::new();
-    let (mut attempts, mut exit) = (1, None);
+    let (mut attempts, mut exit, mut how) = (1, None, String::new());
     for mut o in orders(&text) {
         let mut holds = true;
-        while let Some(when) = o.first().filter(|w| ["unless", "alone", "once"].contains(&w.as_str())).cloned() {
+        while let Some(when) = o.first().filter(|w| ["unless", "alone", "once", "below"].contains(&w.as_str())).cloned() {
             if when == "unless" {
                 let (name, value) = o.get(1).and_then(|v| v.split_once('=')).ok_or_else(|| eyre!("{o:?} needs NAME=VALUE"))?;
                 holds &= !std::env::var(name).is_ok_and(|v| v == value);
+                o.remove(1);
+            } else if when == "below" {
+                holds &= wall < o.get(1).ok_or_else(|| eyre!("{o:?} needs a number"))?.parse::<f64>()?;
                 o.remove(1);
             } else {
                 holds = holds && if when == "alone" { alone } else { std::fs::File::create_new(dot.with_extension("once")).is_ok() };
@@ -227,7 +235,7 @@ fn one_run(dot: &Path, records: &Path, wall: f64, space: Option<&str>, model: &s
                     r.status = "timed_out".into();
                     (r.keys, r.spelling) = (None, None);
                     std::fs::write(records, serde_json::to_string(&r)? + "\n")?;
-                    journal(&log, &json!({"event": "stopped", "void": true}))?;
+                    journal(&log, &json!({"event": "stopped", "reason": "wall limit", "id": graph, "void": true}))?;
                     return Ok(Some(WATCHDOG_EXIT));
                 }
             }
@@ -240,6 +248,7 @@ fn one_run(dot: &Path, records: &Path, wall: f64, space: Option<&str>, model: &s
             "refuse" | "fail" => {
                 r.status = if o[0] == "refuse" { "refused" } else { "failed" }.into();
                 r.reason = "ordered".into();
+                how = o.get(1).cloned().unwrap_or_default();
                 (r.keys, r.spelling) = (None, None);
             }
             "space" => {
@@ -266,9 +275,24 @@ fn one_run(dot: &Path, records: &Path, wall: f64, space: Option<&str>, model: &s
     r.seconds = t0.elapsed().as_secs_f64();
     std::fs::write(records, serde_json::to_string(&r)? + "\n")?;
     journal(&log, &json!({"event": "done", "id": graph, "attempts": attempts, "status": r.status}))?;
-    journal(&log, &json!({"event": "finished", "records_sha256": sha256_file(records)?, "seconds": r.seconds}))?;
     drop(held);
-    Ok(exit)
+    let Some((status, code)) = WITHOUT_VALUE_EXIT.into_iter().find(|(status, _)| *status == r.status) else {
+        journal(&log, &json!({"event": "finished", "records_sha256": sha256_file(records)?, "seconds": r.seconds}))?;
+        return Ok(exit);
+    };
+    if how == "killed" {
+        kill_self();
+    }
+    let id = if how == "graph" { "another" } else { &graph };
+    let sha256 = if how == "digest" { sha256_hex(b"other bytes") } else { sha256_file(records)? };
+    let line = json!({"event": "stopped", "reason": status, "void": true, "id": id, "status": status, "records_sha256": sha256, "seconds": r.seconds});
+    if how == "cut" {
+        let text = line.to_string();
+        std::fs::OpenOptions::new().append(true).open(&log)?.write_all(&text.as_bytes()[..text.len() / 2])?;
+    } else {
+        journal(&log, &line)?;
+    }
+    Ok(exit.or(Some(code)))
 }
 
 fn kill_self() {
@@ -326,11 +350,16 @@ impl Route for StandinRoute {
         };
         let last = text.strip_suffix('\n').and_then(|t| t.lines().last()).unwrap_or_default();
         let last: Value = serde_json::from_str(last).unwrap_or(Value::Null);
-        if last["event"] != "finished" {
-            return Ok(Seal::Open { timed_out: last["event"] == "stopped" });
+        let without_value = last["event"] == "stopped" && WITHOUT_VALUE_EXIT.iter().any(|(status, _)| last["status"] == *status);
+        if last["event"] != "finished" && !without_value {
+            return Ok(Seal::Open { timed_out: last["reason"] == "wall limit" });
         }
         let bytes = std::fs::read(run.records())?;
-        if last["records_sha256"] != json!(sha256_hex(&bytes)) {
+        let bound = last["records_sha256"] == json!(sha256_hex(&bytes));
+        if without_value && !(bound && last["id"] == run.id.as_str() && last["status"] == record_of(&bytes)?.status.as_str()) {
+            return Ok(Seal::Open { timed_out: false });
+        }
+        if !bound {
             return Err(eyre!("graph {}: its records are not the sealed ones", run.id));
         }
         let r = record_of(&bytes)?;

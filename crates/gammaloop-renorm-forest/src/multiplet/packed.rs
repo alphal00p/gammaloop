@@ -23,7 +23,7 @@
 //!   named, and its class passes only with a proof that the element is clean.
 
 use feynkit_renorm::direct_admission::DirectOptionLabel;
-use feynkit_renorm::direct_completion::{CompletionError, RecordsScheme, journal_scheme, verify_direct_completion, verify_direct_journal};
+use feynkit_renorm::direct_completion::{CompletionError, RecordsScheme, journal_scheme, verify_direct_completion, verify_direct_journal, verify_direct_stop};
 use feynkit_renorm::group_plan::STAGE_ORDER;
 use feynkit_renorm::empty_groups::RuleSet;
 use feynkit_renorm::group_plan::plan3::{ClassStatus, Plan3Class, ProofContext};
@@ -623,7 +623,14 @@ fn whole_in(at: &str, records: &[u8]) -> Result<Value> {
     whole_record(line).map_err(|why| no("NotAWholeRecord", format!("{at}: {why}")))
 }
 
-/// The state of a finished run of graph `id`, the reason of a refusal or a failure, and the engine's seconds for it.
+/// Whether a run of graph `id` that is not complete ended there without a value: its last line names this graph and the
+/// status of the record, and binds the bytes of the records file.
+fn stopped_at(run: &Path, id: &str, journal: &[u8], records: &[u8]) -> Result<bool> {
+    let Ok(stop) = verify_direct_stop(run, journal, records) else { return Ok(false) };
+    Ok(stop.id == id && record_in(id, records)?["status"] == stop.status.as_str())
+}
+
+/// The state of an ended run of graph `id`, the reason of a refusal or a failure, and the engine's seconds for it.
 fn finished_state(id: &str, journal: &[u8], record: &Value) -> Result<(GraphState, String, f64)> {
     if record["id"].as_str() != Some(id) {
         return Err(no("OneRecordPerRun", format!("the record of {} in the run of {id}", record["id"])));
@@ -804,26 +811,30 @@ impl Route for MultipletRoute {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Seal::NotBegun),
             Err(e) => return Err(e.into()),
         };
-        match verify_direct_completion(&run.records()) {
-            Ok(_) => {
-                let record = record_in(&run.id, &std::fs::read(run.records())?)?;
-                // the journal of a finished run has had its last write
-                let journal = std::fs::read(run.journal())?;
-                declared_direct(&run.records(), &journal)?;
-                let receipts = match std::fs::read(run.records().with_file_name(RECEIPTS_FILE)) {
-                    Ok(b) => Some(b),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                    Err(e) => return Err(e.into()),
-                };
-                receipts_as_sealed(&run.id, &journal, receipts.as_deref())?;
-                let (state, detail, seconds) = finished_state(&run.id, &journal, &record)?;
-                Ok(Seal::Sealed { state, detail, seconds })
-            }
-            Err(CompletionError::DirectRunNotFinished { .. }) => Ok(Seal::Open { timed_out: timed_out(&journal) }),
-            Err(e @ CompletionError::DirectCompletionUnreadable { .. }) => {
-                Err(eyre!("{}: {e}", gammaloop_renorm::backend::HOST_STAGE))
-            }
+        let finished = match verify_direct_completion(&run.records()) {
+            Ok(_) => true,
+            Err(CompletionError::DirectRunNotFinished { .. }) => false,
+            Err(e) => return Err(eyre!("{}: {e}", gammaloop_renorm::backend::HOST_STAGE)),
+        };
+        let there = |path: PathBuf| match std::fs::read(path) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        };
+        let records = there(run.records())?.unwrap_or_default();
+        if !finished && !stopped_at(&run.records(), &run.id, &journal, &records)? {
+            return Ok(Seal::Open { timed_out: timed_out(&journal) });
         }
+        // the journal of an ended run has had its last write
+        let journal = std::fs::read(run.journal())?;
+        declared_direct(&run.records(), &journal)?;
+        // a run that stopped states nothing of its receipts
+        if finished {
+            let receipts = there(run.records().with_file_name(RECEIPTS_FILE))?;
+            receipts_as_sealed(&run.id, &journal, receipts.as_deref())?;
+        }
+        let (state, detail, seconds) = finished_state(&run.id, &journal, &record_in(&run.id, &records)?)?;
+        Ok(Seal::Sealed { state, detail, seconds })
     }
 
     fn check_graph(&self, p: &PackedPayload, graph: &ChunkGraph) -> Result<()> {
@@ -922,9 +933,14 @@ impl Route for MultipletRoute {
             let records = pack.span("records", span)?;
             let journal = pack.span("journals", g.journal.ok_or_else(|| eyre!("{at}: graph {} has no journal", g.id))?)?;
             let run = PathBuf::from(format!("{}/{}", pack.index.unit, g.id));
-            verify_direct_journal(&run, journal, records).map_err(|e| no("RunNotSealed", e))?;
+            let stopped = g.state != GraphState::Ok && stopped_at(&run, &g.id, journal, records)?;
+            if !stopped {
+                verify_direct_journal(&run, journal, records).map_err(|e| no("RunNotSealed", e))?;
+            }
             declared_direct(&run, journal)?;
-            receipts_as_sealed(&g.id, journal, g.receipts.map(|s| pack.span("receipts", s)).transpose()?)?;
+            if !stopped {
+                receipts_as_sealed(&g.id, journal, g.receipts.map(|s| pack.span("receipts", s)).transpose()?)?;
+            }
             let record = whole_in(&format!("{at}: graph {}", g.id), records)?;
             let (state, detail, _) = finished_state(&g.id, journal, &record)?;
             if state != g.state || (state != GraphState::Ok && detail != g.detail) {
