@@ -227,6 +227,7 @@ fn the_factor_is_the_sign_of_the_permutation_to_the_reference_order() {
 
     // The antiparticles come first, then the self-conjugate legs, then the particles, and
     // legs of one kind in the order of `particles`.
+    let version_2 = read(&version_2()).unwrap();
     for (rule, reference) in [
         ("PAIR", vec![0, 1]),
         ("SWAPPED", vec![2, 1]),
@@ -238,6 +239,8 @@ fn the_factor_is_the_sign_of_the_permutation_to_the_reference_order() {
         ("FOUR", vec![0, 2, 1, 3]),
     ] {
         assert_eq!(sign(rule, &reference), 1, "{rule}");
+        let found = version_2.vertex_rule(rule).unwrap();
+        assert_eq!(found.reference_order(&version_2).unwrap(), reference);
         for first in 0..reference.len() {
             for second in first + 1..reference.len() {
                 let mut order = reference.clone();
