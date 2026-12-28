@@ -1,4 +1,5 @@
 use crate::subtraction::amplitude_counterterm::AmplitudeCountertermEvaluator;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::fs;
@@ -36,6 +37,7 @@ use crate::cff::esurface::{
 use crate::cff::expression::OrientationID;
 use crate::cff::orientations::GraphOrientation;
 use crate::cff::surface::{HsurfaceID, HybridSurfaceID};
+use crate::graph::edge::EdgeMass;
 use crate::graph::parse::complete_group_parsing;
 use crate::graph::{
     FeynmanGraph, Graph, GraphGroup, GraphGroupPosition, GroupId, LMBext, LmbIndex,
@@ -1360,6 +1362,20 @@ impl GraphTerm for AmplitudeGraphTerm {
         self.graph.param_builder.update_model_values(model)?;
         self.graph
             .validate_medium_parameters(model, settings.general.inverse_temperature)?;
+        {
+            // The evaluators take the parameters of the graph from the settings at each point.
+            // The stored parameters have no values for them, so an expression needs a copy.
+            let mut parameters = Cow::Borrowed(&self.graph.param_builder);
+            if (self.graph.iter_edges())
+                .any(|(_, _, edge)| matches!(edge.data.mass, EdgeMass::Evaluator(_)))
+            {
+                (parameters.to_mut())
+                    .additional_params_value(&settings.additional_params())
+                    .wrap_err_with(|| format!("in graph '{}'", self.graph.name))?;
+            }
+            self.graph
+                .validate_squared_masses(model, &parameters, |_| true)?;
+        }
         let generated_representations = self
             .denominator_hsurfaces
             .iter()

@@ -9,7 +9,7 @@ use bincode::error::EncodeError;
 use bincode::{Decode, Encode};
 
 use color_eyre::Result;
-use color_eyre::eyre::WrapErr;
+use color_eyre::eyre::{WrapErr, eyre};
 use idenso::color::CS;
 use idenso::{coad, cof, color_cas, color_idx};
 use itertools::Itertools;
@@ -1546,6 +1546,25 @@ impl<T: FloatLike> ParamBuilder<T> {
             values[self.pairs.inverse_temperature.value_range.start * multiplicative_offset] =
                 inverse_temperature.clone();
         }
+    }
+
+    /// Set the parameters that the graph declares, in its order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the number of `values` is not the number of these parameters.
+    pub(crate) fn additional_params_value(&mut self, values: &[F<T>]) -> Result<()> {
+        let expected = self.pairs.additional_params.params.len();
+        if values.len() != expected {
+            return Err(eyre!(
+                "`general.additional_param_values` needs one value for each of the {expected} `params` of the graph, but has {}",
+                values.len()
+            ));
+        }
+        for (index, row) in self.values.iter_mut().enumerate() {
+            self.pairs.add_additional_params(values, row, index + 1);
+        }
+        Ok(())
     }
 
     /// Check that `model` has a value for every model parameter this builder reads.
