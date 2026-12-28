@@ -4012,21 +4012,6 @@ fn all_incoming_particle<'model>(
     }
 }
 
-fn permutation_is_odd(values: &[usize]) -> bool {
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            values[index + 1..]
-                .iter()
-                .filter(|next| value > *next)
-                .count()
-        })
-        .sum::<usize>()
-        % 2
-        == 1
-}
-
 /// Intern exactly the reduced numerator colors in their old string order. External
 /// particle names and internal mass/spin spellings share one table, including collisions.
 /// A strictly order-preserving relabeling leaves the canonizer's partition and tie breaks
