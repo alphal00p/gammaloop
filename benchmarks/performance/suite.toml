@@ -319,6 +319,18 @@ required_metrics = [
   "bmhv_spectator_seconds_per_sample",
 ]
 
+# Pure-gamma open chains: a four-dimensional Chisholm sandwich with repeated slashes,
+# interleaved contracted pairs in D dimensions, and the residual chains left by
+# contracting a D-dimensional trace into a chain.
+[workloads.dirac-open-chain-kernel]
+family = "idenso"
+case = "dirac-open-chain-kernel"
+required_metrics = [
+  "chain_4d_seconds_per_sample",
+  "chain_dd_seconds_per_sample",
+  "trace_chain_dd_seconds_per_sample",
+]
+
 [workloads.gl638-overlap-subspace]
 family = "thresholds"
 process = "epem_ttxh"

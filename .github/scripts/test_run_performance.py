@@ -141,6 +141,7 @@ class ProducerTests(unittest.TestCase):
     IDENSO_OPERATIONS = {
         "bmhv-settled-summands": ("simplify", "projection"),
         "colour-first-scheduling": ("colour_zero", "fierz_trace", "bmhv_spectator"),
+        "dirac-open-chain-kernel": ("chain_4d", "chain_dd", "trace_chain_dd"),
     }
 
     IDENSO_SLOTS = ("PRIVATE-SLOT-mu", "PRIVATE-SLOT-nu")
@@ -711,6 +712,7 @@ class ProducerTests(unittest.TestCase):
                 "paper-massless-soft-cff4d-arb",
                 "bmhv-settled-summands",
                 "colour-first-scheduling",
+                "dirac-open-chain-kernel",
                 "gl04-q1-squared-ltd-vs-cff-4d",
                 "ew-diagram-grouping",
             },
@@ -1782,7 +1784,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 25)
+        self.assertEqual(len(main_cases), 26)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -1839,7 +1841,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 26)
+        self.assertEqual(len(names), 27)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -2766,7 +2768,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 26), ("slow", 1), ("all", 27)):
+        for lane, count in (("fast", 27), ("slow", 1), ("all", 28)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
@@ -3074,10 +3076,9 @@ disable_threshold_subtraction = false
         self.assertEqual(original.operations, ["simplify", "projection"])
         self.assertEqual(original.iterations, self.suite["idenso"]["iterations"])
 
-    def test_colour_first_case_gates_each_exact_operation(self):
+    def assert_idenso_case_gates_each_exact_operation(self, case):
         from gammabench.snapshot import load, verify
 
-        case = "colour-first-scheduling"
         operations = self.IDENSO_OPERATIONS[case]
         fixture = producer.Fixture.from_suite(self.suite, case, self.repository)
         self.assertEqual(fixture.corpus["case"], case)
@@ -3086,9 +3087,7 @@ disable_threshold_subtraction = false
         self.assertEqual(fixture.timeout, 120)
         baseline, _ = self.synthetic_idenso_producer("baseline", "a" * 40, case=case)
         candidate, _ = self.synthetic_idenso_producer("candidate", "b" * 40, case=case)
-        status, output = self.run_idenso_case(
-            "colour-first", baseline, candidate, case=case
-        )
+        status, output = self.run_idenso_case(case, baseline, candidate, case=case)
         self.assertEqual(status, 0)
         verify(output / "discovery")
         records = load(output / "discovery")["records"]
@@ -3101,6 +3100,12 @@ disable_threshold_subtraction = false
             )
             # Sixteen digest words, the term and the slot count per operation.
             self.assertEqual(len(result["outputs"]["canonical"]), 18 * len(operations))
+
+    def test_colour_first_case_gates_each_exact_operation(self):
+        self.assert_idenso_case_gates_each_exact_operation("colour-first-scheduling")
+
+    def test_dirac_open_chain_case_gates_each_exact_operation(self):
+        self.assert_idenso_case_gates_each_exact_operation("dirac-open-chain-kernel")
 
     def test_multigraph_scalar_fixture_hashes_all_inputs_and_combines_dot(self):
         for route in ("orientation-3d", "explicit-3d", "projected-4d"):

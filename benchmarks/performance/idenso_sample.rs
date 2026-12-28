@@ -29,7 +29,7 @@ use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{Minkowski, RepName, Representation};
 use spenso::structure::slot::IsAbstractSlot;
-use spenso::trace;
+use spenso::{chain, trace};
 use symbolica::prelude::*;
 
 type Tensor = SymbolicTensor<PartialStructure>;
@@ -62,6 +62,10 @@ impl Case {
         Self {
             name: "colour-first-scheduling",
             operations: ColourFirst::operations,
+        },
+        Self {
+            name: "dirac-open-chain-kernel",
+            operations: OpenChains::operations,
         },
     ];
 
@@ -334,39 +338,23 @@ impl ColourFirst {
         Ok(vec![
             // The colour-zero summand vanishes; the Fierz summand keeps the
             // result nonzero.
-            Self::operation(
+            Operation::expanded_algebra(
                 "colour_zero",
                 Self::colour_word(true) * Self::trace(lorentz, Self::ZERO_GAMMAS, false)
                     + Self::colour_word(false) * short,
                 four_dimensional.clone(),
             ),
-            Self::operation(
+            Operation::expanded_algebra(
                 "fierz_trace",
                 Self::colour_word(false) * Self::trace(lorentz, Self::FIERZ_GAMMAS, false),
                 four_dimensional,
             ),
-            Self::operation(
+            Operation::expanded_algebra(
                 "bmhv_spectator",
                 Self::spectator() * Self::trace(spaces.full_rep(), Self::BMHV_GAMMAS, true),
                 bmhv,
             ),
         ])
-    }
-
-    fn operation(name: &'static str, input: Atom, settings: AlgebraSettings) -> Operation {
-        Operation {
-            name,
-            input,
-            reduce: Box::new(move |tensor| {
-                let reduced = tensor.simplify_algebra(&settings)?;
-                ensure!(
-                    reduced.reduction_status() == ReductionStatus::Complete,
-                    "{name} did not reach a fixed point"
-                );
-                Ok(reduced)
-            }),
-            canonicalize: Some(Box::new(|reduced| Ok(reduced.expanded(None, false)?))),
-        }
     }
 
     /// A sum of weighted scalar colour invariants, as a colour reduction
@@ -424,6 +412,116 @@ impl ColourFirst {
     }
 }
 
+/// Open chains of ordinary gammas whose repeated Lorentz letters all contract.
+///
+/// Each chain is reduced by Clifford identities alone, one after another or in
+/// one pass: a four-dimensional Chisholm sandwich whose slashes repeat outside
+/// it, two interleaved summed pairs in `D` dimensions, and the residual words
+/// that a `D`-dimensional trace leaves when its metrics contract into a chain.
+/// Schedulers may factor a coefficient around the words differently, so the
+/// witness expands the result outside the timed reduction.
+struct OpenChains {
+    lorentz: Representation<Minkowski>,
+}
+
+impl OpenChains {
+    /// Momenta slashed inside the four-dimensional sandwich and again after it.
+    const SANDWICHED: usize = 4;
+    /// Gammas of the lone `D`-dimensional chain, of which two pairs are summed.
+    const CHAIN_GAMMAS: usize = 8;
+    /// Gammas of the closed trace and of the chain it contracts into.
+    const TRACE_GAMMAS: usize = 8;
+    const TRACED_CHAIN_GAMMAS: usize = 6;
+    /// Lorentz indices summed between that trace and its chain.
+    const SHARED: usize = 4;
+
+    fn operations() -> Result<Vec<Operation>> {
+        let settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default()),
+            ..Default::default()
+        };
+        let physical = Self {
+            lorentz: Minkowski {}.new_rep(4),
+        };
+        let generic = Self {
+            lorentz: Minkowski {}.new_rep(symbol!("idenso_sample::chain_D")),
+        };
+        Ok(vec![
+            Operation::expanded_algebra("chain_4d", physical.repeated_sandwich(), settings.clone()),
+            Operation::expanded_algebra("chain_dd", generic.interleaved_chain(), settings.clone()),
+            Operation::expanded_algebra("trace_chain_dd", generic.trace_chain(), settings),
+        ])
+    }
+
+    /// A gamma on the summed slot `chain_mu{label}`.
+    fn summed(&self, label: usize) -> Atom {
+        let index = Atom::var(symbol!(&format!("idenso_sample::chain_mu{label}")));
+        gamma!(self.lorentz.to_symbolic([index]))
+    }
+
+    /// The compact momentum `chain_p{label}`.
+    fn momentum(&self, label: usize) -> Atom {
+        let name = format!("idenso_sample::chain_p{label}");
+        FunctionBuilder::new(SPENSO_TAG.rank_one_tensor_symbol(&name))
+            .add_arg(self.lorentz.to_symbolic([]))
+            .finish()
+    }
+
+    /// A word of `length` gammas slashed by the momenta from `first` on, with
+    /// each `(position, label)` of `summed` carrying a summed slot instead.
+    fn word(
+        &self,
+        length: usize,
+        first: usize,
+        summed: impl IntoIterator<Item = (usize, usize)>,
+    ) -> Vec<Atom> {
+        let mut word = (first..first + length)
+            .map(|label| gamma!(self.momentum(label)))
+            .collect::<Vec<_>>();
+        for (position, label) in summed {
+            word[position] = self.summed(label);
+        }
+        word
+    }
+
+    /// The open chain of `word` between two free spinor indices.
+    fn chain(word: Vec<Atom>) -> Atom {
+        let [start, end] =
+            ["i", "j"].map(|label| Atom::var(symbol!(&format!("idenso_sample::chain_{label}"))));
+        chain!(bis!(4, &start), bis!(4, &end); word)
+    }
+
+    /// `gamma^mu S gamma_mu S` with the slashes `S` of the first momenta.
+    fn repeated_sandwich(&self) -> Atom {
+        let slashes = self.word(Self::SANDWICHED, 0, []);
+        let end = [self.summed(0)];
+        Self::chain([&end[..], &slashes, &end, &slashes].concat())
+    }
+
+    /// `gamma^mu p1 gamma^nu p3 gamma_mu p5 gamma_nu p7` with slashed momenta.
+    fn interleaved_chain(&self) -> Atom {
+        let quarter = Self::CHAIN_GAMMAS / 4;
+        Self::chain(self.word(Self::CHAIN_GAMMAS, 0, (0..4).map(|k| (k * quarter, k % 2))))
+    }
+
+    /// A closed trace times an open chain that carries the summed indices of the
+    /// trace in reverse order, both spread evenly over their words.
+    fn trace_chain(&self) -> Atom {
+        let spread = |length: usize| (0..Self::SHARED).map(move |k| k * length / Self::SHARED);
+        let closed = self.word(
+            Self::TRACE_GAMMAS,
+            0,
+            spread(Self::TRACE_GAMMAS).zip(0..Self::SHARED),
+        );
+        let open = self.word(
+            Self::TRACED_CHAIN_GAMMAS,
+            Self::TRACE_GAMMAS,
+            spread(Self::TRACED_CHAIN_GAMMAS).zip((0..Self::SHARED).rev()),
+        );
+        trace!(bis!(4); closed) * Self::chain(open)
+    }
+}
+
 /// The timings and canonical witness of one operation.
 struct Measurement {
     operation: &'static str,
@@ -433,6 +531,24 @@ struct Measurement {
 }
 
 impl Operation {
+    /// A complete `simplify_algebra` reduction whose witness is expanded, so that
+    /// it does not depend on where a scheduler left a factor.
+    fn expanded_algebra(name: &'static str, input: Atom, settings: AlgebraSettings) -> Self {
+        Self {
+            name,
+            input,
+            reduce: Box::new(move |tensor| {
+                let reduced = tensor.simplify_algebra(&settings)?;
+                ensure!(
+                    reduced.reduction_status() == ReductionStatus::Complete,
+                    "{name} did not reach a fixed point"
+                );
+                Ok(reduced)
+            }),
+            canonicalize: Some(Box::new(|reduced| Ok(reduced.expanded(None, false)?))),
+        }
+    }
+
     /// Reduce a freshly admitted tensor in every iteration, so completion
     /// records and reduction caches of an earlier result cannot shorten it. One
     /// untimed warmup supplies the witness that every iteration must reproduce.
@@ -849,13 +965,63 @@ mod tests {
             ..Default::default()
         };
         let lorentz = Minkowski {}.new_rep(symbol!("idenso_sample::colour_D"));
-        let fierz = ColourFirst::operation(
+        let fierz = Operation::expanded_algebra(
             "colour_zero",
             ColourFirst::colour_word(false) * ColourFirst::trace(lorentz, 4, false),
             settings,
         );
         assert_eq!(
             fierz.measure(NonZeroUsize::MIN).unwrap().witness,
+            witnesses[0]
+        );
+    }
+
+    #[test]
+    fn licensed_open_chains_contract_every_repeated_letter_deterministically() {
+        let case = Case::named("dirac-open-chain-kernel").unwrap();
+        representations::initialize();
+        let operations = (case.operations)().unwrap();
+        assert_eq!(
+            operations
+                .iter()
+                .map(|operation| operation.name)
+                .collect::<Vec<_>>(),
+            ["chain_4d", "chain_dd", "trace_chain_dd"]
+        );
+        let mut witnesses = Vec::new();
+        for operation in &operations {
+            let first = operation.measure(NonZeroUsize::MIN).unwrap().witness;
+            assert_eq!(operation.measure(NonZeroUsize::MIN).unwrap().witness, first);
+            assert!(first.terms > 0, "{}", operation.name);
+            assert_eq!(first.slots.len(), 2, "both spinor indices must survive");
+            assert!(!first.expression.contains_symbol(SPENSO_TAG.trace));
+            // Only slashed gammas are left: no summed slot survives.
+            assert!(!first.canonical.contains("chain_mu"), "{}", operation.name);
+            assert_eq!(first.digest, Digest::sha256(first.canonical.as_bytes()));
+            witnesses.push(first);
+        }
+        // The Chisholm identity of four slashes in four dimensions:
+        // gamma^mu a b c d gamma_mu = 2 (c b a d + d a b c).
+        let physical = OpenChains {
+            lorentz: Minkowski {}.new_rep(4),
+        };
+        let slashed = |labels: [usize; 8]| {
+            OpenChains::chain(
+                labels
+                    .map(|label| gamma!(physical.momentum(label)))
+                    .to_vec(),
+            )
+        };
+        let sandwich = Operation::expanded_algebra(
+            "chain_4d",
+            Atom::num(2) * (slashed([2, 1, 0, 3, 0, 1, 2, 3]) + slashed([3, 0, 1, 2, 0, 1, 2, 3])),
+            AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            sandwich.measure(NonZeroUsize::MIN).unwrap().witness,
             witnesses[0]
         );
     }

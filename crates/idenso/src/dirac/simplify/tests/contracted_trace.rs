@@ -193,6 +193,7 @@ fn contracted_sixteen_unsupported_coefficients_keep_atom_fallback() {
             settings: &settings,
             epsilon_convention: crate::epsilon::EpsilonConvention::default(),
             output: trace_kernel::TraceOutput::Expanded,
+            chain_schedule: ChainSchedule::Stepwise,
         }
         .evaluate_terminal_trace::<false>(input.as_view())
         .map(|(expression, _)| expression)
