@@ -53,7 +53,7 @@ impl PyWavefunction {
         self.inner.kind().to_string()
     }
 
-    /// Return a copy of the numerical components as native Python complex values.
+    /// Return a copy of the numerical components as Python ``complex`` values.
     ///
     /// Examples
     /// --------

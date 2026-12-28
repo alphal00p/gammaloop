@@ -129,6 +129,13 @@ impl SpensoRepresentationName {
 
     /// Return the sign of the canonical pairing at a component coordinate.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> metric = Representation.mink(4).name
+    /// >>> [metric.metric_sign(i) for i in range(4)]
+    /// [1, -1, -1, -1]
+    ///
     /// Parameters
     /// ----------
     /// index : int
@@ -139,13 +146,6 @@ impl SpensoRepresentationName {
     /// -------
     /// int
     ///     +1 or -1. In Minkowski space, zero gives +1 and spatial coordinates -1.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> metric = Representation.mink(4).name
-    /// >>> [metric.metric_sign(i) for i in range(4)]
-    /// [1, -1, -1, -1]
     fn metric_sign(&self, index: usize) -> i8 {
         if self.rep.is_neg(index) { -1 } else { 1 }
     }
@@ -290,6 +290,13 @@ pub(crate) fn axis_shape(py: Python<'_>, slots: Vec<PartialSlot>) -> PyResult<Py
 impl SpensoTensorStructure {
     /// Describe an opaque tensor by its canonical free axes.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorStructure
+    /// >>> metadata = TensorStructure([Representation.euc(2), Representation.euc(3)])
+    /// >>> metadata.shape
+    /// (2, 3)
+    ///
     /// Parameters
     /// ----------
     /// slots : sequence of Slot or Representation
@@ -300,13 +307,6 @@ impl SpensoTensorStructure {
     /// -------
     /// TensorStructure
     ///     Canonical signature, independent of the supplied sequence order.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorStructure
-    /// >>> metadata = TensorStructure([Representation.euc(2), Representation.euc(3)])
-    /// >>> metadata.shape
-    /// (2, 3)
     #[new]
     #[pyo3(signature = (slots))]
     fn new(
@@ -501,6 +501,14 @@ impl SpensoTensorStructure {
 
     /// Render a compact HTML view of this tensor metadata.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> value = A.structure
+    /// >>> html = value.to_html()
+    ///
     /// Parameters
     /// ----------
     /// settings : DisplaySettings, optional
@@ -510,14 +518,6 @@ impl SpensoTensorStructure {
     /// -------
     /// str
     ///     HTML fragment for display in a notebook or page.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> value = A.structure
-    /// >>> html = value.to_html()
     #[pyo3(signature = (*, settings=None))]
     fn to_html(
         &self,

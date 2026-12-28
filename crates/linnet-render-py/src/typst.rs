@@ -2782,7 +2782,7 @@ impl PyTypstCall {
     }
 }
 
-/// A Typst function partially applied through its native `.with` method.
+/// A Typst function with some arguments pre-applied.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",

@@ -64,6 +64,14 @@ impl ModuleInit for SpensoBroadcastFunction {}
 impl SpensoBroadcastFunction {
     /// Register a Symbolica function for elementwise tensor application.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import BroadcastFunction, TensorExpression
+    /// >>> function = BroadcastFunction("elementwise")
+    /// >>> applied = function(TensorExpression(2))
+    /// >>> applied.is_scalar
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// name : str
@@ -102,14 +110,6 @@ impl SpensoBroadcastFunction {
     /// -------
     /// BroadcastFunction
     ///     Callable wrapper with tensor-aware result types.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import BroadcastFunction, TensorExpression
-    /// >>> function = BroadcastFunction("elementwise")
-    /// >>> applied = function(TensorExpression(2))
-    /// >>> applied.is_scalar
-    /// True
     #[new]
     #[pyo3(signature = (name, *, is_symmetric=None, is_antisymmetric=None, is_cyclesymmetric=None, is_linear=None, is_flat=None, is_scalar=None, is_real=None, is_integer=None, is_positive=None, tags=None, aliases=None, normalization=None, print=None, derivative=None, series=None, eval=None, data=None))]
     #[allow(clippy::too_many_arguments)]
@@ -283,6 +283,13 @@ impl SpensoBroadcastFunction {
 
     /// Check whether the registered function carries a tag.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import BroadcastFunction
+    /// >>> name = BroadcastFunction("tagged_BroadcastFunction", tags=["example::example"])
+    /// >>> name.has_tag("example::example")
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// tag : str
@@ -292,13 +299,6 @@ impl SpensoBroadcastFunction {
     /// -------
     /// bool
     ///     Whether the tag is present.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import BroadcastFunction
-    /// >>> name = BroadcastFunction("tagged_BroadcastFunction", tags=["example::example"])
-    /// >>> name.has_tag("example::example")
-    /// True
     fn has_tag(&self, tag: &str) -> bool {
         self.name.has_tag(tag)
             || (!tag.contains("::")

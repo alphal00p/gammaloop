@@ -2783,7 +2783,7 @@ impl PyGraph {
         Self::all_bonds(slf, py, subgraph, min_size, max_size)
     }
 
-    /// Find one native inclusion-minimal cutset within an inclusive size range.
+    /// Find one inclusion-minimal cutset within an inclusive size range.
     ///
     /// The bond is returned as in `all_bonds()`; which bond is found depends on the search
     /// order.
@@ -2899,7 +2899,7 @@ impl PyGraph {
         Self::tadpoles(slf, py, externals)
     }
 
-    /// Enumerate all native separating partitions between two disjoint, non-empty node groups.
+    /// Enumerate all separating partitions between two disjoint, non-empty node groups.
     ///
     /// Returns an empty list if no terminal-rooted partition exists (for example, when the graph
     /// contains live isolated nodes or components disconnected from both terminal groups).

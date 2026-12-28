@@ -94,7 +94,7 @@ impl PyOnShellEnergy {
 #[spenso_macros::track_usage(crate::record_usage)]
 #[pymethods]
 impl PyOnShellEnergy {
-    /// Physical diagram edge owning this energy.
+    /// The diagram edge corresponding to this energy.
     ///
     /// Examples
     /// --------

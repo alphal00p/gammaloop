@@ -1850,7 +1850,7 @@ class Wavefunction:
     @property
     def components(self) -> builtins.list[complex]:
         r"""
-        Return a copy of the numerical components as native Python complex values.
+        Return a copy of the numerical components as Python ``complex`` values.
 
         Examples
         --------

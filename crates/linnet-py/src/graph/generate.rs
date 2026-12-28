@@ -524,7 +524,10 @@ impl PyClasses {
     }
 }
 
-/// Restrictions decided by topology alone. Defaults are the native Structure defaults.
+/// Restrictions on the shape of the generated graphs, independent of which fields they carry.
+///
+/// `Structure()` allows any number of bridges but no self-loops and no zero-flow edges, and
+/// sets no vertex bound beyond the one implied by the loop order.
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(name = "Structure", frozen, from_py_object)]
 #[pyo3(module = "symbolica.community.graph")]
@@ -533,13 +536,17 @@ pub(crate) struct PyStructure(generate::Structure);
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[pymethods]
 impl PyStructure {
-    /// Create topology restrictions; omitted arguments keep the native defaults.
+    /// Create shape restrictions for generated graphs.
+    ///
+    /// By default any number of bridges is allowed, self-loops and zero-flow edges are
+    /// forbidden, and only the loop order bounds the number of vertices.
     ///
     /// Parameters
     /// ----------
     /// bridges : Bridges or None
-    ///     Bridge (one-particle reducibility) policy. `None` (the default) is
-    ///     `Bridges.any()`, which allows any number of bridges.
+    ///     How many bridges a graph may contain, a bridge being an internal edge whose removal
+    ///     disconnects the graph; `Bridges.one_pi()` keeps only one-particle-irreducible
+    ///     graphs. `None` (the default) allows any number of bridges, like `Bridges.any()`.
     /// self_loops : bool
     ///     Whether an internal edge may start and end at the same vertex. Defaults to `False`.
     /// zero_flow_edges : bool
@@ -564,9 +571,10 @@ impl PyStructure {
             max_vertices,
         })
     }
-    /// Restrictions with `Bridges.one_pi()` and every other field at its default.
+    /// Restrictions that keep only one-particle-irreducible graphs, which contain no bridge.
     ///
-    /// Self-loops and zero-flow edges stay forbidden and no vertex bound is set.
+    /// Equivalent to `Structure(bridges=Bridges.one_pi())`: self-loops and zero-flow edges stay
+    /// forbidden and no vertex bound is set.
     #[staticmethod]
     fn one_pi() -> Self {
         Self(generate::Structure::one_pi())
@@ -599,7 +607,7 @@ enum CountKind {
     Chords,
     ClosedLines,
 }
-/// A native rule/propagator/chord/closed-line count selector.
+/// What a count constraint counts: vertices of given rules, propagators, chords or closed lines.
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(name = "Countable")]
 #[pyo3(module = "symbolica.community.graph")]
@@ -1090,7 +1098,7 @@ impl PyRun {
     /// Parameters
     /// ----------
     /// parallel : bool
-    ///     Search independent subtrees on the native thread pool. Output order is the same as
+    ///     Search independent subtrees on several threads. Output order is the same as
     ///     for a sequential run; builds without threads (such as WebAssembly) stay sequential.
     ///     Defaults to `False`.
     /// check_heredity : bool
@@ -1128,7 +1136,7 @@ impl PyRun {
     }
     /// Request cancellation of every execution using this `Run`.
     ///
-    /// Executions stop at their next native check, between individual predicate calls or
+    /// Executions stop at their next cancellation check, between individual predicate calls or
     /// after a batch; streams then end with `aborted` set and counts report `complete=False`.
     /// Cancellation cannot be undone; create a new `Run` for further executions.
     fn cancel(&self) {
@@ -1323,15 +1331,20 @@ impl PyPlan {
     /// Parameters
     /// ----------
     /// run : Run or None
-    ///     Execution controls shared with other executions, providing cancellation, progress
-    ///     reporting and dispatch statistics. Cannot be combined with `parallel` or
-    ///     `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.
+    ///     Shared execution settings (cancellation, progress reporting, and dispatch
+    ///     statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or
+    ///     ``check_heredity``.
     /// parallel : bool or None
-    ///     Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means
-    ///     `False`.
+    ///     Whether to search independent branches on several threads. The output order is
+    ///     the same as for a sequential search; builds without threads, such as WebAssembly,
+    ///     always search sequentially. `None` (the default) searches sequentially. Cannot be
+    ///     combined with `run`.
     /// check_heredity : bool or None
-    ///     Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)
-    ///     means `False`.
+    ///     Debugging aid for the pruning hooks: keep searching past states rejected by
+    ///     `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook
+    ///     later accepts a refinement of a rejected state, which means the hook is not
+    ///     hereditary. Built-in restrictions still prune. `None` (the default) performs no
+    ///     such check. Cannot be combined with `run`.
     ///
     /// Returns
     /// -------
@@ -1384,15 +1397,20 @@ impl PyPlan {
     /// Parameters
     /// ----------
     /// run : Run or None
-    ///     Execution controls shared with other executions, providing cancellation, progress
-    ///     reporting and dispatch statistics. Cannot be combined with `parallel` or
-    ///     `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.
+    ///     Shared execution settings (cancellation, progress reporting, and dispatch
+    ///     statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or
+    ///     ``check_heredity``.
     /// parallel : bool or None
-    ///     Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means
-    ///     `False`.
+    ///     Whether to search independent branches on several threads. The output order is
+    ///     the same as for a sequential search; builds without threads, such as WebAssembly,
+    ///     always search sequentially. `None` (the default) searches sequentially. Cannot be
+    ///     combined with `run`.
     /// check_heredity : bool or None
-    ///     Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)
-    ///     means `False`.
+    ///     Debugging aid for the pruning hooks: keep searching past states rejected by
+    ///     `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook
+    ///     later accepts a refinement of a rejected state, which means the hook is not
+    ///     hereditary. Built-in restrictions still prune. `None` (the default) performs no
+    ///     such check. Cannot be combined with `run`.
     ///
     /// Returns
     /// -------
@@ -1436,15 +1454,20 @@ impl PyPlan {
     /// Parameters
     /// ----------
     /// run : Run or None
-    ///     Execution controls shared with other executions, providing cancellation, progress
-    ///     reporting and dispatch statistics. Cannot be combined with `parallel` or
-    ///     `check_heredity`. `None` (the default) uses a fresh `Run` built from those keywords.
+    ///     Shared execution settings (cancellation, progress reporting, and dispatch
+    ///     statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or
+    ///     ``check_heredity``.
     /// parallel : bool or None
-    ///     Shorthand for `Run(parallel=...)` when `run` is omitted; `None` (the default) means
-    ///     `False`.
+    ///     Whether to search independent branches on several threads. The output order is
+    ///     the same as for a sequential search; builds without threads, such as WebAssembly,
+    ///     always search sequentially. `None` (the default) searches sequentially. Cannot be
+    ///     combined with `run`.
     /// check_heredity : bool or None
-    ///     Shorthand for `Run(check_heredity=...)` when `run` is omitted; `None` (the default)
-    ///     means `False`.
+    ///     Debugging aid for the pruning hooks: keep searching past states rejected by
+    ///     `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook
+    ///     later accepts a refinement of a rejected state, which means the hook is not
+    ///     hereditary. Built-in restrictions still prune. `None` (the default) performs no
+    ///     such check. Cannot be combined with `run`.
     ///
     /// Returns
     /// -------
@@ -1683,7 +1706,7 @@ impl PySkeleton {
     fn automorphisms(&self) -> PyResult<u128> {
         automorphism_order(self.snapshot.automorphisms())
     }
-    /// Materialize this skeleton as a new `Graph`.
+    /// Build a new `Graph` from this skeleton.
     ///
     /// Edge data is `None` because no field is assigned yet; external legs are dangling
     /// half-edges whose data is the leg label, and paired half-edges carry `None`.
@@ -1849,7 +1872,7 @@ impl PyDiagram {
     fn symmetry_factor(&self) -> PyResult<u128> {
         automorphism_order(self.inner.automorphism_count)
     }
-    /// Rule index of each vertex in native vertex order, without materializing a graph.
+    /// Vertex rule indices in vertex order, without building a full `Graph`.
     ///
     /// A rule index is the position of the vertex rule in the `vertices` list given to
     /// `Theory`.
@@ -1907,7 +1930,7 @@ impl PyDiagram {
             self.objects()?.clone_ref(py),
         ))
     }
-    /// Materialize this diagram as a new `Graph`.
+    /// Build a new `Graph` from this diagram.
     ///
     /// Edge data is the field key, node data is the vertex's rule index, the dangling
     /// half-edge of each external leg carries its label, and paired half-edges carry `None`.
@@ -2009,7 +2032,7 @@ impl PyDiagram {
         self.render(py, None)?
             ._repr_mimebundle_(py, include, exclude)
     }
-    /// Hashable native canonical words and key tables; no graph materialization is needed.
+    /// Hashable canonical representation of this diagram for deduplication or dictionary keys, without building a full `Graph`.
     #[gen_stub(override_return_type(type_repr="tuple[tuple[int, ...], tuple[int, ...], tuple[_Key, ...], tuple[tuple[typing.Any, ...], ...]]", imports=("typing")))]
     fn canonical_form(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
         let o = self.objects()?;

@@ -514,8 +514,8 @@ macro_rules! topology_doc {
     () => {
         "Return the topology rules, or a new request whose topology rules are ``topology``.
 
-Unlike the field refinements such as ``snails()`` or ``bridges()``, passing rules replaces
-them entirely. The refined request keeps the hooks and execution preferences; this
+Unlike individual rule updates such as ``snails()`` or ``bridges()``, passing rules
+replaces them entirely. The refined request keeps the hooks and execution preferences; this
 request is unchanged.
 
 Examples
@@ -584,11 +584,11 @@ macro_rules! generate_doc {
 
 ``numerators=False`` returns a compact ``DiagramSet``: cheap to count, iterate, render
 and select before ``DiagramSet.apply_feynman_rules()``. ``numerators=True`` also applies
-the Feynman rules under the same Run and returns a ``FeynmanDiagramSet``, exactly like
-``generate_diagrams()``.
+the Feynman rules with the same execution settings and returns a ``FeynmanDiagramSet``,
+exactly like ``generate_diagrams()``.
 
-Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings apply
-to generation. When this call returns normally (including an incomplete result after
+Hooks, ``check_heredity``, ``class_dressings``, cancellation and the execution settings
+apply to generation. When this call returns normally (including an incomplete result after
 cancellation), progress receives one terminal ``Stage.Done``; errors raise before
 emitting it.
 
@@ -629,9 +629,9 @@ macro_rules! generate_diagrams_doc {
 diagrams with numerators.
 
 Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
-``DiagramSet.apply_feynman_rules(...)`` under one Run. Pass ``name_prefix="D"``
-to name the diagrams ``D0``, ``D1``, ... For a complete ``NumeratorOptions``
-object, use ``generate().apply_feynman_rules(options)``.
+``DiagramSet.apply_feynman_rules(...)`` with the same execution settings. Pass
+``name_prefix="D"`` to name the diagrams ``D0``, ``D1``, ... To pass a ready-made
+``NumeratorOptions`` object instead, use ``generate().apply_feynman_rules(options)``.
 
 Examples
 --------
@@ -663,9 +663,10 @@ macro_rules! amplitude_doc {
             r#"Generate the diagrams, apply the Feynman rules and sum them coherently into an
 ``Amplitude``.
 
-Equal to ``generate_diagrams(...).to_amplitude(...)``: amplitude settings go inline as
-``dimension=`` and ``real=``; numerator settings as in ``generate_diagrams``. For
-complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
+Equal to ``generate_diagrams(...).to_amplitude(...)``: ``dimension=`` and ``real=``
+control how the amplitude is assembled, and the numerator keywords work as in
+``generate_diagrams``. To pass ready-made ``AmplitudeOptions`` or ``NumeratorOptions``
+objects instead, use
 ``generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
 
 Examples
@@ -679,7 +680,7 @@ Using the setup in this class example:
 Parameters
 ----------
 "#,
-            amplitude_option_parameters_doc!(),
+            amplitude_option_parameters_doc!(""),
             "\n",
             numerator_option_parameters_doc!(""),
             "\n",
@@ -799,8 +800,10 @@ macro_rules! request_class {
                 Self::register_hook(slf, Hook::Select, callback, thread_safe)
             }
 
-            /// Enable native hereditary-pruning checks for this Python request.
-            /// Either this preference or ``Run(check_heredity=True)`` enables checking; False
+            /// Whether generation checks that the pruning hooks of this request are
+            /// hereditary: the search then runs without pruning, marks the partial states a
+            /// hook rejects, and raises an error if a completed diagram grown from a rejected
+            /// state is accepted. Slower; a debugging aid. Either this preference or ``Run(check_heredity=True)`` enables checking; False
             /// never disables an explicitly enabled Run. Refined requests keep the preference,
             /// which is not persisted.
             ///
@@ -815,7 +818,7 @@ macro_rules! request_class {
                 self.core.check_heredity
             }
 
-            /// Set the request-local preference for native hereditary-pruning checks.
+            /// Turn the hereditary check of this request's pruning hooks on or off.
             ///
             /// Examples
             /// --------
@@ -981,7 +984,7 @@ macro_rules! request_class {
             /// particles : sequence[Particle | ParticleSelector | str | int]
             ///     Particle species, with their antiparticles, that the diagrams may
             ///     contain. Only vertex rules whose particles all belong to the set are
-            ///     used, so the external particles must be listed too. Repeated clauses
+            ///     used, so the external particles must be listed too. Repeated calls
             ///     intersect.
             fn only_particles(&self, py: Python<'_>, particles: Vec<SelectorInput>) -> PyResult<Self> {
                 self.with_restrict_fields(
@@ -1011,7 +1014,7 @@ macro_rules! request_class {
             /// particles : sequence[Particle | ParticleSelector | str | int]
             ///     Particle species, with their antiparticles, that no diagram may contain:
             ///     every vertex rule involving one is dropped, and excluding an external
-            ///     particle leaves no diagram. Repeated clauses accumulate.
+            ///     particle leaves no diagram. Repeated calls accumulate.
             fn exclude_particles(
                 &self,
                 py: Python<'_>,
@@ -1042,7 +1045,7 @@ macro_rules! request_class {
             /// ----------
             /// vertices : sequence[VertexRule | str]
             ///     Vertex rules, given as records or model rule names, that the diagrams
-            ///     may use. Repeated clauses intersect.
+            ///     may use. Repeated calls intersect.
             fn only_vertices(&self, py: Python<'_>, vertices: Vec<VertexInput>) -> PyResult<Self> {
                 self.with_restrict_fields(
                     py,
@@ -1070,7 +1073,7 @@ macro_rules! request_class {
             /// ----------
             /// vertices : sequence[VertexRule | str]
             ///     Vertex rules, given as records or model rule names, that no diagram may
-            ///     use. Repeated clauses accumulate.
+            ///     use. Repeated calls accumulate.
             fn exclude_vertices(
                 &self,
                 py: Python<'_>,
@@ -1124,9 +1127,9 @@ macro_rules! request_class {
             /// ----------
             /// options : str | sequence[str]
             ///     QGRAF ``options`` keywords, one string or a sequence: ``"onepi"`` requires
-            ///     one-particle-irreducible diagrams, ``"onshell"`` vetoes every loop insertion on an
-            ///     external leg, ``"notadpole"`` vetoes tadpoles and ``"nosnail"`` vetoes snails and
-            ///     tadpoles. Each option sets its own field; the other fields keep their values.
+            ///     one-particle-irreducible diagrams, ``"onshell"`` removes every loop insertion on an
+            ///     external leg, ``"notadpole"`` removes tadpoles, and ``"nosnail"`` removes both
+            ///     snails and tadpoles. Unmentioned rules keep their current values.
             ///
             /// Raises
             /// ------
@@ -1444,10 +1447,12 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// run : Run or None, optional
-            ///     Execution controls; no FeynmanDiagram or numerator is constructed. Mutually
-            ///     exclusive with threads.
+            ///     Execution settings (worker threads, flavour-class search, cancellation, and
+            ///     progress reporting). Defaults to ``None``. Cannot be combined with ``threads``.
             /// threads : int or None, optional
-            ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            ///     Maximum number of worker threads to use; pass ``1`` to count serially.
+            ///     Defaults to ``None`` (uses the default thread pool size, honoring
+            ///     ``RAYON_NUM_THREADS``). Cannot be combined with ``run``.
             ///
             /// Raises
             /// ------
