@@ -3666,26 +3666,26 @@ mod tests {
         let h = symbols::hedge_index().call(0);
         let v = symbols::vertex_index().call(0);
         let options = NumeratorOptions::default()
-            .with_prefactor(q.clone() * h.clone())
-            .with_projector(q * v);
+            .with_prefactor(q.clone() * h.clone() * v)
+            .with_projector(q * h);
         let moved = first.options(&options).unwrap();
         assert_eq!(
             moved.prefactor,
-            -kinematics_symbols::momentum().call(1) * symbols::hedge_index().call(3)
+            -kinematics_symbols::momentum().call(1)
+                * symbols::hedge_index().call(3)
+                * symbols::vertex_index().call(1)
         );
-        assert_eq!(
-            moved.projector.unwrap(),
-            -kinematics_symbols::momentum().call(1) * symbols::vertex_index().call(1)
-        );
+        // A projector names process legs, not provisional indices.
+        assert_eq!(moved.projector, options.projector);
         assert_eq!(
             composed.options(&options).unwrap(),
             second.options(&first.options(&options).unwrap()).unwrap()
         );
         // The spatial momentum `Q3` moves and changes sign with `Q`.
         let spatial =
-            NumeratorOptions::default().with_projector(symbols::spatial_momentum().call(0));
+            NumeratorOptions::default().with_prefactor(symbols::spatial_momentum().call(0));
         assert_eq!(
-            first.options(&spatial).unwrap().projector.unwrap(),
+            first.options(&spatial).unwrap().prefactor,
             -symbols::spatial_momentum().call(1)
         );
     }

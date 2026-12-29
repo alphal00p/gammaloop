@@ -637,6 +637,8 @@ the native slot spelling, and the model-aware CLI applies the compact rename
 above; the generator resolves each external label to its topology edge and
 attached half-edge.
 They must not be interpreted as provisional internal-edge identifiers.
+Grouping resolves them again in its comparison and representative frames. It moves
+only a supplied prefactor, which is written in provisional identifiers.
 
 
 Resolved explicit LMB requests are tracked by prepared-source index through

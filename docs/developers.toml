@@ -659,7 +659,8 @@ anchor = "impl Request {"
 # TopologyRules::leg_insertions veto (QGRAF onshell) beside self_energies, and a test pins
 # the QGRAF 3.6.10 counts; architecture-current records the leg_insertions distinction, the
 # Option 1 Python stage names and the native names they wrap. Stage ownership is unchanged.
-digest = "63a57856befbf655fffdad4ef677a647679c40e4"
+# Reviewed 2026-12-29: grouping leaves a supplied projector in its external-leg labels and moves only the prefactor between frames; the architecture note says so.
+digest = "17ec844cdc757fb86e935169f8de9f3e54efddd6"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
