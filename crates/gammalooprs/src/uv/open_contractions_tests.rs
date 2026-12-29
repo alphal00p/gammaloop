@@ -62,6 +62,20 @@ pub(super) fn direct_with_colour() -> Result<LorentzCtx> {
 }
 
 fn direct_for(bmhv: BmhvSchemeSettings, gauge_groups: serde_json::Value) -> Result<LorentzCtx> {
+    let direct = BmhvDirectSettings {
+        direct_option: DirectOption::A,
+        bmhv,
+        publication_manifest_sha256: None,
+    };
+    context(UvLorentzScheme::BmhvDirect(direct), gauge_groups)
+}
+
+/// The tagged method on the same model.
+fn tagged_with(bmhv: BmhvSchemeSettings) -> Result<LorentzCtx> {
+    context(UvLorentzScheme::Bmhv(bmhv), serde_json::json!([]))
+}
+
+fn context(lorentz_scheme: UvLorentzScheme, gauge_groups: serde_json::Value) -> Result<LorentzCtx> {
     let mut model: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../assets/models/json/scalars/scalars.json"
     ))?;
@@ -73,11 +87,7 @@ fn direct_for(bmhv: BmhvSchemeSettings, gauge_groups: serde_json::Value) -> Resu
     let model =
         crate::model::Model::from_json(&model.to_string()).map_err(|error| eyre!("{error:?}"))?;
     let settings = UVgenerationSettings {
-        lorentz_scheme: UvLorentzScheme::BmhvDirect(BmhvDirectSettings {
-            direct_option: DirectOption::A,
-            bmhv,
-            publication_manifest_sha256: None,
-        }),
+        lorentz_scheme,
         vakint: VakintSettings {
             evaluation_methods: vec!["rustred".into()],
             ..Default::default()
@@ -85,6 +95,37 @@ fn direct_for(bmhv: BmhvSchemeSettings, gauge_groups: serde_json::Value) -> Resu
         ..Default::default()
     };
     Ok(LorentzCtx::new(&settings, &model)?)
+}
+
+/// A name in `insertion_roles` that no vertex role has is refused in both methods. With a misspelled `breaking` the
+/// insertions would be taken for ordinary vertices.
+#[test]
+fn an_unknown_insertion_role_is_refused() -> Result<()> {
+    test_initialise()?;
+    let bmhv = |names: &[&str]| BmhvSchemeSettings {
+        insertion_roles: names.iter().map(|name| name.to_string()).collect(),
+        symbols: None,
+        ..Default::default()
+    };
+    let every = ["tree", "ct_singular", "ct_finite", "breaking", "source"];
+    for method in [direct_with, tagged_with] {
+        for (names, unknown) in [
+            (&["braking"][..], "braking"),
+            (&["breaking", "Breaking"], "Breaking"),
+            (&[""], ""),
+        ] {
+            let error = method(bmhv(names))
+                .expect_err("an unknown role")
+                .to_string();
+            assert!(
+                error.starts_with(&format!("insertion_roles: unknown vertex role '{unknown}'")),
+                "{error}"
+            );
+        }
+        method(bmhv(&every))?;
+        method(bmhv(&[]))?;
+    }
+    Ok(())
 }
 
 fn hat() -> Symbol {

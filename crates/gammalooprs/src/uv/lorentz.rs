@@ -48,7 +48,7 @@ use symbolica::{
     poly::series::Series,
 };
 
-use feynkit_model::{LineForm, UnreadNumerator, VertexRole};
+use feynkit_model::{LineForm, UnknownVertexRole, UnreadNumerator, VertexRole};
 use idenso::epsilon::EPSILON_SYMBOL;
 
 use crate::{
@@ -533,6 +533,10 @@ pub enum LorentzError {
     /// missing.
     #[error("the BMHV scheme needs the model's regularization symbols: {0}")]
     MissingRegularization(String),
+    /// A name in [`BmhvSchemeSettings::insertion_roles`] that no vertex role has.
+    /// Vertices of the role that was meant would be taken for ordinary ones.
+    #[error("insertion_roles: {0}")]
+    UnknownInsertionRole(#[from] UnknownVertexRole),
     /// A loop momentum with a Minkowski slot that is not the full dimension
     /// reached the vacuum integration (Vakint would treat it as the full
     /// momentum).
@@ -1151,6 +1155,9 @@ impl BmhvKind {
         direct: Option<DirectOption>,
         model: &Model,
     ) -> Result<Self, LorentzError> {
+        for role in &settings.insertion_roles {
+            role.parse::<VertexRole>()?;
+        }
         // The direct method reads its four symbols from the model's
         // `regularization` block only (a configured symbol was carried by the
         // records but not by the class sum's key writer, and one that differs
