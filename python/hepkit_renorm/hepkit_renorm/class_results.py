@@ -247,12 +247,15 @@ class ClassResult:
     @property
     def laurent(self) -> Laurent:
         """Sum over the graphs in the units ``(i/(16 pi^2))^order`` of the order: every graph after
-        :meth:`~hepkit_renorm.laurent.Laurent.in_order` (module docstring; zero data without graphs)."""
+        :meth:`~hepkit_renorm.laurent.Laurent.in_order` (module docstring). Without graphs it is zero, exactly and at
+        every key: no back-end was asked, so nothing can be missing."""
         total = None
         for g in self.graphs:
             lau = g.laurent.in_order(self.order, self.fingerprinter)
             total = lau if total is None else total + lau
-        return total if total is not None else Laurent(self.order, self.fingerprinter.field, self.samples.n, {})
+        if total is None:
+            return Laurent(self.order, self.fingerprinter.field, self.samples.n, {}, exact=True)
+        return total
 
     @property
     def N0(self) -> np.ndarray:

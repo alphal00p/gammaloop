@@ -210,6 +210,21 @@ def test_a_value_from_the_cache_holds_what_the_back_end_declares_now(qed, tmp_pa
         assert data.stats.evaluations == 0 and data.stats.cached == len(got.graphs)
 
 
+def test_a_class_without_graphs_is_an_exact_zero(qed):
+    """The ghosts of an abelian group are free, so their class has no graph at one loop: its data are zero at every key,
+    ``k <= 0`` too. Those of a class with graphs are refused there, since the one-loop back-end does not return them."""
+    _, _, ctx, data = qed
+    fp = ctx.fingerprinter(default_field(), 4)
+    comp, classes = data.computer, (("agh_X", "gh_X"), ("X", "X"))
+    free, photon = (comp.compute(cls, fp, comp.samples(fp, cls, 2, salt=5)) for cls in classes)
+    assert not free.graphs and free.laurent.exact
+    assert not any(free.laurent.coefficient(*rk).any() for rk in ((0, 1), (1, 1), (0, 0), (0, -1)))
+    assert free.compare(np.zeros(2, dtype=np.int64), 0, 0)
+    assert photon.graphs and not photon.laurent.exact
+    with pytest.raises(BookkeepingError, match=r"c\[0, 0\] needs complete finite parts"):
+        photon.laurent.coefficient(0, 0)
+
+
 def test_localised_poles_of_chiral_qed(qed):
     model, brst, ctx, data = qed
     form = localise(ctx, data, POLE, ctx.singular.elements, ctx.classes(0), dimension=6)
