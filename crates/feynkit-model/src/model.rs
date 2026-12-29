@@ -1500,10 +1500,25 @@ impl Model {
         Ok(model)
     }
 
-    /// Check the orders of the anticommuting legs, which a file of version 2 has to state.
+    /// Check the orders of the anticommuting legs, which a file of version 2 has to state, and that
+    /// every pair of a particle and its antiparticle is a field and its conjugate.
     fn validate_grassmann_orders(&self) -> Result<(), ModelError> {
         if self.schema_version == FIRST_VERSION {
             return Ok(());
+        }
+        for particle in &self.particles {
+            let antiparticle = self.particle_by_id(particle.antiparticle)?;
+            if particle.is_anticommutating() != antiparticle.is_anticommutating()
+                || particle.is_ghost() != antiparticle.is_ghost()
+                || particle.pdg_code != antiparticle.pdg_code
+                    && particle.is_antiparticle() == antiparticle.is_antiparticle()
+            {
+                return Err(ModelValidationError::InvalidAntiparticle {
+                    particle: particle.name.clone(),
+                    antiparticle: antiparticle.name.clone(),
+                }
+                .into());
+            }
         }
         let mut missing = Vec::new();
         for rule in &self.vertex_rules {

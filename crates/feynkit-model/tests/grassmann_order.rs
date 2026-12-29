@@ -272,6 +272,53 @@ fn a_graph_sign_needs_one_antiparticle_and_one_particle() {
     }
 }
 
+/// A field that anticommutes cannot contract with one that commutes, so no graph with a line of
+/// such a pair has a sign. The mirror image of a graph needs a ghost number for both members or
+/// for none, and exactly one of the two ends of a beam or a line has a negative PDG code.
+#[test]
+fn version_2_refuses_a_pair_that_is_not_a_field_and_its_conjugate() {
+    // The positions of a fermion or a boson in `particles`, the PDG codes and the ghost numbers.
+    for (like, codes, ghosts, valid) in [
+        ([0, 6], [9000002, -9000002], [0, 0], false),
+        ([6, 0], [9000002, -9000002], [0, 0], false),
+        ([6, 6], [9000002, -9000002], [0, 1], false),
+        ([6, 6], [9000002, -9000002], [1, 0], false),
+        ([0, 0], [9000002, -9000002], [0, 1], false),
+        ([0, 0], [9000002, -9000002], [1, 0], false),
+        ([6, 6], [9000002, 9000003], [1, -1], false),
+        ([6, 6], [-9000002, -9000003], [1, -1], false),
+        ([0, 0], [9000002, 9000003], [0, 0], false),
+        ([6, 6], [9000002, 9000003], [0, 0], false),
+        ([6, 6], [9000002, -9000003], [1, -1], true),
+        ([6, 6], [0, -9000003], [1, -1], true),
+        ([6, 6], [0, 9000003], [1, -1], false),
+        ([0, 0], [-9000002, 9000002], [1, -1], true),
+        ([6, 6], [9000002, -9000002], [0, 0], true),
+    ] {
+        let mut definition = version_2();
+        for (member, (name, antiname)) in [("v", "a~"), ("a~", "v")].into_iter().enumerate() {
+            let mut particle = definition["particles"][like[member]].clone();
+            particle["pdg_code"] = json!(codes[member]);
+            particle["name"] = json!(name);
+            particle["antiname"] = json!(antiname);
+            particle["ghost_number"] = json!(ghosts[member]);
+            (definition["particles"].as_array_mut().unwrap()).push(particle);
+        }
+        let result = read(&definition);
+        assert_eq!(result.is_ok(), valid, "{like:?}, {codes:?}, {ghosts:?}");
+        if let Err(error) = result {
+            let error = error.to_string();
+            for part in ["'v'", "'a~'", "version 2", "antiparticle"] {
+                assert!(error.contains(part), "{part}: {error}");
+            }
+        }
+        // A file of version 1 keeps its behaviour.
+        let mut version_1 = self::definition();
+        version_1["particles"] = definition["particles"].take();
+        read(&version_1).unwrap();
+    }
+}
+
 #[test]
 fn every_rebuilt_model_keeps_version_and_orders() {
     let definition = version_2();
