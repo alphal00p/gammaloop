@@ -88,10 +88,10 @@ The steps of :meth:`GammaLoopBackend.prepare_many`
    :data:`WALL_LIMIT`). The binary ends at the first graph without a value and never continues a run of the direct
    method; it is started again for the sets it has not begun. A set that it began and did not finish (it died there, or
    the watchdog stopped it) is not begun again in this run, and a record that it may hold does not count: its graph is
-   ``failed`` (``NoRecord``); a rerun makes such a set afresh. One place decides whether a set is finished and whether
-   its files are the ones that the run wrote, :func:`read_set`; files that are not are refused (``SetRefused``) and left
-   as they are. Every record is checked (:func:`record_problem`: schema, binary, run fields, ``loops``, key form, the
-   certificate of its constant, the engine's checks).
+   ``failed`` (``NoRecord``); a rerun makes such a set afresh, its DOT file first. One place decides whether a set is
+   finished and whether its files are the ones that the run wrote, :func:`read_set`; files that are not are refused
+   (``SetRefused``) and left as they are. Every record is checked (:func:`record_problem`: schema, binary, run fields,
+   ``loops``, key form, the certificate of its constant, the engine's checks).
 4. Translation (watched worker processes): every key of every ``ok`` record, once per diagram; the
    coefficients of the diagrams of one component tuple and one multiplet-level key are added.
 
@@ -544,7 +544,8 @@ class GraphSet:
     * ``"stopped"``: the run ended at a graph without a value and is void; ``records`` holds the record of that graph
       only, which says why;
     * ``"unfinished"``: no run came to such an end; a rerun makes the set afresh;
-    * ``"refused"``: a run ended here, and the files are not the ones it wrote. They are left as they are.
+    * ``"refused"``: the files are not the ones that a run wrote, or the folder is none that a run makes
+      (:func:`_blocked`). Everything is left as it is.
 
     ``why`` is the reason of the last two."""
 
@@ -638,6 +639,19 @@ def read_set(path: Path | str, ids: Sequence[str]) -> GraphSet:
     if any(record.get("status") != "ok" for record in records.values()):
         return refused("a finished run with a record that is not ok")
     return GraphSet("finished", records)
+
+
+def _blocked(folder: Path) -> str:
+    """Why a set cannot run again in ``folder`` (empty if it can): the folder or its ``dots`` is a link or no folder, or
+    an entry ``*.dot``, which `import graphs` would read, is a folder."""
+    dots = folder / "dots"
+    for path in (folder, dots):
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            return f"{path} is a link or no folder"
+    for path in dots.glob("*.dot"):
+        if path.is_dir() and not path.is_symlink():
+            return f"{path} is a folder"
+    return ""
 
 
 def record_problem(
@@ -1600,18 +1614,20 @@ class GammaLoopBackend(LoopBackend):
             return {}
         sets = self._sets(diagrams)
         root = self.workdir / "sets"
-        for label, ids in sets:
-            dots = root / label / "dots"
-            dots.mkdir(parents=True, exist_ok=True)
-            for gid in ids:
-                path = dots / f"{gid}.dot"
-                if not path.exists():
-                    path.write_text(diagrams[gid].dot)
         held = {label: read_set(root / label / "records.jsonl", ids) for label, ids in sets}
+        for label, _ in sets:  # asked for every set before anything is removed
+            if held[label].state == "unfinished" and (why := _blocked(root / label)):
+                held[label] = GraphSet("refused", {}, why)
         todo = [s for s in sets if held[s[0]].state == "unfinished"]
-        for label, _ in todo:  # a set that an earlier run began and did not finish: made afresh
+        for label, ids in todo:  # nothing that an earlier run left is used, its DOT files neither
             for name in ("records.jsonl", "records.jsonl.journal"):
                 (root / label / name).unlink(missing_ok=True)
+            dots = root / label / "dots"
+            dots.mkdir(parents=True, exist_ok=True)
+            for old in list(dots.glob("*.dot")):  # `import graphs` reads these entries only; anything else stays
+                old.unlink()
+            for gid in ids:
+                (dots / f"{gid}.dot").write_text(diagrams[gid].dot)
         n = min(self.processes, len(todo))
         chunks: list[list[tuple[str, list[str]]]] = [[] for _ in range(n)]
         loads = [0] * n

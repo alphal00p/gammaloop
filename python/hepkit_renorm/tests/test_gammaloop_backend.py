@@ -1321,6 +1321,93 @@ def test_a_record_of_a_run_that_did_not_finish_is_not_used(split, tree, glb, sta
     assert call.count("import graphs") == 1 and path.parents[1].name in call
 
 
+def test_the_dot_files_of_a_set_that_runs_are_those_of_this_run(split, tree, glb, stand_in, tmp_path):
+    """The run of the test above. Then the graph's DOT file is changed in its factor alone (the id in it stays), and a
+    second file is laid beside it. The next run removes both and writes the generated one before it calls the binary: it
+    is the one file there, and the stand-in, which knows a graph by its text, serves the value. The DOT files of the
+    sets that finished are left alone."""
+    sm, store = tree
+    _, records = recorded("one_loop_ghost1.json.gz")
+    fields = ("B", "gh_B")
+    recs = class_records(sm, store, fields)
+    victim = min(k for k, r in records.items() if r["id"].startswith("B_gh_B-"))
+    first = backend_for(glb, tree, stand_in, tmp_path, [fields], records, behaviour={victim: "lost"})
+    with pytest.raises(glb.IncompleteClass, match="NoRecord") as info:
+        first.prepare_many(recs, sm)
+    (bad,) = [o.id for _, _, some in info.value.graphs for o in some if o.status != "ok"]
+    (path,) = (tmp_path / "work" / "sets").glob(f"*/dots/{bad}.dot")
+    generated = path.read_text()
+    changed, n = re.subn(r'\boverall_factor="([^"]*)"', r'overall_factor="-1*(\1)"', generated)
+    assert n == 1 and f'feynkit_name="{bad}"' in changed and dot_key(changed) != dot_key(generated) == victim
+    path.write_text(changed)
+    path.with_name("another.dot").write_text(changed)
+    files = (tmp_path / "work" / "sets").glob("*/dots/*.dot")
+    others = {p: p.stat().st_mtime_ns for p in files if p.parent != path.parent}
+    again = backend_for(glb, tree, stand_in, tmp_path, [fields], records)
+    assert len(again.prepare_many(recs, sm)) == len(recs) and not again.incomplete()
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    assert glb.canonical_dot(path.read_text()) == glb.canonical_dot(generated)
+    assert others and {p: p.stat().st_mtime_ns for p in others} == others
+    assert f"import graphs {path.parent} " in stand_in.calls()[-1]
+
+
+def _unfinished(glb, tree, stand_in, tmp_path):
+    """The run of :func:`test_a_record_of_a_run_that_did_not_finish_is_not_used`, whose binary dies at one graph: the
+    graphs of the class, the kept records and the DOT file of this graph."""
+    sm, store = tree
+    _, records = recorded("one_loop_ghost1.json.gz")
+    fields = ("B", "gh_B")
+    recs = class_records(sm, store, fields)
+    victim = min(k for k, r in records.items() if r["id"].startswith("B_gh_B-"))
+    with pytest.raises(glb.IncompleteClass, match="NoRecord") as info:
+        backend_for(glb, tree, stand_in, tmp_path, [fields], records, behaviour={victim: "lost"}).prepare_many(recs, sm)
+    (bad,) = [o.id for _, _, some in info.value.graphs for o in some if o.status != "ok"]
+    (path,) = (tmp_path / "work" / "sets").glob(f"*/dots/{bad}.dot")
+    return recs, records, path
+
+
+def test_what_lies_beside_the_dot_files_of_a_set_stays(split, tree, glb, stand_in, tmp_path):
+    """A note and a folder with files of its own lie beside the DOT file of a set that did not finish: they are there
+    after the next run, which gives the value."""
+    recs, records, path = _unfinished(glb, tree, stand_in, tmp_path)
+    kept = [path.with_name("notes.txt"), path.parent / "more" / "notes.txt", path.parent / "more" / "another.dot"]
+    kept[1].parent.mkdir()
+    for k, p in enumerate(kept):
+        p.write_text(f"text {k}")
+    again = backend_for(glb, tree, stand_in, tmp_path, [("B", "gh_B")], records)
+    assert len(again.prepare_many(recs, tree[0])) == len(recs) and not again.incomplete()
+    assert [p.read_text() for p in kept] == ["text 0", "text 1", "text 2"]
+
+
+@pytest.mark.parametrize("what", ["linked dots", "linked set", "dots is a file", "a DOT entry is a folder"])
+def test_a_set_whose_folder_is_no_plain_folder_is_refused(what, split, tree, glb, stand_in, tmp_path):
+    """The set that did not finish has a folder that no run makes: the next run refuses its graph by name, calculates
+    nothing and removes nothing, neither in the folder of the set nor in the one that a link points to."""
+    recs, records, path = _unfinished(glb, tree, stand_in, tmp_path)
+    dots, elsewhere = path.parent, tmp_path / "elsewhere"
+    if what.startswith("linked"):
+        folder = dots if what == "linked dots" else dots.parent
+        folder.rename(elsewhere)
+        folder.symlink_to(elsewhere)
+    elif what == "dots is a file":
+        path.unlink()
+        dots.rmdir()
+        dots.write_text("text")
+    else:
+        (dots / "another.dot").mkdir()
+        (dots / "another.dot" / "notes.txt").write_text("text")
+    places = [p for p in (dots.parent, dots, elsewhere) if p.exists()]
+    files = {p: p.read_bytes() for place in places for p in [place, *place.rglob("*")] if p.is_file()}
+    calls = len(stand_in.calls())
+    with pytest.raises(glb.IncompleteClass, match="SetRefused") as info:
+        backend_for(glb, tree, stand_in, tmp_path, [("B", "gh_B")], records).prepare_many(recs, tree[0])
+    ((_, _, outcomes),) = info.value.graphs
+    (bad,) = [o for o in outcomes if o.status != "ok"]
+    assert (bad.status, bad.reason) == ("rejected", "SetRefused") and "folder" in bad.detail
+    assert {"records.jsonl", "records.jsonl.journal"} <= {p.name for p in files} and len(files) >= 3
+    assert {p: p.read_bytes() for p in files} == files and len(stand_in.calls()) == calls
+
+
 @pytest.mark.parametrize(
     "line, why",
     [
