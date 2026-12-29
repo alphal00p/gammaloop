@@ -184,7 +184,13 @@ through the shared graph implementation. It preserves arbitrary symbolic
 factors. Include this weight once when assembling a squared matrix element;
 `diagram.symmetry_factor` alone omits fermion signs and grouping weights. For amputated Grassmann two-point kernels,
 remove only the named `ExternalFermionOrderingSign` factor, for ghosts as well
-as Dirac fermions. Keep internal closed-loop signs and all multiplicities.
+as Dirac fermions. This holds for two legs of different kinds, with both legs incoming: an
+antiparticle and a particle, or one of them and a self-conjugate particle. In a graph with a
+four-fermion or other contact vertex and at most two external fermions or ghosts, this factor is
+only the exchange of the two legs against the order antiparticle, self-conjugate particle, particle.
+Two legs of one kind, such as two different particles, have no order but that of the process.
+Their exchange stays in the other factors of such a graph, so its kernel belongs to the order of
+the process. Keep internal closed-loop signs and all multiplicities.
 The QCD renormalization and ghost-vertex regressions compare kernels in this
 canonical field order; counterterm amplitudes use the same normalization.
 
@@ -1990,10 +1996,10 @@ focused symbolic and common-end component tests pass, as do the shared Cargo
 check and Clippy checks. `installed_charge_conjugation.py` adds explicit-index,
 compact-slash and independent Weyl-component comparisons. Its initial symbolic
 identities pass in the rebuilt public host; full installed-host validation
-awaits fixture setup corrections. This primitive support does not close the
-Majorana-generation gap: general Majorana and fermion-number-violating diagrams
-still require changes to external fermion-flow normalization, which currently
-accepts particle/antiparticle pairs.
+awaits fixture setup corrections. A version 2 model file may have vertex rules
+of Dirac fermions that violate fermion number, written with `C(i,j)`. This
+support does not close the Majorana-generation gap: a graph of a version 2 model
+with two equal fermions at a vertex, or with a fermion that is its own antiparticle, is refused.
 
 An example counts as reproduced only after exercising the relevant shared
 components and comparing its final observable or symbolic identity with the

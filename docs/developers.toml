@@ -659,7 +659,13 @@ anchor = "impl Request {"
 # TopologyRules::leg_insertions veto (QGRAF onshell) beside self_energies, and a test pins
 # the QGRAF 3.6.10 counts; architecture-current records the leg_insertions distinction, the
 # Option 1 Python stage names and the native names they wrap. Stage ownership is unchanged.
-digest = "63a57856befbf655fffdad4ef677a647679c40e4"
+# Reviewed 2026-12-27: the counter without preparation takes the generator, whose vertex-rule cache
+# holds the contacts, and reads its signs from the same function as preparation. The architecture
+# records the function; stage ownership is unchanged.
+# Reviewed 2026-12-29 (pending owner confirmation): for a version 2 model, Request::explain names
+# the condition for the use of a mirror image, which the architecture records. The plan of a
+# version 1 model and stage ownership are unchanged.
+digest = "7adb02c9a798ad45e16242ca2621984af6017ea7"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -720,7 +726,10 @@ anchor = "pub struct Model {"
 # keeps its version; coupling_sign owns the resulting sign and has_graph_sign names the rules whose
 # graphs have a fermion sign, both recorded in the architecture. Bar(...) and Hat(...) are refused.
 # Model ownership is unchanged, and so are the serialization and fingerprints of version 1 models.
-digest = "fa7ea87a4898de6156a64a40992934eaad8a14bc"
+# Reviewed 2026-12-27: VertexRule::reference_order is the order of the anticommuting legs that
+# coupling_sign and the sign of a graph share, and has_graph_sign admits more version 2 rules. The
+# architecture records both; ownership, serialization and fingerprints are unchanged.
+digest = "024ad22d999dab61024c9ed1ae27c86082af98ce"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

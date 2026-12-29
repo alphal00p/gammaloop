@@ -694,7 +694,7 @@ fn a_beam_of_ghosts_has_no_mirror_image() {
     }
 }
 
-/// A ghost in the cut also has the opposite ghost number in the mirror image. So the image of a
+/// A ghost in the cut is in general also another particle in the mirror image. So the image of a
 /// graph for one final state may be the graph for another one. It is used only if that one is
 /// requested, too, and if the model has the rules of the image.
 #[test]

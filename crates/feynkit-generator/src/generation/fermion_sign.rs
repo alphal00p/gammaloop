@@ -21,7 +21,7 @@
 //! list two legs of one kind in another order, only the product of sign and couplings is the same.
 //! So a numerator and a sign belong together only if they are those of one frame. In a model of
 //! version 2 the image is used only if it is a graph of the same request: a ghost of a beam or a
-//! cut has the opposite ghost number in it.
+//! cut is in general another particle in it.
 //!
 //! Preparation and counting both read their sign from [`FieldLines`], which knows the lines of a
 //! graph only by the numbers of the nodes that they join.

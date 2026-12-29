@@ -522,11 +522,12 @@ denominator of a diagram from the momentum and mass.
   file.
 
 The fermion sign of a graph, `sign`, its overall factor and the weight of a count,
-`physical_weight`, do not contain the `coupling_sign` of its rules. For a rule with one
-antiparticle and one particle, they are the same for both ways to write it. If you
-multiply one of them with the couplings of the graph yourself, multiply with
-`coupling_sign` too. A weight is a sum over graphs, so this works for it only if all these
-graphs have the same product of couplings and signs.
+`physical_weight`, do not contain the `coupling_sign` of its rules. They do not change with
+the stated order as long as `particles` stays the same, and for a rule with one antiparticle
+and one particle they are the same for both ways to write it. If you multiply one of them
+with the couplings of the graph yourself, multiply with `coupling_sign` too. A weight is a sum
+over graphs, so this works for it only if all these graphs have the same product of couplings
+and signs.
 
 After grouping, the overall factor also contains the numerators of the other graphs of the
 group, divided by the numerator that is kept. These ratios have the right signs, and with
@@ -544,16 +545,28 @@ need `coupling_sign`.
   The converted model has another fingerprint, so graphs that were saved as JSON or as
   annotated DOT with the old model cannot be read with it.
 - A version 1 file that contains the key is refused.
-- FeynKit defines the fermion sign of a graph for two kinds of rules: a rule without
-  anticommuting legs, and a rule with exactly one antiparticle and one particle. Other
-  rules, for example with four fermions or with a self-conjugate fermion, are loaded from a
-  version 2 file. If generation, counting or routing meets a graph with one of them, the
-  request ends with an error that names the rule. In a version 1 file these rules behave as
-  before.
-- FeynKit computes the fermion sign along lines that run from an antiparticle leg to a
-  particle leg. For two self-conjugate legs, it has no rule for the direction of the line and
-  the matching form of the spinor structure. This is why it refuses a graph with such a rule
-  from a version 2 file.
+- A rule may have other anticommuting legs than one antiparticle and one particle, for
+  example four fermions. Generation, counting and routing accept a graph with such rules
+  from a version 2 file if at most one of its vertices has an odd number of anticommuting
+  legs. They refuse a rule with two equal anticommuting legs or with a fermion that is its
+  own antiparticle, and a ghost that is its own antiparticle as an internal line or as a beam.
+  If the request limits `fermion_loops`, they refuse a graph with a rule of more than two
+  fermion legs, because a loop through it is not counted. If an amplitude symmetrizes its
+  external fermions and has external fermions or ghosts, it admits only rules with no
+  anticommuting legs or one antiparticle and one particle. `explain` makes a plan without
+  graphs and reports none of these errors. A version 1 file does not state the order, and its
+  rules behave as before.
+- In a version 2 file, a particle and its antiparticle must both anticommute or both commute. A
+  field anticommutes if it is a fermion or has a ghost number. Both or none of them must have a
+  ghost number, and exactly one of them must have a negative PDG code, unless the particle is
+  its own antiparticle.
+- A fermion that is its own antiparticle is refused because nothing says which end of its line
+  is the conjugate one, and which form of the spinor structure belongs to it.
+- If a rule has two particles or two antiparticles among its anticommuting legs, the sign of a
+  graph depends on their order in `particles`. To write the same rule with another order, also
+  exchange the numbers of the legs in `grassmann_order` and in the Lorentz and colour
+  structures. Only the product of the sign with the coupling and `coupling_sign` of the rule is
+  then the same for each graph.
 - A graph that you write yourself states its own overall factor, or has the factor 1, so it is
   not refused for its fermion sign. The fermion sign in this factor is the one for the fixed
   order above, and not for the order that a rule states. FeynKit puts `coupling_sign` into each

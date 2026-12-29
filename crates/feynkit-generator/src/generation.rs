@@ -4221,8 +4221,8 @@ impl ResolvedProcess {
         };
         let restrictions = options.restrictions.resolve(model)?;
         // No cut has an unresolved particle if every perturbative order is zero, and no graph has
-        // a particle that the request excludes. The orders are not added here: only a cut reports
-        // their overflow.
+        // a particle that the request excludes. The orders are not added here, so this changes
+        // nothing about where their overflow is reported.
         let some_order = options.orders.perturbative.values().any(|&order| order > 0);
         let mut unresolved = unresolved_particles(model, options).unwrap_or_default();
         unresolved.retain(|&id| some_order && restrictions.particle(id));
@@ -10958,7 +10958,8 @@ mod tests {
         ));
     }
 
-    /// The unresolved particles are needed before any graph, their number only at a cut.
+    /// Without classes, and with a particle in the final state, the unresolved particles are
+    /// needed before any graph, their number only at a cut.
     #[test]
     fn an_overflow_of_the_unresolved_multiplicity_is_reported_at_the_cut() {
         let model = Arc::new(Model::standard_model());
