@@ -2,15 +2,15 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use feynkit_graph::FeynmanDiagram;
 use feynkit_graph::expressions::evaluate_overall_factor;
-use feynkit_graph::symbols;
-use feynkit_model::Model;
+use feynkit_graph::{DiagramError, EdgeId, FeynmanDiagram, symbols};
+use feynkit_model::{LineForm, Model, UnreadNumerator};
 use feynkit_tensor::TensorReducer;
 use idenso::color::ColorSimplifySettings;
 use idenso::dirac::{AGS, BmhvSpaces, GammaScheme, GammaSimplifySettings};
 use idenso::tensor::{AlgebraSettings, SymbolicTensor};
 use idenso::{CookMode, CookSettings};
+use linnet::half_edge::subgraph::{SuBitGraph, SubSetOps};
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
@@ -241,7 +241,13 @@ impl CountertermExtractor {
     /// # Errors
     ///
     /// [`ExtractionError::NotImplemented`] beyond loop order one (see
-    /// [`CountertermRequest`]); [`ExtractionError::UnexpectedDenominator`] if a
+    /// [`CountertermRequest`]); [`ExtractionError::UnsupportedPropagator`] if the
+    /// model file gives an inner line that enters the integral another
+    /// denominator than its particle's mass (with the power zero the denominator
+    /// does not enter); [`ExtractionError::UnreadPropagatorNumerator`] if an
+    /// inner line has a form in the numerator that is not calculated with, and
+    /// the request has no numerator of its own;
+    /// [`ExtractionError::UnexpectedDenominator`] if a
     /// denominator after `T` is not the vacuum propagator of the loop momentum
     /// (a forest element that is not one-particle irreducible);
     /// [`ExtractionError::LoopMomentumLeft`] if the reduction leaves the loop
@@ -272,6 +278,7 @@ impl CountertermExtractor {
         let Some(loop_edge) = basis.loop_edges.first() else {
             return empty();
         };
+        check_lines(diagram, &selected, request)?;
         if diagram.superficial_degree_of_divergence_of(&selected, 4)? < 0 {
             return empty();
         }
@@ -727,6 +734,69 @@ fn decode_index_labels(expression: &Atom) -> Atom {
         .with_mode(CookMode::ReversibleEncoding)
         .with_representation_payloads(true, true)
         .uncook(expression.as_view())
+}
+
+/// Refuse a forest element with an inner line whose denominator in the model
+/// file is not the one of the particle's mass: every line is calculated with
+/// `P^2 - M^2`, whatever the file says. A width in the file is not calculated.
+/// If the diagram's own numerators are used, a form in them that is not
+/// calculated with is refused too.
+///
+/// Only what enters the integral is refused: nothing of a line that the
+/// forest element cuts, and no denominator of a line with the power zero.
+fn check_lines(
+    diagram: &FeynmanDiagram,
+    selected: &SuBitGraph,
+    request: &CountertermRequest,
+) -> Result<(), ExtractionError> {
+    let model = diagram.model();
+    let inner = selected.intersection(&diagram.internal_subgraph());
+    for (pair, edge, data) in diagram.underlying().iter_edges_of(&inner) {
+        if !pair.is_paired() {
+            continue;
+        }
+        let particle = model
+            .particle_by_id(data.data.particle)
+            .map_err(DiagramError::from)?;
+        let found = match model.line_form(particle).map_err(DiagramError::from)? {
+            LineForm::Mass | LineForm::MassAndWidth => None,
+            LineForm::Other {
+                propagator,
+                denominator,
+            } => Some(format!("the denominator {denominator} in {propagator}")),
+            LineForm::Missing => {
+                Some("no propagator, neither its own nor one of its antiparticle,".to_owned())
+            }
+        };
+        let power = request.edge_powers().get(&EdgeId(edge.0)).copied();
+        if let Some(found) = found
+            && power.unwrap_or(data.data.propagator_power as isize) != 0
+        {
+            return Err(ExtractionError::UnsupportedPropagator {
+                edge: edge.0,
+                particle: particle.name.clone(),
+                found,
+            });
+        }
+        if request.numerator().is_none()
+            && let Some(UnreadNumerator {
+                part,
+                numerator,
+                propagator,
+            }) = model
+                .unread_in_numerator(particle)
+                .map_err(DiagramError::from)?
+        {
+            return Err(ExtractionError::UnreadPropagatorNumerator {
+                edge: edge.0,
+                particle: particle.name.clone(),
+                part,
+                numerator,
+                propagator,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Refuse a supplied numerator whose index slots cannot form a tensor

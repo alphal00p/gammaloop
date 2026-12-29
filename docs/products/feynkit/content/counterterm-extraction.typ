@@ -65,7 +65,13 @@ Every failure is a `CountertermError` in Python (an `ExtractionError` in Rust), 
 panic: a supplied numerator whose index slots cannot form a tensor network (an index
 three times, or two upper colour indices) is refused before the algebra; dimension
 symbols that are not the integrand's are named in full; a coupling value with a pole is
-refused. Splitting full gamma matrices into barred and hatted parts costs `2^n` for `n`
+refused. So is an inner line that enters the integral and whose particle has another
+denominator in the model file than `P^2 - M^2` with its mass, or no propagator: the line would be
+calculated with `P^2 - M^2` whatever the file says. A line that the forest element cuts does not
+enter, and a denominator enters only if the power of the line is not zero. A width in the file
+passes and is not calculated. An inner line whose numerator in the file holds `Mass(id)`, `Width(id)`
+or a momentum that names the end of the line is refused with every power, unless the request
+supplies the numerator. Splitting full gamma matrices into barred and hatted parts costs `2^n` for `n`
 of them in a word with gamma5 (measured on a trace of gamma5 and `n` full slashes: 0.04 s
 at `n = 8`, 0.3 s at 10, about 3 s at 12, about a minute at 14, more than half an hour at
 16), so a term with more than `max_split_gammas` (default 12; a contracted pair counts

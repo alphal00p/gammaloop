@@ -11,7 +11,7 @@
 //! references (the toolkit's golden cases and the package's exact loop
 //! back-end) by the Python tests of `hepkit_renorm`.
 
-use feynkit_counterterm::{CountertermExtractor, CountertermRequest, LaurentKey};
+use feynkit_counterterm::{CountertermExtractor, CountertermRequest, ExtractionError, LaurentKey};
 use feynkit_generator::{GenerationFilter, GenerationOptions, LorentzSpaces, Process};
 use feynkit_graph::FeynmanDiagram;
 use feynkit_model::{Model, VertexRole};
@@ -28,6 +28,15 @@ fn example_model() -> Model {
 }
 
 fn one_loop(incoming: &[&str], outgoing: &[&str], breaking: usize) -> Vec<FeynmanDiagram> {
+    one_loop_of(example_model(), incoming, outgoing, breaking)
+}
+
+fn one_loop_of(
+    model: Model,
+    incoming: &[&str],
+    outgoing: &[&str],
+    breaking: usize,
+) -> Vec<FeynmanDiagram> {
     let options = GenerationOptions::default()
         .threads(1)
         .lorentz_spaces(LorentzSpaces::Split)
@@ -42,7 +51,7 @@ fn one_loop(incoming: &[&str], outgoing: &[&str], breaking: usize) -> Vec<Feynma
             .into(),
         ));
     Process::new(incoming.iter().copied(), outgoing.iter().copied())
-        .generate_diagrams(example_model(), &options)
+        .generate_diagrams(model, &options)
         .unwrap()
         .diagrams
 }
@@ -187,4 +196,153 @@ fn three_gluon_quark_triangles_finish() {
         .expect("the extraction of the three-gluon graphs did not finish within 300 s");
     assert!(diagrams >= 2, "{diagrams} diagrams");
     assert!(poles >= 1, "{poles} of {diagrams} diagrams have a pole");
+}
+
+/// The example with a mass `MQ` for the quark, which couples to both
+/// chiralities, and with `slash` and `mass` in the numerator of its line.
+fn massive_quark(slash: &str, mass: &str) -> Model {
+    let mut text =
+        include_str!("../../feynkit-model/tests/fixtures/schema_v2_example.json").to_owned();
+    let one = "Identity(idx(1,2),idx(1,1))";
+    let gs = r#"{"name": "gs", "lhablock": "EXAMPLE", "lhacode": [1], "nature": "external", "parameter_type": "real", "value": [1.0, 0.0], "expression": null}"#;
+    let mq = gs.replace("gs", "MQ").replace("[1]", "[2]");
+    let (massless, massive) = (
+        r#", "denominator": "(P(idx(1,1)))^2""#,
+        r#", "denominator": "P(1)^2-MQ^2""#,
+    );
+    let (line, back) = (
+        "1𝑖*PSlash(idx(1,2),idx(1,1))\"",
+        "-1𝑖*PSlash(idx(1,1),idx(1,2))\"",
+    );
+    for (old, new) in [
+        (gs.to_owned(), format!("{gs}, {mq}")),
+        (
+            r#""color": 3, "mass": "ZERO", "width": "ZERO", "texname": "Q""#.into(),
+            r#""color": 3, "mass": "MQ", "width": "ZERO", "texname": "Q""#.into(),
+        ),
+        (
+            r#""color": -3, "mass": "ZERO", "width": "ZERO", "texname": "\\bar{Q}""#.into(),
+            r#""color": -3, "mass": "MQ", "width": "ZERO", "texname": "\\bar{Q}""#.into(),
+        ),
+        (
+            format!("{line}{massless}"),
+            format!("1𝑖*({slash}+{mass}*{one})\"{massive}"),
+        ),
+        (
+            format!("{back}{massless}"),
+            format!("1𝑖*(-1*PSlash(idx(1,1),idx(1,2))+MQ*{one})\"{massive}"),
+        ),
+        (
+            "idx(1,1),dummy(1))*ProjM(dummy(1),idx(1,2))\"".into(),
+            "idx(1,1),idx(1,2))\"".into(),
+        ),
+    ] {
+        assert_eq!(text.matches(&old).count(), 1, "{old}");
+        text = text.replace(&old, &new);
+    }
+    Model::from_json(&text).unwrap()
+}
+
+const SLASH: &str = "PSlash(idx(1,2),idx(1,1))";
+/// The momentum that comes in at the first end of the line, which is minus the
+/// momentum of the line.
+const SLASH_OF_AN_END: &str = "Gamma(dummy(1),idx(1,2),idx(1,1))*P(dummy(1),idx(1,1))";
+
+/// The self-energy of the quark of [`massive_quark`] and the extractor of its
+/// model.
+fn massive_self_energy(slash: &str, mass: &str) -> (CountertermExtractor, FeynmanDiagram) {
+    let model = massive_quark(slash, mass);
+    let extractor = CountertermExtractor::from_model(&model).unwrap();
+    let mut diagrams = one_loop_of(model, &["Q"], &["Q"], 0);
+    assert_eq!(diagrams.len(), 1);
+    (extractor, diagrams.remove(0))
+}
+
+#[test]
+fn mass_id_and_the_end_of_a_line_in_a_numerator_are_refused() {
+    for (slash, mass, unread) in [
+        (SLASH, "Mass(id)", "Mass(id)"),
+        (SLASH, "Width(id)", "Width(id)"),
+        (SLASH_OF_AN_END, "MQ", "P(dummy(1),idx(1,1))"),
+    ] {
+        let (extractor, diagram) = massive_self_energy(slash, mass);
+        match extractor.extract(&diagram, &CountertermRequest::one_loop()) {
+            Err(ExtractionError::UnreadPropagatorNumerator {
+                edge,
+                particle,
+                part,
+                numerator,
+                propagator,
+            }) => {
+                assert_eq!(
+                    (particle.as_str(), part.as_str(), propagator.as_str()),
+                    ("Q", unread, "Q_prop")
+                );
+                assert!(
+                    edge > 1 && numerator.contains(unread),
+                    "{edge}: {numerator}"
+                );
+            }
+            other => panic!("{unread}: {other:?}"),
+        }
+    }
+}
+
+/// Why a momentum that names the end of the line is refused: the diagram holds
+/// the slash with the other sign. A supplied numerator takes the place of the
+/// one of the file, so the numerator that the diagram has can still be
+/// calculated: the slash of the external momentum changes its sign, the mass
+/// does not. In the usual form the pole is `slash(pbar) + 2 slash(phat) - 4 m`,
+/// times the colour factor `4/3`: with barred vertices
+/// `gbar^mu gbar^nu gbar_mu = -2 gbar^nu`, `gbar^mu ghat^nu gbar_mu = -4 ghat^nu`
+/// and `gbar^mu gbar_mu = 4`.
+#[test]
+fn a_slash_of_the_end_of_a_line_changes_the_sign_of_the_pole() {
+    let pole = |slash: &str, supplied: bool| {
+        let (extractor, diagram) = massive_self_energy(slash, "MQ");
+        let mut request = CountertermRequest::one_loop();
+        if supplied {
+            let all = diagram.momentum_subgraph();
+            let none = diagram.underlying().empty_subgraph();
+            let numerator = diagram.numerator_of(&all, &none).unwrap();
+            request = request.with_numerator(numerator.expression().clone());
+        }
+        let laurent = extractor.extract(&diagram, &request).unwrap();
+        laurent.n0().unwrap().expression().expand()
+    };
+    let mass = Atom::var(symbol!("UFO::MQ"));
+    let massless = |value: &Atom| value.replace(mass.clone()).with(Atom::Zero).expand();
+    let usual = pole(SLASH, false);
+    let [out, into] = [1, 0].map(|end| format!("spenso::bis(4,gammalooprs::hedge({end},1))"));
+    let slash = |dimension: &str| {
+        format!(
+            "spenso::chain({out},{into},spenso::gamma(spenso::in,spenso::out,gammalooprs::Q(0,spenso::mink({dimension}))))"
+        )
+    };
+    let colour = "spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(1,1))),spenso::cof(3,gammalooprs::hedge(0,1)))";
+    let expected = format!(
+        "4/3*UFO::GC_QQG^2*{colour}*({}+2*{}-4*UFO::MQ*spenso::g({into},{out}))",
+        slash("4"),
+        slash("UFO::dh")
+    );
+    let expected = Atom::parse(&expected, "split_test", Default::default()).unwrap();
+    assert!(
+        (&usual - expected).expand().is_zero(),
+        "{}",
+        usual.to_canonical_string()
+    );
+    assert_eq!(pole(SLASH, true), usual);
+    let other = pole(SLASH_OF_AN_END, true);
+    assert!(
+        !massless(&usual).is_zero() && massless(&usual) != usual,
+        "{usual}"
+    );
+    assert!(
+        (massless(&other) + massless(&usual)).expand().is_zero(),
+        "{other}"
+    );
+    assert_eq!(
+        (&other - massless(&other)).expand(),
+        (&usual - massless(&usual)).expand()
+    );
 }

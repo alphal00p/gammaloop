@@ -329,7 +329,9 @@ the numerator of a vertex or an edge; in the data of such a function a colour in
 mass of the particle, or with the `mass` that the edge gives. A graph is refused if the model file has another denominator
 than `P^2 - M^2` with the mass of the particle for one of its inner lines, or no propagator for the particle or its
 antiparticle. A `mass` of the edge does not change this comparison. The term `1𝑖*M*Gamma` with the width of the particle may
-stand in the file; it is not written. The check of `UnreadTensor` runs when
+stand in the file; it is not written. `UnreadPropagatorNumerator` refuses an inner line whose numerator in the model file
+holds `Mass(id)`, `Width(id)`, `P(mu,k)` or `PSlash(i,j,k)`: write the mass and the width by the names of their parameters and
+the momentum as `P(mu)` or `PSlash(i,j)`. The check of `UnreadTensor` runs when
 the graph is evaluated and looks for slots: a momentum in components (`Q(n, cind(0))`) is not seen. Write no momentum
 into the arguments of a function other than `dot` and the tensors. In those of a function declared as a scalar, of an
 unknown function or of `exp`, the import stops with a panic, before a record is written, where it counts the powers of

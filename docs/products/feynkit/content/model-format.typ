@@ -239,16 +239,33 @@ not a second source of the mass. A particle whose model has a parameter only
 for the squared mass, such as the Higgs doublet of the unbroken phase with
 `P^2 - m2`, declares it with `mass: "ZERO"` and `mass_squared: "m2"` (version 2;
 `Particle::symbolic_mass_squared` is `m2`, the mass `m2^(1/2)`); the loader
-checks that the denominator is `P^2 - m2`. A version-1 file keeps the key's
+checks that the denominator is `P^2 - m2`. If `m2` is exactly zero, by its expression or by a restriction
+of the model, the particle has no mass and its denominator is `P^2`. A version-1 file keeps the key's
 version-1 meaning, none: such a particle is massless for FeynKit whatever its
 denominator says. GammaLoop refuses a counterterm graph under the BMHV scheme if one of its
 inner lines belongs to a particle whose denominator in the file is not `P^2 - M^2` with the
 mass of the particle (`UnsupportedPropagator`; the term `1𝑖*M*Gamma` with the width of the
-particle may stand beside it, and it is not written). The mass is compared by the name of its
-parameter: write `P(1)^2-MM^2` also when the model defines `MM` by other parameters, with one Lorentz
-index in `P`. A mass that the graph gives the line does
-not change what the file needs. No other calculation of a graph compares the two, FeynKit's own
-one-loop extraction of counterterms included.
+particle may stand beside it, and it is not written). FeynKit's own one-loop extraction of
+counterterms refuses such a line too, if it enters the integral. The mass is compared by the name of its
+parameter: write `P(1)^2-MM^2` also when the model defines `MM` by other parameters. A mass that the
+graph gives the line does not change what the file needs. No other calculation of a graph compares
+the two: its value can then be wrong.
+
+The square of the momentum may be written as `P^2`, or with one index that is the same in both
+factors: `P(1)^2`, `P(idx(1,1))^2` or `P(dummy(1))^2`, with any whole numbers. The forms that UFO models
+have are read too: `P(dummy(1),idx(1,1))^2`, `P('mu',id)*P('mu',id)`, and `Mass(id)` and `Width(id)` for
+the mass and the width of the particle. Give no parameter the name `P`: a denominator that holds it, also
+as the mass or the width of the particle, is refused. The three checks, the one of the loader included,
+share this list (`Model::line_form` in the crate `feynkit-model`).
+
+In the numerator of a propagator these forms are not supported. The UFO loader writes none of them for the lines that
+it makes itself; they come from the `propagators.py` of a model or from a file written by hand. Write the mass and the width there by the names
+of their parameters, and the momentum as `P(mu)` or `PSlash(i,j)`. GammaLoop refuses a counterterm graph under
+the BMHV scheme, and FeynKit's one-loop extraction a diagram with its own numerators, if the numerator of an inner
+line holds `Mass(id)`, `Width(id)`, `P(mu,k)` or `PSlash(i,j,k)`
+(`UnreadPropagatorNumerator`). Other calculations do not check this: `Mass(id)` stays an unknown function, and
+`P(mu,idx(1,1))` is the momentum that comes in at the first end, minus the momentum of the line. (The second end would
+be right and is refused too, because UFO gives a leg number in a propagator no meaning.)
 
 A massless Dirac fermion, a ghost and a photon in the Feynman gauge:
 

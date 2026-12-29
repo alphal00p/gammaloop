@@ -33,6 +33,7 @@ mod declared_semantics;
 mod index_space;
 mod known_keys;
 mod laurent;
+mod line_form;
 mod parameter_print;
 mod quantum_number;
 mod semantics;
@@ -49,6 +50,7 @@ use declarations::{
 pub use index_space::IndexSpace;
 use laurent::LaurentDefinition;
 pub use laurent::{LaurentError, LaurentSeries};
+pub use line_form::{LineForm, UnreadNumerator};
 pub use semantics::{
     FieldKind, OrderKind, SchemaVersion, Statistics, UnknownVertexRole, VertexRole,
 };
@@ -1227,7 +1229,7 @@ impl Model {
         let zero_mass_replacements = definition
             .particles
             .iter()
-            .map(|particle| &particle.mass)
+            .flat_map(|particle| std::iter::once(&particle.mass).chain(&particle.mass_squared))
             .filter(|mass| zero_parameters.contains(*mass))
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -1238,6 +1240,15 @@ impl Model {
                 )
             })
             .collect::<Vec<_>>();
+        // A mass, a squared mass or a medium parameter that is exactly zero becomes `ZERO`, if the model has that
+        // parameter; otherwise it keeps its own, whose expression is zero. So the particle and the propagator above agree.
+        let or_zero = |name: &String| {
+            zero_parameters
+                .contains(name)
+                .then(|| indexes.parameters.get("ZERO").copied())
+                .flatten()
+                .unwrap_or(indexes.parameters[name])
+        };
         let particles = definition
             .particles
             .iter()
@@ -1247,31 +1258,10 @@ impl Model {
                 antiparticle: indexes.particles[&particle.antiname],
                 spin: particle.spin,
                 color: particle.color,
-                mass: if zero_parameters.contains(&particle.mass) {
-                    indexes
-                        .parameters
-                        .get("ZERO")
-                        .copied()
-                        .unwrap_or(indexes.parameters[&particle.mass])
-                } else {
-                    indexes.parameters[&particle.mass]
-                },
-                mass_squared: particle
-                    .mass_squared
-                    .as_ref()
-                    .map(|name| indexes.parameters[name]),
+                mass: or_zero(&particle.mass),
+                mass_squared: particle.mass_squared.as_ref().map(or_zero),
                 width: indexes.parameters[&particle.width],
-                chemical_potential: particle.chemical_potential.as_ref().map(|name| {
-                    if zero_parameters.contains(name) {
-                        indexes
-                            .parameters
-                            .get("ZERO")
-                            .copied()
-                            .unwrap_or(indexes.parameters[name])
-                    } else {
-                        indexes.parameters[name]
-                    }
-                }),
+                chemical_potential: particle.chemical_potential.as_ref().map(or_zero),
                 texname: particle.texname.clone(),
                 antitexname: particle.antitexname.clone(),
                 typstname: particle.typstname.clone(),

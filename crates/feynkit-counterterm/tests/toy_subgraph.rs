@@ -10,11 +10,15 @@ use feynkit_counterterm::{
     Unimplemented,
 };
 use feynkit_generator::{GenerationOptions, Process};
-use feynkit_graph::{FeynmanDiagram, symbols};
+use feynkit_graph::{EdgeId, FeynmanDiagram, symbols};
 use feynkit_model::Model;
 use idenso::{
     dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings},
     tensor::{AlgebraSettings, SymbolicTensor},
+};
+use linnet::half_edge::{
+    involution::HedgePair,
+    subgraph::{ModifySubSet, SuBitGraph},
 };
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
@@ -258,4 +262,248 @@ fn declared_squared_masses_enter_the_lines() {
     // when the model is loaded.
     let error = declared_squared_mass_model("2*((P(idx(1,1)))^2-mass)").unwrap_err();
     assert!(error.contains("squared mass"), "{error}");
+}
+
+/// The bubble of `phi^4` with the propagator of the model changed by `change`.
+fn bubble_with(change: impl Fn(String) -> String) -> FeynmanDiagram {
+    let model = Model::from_json(&change(Model::phi4().to_json().unwrap())).unwrap();
+    let options = GenerationOptions::default()
+        .threads(1)
+        .with_loop_count(1, 1)
+        .unwrap();
+    Process::new(["phi", "phi"], ["phi", "phi"])
+        .generate_diagrams(model, &options)
+        .unwrap()
+        .diagrams
+        .remove(0)
+}
+
+#[test]
+fn a_line_with_another_denominator_in_the_model_file_is_refused() {
+    // Every line is calculated with `P^2 - M^2`, so another denominator, or none, would give the value of another graph.
+    const LINE: &str = "(P(idx(1,1)))^2+-1*mass^2";
+    let with = |denominator: &str| {
+        bubble_with(|json| {
+            assert_eq!(json.matches(LINE).count(), 1);
+            json.replace(LINE, denominator)
+        })
+    };
+    let c = Atom::var(symbol!("toy::c"));
+    let q = symbols::momentum().call((5, Minkowski {}.new_rep(spaces().hat()).to_symbolic([c])));
+    let request = CountertermRequest::one_loop()
+        .with_numerator(&q * &q)
+        .with_overall_factor(OverallFactor::Omitted);
+    let expected = extractor().extract(&bubble(), &request).unwrap();
+    // The same denominator in another spelling gives the same value.
+    let same = extractor()
+        .extract(&with("(P(1)-mass)*(P(1)+mass)"), &request)
+        .unwrap();
+    assert_eq!(same.to_expression(), expected.to_expression());
+    assert!(!expected.is_zero());
+
+    let refused = |diagram: &FeynmanDiagram| match extractor().extract(diagram, &request) {
+        Err(ExtractionError::UnsupportedPropagator {
+            edge,
+            particle,
+            found,
+        }) => {
+            assert!((4..=5).contains(&edge), "{edge}");
+            assert_eq!(particle, "phi");
+            found
+        }
+        other => panic!("{other:?}"),
+    };
+    let squared = refused(&with("((P(idx(1,1)))^2-mass^2)^2"));
+    assert!(
+        squared.starts_with("the denominator ") && squared.ends_with(" in phi_prop"),
+        "{squared}"
+    );
+    assert!(refused(&with("P(1)^2")).ends_with(" in phi_prop"));
+    // The entry goes, and with it its name in the particle.
+    let missing = bubble_with(|json| {
+        let (before, rest) = json.split_once("\"propagators\":[{").unwrap();
+        let (_, after) = rest.split_once("}]").unwrap();
+        let json = format!("{before}\"propagators\":[]{after}");
+        assert_eq!(json.matches("\"propagator\":\"phi_prop\"").count(), 1);
+        json.replace("\"propagator\":\"phi_prop\"", "\"propagator\":null")
+    });
+    assert!(refused(&missing).starts_with("no propagator"));
+}
+
+/// Two scalars `phi` and `X` with the vertices `phi^2 X` and `phi^4`.
+const TWO_SCALARS: &str = r#"{
+  "name": "two_scalars",
+  "restriction": null,
+  "orders": [{"name": "SCALAR", "expansion_order": 99, "hierarchy": 1}],
+  "parameters": [
+    {"name": "ZERO", "lhablock": null, "lhacode": null, "nature": "internal", "parameter_type": "real", "value": [0.0, 0.0], "expression": null},
+    {"name": "mass", "lhablock": "SCALAR", "lhacode": [1], "nature": "external", "parameter_type": "real", "value": [1.0, 0.0], "expression": null},
+    {"name": "MX", "lhablock": "SCALAR", "lhacode": [2], "nature": "external", "parameter_type": "real", "value": [2.0, 0.0], "expression": null},
+    {"name": "g", "lhablock": "SCALAR", "lhacode": [3], "nature": "external", "parameter_type": "real", "value": [1.0, 0.0], "expression": null},
+    {"name": "lam", "lhablock": "SCALAR", "lhacode": [4], "nature": "external", "parameter_type": "real", "value": [1.0, 0.0], "expression": null}
+  ],
+  "particles": [
+    {"pdg_code": 9000001, "name": "phi", "antiname": "phi", "spin": 1, "color": 1, "mass": "mass", "width": "ZERO", "texname": "phi", "antitexname": "phi", "charge": 0.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0, "propagating": true, "goldstone": false, "propagator": "phi_prop"},
+    {"pdg_code": 9000002, "name": "X", "antiname": "X", "spin": 1, "color": 1, "mass": "MX", "width": "ZERO", "texname": "X", "antitexname": "X", "charge": 0.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0, "propagating": true, "goldstone": false, "propagator": "X_prop"}
+  ],
+  "propagators": [
+    {"name": "phi_prop", "particle": "phi", "numerator": "1𝑖", "denominator": "P(1)^2-mass^2"},
+    {"name": "X_prop", "particle": "X", "numerator": "X_NUMERATOR", "denominator": "X_DENOMINATOR"}
+  ],
+  "lorentz_structures": [
+    {"name": "SCALAR3", "spins": [1, 1, 1], "structure": "1"},
+    {"name": "SCALAR4", "spins": [1, 1, 1, 1], "structure": "1"}
+  ],
+  "couplings": [
+    {"name": "GC_3", "expression": "-1𝑖*g", "orders": [["SCALAR", 1]], "value": [0.0, -1.0]},
+    {"name": "GC_4", "expression": "-1𝑖*lam", "orders": [["SCALAR", 1]], "value": [0.0, -1.0]}
+  ],
+  "vertex_rules": [
+    {"name": "V_3", "particles": ["phi", "phi", "X"], "color_structures": ["1"], "lorentz_structures": ["SCALAR3"], "couplings": [["GC_3"]]},
+    {"name": "V_4", "particles": ["phi", "phi", "phi", "phi"], "color_structures": ["1"], "lorentz_structures": ["SCALAR4"], "couplings": [["GC_4"]]}
+  ],
+  "functions": [],
+  "form_factors": []
+}"#;
+
+/// The numerator and the denominator of the line of `X`: the ordinary ones, the same line with a factor two in both,
+/// which is refused, and a numerator that is not calculated with.
+const ORDINARY: [&str; 2] = ["1𝑖", "P(1)^2-MX^2"];
+const DOUBLED: [&str; 2] = ["2𝑖", "2*(P(1)^2-MX^2)"];
+const UNREAD: [&str; 2] = ["1𝑖*Mass(id)", "P(1)^2-MX^2"];
+
+/// The edge, the particle and the two nodes of an inner line.
+type InnerLine = (usize, String, [usize; 2]);
+
+/// The one-loop graphs with `legs` legs `phi` on either side, each with its inner lines.
+fn graphs_with_x(
+    legs: usize,
+    [numerator, denominator]: [&str; 2],
+) -> Vec<(FeynmanDiagram, Vec<InnerLine>)> {
+    let text = TWO_SCALARS
+        .replace("X_NUMERATOR", numerator)
+        .replace("X_DENOMINATOR", denominator);
+    let options = GenerationOptions::default()
+        .threads(1)
+        .with_loop_count(1, 1)
+        .unwrap();
+    let diagrams = Process::new(vec!["phi"; legs], vec!["phi"; legs])
+        .generate_diagrams(Model::from_json(&text).unwrap(), &options)
+        .unwrap()
+        .diagrams;
+    let with_lines = |diagram: FeynmanDiagram| {
+        let graph = diagram.underlying();
+        let lines = graph
+            .iter_edges_of(&diagram.internal_subgraph())
+            .map(|(pair, edge, data)| {
+                let HedgePair::Paired { source, sink } = pair else {
+                    panic!("an inner line with one end");
+                };
+                let particle = diagram.model().particle_by_id(data.data.particle).unwrap();
+                let nodes = [source, sink].map(|half| graph.node_id(half).0);
+                (edge.0, particle.name.clone(), nodes)
+            })
+            .collect();
+        (diagram, lines)
+    };
+    diagrams.into_iter().map(with_lines).collect()
+}
+
+/// Whether the lines join the same two nodes.
+fn parallel(lines: &[&InnerLine]) -> bool {
+    let ends = |line: &InnerLine| (line.2[0].min(line.2[1]), line.2[0].max(line.2[1]));
+    let first = ends(lines[0]);
+    first.0 != first.1 && lines.iter().all(|line| ends(line) == first)
+}
+
+/// A forest element of two nodes holds the near half of a line that joins them to the rest of the graph. Nothing of this
+/// line enters the integral, so its form in the model file makes no difference.
+#[test]
+fn a_line_that_the_forest_element_cuts_is_not_looked_at() {
+    // a loop of two lines phi, joined by X to the third vertex
+    let values = |line: [&str; 2]| {
+        let mut values = Vec::new();
+        for (diagram, lines) in graphs_with_x(2, line) {
+            let (bridge, inside): (Vec<_>, Vec<_>) =
+                lines.iter().partition(|(_, name, _)| name == "X");
+            if bridge.len() != 1 || inside.len() != 2 || !parallel(&inside) {
+                continue;
+            }
+            let graph = diagram.underlying();
+            let mut selected: SuBitGraph = graph.empty_subgraph();
+            for half in graph.iter_edges().flat_map(|(pair, ..)| match pair {
+                HedgePair::Paired { source, sink } => vec![source, sink],
+                HedgePair::Unpaired { hedge, .. } => vec![hedge],
+                HedgePair::Split { .. } => panic!("a whole graph has no split line"),
+            }) {
+                if inside[0].2.contains(&graph.node_id(half).0) {
+                    selected.add(half);
+                }
+            }
+            let cut = graph
+                .iter_edges_of(&selected)
+                .filter(|(pair, ..)| matches!(pair, HedgePair::Split { .. }))
+                .map(|(_, edge, _)| edge.0)
+                .collect::<Vec<_>>();
+            assert_eq!(cut, [bridge[0].0]);
+            let request = CountertermRequest::one_loop().with_forest_element(selected);
+            let laurent = extractor().extract(&diagram, &request).unwrap();
+            assert!(!laurent.is_zero());
+            values.push(laurent.to_expression());
+        }
+        values
+    };
+    let expected = values(ORDINARY);
+    assert!(!expected.is_empty());
+    assert_eq!(values(DOUBLED), expected);
+    assert_eq!(values(UNREAD), expected);
+}
+
+/// The denominator of a line with the power zero does not enter the integral. With its own power it does, and the line is
+/// refused; its numerator is looked at in both cases.
+#[test]
+fn a_denominator_with_the_power_zero_is_not_looked_at() {
+    // the loop of the lines phi and X between two vertices
+    let bubble = |line: [&str; 2]| {
+        let mut found = graphs_with_x(1, line)
+            .into_iter()
+            .filter_map(|(diagram, lines)| {
+                let x = lines.iter().find(|(_, name, _)| name == "X")?.0;
+                let two = lines.len() == 2 && parallel(&lines.iter().collect::<Vec<_>>());
+                two.then_some((diagram, x))
+            });
+        let bubble = found.next().expect("the loop of phi and X");
+        assert!(found.next().is_none());
+        bubble
+    };
+    let one = CountertermRequest::one_loop()
+        .with_numerator(Atom::num(1))
+        .with_overall_factor(OverallFactor::Omitted);
+    let without = |request: &CountertermRequest, x: usize| {
+        request.clone().with_edge_powers([(EdgeId(x), 0)].into())
+    };
+    let [ordinary, doubled] = [ORDINARY, DOUBLED].map(|line| {
+        let (diagram, x) = bubble(line);
+        extractor().extract(&diagram, &without(&one, x)).unwrap()
+    });
+    assert!(!ordinary.is_zero());
+    assert_eq!(doubled.to_expression(), ordinary.to_expression());
+
+    let (diagram, x) = bubble(DOUBLED);
+    let refused = extractor().extract(&diagram, &one);
+    assert!(
+        matches!(&refused, Err(ExtractionError::UnsupportedPropagator { edge, particle, .. })
+            if *edge == x && particle == "X"),
+        "{refused:?}"
+    );
+    let (diagram, x) = bubble(UNREAD);
+    let own = CountertermRequest::one_loop();
+    for request in [without(&own, x), own] {
+        let refused = extractor().extract(&diagram, &request);
+        assert!(
+            matches!(&refused, Err(ExtractionError::UnreadPropagatorNumerator { edge, .. })
+                if *edge == x),
+            "{refused:?}"
+        );
+    }
 }

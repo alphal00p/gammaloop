@@ -3,6 +3,7 @@
 
 use eyre::{Result, eyre};
 use serde_json::Value;
+use symbolica::atom::{Atom, AtomCore};
 
 use super::{
     BmhvDirectSettings, BmhvSchemeSettings, DirectOption, LorentzError, UvLorentzScheme, unsupported_propagator,
@@ -64,10 +65,27 @@ fn refused(name: &str, model: &Model) -> (String, String) {
     }
 }
 
+/// A mass parameter with the name of the momentum is refused, whatever factor stands before the denominator: `P(1)^2`
+/// and the square of the parameter `P` would be one square, and a factor two would cancel with both.
+#[test]
+fn a_mass_with_the_name_of_the_momentum_is_refused() -> Result<()> {
+    test_initialise()?;
+    for denominator in ["2*(P(1)^2-Mass(id)^2)", "P(1)^2-Mass(id)^2", "2*P(1)^2-2*P^2"] {
+        let model = changed(TOY, |model| {
+            entry(model, "parameters", "name", "MM")["name"] = "P".into();
+            entry(model, "particles", "name", "M")["mass"] = "P".into();
+            entry(model, "propagators", "particle", "M")["denominator"] = denominator.into();
+        })?;
+        let (found, _) = refused("M", &model);
+        assert!(found.contains("a parameter with the name P of the momentum"), "{denominator}: {found}");
+    }
+    Ok(())
+}
+
 /// The denominator of the particle's mass passes in every spelling, with an index or without one and with the width
 /// beside it, and so does the squared mass that a particle declares. Another power, another mass, a mass that only the
 /// file has or only the particle has, another sign, a factor, a momentum of another name, and a momentum whose indices
-/// are not contracted or that has more than one argument are refused.
+/// are not contracted, that stands for another line, or whose argument is no index are refused.
 #[test]
 fn only_the_denominator_of_the_particles_mass_passes() -> Result<()> {
     test_initialise()?;
@@ -76,6 +94,8 @@ fn only_the_denominator_of_the_particles_mass_passes() -> Result<()> {
         "P^2-MM^2",
         "P(1)*P(1)-MM^2",
         "P(idx(1,2))*P(idx(1,2))-MM^2",
+        "P(dummy(1),idx(1,1))^2-MM^2",
+        "P('mu',id)*P('mu',id)-Mass(id)*Mass(id)",
         "-(MM-P(1))*(MM+P(1))",
     ] {
         assert_eq!(line_of("M", &toy("M", denominator)?), Ok(()), "{denominator}");
@@ -91,6 +111,7 @@ fn only_the_denominator_of_the_particles_mass_passes() -> Result<()> {
         "P(idx(1,1))-MM",
         "P(idx(1,1))*P(idx(1,2))-MM^2",
         "P(1,2)^2-MM^2",
+        "P(1+Q)^2-MM^2",
         "P*P(1)-MM^2",
         "-(MM-P(1))*(MM+P(2))",
     ] {
@@ -183,6 +204,103 @@ fn the_propagator_of_a_general_gauge_is_refused() -> Result<()> {
             }
             _ => panic!("{what}: {error:?}"),
         }
+    }
+    Ok(())
+}
+
+const SLASH: &str = "PSlash(idx(1,2),idx(1,1))";
+/// The momentum that comes in at the first end of the line, which is minus the momentum of the line.
+const SLASH_OF_AN_END: &str = "Gamma(dummy(1),idx(1,2),idx(1,1))*P(dummy(1),idx(1,1))";
+
+/// The model [`CHIRAL_QED`] with a mass `MF` for the fermion, and with `slash` and `mass` in the numerator of its line.
+fn massive_fermion(slash: &str, mass: &str) -> Result<Model> {
+    changed(CHIRAL_QED, |model| {
+        let mut parameter = entry(model, "parameters", "name", "ee").clone();
+        parameter["name"] = "MF".into();
+        parameter["lhacode"] = serde_json::json!([9]);
+        model["parameters"].as_array_mut().unwrap().push(parameter);
+        for name in ["psi", "psi~"] {
+            entry(model, "particles", "name", name)["mass"] = "MF".into();
+            entry(model, "propagators", "particle", name)["denominator"] = "P(1)^2-MF^2".into();
+        }
+        entry(model, "propagators", "particle", "psi")["numerator"] =
+            format!("1𝑖*({slash}+{mass}*Identity(idx(1,2),idx(1,1)))").into();
+    })
+}
+
+/// The self-energy of the fermion of [`massive_fermion`], which couples to both chiralities here, with the numerator
+/// `i*(sign*slash + mass)` of its inner line.
+fn massive_self_energy(sign: &str, mass: &str, model: &Model) -> Result<Graph> {
+    let slash = "Q(2,spenso::mink(UFO::d,edge(2,1)))*spenso::gamma(spenso::bis(4,hedge(3)),spenso::bis(4,hedge(2)),spenso::mink(UFO::d,edge(2,1)))";
+    let line = format!("1𝑖*({sign}{slash}+{mass}*spenso::g(spenso::bis(4,hedge(3)),spenso::bis(4,hedge(2))))");
+    let text = SELF_ENERGY.replace("spenso::projp(", "spenso::g(").replace(&format!("1𝑖*{slash}"), &line);
+    assert!(text.contains(&line) && !text.contains("projp"), "{text}");
+    graph_of(&text, model, |_| "V_AFF".to_owned())
+}
+
+/// `Mass(id)` in the numerator of the file is refused before anything is calculated, and so is a momentum that names the
+/// end of the line. With the usual form the graph is admitted.
+#[test]
+fn mass_id_and_the_end_of_a_line_in_a_numerator_are_refused() -> Result<()> {
+    test_initialise()?;
+    let sound = massive_fermion(SLASH, "MF")?;
+    let tagged = settings(UvLorentzScheme::Bmhv(BmhvSchemeSettings::default()));
+    for (what, settings) in [("direct", direct(DirectOption::A)), ("tagged", tagged)] {
+        settings.lorentz_scheme.admit_graph(&massive_self_energy("", "UFO::MF", &sound)?, &sound, &settings)?;
+        for (slash, mass, sign, in_graph, unread) in [
+            (SLASH, "Mass(id)", "", "UFO::Mass(UFO::id)", "Mass(id)"),
+            (SLASH_OF_AN_END, "MF", "-1*", "UFO::MF", "P(dummy(1),idx(1,1))"),
+        ] {
+            let model = massive_fermion(slash, mass)?;
+            let mut graph = massive_self_energy(sign, in_graph, &model)?;
+            let error = evaluate_forest(&mut graph, &model, &settings, &ForestRequest::default()).err();
+            let error = error.ok_or_else(|| eyre!("{what}: a value with {unread} in the file"))?;
+            match error.chain().find_map(|cause| cause.downcast_ref::<LorentzError>()) {
+                Some(LorentzError::UnreadPropagatorNumerator { site, particle, part, numerator, propagator }) => {
+                    assert_eq!([site, particle, part, propagator], ["edge 2", "psi", unread, "psi_prop"], "{what}");
+                    assert!(numerator.contains(unread), "{what}: {numerator}");
+                }
+                _ => panic!("{what}, {unread}: {error:?}"),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Why a momentum that names the end of the line is refused. The graph that is generated with it holds the slash with the
+/// other sign, and the forest gives a value for it: the slash of the external momentum changes its sign, the mass does
+/// not. In the usual form the pole is `slash(pbar) + 2 slash(phat) - 4 m`, up to a factor: with barred vertices
+/// `gbar^mu gbar^nu gbar_mu = -2 gbar^nu`, `gbar^mu ghat^nu gbar_mu = -4 ghat^nu` and `gbar^mu gbar_mu = 4`.
+#[test]
+fn a_slash_of_the_end_of_a_line_changes_the_sign_of_the_pole() -> Result<()> {
+    test_initialise()?;
+    let model = massive_fermion(SLASH, "MF")?;
+    let tagged = settings(UvLorentzScheme::Bmhv(BmhvSchemeSettings::default()));
+    let symbol = |name: &str| Atom::var(symbolica::symbol!(format!("uv_bmhv_test::{name}")));
+    let mass = Atom::var(symbolica::symbol!("UFO::MF"));
+    for (what, settings) in [("direct", direct(DirectOption::A)), ("tagged", tagged)] {
+        let pole = |sign: &str| -> Result<Atom> {
+            let mut graph = massive_self_energy(sign, "UFO::MF", &model)?;
+            let evaluation = evaluate_forest(&mut graph, &model, &settings, &ForestRequest::default())?;
+            let terms = evaluation.keys.iter().map(|((tag, pole), value)| {
+                value * symbol("tag").pow(Atom::num(i64::from(*tag))) * symbol("pole").pow(Atom::num(i64::from(*pole)))
+            });
+            Ok(terms.fold(Atom::Zero, |sum, term| sum + term).expand())
+        };
+        let massless = |value: &Atom| value.replace(mass.clone()).with(Atom::Zero).expand();
+        let (usual, other) = (pole("")?, pole("-1*")?);
+        if what == "direct" {
+            let slash = |dimension: &str| {
+                format!("gammalooprs::P(0,spenso::mink({dimension},spenso::d_0))*spenso::gamma(spenso::bis(4,gammalooprs::hedge(1)),spenso::bis(4,gammalooprs::hedge(0)),spenso::mink({dimension},spenso::d_0))")
+            };
+            let one = "spenso::g(spenso::bis(4,gammalooprs::hedge(0)),spenso::bis(4,gammalooprs::hedge(1)))";
+            let text = format!("1𝑖/16*𝜋^(-2)*uv_bmhv_test::pole*({}+2*{}-4*UFO::MF*{one})", slash("4"), slash("UFO::dh"));
+            let expected = Atom::parse(&text, "uv_bmhv_test", Default::default()).map_err(|error| eyre!("{error}"))?;
+            assert!((&usual - expected).expand().is_zero(), "{}", usual.to_canonical_string());
+        }
+        assert!(!massless(&usual).is_zero() && massless(&usual) != usual, "{what}: {usual}");
+        assert!((massless(&other) + massless(&usual)).expand().is_zero(), "{what}: {other}");
+        assert_eq!((&other - massless(&other)).expand(), (&usual - massless(&usual)).expand(), "{what}");
     }
     Ok(())
 }

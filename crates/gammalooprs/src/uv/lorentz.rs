@@ -48,7 +48,7 @@ use symbolica::{
     poly::series::Series,
 };
 
-use feynkit_model::VertexRole;
+use feynkit_model::{LineForm, UnreadNumerator, VertexRole};
 use idenso::epsilon::EPSILON_SYMBOL;
 
 use crate::{
@@ -696,8 +696,8 @@ pub enum LorentzError {
         part: String,
     },
     /// An inner line whose particle has another propagator in the model file than the mass of the particle asks for. The
-    /// denominator of a file is not read: a line gets `P^2 - M^2` with the mass of its particle, or with the one that the
-    /// graph gives the line, which this check does not look at.
+    /// file is read for this check only and does not set the line: a line gets `P^2 - M^2` with the mass of its particle,
+    /// or with the one that the graph gives the line, which this check does not look at.
     #[error(
         "{site}: the model file has {found} for the particle {particle}, whose own mass asks for the denominator {required}, alone or with the width term 1𝑖*M*Gamma; a mass that the graph gives the line does not change this, and a propagator of another form is not supported"
     )]
@@ -710,6 +710,23 @@ pub enum LorentzError {
         found: String,
         /// The denominator that belongs to the mass of the particle.
         required: String,
+    },
+    /// An inner line whose propagator in the model file has a form in its numerator that is not calculated with:
+    /// `Mass(id)` or `Width(id)`, for which nothing puts in the parameter, or a momentum that names a line or its end.
+    #[error(
+        "{site}: the propagator {propagator} of the particle {particle} has {part} in its numerator {numerator}, which is not supported there; write the mass and the width by the names of their parameters and the momentum of the line as P(mu) or PSlash(i,j)"
+    )]
+    UnreadPropagatorNumerator {
+        /// `edge ID`.
+        site: String,
+        /// The particle of the line.
+        particle: String,
+        /// The part, for example `Mass(id)`.
+        part: String,
+        /// The numerator of the entry.
+        numerator: String,
+        /// The name of the entry.
+        propagator: String,
     },
     /// A Levi-Civita tensor with a slot outside `mink(4)`.
     #[error("a Levi-Civita tensor with a slot outside mink(4): {slot}")]
@@ -5476,45 +5493,37 @@ fn unread_tensor(site: String, numerator: &Atom) -> Result<(), LorentzError> {
 }
 
 /// Refuse a line of `particle` unless the model file gives it, or its antiparticle, a propagator with the denominator
-/// `P^2 - M^2`, where `M^2` is the squared mass of the particle. The width term `i M Gamma` of the particle may stand
-/// beside it; it is not written. If the graph gives the line a mass of its own, that one is written, and the file is
-/// still compared with the mass of the particle. `P^2` is a momentum with one index contracted with itself, or without an
-/// index; a momentum with other arguments, or with an index that is not contracted, is not taken for it.
+/// `P^2 - M^2`, where `M^2` is the squared mass of the particle ([`Model::line_form`]). The width term `i M Gamma` of the
+/// particle may stand beside it; it is not written. If the graph gives the line a mass of its own, that one is written, and
+/// the file is still compared with the mass of the particle. A numerator in the file with a form that is not
+/// calculated with is refused too ([`Model::unread_in_numerator`]): the graph no longer shows where a sign came from.
 fn unsupported_propagator(site: String, particle: &Particle, model: &Model) -> Result<(), LorentzError> {
     use crate::graph::parse::string_utils::ToOrderedSimple;
-    let line = Atom::var(symbolica::symbol!("gammalooprs_uv_bmhv::line_momentum"));
-    let required = line.pow(2) - particle.symbolic_mass_squared(model);
-    let refused = |found: String| LorentzError::UnsupportedPropagator {
+    let found = match model.line_form(particle) {
+        Ok(LineForm::Mass | LineForm::MassAndWidth) => {
+            let Ok(Some(unread)) = model.unread_in_numerator(particle) else { return Ok(()) };
+            let UnreadNumerator { part, numerator, propagator } = unread;
+            return Err(LorentzError::UnreadPropagatorNumerator {
+                site,
+                particle: particle.name.clone(),
+                part,
+                numerator,
+                propagator,
+            });
+        }
+        Ok(LineForm::Other { propagator, denominator }) => {
+            format!("the denominator {denominator} in {propagator}")
+        }
+        Ok(LineForm::Missing) | Err(_) => "no propagator, neither its own nor one of its antiparticle,".to_owned(),
+    };
+    let momentum = Atom::var(symbolica::symbol!("gammalooprs_uv_bmhv::line_momentum"));
+    let required = momentum.pow(2) - particle.symbolic_mass_squared(model);
+    Err(LorentzError::UnsupportedPropagator {
         site,
         particle: particle.name.clone(),
         found,
         required: required.to_ordered_simple().replace("line_momentum", "P"),
-    };
-    let entry = model.particle_propagator(particle).ok().flatten();
-    let Some(entry) = entry.and_then(|(id, _)| model.propagator_by_id(id).ok()) else {
-        return Err(refused("no propagator, neither its own nor one of its antiparticle,".to_owned()));
-    };
-    // expanded first, so that a product of two linear factors shows its squares too
-    let momentum = symbolica::symbol!("UFO::P");
-    let denominator = entry
-        .denominator
-        .expand()
-        .replace(symbolica::function!(momentum, W_.a_).pow(2))
-        .with(line.pow(2))
-        .replace(momentum)
-        .with(line.clone());
-    let width = model.parameter_by_id(particle.width).map_or(Atom::Zero, |width| {
-        Atom::i() * particle.symbolic_mass(model) * Atom::var(symbolica::symbol!(format!("UFO::{}", width.name)))
-    });
-    let difference = denominator - &required;
-    if difference.expand().is_zero() || (&difference - width).expand().is_zero() {
-        return Ok(());
-    }
-    Err(refused(format!(
-        "the denominator {} in {}",
-        entry.denominator.to_ordered_simple(),
-        entry.name
-    )))
+    })
 }
 
 /// Refuse a Levi-Civita tensor of `value` with a Minkowski slot that is not

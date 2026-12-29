@@ -85,6 +85,42 @@ pub enum ExtractionError {
     /// `1/(k^2 - M_UV^2)` of the forest element's loop momentum.
     #[error("unexpected denominator after the Taylor operator: {0}")]
     UnexpectedDenominator(String),
+    /// The model file gives an inner line that enters the integral another
+    /// denominator than the one that is calculated with, `P^2 - M^2` with the
+    /// mass of the particle, or no propagator at all.
+    #[error(
+        "edge {edge}: the model file has {found} for the particle {particle}; the line is \
+         calculated with the denominator P^2 - M^2 of the particle's mass, beside which only the \
+         width term of the particle may stand in the file"
+    )]
+    UnsupportedPropagator {
+        /// The edge of the diagram.
+        edge: usize,
+        /// The particle of the line.
+        particle: String,
+        /// What the model file has.
+        found: String,
+    },
+    /// The model file has a form in the numerator of an inner line that is not
+    /// calculated with: `Mass(id)` or `Width(id)`, which would stay in the value
+    /// as unknown functions, or a momentum that names a line or its end.
+    #[error(
+        "edge {edge}: the propagator {propagator} of the particle {particle} has {part} in its \
+         numerator {numerator}, which is not supported there; write the mass and the width \
+         by the names of their parameters and the momentum of the line as P(mu) or PSlash(i,j)"
+    )]
+    UnreadPropagatorNumerator {
+        /// The edge of the diagram.
+        edge: usize,
+        /// The particle of the line.
+        particle: String,
+        /// The part, for example `Mass(id)`.
+        part: String,
+        /// The numerator of the entry.
+        numerator: String,
+        /// The name of the entry.
+        propagator: String,
+    },
     /// A supplied numerator is not a valid tensor expression: an index slot
     /// occurs more than twice in a term, or twice with the same orientation in
     /// a representation that is not self-dual (two upper colour indices).

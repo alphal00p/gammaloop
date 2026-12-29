@@ -10,13 +10,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use symbolica::atom::{Atom, AtomCore};
-use symbolica::{function, symbol};
 
 use super::declarations::OperatorDefinition;
 use super::quantum_number;
 use super::{
-    FieldKind, GaugeGroupKind, IndexSpace, Model, Multiplet, NativeIndexSpace, OrderKind, Particle,
-    VertexRole, VertexRule, export_expression,
+    FieldKind, GaugeGroupKind, IndexSpace, LineForm, Model, Multiplet, NativeIndexSpace, OrderKind,
+    Particle, VertexRole, VertexRule, export_expression,
 };
 use crate::{EntityKind, ModelError, ModelValidationError};
 
@@ -125,25 +124,16 @@ impl Model {
             .into());
         }
         let name = &self.parameter_by_id(id)?.name;
-        let squared = Atom::var(symbol!(&format!("UFO::{name}")));
-        if let Some((propagator, _)) = self.particle_propagator(particle)? {
-            let denominator = &self.propagator_by_id(propagator)?.denominator;
-            let momentum = symbol!("UFO::P");
-            let arguments = symbol!("feynkit_model::momentum_args___");
-            let line = Atom::var(symbol!("feynkit_model::line_momentum"));
-            let difference = denominator
-                .replace(function!(momentum, arguments).to_pattern())
-                .with(line.to_pattern())
-                - (line.pow(Atom::num(2)) - &squared);
-            if difference.expand() != Atom::Zero {
-                return Err(invalid(format!(
-                    "the propagator denominator {} is not P^2 - {name}",
-                    export_expression(denominator)
-                ))
-                .into());
+        let reason = match self.line_form(particle)? {
+            LineForm::Mass | LineForm::Missing => return Ok(()),
+            LineForm::MassAndWidth => {
+                format!("the propagator denominator has a width beside P^2 - {name}")
             }
-        }
-        Ok(())
+            LineForm::Other { denominator, .. } => {
+                format!("the propagator denominator {denominator} is not P^2 - {name}")
+            }
+        };
+        Err(invalid(reason).into())
     }
 
     fn validate_particle_semantics(&self, particle: &Particle) -> Result<(), ModelError> {

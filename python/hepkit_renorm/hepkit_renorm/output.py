@@ -1775,7 +1775,7 @@ class _Writer:
     def squared_mass(self, prop) -> str | None:
         """The squared-mass parameter ``X`` of a propagator ``i N / (k^2 - X)`` with ``X != 0`` (the Higgs doublet:
         ``X = m2``), ``None`` for a massless line. FeynKit builds every line from the particle's (squared) mass and
-        never reads the denominator, so a version-2 file declares ``X`` as the particle's ``mass_squared`` (its loader
+        not from the denominator, so a version-2 file declares ``X`` as the particle's ``mass_squared`` (its loader
         checks that the denominator is ``P^2 - X``). ``X`` must be a single parameter: the package has no other mass
         terms."""
         _, den, _ = self.propagator_parts(prop, False)

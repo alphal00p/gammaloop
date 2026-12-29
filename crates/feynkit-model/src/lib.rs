@@ -23,11 +23,11 @@ pub use evaluation::{
 pub use model::{
     CountertermConvention, CountertermVertexNormalization, Coupling, CouplingId, FieldKind,
     Flavour, FlavourMatrix, GaugeGroup, GaugeGroupId, GaugeGroupKind, IndexSpace, LaurentError,
-    LaurentSeries, LineKind, LineStyle, LoopFactorConvention, LorentzStructure, LorentzStructureId,
-    Model, ModelFingerprint, ModelFormFactor, ModelFormFactorId, ModelFunction, ModelFunctionId,
-    Multiplet, NativeIndexSpace, Operator, OperatorId, Order, OrderId, OrderKind, Parameter,
-    ParameterId, ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId,
-    Regularization, RegularizationScheme, RenormalizationScheme, SchemaVersion, Statistics,
-    UnknownVertexRole, VertexRole, VertexRule, VertexRuleId,
+    LaurentSeries, LineForm, LineKind, LineStyle, LoopFactorConvention, LorentzStructure,
+    LorentzStructureId, Model, ModelFingerprint, ModelFormFactor, ModelFormFactorId, ModelFunction,
+    ModelFunctionId, Multiplet, NativeIndexSpace, Operator, OperatorId, Order, OrderId, OrderKind,
+    Parameter, ParameterId, ParameterNature, ParameterType, Particle, ParticleId, Propagator,
+    PropagatorId, Regularization, RegularizationScheme, RenormalizationScheme, SchemaVersion,
+    Statistics, UnknownVertexRole, UnreadNumerator, VertexRole, VertexRule, VertexRuleId,
 };
 pub use scalar_bindings::resolve_scalar_bindings;
