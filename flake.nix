@@ -20,7 +20,7 @@
     };
 
     cargo-dyndrv = {
-      url = "github:lcnbr/cargo-dyndrv/d9a088bff32c7adaacf140160a26cd655b8dcfbc";
+      url = "github:lcnbr/cargo-dyndrv/a3a987c096f3b3f6c75717174f9367450f532a7e";
       flake = false;
     };
 
