@@ -1,0 +1,26 @@
+// Frozen d9 from the three-loop ghost self-energy UV corpus. Its color factor
+// vanishes: it measures UV-forest construction and adds nothing to the bench value.
+// lmb_id pins the imported loop-momentum basis, so fixed points keep their meaning.
+// Source: tests/resources/graphs/uv_tests/rqft_ghG_3l.dot.
+digraph d9 {
+ num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
+pole_part="0";
+  overall_factor= "+1"
+
+  in1 [style=invis];
+  in1 -> v1:0
+  [particle="ghG" pin="x:@-left"];
+
+  out1 [style=invis];
+  v2:1 -> out1
+  [particle="ghG" pin="x:@+right"];
+
+  v3 -> v1 [lmb_id=0 particle= "g"];
+  v1 -> v4 [particle= "ghG"];
+  v5 -> v2 [particle= "g"];
+  v6 -> v2 [lmb_id=2 particle= "ghG"];
+  v5 -> v3 [particle= "g"];
+  v6 -> v3 [particle= "g"];
+  v5 -> v4 [lmb_id=1 particle= "g"];
+  v4 -> v6 [particle= "ghG"];
+}
