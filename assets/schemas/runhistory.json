@@ -187,7 +187,7 @@
           "type": "boolean"
         },
         "barred_line_indices": {
-          "description": "Admit a graph with an index of a line or of an external leg in dimension 4 (`mink(4, hedge(n))`): the line or the leg is read as barred, only its four-dimensional part is kept; `false`: such a graph is refused by name. The check is on an index: a momentum written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen.",
+          "description": "Admit a graph with an index of a line or of an external leg in dimension 4 (`mink(4, hedge(n))`): the line or the leg is read as barred, only its four-dimensional part is kept; `false`: such a graph is refused by name. The check is on an index: a momentum written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen. The records of such a run name the switch, and `gammaloop-contract-networks` does not take them.",
           "type": "boolean"
         },
         "external_space": {
@@ -4216,7 +4216,7 @@
           ]
         },
         "records": {
-          "description": "Write one JSON line per graph (keys of the forest's counterterm by powers of the evanescent tag and of\nepsilon, and the forest elements) to this file, with a journal beside it (`<file>.journal`). Under the direct\nmethod (bmhv_direct) the run CREATES the file, its journal and the group file (none may exist:\n`DirectRecordsExist`), and is done only when the completion check passes on the file\n(`feynkit_renorm::direct_completion::verify_direct_completion`: the journal's last line is `finished` with the\ndigest of the records the run wrote).",
+          "description": "Write one JSON line per graph (keys of the forest's counterterm by powers of the evanescent tag and of\nepsilon, and the forest elements) to this file, with a journal beside it (`<file>.journal`). Under the direct\nmethod (bmhv_direct) the run CREATES the file, its journal and the group file (none may exist:\n`DirectRecordsExist`), and is done only when the completion check passes on the file\n(`feynkit_renorm::direct_completion::verify_direct_completion`: the journal's last line is `finished` with the\ndigest of the records the run wrote). The process ends behind the first graph that is refused (exit status 120),\nfails (121) or panics (122), once its record is written, so that no later graph reads what it left in memory:\ncontinue with `--resume`. A direct run that ends so is void. A resumed run that has a record for every graph ends\nwith 123 if a graph of the file has no value; with `--group-record` and such a graph in this run it ends with 1\nand writes no group record.",
           "type": [
             "string",
             "null"
@@ -4230,7 +4230,7 @@
           ]
         },
         "resume": {
-          "description": "Skip the graphs that already have a record; retry a graph that started without a record once. Never under the\ndirect method (bmhv_direct), whose run creates its files afresh: an existing records file, journal or group\nfile is refused there (`DirectRecordsExist`), with or without this flag.",
+          "description": "Skip the graphs that already have a record. A graph that started and has none (its process was killed or\ncrashed) is evaluated again; after a second such start it is recorded `failed`. Never under the direct method\n(bmhv_direct), whose run creates its files afresh: an existing records file, journal or group file is refused\nthere (`DirectRecordsExist`), with or without this flag.",
           "type": "boolean"
         },
         "separate_term_calls_above_bytes": {
@@ -6063,7 +6063,7 @@
               "type": "boolean"
             },
             "barred_line_indices": {
-              "description": "Admit a graph with an index of a line or of an external leg in dimension 4 (`mink(4, hedge(n))`): the line or the leg is read as barred, only its four-dimensional part is kept; `false`: such a graph is refused by name. The check is on an index: a momentum written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen.",
+              "description": "Admit a graph with an index of a line or of an external leg in dimension 4 (`mink(4, hedge(n))`): the line or the leg is read as barred, only its four-dimensional part is kept; `false`: such a graph is refused by name. The check is on an index: a momentum written as a compact scalar product in four dimensions (`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen. The records of such a run name the switch, and `gammaloop-contract-networks` does not take them.",
               "type": "boolean"
             },
             "external_space": {
