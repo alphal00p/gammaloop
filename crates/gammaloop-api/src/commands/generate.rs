@@ -948,7 +948,8 @@ impl ProcessSpec {
             if max == Some(min) {
                 terms.push(format!("{name}{}{min}", if shell { "_eq_" } else { "==" }));
             } else {
-                if min > 0 {
+                // `>=0` names the order, which is not the same as leaving it out.
+                if min > 0 || max.is_none() {
                     terms.push(format!("{name}{}{min}", if shell { "_ge_" } else { ">=" }));
                 }
                 if let Some(max) = max {
@@ -2746,6 +2747,28 @@ enable_thresholds = false
         let model = load_generic_model("sm");
         let ps = parse_ok_xs("e+ e- > z z [ {{2}} QED=2 QCD=1 {1} ]");
         assert_eq!(ps.repr_str(&model), "e+ e- > z z [ {1} {{2}} QCD QED=2 ]");
+    }
+    #[test]
+    fn repr_str_keeps_a_lower_bound_of_zero() {
+        test_initialise().unwrap();
+        // Without its name, the order of the counterterms would be 0.
+        for (model, process, plain, squared) in [
+            (load_generic_model("sm"), "g g > g g", "QED", "QCD"),
+            (
+                phi4_with_counterterm_order(),
+                "phi phi > phi phi",
+                "CT",
+                "CT",
+            ),
+        ] {
+            let parse = |text: &str| {
+                parse_spec_with_model(&base_args(text), GenerationType::Amplitude, &model).unwrap()
+            };
+            let text = format!("{process} {plain}>=0 [ {{0}} ] {squared}^2>=0");
+            let spec = parse(&text);
+            assert_eq!(spec.repr_str(&model), text);
+            assert_ne!(spec, parse(&format!("{process} [ {{0}} ]")));
+        }
     }
     #[test]
     fn shell_name_short_canonical_and_sanitization() {
