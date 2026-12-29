@@ -10,3 +10,8 @@ description = "The side file of the second, independent zero decider of the reta
 # dev-optim profile inherits dev, so overflow checks stay on.
 [dependencies]
 serde_json = { workspace = true }
+
+# the comparison has a test of its own
+[[example]]
+name = "compare"
+test = true
