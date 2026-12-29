@@ -13,8 +13,10 @@
 //!   only in its brackets);
 //! - the DECLARED commuting scalars ([`COUPLINGS`] with a positive integer power, `𝜋` with a non-zero integer power,
 //!   the two declared logarithms [`LOGARITHMS`] with a positive integer power, [`ZETA3`] with a positive integer
-//!   power, [`GENERATIONS`] with a positive integer power) and the row labels [`ROW_LABEL`] (rule E9 below): nothing
-//!   else is a scalar (no other `zeta(n)`, no other name of the model);
+//!   power, the two factors of a constant of massive integrals, [`ROOT3`] and [`POLYLOG`] (rule E8 below), each with a
+//!   positive integer power, [`GENERATIONS`] with a positive integer power) and the row labels [`ROW_LABEL`] (rule E9
+//!   below): nothing else is a scalar (no other `zeta(n)`, no other root, no other word of `HI`, no other name of the
+//!   model);
 //! - at most [`MAX_EPSILONS`] written Levi-Civita tensors [`EPS`] (`epsilon^{0123} = +1`, upper indices) whose four
 //!   slots are barred dummies `mink(4, d_N)` or external full slots `mink(dim, hedge(n,1))` (a full dummy is refused,
 //!   never projected);
@@ -67,8 +69,9 @@
 //! ZERO stays a proof: it is the vanishing of the coefficient of every power of `N_g` and of every product of labels,
 //! so the sum vanishes for every number of generations and row by row, whatever commuting objects the labels stand for.
 //!
-//! There is no rule E8 here: that name belongs to a rule of another build of this decider, for the constant
-//! `3^(1/2)*HI(1,0,om1)` of massive integrals. This one refuses the constant.
+//! Rule E8 is the one for the constant `3^(1/2)*HI(1,0,om1)` of massive integrals: the root of three
+//! ([`ROOT3`]) and the number `HI(1,0,om1)` ([`POLYLOG`]) are two formal variables. No relation is used, neither between
+//! them nor with another number: the square of the root is not 3 here.
 //!
 //! A file of verdicts names the SHA-256 of the source text of the decider that wrote it. Files written by another
 //! build of the decider, with another source text, are refused by their readers.
@@ -86,13 +89,13 @@
 //! hold exactly without being written.
 //!
 //! ZERO only when every accumulated coefficient is exactly zero, and ONLY ZERO IS A PROOF. Every symbol of the grammar
-//! besides the numbers (the couplings, the logarithms, `pi`, `zeta(3)`, `N_g`, the row labels, the momentum components,
-//! the components of the external slots) is an independent formal variable: a ZERO is the vanishing of every
-//! coefficient of every monomial in them, per tuple and per blade (the barred blades stay linearly independent in every
-//! BMHV extension of the spinor space). The sum then vanishes for every value of these variables, so also at the actual
-//! values of `pi` and `zeta(3)` and under any relation the physics imposes among the momenta (conservation, on-shell
-//! legs, Gram relations): the variables of the three-loop grammar (`zeta(3)`, momenta, several external slots) keep
-//! ZERO sound with no further assumption.
+//! besides the numbers (the couplings, the logarithms, `pi`, `zeta(3)`, `3^(1/2)`, `HI(1,0,om1)`, `N_g`, the row
+//! labels, the momentum components, the components of the external slots) is an independent formal variable: a ZERO is
+//! the vanishing of every coefficient of every monomial in them, per tuple and per blade (the barred blades stay
+//! linearly independent in every BMHV extension of the spinor space). The sum then vanishes for every value of these
+//! variables, so also at the actual values of `pi`, `zeta(3)`, `3^(1/2)` and `HI(1,0,om1)` and under any relation the
+//! physics imposes among the momenta (conservation, on-shell legs, Gram relations): the variables of the three-loop
+//! grammar (these constants, momenta, several external slots) keep ZERO sound with no further assumption.
 //!
 //! A non-zero accumulated coefficient gives [`SecondDecision::NonZero`] with a LABELLED witness
 //! ([`NonZeroWitness::admitted`]). It is ADMITTED, a proof that the sum is not zero, iff (a) its free part (couplings,
@@ -104,9 +107,10 @@
 //! all share one power of `N_g` (a positive integer: `N_g - 3` is not zero here and may be zero in the theory), and (d)
 //! none of them, taken over all products of labels with the rest of the free part the same, has a label: rows are
 //! independent in a basis of the networks, but this decider cannot know that they are one, so a non-zero that rests on
-//! a label, or that a term with a label could cancel, is no proof. Otherwise it is NOT SHOWN ZERO. The witness given is
-//! the first non-zero coefficient (in the order of the accumulation keys) whose free part is admitted, else the first
-//! non-zero coefficient. No consumer reads a non-zero as a decision.
+//! a label, or that a term with a label could cancel, is no proof. And (e) none of them has a power of `HI(1,0,om1)`, of
+//! which nothing is known here as a number, or of `3^(1/2)`, which is algebraic. Otherwise it is NOT SHOWN ZERO. The
+//! witness given is the first non-zero coefficient (in the order of the accumulation keys) whose free part is
+//! admitted, else the first non-zero coefficient. No consumer reads a non-zero as a decision.
 //!
 //! Everything outside the grammar, a checked-arithmetic overflow and every size limit is a NAMED refusal
 //! ([`SecondRefusal`]); a refusal is never a zero.
@@ -149,6 +153,11 @@ pub const LOGARITHMS: [&str; 2] = [
 pub const PI: &str = "𝜋";
 /// The number `zeta(3)` (Apery's constant), exact text; no other `zeta(n)` is a scalar.
 pub const ZETA3: &str = "symbolica::{}::zeta(3)";
+/// The square root of three, exact text (rule E8); no other root is a scalar.
+pub const ROOT3: &str = "3^(1/2)";
+/// Vakint's number `HI(1,0,om1)`, exact text (rule E8); no other word of `HI` is a scalar. The engine writes it beside
+/// [`ROOT3`].
+pub const POLYLOG: &str = "vakint::{}::HI(1,0,vakint::{}::om1)";
 /// The number of generations, exact qualified name (rule E9).
 pub const GENERATIONS: &str = "UFO::{}::N_g";
 /// The label of a row of a vertex rule `lab(a,b)`, exact qualified head (rule E9).
@@ -176,7 +185,7 @@ pub const MAX_POWER: i64 = 64;
 /// The largest label number (`hedge(n, 1)`, `d_N`, `lab(a, b)`).
 pub const MAX_LABEL: u32 = 1 << 20;
 
-const SCALARS: usize = 8;
+const SCALARS: usize = 10;
 const SCALAR_NAMES: [&str; SCALARS] = [
     "UFO::{}::g",
     "UFO::{}::gp",
@@ -185,11 +194,15 @@ const SCALAR_NAMES: [&str; SCALARS] = [
     "log(gammalooprs::{}::mUV^(-2))",
     "log(gammalooprs::{}::μᵣ²)",
     "symbolica::{}::zeta(3)",
+    ROOT3,
+    POLYLOG,
     "UFO::{}::N_g",
 ];
 const PI_INDEX: usize = 3;
 const ZETA3_INDEX: usize = 6;
-const GENERATIONS_INDEX: usize = 7;
+const ROOT3_INDEX: usize = 7;
+const POLYLOG_INDEX: usize = 8;
+const GENERATIONS_INDEX: usize = 9;
 
 /// Why the second decider did not decide (never a zero). Every variant is a NAMED refusal ([`SecondRefusal::name`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,8 +214,8 @@ pub enum SecondRefusal {
     /// A factor whose head is not admitted (an unknown tensor, a vector, a metric, a hatted object, `gamma5`, ...).
     Head(String),
     /// A scalar outside the declared table, or an unsupported power (of a tensor, a fractional or symbolic power, a
-    /// non-positive power of a coupling, a logarithm, `zeta(3)` or `N_g`, an inverse), or a row label twice, with a
-    /// power or not of the form `lab(a,b)`.
+    /// non-positive power of a scalar other than `pi`, an inverse), or a row label twice, with a power or not of the
+    /// form `lab(a,b)`.
     Scalar(String),
     /// A slot of the wrong representation, dimension or arity.
     Slot(String),
@@ -881,6 +894,10 @@ struct Term {
 
 /// A declared scalar factor (with its power) as `(index, power)`, `None` when `text` is not a scalar of the table.
 fn scalar(text: &str) -> Result<Option<(usize, i64)>, SecondRefusal> {
+    if text == ROOT3 {
+        // the one name of the table that is written as a power itself
+        return Ok(Some((ROOT3_INDEX, 1)));
+    }
     // the base and the exponent: `base^e` or `(base)^e`
     let (base, power) = if let Some(rest) = text.strip_prefix('(') {
         // `(log(...))^e`: the bracket closing the first one
@@ -917,6 +934,10 @@ fn scalar(text: &str) -> Result<Option<(usize, i64)>, SecondRefusal> {
     let Some(index) = SCALAR_NAMES.iter().position(|name| *name == base) else {
         return Ok(None);
     };
+    if index == ROOT3_INDEX && !text.starts_with('(') {
+        // `3^(1/2)^2` without the brackets is not the square of the root
+        return Err(SecondRefusal::Scalar(format!("a power of a power without brackets: {text}")));
+    }
     if index != PI_INDEX && power <= 0 {
         return Err(SecondRefusal::Scalar(format!(
             "a non-positive power of {base}: {text}"
@@ -1531,24 +1552,29 @@ fn decide_read(read: Vec<Term>) -> Result<SecondDecision, SecondRefusal> {
             }
         }
     }
-    // the label of a witness (module doc): the powers of pi, zeta(3) and N_g and the number of row labels of the
-    // non-zero coefficients per free part (the scalar monomial without them, the momentum components, the component
-    // tuple, the blade)
+    // the label of a witness (module doc): the powers of pi, zeta(3) and N_g of the non-zero coefficients per free part
+    // (the scalar monomial without them and without 3^(1/2) and HI(1,0,om1), the momentum components, the component
+    // tuple, the blade), and whether the coefficient is free of these two constants and of row labels
     let reduced = |monomial: &[i64; SCALARS]| {
         let mut rest = *monomial;
-        rest[PI_INDEX] = 0;
-        rest[ZETA3_INDEX] = 0;
-        rest[GENERATIONS_INDEX] = 0;
+        for number in [PI_INDEX, ZETA3_INDEX, ROOT3_INDEX, POLYLOG_INDEX, GENERATIONS_INDEX] {
+            rest[number] = 0;
+        }
         rest
     };
-    let mut powers: BTreeMap<([i64; SCALARS], &Free, usize), Vec<(i64, i64, i64, usize)>> = BTreeMap::new();
+    let mut powers: BTreeMap<([i64; SCALARS], &Free, usize), Vec<(i64, i64, i64, bool)>> = BTreeMap::new();
     for (((monomial, rows), free), row) in &sums {
         for (blade, value) in row.iter().enumerate() {
             if !value.is_zero() {
                 powers
                     .entry((reduced(monomial), free, blade))
                     .or_default()
-                    .push((monomial[PI_INDEX], monomial[ZETA3_INDEX], monomial[GENERATIONS_INDEX], rows.len()));
+                    .push((
+                        monomial[PI_INDEX],
+                        monomial[ZETA3_INDEX],
+                        monomial[GENERATIONS_INDEX],
+                        rows.is_empty() && monomial[ROOT3_INDEX] == 0 && monomial[POLYLOG_INDEX] == 0,
+                    ));
             }
         }
     }
@@ -1568,15 +1594,15 @@ fn decide_read(read: Vec<Term>) -> Result<SecondDecision, SecondRefusal> {
                 continue;
             }
             // (a) no momentum component in the free part; among the free part's non-zero coefficients (b) one zeta(3)
-            // power, or one pi power with zeta(3) powers in {0, 1}, (c) one N_g power, (d) no row label (a missing
-            // list is never admitted)
+            // power, or one pi power with zeta(3) powers in {0, 1}, (c) one N_g power, (d) no row label, (e) no
+            // 3^(1/2) and no HI(1,0,om1) (a missing list is never admitted)
             let admitted = free.0.is_empty()
                 && powers.get(&(reduced(&scalars.0), free, blade)).is_some_and(|list| {
                     let one_zeta3 = list.iter().all(|(_, z, _, _)| *z == list[0].1);
                     let one_pi = list.iter().all(|(p, z, _, _)| *p == list[0].0 && (*z == 0 || *z == 1));
                     let one_generations = list.iter().all(|(_, _, n, _)| *n == list[0].2);
-                    let no_row = list.iter().all(|(_, _, _, rows)| *rows == 0);
-                    (one_zeta3 || one_pi) && one_generations && no_row
+                    let known = list.iter().all(|(_, _, _, known)| *known);
+                    (one_zeta3 || one_pi) && one_generations && known
                 });
             if admitted {
                 return Ok(SecondDecision::NonZero(witness(true, scalars, free, blade, value)));
@@ -2179,6 +2205,75 @@ mod tests {
         let below = clash(MAX_LABEL - 1);
         zero("the number below it", &format!("{below}+-1*{}", clash(1)));
         non_zero("the number below it, alone", &below);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // E8: the constant `3^(1/2)*HI(1,0,om1)` of massive integrals.
+    // -----------------------------------------------------------------------------------------------------------
+
+    #[test]
+    fn e8_the_root_of_three_and_the_polylogarithm_are_formal_variables() {
+        let (g, c) = (COUPLINGS[0], format!("{ROOT3}*{POLYLOG}"));
+        let one = format!("{g}*{c}*{}", x(0));
+        zero("c X - c X'", &format!("{one}+-1*{g}*{POLYLOG}*{ROOT3}*{}", x(5)));
+        let w = non_zero("c X", &one);
+        assert!(w.monomial.contains(ROOT3) && w.monomial.contains(POLYLOG), "{w}");
+        // what is known of the numbers is not enough to call a sum with them not zero
+        assert!(!w.admitted, "{w}");
+        // each is a variable of its own: with, without and squared never cancel, nor does the square of the root give 3
+        for (what, other) in [
+            ("nothing", String::new()),
+            ("the root alone", format!("{ROOT3}*")),
+            ("the polylogarithm alone", format!("{POLYLOG}*")),
+            ("the polylogarithm squared", format!("{ROOT3}*{POLYLOG}^2*")),
+            ("zeta(3)", format!("{ZETA3}*")),
+        ] {
+            let w = non_zero(what, &format!("{one}+-1*{g}*{other}{}", x(5)));
+            assert!(!w.admitted, "{what}: {w}");
+        }
+        let square = format!("{g}*({ROOT3})^2*{}", x(0));
+        zero("the square of the root less itself", &format!("{square}+-1*{square}"));
+        non_zero("the square of the root less 3", &format!("{square}+-3*{g}*{}", x(5)));
+        // a free part without them beside it is admitted as before
+        let w = non_zero("c X + g_s X", &format!("{one}+{}*{}", COUPLINGS[2], x(0)));
+        assert!(w.admitted && w.monomial == COUPLINGS[2], "{w}");
+    }
+
+    #[test]
+    fn e8_no_other_root_and_no_other_word_is_a_scalar() {
+        let x0 = x(0);
+        for root in [
+            "2^(1/2)",
+            "5^(1/2)",
+            "12^(1/2)",
+            "3^(1/3)",
+            "3^(3/2)",
+            "3^(-1/2)",
+            "(3)^(1/2)",
+            "3^(1/2)^2",
+            "(3^(1/2))^(-1)",
+            "(3^(1/2))^0",
+        ] {
+            refused(root, &format!("{root}*{POLYLOG}*{x0}"), "Scalar");
+        }
+        let hi = |word: &str| format!("vakint::{{}}::HI({word})");
+        for word in [
+            hi("0,1,vakint::{}::om1"),
+            hi("-1,0,vakint::{}::om1"),
+            hi("1,0,0,vakint::{}::om1"),
+            hi("1,0,om1"),
+            hi("1,0,1"),
+            POLYLOG.replace("HI", "HR"),
+            POLYLOG.replacen("vakint::{}::", "", 1),
+            "vakint::{}::om1".into(),
+            "vakint::{}::cl2".into(),
+            "symbolica::{}::euler_gamma".into(),
+        ] {
+            refused(&word, &format!("{ROOT3}*{word}*{x0}"), "Head");
+        }
+        for power in ["0", "(-1)", "(1/2)", "65"] {
+            refused(power, &format!("{POLYLOG}^{power}*{x0}"), "Scalar");
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------

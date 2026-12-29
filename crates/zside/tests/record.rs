@@ -1,21 +1,22 @@
 //! zside on records of the engine with a planted numerator (`vectors/README.md`): one-loop graphs whose vertex was
 //! given a factor that is zero by the algebra of the four dimensions and not as a text. The groups that such a record
 //! retains have to decide zero, and their controls must not: the plain record; one with a momentum in a slot of the
-//! epsilon; one with `N_g` and one with the row labels `lab(a,b)` in every term; and one whose groups, of the factor
-//! zeta(3), are not zero.
+//! epsilon; one with `N_g` and one with the row labels `lab(a,b)` in every term; one with the constant
+//! `3^(1/2)*HI(1,0,om1)` in every term; and two whose groups, of the factors zeta(3) and that constant, are not shown zero.
 
 use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
-use zside::second_decider::{decide, SecondDecision};
+use zside::second_decider::{decide, SecondDecision, POLYLOG, ROOT3};
 use zside::sha256::sha256_hex;
 use zside::{decider_sha256, groups_of_record, verdicts_of_record};
 
 const VECTOR: &str = include_str!("vectors/record_zero.json");
 const VECTOR_SHA256: &str = "57df0e2388ce42947473af1639ec8a29907ce6a8ca140431a88b3cfe3299e160";
 /// `src/second_decider.rs` with the three-loop extensions (E1 to E5 and the witness label), the bracket rule for
-/// mixed numbers, the momentum in a slot of the epsilon, the number of generations and the row labels.
-const DECIDER_SHA256: &str = "739849044b5b3e030262af98b0dd130890370e3c359e197275c8645495f7f6f8";
+/// mixed numbers, the momentum in a slot of the epsilon, the number of generations, the row labels and the constant
+/// `3^(1/2)*HI(1,0,om1)`.
+const DECIDER_SHA256: &str = "1a0dbb4a4b23d1b4579bec5ac9f70b03b55707dfe6c36029e2492083510f3fde";
 const ZETA3_VECTOR: &str = include_str!("vectors/record_zeta3.json");
 const ZETA3_VECTOR_SHA256: &str = "0771f5f2b8d01a7eb782cda0765cb4d4bf4852618266177c236603db4cd98bb4";
 const MOMENTUM_VECTOR: &str = include_str!("vectors/record_momentum.json");
@@ -24,9 +25,14 @@ const GENERATIONS_VECTOR: &str = include_str!("vectors/record_generations.json")
 const GENERATIONS_VECTOR_SHA256: &str = "9c628e11b181c766d9e2c9a9563fcc789cc95932133a7ca69f42f3a8590ba182";
 const ROWS_VECTOR: &str = include_str!("vectors/record_rows.json");
 const ROWS_VECTOR_SHA256: &str = "b22fdfdc5d6ac4da9d37e52eff5dd09b944a2b3b8555960e3ab72e8283e449ed";
-/// The graph of three of the records, `B gh_B e e^c` with one inserted breaking vertex.
+const ROOT_VECTOR: &str = include_str!("vectors/record_root.json");
+const ROOT_VECTOR_SHA256: &str = "3b01c02a6eadd8355ba45743b810d23b0e88c2febbeabedbec2e56914a1da67b";
+const ROOT_ZETA3_VECTOR: &str = include_str!("vectors/record_root_zeta3.json");
+const ROOT_ZETA3_VECTOR_SHA256: &str = "5d7356892605b2ab81e1302097293f13597d91397676444e0ddde65da46df2c7";
+/// The graph of the records whose groups are zero, but for the one with a momentum: `B gh_B e e^c` with one inserted
+/// breaking vertex.
 const BOX: &str = "B_gh_B_E_Ebar-916b30fbf2e31d6b";
-/// The graph of the other two, `gh_B e e^c` with one inserted breaking vertex.
+/// The graph of the others, `gh_B e e^c` with one inserted breaking vertex.
 const TRIANGLE: &str = "gh_B_E_Ebar-c4d7cae4b1acb83a";
 const PROJP: &str = "spenso::{spenso::tensor}::projp(";
 
@@ -59,6 +65,8 @@ fn the_vectors_and_the_decider_are_pinned() {
     assert_eq!(sha256_hex(MOMENTUM_VECTOR.as_bytes()), MOMENTUM_VECTOR_SHA256);
     assert_eq!(sha256_hex(GENERATIONS_VECTOR.as_bytes()), GENERATIONS_VECTOR_SHA256);
     assert_eq!(sha256_hex(ROWS_VECTOR.as_bytes()), ROWS_VECTOR_SHA256);
+    assert_eq!(sha256_hex(ROOT_VECTOR.as_bytes()), ROOT_VECTOR_SHA256);
+    assert_eq!(sha256_hex(ROOT_ZETA3_VECTOR.as_bytes()), ROOT_ZETA3_VECTOR_SHA256);
     assert_eq!(decider_sha256(), DECIDER_SHA256);
 }
 
@@ -121,6 +129,51 @@ fn the_groups_with_row_labels_decide_zero_row_by_row() {
                 assert_eq!(decide(&moved.replace(a, "*").replace(b, "*")), SecondDecision::Zero);
             }
         }
+    }
+}
+
+/// The constant `3^(1/2)*HI(1,0,om1)` in every term of the groups: zero. A group is not zero any more, and it alone, as
+/// soon as one of its terms stands there twice; nor is it without one term, or with the constant left out of one.
+#[test]
+fn the_groups_with_the_constant_decide_zero() {
+    for terms in six_zero_groups(ROOT_VECTOR, BOX) {
+        assert_eq!((terms.matches(ROOT3).count(), terms.matches(POLYLOG).count()), (3, 3), "{terms}");
+    }
+    let plain: Value = serde_json::from_str(ROOT_VECTOR).expect("the vector reads");
+    for at in 0..2 {
+        let terms = plain["retained_constant_groups"][at]["terms"].as_str().expect("the terms");
+        let parts = top_level_terms(terms);
+        assert_eq!(parts.len(), 3);
+        for (n, term) in parts.iter().enumerate() {
+            let mut record = plain.clone();
+            record["retained_constant_groups"][at]["terms"] = json!(format!("{terms}+{term}"));
+            let verdicts = verdicts_of_record(&record).expect("the changed record's groups read");
+            let changed: Vec<usize> = (0..verdicts.len()).filter(|i| verdicts[*i].outcome != "zero").collect();
+            assert_eq!((changed.as_slice(), verdicts[at].outcome), ([at].as_slice(), "nonzero"), "term {n} twice");
+            let bare = term.replace(&format!("*{POLYLOG}"), "").replace(&format!("{ROOT3}*"), "");
+            assert!(!bare.contains("vakint") && !bare.contains("^(1/2)"), "{bare}");
+            not_shown_zero("one term without the constant", &terms.replace(term, &bare));
+            let rest: Vec<&str> = parts.iter().filter(|t| *t != term).copied().collect();
+            not_shown_zero("one term left out", &rest.join("+"));
+        }
+    }
+}
+
+/// The record with the number `zeta(3) + 3^(1/2)*HI(1,0,om1)`: three groups of each, and none is shown zero. That is no
+/// proof that one of them is not zero, since they hold open momenta.
+#[test]
+fn the_groups_of_zeta3_and_of_the_constant_are_not_shown_zero() {
+    let record: Value = serde_json::from_str(ROOT_ZETA3_VECTOR).expect("the vector reads");
+    let verdicts = verdicts_of_record(&record).expect("the record's groups read");
+    assert_eq!(verdicts.len(), 6);
+    for v in &verdicts {
+        assert_eq!(v.outcome, "nonzero", "{} {} {}: {}", v.group.location, v.group.mass_state, v.group.factor, v.detail);
+        assert!(v.detail.starts_with("not_shown_zero; ") && v.detail.contains(", momentum components p"), "{}", v.detail);
+        assert_eq!((v.group.r, v.group.k, v.group.graph.as_str()), (0, 0, TRIANGLE));
+        assert_eq!(v.group.terms.contains(ROOT3), v.group.factor == POLYLOG, "{}", v.group.factor);
+    }
+    for factor in [POLYLOG, "symbolica::{}::zeta(3)"] {
+        assert_eq!(verdicts.iter().filter(|v| v.group.factor == factor).count(), 3, "{factor}");
     }
 }
 

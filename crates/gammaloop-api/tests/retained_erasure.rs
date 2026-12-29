@@ -47,11 +47,11 @@ use symbolica::atom::AtomView;
 /// The sha256 of the record vector `crates/zside/tests/vectors/record_zero.json`.
 const RECORD_SHA256: &str = "57df0e2388ce42947473af1639ec8a29907ce6a8ca140431a88b3cfe3299e160";
 /// The sha256 of the side file.
-const SIDE_SHA256: &str = "a62f68d64b685a4dda68ddede0957b802e4392c03748e8edbac49bc43f37d47a";
+const SIDE_SHA256: &str = "e0c009fd99a64060d535710318608300476e3511165e494c58d9e3cc4cb847d5";
 /// The sha256 of `crates/zside/src/second_decider.rs` the side file states.
-const DECIDER_SHA256: &str = "739849044b5b3e030262af98b0dd130890370e3c359e197275c8645495f7f6f8";
-/// The sha256 of an earlier text of the decider, before its rule for the momentum in a slot of the epsilon.
-const FORMER_DECIDER_SHA256: &str = "25ef4dda90e43ec2be5128ed7c2844005b0f4edcec1cf834fe5584b9cb1547a1";
+const DECIDER_SHA256: &str = "1a0dbb4a4b23d1b4579bec5ac9f70b03b55707dfe6c36029e2492083510f3fde";
+/// The sha256 of an earlier text of the decider, before its rule for the constant `3^(1/2)*HI(1,0,om1)`.
+const FORMER_DECIDER_SHA256: &str = "739849044b5b3e030262af98b0dd130890370e3c359e197275c8645495f7f6f8";
 /// The record's engine build (`gammaloop_id`).
 const ENGINE_COMMIT: &str = "05d5ec66daeebc010b611cad722f52fb9494cd76";
 /// A full commit as the contraction tool's.
@@ -602,7 +602,7 @@ fn an_element_unclean_for_another_reason_is_refused() {
 /// and four of its element 0, the whole graph, each group with an external momentum, in one term in the epsilon.
 const MOMENTUM_RECORD_SHA256: &str = "ccf40498d0d4b1816cc3e5a297bc99256e10b1d0410400a0c0b0e1805d2426f6";
 /// The sha256 of its side file.
-const MOMENTUM_SIDE_SHA256: &str = "0fa1fafca40437c65fa23e65f1b6fcb79bc0e637c7971aeb09087999ba189cac";
+const MOMENTUM_SIDE_SHA256: &str = "3628eae96d0cac30a8a1b178d2e9fd7ac0b386e7d02877429e63b102a1ba59e6";
 
 fn momentum_record() -> Value {
     let bytes = vector("record_momentum.json");
