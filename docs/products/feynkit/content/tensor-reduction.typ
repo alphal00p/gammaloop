@@ -71,6 +71,9 @@ numerators. This matters for a compound dimension such as `4 - 2*epsilon`:
 `Q(0,mink(4 - 2*epsilon))` must match the native vector for edge zero while
 leaving edge one under the same `Q` head unselected. Comparing the raw selector
 to an encoded numerator by Atom spelling would silently miss that selection.
+A selector of another dimension than the reducer's is refused. One with an index, such as
+`k(mink(D, mu))`, selects nothing, and its own dimension is not looked at. It can still cause a refusal
+in `reduce`: a vector of the same name and labels in another dimension is refused.
 This admission does not decode or re-admit the numerator passed to `reduce`.
 
 == Denominators with external momenta

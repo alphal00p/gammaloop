@@ -427,9 +427,14 @@ impl TensorReducer {
     /// Admit one exact compact source vector, such as `K(1,spenso::mink(D))`.
     /// Shared source admission normalizes encoded dimensions and index labels
     /// before the selector is compared with retained native tensor expressions.
+    /// A compact vector of another Minkowski dimension than the reducer's is
+    /// refused. A vector with an index selects nothing, but [`Self::reduce`]
+    /// still refuses a vector of the same name and labels in another dimension.
     pub fn with_integrated_vector(mut self, vector: Atom) -> Result<Self, TensorReductionError> {
-        let vector = feynkit_graph::NumeratorInterface::admit(vector, None)?;
-        self.integrated_vectors.insert(vector.into_expression());
+        let vector = feynkit_graph::NumeratorInterface::admit(vector, None)?.into_expression();
+        // A vector of another dimension would select nothing. `reduce` checks the external ones.
+        self.indexed_vector(indexed_vector(&vector, &Atom::Zero).as_view())?;
+        self.integrated_vectors.insert(vector);
         Ok(self)
     }
 
@@ -442,6 +447,7 @@ impl TensorReducer {
     /// auxiliary vector for a degenerate basis, such as one lightlike momentum.
     /// The resulting scalar products are left for integral-family reduction.
     /// External vectors take precedence over integrated-head selectors.
+    /// [`Self::reduce`] refuses a vector of another dimension than the reducer's.
     pub fn with_external_vector(mut self, vector: Atom) -> Result<Self, TensorReductionError> {
         let vector = feynkit_graph::NumeratorInterface::admit(vector, None)?;
         self.external_vectors.insert(vector.into_expression());
@@ -4069,6 +4075,47 @@ mod tests {
             let result = reduce(&space, vectors(&space, 4)).unwrap();
             assert!((result - expected).together().is_zero());
         }
+    }
+
+    /// An exact selector names a vector in the dimension of the reducer. One of another dimension would select nothing,
+    /// and the momentum would come back without an average.
+    #[test]
+    fn exact_selectors_of_another_dimension_are_refused() {
+        let (symbol, _, _, _) = vectors();
+        let [full, hatted] = ["full_D", "hat_D"]
+            .map(|name| Atom::var(symbol!(format!("feynkit_tensor_test::{name}"))));
+        let compound = &full - 4;
+        let four = Atom::num(4);
+        let select = |space: &Atom, other: &Atom| {
+            TensorReducer::new(space.clone()).with_integrated_vector(compact(symbol, 1, other))
+        };
+        for (space, other) in [
+            (&full, &four),
+            (&full, &hatted),
+            (&full, &compound),
+            (&four, &full),
+            (&compound, &full),
+            (&hatted, &four),
+        ] {
+            let outcome = select(space, other).map(|_| ());
+            assert!(
+                matches!(&outcome, Err(TensorReductionError::DimensionMismatch { expected, found })
+                    if expected == space && found == other),
+                "{outcome:?}"
+            );
+        }
+        for space in [&full, &hatted, &compound, &four] {
+            assert!(select(space, space).is_ok());
+        }
+        // With an index it is accepted and selects nothing, as the text of the method says.
+        let vector = |index: i64| indexed(symbol, 1, &full, &Atom::num(index));
+        let reducer = TensorReducer::new(full.clone())
+            .with_integrated_vector(vector(7))
+            .unwrap();
+        let input = vector(1) * vector(2);
+        let source = reducer.admit(input.clone()).unwrap();
+        let result = reducer.reduce(&source).unwrap().expression().unwrap();
+        assert_eq!(result.expression(), &input);
     }
 
     #[test]
