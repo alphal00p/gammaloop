@@ -93,6 +93,28 @@ fn is_even_in_momentum(denominator: &Atom) -> bool {
     (reversed - denominator).expand().is_zero()
 }
 
+/// The denominator `P^2 - squared_mass`.
+fn standard_denominator(squared_mass: &Atom) -> Atom {
+    function!(symbol!("UFO::P"), 1).pow(2) - squared_mass
+}
+
+/// Whether two denominators are equal, with the momentum written as `P`, `P(1)` or `P(idx(1, 1))`
+/// and the parameter `ZERO` as zero.
+fn same_denominator(left: &Atom, right: &Atom) -> bool {
+    let momentum = symbol!("UFO::P");
+    let line = function!(momentum, 1);
+    let indexed = function!(momentum, function!(symbol!("UFO::idx"), 1, 1));
+    let literal = |from: Atom, to: &Atom| Replacement::new(Pattern::Literal(from), to.clone());
+    (left - right)
+        .replace_multiple(&[
+            literal(Atom::var(momentum), &line),
+            literal(indexed, &line),
+            literal(Atom::var(symbol!("UFO::ZERO")), &Atom::Zero),
+        ])
+        .expand()
+        .is_zero()
+}
+
 /// The UFO convention stores twice the spin plus one (scalar = 1, spinor = 2,
 /// vector = 3, and tensor = 5).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -464,6 +486,12 @@ impl Particle {
         Self::symbolic_parameter(model, self.width)
     }
 
+    /// The denominator `P^2 - m^2` with the declared mass of this particle, which a line has
+    /// when its energy is reconstructed from the mass. See [`Propagator::has_squared_mass`].
+    pub fn standard_denominator(&self, model: &Model) -> Atom {
+        standard_denominator(&self.symbolic_mass(model).pow(2))
+    }
+
     /// The parameter's symbol, with the zero parameter represented as zero.
     fn symbolic_parameter(model: &Model, id: ParameterId) -> Atom {
         let parameter = model
@@ -603,6 +631,29 @@ pub struct Propagator {
     pub particle: ParticleId,
     pub numerator: Atom,
     pub denominator: Atom,
+}
+
+impl Propagator {
+    /// Whether the denominator is `P^2 - squared_mass`. All spellings of the momentum are the
+    /// same: `P`, `P(1)` and `P(idx(1, 1))`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// use symbolica::atom::AtomCore;
+    /// let model = Model::standard_model();
+    /// let z = model.particle("Z").expect("a Z boson");
+    /// let photon = model.particle("a").expect("a photon");
+    /// let (line, _) = model.particle_propagator(z).unwrap().expect("a propagator");
+    /// let line = model.propagator_by_id(line).unwrap();
+    /// assert!(line.has_squared_mass(&z.symbolic_mass(&model).pow(2)));
+    /// assert!(!line.has_squared_mass(&photon.symbolic_mass(&model).pow(2)));
+    /// ```
+    #[must_use]
+    pub fn has_squared_mass(&self, squared_mass: &Atom) -> bool {
+        same_denominator(&self.denominator, &standard_denominator(squared_mass))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1627,7 +1678,8 @@ impl Model {
                 return Err(invalid("must contain one massive vector, its Goldstone, ghost and antighost with the same symbolic pole mass, charge and color").into());
             }
             for particle in &particles {
-                if denominator(particle)? != pole {
+                let other = denominator(particle)?;
+                if other != pole && !same_denominator(other, pole) {
                     return Err(invalid("members must have the same propagator denominator").into());
                 }
             }
@@ -3001,6 +3053,12 @@ fn typed_index<T, I: Copy>(
         let name = name(value);
         if kind.is_symbolic_name() && name.ends_with('_') {
             return Err(ModelValidationError::TrailingUnderscoreName {
+                kind,
+                name: name.to_owned(),
+            });
+        }
+        if kind.is_symbolic_name() && matches!(name, "P" | "UFO::P") {
+            return Err(ModelValidationError::MomentumName {
                 kind,
                 name: name.to_owned(),
             });
@@ -4444,6 +4502,57 @@ mod tests {
                 }
             )) if name == "FF1"
         ));
+    }
+
+    #[test]
+    fn rejects_the_name_of_the_momentum() {
+        for (name, kind) in [
+            ("double_mass", "parameter"),
+            ("GC1", "coupling"),
+            ("twice", "model function"),
+            ("FF1", "form factor"),
+        ] {
+            for momentum in ["P", "UFO::P"] {
+                // The name is refused also if no momentum of the file is a bare `P`.
+                for line in ["P^2", "P(1)^2"] {
+                    let json = model_json("GC1")
+                        .replace(name, momentum)
+                        .replace("P^2-mass^2", &format!("{line}-mass^2"));
+                    assert_eq!(
+                        Model::from_json(&json).unwrap_err().to_string(),
+                        format!(
+                            "{kind} name '{momentum}' is not allowed because 'P' is the momentum in propagators and vertices: use another name"
+                        )
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn other_names_may_be_that_of_the_momentum() {
+        for name in ["QED", "s", "s_prop", "L1", "V1"] {
+            let json = model_json("GC1").replace(&format!("\"{name}\""), "\"P\"");
+            Model::from_json(&json).unwrap_or_else(|error| panic!("{name}: {error}"));
+        }
+    }
+
+    #[test]
+    fn expansion_keeps_the_momentum() {
+        let coupling = Atom::var(symbol!("UFO::GC1"));
+        let mass = Atom::var(symbol!("UFO::mass"));
+        for momentum in ["P", "P(1)", "P(idx(1,1))"] {
+            let json = model_json("GC1").replace("P^2-mass^2", &format!("{momentum}^2-mass^2"));
+            let model = Model::from_json(&json).unwrap();
+            let line = &model.propagator("s_prop").unwrap().denominator;
+            assert_eq!(model.expand_couplings(line), *line);
+            // The coupling is `double_mass`, which is `2*mass`.
+            let expanded = model.expand_couplings(&(line.clone() - coupling.clone()));
+            assert_eq!(
+                model.expand_parameters(&expanded).unwrap(),
+                line.clone() - mass.clone() * 2
+            );
+        }
     }
 
     #[test]

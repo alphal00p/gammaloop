@@ -471,35 +471,19 @@ impl PropagatorClass {
         let Some((propagator, _)) = model.particle_propagator(data)? else {
             return Ok(pole);
         };
-        let denominator = &model.propagator_by_id(propagator)?.denominator;
-        let momentum = Atom::var(symbol!("UFO::P"));
-        let difference = denominator
-            .replace(function!(
-                symbol!("UFO::P"),
-                function!(symbol!("UFO::idx"), 1, 1)
-            ))
-            .with(momentum.clone())
-            - (momentum.pow(2) - data.symbolic_mass(model).pow(2));
-        Ok(
-            if difference
-                .expand()
-                .replace(Atom::var(symbol!("UFO::ZERO")))
-                .with(Atom::Zero)
-                .expand()
-                .is_zero()
-            {
-                pole
-            } else {
-                // A denominator that is odd somewhere in its momentum, such as an eikonal or a
-                // linear term, is a different propagator for the opposite momentum.
-                let args = symbol!("feynkit_generator::propagator_args___");
-                let reversed = denominator
-                    .replace(function!(symbol!("UFO::P"), args))
-                    .with(-function!(symbol!("UFO::P"), args));
-                let even = (denominator - &reversed).expand().is_zero();
-                Self::Denominator(denominator.to_canonical_string(), even)
-            },
-        )
+        let propagator = model.propagator_by_id(propagator)?;
+        if propagator.has_squared_mass(&data.symbolic_mass(model).pow(2)) {
+            return Ok(pole);
+        }
+        // A denominator that is odd somewhere in its momentum, such as an eikonal or a
+        // linear term, is a different propagator for the opposite momentum.
+        let denominator = &propagator.denominator;
+        let args = symbol!("feynkit_generator::propagator_args___");
+        let reversed = denominator
+            .replace(function!(symbol!("UFO::P"), args))
+            .with(-function!(symbol!("UFO::P"), args));
+        let even = (denominator - &reversed).expand().is_zero();
+        Ok(Self::Denominator(denominator.to_canonical_string(), even))
     }
 
     /// Whether a denominator of this class is invariant under reversing its momentum.
@@ -11192,6 +11176,27 @@ mod tests {
             assert_eq!(grouped.groups.len(), 1);
             assert_eq!(grouped.groups[0].members.len(), 2);
             assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
+    }
+
+    #[test]
+    fn every_spelling_of_the_standard_denominator_is_the_mass_class() {
+        for momentum in ["P", "P(1)", "P(idx(1,1))"] {
+            let phi = |mass: &str| {
+                let model = model_with_propagators(&format!(
+                    r#"{{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"{momentum}^2-{mass}^2"}}"#
+                ));
+                let id = particle(&model, 25);
+                let mass = model.particle_by_id(id).unwrap().mass;
+                (PropagatorClass::of(&model, id).unwrap(), mass)
+            };
+            let (class, mass) = phi("M");
+            assert_eq!(class, PropagatorClass::Pole(Some(mass)), "{momentum}");
+            let (other, _) = phi("N");
+            assert!(
+                matches!(other, PropagatorClass::Denominator(..)),
+                "{momentum}"
+            );
         }
     }
 

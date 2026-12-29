@@ -56,6 +56,10 @@ pub enum ModelValidationError {
         "{kind} name '{name}' must not end with '_' because Symbolica interprets trailing underscores as wildcards"
     )]
     TrailingUnderscoreName { kind: EntityKind, name: String },
+    #[error(
+        "{kind} name '{name}' is not allowed because 'P' is the momentum in propagators and vertices: use another name"
+    )]
+    MomentumName { kind: EntityKind, name: String },
     #[error("duplicate particle PDG code {pdg}")]
     DuplicatePdg { pdg: i64 },
     #[error("{kind} '{name}' references unknown {target_kind} '{target}' through '{field}'")]

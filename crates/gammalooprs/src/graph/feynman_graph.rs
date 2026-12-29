@@ -17,8 +17,8 @@ use spenso::structure::concrete_index::ExpandedIndex;
 use symbolica::atom::{Atom, AtomCore, AtomView, Indeterminate};
 use symbolica::evaluate::{FunctionMap, InliningPolicy};
 use symbolica::id::Replacement;
+use symbolica::symbol;
 use symbolica::transcendental::{coth, csch, sech, tanh};
-use symbolica::{function, symbol};
 use three_dimensional_reps::{MediumMode, ThermalDistributionCall, ThermalDistributionFactor};
 use typed_index_collections::TiVec;
 
@@ -27,12 +27,11 @@ use crate::cff::surface::HsurfaceID;
 use crate::integrands::process::param_builder::{
     FnMapEntry, ParamBuilder, ParamBuilderGraph, SplitPolarizations,
 };
-use crate::model::{Model, ParticleId, UFOSymbol, VertexRuleIdGammaLoopExt};
+use crate::model::{Model, ParticleId, VertexRuleIdGammaLoopExt};
 use crate::momentum::sample::{ExternalFourMomenta, ExternalIndex, LoopMomenta};
 use crate::momentum::signature::{ExternalSignature, SignatureLike};
 use crate::momentum::{PolDef, SignOrZero};
 use crate::numerator::graph::ReversibleEdge;
-use crate::numerator::ufo::UFO;
 use crate::utils::{F, FloatLike, GS, external_energy_atom_from_index, ose_atom_from_index};
 use crate::uv::uv_graph::UVE;
 
@@ -422,25 +421,16 @@ impl Graph {
                     ));
                 };
                 let propagator = propagator.resolve(model);
-                let momentum = function!(UFO.momentum, 1);
-                let expected = momentum.pow(2) - particle.symbolic_mass(model).pow(2);
-                // Normalize only the model denominator, never the graph numerator.
                 // DOT mass overrides replace the declared pole after this compatibility check.
-                let difference = (propagator
-                    .denominator
-                    .replace(function!(UFO.momentum, function!(UFO.idx, 1, 1)))
-                    .with(momentum)
-                    - &expected)
-                    .replace(UFOSymbol::zero().0)
-                    .with(Atom::Zero);
-                if !difference.expand().is_zero() {
+                let mass = particle.symbolic_mass(model);
+                if !propagator.has_squared_mass(&mass.pow(2)) {
                     return Err(eyre::eyre!(
                         "Cross-section graph '{}' has unsupported propagator denominator '{}' for particle '{}' on edge {}. LU reconstructs the standard real pole '{}'; custom denominators, including explicit finite-width terms, are not supported.",
                         self.name,
                         propagator.denominator,
                         particle.name,
                         edge_id,
-                        expected
+                        particle.standard_denominator(model)
                     ));
                 }
             }
@@ -1242,11 +1232,12 @@ impl FeynmanGraph for Graph {
 mod tests {
     use super::*;
     use crate::initialisation::test_initialise;
-    use crate::model::ModelGammaLoopExt;
+    use crate::model::{ModelGammaLoopExt, UFOSymbol};
+    use crate::numerator::ufo::UFO;
     use crate::utils::test_utils::ModelFixtureExt;
     use crate::utils::{ArbPrec, load_generic_model};
     use symbolica::evaluate::{CompileOptions, ExportSettings, FunctionMap, OptimizationSettings};
-    use symbolica::symbol;
+    use symbolica::{function, symbol};
 
     #[test]
     fn thermal_parameter_validation_tracks_modes_and_runtime_values() -> eyre::Result<()> {
@@ -1708,6 +1699,7 @@ mod tests {
         for name in ["g", "t"] {
             let mass = model.particle(name)?.symbolic_mass(&model);
             for momentum in [
+                Atom::var(UFO.momentum),
                 function!(UFO.momentum, 1),
                 function!(UFO.momentum, function!(UFO.idx, 1, 1)),
             ] {
@@ -1753,9 +1745,8 @@ mod tests {
             .iter_mut()
             .find(|propagator| propagator["particle"] == "H")
             .unwrap();
-        let width_term = Atom::i()
-            * Atom::from(crate::model::UFOSymbol::from("MH"))
-            * Atom::from(crate::model::UFOSymbol::from("WH"));
+        let width_term =
+            Atom::i() * Atom::from(UFOSymbol::from("MH")) * Atom::from(UFOSymbol::from("WH"));
         propagator["denominator"] = serde_json::to_value(
             (model
                 .propagator(propagator["name"].as_str().unwrap())?
@@ -1812,7 +1803,7 @@ mod tests {
     fn cross_section_denominator_validation_uses_the_current_model() -> eyre::Result<()> {
         test_initialise()?;
         let mut model = load_generic_model("sm");
-        let mass = Atom::from(crate::model::UFOSymbol::from("MT")).to_canonical_string();
+        let mass = Atom::from(UFOSymbol::from("MT")).to_canonical_string();
         let graph: Graph = Graph::unit_numerator_fixtures(
             &(format!(
                 r#"digraph updated_denominator {{
@@ -1869,8 +1860,8 @@ mod tests {
                     .find(|propagator| propagator["particle"] == particle)
                     .unwrap();
                 let width_term = Atom::i()
-                    * Atom::from(crate::model::UFOSymbol::from("MT"))
-                    * Atom::from(crate::model::UFOSymbol::from("WT"));
+                    * Atom::from(UFOSymbol::from("MT"))
+                    * Atom::from(UFOSymbol::from("WT"));
                 let denominator = sm
                     .propagator(propagator["name"].as_str().unwrap())?
                     .denominator
@@ -2011,7 +2002,7 @@ mod tests {
         test_initialise()?;
         for offset in ["", "+1"] {
             let mut model = load_generic_model("sm");
-            let mass = Atom::from(crate::model::UFOSymbol::from("MT")).to_canonical_string();
+            let mass = Atom::from(UFOSymbol::from("MT")).to_canonical_string();
             let graph: Graph = Graph::unit_numerator_fixtures(
                 &(format!(
                     r#"digraph runtime_mass {{
