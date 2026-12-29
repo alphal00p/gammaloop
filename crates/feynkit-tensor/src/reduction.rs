@@ -613,14 +613,9 @@ impl TensorReducer {
     /// with more than two occurrences of one Minkowski index are rejected as
     /// ambiguous rather than silently dropping a contraction.
     ///
-    /// # A metric of another dimension gets a wrong factor
-    ///
-    /// Do not hand over a sum with integrated momenta in which an open metric
-    /// stands whose dimension `N` is not `D`, such as a four-dimensional one in
-    /// `D` dimensions, nor such a metric as a factor beside the sum: the metric
-    /// comes back with the factor `N/D`, and nothing says so. In a product
-    /// without a sum it comes back unchanged. Take the metric out and multiply
-    /// the result with it.
+    /// Only a metric of the reducer's own dimension takes part in the average.
+    /// One of another dimension, such as a four-dimensional one in `D`
+    /// dimensions, comes back unchanged.
     ///
     /// # Examples
     ///
@@ -1165,11 +1160,10 @@ impl TensorReducer {
         {
             return Ok(None);
         }
+        let Some(dimension) = source_dimension(representation.as_view()) else {
+            return Ok(None);
+        };
         let representation_arguments = representation.iter().collect::<Vec<_>>();
-        let dimension = representation_arguments[0]
-            .get_symbol()
-            .and_then(idenso::CookSettings::dimension_payload)
-            .unwrap_or_else(|| representation_arguments[0].to_owned());
         if dimension != self.dimension {
             return Err(TensorReductionError::DimensionMismatch {
                 expected: self.dimension.clone(),
@@ -1818,6 +1812,20 @@ fn contains_representation(argument: &AtomView<'_>) -> bool {
     matches!(argument, AtomView::Fun(function) if function.get_symbol().has_tag(&SPENSO_TAG.representation))
 }
 
+/// The dimension in `mink(D)` or `mink(D,index)` as the source wrote it: admission encodes a compound one such as
+/// `4 - 2*eps`.
+fn source_dimension(representation: AtomView<'_>) -> Option<Atom> {
+    let AtomView::Fun(function) = representation else {
+        return None;
+    };
+    if function.get_symbol() != Minkowski::selfless_symbol() {
+        return None;
+    }
+    let dimension = function.iter().next()?;
+    let source = (dimension.get_symbol()).and_then(idenso::CookSettings::dimension_payload);
+    Some(source.unwrap_or_else(|| dimension.to_owned()))
+}
+
 fn count_minkowski_index(
     expression: AtomView<'_>,
     dimension: &Atom,
@@ -1830,16 +1838,11 @@ fn count_minkowski_index(
         && function.get_symbol().get_stripped_name() == "mink"
     {
         let arguments = function.iter().collect::<Vec<_>>();
-        if let [slot_dimension, slot_index] = arguments.as_slice()
+        if let [_, slot_index] = arguments.as_slice()
             && *slot_index == index.as_view()
+            && source_dimension(expression).as_ref() == Some(dimension)
         {
-            let source_dimension = slot_dimension
-                .get_symbol()
-                .and_then(idenso::CookSettings::dimension_payload)
-                .unwrap_or_else(|| slot_dimension.to_owned());
-            if source_dimension == *dimension {
-                return Ok(multiplicity);
-            }
+            return Ok(multiplicity);
         }
     }
     if let AtomView::Pow(power) = expression {
@@ -2393,6 +2396,7 @@ mod tests {
     use crate::CosetType;
     use feynkit_graph::{DiagramEdge, DiagramVertex, NumeratorInterface};
     use feynkit_model::Model;
+    use idenso::dirac::BMHV;
     use idenso::shorthands::UndoShorthands;
     use spenso::shadowing::TensorCollectFilter;
     use spenso::structure::abstract_index::AbstractIndex;
@@ -2400,7 +2404,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
-    use symbolica::symbol;
+    use symbolica::{function, symbol};
 
     fn vectors() -> (Symbol, Symbol, Symbol, Symbol) {
         (
@@ -3887,6 +3891,123 @@ mod tests {
             reducer.parse_monomial(wrong_dimension.as_view()),
             Err(TensorReductionError::DimensionMismatch { .. })
         ));
+    }
+
+    /// The shape of a split vacuum polarization: two barred or hatted loop momenta, written through embeddings of the full
+    /// one, plus the metric of the same space times a sum. The sum is reduced in one call, as it is written and multiplied
+    /// out.
+    #[test]
+    fn a_split_vacuum_polarization_is_reduced() {
+        let (symbol, _, _, _) = vectors();
+        let [full, hatted] = ["full_D", "hat_D"]
+            .map(|name| Atom::var(symbol!(format!("feynkit_tensor_test::{name}"))));
+        let mass = Atom::var(symbol!("feynkit_tensor_test::m")).pow(2);
+        let k = compact(symbol, 1, &full);
+        let square = dot(&k, &k);
+        let reducer = TensorReducer::new(full.clone()).with_integrated_head(symbol);
+        for (head, space) in [(BMHV.bar, Atom::num(4)), (BMHV.hat, hatted)] {
+            let embedding = |open: i64, summed: i64| {
+                let open = minkowski_slot(&space, &Atom::num(open));
+                function!(head, open, minkowski_slot(&full, &Atom::num(summed)))
+            };
+            let momentum = |open: i64, summed: i64| {
+                embedding(open, summed) * indexed(symbol, 1, &full, &Atom::num(summed))
+            };
+            let rest = metric(&space, &Atom::num(1), &Atom::num(2)) * (&mass - &square);
+            let whole = momentum(1, 5) * momentum(2, 6) + &rest;
+            for input in [whole.clone(), whole.expand()] {
+                let source = reducer.admit(input).unwrap();
+                let result = reducer.reduce(&source).unwrap().expression().unwrap();
+                // The summed index of the two embeddings keeps one of its two names.
+                let differences = [5, 6].map(|summed| {
+                    let average = embedding(1, summed) * embedding(2, summed) * &square / &full;
+                    (result.expression() - average - &rest).together()
+                });
+                assert!(
+                    differences.iter().any(|difference| difference.is_zero()),
+                    "{}: {}",
+                    result.expression(),
+                    differences[0]
+                );
+            }
+        }
+    }
+
+    /// A reducer in a smaller space divides by the dimension of that space, not by the full one.
+    #[test]
+    fn a_reducer_in_a_smaller_space_divides_by_its_own_dimension() {
+        let (symbol, _, _, _) = vectors();
+        for space in [
+            Atom::num(4),
+            Atom::var(symbol!("feynkit_tensor_test::hat_D")),
+        ] {
+            let [mu, nu] = [1, 2].map(Atom::num);
+            let pair = indexed(symbol, 1, &space, &mu) * indexed(symbol, 1, &space, &nu);
+            let k = compact(symbol, 1, &space);
+            let expected = dot(&k, &k) * metric(&space, &mu, &nu) / &space;
+            let reducer = TensorReducer::new(space).with_integrated_head(symbol);
+            let source = reducer.admit(pair).unwrap();
+            let result = reducer.reduce(&source).unwrap().expression().unwrap();
+            let difference = (result.expression() - expected).together();
+            assert!(difference.is_zero(), "{difference}");
+        }
+    }
+
+    /// A metric does not depend on the loop momentum. Only one of the reducer's own space takes part in the average.
+    #[test]
+    fn metrics_of_another_space_stay_outside_the_average() {
+        let (symbol, _, _, _) = vectors();
+        let [full, hatted] = ["full_D", "hat_D"]
+            .map(|name| Atom::var(symbol!(format!("feynkit_tensor_test::{name}"))));
+        let metric = |space: &Atom, i, j| metric(space, &Atom::num(i), &Atom::num(j));
+        let square = |space: &Atom| {
+            let k = compact(symbol, 1, space);
+            dot(&k, &k)
+        };
+        // Every strategy of the block path has to agree.
+        let assert_reduces = |space: &Atom, input: &Atom, expected: &Atom| {
+            for mode in [
+                blocks::RowMode::Relabel,
+                blocks::RowMode::Grouped,
+                blocks::RowMode::Legacy,
+            ] {
+                let reducer = TensorReducer::new(space.clone())
+                    .with_integrated_head(symbol)
+                    .with_row_mode(mode);
+                let source = reducer.admit(input.clone()).unwrap();
+                let result = reducer.reduce(&source).unwrap().expression().unwrap();
+                let difference = (result.expression() - expected).together();
+                assert!(difference.is_zero(), "{mode:?}, {input}: {difference}");
+            }
+        };
+        let sum = square(&full) + 1;
+        let own = metric(&full, 1, 2) * &sum;
+        assert_reduces(&full, &own, &own);
+        for space in [Atom::num(4), hatted] {
+            let other = metric(&space, 1, 2);
+            // The other way round, the reducer works in the smaller space.
+            let reverse = metric(&full, 1, 2) * (square(&space) + 1);
+            for (space, input) in [
+                (&full, &other * &sum),
+                (&full, &other * metric(&space, 3, 4) * &sum),
+                (&space, reverse),
+            ] {
+                assert_reduces(space, &input, &input);
+            }
+            // Beside two open loop momenta: k^mu k^nu -> k^2 g^(mu nu) / D.
+            let vector = |index: i64| indexed(symbol, 1, &full, &Atom::num(index));
+            let open = &other * vector(3) * vector(4);
+            let expected = &other * metric(&full, 3, 4) * square(&full) * &sum / &full;
+            assert_reduces(&full, &(&open * &sum), &expected);
+            // The same inputs multiplied out, where each term has the metric as its own factor.
+            for (input, expected) in [
+                (&other + &other * square(&full), &other * &sum),
+                (&open + &open * square(&full), expected),
+            ] {
+                assert!(matches!(input.as_view(), AtomView::Add(_)));
+                assert_reduces(&full, &input, &expected);
+            }
+        }
     }
 
     #[test]

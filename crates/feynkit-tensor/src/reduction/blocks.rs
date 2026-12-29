@@ -6,7 +6,7 @@ use super::scalars;
 use super::{
     Outside, TensorMonomial, TensorReducer, TensorReduction, TensorReductionError,
     TensorReductionTerm, coset_key_from_parts, indexed_vector, matching_coset_key,
-    perfect_matching_count, perfect_matchings,
+    perfect_matching_count, perfect_matchings, source_dimension,
 };
 use crate::OrthogonalWeingarten;
 use idenso::shorthands::UndoShorthands;
@@ -501,12 +501,20 @@ impl TensorReducer {
         scalars::collect_rows(indexed, hide, &mut |value: AtomView<'_>| {
             Ok(match self.indexed_vector(value)? {
                 Some(vector) => !self.is_integrated(&vector),
-                // Metrics rotate covariantly with the loop block. Other
-                // Lorentz tensors (including spin matrices) stay fixed.
-                None => {
-                    matches!(value, AtomView::Fun(f) if f.get_symbol() != ETS.metric && f.get_symbol() != SPENSO_TAG.dot)
-                        && value.contains_symbol(Minkowski::selfless_symbol())
-                }
+                None => match value {
+                    // Metrics of the reducer's own space rotate covariantly with
+                    // the loop block. Those of another space and other Lorentz
+                    // tensors (including spin matrices) stay fixed.
+                    AtomView::Fun(f) if f.get_symbol() == ETS.metric => f
+                        .iter()
+                        .filter_map(source_dimension)
+                        .any(|dimension| dimension != self.dimension),
+                    AtomView::Fun(f) => {
+                        f.get_symbol() != SPENSO_TAG.dot
+                            && value.contains_symbol(Minkowski::selfless_symbol())
+                    }
+                    _ => false,
+                },
             })
         })
     }

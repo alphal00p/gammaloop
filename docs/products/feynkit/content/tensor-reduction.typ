@@ -6,8 +6,10 @@
 FeynKit reduces Lorentz-covariant tensor numerators to scalar Spenso invariants, retaining
 metric tensors when free Lorentz indices remain. Vectors carry `spenso::mink(D,index)` slots;
 compact vectors omit the index, and scalar contractions are represented by `spenso::dot`.
-The reducer's dimension must match every Lorentz slot; native encoded dimensions
-are interpreted through their scalar source payloads.
+The reducer's dimension must match every integrated vector, every vector with an index and every
+scalar product. Metrics and other tensors may have slots of other dimensions. Such a metric, for
+example a four-dimensional one in `D` dimensions, takes no part in the average and comes back
+unchanged. Native encoded dimensions are interpreted through their scalar source payloads.
 Without an external basis, the denominator must have vacuum rotational symmetry.
 
 == Select what is integrated

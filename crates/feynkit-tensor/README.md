@@ -109,10 +109,11 @@ deterministically named contribution per compact scalar term while preserving
 the topology ID. Use `reduce_tensor_numerator` when residual free Lorentz
 indices—and therefore metric-tensor output—must be retained.
 
-The reducer dimension must match the dimension stored in the input
-`spenso::mink` slots. Native FeynKit rules currently carry `4`; an
-R-operation expression prepared with symbolic `D` should use `E("D")`
-instead.
+The reducer dimension must match every integrated vector, every vector with
+an index and every scalar product. Metrics and other tensors may have slots
+of other dimensions; such a metric takes no part in the average. Native
+FeynKit rules currently carry `4`; an R-operation expression prepared with
+symbolic `D` should use `E("D")` instead.
 
 For mixed high-rank tensors, keep the dimension symbolic (for example `D` or
 `4-2*eps`) until after reduction. At exceptional fixed integer dimensions the
