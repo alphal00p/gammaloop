@@ -152,7 +152,10 @@ scalar coefficients. Ordinary terminal results are materialized unless lazy exec
 explicitly selected. Completed execution waves release unused payloads while retaining live
 tensor handles and aliases. Scalar extraction from lazy leaves preserves their scales and
 contraction boundaries, including under powers. Counters and timers are opt-in diagnostics
-and do not change the execution result.
+and do not change the execution result. A sum of at least 32 leaves that are scalars, with
+encoded sizes of 1 GiB or more together, goes through Symbolica's `TermStreamer` with one core,
+the temporary folder and a memory setting of 4 GiB; any other sum is added up in memory. Both
+ways give the same sum.
 
 == Symbolica parsing boundary
 

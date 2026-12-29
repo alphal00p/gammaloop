@@ -124,6 +124,11 @@ metadata stays constant during that scalar algebra, preventing derivatives of
 metric/index declarations. Scalar evanescent factors still expand, including
 inside function coefficients; unrelated representation dimensions are preserved.
 
+A large integrand is expanded, contracted and rewritten in pieces, and the values
+of the pieces are added; this limits the memory and does not change the value. A
+name that stands for two sums in one term, a name that is open in $d$ and in a part
+of $d$, and an index in a denominator are refused by name.
+
 The aggregate is sufficient when every component uses the same terminal
 prescription. At terminal use, the hedge-poset backend nevertheless
 returns to the component nodes, selects each component\'s own pole or

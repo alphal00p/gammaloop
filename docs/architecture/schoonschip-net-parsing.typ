@@ -54,6 +54,17 @@ port substitutions. Trace collection forms notation and does not evaluate it.
 structural work and output form. An enabled identity still permits the
 contractions required by that identity, including under `Minimal` or `None`.
 Both settings types have optional `max_passes`; the default is unlimited.
+`expand_scalar_spectators`, `gamma_closing` and `frontier_order` change the way of
+the calculation and not its value; by default the planner works without them.
+
+At the start of a reduction, and after every pass, each sum over an index gets a
+name of its own wherever a rule could multiply it out. A text in which an index
+stands more than twice in one product is refused
+(`TensorInferenceError::OneNameForTwoSums`).
+
+Under `GammaScheme::Bmhv`, `simplify_algebra` takes turns between this planner and
+the tensor rules of the scheme until neither of them changes anything, unless
+`max_passes` stops the planner before; then the tensor rules do not run again.
 
 == Contraction Step
 <contraction-step>

@@ -221,6 +221,13 @@ projection, marker, and backend-boundary invariants are documented in
   from model vertex rules, filters them, and performs topology- and optional
   numerator-aware grouping. GammaLoop enriches the finalized FeynKit diagrams
   with runtime caches. Graph import supplies that boundary directly.
+  The generator can also count diagrams without keeping them, or hand them
+  one by one to a sink; a sink is refused together with grouping and the other
+  options that need all diagrams at once. Limits on vertices, loop order and
+  roles end hopeless branches early. Without a limit on the vertices the
+  generator works one out where it can. Where a rule could be inserted again
+  and again it searches up to a safety bound, and it refuses by name a search
+  that reaches this bound.
 + `ProcessList::preprocess` delegates to the amplitude or cross-section
   pipeline. Those graph-level stages generate CFF/cut surfaces,
   loop-momentum bases and parametric integrand data, plus the configured

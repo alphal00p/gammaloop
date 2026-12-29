@@ -78,6 +78,18 @@ T(a, b, cof(NC, i))   symbolic tensor with scalar labels a, b and one slot
 The same convention is used in patterns: structural arguments are represented by
 slot or representation patterns, and scalar labels are ordinary Symbolica atoms.
 
+An index stands at most twice in one product: once if it is open, twice if it is
+summed. Two sums in one product need two names. *Idenso's algebra refuses a text in
+which an index stands more than twice* (`OneNameForTwoSums`), because nothing says
+which two places belong together:
+
+```text
+p(mink(D, mu))*q(mink(D, mu))*r(mink(D, nu))*s(mink(D, nu))   two sums, two names
+p(mink(D, mu))*q(mink(D, mu))*r(mink(D, mu))*s(mink(D, mu))   refused
+```
+
+The terms of a sum are counted one by one, so they may use the same name.
+
 == Supported Surface Forms
 
 The parser and simplifiers recognize the following Spenso surface forms. The

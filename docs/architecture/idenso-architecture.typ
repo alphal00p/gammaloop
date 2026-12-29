@@ -23,6 +23,11 @@ follows:
 - `dirac`, `color`, and `epsilon` own domain-specific identities and settings;
 - `IndexTooling` and `cook` provide expression preparation, index hygiene,
   compact symbol encodings, and canonicalization;
+- `copies` gives the sums inside the copies of a power names of their own, and `index_watch`
+  finds a name that stands for two sums;
+- `watch` counts how often each branch ran and ends the process when a rule would leave the
+  domain on which it is an identity; `strict` counts fallbacks and makes them errors in a scope;
+- `edge_output` and `grade_limit` let a contraction produce less where its caller needs less;
 - `spynso3` owns the unified `symbolica.community.tensor` Python facade; its
   `TensorExpression` wraps the shared native symbolic tensor.
 
@@ -118,6 +123,11 @@ with opaque tensorial leaves and uses Idenso's factorized slot contractor. A con
 order or representation filter selects eligible work; unaffected factors stay intact.
 `expand = false` retains independent sum alternatives while allowing permitted index
 substitutions. Algebra identities may still perform distribution required by that identity.
+Four more settings choose the way of the calculation or the notation of its result, never the
+value: `expand_scalar_spectators`, `gamma_closing`, `frontier_order` and `dot_notation`.
+
+If the shallow network is refused, a contractor without a plan does the work. Inside
+`strict::in_strict_scope` this fallback is an error; outside of it, it is counted.
 
 `max_passes` is an optional explicit budget; both public settings types default to no
 limit. `ReductionStatus::{Complete, Deferred, Capped}` reports completion relative
@@ -168,7 +178,8 @@ and requires the corresponding registry for restoration. Compound dimension cook
 different: reversible mode uses the owner's portable textual dimension encoding, accepts
 only supported exact rational arithmetic, and rejects function/callback-dependent or
 metadata-bearing dimensions; the registered scalar color parameter `Nc` remains
-  explicitly supported. Ordinary atomic dimensions stay unchanged.
+  explicitly supported. Ordinary atomic dimensions stay unchanged. The name of a cooked
+dimension also holds its output tags, so settings with different tags give different symbols.
 
 == Ownership and error boundaries
 
@@ -183,6 +194,13 @@ parsing/execution retains `NetworkToolingError`; adjunction, cooking, canonicali
 and index tooling preserve their respective typed errors. Unmatched identity syntax may
 remain exactly represented. Inspect `reduction_status()` and the remaining expression;
 a successful call alone is not a promise that every possible algebraic identity was applied.
+
+There is one exception to these errors. If an identity that holds only in four dimensions is
+about to be used on an argument that is not four-dimensional, `watch::stop` writes
+`STOPPED BY NAME` and the broken condition to the error output and *ends the process with return
+code 86*. No caller can catch this, so a program that must go on has to call the algebra in a
+process of its own. Two Levi-Civita tensors are not multiplied out if an argument cannot be read or
+if their representations or ranks do not fit; they stay as they are, and nothing stops.
 
 == Maintained invariants
 

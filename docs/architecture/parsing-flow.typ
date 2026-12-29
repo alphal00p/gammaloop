@@ -29,8 +29,13 @@ syntax, sum-interface, index-scope and chain-nesting admission. An optional
 slots only while those facts and classification settings remain valid.
 Callbacks and materialized rewrites leave the trusted path.
 
-#link("../../crates/spenso/src/network/parsing/mod.rs#L539")[Checked root parsing],
-#link("../../crates/spenso/src/network/parsing/mod.rs#L454")[admitted intake], and
+`materialize_schoonschip_direct` writes out the Schoonschip shorthand of an
+expression without building a network. It returns `None` for an expression that
+holds a trace, a chain, `pure_scalar`, shorthand inside a power, or a sum whose
+terms do not have the same open slots; the caller then uses the full parser.
+
+#link("../../crates/spenso/src/network/parsing/mod.rs#L540")[Checked root parsing],
+#link("../../crates/spenso/src/network/parsing/mod.rs#L455")[admitted intake], and
 #link("../../crates/spenso/src/network/parsing/construction.rs#L40")[shared construction].
 
 #table(
@@ -129,7 +134,7 @@ opaque tensor-expression boundary for recognized shorthand roots.
 
 Dispatch appends to the shared `Construction`; the following is an
 abbreviated control-flow sketch from
-#link("../../crates/spenso/src/network/parsing/mod.rs#L588")[the common dispatcher]:
+#link("../../crates/spenso/src/network/parsing/mod.rs#L589")[the common dispatcher]:
 
 ```
 match value {
@@ -382,8 +387,8 @@ Function parsing has the most important ordering rules.
 The current checked boundaries are abbreviated below; omitted arguments
 carry the same construction, parser state, libraries, settings and source
 retention policy. See
-#link("../../crates/spenso/src/network/parsing/mod.rs#L906")[function dispatch] and
-#link("../../crates/spenso/src/network/parsing/mod.rs#L1027")[scalar function intake].
+#link("../../crates/spenso/src/network/parsing/mod.rs#L907")[function dispatch] and
+#link("../../crates/spenso/src/network/parsing/mod.rs#L1028")[scalar function intake].
 
 ```
 if symbol == dot
@@ -441,7 +446,7 @@ separate leaf boundary described below.
 == Opaque Leaf Boundary
 <opaque-leaf-boundary>
 Opaque shorthand parsing separates interface observation from realization.
-See #link("../../crates/spenso/src/network/parsing/mod.rs#L726")[the inferred-leaf boundary]
+See #link("../../crates/spenso/src/network/parsing/mod.rs#L727")[the inferred-leaf boundary]
 and #link("../../crates/spenso/src/network/parsing/tensor_from_expression.rs#L36")[target realization].
 
 + `StructureFromAtom::structure_from_parser` observes syntactic slots
@@ -700,7 +705,7 @@ strategy controls that contraction. Other supported cases use an ordinary
 power node. Negative odd tensor powers are rejected unless the base is
 scalar. Scalar extraction under repeated powers preserves contraction
 boundaries through `scalar_power_base`. See
-#link("../../crates/spenso/src/network/parsing/mod.rs#L1223")[power parsing].
+#link("../../crates/spenso/src/network/parsing/mod.rs#L1224")[power parsing].
 
 == Edge Cases
 <edge-cases>
