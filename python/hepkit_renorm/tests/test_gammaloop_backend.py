@@ -147,8 +147,10 @@ def recorded(name: str):
 _STAND_IN = r'''#!{python}
 """A stand-in for the GammaLoop binary with the direct method that serves recorded records: the configuration (JSON,
 path in $HEPKIT_RENORM_TEST_GAMMALOOP) maps the digest of a DOT to its record and to a behaviour ("hang": the graph
-never ends; "crash": the process dies); "blank" lists DOT attributes left out of the digest (the model's fingerprint,
-for a model whose coupling VALUES a test changes: the DOT holds their names)."""
+never ends; "crash": the process dies; "lost": it dies when the record is written and the journal has no last line yet);
+"blank" lists DOT attributes left out of the digest (the model's fingerprint, for a model whose coupling VALUES a test
+changes: the DOT holds their names). The last line of a journal binds the records file by its length and its sha256, as
+the binary's does."""
 import hashlib, json, os, re, sys, time, tomllib
 from pathlib import Path
 
@@ -179,10 +181,12 @@ def key(text):
 
 
 def put(path, obj):
+    line = json.dumps(obj, sort_keys=True) + "\n"
     with open(path, "a") as f:
-        f.write(json.dumps(obj, sort_keys=True) + "\n")
+        f.write(line)
         f.flush()
         os.fsync(f.fileno())
+    return line.encode()
 
 
 def renormalize(dots, path, rule):
@@ -191,9 +195,11 @@ def renormalize(dots, path, rule):
         print("refused: DirectRecordsExist", file=sys.stderr)
         return 1
     path.touch()
-    put(journal, {{"event": "begin", "gammaloop_id": cfg["gammaloop_id"]}})
-    ok = 0
-    for i, dot in enumerate(sorted(Path(dots).glob("*.dot"))):
+    graphs = sorted(Path(dots).glob("*.dot"))
+    begin = {{"lorentz_scheme": cfg["base"]["lorentz_scheme"], "gammaloop_id": cfg["gammaloop_id"]}}
+    put(journal, {{"event": "begin", "graphs": len(graphs), **begin}})
+    ok, digest, size = 0, hashlib.sha256(), 0
+    for i, dot in enumerate(graphs):
         text = dot.read_text()
         gid = NAME.search(text).group(1)
         k = key(text)
@@ -205,13 +211,22 @@ def renormalize(dots, path, rule):
             os._exit(3)
         rec = cfg["records"].get(k) or {{"status": "failed", "error": "stand-in: no recorded record"}}
         rec = {{**cfg["base"], "loop_momentum_rule": rule, **rec, "id": gid, "gammaloop_id": cfg["gammaloop_id"]}}
-        put(path, rec)
+        written = put(path, rec)
+        digest.update(written)
+        size += len(written)
+        bound = {{"records_sha256": digest.hexdigest(), "records_bytes": size}}
         put(journal, {{"event": "done", "id": gid, "index": i, "status": rec["status"]}})
+        if how == "lost":
+            os._exit(3)
+        if rec["status"] == "timed_out":  # the watchdog of the wall limit, whose line binds nothing
+            put(journal, {{"event": "stopped", "reason": "wall limit", "id": gid, "void": True}})
+            return 124
         if rec["status"] != "ok":  # the command ends at the first graph without a value
-            put(journal, {{"event": "stopped", "reason": rec["status"], "id": gid}})
+            stop = {{"event": "stopped", "reason": rec["status"], "id": gid, "status": rec["status"], "void": True}}
+            put(journal, {{**stop, **bound}})
             return 120 if rec["status"] == "refused" else 121
         ok += 1
-    put(journal, {{"event": "finished", "ok": ok, "failed": 0, "refused": 0, "skipped": 0}})
+    put(journal, {{"event": "finished", "ok": ok, "failed": 0, "refused": 0, "skipped": 0, **bound}})
     return 0
 
 
@@ -1183,6 +1198,8 @@ def test_a_record_with_other_run_fields_checks_or_loops_refuses_its_graph(
         backend.prepare_many(recs, sm)
     (bad,) = info.value.graphs
     assert match in bad[2][0].detail and bad[2][0].reason == reason
+    stays = reason in ("EngineFailure", "TimedOut")  # a rerun in this folder ends in the same way, and the text says so
+    assert ("until the folder is removed" in bad[2][0].detail) == stays
     good = [r for r in recs if r.key != bad[1] and r.name != bad[1]]
     assert good and len(backend.prepare_many(good, sm)) == len(good)
 
@@ -1277,6 +1294,115 @@ def test_a_graph_on_which_the_binary_hangs_or_dies_is_refused_and_a_rerun_makes_
     assert len(again.prepare_many(recs, sm)) == len(recs) and not again.incomplete()
     (call,) = stand_in.calls()[before:]
     assert call.count("import graphs") == 2
+
+
+def test_a_record_of_a_run_that_did_not_finish_is_not_used(split, tree, glb, stand_in, tmp_path):
+    """The binary dies between the record of a graph and the last line of the journal: the record is there and complete,
+    and nothing says so. Its graph is refused (``NoRecord``) in this run and calculated afresh by the next one, which
+    calls the binary for this set alone."""
+    sm, store = tree
+    _, records = recorded("one_loop_ghost1.json.gz")
+    fields = ("B", "gh_B")
+    recs = class_records(sm, store, fields)
+    victim = min(k for k, r in records.items() if r["id"].startswith("B_gh_B-"))
+    backend = backend_for(glb, tree, stand_in, tmp_path, [fields], records, behaviour={victim: "lost"})
+    with pytest.raises(glb.IncompleteClass) as info:
+        backend.prepare_many(recs, sm)
+    ((_, _, outcomes),) = info.value.graphs
+    (bad,) = [o for o in outcomes if o.status != "ok"]
+    assert (bad.status, bad.reason) == ("failed", "NoRecord") and "did not finish" in bad.detail
+    (path,) = (tmp_path / "work" / "sets").glob(f"*/dots/{bad.id}.dot")
+    (record,) = [json.loads(x) for x in (path.parents[1] / "records.jsonl").read_text().splitlines()]
+    assert (record["id"], record["status"]) == (bad.id, "ok")
+    before = len(stand_in.calls())
+    again = backend_for(glb, tree, stand_in, tmp_path, [fields], records)
+    assert len(again.prepare_many(recs, sm)) == len(recs) and not again.incomplete()
+    (call,) = stand_in.calls()[before:]
+    assert call.count("import graphs") == 1 and path.parents[1].name in call
+
+
+@pytest.mark.parametrize(
+    "line, why",
+    [
+        (b"[]\n", "no JSON object"),
+        (b'{"event": \n', "no JSON object"),
+        (b'{"event": "stopped", "reason": "failed", "void": true, "id": null}\n', "no name of a graph"),
+        (b'{"event": "stopped", "reason": "wall limit", "void": true}\n', "no name of a graph"),
+    ],
+)
+def test_a_journal_that_cannot_be_read_is_not_taken_for_an_interruption(
+    line, why, split, tree, glb, stand_in, tmp_path
+):
+    """The run of :func:`test_a_record_of_a_run_that_did_not_finish_is_not_used`, and in the place of the line that is
+    not there a whole line that is no JSON object, or a stop that does not name its graph: a rerun refuses the graph by
+    name, calculates nothing and leaves both files as they are."""
+    sm, store = tree
+    _, records = recorded("one_loop_ghost1.json.gz")
+    fields = ("B", "gh_B")
+    recs = class_records(sm, store, fields)
+    victim = min(k for k, r in records.items() if r["id"].startswith("B_gh_B-"))
+    with pytest.raises(glb.IncompleteClass, match="NoRecord"):
+        backend_for(glb, tree, stand_in, tmp_path, [fields], records, behaviour={victim: "lost"}).prepare_many(recs, sm)
+    (journal,) = [
+        p for p in (tmp_path / "work" / "sets").glob("*/records.jsonl.journal") if b"finished" not in p.read_bytes()
+    ]
+    with open(journal, "ab") as f:
+        f.write(line)
+    files = {p: p.read_bytes() for p in (journal, journal.with_name("records.jsonl"))}
+    calls = len(stand_in.calls())
+    with pytest.raises(glb.IncompleteClass, match="SetRefused") as info:
+        backend_for(glb, tree, stand_in, tmp_path, [fields], records).prepare_many(recs, sm)
+    ((_, _, outcomes),) = info.value.graphs
+    (bad,) = [o for o in outcomes if o.status != "ok"]
+    assert (bad.status, bad.reason) == ("rejected", "SetRefused") and why in bad.detail
+    assert all(files.values()) and {p: p.read_bytes() for p in files} == files and len(stand_in.calls()) == calls
+
+
+def without_constants(records: dict) -> dict:
+    """``records`` with the seven of ``B gh_B`` without the key of the constant, which all of them hold."""
+    out = dict(records)
+    for key, r in records.items():
+        if r["id"].startswith("B_gh_B-"):
+            out[key] = {**r, "keys": [x for x in r["keys"] if x["k"] != 0]}
+    assert sum(len(out[k]["keys"]) == len(r["keys"]) - 1 for k, r in records.items()) == 7
+    return out
+
+
+def test_changed_records_are_refused_and_a_finished_sparse_zero_is_served(split, tree, glb, stand_in, tmp_path):
+    """The seven records of ``B gh_B`` hold a constant, and each certifies it as complete. Without its key a constant is
+    zero under that certificate. When the lines are changed so behind a finished run, the class is refused by name, the
+    binary is not called and the files stay as they are. When the run itself writes the same lines, they are a complete
+    record of a constant that is zero, and it is served: nobody asks for a key that says zero."""
+    from hepkit_renorm.class_results import ClassComputer
+    from hepkit_renorm.fingerprint import Fingerprinter
+
+    sm, store = tree
+    _, records = recorded("one_loop_ghost1.json.gz")
+    fields = ("B", "gh_B")
+    recs = class_records(sm, store, fields)
+    fp = Fingerprinter(sm, seed=7)
+
+    def finite_part(backend):
+        computer = ClassComputer(sm, store, 1, backend=backend)
+        return computer.laurent(fields, fp, computer.samples(fp, fields, 2, salt=1, physical=True)).N1
+
+    assert finite_part(backend_for(glb, tree, stand_in, tmp_path, [fields], records, name="found")).any()
+    changed = {}
+    for path in sorted((tmp_path / "found" / "sets").glob("*/records.jsonl")):
+        record = json.loads(path.read_text())
+        record["keys"] = [x for x in record["keys"] if x["k"] != 0]
+        path.write_text(json.dumps(record, sort_keys=True) + "\n")
+        changed[path] = path.read_bytes()
+    calls = len(stand_in.calls())
+    with pytest.raises(glb.IncompleteClass, match="SetRefused") as info:
+        backend_for(glb, tree, stand_in, tmp_path, [fields], records, name="found").prepare_many(recs, sm)
+    outcomes = [o for _, _, some in info.value.graphs for o in some]
+    assert len(outcomes) == len(changed) == 7
+    assert {(o.status, o.reason) for o in outcomes} == {("rejected", "SetRefused")}
+    assert all("the journal says" in o.detail for o in outcomes) and len(stand_in.calls()) == calls
+    assert {path: path.read_bytes() for path in changed} == changed
+    sparse = backend_for(glb, tree, stand_in, tmp_path, [fields], without_constants(records), name="sparse")
+    assert not finite_part(sparse).any() and not sparse.incomplete()
 
 
 def test_the_constant_of_a_graph_with_a_ghost_needs_its_certificate(split, tree, glb, stand_in, tmp_path):
@@ -1399,8 +1525,8 @@ def test_a_binary_that_begins_no_set_is_not_started_again(glb, stand_in, tmp_pat
 def test_a_rerun_does_not_depend_on_the_number_of_processes(split, tree, glb, stand_in, tmp_path):
     """Graph sets live in ``<workdir>/sets/<label>`` named by their ids only. A run with three
     processes, then a run with one process in the same work directory: no binary call, the same values; a set that was
-    begun and has no record (as a binary that was killed leaves it) is the only one run again, afresh, by a run with
-    two processes."""
+    begun and has no record and no last line in its journal (as a binary that was killed leaves it) is the only one run
+    again, afresh, by a run with two processes."""
     from hepkit_renorm.fingerprint import Fingerprinter
 
     sm, store = tree
@@ -1427,6 +1553,8 @@ def test_a_rerun_does_not_depend_on_the_number_of_processes(split, tree, glb, st
     assert values(again) == v1 and len(stand_in.calls()) == calls
     path = sorted((tmp_path / "work" / "sets").glob("*/records.jsonl"))[0]
     path.write_text("")
+    journal = Path(f"{path}.journal")
+    journal.write_text("".join(journal.read_text().splitlines(keepends=True)[:-2]))  # neither "done" nor "finished"
     third = backend_for(glb, tree, stand_in, tmp_path, classes, records, processes=2)
     assert values(third) == v1
     new = stand_in.calls()[calls:]
@@ -1464,17 +1592,120 @@ def test_a_cached_value_is_not_taken_under_another_gammaloop_id(split, tree, glb
     assert all(np.array_equal(again.coefficient(*rk), lau.coefficient(*rk)) for rk in lau.coefficients)
 
 
-def test_read_records_and_record_problem(glb, tmp_path):
-    from hepkit_renorm.gammaloop_backend import read_records, record_problem
+OK_LINES = [{"id": name, "status": "ok"} for name in "ab"]
+"""The records of the sets of :func:`test_a_set_is_judged_by_its_journal`, which judges nothing else in a record."""
 
+
+def _journal(records: bytes, *middle, begin=None, end=None) -> list[dict]:
+    """The journal of a finished run of the graphs ``a`` and ``b`` over the bytes ``records``; ``begin`` and ``end``
+    change its first and last line."""
+    last = {"event": "finished", "ok": 2, "failed": 0, "refused": 0, "skipped": 0}
+    last |= {"records_sha256": hashlib.sha256(records).hexdigest(), "records_bytes": len(records)}
+    first = {"event": "begin", "graphs": 2, "lorentz_scheme": "bmhv_direct"}
+    return [first | (begin or {}), *middle, last | (end or {})]
+
+
+def _lines(objects) -> bytes:
+    return "".join(x if isinstance(x, str) else json.dumps(x) + "\n" for x in objects).encode()
+
+
+STOP = {"event": "stopped", "reason": "refused", "void": True, "id": "b", "status": "refused"}
+UNNAMED = {name: said for name, said in STOP.items() if name != "id"}
+REFUSED = [OK_LINES[0], {"id": "b", "status": "refused", "refusal": "SplitLimit"}]
+TIMED_OUT = [OK_LINES[0], {"id": "b", "status": "timed_out"}]
+NO_END = {"event": "done", "id": "b"}
+SETS = {  # name: (records, what the journal says over them, state, text)
+    "finished": (OK_LINES, {}, "finished", ""),
+    "stopped at a refusal": (REFUSED, {"end": STOP}, "stopped", ""),
+    "stopped by the wall limit": (
+        TIMED_OUT,
+        {"end": {**STOP, "reason": "wall limit", "records_sha256": None, "records_bytes": None}},
+        "stopped",
+        "",
+    ),
+    "no last line": (OK_LINES, {"end": NO_END}, "unfinished", "did not finish"),
+    "no last line and no JSON": (OK_LINES, {"middle": ["{\n"], "end": NO_END}, "refused", "no JSON object"),
+    "no last line and a list": (OK_LINES, {"middle": ["[]\n"], "end": NO_END}, "refused", "no JSON object"),
+    "void without a graph": (OK_LINES, {"end": {**STOP, "reason": "error", "id": None}}, "unfinished", "ended void"),
+    "a panic outside of a graph": (OK_LINES, {"end": {**UNNAMED, "reason": "panic"}}, "unfinished", "ended void"),
+    "a refusal at null": (REFUSED, {"end": {**STOP, "id": None}}, "refused", "no name of a graph"),
+    "a refusal at no graph": (REFUSED, {"end": UNNAMED}, "refused", "no name of a graph"),
+    "a wall limit at null": (
+        TIMED_OUT,
+        {"end": {**STOP, "reason": "wall limit", "id": None}},
+        "refused",
+        "no name of a graph",
+    ),
+    "a wall limit at no graph": (TIMED_OUT, {"end": {**UNNAMED, "reason": "wall limit"}}, "refused", "no name of"),
+    "finished and void": (OK_LINES, {"end": {"void": True}}, "refused", "ends with 'finished' and void True"),
+    "a stop that is not void": (REFUSED, {"end": {**STOP, "void": False}}, "refused", "and void False"),
+    "a stop at a value": (OK_LINES, {"end": {**STOP, "status": "ok"}}, "refused", "does not say so"),
+    "a stop at another graph": (REFUSED, {"end": {**STOP, "id": "a"}}, "refused", "does not say so"),
+    "a stop at a list": (REFUSED, {"end": {**STOP, "id": ["b"]}}, "refused", "no name of a graph"),
+    "a stop at a number": (REFUSED, {"end": {**STOP, "id": 1}}, "refused", "no name of a graph"),
+    "a line behind the end": (OK_LINES, {"middle": [_journal(_lines(OK_LINES))[-1]]}, "refused", "a line behind"),
+    "a journal line that is no JSON": (OK_LINES, {"middle": ["{\n"]}, "refused", "no JSON object"),
+    "the other method": (OK_LINES, {"begin": {"lorentz_scheme": "bmhv"}}, "refused", "the method bmhv_direct"),
+    "another number of graphs": (OK_LINES, {"begin": {"graphs": 3}}, "refused", "one of 3 graphs"),
+    "no digest": (OK_LINES, {"end": {"records_sha256": None}}, "refused", "of sha256 None"),
+    "another length": (OK_LINES, {"end": {"records_bytes": 7}}, "refused", "7 bytes"),
+    "a record twice": ([OK_LINES[0]] * 2, {}, "refused", "a graph twice"),
+    "a record of no graph of the set": ([OK_LINES[0], {"id": "c", "status": "ok"}], {}, "refused", "not of this set"),
+    "a record without a name": ([OK_LINES[0], {"status": "ok"}], {}, "refused", "not of this set"),
+    "a record too few": (OK_LINES[:1], {}, "refused", "1 records for 2 graphs"),
+    "a record that is no JSON": ([*OK_LINES, "[]\n"], {}, "refused", "no JSON object"),
+    "a record that is cut": ([*OK_LINES, "{"], {}, "refused", "no JSON object"),
+    "a finished run with a failure": (OK_LINES, {"end": {"ok": 1, "failed": 1}}, "refused", "= (1, 1, 0, 0)"),
+    "a finished run with a refusal": (REFUSED, {}, "refused", "a record that is not ok"),
+}
+
+
+@pytest.mark.parametrize("name", SETS)
+def test_a_set_is_judged_by_its_journal(glb, tmp_path, name):
+    """:func:`~hepkit_renorm.gammaloop_backend.read_set`: records are used only when the last line of the journal says
+    that the run finished and binds the bytes that are read; a run that stopped at a graph gives that graph's record
+    alone; a run without an end gives none, and files that do not fit are refused with the reason."""
+    records, said, state, why = SETS[name]
+    data = _lines(records)
     path = tmp_path / "records.jsonl"
+    path.write_bytes(data)
+    Path(f"{path}.journal").write_bytes(
+        _lines(_journal(data, *said.get("middle", ()), begin=said.get("begin"), end=said.get("end")))
+    )
+    held = glb.read_set(path, ["a", "b"])
+    assert (held.state, sorted(held.records)) == (state, {"finished": ["a", "b"], "stopped": ["b"]}.get(state, []))
+    assert why in held.why and bool(held.why) == (state in ("unfinished", "refused"))
+
+
+def test_a_set_whose_bytes_changed_or_that_has_no_journal(glb, tmp_path):
+    """The table of the test above has the journal over the bytes that are read; here the bytes change after it, by one
+    letter and by a line, and the journal goes."""
+    path, ids = tmp_path / "records.jsonl", ["a", "b"]
+    data = _lines(OK_LINES)
+    journal = Path(f"{path}.journal")
+    assert glb.read_set(path, ids).state == "unfinished"
+    path.write_bytes(data)
+    assert glb.read_set(path, ids).why == "a records file without its journal"
+    *begun, end = _lines(_journal(data, NO_END)).splitlines(keepends=True)
+    for cut in (b"", end[:9], end[:-1]):  # a run that was interrupted, also in its last line
+        journal.write_bytes(b"".join(begun) + cut)
+        assert "did not finish" in glb.read_set(path, ids).why and glb.read_set(path, ids).state == "unfinished"
+    journal.write_bytes(_lines(_journal(data)))
+    assert glb.read_set(path, ids).state == "finished"
+    assert glb.read_set(path, ["a"]).state == "refused"
+    for changed in (data.replace(b'"b"', b'"a"'), data.replace(b'"ok"', b'"oK"'), data + b"\n", data[:-1], b""):
+        path.write_bytes(changed)
+        held = glb.read_set(path, ids)
+        assert held.state == "refused" and "the journal says" in held.why, changed
+    path.unlink()
+    assert "the journal says" in glb.read_set(path, ids).why
+
+
+def test_record_problem(glb):
+    from hepkit_renorm.gammaloop_backend import record_problem
+
     checks = dict.fromkeys(glb.CHECK_FLAGS, False)
     ok = dict(_BASE, id="a", status="ok", gammaloop_id="X", loops=1, keys=[], legs=[], checks=checks, **CERTIFIED)
-    path.write_text(json.dumps(ok) + "\n" + '{"id": "b", "sta')  # a last line cut by a crash
-    records, finished = read_records(path, ["a", "b"])
-    assert list(records) == ["a"] and not finished
-    Path(f"{path}.journal").write_text(json.dumps({"event": "finished"}) + "\n")
-    assert read_records(path, ["a"])[1]
     assert record_problem(ok, "X", 1, 1) is None
     assert record_problem(dict(ok, constant="zero_convergent_root"), "X", 1, 1) is None
     assert "of binary 'X', not 'Y'" in record_problem(ok, "Y", 1, 1)

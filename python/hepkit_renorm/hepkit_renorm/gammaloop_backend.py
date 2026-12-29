@@ -81,14 +81,17 @@ The steps of :meth:`GammaLoopBackend.prepare_many`
    DESIGN_R3 2.5).
 3. The forest: every diagram is a graph set of its own (:data:`SET_SIZE`) with its own directory
    ``<workdir>/sets/<label>`` (``label`` from its id only: the DOT, the records file and its journal), so that a rerun
-   in the same work directory reads every set that has its record, whatever the number of processes. The sets are spread
+   in the same work directory reads every set that a run finished, whatever the number of processes. The sets are spread
    over at most ``processes`` chunks, each one ``gammaloop`` process (:func:`run_gammaloop`, the one place where the
-   binary is called) with the settings :data:`SETTINGS`, under a watchdog: a binary whose journals show no progress for
-   ``graph_timeout`` seconds (a per-graph wall limit) is stopped. The binary ends at the first graph without a value and
-   never continues a run of the direct method; it is started again for the sets it has not begun. A set that it began
-   and left without a record (it died there, or the watchdog stopped it) is not begun again in this run: its graph is
-   ``failed`` (``NoRecord``); a rerun makes such a set afresh. Every record is checked (:func:`record_problem`:
-   schema, binary, run fields, ``loops``, key form, the certificate of its constant, the engine's ``checks``).
+   binary is called) with the settings :data:`SETTINGS`, under a watchdog: a process is stopped when none of the
+   journals of its sets has changed for ``graph_timeout`` seconds (not the binary's own wall limit for each graph,
+   :data:`WALL_LIMIT`). The binary ends at the first graph without a value and never continues a run of the direct
+   method; it is started again for the sets it has not begun. A set that it began and did not finish (it died there, or
+   the watchdog stopped it) is not begun again in this run, and a record that it may hold does not count: its graph is
+   ``failed`` (``NoRecord``); a rerun makes such a set afresh. One place decides whether a set is finished and whether
+   its files are the ones that the run wrote, :func:`read_set`; files that are not are refused (``SetRefused``) and left
+   as they are. Every record is checked (:func:`record_problem`: schema, binary, run fields, ``loops``, key form, the
+   certificate of its constant, the engine's checks).
 4. Translation (watched worker processes): every key of every ``ok`` record, once per diagram; the
    coefficients of the diagrams of one component tuple and one multiplet-level key are added.
 
@@ -169,6 +172,7 @@ __all__ = [
     "DiagramOutcome",
     "GammaLoopBackend",
     "GammaLoopError",
+    "GraphSet",
     "IncompleteClass",
     "canonical_dot",
     "direct_keys",
@@ -176,7 +180,7 @@ __all__ = [
     "binary_exclusions",
     "fixed_defects",
     "gammaloop_capabilities",
-    "read_records",
+    "read_set",
     "record_problem",
     "run_gammaloop",
     "watched_map",
@@ -201,11 +205,12 @@ False)``). The internal-parameter form (``"coefficient_parameters"``) is refused
 (:class:`InsertionModelFormError`): its couplings refer to internal parameters (``C1__N_Nbar_b1__em1``) whose values
 the translator's coupling map does not resolve."""
 
-TRANSLATOR_VERSION = "5"
+TRANSLATOR_VERSION = "6"
 """Changes whenever the translation of a record changes (part of :attr:`GammaLoopBackend.cache_id`). 2: canonical
 relabelling of dummies, locality on values, the record's own loop count. 3: graphs of order ``l >= 2`` (the loop
 factor of the inserted couplings), the record's ``key_form``. 4: the insertion model handed by the caller, the
-enumeration's keys checked against the generated ones. 5: records of the direct method (:data:`KEY_FORM`)."""
+enumeration's keys checked against the generated ones. 5: records of the direct method (:data:`KEY_FORM`). 6: only
+records of a finished run (:func:`read_set`); a value that the cache holds from an earlier version is not used."""
 
 LOOP_FACTOR = 16
 """``16 pi^2`` is ``LOOP_FACTOR * pi^2``: the loop factor ``(16 pi^2)^-l`` an inserted coupling of loop order ``l``
@@ -320,9 +325,9 @@ reject the record (a master integral left symbolic or numerical is not an exact 
 ``coloured_elements_clean`` false (:func:`record_problem`) refuses such a graph before the translator sees it."""
 
 GRAPH_TIMEOUT = 7200.0
-"""Seconds without progress in a binary's journals (no graph started or done) after which the watchdog stops the
-binary (step 3 of the module docstring): a per-graph wall limit. One-loop graphs of the one-family model take at most
-about 260 s on a loaded host (measured)."""
+"""Seconds without a change in any of the journals of one process (no graph started or done) after which the watchdog
+stops it (step 3 of the module docstring). One-loop graphs of the one-family model take at most about 260 s on a loaded
+host (measured)."""
 
 WORKER_TIMEOUT = 3600.0
 """Seconds one generation job (a component tuple) or one translation job (a record) may take in a worker process
@@ -531,37 +536,108 @@ def gammaloop_capabilities(binary: Path | str, scratch: Path | str) -> dict:
     return caps
 
 
-def _journal_events(journal: Path) -> list[dict]:
-    events = []
-    if journal.exists():
-        for x in journal.read_text().splitlines():
-            try:
-                events.append(json.loads(x))
-            except json.JSONDecodeError:
-                pass  # a line cut by a crash
-    return events
+@dataclass(frozen=True)
+class GraphSet:
+    """What a graph set holds, as :func:`read_set` judges it. ``state`` is one of
+
+    * ``"finished"``: the run ended with a value for every graph, and ``records`` holds them all;
+    * ``"stopped"``: the run ended at a graph without a value and is void; ``records`` holds the record of that graph
+      only, which says why;
+    * ``"unfinished"``: no run came to such an end; a rerun makes the set afresh;
+    * ``"refused"``: a run ended here, and the files are not the ones it wrote. They are left as they are.
+
+    ``why`` is the reason of the last two."""
+
+    state: str
+    records: Mapping[str, dict]
+    why: str = ""
 
 
-def _finished(journal: Path) -> bool:
-    return any(e.get("event") == "finished" for e in _journal_events(journal))
+def _json_lines(data: bytes) -> tuple[list[dict | None], bool]:
+    """The lines of ``data`` as JSON objects (``None`` for a line that is none) and whether the last one is whole; a
+    last line that a crash cut is left out."""
+    *lines, rest = data.split(b"\n")
+    out: list[dict | None] = []
+    for line in lines:
+        try:
+            value = json.loads(line)
+        except ValueError:
+            value = None
+        out.append(value if isinstance(value, dict) else None)
+    return out, not rest
 
 
-def read_records(path: Path | str, ids: Sequence[str]) -> tuple[dict[str, dict], bool]:
-    """``({id: record}, finished)``: the records of ``ids`` present in the records file ``path`` (an id without a
-    record is absent; a line cut by a crash is skipped) and whether its journal ``<path>.journal`` has the
-    ``finished`` line (the contract's only success signal)."""
-    path = Path(path)
-    wanted = set(ids)
-    out = {}
-    if path.exists():
-        for line in path.read_text().splitlines():
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(rec, dict) and rec.get("id") in wanted:
-                out[rec["id"]] = rec
-    return out, _finished(Path(f"{path}.journal"))
+def read_set(path: Path | str, ids: Sequence[str]) -> GraphSet:
+    """What the records file ``path`` of the graphs ``ids`` holds: the one place that decides whether a record may be
+    used, for a set that an earlier run left and for one just made.
+
+    A run of the direct method writes its records, and as its last line in the journal ``<path>.journal`` how it ended:
+    ``finished`` with the length and the SHA-256 of the records file, or ``stopped`` with ``void``. Only that line makes
+    a record count: a process that dies between a record and this line leaves a record that nobody has confirmed. So the
+    journal has to begin with this method and this number of graphs and to end with that line; the length and the digest
+    have to be those of the bytes that are parsed here; and there has to be one record for each graph, no other and none
+    twice. (The engine asks for that line and the digest too, before it reads the records of a finished run:
+    ``direct_completion.rs`` of ``feynkit-renorm``.)
+
+    A journal without such a line is the one of a run that was interrupted, and its last line may be cut. A run that an
+    error ends outside of a graph (``error``, ``panic``) names no graph, and its set is unfinished too. Every other stop
+    has to name its graph, and every whole line has to be a JSON object; otherwise the set is refused."""
+    path, wanted = Path(path), set(ids)
+    data = path.read_bytes() if path.exists() else b""
+    journal = Path(f"{path}.journal")
+
+    def refused(why: str) -> GraphSet:
+        return GraphSet("refused", {}, why)
+
+    if not journal.exists():
+        if data:
+            return refused("a records file without its journal")
+        return GraphSet("unfinished", {}, "no run has begun it")
+    events, whole = _json_lines(journal.read_bytes())
+    if None in events:
+        return refused("the journal has a line that is no JSON object")
+    ends = [n for n, e in enumerate(events) if e.get("event") in ("finished", "stopped")]
+    if not ends:
+        return GraphSet("unfinished", {}, "the command did not finish (no 'finished' line)")
+    if ends != [len(events) - 1] or not whole:
+        return refused("the journal has a line behind the one that ends the run")
+    first, last = events[0], events[-1]
+    if (first.get("event"), first.get("lorentz_scheme")) != ("begin", RUN_FIELDS["lorentz_scheme"]):
+        return refused(f"the journal does not begin with a run of the method {RUN_FIELDS['lorentz_scheme']}")
+    if first.get("graphs") != len(wanted):
+        return refused(f"the run was one of {first.get('graphs')!r} graphs, not of {len(wanted)}")
+    stopped = last["event"] == "stopped"
+    if stopped != (last.get("void") is True):
+        return refused(f"the journal ends with {last['event']!r} and void {last.get('void')!r}")
+    if stopped and last.get("reason") in ("error", "panic") and last.get("id") is None:
+        return GraphSet("unfinished", {}, f"the run ended void ({last['reason']!r}) and at no graph")
+    if stopped and not isinstance(last.get("id"), str):
+        return refused(f"the run ended at {last.get('id')!r}, which is no name of a graph")
+    bound = (last.get("records_sha256"), last.get("records_bytes"))
+    timed_out = stopped and last.get("reason") == "wall limit"  # the watchdog's line binds nothing, and gives no value
+    if not timed_out and bound != (hashlib.sha256(data).hexdigest(), len(data)):
+        return refused(
+            f"the records file holds {len(data)} bytes of sha256 {hashlib.sha256(data).hexdigest()}, the journal says "
+            f"{bound[1]!r} bytes of sha256 {bound[0]!r}"
+        )
+    lines, whole = _json_lines(data)
+    if not whole or None in lines:
+        return refused("the records file has a line that is no JSON object")
+    names = [record.get("id") for record in lines]
+    records = {name: record for name, record in zip(names, lines) if isinstance(name, str)}
+    if len(records) != len(names) or not set(records) <= wanted:
+        return refused(f"the records are those of {names}: a graph twice, or one that is not of this set")
+    if stopped:
+        end, status = records.get(last["id"]), "timed_out" if timed_out else last.get("status")
+        if end is None or status == "ok" or end.get("status") != status:
+            return refused(f"the run ended at {last['id']!r} with {status!r}, and the records file does not say so")
+        return GraphSet("stopped", {last["id"]: end})
+    counts = tuple(last.get(name) for name in ("ok", "failed", "refused", "skipped"))
+    if counts != (len(wanted), 0, 0, 0) or set(records) != wanted:
+        return refused(f"(ok, failed, refused, skipped) = {counts} and {len(records)} records for {len(wanted)} graphs")
+    if any(record.get("status") != "ok" for record in records.values()):
+        return refused("a finished run with a record that is not ok")
+    return GraphSet("finished", records)
 
 
 def record_problem(
@@ -652,19 +728,22 @@ def direct_keys(record: Mapping) -> dict[tuple[int, int], str]:
     return out
 
 
-def _outcome(gid: str, record: Mapping | None, finished: bool, problem: str | None, where: str) -> DiagramOutcome:
+def _outcome(gid: str, held: GraphSet, problem: str | None, where: str) -> DiagramOutcome:
+    record = held.records.get(gid)
+    if held.state == "refused":
+        how = "the files are left as they are; the graph is calculated again when the folder is gone"
+        return DiagramOutcome(gid, "rejected", "SetRefused", f"{held.why}; {where}: {how}")
     if record is None:
-        why = "the set finished without it" if finished else "the command did not finish (no 'finished' line)"
-        return DiagramOutcome(gid, "failed", "NoRecord", f"no record: {why}; {where}")
+        why = held.why or "the run ended at another graph"
+        return DiagramOutcome(gid, "failed", "NoRecord", f"no record of a finished run: {why}; {where}")
     if problem is not None:
         return DiagramOutcome(gid, "rejected", "RecordError", problem)
     status = record["status"]
     if status == "refused":
         return DiagramOutcome(gid, "refused", str(record["refusal"]), str(record.get("error", "")))
-    if status == "failed":
-        return DiagramOutcome(gid, "failed", "EngineFailure", str(record.get("error", "")))
-    if status == "timed_out":  # the per-graph wall limit of the binary (announced for the contract after v11)
-        return DiagramOutcome(gid, "failed", "TimedOut", str(record.get("error", "")))
+    if status in ("failed", "timed_out"):  # timed_out: the binary's own wall limit for each graph
+        why = f"{record.get('error', '')}; {where}: a rerun keeps this outcome until the folder is removed"
+        return DiagramOutcome(gid, "failed", "EngineFailure" if status == "failed" else "TimedOut", why)
     return DiagramOutcome(gid, "ok")
 
 
@@ -1001,8 +1080,8 @@ class GammaLoopBackend(LoopBackend):
     command-line binary, ``workdir`` the directory of DOTs, records and logs, ``processes`` the number of worker
     processes (generation, binary, translation), ``classes`` the leg classes prepared together with the first class
     asked for (the driver passes every class of ghost number 0 and 1, so that one parallel batch serves the whole
-    order; default: only the classes asked for), ``graph_timeout`` the per-graph wall limit of the binary's watchdog
-    and ``worker_timeout`` the limit of one generation or translation job (:data:`GRAPH_TIMEOUT`,
+    order; default: only the classes asked for), ``graph_timeout`` the seconds without progress after which a binary is
+    stopped and ``worker_timeout`` the limit of one generation or translation job (:data:`GRAPH_TIMEOUT`,
     :data:`WORKER_TIMEOUT`)."""
 
     def __init__(
@@ -1528,8 +1607,9 @@ class GammaLoopBackend(LoopBackend):
                 path = dots / f"{gid}.dot"
                 if not path.exists():
                     path.write_text(diagrams[gid].dot)
-        todo = [s for s in sets if len(read_records(root / s[0] / "records.jsonl", s[1])[0]) < len(s[1])]
-        for label, _ in todo:  # a set that an earlier run began and left without its record: made afresh
+        held = {label: read_set(root / label / "records.jsonl", ids) for label, ids in sets}
+        todo = [s for s in sets if held[s[0]].state == "unfinished"]
+        for label, _ in todo:  # a set that an earlier run began and did not finish: made afresh
             for name in ("records.jsonl", "records.jsonl.journal"):
                 (root / label / name).unlink(missing_ok=True)
         n = min(self.processes, len(todo))
@@ -1546,12 +1626,11 @@ class GammaLoopBackend(LoopBackend):
         if chunks:
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunks)) as pool:
                 list(pool.map(lambda chunk: self._run_chunk(chunk, root, settings), chunks))
+            held.update((label, read_set(root / label / "records.jsonl", ids)) for label, ids in todo)
         out: dict[str, dict] = {}
         for label, ids in sets:
-            path = root / label / "records.jsonl"
-            records, finished = read_records(path, ids)
             for gid in ids:
-                rec = records.get(gid)
+                rec = held[label].records.get(gid)
                 problem = (
                     None
                     if rec is None
@@ -1559,7 +1638,7 @@ class GammaLoopBackend(LoopBackend):
                         rec, self.gammaloop_id, diagrams[gid].loops, self._ghosts(diagrams[gid].fields), self.run_fields
                     )
                 )
-                outcomes[gid] = _outcome(gid, rec, finished, problem, f"set {root / label}")
+                outcomes[gid] = _outcome(gid, held[label], problem, f"set {root / label}")
                 if outcomes[gid].status == "ok":
                     try:
                         self._element_records(diagrams[gid], rec)
