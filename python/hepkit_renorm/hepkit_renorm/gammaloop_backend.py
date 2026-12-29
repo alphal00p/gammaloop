@@ -205,12 +205,13 @@ False)``). The internal-parameter form (``"coefficient_parameters"``) is refused
 (:class:`InsertionModelFormError`): its couplings refer to internal parameters (``C1__N_Nbar_b1__em1``) whose values
 the translator's coupling map does not resolve."""
 
-TRANSLATOR_VERSION = "6"
+TRANSLATOR_VERSION = "7"
 """Changes whenever the translation of a record changes (part of :attr:`GammaLoopBackend.cache_id`). 2: canonical
 relabelling of dummies, locality on values, the record's own loop count. 3: graphs of order ``l >= 2`` (the loop
 factor of the inserted couplings), the record's ``key_form``. 4: the insertion model handed by the caller, the
 enumeration's keys checked against the generated ones. 5: records of the direct method (:data:`KEY_FORM`). 6: only
-records of a finished run (:func:`read_set`); a value that the cache holds from an earlier version is not used."""
+records of a finished run (:func:`read_set`). 7: the loop normalisation of a run and the highest pole of a record are
+checked (:data:`RUN_FIELDS`, :func:`direct_keys`). A value that the cache holds from an earlier version is not used."""
 
 LOOP_FACTOR = 16
 """``16 pi^2`` is ``LOOP_FACTOR * pi^2``: the loop factor ``(16 pi^2)^-l`` an inserted coupling of loop order ``l``
@@ -311,11 +312,14 @@ RUN_FIELDS: Mapping[str, object] = {
     "record_level": "elements",
     "depth_margin": 0,
     "max_split_gammas": MAX_SPLIT_GAMMAS,
+    "barred_line_indices": None,
+    "loop_normalisation": {"normalization": "MSbar", "additional_normalization": "-1", "loop_ratio": "-1"},
 }
 """The run fields of a record for the command this back-end runs with :data:`SETTINGS`: a record with another value is
 not used. ``couplings``: the direct method writes them in the model's input parameters. ``external_space``: named only
-when a run drops the hatted parts of the external legs, which the poles of this back-end keep. A back-end adds
-``loop_momentum_rule`` (:data:`LOOP_MOMENTUM_RULE_OPTION`)."""
+when a run drops the hatted parts of the external legs, which the poles of this back-end keep. ``barred_line_indices``:
+named only when a run sets this option of the scheme. ``loop_normalisation``: the factor of each loop, which the
+translation takes for granted. A back-end adds ``loop_momentum_rule`` (:data:`LOOP_MOMENTUM_RULE_OPTION`)."""
 
 CHECK_FLAGS = ("auxiliary_mass", "logarithm", "master_constant", "float")
 """The engine's flags of a graph's pole keys (record field ``checks``, contract v10). ``master_constant`` and ``float``
@@ -728,9 +732,10 @@ def record_problem(
 def direct_keys(record: Mapping) -> dict[tuple[int, int], str]:
     """The keys of a one-loop record of the direct method under the package's names (module docstring): the pole
     ``eps^-k`` as ``(0, k)``, the constant ``k = 0`` as ``(1, 1)``. Raises
-    :class:`~hepkit_renorm.extraction.RecordError` for a key with a power of a tag, a positive power of ``eps``, a power
-    that is not a whole number, a key named twice, a constant that the record does not certify as ``complete``, and any
-    key under the certificate ``zero_convergent_root``, which says that poles and constant are zero."""
+    :class:`~hepkit_renorm.extraction.RecordError` for a key with a power of a tag, a positive power of ``eps``, a pole
+    of a higher power than the record has ``loops``, a power that is not a whole number, a key named twice, a constant
+    that the record does not certify as ``complete``, and any key under the certificate ``zero_convergent_root``, which
+    says that poles and constant are zero."""
     out: dict[tuple[int, int], str] = {}
     for x in record["keys"]:
         r, k = x.get("r"), x.get("k")
@@ -738,7 +743,7 @@ def direct_keys(record: Mapping) -> dict[tuple[int, int], str]:
         if (
             (type(r), type(k)) != (int, int)
             or r != 0
-            or k < 0
+            or not 0 <= k <= record["loops"]
             or name in out
             or record["constant"] == "zero_convergent_root"
             or (k == 0 and record["constant"] != "complete")
@@ -1747,10 +1752,11 @@ class GammaLoopBackend(LoopBackend):
     # ------------------------------------------------------------------ translation
     def translate(self, record: Mapping, diagram: _Diagram) -> dict[tuple[int, int], Expression]:
         """The package's ``c[r, k]`` of one record (module docstring, step 4), labelled by the standard legs of the
-        class: the keys under the package's names (:func:`direct_keys`) divided by the factor of the record's own loop
-        count (:func:`~hepkit_renorm.extraction.record_loops`, which must be the generated graph's, one), translated
-        after a canonical relabelling of dummies, the local part kept and the coefficient of every logarithm or
-        auxiliary mass required to vanish as a value (:class:`~hepkit_renorm.extraction.NonLocalKey` otherwise).
+        class. The record has to be one that :func:`record_problem` admits: the caller asks that, not this method. The
+        keys under the package's names (:func:`direct_keys`) are divided by the factor of the record's own loop count
+        (:func:`~hepkit_renorm.extraction.record_loops`, which must be the generated graph's, one) and translated after
+        a canonical relabelling of dummies; the local part is kept, and the coefficient of every logarithm or auxiliary
+        mass is required to vanish as a value (:class:`~hepkit_renorm.extraction.NonLocalKey` otherwise).
         ``c[1, 1]``, the constant, is projected to four dimensions: it is the complete finite part in ``D = 4`` only.
         Idenso's own Levi-Civita tensor is refused: a record has ``levi_civita`` (key form :data:`KEY_FORM`)."""
         loops = record_loops(record, diagram.loops)

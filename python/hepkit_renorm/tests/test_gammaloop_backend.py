@@ -253,6 +253,8 @@ for command in [c.strip() for c in commands]:
             sys.exit(status)
 '''
 
+NORMALISATION = {"normalization": "MSbar", "additional_normalization": "-1", "loop_ratio": "-1"}
+
 _BASE = {
     "schema": "gammaloop.renormalize.record/1",
     "lorentz_scheme": "bmhv_direct",
@@ -261,6 +263,7 @@ _BASE = {
     "record_level": "elements",
     "depth_margin": 0,
     "max_split_gammas": 1000,
+    "loop_normalisation": NORMALISATION,
 }
 """The run fields of the recorded records, which the files leave out; the stand-in adds ``loop_momentum_rule`` as its
 command line sets it."""
@@ -1151,6 +1154,8 @@ def test_a_diagram_whose_odd_slots_are_undetermined_is_rejected_by_name(
         ({"loop_momentum_rule": False}, "RecordError", "run field loop_momentum_rule"),
         ({"max_split_gammas": 12}, "RecordError", "run field max_split_gammas"),
         ({"depth_margin": 1}, "RecordError", "run field depth_margin"),
+        ({"barred_line_indices": True}, "RecordError", "run field barred_line_indices"),
+        ({"loop_normalisation": {**NORMALISATION, "loop_ratio": "1"}}, "RecordError", "'loop_ratio': '1'"),
         ({"key_form": "bmhv_blocks/2"}, "RecordError", "key form 'bmhv_blocks/2'"),
         ({"key_form": None}, "RecordError", "key form None"),
         ({"constant": "complete"}, "RecordError", "constant 'complete' of a graph of ghost number 0"),
@@ -1836,12 +1841,13 @@ def test_record_problem(glb):
 
 def test_direct_keys_name_the_poles_and_the_constant(glb):
     """``k >= 1`` is the pole ``c[0, k]``, ``k = 0`` the constant ``c[1, 1]``; a missing constant stays missing (zero
-    under the certificate ``complete``). A power is a whole number, and the certificate ``zero_convergent_root`` has no
-    key at all."""
+    under the certificate ``complete``). A power is a whole number and not above the number of loops, and the
+    certificate ``zero_convergent_root`` has no key at all."""
     from hepkit_renorm.extraction import RecordError
 
     def record(*keys, constant="complete"):
-        return {"id": "a", "constant": constant, "keys": [{"r": r, "k": k, "value": v} for r, k, v in keys]}
+        keys = [{"r": r, "k": k, "value": v} for r, k, v in keys]
+        return {"id": "a", "loops": 2, "constant": constant, "keys": keys}
 
     assert glb.direct_keys(record((0, 1, "x"), (0, 0, "y"))) == {(0, 1): "x", (1, 1): "y"}
     assert glb.direct_keys(record((0, 2, "x"))) == {(0, 2): "x"}
@@ -1850,6 +1856,7 @@ def test_direct_keys_name_the_poles_and_the_constant(glb):
     for bad in (
         record((1, 1, "x")),
         record((0, -1, "x")),
+        record((0, 3, "x")),
         record((0, 1, "x"), (0, 1, "y")),
         record((0, 0, "x"), constant="zero_convergent_root"),
         record((0, 1, "x"), constant="zero_convergent_root"),
