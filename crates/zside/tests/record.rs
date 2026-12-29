@@ -16,7 +16,7 @@ const VECTOR_SHA256: &str = "57df0e2388ce42947473af1639ec8a29907ce6a8ca140431a88
 /// `src/second_decider.rs` with the three-loop extensions (E1 to E5 and the witness label), the bracket rule for
 /// mixed numbers, the momentum in a slot of the epsilon, the number of generations, the row labels and the constant
 /// `3^(1/2)*HI(1,0,om1)`.
-const DECIDER_SHA256: &str = "1a0dbb4a4b23d1b4579bec5ac9f70b03b55707dfe6c36029e2492083510f3fde";
+const DECIDER_SHA256: &str = "741c95f25e118840aac164bce7068c937acab71290cb97fc5cbfdf631f743b46";
 const ZETA3_VECTOR: &str = include_str!("vectors/record_zeta3.json");
 const ZETA3_VECTOR_SHA256: &str = "0771f5f2b8d01a7eb782cda0765cb4d4bf4852618266177c236603db4cd98bb4";
 const MOMENTUM_VECTOR: &str = include_str!("vectors/record_momentum.json");

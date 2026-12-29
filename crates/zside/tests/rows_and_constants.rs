@@ -1,5 +1,5 @@
 //! The rules E8 and E9 of the decider together: the constant `3^(1/2)*HI(1,0,om1)` of massive integrals, and the number
-//! of generations with the row labels.
+//! of generations with the row labels; and the refusal of two labels of one vertex.
 
 use serde_json::Value;
 use zside::second_decider::{
@@ -59,6 +59,24 @@ fn refused(what: &str, text: &str, name: &str) {
 /// `first X - second X'`: zero exactly if the two products of scalars are the same.
 fn difference(first: &str, second: &str) -> String {
     format!("{first}*{}+-1*{second}*{}", x(0), x(5))
+}
+
+#[test]
+fn two_labels_of_one_vertex_are_refused() {
+    let with = |rows: &[String]| format!("{}*{}", rows.join("*"), x(0));
+    for rows in [[lab(18, 3), lab(19, 3)], [lab(19, 3), lab(18, 3)], [lab(0, 0), lab(1, 0)]] {
+        refused("two rows of one vertex", &with(&rows), "Scalar");
+    }
+    let both = with(&[lab(1, 6), lab(2, 6)]);
+    refused("with the constant and N_g", &format!("{GENERATIONS}*{ROOT3}*{POLYLOG}*{both}"), "Scalar");
+    refused("the third label is of the first one's vertex", &with(&[lab(1, 2), lab(1, 3), lab(4, 2)]), "Scalar");
+    refused("the same label twice", &with(&[lab(18, 3), lab(18, 3)]), "Scalar");
+    refused("three vertices", &with(&[lab(1, 2), lab(1, 3), lab(1, 4)]), "Limit");
+    // two vertices, with the same first number or not; and the two rows of one vertex in two terms
+    not_shown_zero("two vertices", &with(&[lab(18, 3), lab(18, 5)]));
+    not_shown_zero("two vertices", &with(&[lab(18, 3), lab(19, 5)]));
+    let (first, second) = (difference(&lab(1, 6), &lab(1, 6)), difference(&lab(2, 6), &lab(2, 6)));
+    zero("both rows, each zero", &format!("{first}+{second}"));
 }
 
 #[test]
@@ -322,6 +340,7 @@ fn two_labels_of_two_vertices_beside_both_constants_and_n_g() {
         let changed = format!("{ROOT3}*{POLYLOG}*{GENERATIONS}*{other}*{}", lab(2, 7));
         not_shown_zero(&other, &difference(&all, &changed));
     }
+    refused("a second row of one vertex", &format!("{all}*{}*{}", lab(3, 7), x(0)), "Scalar");
 }
 
 /// The power of the root is bounded like that of every scalar, written at once or as a product, alone or not.
@@ -343,14 +362,16 @@ fn the_largest_power_of_the_root() {
     }
 }
 
-/// `decide_terms` holds the rules of a term too: a label twice, and labels in brackets.
+/// `decide_terms` holds the rules of a term too: two labels of one vertex, and labels in brackets.
 #[test]
 fn a_list_of_terms_is_held_to_the_same_rules() {
     let (a, b) = (lab(1, 6), lab(2, 6));
     let (one, two) = (format!("{a}*{}", x(0)), format!("-1*{b}*{}", x(5)));
     for (what, factor, name) in [
-        ("one label twice", format!("{a}*{a}"), "Scalar"),
-        ("one label twice, with the constants and N_g", format!("{a}*{ROOT3}*{POLYLOG}*{GENERATIONS}*{a}"), "Scalar"),
+        ("two labels of one vertex", format!("{a}*{b}"), "Scalar"),
+        ("the other order", format!("{b}*{a}"), "Scalar"),
+        ("with the constants and N_g", format!("{a}*{ROOT3}*{POLYLOG}*{GENERATIONS}*{b}"), "Scalar"),
+        ("two labels of one vertex in brackets", format!("({a})*({b})"), "Head"),
         ("two labels of two vertices in brackets", format!("({a})*({})", lab(2, 7)), "Head"),
         ("one of two in brackets", format!("{a}*({})", lab(2, 7)), "Head"),
         ("both in one pair of brackets", format!("({a}*{b})"), "Head"),
@@ -364,7 +385,7 @@ fn a_list_of_terms_is_held_to_the_same_rules() {
             }
         }
     }
-    // two labels in two terms of the list do not cancel
+    // the two rows of one vertex in two terms of the list are no clash, and they do not cancel
     match decide_terms(&[&one, &two]) {
         SecondDecision::NonZero(w) => assert!(!w.admitted, "{w}"),
         other => panic!("{other}"),

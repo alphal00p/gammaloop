@@ -31,7 +31,7 @@ const RETAINED: (&str, &str) =
     ("../../zside/tests/vectors/record_zero.json", "57df0e2388ce42947473af1639ec8a29907ce6a8ca140431a88b3cfe3299e160");
 const RETAINED_SIDE: (&str, &str) = (
     "fixtures/retained_erasure/verdicts_zero.jsonl",
-    "e0c009fd99a64060d535710318608300476e3511165e494c58d9e3cc4cb847d5",
+    "f18077236d6850d7b1b2855d4a8113af2406f6a57acf64629367737394a768bf",
 );
 /// A full commit as the contraction tool's.
 const TOOL_COMMIT: &str = "3889d58e7c2f4edc5f21749c8b4d06528adc3f81";

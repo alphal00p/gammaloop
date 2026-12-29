@@ -62,9 +62,9 @@
 //! `UFO::{}::lab(a,b)`, `a` and `b` canonical decimals below [`MAX_LABEL`], names a row of a vertex rule (`a` the
 //! structure of colour or weak indices, `b` the vertex of the graph that brings it). Each pair `(a,b)` is a formal
 //! variable of its own: no label is set to 1 and no two different labels are identified. A term has at most
-//! [`MAX_ROW_LABELS`] labels, all different and each to the first power (two vertices of a graph may each bring one).
-//! Refused by name: a power of a label, the same label twice in a term, one label more, another number of arguments,
-//! another spelling of a decimal.
+//! [`MAX_ROW_LABELS`] labels, each to the first power and with different `b`: a vertex brings one row, two vertices may
+//! each bring one. Refused by name: a power of a label, the same label twice in a term, two labels with the same `b`,
+//! one label more, another number of arguments, another spelling of a decimal.
 //!
 //! ZERO stays a proof: it is the vanishing of the coefficient of every power of `N_g` and of every product of labels,
 //! so the sum vanishes for every number of generations and row by row, whatever commuting objects the labels stand for.
@@ -214,8 +214,8 @@ pub enum SecondRefusal {
     /// A factor whose head is not admitted (an unknown tensor, a vector, a metric, a hatted object, `gamma5`, ...).
     Head(String),
     /// A scalar outside the declared table, or an unsupported power (of a tensor, a fractional or symbolic power, a
-    /// non-positive power of a scalar other than `pi`, an inverse), or a row label twice, with a power or not of the
-    /// form `lab(a,b)`.
+    /// non-positive power of a scalar other than `pi`, an inverse), or a row label twice, with a power, beside another
+    /// one of the same vertex or not of the form `lab(a,b)`.
     Scalar(String),
     /// A slot of the wrong representation, dimension or arity.
     Slot(String),
@@ -1106,6 +1106,9 @@ fn read_term(text: &str) -> Result<Term, SecondRefusal> {
         if let Some(row) = row_label(factor)? {
             if rows.contains(&row) {
                 return Err(SecondRefusal::Scalar(format!("a row label twice in a term: {factor}")));
+            }
+            if rows.iter().any(|(_, vertex)| *vertex == row.1) {
+                return Err(SecondRefusal::Scalar(format!("two row labels of one vertex in a term: {factor}")));
             }
             if rows.len() == MAX_ROW_LABELS {
                 return Err(SecondRefusal::Limit(format!(

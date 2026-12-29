@@ -47,9 +47,9 @@ use symbolica::atom::AtomView;
 /// The sha256 of the record vector `crates/zside/tests/vectors/record_zero.json`.
 const RECORD_SHA256: &str = "57df0e2388ce42947473af1639ec8a29907ce6a8ca140431a88b3cfe3299e160";
 /// The sha256 of the side file.
-const SIDE_SHA256: &str = "e0c009fd99a64060d535710318608300476e3511165e494c58d9e3cc4cb847d5";
+const SIDE_SHA256: &str = "f18077236d6850d7b1b2855d4a8113af2406f6a57acf64629367737394a768bf";
 /// The sha256 of `crates/zside/src/second_decider.rs` the side file states.
-const DECIDER_SHA256: &str = "1a0dbb4a4b23d1b4579bec5ac9f70b03b55707dfe6c36029e2492083510f3fde";
+const DECIDER_SHA256: &str = "741c95f25e118840aac164bce7068c937acab71290cb97fc5cbfdf631f743b46";
 /// The sha256 of an earlier text of the decider, before its rule for the constant `3^(1/2)*HI(1,0,om1)`.
 const FORMER_DECIDER_SHA256: &str = "739849044b5b3e030262af98b0dd130890370e3c359e197275c8645495f7f6f8";
 /// The record's engine build (`gammaloop_id`).
@@ -602,7 +602,7 @@ fn an_element_unclean_for_another_reason_is_refused() {
 /// and four of its element 0, the whole graph, each group with an external momentum, in one term in the epsilon.
 const MOMENTUM_RECORD_SHA256: &str = "ccf40498d0d4b1816cc3e5a297bc99256e10b1d0410400a0c0b0e1805d2426f6";
 /// The sha256 of its side file.
-const MOMENTUM_SIDE_SHA256: &str = "3628eae96d0cac30a8a1b178d2e9fd7ac0b386e7d02877429e63b102a1ba59e6";
+const MOMENTUM_SIDE_SHA256: &str = "49113df3aad80dc51df6d5fc6887e26f2fb3b5e913985d83d3f946b833d01a8e";
 
 fn momentum_record() -> Value {
     let bytes = vector("record_momentum.json");
