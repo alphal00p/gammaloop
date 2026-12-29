@@ -214,7 +214,9 @@ anchor = "impl Integrated<'_> {"
 # Reviewed 2026-12-29, one reading, no test: read whole. The statements on
 # poles, finite parts and restored slots hold. New and now in the note:
 # pieces, and the refused names.
-digest = "e040bb3830f63ba1e5d26eeaae74b3b9dd4a8231"
+# Reviewed 2026-12-29: a doubled word is gone from a comment; the code is the
+# same.
+digest = "77f799c02c793bbb2e41334380f642fb2df9938c"
 
 [[section.note]]
 id = "spenso-parsing-flow"
