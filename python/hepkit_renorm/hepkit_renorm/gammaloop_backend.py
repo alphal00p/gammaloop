@@ -544,8 +544,9 @@ class GraphSet:
     * ``"stopped"``: the run ended at a graph without a value and is void; ``records`` holds the record of that graph
       only, which says why;
     * ``"unfinished"``: no run came to such an end; a rerun makes the set afresh;
-    * ``"refused"``: the files are not the ones that a run wrote, or the folder is none that a run makes
-      (:func:`_blocked`). Everything is left as it is.
+    * ``"refused"``: the files fail the checks of :func:`read_set`, or the folder fails those of :func:`_left_over`.
+      Everything in it is left as it is. (If the folder of another set is reached through a link in this one, that set
+      still runs in its own folder.)
 
     ``why`` is the reason of the last two."""
 
@@ -641,17 +642,25 @@ def read_set(path: Path | str, ids: Sequence[str]) -> GraphSet:
     return GraphSet("finished", records)
 
 
-def _blocked(folder: Path) -> str:
-    """Why a set cannot run again in ``folder`` (empty if it can): the folder or its ``dots`` is a link or no folder, or
-    an entry ``*.dot``, which `import graphs` would read, is a folder."""
+def _left_over(folder: Path) -> tuple[str, list[Path]]:
+    """What an earlier run left in the ``dots`` of a set that has to run in ``folder``: ``(why it cannot, entries)``.
+    The entries are those that `import graphs` would read: a name with the ending ``.dot``, which the name ``.dot``
+    alone has not. The set cannot run (the first text is not empty) if the folder or its ``dots`` is a link or no
+    folder, if ``dots`` cannot be listed, or if one of the entries is a folder."""
     dots = folder / "dots"
     for path in (folder, dots):
         if path.is_symlink() or (path.exists() and not path.is_dir()):
-            return f"{path} is a link or no folder"
-    for path in dots.glob("*.dot"):
+            return f"{path} is a link or no folder", []
+    try:
+        entries = [path for path in dots.iterdir() if path.suffix == ".dot"]
+    except FileNotFoundError:
+        return "", []
+    except OSError as error:
+        return f"{dots} cannot be listed: {error}", []
+    for path in entries:
         if path.is_dir() and not path.is_symlink():
-            return f"{path} is a folder"
-    return ""
+            return f"{path} is a folder", []
+    return "", entries
 
 
 def record_problem(
@@ -1615,19 +1624,23 @@ class GammaLoopBackend(LoopBackend):
         sets = self._sets(diagrams)
         root = self.workdir / "sets"
         held = {label: read_set(root / label / "records.jsonl", ids) for label, ids in sets}
+        old: dict[str, list[Path]] = {}
         for label, _ in sets:  # asked for every set before anything is removed
-            if held[label].state == "unfinished" and (why := _blocked(root / label)):
-                held[label] = GraphSet("refused", {}, why)
+            if held[label].state == "unfinished":
+                why, old[label] = _left_over(root / label)
+                if why:
+                    held[label] = GraphSet("refused", {}, why)
         todo = [s for s in sets if held[s[0]].state == "unfinished"]
         for label, ids in todo:  # nothing that an earlier run left is used, its DOT files neither
             for name in ("records.jsonl", "records.jsonl.journal"):
                 (root / label / name).unlink(missing_ok=True)
             dots = root / label / "dots"
             dots.mkdir(parents=True, exist_ok=True)
-            for old in list(dots.glob("*.dot")):  # `import graphs` reads these entries only; anything else stays
-                old.unlink()
+            for path in old[label]:  # `import graphs` reads these entries only; anything else stays
+                path.unlink()
             for gid in ids:
-                (dots / f"{gid}.dot").write_text(diagrams[gid].dot)
+                with open(dots / f"{gid}.dot", "x") as file:  # nothing that is still there is written over
+                    file.write(diagrams[gid].dot)
         n = min(self.processes, len(todo))
         chunks: list[list[tuple[str, list[str]]]] = [[] for _ in range(n)]
         loads = [0] * n

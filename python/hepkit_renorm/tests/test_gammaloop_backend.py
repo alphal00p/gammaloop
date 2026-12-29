@@ -195,7 +195,7 @@ def renormalize(dots, path, rule):
         print("refused: DirectRecordsExist", file=sys.stderr)
         return 1
     path.touch()
-    graphs = sorted(Path(dots).glob("*.dot"))
+    graphs = sorted(p for p in Path(dots).iterdir() if p.suffix == ".dot")  # as the binary: not the name ".dot"
     begin = {{"lorentz_scheme": cfg["base"]["lorentz_scheme"], "gammaloop_id": cfg["gammaloop_id"]}}
     put(journal, {{"event": "begin", "graphs": len(graphs), **begin}})
     ok, digest, size = 0, hashlib.sha256(), 0
@@ -1367,16 +1367,40 @@ def _unfinished(glb, tree, stand_in, tmp_path):
 
 
 def test_what_lies_beside_the_dot_files_of_a_set_stays(split, tree, glb, stand_in, tmp_path):
-    """A note and a folder with files of its own lie beside the DOT file of a set that did not finish: they are there
-    after the next run, which gives the value."""
+    """A note, a file whose whole name is ``.dot`` and a folder with files of its own lie beside the DOT file of a set
+    that did not finish: they are there after the next run, which gives the value. A file ``.another.dot``, which the
+    binary would read, is gone."""
     recs, records, path = _unfinished(glb, tree, stand_in, tmp_path)
-    kept = [path.with_name("notes.txt"), path.parent / "more" / "notes.txt", path.parent / "more" / "another.dot"]
-    kept[1].parent.mkdir()
-    for k, p in enumerate(kept):
-        p.write_text(f"text {k}")
+    names = ("notes.txt", ".dot", "more/notes.txt", "more/another.dot")
+    kept = [path.parent / name for name in names]
+    kept[2].parent.mkdir()
+    for p in (*kept, path.with_name(".another.dot")):
+        p.write_text(f"text of {p.name}")
     again = backend_for(glb, tree, stand_in, tmp_path, [("B", "gh_B")], records)
     assert len(again.prepare_many(recs, tree[0])) == len(recs) and not again.incomplete()
-    assert [p.read_text() for p in kept] == ["text 0", "text 1", "text 2"]
+    assert [p.read_text() for p in kept] == [f"text of {p.name}" for p in kept]
+    assert {p.name for p in path.parent.iterdir()} == {path.name, "notes.txt", ".dot", "more"}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the rights of a folder do not bind this user")
+def test_a_set_whose_dot_files_cannot_be_listed_is_refused(split, tree, glb, stand_in, tmp_path):
+    """The folder of the DOT files of a set that did not finish may be written and not listed, and under the name of its
+    DOT file stands a link to a note elsewhere. The next run refuses the graph by name before anything is removed, and
+    the note keeps its text."""
+    recs, records, path = _unfinished(glb, tree, stand_in, tmp_path)
+    note = tmp_path / "note.txt"
+    note.write_text("text")
+    path.unlink()
+    path.symlink_to(note)
+    files = {p: p.read_bytes() for p in path.parents[1].iterdir() if p.is_file()}
+    path.parent.chmod(0o300)
+    try:
+        with pytest.raises(glb.IncompleteClass, match="SetRefused.*cannot be listed"):
+            backend_for(glb, tree, stand_in, tmp_path, [("B", "gh_B")], records).prepare_many(recs, tree[0])
+    finally:
+        path.parent.chmod(0o700)
+    assert note.read_text() == "text" and path.is_symlink()
+    assert len(files) == 2 and {p: p.read_bytes() for p in files} == files
 
 
 @pytest.mark.parametrize("what", ["linked dots", "linked set", "dots is a file", "a DOT entry is a folder"])
