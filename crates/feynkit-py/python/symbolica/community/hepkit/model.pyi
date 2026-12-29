@@ -870,11 +870,13 @@ class Model:
 
         Each particle's mass parameter becomes exactly zero, so its antiparticle
         and every particle sharing that parameter, such as a Goldstone boson
-        sharing its gauge boson's mass, become massless too. Independent widths
-        and Yukawa couplings keep their values; values that depend on a zeroed
-        mass are cleared and ``recompute_with`` evaluates them again. Models
-        with covariant massive cut multiplets (such as the Standard Model ``Z``
-        and ``W`` bosons) reject zeroing their masses.
+        sharing its gauge boson's mass, become massless too. A mass that is
+        defined as the root of a parameter, as for ``mass_squared`` in a model file, is
+        zeroed through that parameter, also in the couplings and in other masses.
+        Independent widths and Yukawa couplings keep their values; values that depend on
+        a zeroed mass are cleared and ``recompute_with`` evaluates them again. Models with
+        covariant massive cut multiplets (such as the Standard Model ``Z`` and ``W``
+        bosons) reject zeroing their masses.
 
         Examples
         --------

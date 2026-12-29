@@ -332,6 +332,34 @@ fn real_parameter_preserves_complex_scalar_norms() {
     assert_eq!(norm.expand(), Atom::num(5));
 }
 
+/// `sqrt_X` is declared real. A line contains its square, so its adjoint is right for both signs.
+#[test]
+fn the_adjoint_of_a_line_takes_its_squared_mass_as_real() {
+    let mut definition: Value = serde_json::from_str(&Model::phi3().to_json().unwrap()).unwrap();
+    definition["schema_version"] = json!(2);
+    definition["parameters"][1]["name"] = json!("m2");
+    definition["particles"][0]["mass"] = json!("ZERO");
+    definition["particles"][0]["mass_squared"] = json!("m2");
+    definition["propagators"][0]["denominator"] = json!("P^2-m2");
+    let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+    let diagram = FeynmanDiagram::from_dot(
+        Arc::clone(&model),
+        r#"digraph { edge [particle="phi"]; ext [style=invis];
+            ext -> a; ext -> a; a -> b; b -> ext; b -> ext; }"#,
+    )
+    .unwrap();
+    let line = Amplitude::from_diagram(diagram).unwrap();
+    let adjoint = line.conjugate().unwrap().expression().unwrap();
+    let adjoint = model.expand_parameters(adjoint.expression()).unwrap();
+    // The line is 1/(p^2 - sqrt_m2^2). Its adjoint is 1/(p^2 - m2), because p^2 and m2 are real.
+    let root = Atom::var(symbol!("UFO::sqrt_m2"));
+    let expected = (line.expression().unwrap().expression())
+        .replace(root.pow(2))
+        .with(Atom::var(symbol!("UFO::m2")));
+    assert!(expected.contains_symbol(symbol!("UFO::m2")));
+    assert_eq!(adjoint, expected);
+}
+
 #[test]
 fn explicit_reality_assumptions_are_literal_expressions() {
     let real = parse!("amplitude_reality_test::r_");

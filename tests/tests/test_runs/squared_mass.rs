@@ -1,17 +1,21 @@
-//! A squared mass that is negative: the mass is an internal parameter with the expression `X^(1/2)`.
+//! A mass that is stated by its square: an internal parameter with the expression `X^(1/2)`.
 
 use super::*;
 use feynkit_model::Model;
+use gammaloop_api::StateLoadOption;
 use gammaloop_api::commands::Commands;
+use gammaloop_api::commands::renormalize::Renormalize;
+use gammaloop_api::state::ProcessListExt;
 use gammaloop_integration_tests::{CLIState, SERIAL_TEST_LOCK};
-use gammalooprs::utils::GS;
+use gammalooprs::{utils::GS, uv::ApproximationType};
 use serde_json::json;
-use std::f64::consts::PI;
+use std::f64::consts::{LN_2, PI};
 use std::fs;
 use std::str::FromStr;
 use symbolica::{
     atom::{Atom, AtomCore},
     domains::float::{Complex as NumericalComplex, Float, RealLike},
+    parse, symbol,
 };
 
 /// The scalar `phi` with its mass as the internal parameter `mass = m2^(1/2)`.
@@ -383,5 +387,409 @@ fn only_an_evaluation_with_pysecdec_refuses_a_negative_squared_mass_in_a_symboli
         assert!(error.contains(part), "no {part} in: {error}");
     }
     clean_test(&cli.cli_settings.state.folder);
+    Ok(())
+}
+
+/// A scalar `S` and a vector `V` with the squared mass `m2`, which is also in a coupling, and a
+/// scalar `h` with the ordinary mass `mh`. The parameter `c` has the value of `1/m2`.
+fn squared_mass(m2: f64) -> JsonValue {
+    let parameter = |name: &str, code: usize, value: f64| {
+        json!({
+            "name": name, "lhablock": "MASS", "lhacode": [code], "nature": "external",
+            "parameter_type": "real", "value": [value, 0.0], "expression": null
+        })
+    };
+    let particle = |pdg: i64, name: &str, spin: i64| {
+        json!({
+            "pdg_code": pdg, "name": name, "antiname": name, "spin": spin, "color": 1,
+            "mass": "ZERO", "mass_squared": "m2", "width": "ZERO", "texname": name,
+            "antitexname": name, "charge": 0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0
+        })
+    };
+    let line = |particle: &str, numerator: &str, squared: &str| {
+        json!({
+            "name": format!("{particle}_line"), "particle": particle, "numerator": numerator,
+            "denominator": format!("P(idx(1,1))^2-{squared}")
+        })
+    };
+    let coupling = |name: &str, expression: &str| {
+        let orders = json!([["QED", 1]]);
+        json!({"name": name, "expression": expression, "orders": orders, "value": null})
+    };
+    let rule = |name: &str, particles: &[&str], structure: &str, coupling: &str| {
+        json!({
+            "name": name, "particles": particles, "color_structures": ["1"],
+            "lorentz_structures": [structure], "couplings": [[coupling]], "grassmann_order": []
+        })
+    };
+    let mut h = particle(25, "h", 1);
+    h["mass"] = json!("mh");
+    h.as_object_mut().unwrap().remove("mass_squared");
+    json!({
+        "schema_version": 2, "name": "squared_mass", "restriction": null,
+        "orders": [{"name": "QED", "expansion_order": 99, "hierarchy": 1}],
+        "parameters": [
+            {"name": "ZERO", "lhablock": null, "lhacode": null, "nature": "internal",
+             "parameter_type": "real", "value": [0.0, 0.0], "expression": null},
+            parameter("m2", 1, m2), parameter("mh", 2, 1.0), parameter("g", 3, 1.0),
+            parameter("c", 4, 1.0 / m2)
+        ],
+        "particles": [particle(9000001, "S", 1), particle(9000002, "V", 3), h],
+        "propagators": [
+            line("S", "1𝑖", "m2"),
+            line("V", "-1𝑖*(Metric(idx(1,1),idx(1,2))-P(idx(1,1))*P(idx(1,2))/m2)", "m2"),
+            line("h", "1𝑖", "mh^2")
+        ],
+        "lorentz_structures": [
+            {"name": "ONE", "spins": [1, 1, 1], "structure": "1"},
+            {"name": "METRIC", "spins": [3, 3, 1], "structure": "Metric(idx(1,1),idx(1,2))"},
+            {"name": "MOMENTUM", "spins": [3, 1, 1], "structure": "P(idx(1,1),idx(1,2))"},
+            {"name": "OUTER", "spins": [3, 1, 1], "structure": "P(idx(1,1),idx(1,3))"},
+            {"name": "S2", "spins": [1, 1], "structure": "1"}
+        ],
+        "couplings": [
+            coupling("GS", "-1𝑖*g*m2"), coupling("GV", "1𝑖*g"), coupling("GD", "g"),
+            coupling("GI", "1")
+        ],
+        "vertex_rules": [
+            rule("SSh", &["S", "S", "h"], "ONE", "GS"),
+            rule("VVh", &["V", "V", "h"], "METRIC", "GV"),
+            rule("VSh", &["V", "S", "h"], "MOMENTUM", "GD"),
+            rule("VSh_outer", &["V", "S", "h"], "OUTER", "GI"),
+            rule("SS", &["S", "S"], "S2", "GI")
+        ]
+    })
+}
+
+/// The same model with the ordinary external mass `M`, which the key does not touch.
+fn ordinary_mass(m2: f64) -> JsonValue {
+    let mut text = squared_mass(m2)
+        .to_string()
+        .replace(r#""mass":"ZERO","mass_squared":"m2""#, r#""mass":"M""#)
+        .replace("^2-m2", "^2-M^2")
+        .replace("/m2)", "/M^2)")
+        .replace("*g*m2", "*g*M^2");
+    assert!(!text.contains("mass_squared"), "{text}");
+    text = text.replace(r#""m2""#, r#""M""#);
+    let mut model: JsonValue = serde_json::from_str(&text).unwrap();
+    model["parameters"][1]["value"] = json!([m2.sqrt(), 0.0]);
+    model
+}
+
+/// Local subtraction in one scheme, with the integrated terms that restore the MS-bar result.
+fn subtract(cli: &mut CLIState, scheme: ApproximationType, projected: bool) {
+    let generation = &mut cli.cli_settings.global.generation;
+    generation.explicit_orientation_sum_only = projected;
+    let uv = &mut generation.uv;
+    uv.subtract_uv = true;
+    uv.generate_integrated = true;
+    uv.local_uv_cts_from_expanded_4d_integrands = projected;
+    let prescription = &mut uv.renormalization_prescription;
+    prescription.log_divergent = scheme;
+    prescription.massive_power_divergent = scheme;
+    prescription.massless_power_divergent = scheme;
+    prescription.overrides.clear();
+}
+
+/// The integral over three-momenta of an integrand that depends on their modulus only.
+fn radial_integral(cli: &mut CLIState, process: &str) -> Result<Complex<f64>> {
+    let step = 0.1;
+    let mut sum = Complex::new(0.0, 0.0);
+    for index in -38..=38 {
+        let t = step * f64::from(index);
+        let k = (PI / 2.0 * t.sinh()).exp();
+        let weight = step * PI / 2.0 * t.cosh() * k * 4.0 * PI * k * k;
+        let value = inspect(cli, process, [0.0, 0.0, k])?;
+        sum.re += weight * value.re;
+        sum.im += weight * value.im;
+    }
+    Ok(sum)
+}
+
+const RING: &str = r#"import graphs --inline-dot """digraph ring {
+    projector=1; overall_factor=1; edge [particle=S]; node [int_id=SS];
+    a -> b [id=0 lmb_id=0]; b -> a [id=1];
+}""" -p ring -i i -o"#;
+
+/// A self-energy of `h` whose vertices hold the momentum of `h`.
+const SELF_ENERGY: &str = r#"import graphs --inline-dot """digraph hh {
+    projector=1; overall_factor=1; ext [style=invis]; node [int_id=VSh_outer];
+    ext -> a:0 [particle=h id=0]; b:1 -> ext [particle=h id=1];
+    a -> b [particle=V id=2 lmb_id=0]; a -> b [particle=S id=3];
+}""" -p hh -i i -o"#;
+
+const AT_REST: &str = r#"[[1.0,0.0,0.0,0.0],"dependent"]"#;
+
+/// The MS-bar result of `RING`: two lines `i/(k^2 - X)`.
+fn known_ring(squared: f64) -> Complex<f64> {
+    Complex::new(0.0, squared.ln() / (16.0 * PI * PI))
+}
+
+/// The MS-bar result of `SELF_ENERGY` at `p^2 = 1`. With `D = X - x(1-x) p^2`, the vector line
+/// `-i(g - k k/X)/(k^2 - X)` gives
+/// `i/(16 pi^2) int_0^1 dx (p^2 log D - x^2 p^4/X log D + p^2/(2X) D (1 - log D))`.
+fn known_self_energy(squared: f64) -> Complex<f64> {
+    let integrand = |x: f64| {
+        let d = squared - x * (1.0 - x);
+        d.ln() - x * x / squared * d.ln() + d / (2.0 * squared) * (1.0 - d.ln())
+    };
+    let intervals = 1000;
+    let step = 1.0 / f64::from(intervals);
+    let sum = (0..=intervals)
+        .map(|index| {
+            let weight = match index {
+                0 => 1.0,
+                index if index == intervals => 1.0,
+                index if index % 2 == 1 => 4.0,
+                _ => 2.0,
+            };
+            weight * integrand(f64::from(index) * step)
+        })
+        .sum::<f64>();
+    Complex::new(0.0, sum * step / 3.0 / (16.0 * PI * PI))
+}
+
+#[test]
+fn amplitudes_with_a_mass_given_by_its_square_have_their_known_values() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    let mut cli = session("squared_mass_known", &squared_mass(2.0), AT_REST, "[0,0]")?;
+    subtract(&mut cli, ApproximationType::MUV, false);
+    cli.run_command(RING)?;
+    cli.run_command(SELF_ENERGY)?;
+    let symbolic = evaluate(&mut cli, "evaluate -p ring -i i")?;
+    let numerical = evaluate(&mut cli, "evaluate --numerical -p ring -i i")?;
+    assert_close(finite_part(&numerical), known_ring(2.0), "evaluated ring");
+    cli.run_command("generate existing -p ring -i i")?;
+    cli.run_command("generate existing -p hh -i i")?;
+    let inspected = inspect(&mut cli, "hh", K)?;
+
+    // The model and the generated amplitudes come back from a saved state.
+    cli.save_state()?;
+    let loaded = StateLoadOption {
+        state_folder: Some(cli.cli_settings.state.folder.clone()),
+        ..Default::default()
+    };
+    let mut loaded = CLIState::from(loaded.load()?);
+    assert_eq!(inspect(&mut loaded, "hh", K)?, inspected);
+
+    // A new value of `m2` moves the mass of both particles.
+    for cli in [&mut cli, &mut loaded] {
+        for squared in [2.0, 3.0] {
+            cli.run_command(&format!("set model m2={squared}"))?;
+            let ring = radial_integral(cli, "ring")?;
+            assert_close(ring, known_ring(squared), "integrated ring");
+            let self_energy = radial_integral(cli, "hh")?;
+            assert_close(self_energy, known_self_energy(squared), "self-energy");
+        }
+    }
+
+    cli.run_command("set model m2=-1")?;
+    assert_eq!(evaluate(&mut cli, "evaluate -p ring -i i")?, symbolic);
+    for error in [
+        evaluate(&mut cli, "evaluate --numerical -p ring -i i").unwrap_err(),
+        inspect(&mut cli, "ring", K).unwrap_err(),
+    ] {
+        assert_negative_square_is_refused(&error, "'ring'", "'sqrt_m2'");
+    }
+
+    // A parameter card states `m2`, and the root follows.
+    let root = get_tests_workspace_path().join("squared_mass_known");
+    fs::write(root.join("restrict_heavy.json"), r#"{"m2": [3.0, 0.0]}"#)?;
+    cli.run_command("remove processes")?;
+    let import = format!("import model {}", root.join("model-heavy.json").display());
+    cli.run_command(&import)?;
+    cli.run_command(RING)?;
+    let numerical = evaluate(&mut cli, "evaluate --numerical -p ring -i i")?;
+    assert_close(finite_part(&numerical), known_ring(3.0), "ring with a card");
+    clean_test(&root);
+    Ok(())
+}
+
+/// The MS-bar result of the graph in the next test, at `X = 2` and `p^2 = 1`.
+///
+/// With `A = k^2 - 2` for the vector line and `B = q^2 - 2`, `q = p - k`, for the scalar lines, the
+/// integrand is `-i (q^2 - (k.q)^2/2)/(A B^2)`. From `2 k.q = -3 - A - B` and
+/// `A = B + 1 - 2 p.q`, it is `-i (I11/4 + 7 I12/8 - T1/2 - 7 T2/8)`, where in units of
+/// `i/(16 pi^2)`, with `D = 2 - x(1-x)`:
+///
+/// - `I11 = int 1/(A B) = -int_0^1 log D`, and `I12 = int 1/(A B^2) = -1/2 int_0^1 1/D`,
+/// - `T1 = int 1/B = 2 (1 - log 2)`, and `T2 = int 1/B^2 = -log 2`.
+///
+/// The integrals over `x` are `int_0^1 1/D = 4/7^(1/2) atan(1/7^(1/2))` and
+/// `int_0^1 log D = log 2 - 2 + 2 7^(1/2) atan(1/7^(1/2))`.
+fn known_insertion() -> Complex<f64> {
+    let root = 7.0_f64.sqrt();
+    let sum = -0.5 + 13.0 / 8.0 * LN_2 - 0.75 * root * (1.0 / root).atan();
+    Complex::new(sum / (16.0 * PI * PI), 0.0)
+}
+
+/// The metric part and the momentum part of a massive vector line, subtracted apart, sum up to
+/// the subtracted line. The momentum part has the plain number `c` in place of `1/m2`.
+#[test]
+fn the_momentum_part_of_a_vector_line_is_subtracted_with_its_mass() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    // The vertices hold the momentum of `S`, and the insertion makes the energy integral finite.
+    const GRAPH: &str = r#"import graphs --inline-dot """digraph hh {
+    projector=1; overall_factor=1; ext [style=invis]; node [int_id=VSh];
+    c [int_id=SS]; ext -> a:0 [particle=h id=0]; b:1 -> ext [particle=h id=1];
+    a -> b [particle=V id=2 lmb_id=0]; a -> c [particle=S id=3]; c -> b [particle=S id=4];
+}""" -p hh -i i -o"#;
+    let part = |numerator: &str| {
+        let mut model = squared_mass(2.0);
+        model["propagators"][1]["numerator"] = json!(numerator);
+        model
+    };
+    let models = [
+        squared_mass(2.0),
+        ordinary_mass(2.0),
+        part("-1𝑖*Metric(idx(1,1),idx(1,2))"),
+        part("1𝑖*c*P(idx(1,1))*P(idx(1,2))"),
+    ];
+    for (scheme, projected) in [
+        (ApproximationType::MUV, false),
+        (ApproximationType::MUV, true),
+        (ApproximationType::IR, false),
+        (ApproximationType::IR, true),
+    ] {
+        let mut values = Vec::new();
+        for model in &models {
+            let mut cli = session("squared_mass_parts", model, AT_REST, "[0,0]")?;
+            subtract(&mut cli, scheme, projected);
+            cli.run_command(GRAPH)?;
+            cli.run_command("generate existing -p hh -i i")?;
+            values.push([
+                inspect(&mut cli, "hh", K)?,
+                radial_integral(&mut cli, "hh")?,
+            ]);
+        }
+        let label = format!("{scheme:?}, projected: {projected}");
+        for (found, ordinary) in values[0].into_iter().zip(values[1]) {
+            assert_close(found, ordinary, &label);
+        }
+        // In the scheme `IR` the split changes the local subtraction, because `1/m^2` counts as
+        // an inverse square in the soft expansion and `c` does not. The integrated terms make up
+        // for it in the projected form. The direct form of `IR` is not compared: it lacks this
+        // for a line with `1/m^2`, also for the ordinary mass.
+        let compared = match (scheme, projected) {
+            (ApproximationType::MUV, _) => 0..2,
+            (_, true) => 1..2,
+            (_, false) => continue,
+        };
+        assert_close(values[0][1], known_insertion(), &label);
+        for index in compared {
+            let (metric, momenta) = (values[2][index], values[3][index]);
+            let sum = Complex::new(metric.re + momenta.re, metric.im + momenta.im);
+            assert_close(sum, values[0][index], &label);
+        }
+    }
+    clean_test(get_tests_workspace_path().join("squared_mass_parts"));
+    Ok(())
+}
+
+/// The counterterms of the self-energies of `S` and `V` are those of an ordinary mass `M` with
+/// `M^2 = m2`, whatever the sign of the value of `m2` is.
+#[test]
+fn renormalization_uses_the_squared_mass() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    const TWO_LOOPS: &str = r#"import graphs --inline-dot """digraph two_loops {
+    projector="PROJECTOR"; overall_factor=1; ext [style=invis]; node [int_id=VVh];
+    a [int_id=RULE]; d [int_id=RULE];
+    ext -> a:0 [particle=OUTER id=0]; d:1 -> ext [particle=OUTER id=1];
+    a -> b [particle=V id=2 lmb_id=0]; b -> c [particle=V id=3 lmb_id=1]; b -> c [particle=h id=4];
+    c -> d [particle=V id=5]; a -> d [particle=h id=6];
+}""" -p OUTER2 -i i -o"#;
+    let mut results = Vec::new();
+    for model in [ordinary_mass(2.0), squared_mass(2.0), squared_mass(-1.0)] {
+        let mut found = Vec::new();
+        let mut cli = session("squared_mass_renormalize", &model, "[]", "[]")?;
+        subtract(&mut cli, ApproximationType::MUV, false);
+        for (outer, rule, projector) in [
+            ("S", "VSh", "1"),
+            (
+                "V",
+                "VVh",
+                "spenso::g(spenso::mink(4,gammalooprs::hedge(0,1)),spenso::mink(4,gammalooprs::hedge(1,1)))",
+            ),
+        ] {
+            cli.run_command(&format!(
+                "generate amp {outer} > {outer} [{{1}}] --veto-vertex-interactions SS VSh_outer -p {outer}1 -i i --only-diagrams --filter-tadpoles true"
+            ))?;
+            let two_loops = (TWO_LOOPS.replace("PROJECTOR", projector))
+                .replace("OUTER", outer)
+                .replace("RULE", rule);
+            cli.run_command(&two_loops)?;
+            for (loops, count) in [(1, 2), (2, 1)] {
+                let command = Renormalize {
+                    process: Some(ProcessRef::Unqualified(format!("{outer}{loops}"))),
+                    integrand_name: Some("i".to_owned()),
+                    ..Default::default()
+                };
+                let parts = command.run(&mut cli.state, &cli.cli_settings)?;
+                let (process, name) = (command.process.as_ref(), command.integrand_name.as_ref());
+                let amplitude = cli
+                    .state
+                    .process_list
+                    .get_amplitude_mut_ref(process, name)?;
+                let graphs = (amplitude.graphs.iter())
+                    .map(|graph| format!("{outer}{loops}, {}", graph.graph.name))
+                    .collect::<Vec<_>>();
+                assert_eq!((parts.len(), graphs.len()), (count, count), "{graphs:?}");
+                for (graph, part) in graphs.into_iter().zip(parts) {
+                    let expanded = (cli.state.model.expand_parameters(&part)?)
+                        .replace(symbol!("UFO::M"))
+                        .with(parse!("UFO::m2^(1/2)"))
+                        .expand();
+                    found.push((graph, expanded));
+                }
+            }
+        }
+        results.push(found);
+    }
+    let (ordinary, keyed) = results.split_first().unwrap();
+    for found in keyed {
+        assert_eq!(found.len(), ordinary.len());
+        for ((graph, found), (expected_graph, expected)) in found.iter().zip(ordinary) {
+            assert_eq!(graph, expected_graph);
+            assert!(found.contains(symbol!("UFO::m2")), "{graph}: {found}");
+            assert!((found - expected).expand().is_zero(), "{graph}: {found}");
+        }
+    }
+    clean_test(get_tests_workspace_path().join("squared_mass_renormalize"));
+    Ok(())
+}
+
+/// A `mass` on an edge replaces the mass of the particle in the whole propagator, and the graph
+/// comes back from an export.
+#[test]
+fn a_mass_override_replaces_a_mass_given_by_its_square() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    let mut values = Vec::new();
+    for (name, model) in [("key", squared_mass(2.0)), ("ordinary", ordinary_mass(2.0))] {
+        let name = format!("squared_mass_override_{name}");
+        let mut cli = session(&name, &model, AT_REST, "[0,0]")?;
+        subtract(&mut cli, ApproximationType::MUV, false);
+        let graphs = [
+            SELF_ENERGY.to_owned(),
+            SELF_ENERGY.replace("particle=V", r#"particle=V mass="UFO::mh""#),
+        ];
+        for graph in graphs {
+            cli.run_command(&graph)?;
+            let export = get_tests_workspace_path().join(&name).join("dot");
+            cli.run_command(&format!("save dot {}", export.display()))?;
+            cli.run_command("generate existing -p hh -i i")?;
+            let value = inspect(&mut cli, "hh", K)?;
+            cli.run_command(&format!(
+                "import graphs '{}' -p again -i i -o",
+                export.join("processes/amplitudes/hh/i").display()
+            ))?;
+            cli.run_command("generate existing -p again -i i")?;
+            assert_eq!(inspect(&mut cli, "again", K)?, value);
+            values.push(value);
+        }
+        clean_test(get_tests_workspace_path().join(&name));
+    }
+    assert_close(values[0], values[2], "without an override");
+    assert_close(values[1], values[3], "with an override");
+    assert_ne!(values[0], values[1]);
     Ok(())
 }

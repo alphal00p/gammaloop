@@ -29,6 +29,7 @@ mod format;
 mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
+mod squared_mass;
 mod tex_label;
 
 use format::{FIRST_VERSION, Written};
@@ -157,6 +158,13 @@ pub(crate) struct ParticleDefinition {
     pub goldstone: bool,
     #[serde(default)]
     pub propagator: Option<String>,
+    /// The parameter `X` of the denominator `P^2 - X`. See [`squared_mass`].
+    #[serde(
+        default,
+        deserialize_with = "format::key_of_version_2",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mass_squared: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1146,7 +1154,8 @@ impl Model {
         Self::with_parameter_display_transaction(|| Self::build(definition))
     }
 
-    fn build(definition: ModelDefinition) -> Result<Self, ModelError> {
+    fn build(mut definition: ModelDefinition) -> Result<Self, ModelError> {
+        let squared_masses = squared_mass::define_masses(&mut definition)?;
         let indexes = ModelIndexes::build(&definition)?;
         // Declare every parameter before parsing any expression: a parameter
         // can reference a later entry, and Symbolica fixes printers at creation.
@@ -1178,6 +1187,16 @@ impl Model {
                 }
             })?;
         }
+        // The masses made from `mass_squared` are not in the definition, so it cannot use them.
+        let undefined = squared_mass::symbols(&squared_masses);
+        let parse_expression = |kind, name: &str, field: &'static str, source: &str| {
+            let expression = parse_expression(kind, name, field, source)?;
+            let used = (undefined.iter()).find(|(_, mass)| expression.contains_symbol(**mass));
+            match used {
+                Some((squared, _)) => Err(squared_mass::undefined(kind, name, squared)),
+                None => Ok(expression),
+            }
+        };
         // Match the UFO importer's standard helper lowering for scalar data.
         // Explicit model functions and customized symbol definitions keep their
         // own semantics; tensor/form-factor expressions are outside this boundary.
@@ -1294,10 +1313,20 @@ impl Model {
             {
                 parameter.expression = Some(Atom::Zero);
             }
-            if parameter.is_zero() {
+            // The value of a mass from `mass_squared` is the root of the value that the file states
+            // for its square, which can contradict the proof.
+            let is_made = || {
+                (squared_masses.values())
+                    .any(|squared| squared_mass::root(squared) == parameter.name)
+            };
+            if parameter.is_zero() || (zero_parameters.contains(&parameter.name) && is_made()) {
                 parameter.value = Some(ComplexValue::new(0.0, 0.0));
             }
         }
+        // For the check of the numerators.
+        let zero_replacements = (zero_parameters.iter())
+            .map(|name| zero_replacement(name))
+            .collect::<Vec<_>>();
         let zero_mass_replacements = definition
             .particles
             .iter()
@@ -1358,7 +1387,7 @@ impl Model {
             .propagators
             .iter()
             .map(|propagator| {
-                Ok(Propagator {
+                let mut parsed = Propagator {
                     name: propagator.name.clone(),
                     particle: indexes.particles[&propagator.particle],
                     numerator: parse_expression(
@@ -1366,16 +1395,29 @@ impl Model {
                         &propagator.name,
                         "numerator",
                         &propagator.numerator,
-                    )?
-                    .replace_multiple(&zero_mass_replacements),
+                    )?,
                     denominator: parse_expression(
                         EntityKind::Propagator,
                         &propagator.name,
                         "denominator",
                         &propagator.denominator,
-                    )?
-                    .replace_multiple(&zero_mass_replacements),
-                })
+                    )?,
+                };
+                if let Some(squared) = squared_masses.get(&propagator.particle) {
+                    squared_mass::write_with_mass(&mut parsed, &propagator.particle, squared)?;
+                }
+                let numerator = parsed.numerator.replace_multiple(&zero_replacements);
+                if !numerator.is_finite() {
+                    return Err(ModelValidationError::SingularPropagator {
+                        propagator: parsed.name,
+                        particle: propagator.particle.clone(),
+                        numerator: numerator.to_string(),
+                    }
+                    .into());
+                }
+                parsed.numerator = parsed.numerator.replace_multiple(&zero_mass_replacements);
+                parsed.denominator = parsed.denominator.replace_multiple(&zero_mass_replacements);
+                Ok(parsed)
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
         let lorentz_structures = definition
@@ -1753,11 +1795,20 @@ impl Model {
     /// `raw_ufo_error`, which the Python package `ufo_model_loader` may add, are accepted and
     /// not kept.
     ///
-    /// Version 2 has one more key, `grassmann_order` of a vertex rule: the order of the
-    /// anticommuting legs for which the rule states its coefficient. See
-    /// [`VertexRule::grassmann_order`] and [`VertexRule::coupling_sign`]. It is
-    /// compulsory for every rule with two or more anticommuting legs, because a missing order
-    /// would be a silent sign. A file of version 1 cannot have it.
+    /// Version 2 has two more keys, which a file of version 1 cannot have.
+    ///
+    /// `grassmann_order` of a vertex rule is the order of the anticommuting legs for which the
+    /// rule states its coefficient. See [`VertexRule::grassmann_order`] and
+    /// [`VertexRule::coupling_sign`]. It is compulsory for every rule with two or more
+    /// anticommuting legs, because a missing order would be a silent sign.
+    ///
+    /// `mass_squared` of a particle that is not a fermion is the parameter `X`, declared real, of
+    /// the denominator `P^2 - X`, stated with `"mass": "ZERO"`. The model gets the internal
+    /// parameter `sqrt_X = X^(1/2)`, declared real, which is the mass of all particles with this
+    /// `X`, and their propagators contain `sqrt_X^2` in place of `X`. [`Self::to_json`] writes the
+    /// model in this form, with `sqrt_X` after the other parameters and without the key. A file
+    /// with the key cannot use the name `sqrt_X` itself. If `X` is exactly zero, the particle is
+    /// massless and its mass is `ZERO`, see [`Self::with_massless_particles`].
     ///
     /// ```
     /// use feynkit_model::{Model, ModelError};
@@ -1780,8 +1831,11 @@ impl Model {
     /// [`ModelError::Json`] for text that is not JSON, for a value of another type, for a
     /// missing, unknown or repeated key on the model object or on one of its entries, and for a
     /// key of version 2 in a file of version 1. Returns [`ModelError::Validation`] for a missing
-    /// or wrong `grassmann_order`. Other errors report inconsistent definitions and expressions
-    /// that cannot be parsed.
+    /// or wrong `grassmann_order`, for a parameter, coupling, function or form factor with the name
+    /// `P` or `UFO::P`, for a `mass_squared` that cannot be an ordinary mass, for a use of the name
+    /// `sqrt_X` that it defines, and for a propagator whose numerator is not finite once every
+    /// parameter that is exactly zero is replaced by zero. Other errors report inconsistent
+    /// definitions and expressions that cannot be parsed.
     ///
     /// In a model that is a JSON object, the version is checked first, then the keys, then the
     /// values. A missing key is found with the values, and so is a key of version 2 in an entry
@@ -1927,6 +1981,7 @@ impl Model {
                     propagator: particle
                         .propagator
                         .map(|id| self.propagators[id.index()].name.clone()),
+                    mass_squared: None,
                 })
                 .collect(),
             propagators: self
@@ -2202,7 +2257,10 @@ impl Model {
     /// This zeroes each particle's mass parameter with
     /// [`Self::with_zero_parameters`], so the antiparticle and every other
     /// particle sharing that parameter, such as a Goldstone boson sharing its
-    /// gauge boson's mass, become massless too. Independent widths and Yukawa
+    /// gauge boson's mass, become massless too. If the mass is defined as
+    /// `X^(1/2)` with a parameter `X`, as for a particle that is given by its
+    /// squared mass, `X` is zeroed instead, so that it is zero in the couplings
+    /// and in other masses too. Independent widths and Yukawa
     /// couplings keep their values, while parameters and couplings whose
     /// expressions depend on a zeroed mass have their stored values cleared.
     /// Models with covariant massive cut multiplets (such as the Standard Model
@@ -2214,9 +2272,30 @@ impl Model {
     ) -> Result<Self, ModelError> {
         let masses = particles
             .into_iter()
-            .map(|id| Ok(self.particle_by_id(id)?.mass))
+            .map(|id| {
+                let mass = self.particle_by_id(id)?.mass;
+                Ok(self.squared_parameter(mass).unwrap_or(mass))
+            })
             .collect::<Result<Vec<_>, ModelError>>()?;
         self.with_zero_parameters(masses)
+    }
+
+    /// The parameter `X` of a parameter that is defined as exactly `X^(1/2)`.
+    fn squared_parameter(&self, root: ParameterId) -> Option<ParameterId> {
+        let root = &self.parameters[root.index()];
+        let expression = root.expression.as_ref().filter(|_| root.is_dependent())?;
+        let AtomView::Pow(power) = expression.as_view() else {
+            return None;
+        };
+        let (AtomView::Var(square), exponent) = power.get_base_exp() else {
+            return None;
+        };
+        if exponent != Atom::num((1, 2)).as_view() {
+            return None;
+        }
+        let square = square.get_symbol();
+        let name = square.get_name().strip_prefix("UFO::")?;
+        self.indexes.parameters.get(name).copied()
     }
 
     pub fn orders(&self) -> &[Order] {

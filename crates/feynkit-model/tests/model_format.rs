@@ -235,9 +235,16 @@ fn the_key_check_reads_keys_as_they_are_written() {
 fn a_key_of_version_2_is_refused_in_version_1_by_the_version_it_needs() {
     let model = definition();
     let expected = r#"the key `grassmann_order` needs "schema_version": 2"#;
-    for value in [json!([]), json!([0, 1]), Value::Null] {
+    for (list, key, value) in [
+        ("vertex_rules", "grassmann_order", json!([])),
+        ("vertex_rules", "grassmann_order", json!([0, 1])),
+        ("vertex_rules", "grassmann_order", Value::Null),
+        ("particles", "mass_squared", json!("mass")),
+        ("particles", "mass_squared", Value::Null),
+    ] {
+        let expected = &format!(r#"the key `{key}` needs "schema_version": 2"#);
         let mut candidate = model.clone();
-        candidate["vertex_rules"][0]["grassmann_order"] = value.clone();
+        candidate[list][0][key] = value.clone();
         let json = candidate.to_string();
         let version = r#""schema_version":1"#;
         for json in [
@@ -380,6 +387,7 @@ const ENTRY_KEYS: [(&str, &[&str]); 9] = [
             "propagating",
             "goldstoneboson",
             "propagator",
+            "mass_squared",
         ],
     ),
     (
@@ -518,6 +526,57 @@ fn a_version_1_file_may_write_every_entry_as_an_array() {
             serde_json::from_str(&json).unwrap(),
         ] {
             assert_eq!(read.to_json().unwrap(), expected.to_json().unwrap());
+        }
+    }
+}
+
+/// The squared mass is the last value of a particle that is written as an array. Version 1
+/// ends one value before it.
+#[test]
+fn a_squared_mass_is_found_by_its_position() {
+    let mut definition = definition();
+    definition["propagators"][0]["denominator"] = json!("P^2-mass");
+    definition["particles"][0]["mass"] = json!("ZERO");
+    let (_, keys) = (ENTRY_KEYS.into_iter())
+        .find(|(list, _)| *list == "particles")
+        .unwrap();
+    for (squared, length, mass) in [
+        (None, 20, "ZERO"),
+        (Some(Value::Null), 21, "ZERO"),
+        (Some(json!("mass")), 21, "sqrt_mass"),
+    ] {
+        let mut named = definition.clone();
+        if let Some(squared) = &squared {
+            named["particles"][0]["mass_squared"] = squared.clone();
+        }
+        let mut array = named.clone();
+        array["particles"][0] = as_array(&named["particles"][0], keys);
+        assert_eq!(array["particles"][0].as_array().unwrap().len(), length);
+        for version in [1, 2] {
+            for candidate in [&mut named, &mut array] {
+                candidate["schema_version"] = json!(version);
+                for json in [
+                    candidate.to_string(),
+                    as_array(candidate, &MODEL_KEYS).to_string(),
+                ] {
+                    for found in [
+                        Model::from_json(&json).map_err(|error| error.to_string()),
+                        from_binary(&json),
+                        serde_json::from_str::<Model>(&json).map_err(|error| error.to_string()),
+                    ] {
+                        if version == 1 && squared.is_some() {
+                            let expected = r#"the key `mass_squared` needs "schema_version": 2"#;
+                            let error = found.unwrap_err();
+                            assert!(error.contains(expected), "{squared:?}: {error}");
+                        } else {
+                            let model = found.unwrap();
+                            let found = model.particle("phi").unwrap().mass;
+                            let found = model.parameter_by_id(found).unwrap();
+                            assert_eq!(found.name, mass, "{json}");
+                        }
+                    }
+                }
+            }
         }
     }
 }

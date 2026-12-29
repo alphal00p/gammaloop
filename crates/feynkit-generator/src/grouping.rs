@@ -11200,6 +11200,43 @@ mod tests {
         }
     }
 
+    /// Two squared masses of equal value are two masses: one of them can change alone.
+    #[test]
+    fn lines_with_different_squared_masses_of_equal_value_are_not_grouped() {
+        let mut definition: serde_json::Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+        definition["schema_version"] = json!(2);
+        let parameters = definition["parameters"].as_array_mut().unwrap();
+        parameters.extend(["m2", "n2"].map(|name| {
+            json!({
+                "name": name, "lhablock": null, "lhacode": null, "nature": "external",
+                "parameter_type": "real", "value": [4.0, 0.0], "expression": null
+            })
+        }));
+        for (index, squared) in [(0, "m2"), (1, "m2"), (2, "n2")] {
+            let particle = &mut definition["particles"][index];
+            particle["mass"] = json!("ZERO");
+            particle["mass_squared"] = json!(squared);
+        }
+        let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let class = |pdg| PropagatorClass::of(&model, particle(&model, pdg)).unwrap();
+        assert_eq!(class(25), class(35));
+        assert_ne!(class(25), class(45));
+        for (lines, groups) in [([25, 35], 1), ([25, 45], 2)] {
+            let diagrams = lines.map(|pdg| diagram(&model, &format!("line_{pdg}"), "1", pdg, 21));
+            let grouped = group_diagrams(
+                diagrams.map(DiagramPair::Shared).into(),
+                &model,
+                &Grouping::UpToScalar(GraphGroupingOptions::default()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), groups, "{lines:?}");
+        }
+    }
+
     #[test]
     fn sewn_reversal_keeps_oriented_loop_lines_apart() {
         // The sewn reversal is compared through

@@ -25,7 +25,7 @@ const LAST_VERSION: u32 = 2;
 
 /// The keys that a file has from version 2 on. Their definitions declare them last, and read them
 /// with [`key_of_version_2`]: a key with `null` or a default value is not a missing key.
-const KEYS_OF_VERSION_2: [&str; 1] = ["grassmann_order"];
+const KEYS_OF_VERSION_2: [&str; 2] = ["grassmann_order", "mass_squared"];
 
 pub(super) const fn first_version() -> u32 {
     FIRST_VERSION

@@ -48,6 +48,29 @@ impl std::fmt::Display for EntityKind {
 pub enum ModelValidationError {
     #[error("Covariant cut multiplet {physical} {reason}")]
     CovariantCutMultiplet { physical: i64, reason: String },
+    #[error("particle '{particle}' with `mass_squared` '{squared}' {reason}")]
+    SquaredMass {
+        particle: String,
+        squared: String,
+        reason: String,
+    },
+    #[error(
+        "{kind} '{name}' uses '{mass}', which the model does not define: this name is given to the mass of a particle with `mass_squared` '{squared}'"
+    )]
+    UndefinedMass {
+        kind: EntityKind,
+        name: String,
+        mass: String,
+        squared: String,
+    },
+    #[error(
+        "propagator '{propagator}' of particle '{particle}' has the numerator '{numerator}' once every parameter that is exactly zero is replaced by zero"
+    )]
+    SingularPropagator {
+        propagator: String,
+        particle: String,
+        numerator: String,
+    },
     #[error("model name must not be empty")]
     EmptyModelName,
     #[error("duplicate {kind} name '{name}'")]
