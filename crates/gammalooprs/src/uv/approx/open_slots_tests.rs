@@ -6,7 +6,12 @@
 //! and `eta` independent.
 
 use eyre::Result;
-use idenso::{dirac::BMHV, epsilon::EPSILON_SYMBOL, gamma, gamma5};
+use idenso::{
+    dirac::{AGS, BMHV},
+    epsilon::EPSILON_SYMBOL,
+    gamma, gamma5,
+    representations::Bispinor,
+};
 use spenso::{
     network::library::symbolic::ETS,
     structure::representation::{Minkowski, RepName},
@@ -308,15 +313,23 @@ fn a_loop_momentum_inside_an_unknown_function_is_refused() {
         symbol!("open_slots_tests::foo"),
         function!(s.dot, function!(s.k, 1), function!(s.p, 1))
     );
-    let error = super::prefactor::collect(&term(unknown))
-        .err()
-        .expect("refused");
-    assert!(
-        error
-            .to_string()
-            .contains("a loop momentum inside a factor"),
-        "{error}"
-    );
+    // `gamma(k) k^mu` has rank two in `k`, and the tensor reduction would see one of them
+    let ends = [1, 2].map(|end| Bispinor {}.new_rep(4).to_symbolic([Atom::num(end)]));
+    let full = Minkowski {}.new_rep(GS.dim);
+    let momentum = function!(s.k, 1, full.to_symbolic([]));
+    let slash = function!(AGS.gamma, &ends[0], &ends[1], momentum)
+        * function!(s.k, 1, full.to_symbolic([Atom::num(3)]));
+    for hidden in [unknown, slash] {
+        let error = super::prefactor::collect(&term(hidden))
+            .err()
+            .expect("refused");
+        assert!(
+            error
+                .to_string()
+                .contains("a loop momentum inside a factor"),
+            "{error}"
+        );
+    }
     let understood = function!(s.dot, function!(s.k, 1), function!(s.k, 1)).pow(Atom::num(2))
         * function!(s.dot, function!(s.p, 1), function!(s.k, 2));
     assert!(super::prefactor::collect(&term(understood)).is_ok());
