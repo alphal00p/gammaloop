@@ -4,8 +4,8 @@
   "title": "Spenso",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "c7faa26de8ad40deedcca92a18ae56520e03cd29",
-  "git_timestamp": 1798488852,
+  "git_commit": "6b3bc824990e35115e932693da3ff69e1d63d77a",
+  "git_timestamp": 1798541731,
   "route": "/products/spenso/latest/",
   "components": [
     {
