@@ -241,7 +241,14 @@ for the squared mass, such as the Higgs doublet of the unbroken phase with
 `Particle::symbolic_mass_squared` is `m2`, the mass `m2^(1/2)`); the loader
 checks that the denominator is `P^2 - m2`. A version-1 file keeps the key's
 version-1 meaning, none: such a particle is massless for FeynKit whatever its
-denominator says.
+denominator says. GammaLoop refuses a counterterm graph under the BMHV scheme if one of its
+inner lines belongs to a particle whose denominator in the file is not `P^2 - M^2` with the
+mass of the particle (`UnsupportedPropagator`; the term `1𝑖*M*Gamma` with the width of the
+particle may stand beside it, and it is not written). The mass is compared by the name of its
+parameter: write `P(1)^2-MM^2` also when the model defines `MM` by other parameters, with one Lorentz
+index in `P`. A mass that the graph gives the line does
+not change what the file needs. No other calculation of a graph compares the two, FeynKit's own
+one-loop extraction of counterterms included.
 
 A massless Dirac fermion, a ghost and a photon in the Feynman gauge:
 

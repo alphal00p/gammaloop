@@ -324,7 +324,12 @@ then names it; the record of a group of graphs does not, and `gammaloop-contract
 The check is on an index: a momentum written as a compact scalar product in four dimensions
 (`dot(Q(n, mink(4)), Q(n, mink(4)))`) is not seen. Another refusal is `UnreadTensor`: a tensor, a vector or a scalar
 product in the data of a function declared as a scalar, in a denominator, or in another power that is no natural number, in
-the numerator of a vertex or an edge; in the data of such a function a colour index is refused too. The check runs when
+the numerator of a vertex or an edge; in the data of such a function a colour index is refused too. A third is
+`UnsupportedPropagator`: GammaLoop does not read the denominator of a line in the model file. It writes `P^2 - M^2` with the
+mass of the particle, or with the `mass` that the edge gives. A graph is refused if the model file has another denominator
+than `P^2 - M^2` with the mass of the particle for one of its inner lines, or no propagator for the particle or its
+antiparticle. A `mass` of the edge does not change this comparison. The term `1𝑖*M*Gamma` with the width of the particle may
+stand in the file; it is not written. The check of `UnreadTensor` runs when
 the graph is evaluated and looks for slots: a momentum in components (`Q(n, cind(0))`) is not seen. Write no momentum
 into the arguments of a function other than `dot` and the tensors. In those of a function declared as a scalar, of an
 unknown function or of `exp`, the import stops with a panic, before a record is written, where it counts the powers of

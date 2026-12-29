@@ -4070,6 +4070,46 @@ mod tests {
         Ok(())
     }
 
+    /// A stored graph with an inner line whose propagator in the model file has another form than the one that is
+    /// written, read as this command reads the graphs of the Python package `hepkit_renorm`: the record is refused by
+    /// name, in the direct method and in the tagged one.
+    #[test]
+    fn a_stored_graph_with_an_unsupported_propagator_is_a_refused_record() -> Result<()> {
+        let (model, _, direct) = direct_fixture()?;
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut definition: Value = serde_json::from_str(&fs::read_to_string(
+            repository.join("crates/gammalooprs/tests/resources/uv_bmhv/toy_two_loop/toy_model.json"),
+        )?)?;
+        let entries = definition["propagators"].as_array_mut().expect("propagators");
+        let line = entries.iter_mut().find(|entry| entry["particle"] == "H").expect("the line H");
+        line["denominator"] = json!("((P(idx(1,1)))^2)^2");
+        let planted = Model::from_json(&definition.to_string()).map_err(|error| eyre!("{error:?}"))?;
+        // a stored graph names its model by the fingerprint
+        let stored = fs::read_to_string(
+            repository.join("tests/resources/renormalize_records/toy_one_loop/toy_child_1l_o1_0.dot"),
+        )?;
+        let (of_the_toy, of_the_planted) = (model.fingerprint().to_string(), planted.fingerprint().to_string());
+        assert_ne!(of_the_toy, of_the_planted);
+        let directory = tempfile::tempdir()?;
+        let file = directory.path().join("planted.dot");
+        fs::write(&file, stored.replace(&of_the_toy, &of_the_planted))?;
+        let graphs = Import::load_graphs(&file, &planted)?;
+        let list: Vec<&Graph> = graphs.iter().collect();
+        for (name, settings) in [("direct", direct), ("tagged", crate::commands::compare_records::bmhv_settings())] {
+            let path = directory.path().join(format!("{name}.jsonl"));
+            let ended =
+                write_records(&path, &direct_options(None), &planted, &list, &settings, evaluate_forest_with_depth)?;
+            assert_eq!(ended, Some(GraphEnd::Refused), "{name}");
+            let records = lines(&path);
+            assert_eq!(records.len(), 1, "{name}");
+            assert_eq!(records[0]["status"], "refused", "{name}: {}", records[0]);
+            assert_eq!(records[0]["refusal"], "UnsupportedPropagator", "{name}: {}", records[0]);
+            let error = records[0]["error"].as_str().expect("the text of the refusal");
+            assert!(error.contains("for the particle H") && error.contains("H_prop"), "{name}: {error}");
+        }
+        Ok(())
+    }
+
     /// The evaluation receives the run's depth margin, and the record names it.
     #[test]
     fn the_depth_margin_reaches_the_evaluation() -> Result<()> {

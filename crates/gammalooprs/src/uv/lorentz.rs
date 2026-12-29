@@ -53,7 +53,7 @@ use idenso::epsilon::EPSILON_SYMBOL;
 
 use crate::{
     graph::Graph,
-    model::Model,
+    model::{Model, Particle, ParticleIdGammaLoopExt},
     numerator::symbolica_ext::NumeratorAtomExt,
     utils::{GS, W_},
     uv::{
@@ -694,6 +694,22 @@ pub enum LorentzError {
         place: &'static str,
         /// The scalar or the power.
         part: String,
+    },
+    /// An inner line whose particle has another propagator in the model file than the mass of the particle asks for. The
+    /// denominator of a file is not read: a line gets `P^2 - M^2` with the mass of its particle, or with the one that the
+    /// graph gives the line, which this check does not look at.
+    #[error(
+        "{site}: the model file has {found} for the particle {particle}, whose own mass asks for the denominator {required}, alone or with the width term 1𝑖*M*Gamma; a mass that the graph gives the line does not change this, and a propagator of another form is not supported"
+    )]
+    UnsupportedPropagator {
+        /// `edge ID`.
+        site: String,
+        /// The particle of the line.
+        particle: String,
+        /// What the file has: the denominator of an entry with its name, or no propagator.
+        found: String,
+        /// The denominator that belongs to the mass of the particle.
+        required: String,
     },
     /// A Levi-Civita tensor with a slot outside `mink(4)`.
     #[error("a Levi-Civita tensor with a slot outside mink(4): {slot}")]
@@ -4736,7 +4752,9 @@ impl UvLorentzScheme {
     /// dimension only; no index of a line or of an external leg in dimension 4
     /// unless [`BmhvSchemeSettings::barred_line_indices`] is set; no Lorentz or
     /// spinor slot in the data of a declared scalar or below a power that is no
-    /// natural number, in the numerator of a vertex or an edge; projector,
+    /// natural number, in the numerator of a vertex or an edge; for the particle of every inner line a propagator in the
+    /// model file with the denominator that the mass of the particle asks for, whatever mass the graph gives the line;
+    /// projector,
     /// numerator prefactor and overall factor exact scalars without dimension or
     /// tensor; Levi-Civita tensors in `mink(4)` only. The direct method, besides: no coupling of the graph (in a vertex,
     /// edge or global numerator, the projector or the overall factor) whose
@@ -5252,7 +5270,7 @@ fn admit_bmhv_graph(
     if insertions > 1 {
         return Err(LorentzError::SeveralInsertions { count: insertions });
     }
-    for (_, id, edge) in graph.underlying.iter_edges() {
+    for (pair, id, edge) in graph.underlying.iter_edges() {
         refuse_tag(format!("edge {}", usize::from(id)), &edge.data.num.value)?;
         foreign_dimension(&edge.data.num.value, &lorentz_dimensions)?;
         refuse_barred_line(
@@ -5262,6 +5280,11 @@ fn admit_bmhv_graph(
         )?;
         foreign_epsilon(&edge.data.num.value)?;
         unread_tensor(format!("edge {}", usize::from(id)), &edge.data.num.value)?;
+        if pair.is_paired()
+            && let Some(particle) = edge.data.particle.particle()
+        {
+            unsupported_propagator(format!("edge {}", usize::from(id)), particle.resolve(model), model)?;
+        }
     }
 
     // The factor the root multiplies ([`UvLorentzScheme::root_overall_factor`]).
@@ -5452,6 +5475,48 @@ fn unread_tensor(site: String, numerator: &Atom) -> Result<(), LorentzError> {
     }
 }
 
+/// Refuse a line of `particle` unless the model file gives it, or its antiparticle, a propagator with the denominator
+/// `P^2 - M^2`, where `M^2` is the squared mass of the particle. The width term `i M Gamma` of the particle may stand
+/// beside it; it is not written. If the graph gives the line a mass of its own, that one is written, and the file is
+/// still compared with the mass of the particle. `P^2` is a momentum with one index contracted with itself, or without an
+/// index; a momentum with other arguments, or with an index that is not contracted, is not taken for it.
+fn unsupported_propagator(site: String, particle: &Particle, model: &Model) -> Result<(), LorentzError> {
+    use crate::graph::parse::string_utils::ToOrderedSimple;
+    let line = Atom::var(symbolica::symbol!("gammalooprs_uv_bmhv::line_momentum"));
+    let required = line.pow(2) - particle.symbolic_mass_squared(model);
+    let refused = |found: String| LorentzError::UnsupportedPropagator {
+        site,
+        particle: particle.name.clone(),
+        found,
+        required: required.to_ordered_simple().replace("line_momentum", "P"),
+    };
+    let entry = model.particle_propagator(particle).ok().flatten();
+    let Some(entry) = entry.and_then(|(id, _)| model.propagator_by_id(id).ok()) else {
+        return Err(refused("no propagator, neither its own nor one of its antiparticle,".to_owned()));
+    };
+    // expanded first, so that a product of two linear factors shows its squares too
+    let momentum = symbolica::symbol!("UFO::P");
+    let denominator = entry
+        .denominator
+        .expand()
+        .replace(symbolica::function!(momentum, W_.a_).pow(2))
+        .with(line.pow(2))
+        .replace(momentum)
+        .with(line.clone());
+    let width = model.parameter_by_id(particle.width).map_or(Atom::Zero, |width| {
+        Atom::i() * particle.symbolic_mass(model) * Atom::var(symbolica::symbol!(format!("UFO::{}", width.name)))
+    });
+    let difference = denominator - &required;
+    if difference.expand().is_zero() || (&difference - width).expand().is_zero() {
+        return Ok(());
+    }
+    Err(refused(format!(
+        "the denominator {} in {}",
+        entry.denominator.to_ordered_simple(),
+        entry.name
+    )))
+}
+
 /// Refuse a Levi-Civita tensor of `value` with a Minkowski slot that is not
 /// four-dimensional.
 fn foreign_epsilon(value: &Atom) -> Result<(), LorentzError> {
@@ -5492,6 +5557,10 @@ fn foreign_epsilon(value: &Atom) -> Result<(), LorentzError> {
 #[cfg(test)]
 #[path = "lorentz_embed_tests.rs"]
 mod embed_tests;
+
+#[cfg(test)]
+#[path = "lorentz_propagator_tests.rs"]
+mod propagator_tests;
 
 #[cfg(test)]
 #[path = "lorentz_direct_tests.rs"]

@@ -326,7 +326,7 @@
    "name": "M_prop",
    "particle": "M",
    "numerator": "1",
-   "denominator": "(P(idx(1,1)))^2"
+   "denominator": "(P(idx(1,1)))^2-MM^2"
   },
   {
    "name": "psi_prop",

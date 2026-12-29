@@ -113,6 +113,7 @@ fn two_mass_model() -> Model {
     let mut propagator = find(&json, "propagators", "particle", "M");
     propagator["name"] = "N_prop".into();
     propagator["particle"] = "N".into();
+    propagator["denominator"] = "(P(idx(1,1)))^2-MN^2".into();
     json["parameters"].as_array_mut().unwrap().push(parameter);
     json["particles"].as_array_mut().unwrap().push(particle);
     json["propagators"].as_array_mut().unwrap().push(propagator);
