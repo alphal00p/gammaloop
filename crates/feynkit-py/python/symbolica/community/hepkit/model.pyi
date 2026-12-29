@@ -1259,6 +1259,54 @@ class Model:
         expression : Expression
             Symbolica expression containing named couplings from this model.
         """
+    @overload
+    def expand_parameters(self, expression: TensorExpression) -> TensorExpression:
+        r"""
+        Replace internal parameters by their analytic definitions in external parameters.
+
+        Internal parameters without a definition stay symbolic. No numerical value is used, and the
+        input and the stored model are unchanged.
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> gauge_coupling = model.expand_parameters(model.parameter("G").symbol)
+
+        Parameters
+        ----------
+        expression : Expression
+            Symbolica expression containing named parameters from this model.
+
+        Raises
+        ------
+        ModelError
+            If the definitions of the internal parameters depend on each other in a cycle.
+        """
+    @overload
+    def expand_parameters(self, expression: Expression) -> Expression:
+        r"""
+        Replace internal parameters by their analytic definitions in external parameters.
+
+        Internal parameters without a definition stay symbolic. No numerical value is used, and the
+        input and the stored model are unchanged.
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> gauge_coupling = model.expand_parameters(model.parameter("G").symbol)
+
+        Parameters
+        ----------
+        expression : Expression
+            Symbolica expression containing named parameters from this model.
+
+        Raises
+        ------
+        ModelError
+            If the definitions of the internal parameters depend on each other in a cycle.
+        """
 
 class ModelError(FeynkitError):
     r"""

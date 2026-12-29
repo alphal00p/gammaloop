@@ -589,13 +589,16 @@ file["propagators"][0]["denominator"] = "P^2 - m2"
 model = hep.Model.from_json(json.dumps(file))
 assert model.particle("phi").mass == model.parameter("sqrt_m2").symbol
 assert model.parameter("sqrt_m2").expression == model.parameter("m2").symbol ** E("1/2")
+difference = model.particle("phi").mass**2 - model.parameter("m2").symbol
+assert model.expand_parameters(difference) == 0
 ```
 
 The model gets an internal parameter `sqrt_X`, defined as $X^(1\/2)$, and this is the mass of
 all particles with the same `X`. In their propagators `X` becomes `sqrt_X^2`. The usual rules for
 masses apply. If `X` is exactly zero, the particle is massless and its mass is written as `ZERO`.
 If only its value is zero, the mass stays `sqrt_X`. `to_json` writes the model in this form, with
-`sqrt_X` after the other parameters and without the key.
+`sqrt_X` after the other parameters and without the key. `Model.expand_parameters` writes a result
+in terms of `X` again, or of what defines `X`.
 
 - `X` has to be declared real, and a value that the file states for it has to be real. It cannot
   be `ZERO`, for which `"mass": "ZERO"` is enough. Keep `X` real: a parameter card and

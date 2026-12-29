@@ -1,4 +1,4 @@
-"""Coupling expansion preserves tensor ports and its precise Python return type."""
+"""Coupling and parameter expansion preserve tensor ports and their precise Python return types."""
 
 import json
 from typing_extensions import assert_type
@@ -83,6 +83,24 @@ for weighted in (numerator * weight, weight * numerator):
 
 assert model.expand_couplings(E("0")) == 0
 
+# Parameters expand to their definitions with the same types and ports.
+strong = model.parameter("G")
+assert_type(model.expand_parameters(strong.symbol), Expression)
+assert model.expand_parameters(strong.symbol) == strong.expression
+assert_type(model.expand_parameters(strong.symbol * ordered), TensorExpression)
+assert model.expand_parameters(strong.symbol * ordered) == strong.expression * ordered
+
+# The square of a mass that a model file states by its square is the stated parameter.
+definition = json.loads(hep.Model.phi4().to_json())
+definition["schema_version"] = 2
+next(p for p in definition["parameters"] if p["name"] == "mass")["name"] = "m2"
+definition["particles"][0].update(mass="ZERO", mass_squared="m2")
+definition["propagators"][0]["denominator"] = "P^2 - m2"
+squared_mass_model = hep.Model.from_json(json.dumps(definition))
+difference = squared_mass_model.particle("phi").mass ** 2 - S("UFO::m2")
+assert difference != 0
+assert squared_mass_model.expand_parameters(difference) == 0
+
 # Unqualified user symbols share E's module namespace even when it is customized.
 SYMBOLICA_NAMESPACE = "coupling_input"
 expression = model.parse_expression("weight*GC_11*Q(0,cind(0))")
@@ -91,5 +109,6 @@ momentum = E("gammalooprs::Q(0,spenso::cind(0))")
 assert model.expand_couplings(expression) == E("weight") * analytic * momentum
 
 print(
-    "Coupling expansion: overloads, coefficients, ordered ports, zeros and diagram passed"
+    "Coupling and parameter expansion: overloads, coefficients, ordered ports, zeros, "
+    "squared mass and diagram passed"
 )
