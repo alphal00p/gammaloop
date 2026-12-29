@@ -255,8 +255,10 @@ CERTIFIED = {
     "constant": "complete",
     "constant_flagged_groups": "no_flagged_group",
     "retained_constant_groups": [],
+    "coloured_elements_clean": True,
 }
-"""What an ``ok`` record of ghost number one says of its constant when nothing is left open."""
+"""What an ``ok`` record of ghost number one says of its constant when nothing is left open, and of the checks
+of its forest elements with the source vertex."""
 
 
 class StandIn:
@@ -1138,6 +1140,7 @@ def test_a_diagram_whose_odd_slots_are_undetermined_is_rejected_by_name(
         ({"key_form": None}, "RecordError", "key form None"),
         ({"constant": "complete"}, "RecordError", "constant 'complete' of a graph of ghost number 0"),
         ({"constant_flagged_groups": "unresolved"}, "RecordError", "constant_flagged_groups 'unresolved'"),
+        ({"coloured_elements_clean": False}, "RecordError", "coloured_elements_clean False"),
         ({"loops": 2}, "RecordError", "2 loops, but the generated graph has 1"),
         ({"loops": None}, "RecordError", "no loop count"),
         ({"checks": None}, "RecordError", "engine checks"),
@@ -1482,11 +1485,17 @@ def test_read_records_and_record_problem(glb, tmp_path):
     assert record_problem(refused, "X", 1, 1) is None
     without = {k: v for k, v in ok.items() if k != "depth_margin"}
     assert "run field depth_margin = None" in record_problem(without, "X", 1, 1)
+    for clean in (None, False, "true", 1):
+        problem = record_problem(dict(ok, coloured_elements_clean=clean), "X", 1, 1)
+        assert f"coloured_elements_clean {clean!r}" in problem
+    del ok["coloured_elements_clean"]
+    assert "coloured_elements_clean None" in record_problem(ok, "X", 1, 1)
 
 
 def test_direct_keys_name_the_poles_and_the_constant(glb):
     """``k >= 1`` is the pole ``c[0, k]``, ``k = 0`` the constant ``c[1, 1]``; a missing constant stays missing (zero
-    under the certificate ``complete``)."""
+    under the certificate ``complete``). A power is a whole number, and the certificate ``zero_convergent_root`` has no
+    key at all."""
     from hepkit_renorm.extraction import RecordError
 
     def record(*keys, constant="complete"):
@@ -1495,11 +1504,19 @@ def test_direct_keys_name_the_poles_and_the_constant(glb):
     assert glb.direct_keys(record((0, 1, "x"), (0, 0, "y"))) == {(0, 1): "x", (1, 1): "y"}
     assert glb.direct_keys(record((0, 2, "x"))) == {(0, 2): "x"}
     assert glb.direct_keys(record((0, 1, "x"), constant="not_requested")) == {(0, 1): "x"}
+    assert glb.direct_keys(record(constant="zero_convergent_root")) == {}
     for bad in (
         record((1, 1, "x")),
         record((0, -1, "x")),
         record((0, 1, "x"), (0, 1, "y")),
         record((0, 0, "x"), constant="zero_convergent_root"),
+        record((0, 1, "x"), constant="zero_convergent_root"),
+        record((0.5, 1, "x")),
+        record((0, 1.5, "x")),
+        record((0, 1.0, "x")),
+        record((0, "1", "x")),
+        record((0, True, "x")),
+        record((0, None, "x")),
         record((0, 0, "x"), constant="not_requested"),
     ):
         with pytest.raises(RecordError, match="is not one of a record of the form"):
