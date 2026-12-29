@@ -12,9 +12,9 @@
 //! (its loop momenta are routed from the outgoing sewn attachment). The amplitude fixtures retain
 //! the API line's sets, frames, names and ids; the cross section uses current CP-selected frames.
 //!
-//! A requested projector replaces the external-state projector and moves through the same
-//! relabelling as the prefactor; a bare dot product would leave the external spinor indices
-//! open, so it is not sampled here.
+//! A requested projector replaces the external-state projector and names the process legs, so
+//! every frame resolves it anew and only the prefactor is relabelled; a bare dot product would
+//! leave the external spinor indices open, so it is not sampled here.
 
 use feynkit_generator::{Classes, GraphGroupingOptions, Grouping, Naming, NumeratorOptions, Run};
 use feynkit_graph::FeynmanDiagram;
