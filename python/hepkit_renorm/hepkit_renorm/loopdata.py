@@ -342,6 +342,9 @@ class ResolvedLoopData:
                     check_local(pc.graph.name, values[s], self.request)
                 vals = [values[s].in_order(order, req.fp) for s in idx]
                 if req.resolved:
+                    exact = all(v.exact for v in vals)
+                    if not exact:  # a key k <= 0 of some of the points only: no values of a polynomial
+                        vals = [v.as_inexact() for v in vals]
                     pts = [self._point(req.fp.field, j) for j in range(len(sup))]
                     vander = np.array([[_power(pt, e, p) for e in sup] for pt in pts], dtype=np.int64)
 
@@ -357,7 +360,6 @@ class ResolvedLoopData:
                     coeffs = solved("1")
                     names = sorted({t for v in vals for t in v.transcendental})
                     trans = {t: solved(t) for t in names}
-                    exact = all(v.exact for v in vals)
                     missing = tuple(dict.fromkeys(why for v in vals for why in v.finite_missing))
                     parts = {
                         e: Laurent(

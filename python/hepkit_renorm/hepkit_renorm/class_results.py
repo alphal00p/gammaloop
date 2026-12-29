@@ -266,7 +266,8 @@ class ClassResult:
 
     def compare(self, values: np.ndarray, r: int = 0, k: int = 1) -> bool:
         """True if ``c[r, k]`` equals ``values`` on every sample (e.g. ``fingerprinter.functional(F, samples)``);
-        refused like :attr:`N1` for ``r >= k`` when the finite part is missing."""
+        refused like :attr:`N1` for ``r >= k`` when the finite part is missing, and for ``k <= 0`` when the data are not
+        exact (:meth:`~hepkit_renorm.laurent.Laurent.coefficient`)."""
         return bool(
             np.array_equal(
                 self.laurent.coefficient(r, k) % self.fingerprinter.field.p,

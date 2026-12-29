@@ -5,6 +5,8 @@ form: delta Z_A = -4/3 e^2, delta Z_psi = -e^2 in Feynman gauge, delta e = 2/3 e
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -13,7 +15,7 @@ from hepkit_renorm.brst import BRST
 from hepkit_renorm.class_results import ClassComputer
 from hepkit_renorm.exact import default_field, second_field
 from hepkit_renorm.loopdata import Request, ResolvedLoopData, localise, recorded
-from hepkit_renorm.loops import evaluate_jobs
+from hepkit_renorm.loops import OneLoopBackend, evaluate_jobs
 from hepkit_renorm.matching import POLE, FunctionalData, MatchingError, OrderContext, match_singular, pole_identity
 from hepkit_renorm.store import tree_store
 
@@ -86,6 +88,40 @@ def test_resolved_data_equal_direct_evaluation(yukawa):
     direct = data.values(POLE, cls, fp.replace(values=ctx.space.values(point)), smp)
     assert np.array_equal(poly.at(point)[:, 0] % fp.field.p, direct % fp.field.p)
     assert np.any(direct)
+
+
+class ExactAtTheSecondPoint(OneLoopBackend):
+    """The package's one-loop back-end; from the second value of a graph on it calls the data exact and adds a key
+    ``(0, 0)``, in the rational channel and in one of its own."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: set[int] = set()
+
+    def evaluate(self, prepared, fingerprinter, samples):
+        lau = super().evaluate(prepared, fingerprinter, samples)
+        if id(prepared) not in self.seen:
+            self.seen.add(id(prepared))
+            return lau
+        ones = {(0, 0): np.ones(samples.n, dtype=np.int64)}
+        return replace(lau, coefficients={**lau.coefficients, **ones}, transcendental={"L": ones}, exact=True)
+
+
+def test_a_key_that_only_some_of_the_points_have_is_not_interpolated(yukawa):
+    """A graph with two monomials of the parameters needs two points, and only one of them is exact: the polynomial has
+    no key ``k <= 0``, in no channel, and its poles are those of the back-end itself."""
+    model, brst, ctx, data = yukawa
+    cls = tuple(sorted(("phi", model.fields["phi"].conjugate), key=model.fields.order))
+    fp = ctx.fingerprinter(default_field(), 6)
+    smp = fp.samples(list(cls), 2, salt=5)
+    assert any(len(s) == 2 for s in data.graphs(cls)[3])
+    mixed = ResolvedLoopData(ClassComputer(model, tree_store(model, brst), backend=ExactAtTheSecondPoint()), ctx.space)
+    got, want = mixed.laurent(cls, fp, smp), data.laurent(cls, fp, smp)
+    assert set(got) == set(want)
+    for e, lau in got.items():
+        assert not lau.exact and all(k >= 1 for _, per in lau.channels() for _, k in per)
+        assert set(lau.coefficients) == set(want[e].coefficients)
+        assert all(np.array_equal(c, want[e].coefficients[rk]) for rk, c in lau.coefficients.items())
 
 
 def test_jobs_in_parallel_equal_serial(qed):

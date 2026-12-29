@@ -8,6 +8,8 @@
 * At one loop ``pole(1)`` and ``finite()`` are the old fixed coefficients ``c[0, 1] = N0`` and ``c[1, 1] = N1`` on every
   graph of the selected Standard-Model classes.
 * The transcendental channel: ``logM`` is never admitted, ``zeta3`` from order 3.
+* A coefficient is refused where its readout is; a sum with a graph that lacks its finite part holds none, and one with
+  a graph that is not exact holds no key ``k <= 0``.
 """
 
 from __future__ import annotations
@@ -114,6 +116,77 @@ def test_constants_and_the_transcendental_channel():
     s = z3 + logm
     assert set(s.transcendental) == {"zeta3", "logM"} and not s.exact
     assert (_lau({}, exact=True) + _lau({}, exact=True)).exact
+
+
+def test_a_sum_with_data_that_are_not_exact_holds_no_key_of_one_term_alone():
+    """Exact data and data without the keys ``k <= 0``, both ways round and as a difference: no such key stays in any
+    channel, also in one that only one of the two has. Every other key is the sum, as it is for two exact terms, which
+    keep the keys ``k <= 0`` too."""
+    kept = {(0, 1): 2, (1, 1): 6, (1, 2): 4}
+    whole = _lau(
+        {**kept, (0, 0): 7, (1, 0): 9, (2, -1): 1},
+        exact=True,
+        trans={"L": {(0, 0): 8, (1, 0): 3, (1, 1): 5}, "gE": {(0, 0): 4}, "zeta3": {(0, 1): 1}},
+    )
+    other = {"trans": {"zeta3": {(0, 1): 2}, "logM": {(1, 1): 5}}}
+    for sign in (1, -1):
+        for one_exact in (False, True):
+            part = _lau({(0, 1): 3, (1, 1): 7}, exact=one_exact, **other).scale(sign)
+            for total in (whole + part, part + whole):
+                assert total.exact == one_exact
+                low = {name: {rk for rk in per if rk[1] <= 0} for name, per in total.channels()}
+                want = {"1": {(0, 0), (1, 0), (2, -1)}, "L": {(0, 0), (1, 0)}, "gE": {(0, 0)}} if one_exact else {}
+                assert {name: rks for name, rks in low.items() if rks} == want
+                got = {name: {rk: int(c[0]) for rk, c in per.items() if rk[1] > 0} for name, per in total.channels()}
+                assert got["1"] == {(0, 1): 2 + 3 * sign, (1, 1): (6 + 7 * sign) % P, (1, 2): 4} | (
+                    {(0, 1): (2 + 3 * sign) % P}
+                )
+                assert got["L"] == {(1, 1): 5} and got["gE"] == {}
+                assert got["zeta3"] == {(0, 1): (1 + 2 * sign) % P} and got["logM"] == {(1, 1): 5 * sign % P}
+                if not one_exact:
+                    with pytest.raises(BookkeepingError, match="exact data"):
+                        total.coefficient(0, 0)
+
+
+def test_a_coefficient_is_refused_where_its_readout_is():
+    """``coefficient(r, k)`` and the readout ``kf(r, k)`` give the same number or both refuse: on exact data, on data
+    without the keys ``k <= 0`` and on data without a finite part. A zero is given only where the data are complete
+    enough to say so."""
+    c = {(0, 1): Fraction(3), (1, 1): Fraction(11), (1, 2): Fraction(5)}
+    plain = _lau(c)
+    refused = []
+    for lau in (_lau(c, exact=True), plain, plain.without_finite("in D = 6: missing")):
+        refused.append(set())
+        for rk in [(r, k) for r in range(3) for k in range(-1, 3)]:
+            try:
+                want = _value(Readout.kf(*rk), lau)
+            except BookkeepingError:
+                refused[-1].add(rk)
+                with pytest.raises(BookkeepingError):
+                    lau.coefficient(*rk)
+            else:
+                assert int(lau.coefficient(*rk)[0]) == want == F(c.get(rk, 0))
+    low = {(r, k) for r in range(3) for k in (-1, 0)}
+    assert refused == [set(), low, low | {(1, 1), (2, 1), (2, 2)}]
+
+
+def test_a_sum_with_a_graph_without_its_finite_part_holds_none():
+    """``x`` has a finite part, ``y`` is the same without it: in ``x + y`` the finite part of ``x`` alone would look
+    like the one of the sum. No channel of a sum holds it, whatever the order of the terms, and reading it is refused;
+    the pole is the sum of both."""
+    trans = {"zeta3": {(0, 1): Fraction(2), (1, 1): Fraction(5)}, "zeta5": {(2, 2): Fraction(1)}}
+    x = _lau({(0, 1): Fraction(3), (1, 1): Fraction(11), (2, 1): Fraction(7)}, trans=trans)
+    y = x.without_finite("missing")
+    twice = y.scale(2)
+    for n, total in ((2, x + y), (2, y + x), (3, x + y + x), (3, x + (x + y)), (3, x + twice), (3, twice + x)):
+        assert {name: set(per) for name, per in total.channels()} == {"1": {(0, 1)}, "zeta3": {(0, 1)}, "zeta5": set()}
+        pole = POLE.apply(total, Constants.allowed(3))
+        assert (int(pole["1"][0]), int(pole["zeta3"][0])) == (3 * n, 2 * n) and total.finite_missing == ("missing",)
+        for read in (lambda: total.coefficient(1, 1), lambda: BREAKING.value(total), total.Kf):
+            with pytest.raises(BookkeepingError, match="missing"):
+                read()
+    whole = x + x
+    assert int(whole.coefficient(1, 1)[0]) == 22 and int(whole.channel("zeta3")[1, 1][0]) == 10
 
 
 @pytest.fixture(scope="module")

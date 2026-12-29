@@ -13,9 +13,11 @@ sample in ``GF(p)``) and the loop number ``L`` (the units); the pole operators o
 back-end (complete finite parts, :attr:`Laurent.exact`) also returns ``k <= 0``.
 
 The finite part (the keys ``r >= k``) of some back-ends is not always there: one that projects it to four dimensions has
-no hatted parts in ``D != 4``. Such data come without these keys and say why (:attr:`Laurent.finite_missing`). Reading
-one of them, or a sum that holds them, is refused (:class:`~hepkit_renorm.backend.BookkeepingError`) here, the one place
-that every way to a finite part passes: a missing entry is not a zero.
+no hatted parts in ``D != 4``. Such data come without these keys and say why (:attr:`Laurent.finite_missing`); a sum
+with a graph that lacks them holds none either. Reading one of them, or a sum that holds them, is refused
+(:class:`~hepkit_renorm.backend.BookkeepingError`) here, the one place that every way to a finite part passes: a missing
+entry is not a zero. For the same reason a key ``k <= 0`` is read from exact data only, and a sum of exact data and
+data that are not holds none (:meth:`Laurent.as_inexact`).
 
 Transcendental channel
 ----------------------
@@ -91,8 +93,9 @@ class Laurent:
     parts. ``transcendental[t][(r, k)]`` are the parts of the transcendental monomial ``t``. ``exact``: every
     coefficient through ``eps^0`` (``k <= 0`` included) is present (exact back-ends only). ``finite_missing``: why the
     finite part (the keys ``r >= k``) is not in the data, empty when it is complete (:meth:`without_finite`, module
-    docstring). Graph values add: ``a + b`` is the sum of the two graphs (same samples and loop number); the sum is
-    exact iff both are, and its finite part is complete iff both have one.
+    docstring); data with a reason hold no such key, whatever they are made of. Graph values add: ``a + b`` is the sum
+    of the two graphs (same samples and loop number); the sum is exact iff both are, and holds a key ``k <= 0`` only
+    then; it has a finite part iff both have one.
     """
 
     loops: int
@@ -106,17 +109,28 @@ class Laurent:
     def __post_init__(self) -> None:
         if RATIONAL in self.transcendental:
             raise ValueError(f"{RATIONAL!r} names the rational part, not a transcendental monomial")
+        if self.finite_missing:  # in a sum, what is there would be the finite part of some of its graphs only
+
+            def poles(per: Mapping[tuple[int, int], np.ndarray]) -> dict[tuple[int, int], np.ndarray]:
+                return {rk: c for rk, c in per.items() if rk[0] < rk[1]}
+
+            object.__setattr__(self, "coefficients", poles(self.coefficients))
+            object.__setattr__(self, "transcendental", {t: poles(per) for t, per in self.transcendental.items()})
 
     def without_finite(self, reason: str) -> Laurent:
         """The data without the finite part (the keys ``r >= k`` of every channel), which cannot be read because of
         ``reason`` (a text that goes on after the name of what is read: ``"in D = 6: ..."``)."""
+        return replace(self, exact=False, finite_missing=tuple(dict.fromkeys((*self.finite_missing, reason))))
 
-        def poles(per: Mapping[tuple[int, int], np.ndarray]) -> dict[tuple[int, int], np.ndarray]:
-            return {rk: c for rk, c in per.items() if rk[0] < rk[1]}
+    def as_inexact(self) -> Laurent:
+        """The data as an ultraviolet back-end gives them: not :attr:`exact`, and without the keys ``k <= 0`` in any
+        channel. What a sum has to take when one of its terms is not exact: these keys would be those of the others."""
 
-        trans = {t: poles(per) for t, per in self.transcendental.items()}
-        reasons = tuple(dict.fromkeys((*self.finite_missing, reason)))
-        return Laurent(self.loops, self.field, self.n, poles(self.coefficients), trans, False, reasons)
+        def upper(per: Mapping[tuple[int, int], np.ndarray]) -> dict[tuple[int, int], np.ndarray]:
+            return {rk: c for rk, c in per.items() if rk[1] >= 1}
+
+        trans = {t: upper(per) for t, per in self.transcendental.items()}
+        return replace(self, coefficients=upper(self.coefficients), transcendental=trans, exact=False)
 
     def need_finite(self, what: str) -> None:
         """Refuse (:class:`~hepkit_renorm.backend.BookkeepingError`) to read ``what`` when it holds a finite part that
@@ -126,10 +140,24 @@ class Laurent:
 
             raise BookkeepingError(f"{what} {'; '.join(self.finite_missing)}")
 
+    def need_exact(self, what: str) -> None:
+        """Refuse (:class:`~hepkit_renorm.backend.BookkeepingError`) to read ``what``, which needs the keys ``k <= 0``,
+        from data that are not :attr:`exact`: an ultraviolet back-end does not return them."""
+        if not self.exact:
+            from .backend import BookkeepingError  # the protocol module imports this one
+
+            raise BookkeepingError(
+                f"{what} needs complete finite parts (exact data); the data come from a back-end without them"
+            )
+
     def coefficient(self, r: int, k: int) -> np.ndarray:
-        """``c[r, k]``, rational part (zeros if absent; a missing finite part is refused, :meth:`need_finite`)."""
+        """``c[r, k]``, rational part; zeros if absent. Refused like the readout ``kf(r, k)`` of :class:`Readout`: a
+        finite part that is missing (:meth:`need_finite`), and a key ``k <= 0`` of data that are not exact
+        (:meth:`need_exact`)."""
         if r >= k:
             self.need_finite(f"c[{r}, {k}]")
+        if k <= 0:
+            self.need_exact(f"c[{r}, {k}]")
         c = self.coefficients.get((r, k))
         return c if c is not None else _zeros(self.n)
 
@@ -200,6 +228,8 @@ class Laurent:
         if other.loops != self.loops or other.field.p != self.field.p or other.n != self.n:
             raise ValueError("incompatible Laurent data")
         p = self.field.p
+        exact = self.exact and other.exact
+        one, two = (self, other) if exact else (self.as_inexact(), other.as_inexact())
 
         def add(a: Mapping, b: Mapping) -> dict:
             return {
@@ -207,15 +237,15 @@ class Laurent:
                 for k in set(a) | set(b)
             }
 
-        names = set(self.transcendental) | set(other.transcendental)
-        trans = {t: add(self.transcendental.get(t, {}), other.transcendental.get(t, {})) for t in sorted(names)}
+        names = set(one.transcendental) | set(two.transcendental)
+        trans = {t: add(one.transcendental.get(t, {}), two.transcendental.get(t, {})) for t in sorted(names)}
         return Laurent(
             self.loops,
             self.field,
             self.n,
-            add(self.coefficients, other.coefficients),
+            add(one.coefficients, two.coefficients),
             trans,
-            self.exact and other.exact,
+            exact,
             tuple(dict.fromkeys((*self.finite_missing, *other.finite_missing))),
         )
 
@@ -358,12 +388,8 @@ class Readout:
         exact data and ``lau`` is not exact, or sums a finite part that ``lau`` lacks (:meth:`Laurent.need_finite`)."""
         if self.reads_finite():
             lau.need_finite(str(self))
-        if self.needs_exact() and not lau.exact:
-            from .backend import BookkeepingError  # the protocol module imports this one
-
-            raise BookkeepingError(
-                f"{self} needs complete finite parts (exact data); the data come from a back-end without them"
-            )
+        if self.needs_exact():
+            lau.need_exact(str(self))
         p = lau.field.p
         out: dict[str, np.ndarray] = {}
         for name, per in lau.channels():

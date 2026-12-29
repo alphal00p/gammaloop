@@ -234,6 +234,23 @@ def test_no_way_gives_a_finite_part_without_its_hatted_parts(tree, ghost_backend
             assert value.terms if way == "ResolvedLoopData.parametric" else value.any()
 
 
+def test_a_coefficient_that_no_record_holds_is_not_zero(tree, ghost_backend):
+    """The constant of a record is ``c[1, 1]``. A record says nothing of ``c[0, 0]``, so that reading it or comparing it
+    with zero is refused in ``D = 4`` too, and does not say that it vanishes."""
+    from hepkit_renorm.backend import BookkeepingError
+    from hepkit_renorm.class_results import ClassComputer
+    from hepkit_renorm.fingerprint import Fingerprinter
+
+    sm, store = tree
+    computer = ClassComputer(sm, store, 1, backend=ghost_backend)
+    fp = Fingerprinter(sm, seed=7)
+    result = computer.compute(GHOST, fp, computer.samples(fp, GHOST, 2, salt=1, physical=True))
+    assert result.compare(result.N1, r=1) and result.N1.any()
+    for read in (lambda: result.laurent.coefficient(0, 0), lambda: result.compare((0,) * result.samples.n, r=0, k=0)):
+        with pytest.raises(BookkeepingError, match=r"c\[0, 0\] needs complete finite parts"):
+            read()
+
+
 def test_the_workers_and_the_cache_keep_why_a_finite_part_is_missing(tree, ghost_backend, tmp_path):
     """The values of :data:`GHOST` in ``D = 6`` from two worker processes, then from the cache: the same poles as from
     one process, and the finite part refused each time (a value read back without its reason would be a zero)."""
