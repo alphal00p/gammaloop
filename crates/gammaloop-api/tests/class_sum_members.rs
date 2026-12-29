@@ -1,5 +1,5 @@
 //! Which contracted lines a class sum takes (`gammaloop_api::commands::contract_networks::class_sum`), on the line of a
-//! one-loop graph of G_G (`fixtures/class_sum_members/PROVENANCE.md`; every sha256 checked before reading).
+//! one-loop graph of G_G (`fixtures/class_sum_members/README.md`; every sha256 checked before reading).
 //!
 //! The same line as an engine without the check would leave it, with a logarithm and an auxiliary mass in its poles. The
 //! sum refuses it: alone, as the repair of a graph that another file names as refused, with its flags cleared, and beside

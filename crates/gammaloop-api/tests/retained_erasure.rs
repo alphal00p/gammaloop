@@ -1,6 +1,6 @@
 //! THE two-decider erasure of retained constant groups in the contraction
 //! (`gammaloop_api::commands::contract_networks::erasure`), on the raw direct record of a one-loop graph of B_gh_B_E_Ebar
-//! with a planted numerator (`crates/zside/tests/vectors/PROVENANCE.md`) and the second decider's side file of it (both
+//! with a planted numerator (`crates/zside/tests/vectors/README.md`) and the second decider's side file of it (both
 //! sha256 checked before reading).
 //!
 //! The key (0, 0) goes from 7 to 1 top-level terms; six erased groups, each with both deciders `zero`

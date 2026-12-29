@@ -1,7 +1,7 @@
 //! Tests of the multiplet route on synthetic records carrying the stamp and on documents of `W W` at one loop, each
 //! refusal with a planted input that fires.
 //!
-//! The documents are made up for these tests (`tests/fixtures/PROVENANCE.md`) by the direct method. Where a test needs one
+//! The documents are made up for these tests (`tests/fixtures/README.md`) by the direct method. Where a test needs one
 //! of the tagged method, it is the tagged reading that the program itself makes of the direct document. Such a test shows
 //! how a stamp is read; no calculation with the tagged method was run.
 

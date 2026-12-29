@@ -1,6 +1,6 @@
 //! A class under the verdict of its campaign (`contract_networks::gated`, `Expected::Gate`, `check::check_class`), on
 //! raw records of B_Q_Qbar at one loop, some of whose graphs were given an epsilon at a vertex
-//! (`fixtures/campaign/PROVENANCE.md`; every sha256 checked before reading).
+//! (`fixtures/campaign/README.md`; every sha256 checked before reading).
 //!
 //! The packs are written by the drive's own writer (`packed::container::build`) and the verdict and the reconciliation in
 //! the drive's own types: six graphs have their value in the two packs of the run; the seventh is open there and has it

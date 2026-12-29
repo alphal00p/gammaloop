@@ -5,4 +5,4 @@ What the second decider, the program `zside` of this tree, writes for two of its
     zside decide --out verdicts_zero.jsonl record_zero.json
     zside decide --out verdicts_momentum.jsonl record_momentum.json
 
-The records are in `crates/zside/tests/vectors`, where a `PROVENANCE.md` describes them.
+The records are in `crates/zside/tests/vectors`, where a `README.md` describes them.

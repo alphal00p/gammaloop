@@ -1,7 +1,7 @@
 //! `gammaloop_api::commands::rigid_su2`: the rigid-SU(2) CHECK on group records of the engine at one loop, by value,
 //! with controls that must fail.
 //!
-//! The records (`tests/fixtures/rigid_su2/records/*.json.gz`, see `PROVENANCE.md` there) are the engine's group records
+//! The records (`tests/fixtures/rigid_su2/records/*.json.gz`, see `README.md` there) are the engine's group records
 //! of complete classes, read through the plan's entries of those classes (`tests/fixtures/rigid_su2/plan_subset.json.gz`)
 //! exactly as the command reads a run: tuples identified by their legs, tuples without generated graph taken as the
 //! zero record.

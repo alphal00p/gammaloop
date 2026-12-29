@@ -1,6 +1,6 @@
 //! A class summed in parts (`gammaloop_api::commands::contract_networks::class_sum_in_parts`) on the contracted lines of
 //! B_Q_Qbar at one loop, some of whose graphs were given an epsilon at a vertex
-//! (`fixtures/class_sum_parts/PROVENANCE.md`; every sha256 checked before reading).
+//! (`fixtures/class_sum_parts/README.md`; every sha256 checked before reading).
 //!
 //! The key of this class holds an open spinor line beside a Levi-Civita tensor, whose canonical form is not the only
 //! text of its value (`renormalize`'s KEY_MEANING, EQUAL TEXT). So the record is compared twice: summed in one part,
