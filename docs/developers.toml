@@ -140,7 +140,10 @@ anchor = "fn load_selected_at_revision("
 # `appended_raised_dampers`; architecture-current records that the new tag takes its place
 # in `integrand/format.toml` and that states with the superseded tag no longer parse and
 # must be regenerated. state.rs, State::load and the version-31 manifest are unchanged.
-digest = "27573e3049aa5a1d9a86a5b1f08d176c1a4e7962"
+# Reviewed 2026-12-21 (pending owner confirmation): symbolica_state.bin is read through a 256 KiB BufReader and
+# written through a 256 KiB BufWriter that is flushed explicitly, so write errors propagate and, like open and
+# import errors, name the file; the state format, version-31 manifest checks and load order are unchanged.
+digest = "ae3c2d7af3ba91b2d7a040e15f652d5046fcede3"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
