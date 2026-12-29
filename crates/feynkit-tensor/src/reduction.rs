@@ -540,7 +540,10 @@ impl TensorReducer {
     /// and is summed per structure. The reducer then sees `SUM_S h_S S`, one
     /// opaque scalar `h_S` per distinct structure, and `h_S` is replaced by its
     /// sum in every output term. Exact by linearity; the output terms are
-    /// factored differently from the ungrouped call's (equal as a value). On
+    /// factored differently from the ungrouped call's (equal as a value). One
+    /// exception: a tensor or a function that is itself an argument of a scalar
+    /// product is not looked into, so an integrated vector of another dimension
+    /// in it is not seen, which the ungrouped call refuses. On
     /// an expanded sum whose terms share few structures (nf0 #32's four-loop
     /// hard terms: 50,729 terms in 386 structures, 86,164 in 488) the call
     /// costs a small fraction of the ungrouped one.
@@ -625,6 +628,22 @@ impl TensorReducer {
     /// One of another dimension, such as a four-dimensional one in `D`
     /// dimensions, comes back unchanged.
     ///
+    /// # Integrated vectors inside other factors
+    ///
+    /// An integrated vector of another dimension than the reducer's is refused:
+    /// as a factor, and in a slash, a Levi-Civita tensor, an embedding, a function
+    /// or a power. Write it in the reducer's dimension first; for barred and
+    /// hatted vectors `BmhvSpaces::embed_in_full_space` of Idenso does so. With
+    /// [`Self::with_structure_grouping`] one place is not seen: a tensor or a
+    /// function that is itself an argument of a scalar product.
+    ///
+    /// One of the reducer's own dimension is averaged as a vector with an index
+    /// and in a scalar product. In a slash, a trace or another function it counts
+    /// as a constant, and nothing says so: beside other integrated vectors the
+    /// result can be wrong, for example zero. Write it with an index first. In a
+    /// function a scalar product of integrated vectors is right, and one with
+    /// another vector can be wrong.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -696,7 +715,8 @@ impl TensorReducer {
         if function.get_symbol() == SPENSO_TAG.dot {
             return matches!(self.parse_monomial(factor), Ok(term) if term.integrated.is_empty());
         }
-        true
+        // With an integrated vector of another dimension inside it stays structure, and the reduction refuses it.
+        self.refuse_other_dimensions(factor).is_ok()
     }
 
     /// The distinct structures of `terms` (in first-occurrence order) and,
@@ -891,6 +911,7 @@ impl TensorReducer {
             return Err(TensorReductionError::NoIntegratedVectorsSelected);
         }
         let external = self.external_projector()?;
+        self.refuse_other_dimensions(source.expression().as_view())?;
         // The shared collector distributes only selected Lorentz structures.
         // Scalar and foreign-representation coefficients retain their original
         // factorization, and a capped selection cannot publish partial rows.
@@ -966,6 +987,68 @@ impl TensorReducer {
             fully_contracted,
             budget: ResourceBudget::capture_current(),
         })
+    }
+
+    /// Refuse an integrated vector of another dimension than the reducer's, wherever it stands in `expression`. Inside
+    /// another factor the reduction would not see it, and would average the remaining vectors alone.
+    fn refuse_other_dimensions(
+        &self,
+        expression: AtomView<'_>,
+    ) -> Result<(), TensorReductionError> {
+        resources::checkpoint()?;
+        match expression {
+            AtomView::Num(_) | AtomView::Var(_) => Ok(()),
+            AtomView::Add(sum) => sum
+                .iter()
+                .try_for_each(|term| self.refuse_other_dimensions(term)),
+            AtomView::Mul(product) => product
+                .iter()
+                .try_for_each(|factor| self.refuse_other_dimensions(factor)),
+            AtomView::Fun(_) | AtomView::Pow(_) => {
+                let mut outcome = Ok(());
+                expression.visitor(&mut |value| {
+                    if let Some(found) = self.integrated_in_another_dimension(value) {
+                        outcome = Err(TensorReductionError::IntegratedVectorDimension {
+                            vector: value.to_owned(),
+                            found,
+                            expected: self.dimension.clone(),
+                            factor: expression.to_owned(),
+                        });
+                    }
+                    outcome.is_ok()
+                });
+                outcome
+            }
+        }
+    }
+
+    /// The dimension of `value` if it is an integrated vector, with or without an index, of another dimension than the
+    /// reducer's. Selectors name a vector in the reducer's dimension, so its last argument is not compared.
+    fn integrated_in_another_dimension(&self, value: AtomView<'_>) -> Option<Atom> {
+        let AtomView::Fun(function) = value else {
+            return None;
+        };
+        let found = function.iter().last().and_then(source_dimension)?;
+        let labels = function.get_nargs() - 1;
+        if found == self.dimension
+            || (function.iter().take(labels)).any(|argument| contains_representation(&argument))
+        {
+            return None;
+        }
+        let names = |selectors: &BTreeSet<Atom>| {
+            selectors.iter().any(|selector| {
+                matches!(selector.as_view(), AtomView::Fun(selector)
+                    if selector.get_symbol() == function.get_symbol()
+                        && selector.get_nargs() == function.get_nargs()
+                        && selector.iter().take(labels).eq(function.iter().take(labels)))
+            })
+        };
+        let integrated = !names(&self.external_vectors)
+            && (self
+                .integrated_heads
+                .contains(function.get_symbol().get_name())
+                || names(&self.integrated_vectors));
+        integrated.then_some(found)
     }
 
     fn parse_monomial(&self, term: AtomView<'_>) -> Result<TensorMonomial, TensorReductionError> {
@@ -1688,9 +1771,19 @@ pub enum TensorReductionError {
         "tensor reduction has residual free indices; use reduce_tensor_numerator for tensor-valued output"
     )]
     ResidualFreeIndices,
-    /// A selected vector used a Lorentz dimension different from the reducer.
+    /// A vector, or a selector, used a Lorentz dimension different from the reducer.
     #[error("Minkowski slot has dimension {found}, expected {expected}")]
     DimensionMismatch { expected: Atom, found: Atom },
+    /// An integrated vector has another Lorentz dimension than the reducer, see [`TensorReducer::reduce`].
+    #[error(
+        "the integrated vector {vector} has dimension {found}, but the reducer has dimension {expected}; the vector stands in the factor {factor}"
+    )]
+    IntegratedVectorDimension {
+        vector: Atom,
+        found: Atom,
+        expected: Atom,
+        factor: Atom,
+    },
     /// Tensor factors carrying Minkowski indices must have a non-negative
     /// integer exponent.
     #[error("tensor factor has unsupported exponent {0}")]
@@ -2412,10 +2505,12 @@ mod tests {
     use crate::CosetType;
     use feynkit_graph::{DiagramEdge, DiagramVertex, NumeratorInterface};
     use feynkit_model::Model;
-    use idenso::dirac::BMHV;
+    use idenso::dirac::{AGS, BMHV};
+    use idenso::representations::Bispinor;
     use idenso::shorthands::UndoShorthands;
     use spenso::shadowing::TensorCollectFilter;
     use spenso::structure::abstract_index::AbstractIndex;
+    use spenso::structure::representation::RepName;
     use spenso::{broadcast_symbol, tensor_symbol, vector_symbol};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3145,7 +3240,7 @@ mod tests {
                 TensorReducer::new(Atom::num(6) - Atom::num(2) * &epsilon)
                     .with_integrated_head(k)
                     .reduce(&source),
-                Err(TensorReductionError::DimensionMismatch { .. })
+                Err(TensorReductionError::IntegratedVectorDimension { .. })
             ));
         }
         let opaque = spenso::tensor_symbol!("feynkit_tensor_test::encoded_opaque");
@@ -4116,6 +4211,158 @@ mod tests {
         let source = reducer.admit(input.clone()).unwrap();
         let result = reducer.reduce(&source).unwrap().expression().unwrap();
         assert_eq!(result.expression(), &input);
+    }
+
+    /// Factors that hold `momentum`, a compact vector of the dimension `space`, in another tensor, a function or a power,
+    /// and whether the reducer looks for vectors in them: it does in a power of a scalar product and of a sum.
+    fn factors_with(momentum: &Atom, space: &Atom) -> Vec<(&'static str, bool, Atom)> {
+        let scalar = symbol!("feynkit_tensor_test::form_factor"; Scalar);
+        let plain = symbol!("feynkit_tensor_test::plain_factor");
+        let [i, j] = [11, 12].map(|i| Bispinor {}.to_symbolic([Atom::num(4), Atom::num(i)]));
+        let axes = [21, 22, 23].map(|index| minkowski_slot(space, &Atom::num(index)));
+        let square = dot(momentum, momentum);
+        let full = Atom::var(symbol!("feynkit_tensor_test::full_D"));
+        let half = Atom::num(1) / Atom::num(2);
+        vec![
+            ("slash", false, function!(AGS.gamma, i, j, momentum)),
+            (
+                "Levi-Civita tensor",
+                false,
+                idenso::epsilon::epsilon(axes.iter().chain([momentum])),
+            ),
+            (
+                "embedding",
+                false,
+                function!(BMHV.hat, minkowski_slot(&full, &Atom::num(31)), momentum),
+            ),
+            ("scalar function", false, function!(scalar, &square)),
+            ("function", false, function!(plain, &square)),
+            (
+                "power of a function",
+                false,
+                function!(scalar, &square).pow(Atom::num(-2)),
+            ),
+            ("power of the square", true, square.pow(Atom::num(-2))),
+            ("power of a sum", true, (&square + 1).pow(Atom::num(-2))),
+            ("root of a sum", true, (&square + 1).pow(half)),
+        ]
+    }
+
+    /// The reducer looks for loop momenta in vectors with an index and in scalar products only. One of another dimension is
+    /// refused in each of these factors too, and the message says where it stands.
+    #[test]
+    fn loop_momenta_of_another_dimension_are_refused_everywhere() {
+        let (symbol, _, external, _) = vectors();
+        let [full, hatted] = ["full_D", "hat_D"]
+            .map(|name| Atom::var(symbol!(format!("feynkit_tensor_test::{name}"))));
+        let four = Atom::num(4);
+        let vector = |space: &Atom, index: i64| indexed(symbol, 1, space, &Atom::num(index));
+        let reduce = |space: &Atom, grouping: bool, input: &Atom| {
+            let reducer = TensorReducer::new(space.clone())
+                .with_integrated_head(symbol)
+                .with_structure_grouping(grouping);
+            let source = reducer.admit(input.clone()).unwrap();
+            Ok::<_, TensorReductionError>(reducer.reduce(&source)?.expression()?.into_expression())
+        };
+        let mut wrong = Vec::new();
+        // The third pair: the full momentum where the reducer works in the subspace.
+        for (space, other) in [(&full, &four), (&full, &hatted), (&four, &full)] {
+            let k = compact(symbol, 1, other);
+            let own = compact(symbol, 1, space);
+            let pair = vector(space, 1) * vector(space, 2);
+            let average = dot(&own, &own) * metric(space, &Atom::num(1), &Atom::num(2)) / space;
+            let mut factors = factors_with(&k, other);
+            // The momentum as a vector of its own, and in a scalar product.
+            factors.push(("vector", true, vector(other, 3)));
+            factors.push(("scalar product", true, dot(&k, &k)));
+            for (name, _, factor) in &factors {
+                for (shape, input) in [
+                    ("alone", factor.clone()),
+                    ("beside a pair", factor * &pair),
+                    ("beside a sum", factor * &pair * (dot(&own, &own) + 1)),
+                    // Two terms with one structure, for the grouping.
+                    (
+                        "in two terms",
+                        factor * &pair + factor * &pair * dot(&own, &own),
+                    ),
+                ] {
+                    for grouping in [false, true] {
+                        let outcome = reduce(space, grouping, &input);
+                        let Err(TensorReductionError::IntegratedVectorDimension {
+                            vector,
+                            found,
+                            expected,
+                            factor: place,
+                        }) = &outcome
+                        else {
+                            wrong.push(format!(
+                                "{name} {shape}, {other} in {space}, grouping {grouping}: {outcome:?}"
+                            ));
+                            continue;
+                        };
+                        assert_eq!((found, expected), (other, space), "{name}");
+                        assert!(place.contains(vector), "{name}: {vector} in {place}");
+                        let text = outcome.as_ref().unwrap_err().to_string();
+                        for part in [vector, found, expected, place] {
+                            assert!(text.contains(&part.to_string()), "{name}: {text}");
+                        }
+                    }
+                }
+            }
+            // An external momentum of another dimension is no concern of the average. Where the reducer looks for vectors
+            // it is refused as any vector of another dimension.
+            for (name, seen, factor) in factors_with(&compact(external, 1, other), other) {
+                match reduce(space, false, &(&factor * &pair)) {
+                    Err(TensorReductionError::DimensionMismatch { .. }) if seen => {}
+                    Ok(result) if !seen => {
+                        let difference = (result - &factor * &average).together();
+                        assert!(difference.is_zero(), "{name}: {difference}");
+                    }
+                    outcome => panic!("external, {name}, {other} in {space}: {outcome:?}"),
+                }
+            }
+            // With the loop momentum in the reducer's own dimension nothing has changed. In a function of its square that
+            // is right. In the slash, the Levi-Civita tensor and the embedding it is a known limit: the momentum counts
+            // as a constant.
+            for (name, _, factor) in factors_with(&own, space) {
+                let result = reduce(space, false, &(&factor * &pair)).unwrap();
+                let difference = (result - &factor * &average).together();
+                assert!(difference.is_zero(), "{name}: {difference}");
+            }
+        }
+        assert!(wrong.is_empty(), "{} not refused: {wrong:#?}", wrong.len());
+    }
+
+    /// An exact selector and an external vector name a momentum by its labels, also where it stands in another dimension.
+    #[test]
+    fn selectors_name_a_momentum_in_every_dimension() {
+        let (symbol, _, _, _) = vectors();
+        let full = Atom::var(symbol!("feynkit_tensor_test::full_D"));
+        // A compound dimension is encoded by the admission, a plain one is not.
+        for space in [full.clone(), Atom::num(4) - Atom::num(2) * &full] {
+            let four = Atom::num(4);
+            let slash = |label: i64| {
+                let [i, j] =
+                    [11, 12].map(|i| Bispinor {}.to_symbolic([Atom::num(4), Atom::num(i)]));
+                function!(AGS.gamma, i, j, compact(symbol, label, &four))
+            };
+            let exact = TensorReducer::new(space.clone())
+                .with_integrated_vector(compact(symbol, 1, &space))
+                .unwrap();
+            let head = TensorReducer::new(space.clone())
+                .with_integrated_head(symbol)
+                .with_external_vector(compact(symbol, 2, &space))
+                .unwrap();
+            for reducer in [&exact, &head] {
+                let reduce = |label: i64| reducer.reduce(&reducer.admit(slash(label)).unwrap());
+                assert!(matches!(
+                    reduce(1),
+                    Err(TensorReductionError::IntegratedVectorDimension { .. })
+                ));
+                let other = reduce(2).unwrap().expression().unwrap();
+                assert_eq!(other.expression(), &slash(2));
+            }
+        }
     }
 
     #[test]

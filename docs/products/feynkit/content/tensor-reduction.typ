@@ -76,6 +76,23 @@ A selector of another dimension than the reducer's is refused. One with an index
 in `reduce`: a vector of the same name and labels in another dimension is refused.
 This admission does not decode or re-admit the numerator passed to `reduce`.
 
+== Loop momenta inside other factors
+
+The reducer averages a loop momentum only as a vector with an index or in a scalar product. Inside a
+slash such as `gamma(i, j, k(mink(D)))`, a Levi-Civita tensor, an embedding or a function it counts
+as a constant.
+
+- *Another dimension than the reducer's:* the momentum is refused in such a factor too, and the message
+  names the factor. In Rust, `with_structure_grouping(true)` leaves one place unseen: a tensor or a function
+  that is itself an argument of a scalar product. Write a barred or hatted momentum as the
+  embedding of the full one, with an index: `PiBar(mink(4, i), mink(D, m)) * k(mink(D, m))`. In Rust,
+  `BmhvSpaces::embed_in_full_space` does so.
+- *The reducer's own dimension:* there is no message, and beside other loop momenta the result can be
+  wrong. The slash above times `k(mink(D, n))` gives zero. Write it with an index first, as
+  `gamma(i, j, mink(D, m)) * k(mink(D, m))`, and a Levi-Civita tensor or an embedding likewise.
+- *In a function* an index does not help. A scalar product of loop momenta, such as `dot(k, k)`, is right
+  there; `dot(k, p)` with another vector can be wrong.
+
 == Denominators with external momenta
 
 Supply every independent external direction in the denominator through the constructor
