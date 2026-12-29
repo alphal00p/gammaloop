@@ -728,6 +728,18 @@ pub enum LorentzError {
         /// The name of the entry.
         propagator: String,
     },
+    /// An index of a written key has one of the names that the program gives to the summed indices of a term, `d_` and a
+    /// number (`AbstractIndex::Dummy`), and is not summed. The program numbers them anew in every key. An index `d_5` of
+    /// a graph file is another name, which only looks the same in print.
+    #[error(
+        "the open index {index} has the name that the program gives to a summed index; give it another name: {term}"
+    )]
+    OpenIndexNamedAsSummed {
+        /// The name.
+        index: String,
+        /// The term, truncated.
+        term: String,
+    },
     /// A Levi-Civita tensor with a slot outside `mink(4)`.
     #[error("a Levi-Civita tensor with a slot outside mink(4): {slot}")]
     ForeignEpsilon {
@@ -4067,7 +4079,7 @@ impl LorentzCtx {
             crate::uv::index_guards::before_the_blocks(&bmhv.spaces, value.as_view())?;
             let value = crate::uv::blocks::compact_summed_labels(
                 &crate::uv::blocks::written_blocks(&value),
-            );
+            )?;
             if let Some(detail) = scalar_dimension_in(&value, &dimensions) {
                 return Err(eyre::Report::new(DimensionAtTruncation {
                     site: "canonical_keys",

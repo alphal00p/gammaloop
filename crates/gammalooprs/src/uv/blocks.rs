@@ -39,6 +39,8 @@ use symbolica::{
 
 use idenso::{dirac::BMHV, epsilon::EPSILON_SYMBOL};
 
+use crate::uv::lorentz::LorentzError;
+
 /// The head of the Levi-Civita tensor in what the engine writes:
 /// `levi_civita(0, 1, 2, 3) = +1`. Declared antisymmetric: Symbolica writes
 /// its arguments in its canonical order with the sign of the permutation,
@@ -379,6 +381,14 @@ pub fn ghat_symbol() -> Symbol {
 /// bound in their term, so the renumbering is per term; a term without a gap is
 /// unchanged.
 ///
+/// # Errors
+///
+/// [`LorentzError::OpenIndexNamedAsSummed`]: a label of this form stands once
+/// or three times in a term in the slots of one representation, so it is an
+/// open index of the text and not a sum. A new number would make it another
+/// index. An index `d_5` of a graph file is another name and stays. Slots `mink(4, d_5)` and `mink(d, d_5)` count together, as do a slot
+/// and its dual; one on `mink` and one on `coad` are two open indices.
+///
 /// ```
 /// use gammalooprs::uv::blocks::compact_summed_labels;
 /// use spenso::structure::abstract_index::AbstractIndex;
@@ -388,10 +398,12 @@ pub fn ghat_symbol() -> Symbol {
 /// let f = symbol!("compact_doc::f");
 /// let gap = function!(f, d(0), d(4)) * function!(f, d(4), d(0));
 /// let closed = function!(f, d(0), d(1)) * function!(f, d(1), d(0));
-/// assert_eq!(compact_summed_labels(&gap), closed);
-/// assert_eq!(compact_summed_labels(&closed), closed);
+/// assert_eq!(compact_summed_labels(&gap)?, closed);
+/// assert_eq!(compact_summed_labels(&closed)?, closed);
+/// assert!(compact_summed_labels(&function!(f, d(4))).is_err());
+/// # Ok::<(), gammalooprs::uv::lorentz::LorentzError>(())
 /// ```
-pub fn compact_summed_labels(value: &Atom) -> Atom {
+pub fn compact_summed_labels(value: &Atom) -> Result<Atom, LorentzError> {
     let number = |view: AtomView<'_>| -> Option<usize> {
         let AtomView::Var(v) = view else {
             return None;
@@ -405,16 +417,21 @@ pub fn compact_summed_labels(value: &Atom) -> Atom {
             .parse()
             .ok()
     };
-    let compact = |term: AtomView<'_>| -> Atom {
-        let mut labels = std::collections::BTreeMap::new();
-        term.visitor(&mut |view| {
-            if let Some(k) = number(view) {
-                labels.insert(k, view.to_owned());
-            }
-            true
-        });
+    let compact = |term: AtomView<'_>| -> Result<Atom, LorentzError> {
+        let times = label_multiplicities(term, None, &number);
+        if let Some(((k, _), _)) = times.iter().find(|(_, (_, times))| times % 2 == 1) {
+            return Err(LorentzError::OpenIndexNamedAsSummed {
+                index: format!("d_{k}"),
+                term: term.to_canonical_string().chars().take(400).collect(),
+            });
+        }
+        // a name that is summed in two representations keeps one number for both
+        let labels: std::collections::BTreeMap<usize, Atom> = times
+            .into_iter()
+            .map(|((k, _), (label, _))| (k, label))
+            .collect();
         if labels.keys().copied().eq(0..labels.len()) {
-            return term.to_owned();
+            return Ok(term.to_owned());
         }
         let replacements: Vec<symbolica::id::Replacement> = labels
             .values()
@@ -426,13 +443,55 @@ pub fn compact_summed_labels(value: &Atom) -> Atom {
                 )
             })
             .collect();
-        term.to_owned().replace_multiple(&replacements)
+        Ok(term.to_owned().replace_multiple(&replacements))
     };
     let expanded = value.expand();
     match expanded.as_view() {
-        AtomView::Add(sum) => Atom::add_many(sum.iter().map(compact).collect::<Vec<_>>()),
+        AtomView::Add(sum) => Ok(Atom::add_many(
+            sum.iter().map(compact).collect::<Result<Vec<_>, _>>()?,
+        )),
         other => compact(other),
     }
+}
+
+/// Every label that `number` knows in `view`, by its number and the head of the
+/// representation whose slot holds it, and how often it stands there: a natural
+/// power counts its exponent, and a sum counts the largest number of its
+/// summands. `head` is the representation around `view`, `None` outside a slot.
+fn label_multiplicities(
+    view: AtomView<'_>,
+    head: Option<Symbol>,
+    number: &dyn Fn(AtomView<'_>) -> Option<usize>,
+) -> std::collections::BTreeMap<(usize, Option<Symbol>), (Atom, usize)> {
+    let mut found = std::collections::BTreeMap::new();
+    if let Some(k) = number(view) {
+        found.insert((k, head), (view.to_owned(), 1));
+        return found;
+    }
+    let head = match view {
+        AtomView::Fun(slot) if slot.get_symbol().has_tag(&SPENSO_TAG.representation) => {
+            Some(slot.get_symbol())
+        }
+        _ => head,
+    };
+    let power = match view {
+        AtomView::Pow(power) => (i64::try_from(power.get_exp()).ok())
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(1),
+        _ => 1,
+    };
+    let sum = matches!(view, AtomView::Add(_));
+    for child in view.children() {
+        for (k, (label, times)) in label_multiplicities(child, head, number) {
+            let (_, all) = found.entry(k).or_insert((label, 0));
+            *all = if sum {
+                times.max(*all)
+            } else {
+                *all + times * power
+            };
+        }
+    }
+    found
 }
 
 /// `value` (a key in the scheme's canonical form) with every embedding

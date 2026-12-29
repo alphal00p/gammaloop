@@ -31,7 +31,7 @@ use super::{
     blocks,
     index_guards::{Watch, before_the_blocks, open_in_two_spaces},
     index_guards_tests::refused,
-    lorentz::LorentzCtx,
+    lorentz::{LorentzCtx, LorentzError},
     open_contractions_tests::direct,
 };
 use crate::{initialisation::test_initialise, utils::GS};
@@ -345,8 +345,10 @@ fn a_name_open_in_d_and_in_four_dimensions_has_no_key() -> Result<()> {
 
 /// The split into barred and hatted parts leaves a full momentum whose index has a name of Spenso's own as it is. Beside a
 /// barred slot of that name it is refused by name, where the key is brought to its form and where its blocks are joined.
-/// Next to each such text stands the one in four dimensions, with its key by hand, also beside an open full index `d_0`
-/// while `d_0` is summed in four dimensions: the block takes the barred momentum and leaves the full one.
+/// Next to each such text stands the one in four dimensions, with its key by hand. Beside an open full index `d_0`, while
+/// `d_0` is summed in four dimensions, the block takes the barred momentum and leaves the full one: the refusal shows it,
+/// since `d_0` is the program's name for a summed index. With another name for the open index the key is `pbar(1, mu)`, or the
+/// Levi-Civita tensor with the momentum 1 in it, times the other momentum, written as its barred plus its hatted part.
 #[test]
 fn a_full_momentum_is_no_partner_of_a_barred_slot() -> Result<()> {
     test_initialise()?;
@@ -376,15 +378,40 @@ fn a_full_momentum_is_no_partner_of_a_barred_slot() -> Result<()> {
         }
 
         let right = &tensor * momentum(1, x(&four, 5));
-        let beside = summed_at_0 * momentum(1, x(&four, 0)) * &open;
-        for (right, key) in [(right, key.clone()), (beside, key * &open)] {
-            before_the_blocks(&spaces()?, right.as_view())?;
-            assert_eq!(
-                case.keys(&right)?,
-                BTreeMap::from([((0, 0), key)]),
-                "{right}"
-            );
-        }
+        before_the_blocks(&spaces()?, right.as_view())?;
+        assert_eq!(
+            case.keys(&right)?,
+            BTreeMap::from([((0, 0), key.clone())]),
+            "{right}"
+        );
+
+        let block = summed_at_0 * momentum(1, x(&four, 0));
+        let beside = &block * &open;
+        before_the_blocks(&spaces()?, beside.as_view())?;
+        let error = case.keys(&beside).expect_err("an open index named d_0");
+        let cause = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<LorentzError>());
+        let Some(LorentzError::OpenIndexNamedAsSummed { index, term }) = cause else {
+            panic!("{beside}: {error:#}")
+        };
+        let written = (&key * &open).to_canonical_string();
+        assert_eq!(index, "d_0", "{beside}");
+        assert_eq!(
+            *term,
+            written.chars().take(400).collect::<String>(),
+            "{beside}"
+        );
+
+        let allowed = block * momentum(0, mu(5));
+        let parts =
+            [blocks::pbar_symbol(), blocks::phat_symbol()].map(|part| function!(part, 0, mu(5)));
+        before_the_blocks(&spaces()?, allowed.as_view())?;
+        assert_eq!(
+            case.keys(&allowed)?,
+            BTreeMap::from([((0, 0), (key * (&parts[0] + &parts[1])).expand())]),
+            "{allowed}"
+        );
     }
     Ok(())
 }

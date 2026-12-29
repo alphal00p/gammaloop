@@ -126,8 +126,8 @@ writes a loop momentum through its full components for a `d`-dimensional tensor 
   a power of an expression that has a summed index inside, or with one name for two sums. Write
   powers as products and rename the summed indices of every copy before you call the algebra. In the
   BMHV scheme a product of two Levi-Civita tensors whose arguments are not four-dimensional can end
-  the process with return code 86. Name no index `d_` and a number: an open index with such a name
-  is not refused, and it may be renumbered in the keys that GammaLoop writes. The known cases are
+  the process with return code 86. Name no index `d_` and a number: GammaLoop gives such names to
+  summed indices, and the two look the same in print. The known cases are
   in the section
   "Written forms that need care in the BMHV scheme" of
   #developer-link("uv-renormalization", "uv-renormalization.typ", "the architecture notes on UV renormalization").

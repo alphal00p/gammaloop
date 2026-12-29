@@ -52,6 +52,16 @@ pub(super) fn direct() -> Result<LorentzCtx> {
 
 /// [`direct`] with settings of its own for the scheme.
 pub(super) fn direct_with(bmhv: BmhvSchemeSettings) -> Result<LorentzCtx> {
+    direct_for(bmhv, serde_json::json!([]))
+}
+
+/// [`direct`] with SU(3) as the group of the colour slots.
+pub(super) fn direct_with_colour() -> Result<LorentzCtx> {
+    let group = serde_json::json!([{"name": "SU3C", "kind": "SU", "n": 3, "native": "color"}]);
+    direct_for(BmhvSchemeSettings::default(), group)
+}
+
+fn direct_for(bmhv: BmhvSchemeSettings, gauge_groups: serde_json::Value) -> Result<LorentzCtx> {
     let mut model: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../assets/models/json/scalars/scalars.json"
     ))?;
@@ -59,6 +69,7 @@ pub(super) fn direct_with(bmhv: BmhvSchemeSettings) -> Result<LorentzCtx> {
     model["regularization"] = serde_json::json!({
         "scheme": "BMHV", "epsilon": "eps", "evanescent_tag": "eta", "dimension": "d", "hat_dimension": "dh"
     });
+    model["gauge_groups"] = gauge_groups;
     let model =
         crate::model::Model::from_json(&model.to_string()).map_err(|error| eyre!("{error:?}"))?;
     let settings = UVgenerationSettings {

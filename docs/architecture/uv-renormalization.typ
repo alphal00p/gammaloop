@@ -233,8 +233,7 @@ the form of its keys.
 The algebra of the BMHV scheme identifies a sum over an index by the name of the
 index. Older versions gave a wrong value without a word for some written forms.
 Today each of these forms gives the right value, is refused by name, or ends the
-program with a message, with *one exception: an open index named `d_` and a number*
-(the last point of the list). This concerns numerators, vertex rules and tensors
+program with a message. This concerns numerators, vertex rules and tensors
 that you write or edit yourself, and calls of the Idenso functions with your own
 expressions.
 
@@ -265,19 +264,19 @@ expressions.
   the tensor, in the step after the integration and in the projection too, and so does
   the writer of the keys. If they lie in one space, the value is right. Expand and
   simplify coefficients first.
-+ *Colour indices named `d_` and a number.* The colour basis refuses the names that it
-  uses itself. *An open Lorentz index with a name of this form is not refused.* The
-  writer of the keys then does two things without a message: the index may be
-  renumbered, so that the key names another index, and a full vector on it is not split
-  into its barred and its hatted part. Never use names of this form in
-  your own text, for no kind of index.
++ *Indices named `d_` and a number.* The program gives such names to summed indices and
+  numbers them anew. The colour basis refuses the names that it uses itself, and the
+  writer of the keys refuses an open index with one of the program's own names
+  (`OpenIndexNamedAsSummed`). An open index `d_5` of a graph file is another name, which
+  only looks the same in print. Still, never use names of this form in your own text, for
+  no kind of index.
 
 The test `the_seven_forms_of_the_manual_are_right_or_refused` runs these forms, each
 in one or a few examples, through the step after the integration and, where the form
 can occur there, through the writer of the keys, the projection, the Taylor step, the
 power counting, the colour basis and Idenso; the test
-`an_open_index_named_as_a_summed_one_is_renamed_by_the_key_writer` shows the exception.
-They do not run a whole calculation. The list holds the cases that are known; it is not
+`an_open_index_named_as_a_summed_one_is_refused_by_the_key_writer` shows the open index
+of the last point. They do not run a whole calculation. The list holds the cases that are known; it is not
 a proof that there are no others. So give every sum a name of its own, write no power on
 an expression with a summed index, and write every coefficient in expanded form. Compare
 a value that depends on hand-written tensors with a second way of writing the same

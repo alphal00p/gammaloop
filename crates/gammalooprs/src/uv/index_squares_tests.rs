@@ -48,6 +48,7 @@ use symbolica::{
 };
 
 use crate::{
+    graph::parse::string_utils::FromStripedStr,
     initialisation::test_initialise,
     utils::GS,
     uv::{
@@ -58,8 +59,8 @@ use crate::{
         },
         blocks,
         index_guards::{Names, Watch},
-        lorentz::{LorentzCtx, compact_vectors_in_components},
-        open_contractions_tests::{direct, direct_with},
+        lorentz::{LorentzCtx, LorentzError, compact_vectors_in_components},
+        open_contractions_tests::{direct, direct_with, direct_with_colour},
     },
 };
 
@@ -2298,36 +2299,133 @@ fn the_seven_forms_of_the_manual_are_right_or_refused() -> Result<()> {
     Ok(())
 }
 
-/// Form 7 of the manual, the case without a refusal: the writer of the keys gives the names `d_N` of a term new numbers
-/// and does not ask whether one of them is open. So an open index named `d_5` leaves it as `d_0`; it also takes the
-/// full vector for one on a summed index and does not split it into its barred and hatted part. The manual says that no
-/// index of a hand-written text may have such a name. An open index with another name stays, and its vector is split.
-/// This test turns red when the writer refuses the name or keeps it.
+/// Form 7 of the manual: the writer of the keys gives the names `d_N` of a term new numbers. An open index with such a
+/// name is refused by name: alone, beside another open index, and in one term of a sum. An open index with another name
+/// stays, and the full vector on it is split into its barred and its hatted part. The name `d_5` of a graph file is such
+/// another name, also beside a summed index that prints the same.
 #[test]
-fn an_open_index_named_as_a_summed_one_is_renamed_by_the_key_writer() -> Result<()> {
+fn an_open_index_named_as_a_summed_one_is_refused_by_the_key_writer() -> Result<()> {
     test_initialise()?;
     let lorentz = direct()?;
     let d_ = |n: usize| Atom::from(AbstractIndex::Dummy(n));
-    let key = |name: &Atom| -> Result<Atom> {
-        let text = q(1, slot(Atom::var(GS.dim), name));
+    let vector = |n: i64, name: &Atom| q(n, slot(Atom::var(GS.dim), name));
+    let key = |text: Atom| -> Result<Atom> {
         let keys = lorentz.canonical_keys(&BTreeMap::from([((0, 0), text)]))?;
         Ok(Atom::add_many(keys.into_values().collect::<Vec<_>>()))
     };
-    let holds = |value: &Atom, name: &Atom| {
-        let mut found = false;
-        value.as_view().visitor(&mut |part| {
-            found |= part == name.as_view();
-            true
-        });
-        found
-    };
-    let own = key(&label(5))?;
-    let renamed = guarded(|| key(&d_(5)))?;
-    println!("OPEN d_5 | {own} | {renamed}");
+    let own = key(vector(1, &label(5)))?;
     let parts = [blocks::qbar_symbol(), blocks::qhat_symbol()];
-    assert!(holds(&own, &label(5)), "{own}");
+    assert!(own.contains(label(5)), "{own}");
     assert!(parts.iter().all(|part| own.contains_symbol(*part)), "{own}");
-    assert!(!parts.iter().any(|part| renamed.contains_symbol(*part)), "{renamed}");
-    assert!(!holds(&renamed, &d_(5)) && holds(&renamed, &d_(0)), "{renamed}");
+    for (text, name) in [
+        (vector(1, &d_(5)), "d_5"),
+        (vector(1, &d_(0)), "d_0"),
+        (vector(1, &d_(5)) * vector(2, &label(5)), "d_5"),
+        (vector(1, &d_(5)) + vector(2, &d_(5)), "d_5"),
+    ] {
+        let error = guarded(|| key(text.clone())).expect_err("an open index with a name of the program");
+        let refused = error.chain().find_map(|cause| match cause.downcast_ref::<LorentzError>() {
+            Some(LorentzError::OpenIndexNamedAsSummed { index, .. }) => Some(index.clone()),
+            _ => None,
+        });
+        assert_eq!(refused.as_deref(), Some(name), "{text}: {error:#}");
+    }
+    // the same names, summed: written with the first free number
+    let summed = key(vector(1, &d_(5)) * vector(2, &d_(5)))?;
+    let other = key(vector(1, &label(5)) * vector(2, &label(5)))?;
+    assert_eq!(summed, other);
+    // as the reader of a graph file reads the text `d_5` and `d_0`
+    let [five, zero] = ["\"d_5\"", "\"d_0\""].map(|text| Atom::strip_from(text).unwrap());
+    assert!(five != d_(5) && zero != d_(0));
+    let renamed = |text: &Atom, name: &Atom| text.replace(label(5)).with(name.clone());
+    assert_eq!(key(vector(1, &five))?, renamed(&own, &five));
+    let pair = vector(2, &d_(0)) * vector(3, &d_(0));
+    let beside = key(vector(1, &label(5)) * &pair)?;
+    assert_eq!(key(vector(1, &zero) * &pair)?, renamed(&beside, &zero));
+    Ok(())
+}
+
+/// The names are counted in each representation: one name that is open on a Lorentz slot and on a colour slot is refused,
+/// by the writer and by its last step alone. A name that is summed in both has one number for both. The dimension of a slot
+/// makes no difference, and a dual slot belongs to its representation.
+#[test]
+fn one_open_name_in_two_representations_is_refused_by_the_key_writer() -> Result<()> {
+    test_initialise()?;
+    let lorentz = direct_with_colour()?;
+    let key = |text: Atom| -> Result<Atom> {
+        let keys = lorentz.canonical_keys(&BTreeMap::from([((0, 0), text)]))?;
+        Ok(Atom::add_many(keys.into_values().collect::<Vec<_>>()))
+    };
+    let d_ = |n: usize| Atom::from(AbstractIndex::Dummy(n));
+    let full = |name: &Atom| slot(Atom::var(GS.dim), name);
+    let barred = |name: &Atom| slot(Atom::num(4), name);
+    let adjoint = |name: &Atom| function!(symbol!("spenso::coad"), 8, name);
+    let fundamental = |name: &Atom| function!(symbol!("spenso::cof"), 3, name);
+    let dual = |name: &Atom| function!(AIND_SYMBOLS.dind, fundamental(name));
+    let spinor = |name: &Atom| function!(symbol!("spenso::bis"), 4, name);
+    let delta = |a: &Atom, b: &Atom| function!(ETS.metric, adjoint(a), adjoint(b));
+
+    // one name for the Lorentz and the colour index of one leg, as the program writes the legs of a graph
+    let leg = |name: &Atom| q(1, full(name)) * delta(name, &label(9));
+    let own = key(leg(&label(5)))?;
+    for part in [blocks::qbar_symbol(), blocks::qhat_symbol()] {
+        assert!(own.contains_symbol(part), "{own}");
+    }
+    let error = guarded(|| key(leg(&d_(5)))).expect_err("one open name in two representations");
+    let refused = error
+        .chain()
+        .find_map(|cause| match cause.downcast_ref::<LorentzError>() {
+            Some(LorentzError::OpenIndexNamedAsSummed { index, .. }) => Some(index.as_str()),
+            _ => None,
+        });
+    assert_eq!(refused, Some("d_5"), "{error:#}");
+    // summed in both it is the text with two names
+    let sums = |lorentz: &Atom, colour: &Atom| {
+        let vectors = q(1, full(lorentz)) * q(2, full(lorentz));
+        vectors * delta(colour, &label(8)) * delta(colour, &label(9))
+    };
+    assert_eq!(key(sums(&d_(5), &d_(5)))?, key(sums(&label(5), &label(6)))?);
+
+    let on = |slots: &[Atom]| {
+        let factor = |slot: &Atom| function!(symbol!("index_squares_tests::h"), slot);
+        slots
+            .iter()
+            .map(factor)
+            .fold(Atom::num(1), |all, one| all * one)
+    };
+    let (five, seven) = (&d_(5), &d_(7));
+    for open in [
+        [full(five), adjoint(five)],
+        [full(five), spinor(five)],
+        [adjoint(five), fundamental(five)],
+    ] {
+        let text = on(&open);
+        let written = blocks::compact_summed_labels(&text);
+        assert!(
+            matches!(&written, Err(LorentzError::OpenIndexNamedAsSummed { index, .. }) if index == "d_5"),
+            "{text}: {written:?}"
+        );
+    }
+    let (zero, one) = (&d_(0), &d_(1));
+    for (text, written) in [
+        (
+            on(&[full(five), barred(five)]),
+            on(&[full(zero), barred(zero)]),
+        ),
+        (
+            on(&[fundamental(five), dual(five)]),
+            on(&[fundamental(zero), dual(zero)]),
+        ),
+        (
+            on(&[full(five), barred(five), adjoint(five), adjoint(five)]),
+            on(&[full(zero), barred(zero), adjoint(zero), adjoint(zero)]),
+        ),
+        (
+            on(&[full(five), full(five), adjoint(seven), adjoint(seven)]),
+            on(&[full(zero), full(zero), adjoint(one), adjoint(one)]),
+        ),
+    ] {
+        assert_eq!(blocks::compact_summed_labels(&text)?, written, "{text}");
+    }
     Ok(())
 }
