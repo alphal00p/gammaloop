@@ -239,6 +239,326 @@
       "name": "P4L_NO3",
       "loops": 4,
       "propagator_slots": 11
+    },
+    {
+      "name": "P05373c99ef72fce4_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P05373c99ef72fce4_e13",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P28bbd9922728f59c_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P28bbd9922728f59c_e3",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P28bbd9922728f59c_e5",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P28bbd9922728f59c_e7",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P28bbd9922728f59c_e9",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P28bbd9922728f59c_e11",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P28bbd9922728f59c_e13",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P28bbd9922728f59c_e14",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P31ce20b7cbb3f542_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P31ce20b7cbb3f542_e7",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P31ce20b7cbb3f542_e10",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3dc41bbf2115e501_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3dc41bbf2115e501_e5",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3dc41bbf2115e501_e7",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3dc41bbf2115e501_e9",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3dc41bbf2115e501_e13",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3dc41bbf2115e501_e15",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3e892c5a34c7100d_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3e892c5a34c7100d_e5",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3e892c5a34c7100d_e7",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3e892c5a34c7100d_e11",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P3e892c5a34c7100d_e15",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P47437688db9db7d3_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P47437688db9db7d3_e4",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P47437688db9db7d3_e10",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P47437688db9db7d3_e13",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P5c03540956a38684_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P5c03540956a38684_e6",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P6060726d8885b4d8_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P6060726d8885b4d8_e6",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P62b7d0ea55c4864e_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P62b7d0ea55c4864e_e3",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P62b7d0ea55c4864e_e4",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P62b7d0ea55c4864e_e6",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P62b7d0ea55c4864e_e7",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P62b7d0ea55c4864e_e9",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P62b7d0ea55c4864e_e11",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P62b7d0ea55c4864e_e13",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P62b7d0ea55c4864e_e14",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P70d08bd9fbf8b598_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P70d08bd9fbf8b598_e2",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P70d08bd9fbf8b598_e3",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P70d08bd9fbf8b598_e5",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P70d08bd9fbf8b598_e9",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P70d08bd9fbf8b598_e11",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P70d08bd9fbf8b598_e13",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P70d08bd9fbf8b598_e15",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P91b4725a2debf5da_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P91b4725a2debf5da_e4",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P91b4725a2debf5da_e10",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P91b4725a2debf5da_e13",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P94d07569bd0c1afa_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P94d07569bd0c1afa_e3",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P94d07569bd0c1afa_e4",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P94d07569bd0c1afa_e6",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P94d07569bd0c1afa_e10",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "P94d07569bd0c1afa_e12",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "Pbc09329a50dbf2f3_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "Pcf742ca25d7a22c0_e1",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "Pcf742ca25d7a22c0_e9",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "Pcf742ca25d7a22c0_e13",
+      "loops": 5,
+      "propagator_slots": 14
+    },
+    {
+      "name": "Pcf742ca25d7a22c0_e14",
+      "loops": 5,
+      "propagator_slots": 14
     }
   ]
 }
