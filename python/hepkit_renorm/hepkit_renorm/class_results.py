@@ -297,11 +297,9 @@ def job_processes(backend: LoopBackend, request: LoopRequest, processes: int) ->
     """The worker count for evaluating graphs under ``request``: ``processes`` for a :data:`ONE_LOOP
     <hepkit_renorm.backend.ONE_LOOP>` request to a back-end without complete finite parts, else 1.
 
-    The forked path of :func:`~hepkit_renorm.backend.evaluate_jobs` returns the rational coefficients only, so the
-    transcendental channel and the flag ``exact`` of a graph would be lost, and with them check C1 and the
-    ``zeta3`` / ``"L"`` parts of the readouts. One-loop ultraviolet poles are rational (polynomial in masses and
-    momenta), so a one-loop pole back-end loses nothing; every other request is evaluated in this process until the
-    forked path returns the whole :class:`~hepkit_renorm.laurent.Laurent`."""
+    The values do not depend on it: the workers of :func:`~hepkit_renorm.backend.evaluate_jobs` give back the whole
+    :class:`~hepkit_renorm.laurent.Laurent`, the transcendental channel and ``exact`` included. Beyond the plain
+    one-loop poles the graphs are evaluated in this process, one after the other."""
     if request == ONE_LOOP and not backend.capabilities.exact_finite:
         return processes
     return 1

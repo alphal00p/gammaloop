@@ -20,8 +20,8 @@ l and the classes of the forest elements (hepkit_renorm.laurent, .diagrams, .gra
 * :class:`~hepkit_renorm.loopdata.ResolvedLoopData` at order 2 (after review): with Laurent-coupled vertices (no
   ``(0, 0)`` key, or keys with another parameter dependence) ``values`` and ``parametric`` equal the class sums of
   :class:`ClassComputer` and the stub's known polynomial, in the units of the order; check C1 is raised through
-  ``values``; with ``processes > 1`` the transcendental channel and C1 survive (the forked path is not used for a
-  request other than ``ONE_LOOP``).
+  ``values``; with ``processes > 1`` the transcendental channel and C1 are there too (a request other than ``ONE_LOOP``
+  is evaluated in one process).
 * :func:`~hepkit_renorm.diagrams.store_families` never makes a family of an entry with ``vertex=False``, in both forms.
 """
 

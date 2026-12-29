@@ -139,6 +139,39 @@ def test_jobs_in_parallel_equal_serial(qed):
         assert all(np.array_equal(a.coefficients[k], b.coefficients[k]) for k in a.coefficients)
 
 
+class ExactData(OneLoopBackend):
+    """The package's one-loop back-end with a three-loop pole ``8 zeta3`` and a constant ``5`` added to every graph."""
+
+    capabilities = replace(OneLoopBackend.capabilities, exact_finite=True)
+
+    def evaluate(self, prepared, fingerprinter, samples):
+        lau, ones = super().evaluate(prepared, fingerprinter, samples), np.ones(samples.n, dtype=np.int64)
+        rational, zeta3 = {**lau.coefficients, (0, 0): 5 * ones}, {(0, 1): 8 * ones}
+        return replace(lau, loops=3, coefficients=rational, transcendental={"zeta3": zeta3}, exact=True)
+
+
+def test_a_worker_gives_back_the_whole_datum(qed):
+    """The same two jobs in this process and in two workers: both maps, ``exact``, the loop number and the reason of a
+    missing finite part are the same. In ``D = 6`` a back-end that does not declare the hatted parts has none."""
+    _, _, ctx, data = qed
+    declared = ExactData()
+    bare = ExactData()
+    bare.capabilities = replace(declared.capabilities, hatted_constant=False)
+    prepared = data.graphs(("X", "P", "Pbar"))[2][:1] + data.graphs(("X", "X"))[2][:1]
+    for backend, dimension in ((declared, 4), (declared, 6), (bare, 6)):
+        fp = ctx.fingerprinter(default_field(), dimension)
+        jobs = [(pg, fp, fp.samples([leg.field for leg in pg.graph.legs], 2, salt=3)) for pg in prepared]
+        serial, parallel = (evaluate_jobs(jobs, backend=backend, processes=n) for n in (1, 2))
+        assert len(serial) == len(parallel) == 2
+        for a, b in zip(serial, parallel):
+            assert all(getattr(a, x) == getattr(b, x) for x in ("loops", "field", "n", "exact", "finite_missing"))
+            maps = [{name: {rk: c.tolist() for rk, c in per.items()} for name, per in x.channels()} for x in (a, b)]
+            assert maps[0] == maps[1] and maps[1]["zeta3"] == {(0, 1): [8, 8]} and b.loops == 3
+            whole = backend is declared
+            assert (b.exact, not b.finite_missing) == (whole, whole)
+            assert maps[1]["1"].get((0, 0)) == ([5, 5] if whole else None)
+
+
 def test_localised_poles_of_chiral_qed(qed):
     model, brst, ctx, data = qed
     form = localise(ctx, data, POLE, ctx.singular.elements, ctx.classes(0), dimension=6)

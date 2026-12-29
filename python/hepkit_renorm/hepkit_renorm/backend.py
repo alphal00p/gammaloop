@@ -38,8 +38,6 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Literal, Protocol
 
-import numpy as np
-
 from .fingerprint import Fingerprinter, Samples
 from .graphs import GraphRecord
 from .laurent import Laurent
@@ -174,11 +172,10 @@ def local_uv(
 _POOL_STATE: dict[str, object] = {}
 
 
-def _pool_task(index: int) -> tuple[int, tuple[dict[tuple[int, int], np.ndarray], tuple[str, ...]]]:
+def _pool_task(index: int) -> tuple[int, Laurent]:
     backend, jobs = _POOL_STATE["backend"], _POOL_STATE["jobs"]
     pg, fp, smp = jobs[index]
-    lau = as_declared(backend, fp.dimension, backend.evaluate(pg, fp, smp))
-    return index, (dict(lau.coefficients), lau.finite_missing)
+    return index, as_declared(backend, fp.dimension, backend.evaluate(pg, fp, smp))
 
 
 def evaluate_jobs(
@@ -190,7 +187,10 @@ def evaluate_jobs(
     """:meth:`LoopBackend.evaluate` for many ``(prepared graph, fingerprinter, samples)`` jobs (any mix of classes,
     primes, dimensions and parameter points). With ``processes > 1`` the jobs are distributed over forked worker
     processes, the most expensive first (estimated by the number of part combinations and the degree in the hatted
-    dimension); the results are identical, since everything is exact and deterministic. Default back-end: one loop."""
+    dimension). A worker gives back the whole :class:`~hepkit_renorm.laurent.Laurent` (the rational coefficients, the
+    transcendental channel, ``exact`` and ``finite_missing``), so the results are identical, since everything is exact
+    and deterministic. What the back-end returns has to be data that can be sent between processes: otherwise Python's
+    own error ends the call. Default back-end: one loop."""
     be = backend or _default_backend()
     jobs = list(jobs)
     if processes <= 1 or len(jobs) < 2:
@@ -209,7 +209,4 @@ def evaluate_jobs(
             results = dict(pool.imap_unordered(_pool_task, order))
     finally:
         _POOL_STATE.clear()
-    return [
-        Laurent(pg.loops, fp.field, smp.n, coefficients, finite_missing=missing)
-        for (pg, fp, smp), (coefficients, missing) in zip(jobs, (results[k] for k in range(len(jobs))))
-    ]
+    return [results[k] for k in range(len(jobs))]
