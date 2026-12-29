@@ -149,6 +149,22 @@ discrete_dim = [0, 0]
 inputs = ["benchmarks/performance/gluon-self-energy-gl1.dot"]
 points = [[0.3684805278343727, 0.20242350926484026, 0.48242524836619227, 0.3919994435419629, 0.14345675651437087, 0.47075342347077187], [0.23, 0.31, 0.41, 0.53, 0.67, 0.79]]
 
+[uv-forest]
+card = "ghost-self-energy-3l-uv.toml"
+bench_duration_seconds = 0.75
+required_metrics = ["generation_seconds", "warm_runtime_seconds_per_sample", "generation_peak_ram_bytes"]
+
+[uv-forest.corpus]
+process_id = 0
+integrand = "3L"
+continuous_dimension = 9
+discrete_dim = []
+inputs = ["benchmarks/performance/ghost-self-energy-3l-d2.dot", "benchmarks/performance/ghost-self-energy-3l-d9.dot"]
+points = [
+  [0.23, 0.31, 0.41, 0.53, 0.67, 0.79, 0.37, 0.59, 0.71],
+  [0.13, 0.23, 0.33, 0.43, 0.53, 0.63, 0.73, 0.83, 0.93],
+]
+
 [routes.orientation-3d]
 explicit_orientation_sum_only = false
 summed = true
@@ -271,6 +287,11 @@ graph_name = "GL638"
 family = "state-io"
 process = "double_triangle"
 graph_name = "GL1"
+
+[workloads.ghg-3l-uv]
+family = "uv-forest"
+process = "ghost_self_energy"
+graph_names = ["d2", "d9"]
 
 # The slow gate measures native Arb evaluator and complete physical-call times.
 # Generation runs once per revision, without a paired generation verdict.

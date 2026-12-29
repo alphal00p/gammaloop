@@ -1,0 +1,24 @@
+// Frozen d2 (RQFT ghost_nnlo_1) from the three-loop ghost self-energy UV corpus.
+// lmb_id pins the imported loop-momentum basis, so fixed points keep their meaning.
+// Source: tests/resources/graphs/uv_tests/rqft_ghG_3l.dot.
+digraph d2 {
+ num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
+pole_part="p1.p1*gs^6*ca^3*rat( - 1/16*ep^-2 + 5/192*ep^-1)";
+  overall_factor= "+1"
+
+  in1 [style=invis];
+  in1 -> v1:0
+  [particle="ghG" pin="x:@-left"];
+
+  out1 [style=invis];
+  v2:1 -> out1
+  [particle="ghG" pin="x:@+right"];
+
+  v1 -> v3 [lmb_id=0 particle= "ghG"];
+  v5 -> v1 [particle= "g"];
+  v4 -> v2 [particle= "ghG"];
+  v5 -> v2 [lmb_id=1 particle= "g"];
+  v3 -> v4 [particle= "ghG"];
+  v5 -> v3 [lmb_id=2 particle= "g"];
+  v5 -> v4 [particle= "g"];
+}
