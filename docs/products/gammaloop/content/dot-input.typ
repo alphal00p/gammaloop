@@ -375,8 +375,9 @@ massless_power_divergent = "PolePart"
 With `scheme = "bmhv_direct"` the table `lorentz_scheme` also needs `direct_option = "A"` (the complete product at every root of
 ghost number one, the reference) or `"C"` (only the orders of epsilon that are needed there).
 
-Some input forms can give a wrong value in the BMHV scheme without a refusal. They are listed in the section "Input
-that can give a wrong value without a refusal" of
+Some written forms are refused in the BMHV scheme, and no index may be named `d_` and a number: an open Lorentz index
+with such a name is not refused, it may be renumbered, and its key is then wrong. The forms are listed in the section
+"Written forms that need care in the BMHV scheme" of
 #developer-link("uv-renormalization", "uv-renormalization.typ", "the architecture notes on UV renormalization"). Read it
 before you write numerators, vertex rules or tensors by hand.
 

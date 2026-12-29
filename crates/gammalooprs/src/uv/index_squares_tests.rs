@@ -27,6 +27,7 @@ use std::{
 use eyre::{Result, eyre};
 use idenso::{
     CookMode, CookSettings,
+    color::CS,
     dirac::{AGS, BMHV, BmhvSpaces, GammaScheme, GammaSimplifySettings},
     epsilon::EPSILON_SYMBOL,
     representations::Bispinor,
@@ -35,7 +36,10 @@ use idenso::{
 use spenso::{
     chain,
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
-    structure::representation::{BaseRepName, Minkowski, RepName},
+    structure::{
+        abstract_index::{AIND_SYMBOLS, AbstractIndex},
+        representation::{BaseRepName, Minkowski, RepName},
+    },
     trace,
 };
 use symbolica::{
@@ -213,8 +217,26 @@ enum Outcome {
     BothZero,
     Wrong(String),
     Refused(String),
+    /// The program stopped where it had to give a value or an error: no refusal.
+    Stopped(String),
     /// The product with a name for every sum has no value to compare with.
     NoReference(String),
+}
+
+/// With this [`guarded`] marks the text of a panic.
+const STOP: &str = "the program stops: ";
+
+/// The words of a refusal: an error that a place returned, not a panic that [`guarded`] caught.
+fn refusal(error: &eyre::Report) -> Option<String> {
+    let text = format!("{error:#}");
+    (!text.starts_with(STOP)).then_some(text)
+}
+
+fn no_value(error: eyre::Report) -> Outcome {
+    match refusal(&error) {
+        Some(text) => Outcome::Refused(short(text)),
+        None => Outcome::Stopped(short(format!("{error:#}"))),
+    }
 }
 
 fn guarded(run: impl FnOnce() -> Result<Atom>) -> Result<Atom> {
@@ -231,7 +253,7 @@ fn guarded(run: impl FnOnce() -> Result<Atom>) -> Result<Atom> {
             .cloned()
             .or_else(|| cause.downcast_ref::<&str>().map(|text| (*text).to_owned()));
         Err(eyre!(
-            "the program stops: {}",
+            "{STOP}{}",
             text.unwrap_or_else(|| "a panic".to_owned())
         ))
     })
@@ -529,7 +551,7 @@ fn compare(place: &dyn Fn(&Atom) -> Result<Atom>, square: &Atom, product: &Atom)
         Err(error) => return Outcome::NoReference(short(format!("{error:#}"))),
     };
     match value(square) {
-        Err(error) => Outcome::Refused(short(format!("{error:#}"))),
+        Err(error) => no_value(error),
         Ok(value) => judged(&value, &reference, &|value| short(value.factor())),
     }
 }
@@ -539,7 +561,7 @@ fn compare(place: &dyn Fn(&Atom) -> Result<Atom>, square: &Atom, product: &Atom)
 fn table(place: &str, lines: Vec<(&str, Outcome)>, empty: [usize; 2]) {
     table_of(place, &lines);
     let count = |of: fn(&Outcome) -> bool| lines.iter().filter(|(_, outcome)| of(outcome)).count();
-    let wrong = count(|outcome| matches!(outcome, Outcome::Wrong(_)));
+    let wrong = count(|outcome| matches!(outcome, Outcome::Wrong(_) | Outcome::Stopped(_)));
     let found = [
         count(|outcome| matches!(outcome, Outcome::NoReference(_))),
         count(|outcome| matches!(outcome, Outcome::BothZero)),
@@ -980,7 +1002,7 @@ fn v3_compact_vectors_of_a_square_in_components() -> Result<()> {
                 guarded(|| number(&constant(square)?)),
             ) {
                 (Err(error), _) => Outcome::NoReference(short(format!("{error:#}"))),
-                (_, Err(error)) => Outcome::Refused(short(format!("{error:#}"))),
+                (_, Err(error)) => no_value(error),
                 (Ok(reference), Ok(value)) => judged(&value, &reference, &|value| short(value)),
             };
             (*name, outcome)
@@ -1332,7 +1354,7 @@ fn v4_the_taylor_step_on_squares_set_aside() -> Result<()> {
         clashes.push((
             name,
             match (whole, step) {
-                (_, Err(error)) => Outcome::Refused(short(format!("{error:#}"))),
+                (_, Err(error)) => no_value(error),
                 (Err(_), Ok(value)) => Outcome::Wrong(format!(
                     "accepted as {}; the whole product is refused",
                     short(&value)
@@ -1413,7 +1435,7 @@ fn rational(place: &dyn Fn(&Atom) -> Result<Atom>, square: &Atom, product: &Atom
         Err(error) => return Outcome::NoReference(short(format!("{error:#}"))),
     };
     match value(square) {
-        Err(error) => Outcome::Refused(short(format!("{error:#}"))),
+        Err(error) => no_value(error),
         Ok(value) if value.is_zero() && reference.is_zero() => Outcome::BothZero,
         Ok(value) if (&value - &reference).together().expand().is_zero() => Outcome::Right,
         Ok(value) => Outcome::Wrong(format!(
@@ -1613,7 +1635,7 @@ fn loops_are_right(lines: &[(String, Atom)]) -> Result<()> {
         for (place, reduce) in &places {
             let clock = std::time::Instant::now();
             let outcome = match guarded(|| epsilon(&reduce(value)?)) {
-                Err(error) => Outcome::Refused(short(format!("{error:#}"))),
+                Err(error) => no_value(error),
                 Ok(value) => judged(&value, &reference, &|value| short(value)),
             };
             println!(
@@ -1999,4 +2021,313 @@ fn two_epsilons_of_multiples_of_full_vectors_end_the_process() {
     println!("barred: {code:?}");
     assert_eq!(code, Some(0));
     assert!(value.contains("VALUE"));
+}
+
+/// The forms of hand-written input that the manual names (`docs/architecture/uv-renormalization.typ`, "Written forms that
+/// need care in the BMHV scheme"), by its numbers. A text of the first list has the value of the same text with a name
+/// for every sum. A text of the second is refused, with these words. A text of form 5 with two Levi-Civita tensors ends
+/// the process by name. No text gets another value.
+#[test]
+fn the_seven_forms_of_the_manual_are_right_or_refused() -> Result<()> {
+    type Place<'a> = &'a dyn Fn(&Atom) -> Result<Atom>;
+    test_initialise()?;
+    let (lorentz, settings) = (direct()?, algebra()?);
+    let local = lorentz.local_algebra();
+    let group = blocks::ColourGroup::su(3).map_err(|error| eyre!("{error:?}"))?;
+    let node: Place<'_> = &|value| lorentz.after_integration(value.clone());
+    let keys: Place<'_> = &|value| {
+        let keys = lorentz.canonical_keys(&BTreeMap::from([((0, 0), value.clone())]))?;
+        Ok(Atom::add_many(keys.into_values().collect::<Vec<_>>()))
+    };
+    let projection: Place<'_> = &|value| lorentz.projected_raw(value);
+    let idenso: Place<'_> = &|value| simplify(value, &settings);
+    let taylor: Place<'_> = &|value| local_4d::taylor_at_unit_scale(value, &local, 0);
+    let colour: Place<'_> = &|value| Ok(blocks::colour_in_basis(value, group)?.0);
+
+    let x = Atom::var(symbol!("index_squares_tests::x"));
+    let t = Atom::var(GS.rescale);
+    // `Q_i.Q_{i+1}` over one name, and with a number beside it
+    let pair = |i: i64, at: &Atom| q(i, at.clone()) * q(i + 1, at.clone());
+    let sum = |i: i64, at: &Atom| pair(i, at) + &x;
+    let trace_of = |i: i64, at: &Atom| {
+        tr(vec![
+            letter(at.clone()),
+            letter(qb(i)),
+            letter(at.clone()),
+            letter(qb(i + 1)),
+        ])
+    };
+    let word = |at: Atom| tr(vec![letter(at), letter(qb(1))]);
+    // zero once it is multiplied out
+    let s = Atom::var(symbol!("index_squares_tests::s"));
+    let zero = &s * (&s + 1) - s.pow(2) - &s;
+    // Idenso leaves a tensor with such a coefficient as it is written; a number for `s` lets it go on
+    let idenso_at: Place<'_> = &|value| {
+        let left = simplify(value, &settings)?;
+        simplify(&left.replace(s.clone()).with(Atom::num(3)), &settings)
+    };
+    let levi = |last: Atom| epsilon([b(1), b(2), b(3), last]);
+    let (alone, other_space, same_space) = (
+        levi(qb(1)).pow(2),
+        levi(qf(1) + &zero * qb(2)).pow(2),
+        levi(qb(1) + &zero * qb(2)).pow(2),
+    );
+
+    let mut others = Vec::new();
+    let values: [(&str, Place<'_>, Atom, Atom); 7] = [
+        (
+            "1, the square of a trace",
+            node,
+            word(f(1)).pow(2),
+            word(f(1)) * word(f(2)) * g(f(1), f(2)),
+        ),
+        (
+            "1, the square of a sum that holds a scalar product in index form",
+            node,
+            sum(1, &b(1)).pow(2),
+            sum(1, &b(1)) * sum(1, &b(2)),
+        ),
+        (
+            "3, one name closed in d and closed in four dimensions",
+            node,
+            pair(1, &f(1)) * pair(3, &b(1)),
+            pair(1, &f(1)) * pair(3, &b(2)),
+        ),
+        (
+            "3, the same in a trace",
+            node,
+            trace_of(1, &f(1)) * pair(3, &b(1)),
+            trace_of(1, &f(1)) * pair(3, &b(2)),
+        ),
+        (
+            "6, a hidden zero before a vector of the same space",
+            node,
+            same_space.clone(),
+            alone.clone(),
+        ),
+        ("6, the same in the keys", keys, same_space.clone(), alone.clone()),
+        (
+            "6, the same in Idenso, with a number for the symbol",
+            idenso_at,
+            same_space.clone(),
+            alone,
+        ),
+    ];
+    for (form, place, text, reference) in &values {
+        let outcome = compare_epsilon(place, text, reference);
+        println!("FORM | {form} | {outcome:?}");
+        if !matches!(
+            outcome,
+            Outcome::Right | Outcome::RightInComponents | Outcome::RightInOneForm
+        ) {
+            others.push(format!("{form}: {outcome:?}"));
+        }
+    }
+
+    let left = simplify(&same_space, &settings)?;
+    println!("FORM | 6, the same in Idenso, without it | {left}");
+    if !left.contains_symbol(*EPSILON_SYMBOL) {
+        others.push(format!("6, Idenso no longer leaves the tensor: {left}"));
+    }
+
+    // 5, the square of a metric in the projection: the number of its space, beside an open vector
+    let open_vector = q(3, b(9));
+    for (square, number) in [
+        (g(f(1), f(2)).pow(2), Atom::var(GS.dim)),
+        (g(h(1), h(2)).pow(2), Atom::var(hat())),
+        (g(b(1), b(2)).pow(2), Atom::num(4)),
+    ] {
+        let value = guarded(|| projection(&(&square * &open_vector)));
+        let right = (&number * projection(&open_vector)?).expand();
+        println!("FORM | 5, the square of a metric | {number} | {value:?}");
+        if right.is_zero() || !value.as_ref().is_ok_and(|value| *value == right) {
+            others.push(format!("5, {square}: {value:?} instead of {right}"));
+        }
+    }
+
+    let more_than_two = "occurs on more than two compatible tensor ports";
+    let ports = "requires equal representation ports or contracted vectors";
+    let squares = q(1, f(1)).pow(2) * q(2, f(1)).pow(2);
+    let cancels = sum(1, &f(1)).pow(2) - &squares - &x * 2 * pair(1, &f(1)) - x.pow(2);
+    let slot = |a: &Atom| function!(symbol!("spenso::cof"), 3, a);
+    let generator = |n: i64, i: &Atom, j: &Atom| {
+        let adjoint = function!(symbol!("spenso::coad"), 8, label(n));
+        function!(
+            CS.t,
+            adjoint,
+            slot(i),
+            function!(AIND_SYMBOLS.dind, slot(j))
+        )
+    };
+    let d_ = |n: usize| Atom::from(AbstractIndex::Dummy(n));
+    let closed = |[a, b, c]: [usize; 3]| {
+        let [a, b, c] = [d_(a), d_(b), d_(c)];
+        generator(1, &a, &b) * generator(2, &b, &c) * generator(3, &c, &a)
+    };
+    let open = |n: usize| generator(1, &d_(n), &label(7)) * generator(2, &label(7), &label(9));
+    let refusals: [(&str, Place<'_>, Atom, &str); 18] = [
+        (
+            "1, the square of a scalar product in index form",
+            node,
+            pair(1, &b(1)).pow(2),
+            more_than_two,
+        ),
+        (
+            "2, one name in two factors",
+            node,
+            pair(1, &b(1)) * pair(3, &b(1)),
+            more_than_two,
+        ),
+        (
+            "2, one name in two traces",
+            node,
+            trace_of(1, &b(1)) * trace_of(3, &b(1)),
+            more_than_two,
+        ),
+        (
+            "2, one name twice in one trace",
+            node,
+            tr([b(1), qb(1), b(1), b(1), qb(2), b(1)].map(letter).to_vec()),
+            more_than_two,
+        ),
+        (
+            "2, one name in two sums that are multiplied",
+            node,
+            sum(1, &b(1)) * sum(3, &b(1)),
+            more_than_two,
+        ),
+        (
+            "3, one name open in d and in four dimensions",
+            node,
+            q(1, f(1)) * q(2, b(1)),
+            "open in two spaces",
+        ),
+        (
+            "3, the same in the keys",
+            keys,
+            q(1, f(1)) * q(2, b(1)),
+            "open in two spaces",
+        ),
+        (
+            "3, one name open in d and in the hatted space",
+            node,
+            q(1, f(1)) * q(2, h(1)),
+            "open in two spaces",
+        ),
+        (
+            "3, the same in the keys",
+            keys,
+            q(1, f(1)) * q(2, h(1)),
+            "open in two spaces",
+        ),
+        (
+            "3, one name barred and hatted, in the keys",
+            keys,
+            function!(BMHV.bar, f(2), b(1)) * q(1, h(1)),
+            "written_blocks",
+        ),
+        (
+            "4, a rule whose terms cancel, in the Taylor step",
+            taylor,
+            cancels / &t,
+            more_than_two,
+        ),
+        (
+            "6, a hidden zero before a vector of another space",
+            node,
+            other_space.clone(),
+            ports,
+        ),
+        (
+            "6, the same in the keys",
+            keys,
+            other_space.clone(),
+            "component_in_two_spaces",
+        ),
+        (
+            "6, the same in the projection",
+            projection,
+            other_space.clone(),
+            ports,
+        ),
+        ("6, the same in Idenso", idenso, other_space, ports),
+        (
+            "7, summed colour labels with names of the basis",
+            colour,
+            closed([9501, 9502, 9503]),
+            "colour projection",
+        ),
+        (
+            "7, an open colour label with the inner name of the basis",
+            colour,
+            open(9001),
+            "colour projection",
+        ),
+        (
+            "7, an open colour label with a name of the projection",
+            colour,
+            open(9501),
+            "colour projection",
+        ),
+    ];
+    for (form, place, text, words) in &refusals {
+        let outcome = guarded(|| place(text)).map(|value| short(&value));
+        println!("FORM | {form} | {outcome:?}");
+        match outcome {
+            Err(error) if refusal(&error).is_some_and(|text| text.contains(words)) => {}
+            other => others.push(format!("{form}: {other:?}")),
+        }
+    }
+
+    // 4, in the power counting: a triangle with such a rule
+    let stop = super::degree_tests::degree_of_one_name_for_two_sums()?;
+    println!("FORM | 4, in the power counting | {}", short(&stop));
+    if !stop.starts_with("REFUSED [OneNameForTwoSums]") {
+        others.push(format!("4, in the power counting: {stop}"));
+    }
+    // 5, two Levi-Civita tensors whose eight arguments are all sums or multiples
+    for case in ["full sums", "full multiples", "hatted sums", "hatted multiples"] {
+        let (code, value, said) = two_epsilons_child(&format!("{case} algebra"));
+        println!("FORM | 5, two Levi-Civita tensors, {case} | {code:?}");
+        let name = format!("STOPPED BY NAME: {}", idenso::watch::BARRED);
+        if code != Some(86) || !said.contains(&name) || value.contains("VALUE") {
+            others.push(format!("5, {case}: {code:?} {value} {said}"));
+        }
+    }
+    assert!(others.is_empty(), "{}", others.join("\n"));
+    Ok(())
+}
+
+/// Form 7 of the manual, the case without a refusal: the writer of the keys gives the names `d_N` of a term new numbers
+/// and does not ask whether one of them is open. So an open index named `d_5` leaves it as `d_0`; it also takes the
+/// full vector for one on a summed index and does not split it into its barred and hatted part. The manual says that no
+/// index of a hand-written text may have such a name. An open index with another name stays, and its vector is split.
+/// This test turns red when the writer refuses the name or keeps it.
+#[test]
+fn an_open_index_named_as_a_summed_one_is_renamed_by_the_key_writer() -> Result<()> {
+    test_initialise()?;
+    let lorentz = direct()?;
+    let d_ = |n: usize| Atom::from(AbstractIndex::Dummy(n));
+    let key = |name: &Atom| -> Result<Atom> {
+        let text = q(1, slot(Atom::var(GS.dim), name));
+        let keys = lorentz.canonical_keys(&BTreeMap::from([((0, 0), text)]))?;
+        Ok(Atom::add_many(keys.into_values().collect::<Vec<_>>()))
+    };
+    let holds = |value: &Atom, name: &Atom| {
+        let mut found = false;
+        value.as_view().visitor(&mut |part| {
+            found |= part == name.as_view();
+            true
+        });
+        found
+    };
+    let own = key(&label(5))?;
+    let renamed = guarded(|| key(&d_(5)))?;
+    println!("OPEN d_5 | {own} | {renamed}");
+    let parts = [blocks::qbar_symbol(), blocks::qhat_symbol()];
+    assert!(holds(&own, &label(5)), "{own}");
+    assert!(parts.iter().all(|part| own.contains_symbol(*part)), "{own}");
+    assert!(!parts.iter().any(|part| renamed.contains_symbol(*part)), "{renamed}");
+    assert!(!holds(&renamed, &d_(5)) && holds(&renamed, &d_(0)), "{renamed}");
+    Ok(())
 }

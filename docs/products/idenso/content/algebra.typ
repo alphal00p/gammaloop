@@ -122,11 +122,14 @@ refuses an expression with a summed full or hatted index. `BmhvSpaces::embed_in_
 writes a loop momentum through its full components for a `d`-dimensional tensor reduction.
 
 #callout("Give every sum a name of its own", [
-  In the BMHV scheme some written forms give a wrong value without a refusal: a power of an
-  expression with a summed index inside, one name used for two sums, or one name that stands for a
-  full index in one place and for a barred or hatted one in another. Write powers as products and
-  rename the summed indices of every copy before you call the algebra. The known cases are in the
-  section "Input that can give a wrong value without a refusal" of
+  A text in which one index stands more than twice in a product is refused. This happens easily with
+  a power of an expression that has a summed index inside, or with one name for two sums. Write
+  powers as products and rename the summed indices of every copy before you call the algebra. In the
+  BMHV scheme a product of two Levi-Civita tensors whose arguments are not four-dimensional can end
+  the process with return code 86. Name no index `d_` and a number: an open index with such a name
+  is not refused, and it may be renumbered in the keys that GammaLoop writes. The known cases are
+  in the section
+  "Written forms that need care in the BMHV scheme" of
   #developer-link("uv-renormalization", "uv-renormalization.typ", "the architecture notes on UV renormalization").
 ])
 

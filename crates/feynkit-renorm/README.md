@@ -24,9 +24,10 @@ that package, the oracle.
 
 The values of the graphs come from GammaLoop (`renormalize --records`); the
 crates `gammaloop-renorm` and `gammaloop-renorm-forest` run many graphs in units
-that can be stopped and resumed. Read the section "Input that can give a wrong
-value without a refusal" in `docs/architecture/uv-renormalization.typ` before you
-write rules or tensors by hand.
+that can be stopped and resumed. Read the section "Written forms that need care
+in the BMHV scheme" in `docs/architecture/uv-renormalization.typ` before you
+write rules or tensors by hand. Name no index `d_` and a number: an open index
+with such a name is not refused, it may be renumbered, and its key is then wrong.
 
 No test of this repository covers the insertion step of order two from the
 records of a whole order, and none sums a complete class with more than one loop

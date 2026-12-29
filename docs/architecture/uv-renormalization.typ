@@ -223,40 +223,59 @@ one insertion vertex, and a coupling that holds the tag, a dimension or the
 regulator. The record that `renormalize --records` writes names the method and
 the form of its keys.
 
-=== Input that can give a wrong value without a refusal
+=== Written forms that need care in the BMHV scheme
 <bmhv-unsafe-input>
-The algebra of the BMHV scheme identifies a sum over an index by the name of
-the index. In some written forms it takes two sums for one, or one for two, and
-returns a wrong value *without a refusal*. The known forms were found with
-expressions made up for tests. They concern numerators, vertex rules and tensors
+The algebra of the BMHV scheme identifies a sum over an index by the name of the
+index. Older versions gave a wrong value without a word for some written forms.
+Today each of these forms gives the right value, is refused by name, or ends the
+program with a message, with *one exception: an open index named `d_` and a number*
+(the last point of the list). This concerns numerators, vertex rules and tensors
 that you write or edit yourself, and calls of the Idenso functions with your own
-expressions. Until a repair is released, refuse or avoid input of these forms:
+expressions.
 
-+ *A power of an expression with a summed index inside*, for example the square
-  of a trace, of a spinor chain, of a scalar product in index form, or of a sum
-  that holds one. Write the power as a product and give every copy its own names.
-+ *One name for two sums in one term*, for example a name summed in two factors,
-  in two traces, or twice in one trace; also in two terms of a sum that is
-  multiplied by another sum later. Give every sum of the whole expression its own
-  name.
-+ *One name in two spaces*: an index that stands once as a full and once as a
-  barred or hatted one, or once as a barred and once as a hatted one, without an
-  embedding tensor between them.
-+ *A rule in which terms cancel only after it is multiplied out*, when two sums in
-  it share a name. The power counting and the Taylor step then read too low a
-  degree, and a subtraction can be left out.
-+ *The square of a metric with open indices* in a function that projects to four
-  dimensions, and *products of two Levi-Civita tensors* whose eight arguments are
-  all sums of full or hatted vectors. Contract them before.
-+ *A coefficient that is zero but not written as zero* in front of a vector inside
-  a Levi-Civita tensor. Expand and simplify coefficients first.
-+ *Colour indices named `d_` and a number.* These names are used inside the colour
-  basis.
++ *A power of an expression with a summed index inside.* The square of a trace, or of
+  a sum that holds a scalar product in index form, has the right value. The square of
+  the scalar product itself is refused: Idenso finds the index in more than two
+  places. Write the power as a product and give every copy its own names.
++ *One name for two sums in one term.* In two factors, in two traces, twice in one
+  trace, or in two sums that are multiplied, the name is refused by the same check of
+  Idenso. Give every sum of the whole expression its own name.
++ *One name in two spaces.* A name that is summed once in $d$ and once in four
+  dimensions has the right value. A name that is open in $d$ and in four dimensions, or
+  in $d$ and in the hatted space, is refused by the check of the open indices after the
+  integration and in the writer of the keys. A name that stands once barred and once
+  hatted is refused in the writer of the keys only.
++ *A rule in which terms cancel only after it is multiplied out*, when two sums in it
+  share a name. The Taylor step refuses it, and the power counting stops the program
+  with a message that names the index. Give the two sums different names; to multiply
+  the rule out does not help.
++ *The square of a metric with open indices* has the right value also in the projection
+  to four dimensions. *The product of two Levi-Civita tensors* whose arguments are not
+  four-dimensional can end the process: where Idenso multiplies the two out, it stops
+  with return code 86 and a line that begins with `STOPPED BY NAME`. The test sees this
+  for two tensors whose eight arguments are all sums, or all multiples, of full vectors,
+  and the same of hatted ones. Contract such tensors before.
++ *A coefficient that is zero but not written as zero* in front of a vector inside a
+  Levi-Civita tensor. If the vectors of the argument lie in two spaces, Idenso refuses
+  the tensor, in the step after the integration and in the projection too, and so does
+  the writer of the keys. If they lie in one space, the value is right. Expand and
+  simplify coefficients first.
++ *Colour indices named `d_` and a number.* The colour basis refuses the names that it
+  uses itself. *An open Lorentz index with a name of this form is not refused.* The
+  writer of the keys then does two things without a message: the index may be
+  renumbered, so that the key names another index, and a full vector on it is not split
+  into its barred and its hatted part. Never use names of this form in
+  your own text, for no kind of index.
 
-Besides avoiding the forms above, give every sum a name of its own, write no power on
-an expression with a summed index, and write every coefficient in expanded form. This
-list holds the cases that are known; it is not a proof that there are no others.
-Compare a value that depends on hand-written tensors with a second way of writing the same
+The test `the_seven_forms_of_the_manual_are_right_or_refused` runs these forms, each
+in one or a few examples, through the step after the integration and, where the form
+can occur there, through the writer of the keys, the projection, the Taylor step, the
+power counting, the colour basis and Idenso; the test
+`an_open_index_named_as_a_summed_one_is_renamed_by_the_key_writer` shows the exception.
+They do not run a whole calculation. The list holds the cases that are known; it is not
+a proof that there are no others. So give every sum a name of its own, write no power on
+an expression with a summed index, and write every coefficient in expanded form. Compare
+a value that depends on hand-written tensors with a second way of writing the same
 expression.
 
 == Marker Representation

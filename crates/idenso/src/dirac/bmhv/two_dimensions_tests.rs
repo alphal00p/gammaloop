@@ -234,7 +234,7 @@ fn one_name_in_two_dimensions() {
             Atom::num(-32) * &two_minus_d * dot(1, 2) * dot(3, 4),
         ),
     ];
-    let mut wrong_with_two_names = 0;
+    let mut different = 0;
     for (name, terms, by_hand) in &lines {
         let by_hand = by_hand.expand();
         for form in ["one word", "separate matrices"] {
@@ -267,7 +267,7 @@ fn one_name_in_two_dimensions() {
                     let before = counts();
                     let found = guarded(|| value_of(&spaces, &value, indexed));
                     let equal = found.as_ref().is_ok_and(|found| *found == by_hand);
-                    wrong_with_two_names += usize::from(names == "two names" && !equal);
+                    different += usize::from(!equal);
                     println!(
                         "TWO | {name} | {form} | {way} | {names} | {} | {} | by hand {by_hand}",
                         if equal { "equal" } else { "DIFFERENT" },
@@ -285,8 +285,5 @@ fn one_name_in_two_dimensions() {
             }
         }
     }
-    assert_eq!(
-        wrong_with_two_names, 0,
-        "a line with two names differs from the value by hand"
-    );
+    assert_eq!(different, 0, "a line differs from the value by hand");
 }

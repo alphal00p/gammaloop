@@ -768,6 +768,20 @@ fn one_name_for_two_sums_of_a_rule_is_refused_by_the_degree() -> Result<()> {
     Ok(())
 }
 
+/// What the count says of the triangle with that rule.
+pub(super) fn degree_of_one_name_for_two_sums() -> Result<String> {
+    let [both, first, second] = sums("x");
+    let graph = triangle("one name", "1", &format!("{both}^2-{first}*{second}"))?;
+    let whole = support(&graph, &[3, 4, 5], true)?;
+    let run = || graph.compute_dod(&whole.filter);
+    Ok(
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+            Ok(degree) => format!("the degree {degree}"),
+            Err(stop) => stop.downcast_ref::<String>().cloned().unwrap_or_default(),
+        },
+    )
+}
+
 /// What stands beside the refused rule and is right. The degree is
 /// `4 - 6 + n`, with `n` the power of the loop momentum in the numerator.
 /// - The same rule, times two, with a name for each sum and the last product
