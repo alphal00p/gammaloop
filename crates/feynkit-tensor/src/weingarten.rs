@@ -472,9 +472,10 @@ pub enum WeingartenError {
         coset_rank: usize,
     },
     /// At low fixed integer dimension, metric pairings obey dimension-specific
-    /// identities and the universal Gram matrix has no inverse.
+    /// identities and the universal Gram matrix has no inverse. In dimension zero
+    /// and in some negative ones the isotropic projector does not exist either.
     #[error(
-        "rank-{rank} metric-pairing Gram matrix is singular in fixed dimension {dimension}; keep the dimension symbolic or use the all-equal isotropic projector"
+        "rank-{rank} metric-pairing Gram matrix is singular in fixed dimension {dimension}; keep the dimension symbolic or, for a positive whole dimension, use the all-equal isotropic projector"
     )]
     SingularDimension { rank: usize, dimension: Atom },
     /// Symbolica could not solve the reduced recurrence system.

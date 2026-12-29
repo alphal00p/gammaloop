@@ -377,6 +377,8 @@ impl TensorReducer {
     /// symbolic dimension until after reduction: a fixed positive integer
     /// dimension below half the tensor rank makes the universal metric basis
     /// singular. The all-equal isotropic fast path remains available there.
+    /// In dimension zero an average over an even number of integrated vectors
+    /// that are not contracted with each other is refused.
     ///
     /// Count diagnostics and process-memory/elapsed-time limits are disabled
     /// by default. Configure resources with [`Self::with_resources`]. Matching
@@ -1204,6 +1206,14 @@ impl TensorReducer {
                 projector_orbit: None,
                 budget: ResourceBudget::capture_current(),
             }]);
+        }
+        // Without components there is no average, not even of equal vectors.
+        if self.dimension.is_zero() {
+            return Err(WeingartenError::SingularDimension {
+                rank,
+                dimension: self.dimension.clone(),
+            }
+            .into());
         }
         let pair_count = rank / 2;
         let all_integrated_equal = monomial
@@ -4007,6 +4017,57 @@ mod tests {
                 assert!(matches!(input.as_view(), AtomView::Add(_)));
                 assert_reduces(&full, &input, &expected);
             }
+        }
+    }
+
+    /// Dimension zero has no average. In one or two dimensions equal loop momenta still have one.
+    #[test]
+    fn dimension_zero_is_refused() {
+        let (k, q, p, _) = vectors();
+        let reduce = |space: &Atom, input: Atom| {
+            let reducer = TensorReducer::new(space.clone())
+                .with_integrated_head(k)
+                .with_integrated_head(q);
+            let source = reducer.admit(input).unwrap();
+            Ok::<_, TensorReductionError>(reducer.reduce(&source)?.expression()?.into_expression())
+        };
+        let vectors = |space: &Atom, count: i64| {
+            (1..=count).fold(Atom::one(), |product, index| {
+                product * indexed(k, 1, space, &Atom::num(index))
+            })
+        };
+        let zero = Atom::Zero;
+        let [kc, qc, pc] = [k, q, p].map(|head| compact(head, 1, &zero));
+        for input in [
+            // equal loop momenta
+            vectors(&zero, 2),
+            // equal external ones
+            dot(&kc, &pc) * dot(&qc, &pc),
+            // a sum, reduced by the block path
+            vectors(&zero, 2) * (dot(&kc, &kc) + 1),
+        ] {
+            let outcome = reduce(&zero, input.clone());
+            assert!(
+                matches!(
+                    outcome,
+                    Err(TensorReductionError::Weingarten(
+                        WeingartenError::SingularDimension { rank: 2, .. }
+                    ))
+                ),
+                "{input}: {outcome:?}"
+            );
+        }
+        // Four equal momenta: each of the three pairings by 1 / (n (n + 2)).
+        for (n, denominator) in [(1, 3), (2, 8)] {
+            let space = Atom::num(n);
+            let kc = compact(k, 1, &space);
+            let metric = |i, j| metric(&space, &Atom::num(i), &Atom::num(j));
+            let pairings = metric(1, 2) * metric(3, 4)
+                + metric(1, 3) * metric(2, 4)
+                + metric(1, 4) * metric(2, 3);
+            let expected = dot(&kc, &kc).pow(2) * pairings / denominator;
+            let result = reduce(&space, vectors(&space, 4)).unwrap();
+            assert!((result - expected).together().is_zero());
         }
     }
 
