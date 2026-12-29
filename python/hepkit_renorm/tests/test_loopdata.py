@@ -11,8 +11,9 @@ import numpy as np
 import pytest
 
 from hepkit_renorm import model_from_dict
+from hepkit_renorm.backend import BookkeepingError
 from hepkit_renorm.brst import BRST
-from hepkit_renorm.class_results import ClassComputer
+from hepkit_renorm.class_results import ClassComputer, ResultCache
 from hepkit_renorm.exact import default_field, second_field
 from hepkit_renorm.loopdata import Request, ResolvedLoopData, localise, recorded
 from hepkit_renorm.loops import OneLoopBackend, evaluate_jobs
@@ -170,6 +171,43 @@ def test_a_worker_gives_back_the_whole_datum(qed):
             whole = backend is declared
             assert (b.exact, not b.finite_missing) == (whole, whole)
             assert maps[1]["1"].get((0, 0)) == ([5, 5] if whole else None)
+
+
+class Whole(OneLoopBackend):
+    """The package's one-loop back-end under a name of its own in the cache."""
+
+    cache_id = "one name for two versions"
+
+
+class Projected(Whole):
+    """The same name, and a finite part that is declared to lack its hatted parts."""
+
+    capabilities = replace(OneLoopBackend.capabilities, hatted_constant=False)
+
+
+def test_a_value_from_the_cache_holds_what_the_back_end_declares_now(qed, tmp_path):
+    """A cache filled by a version of a back-end that declared the hatted parts, read by one that does not, under the
+    same name: in ``D = 6`` the poles are the same and the finite part is refused, in ``D = 4`` it is served. Both by
+    the class sums and by the resolved data."""
+    model, brst, ctx, _ = qed
+    store, cache, cls = tree_store(model, brst), ResultCache(tmp_path), ("X", "gh_X")
+    first, now = (ClassComputer(model, store, backend=b, cache=cache) for b in (Whole(), Projected()))
+    for dimension in (6, 4):
+        fp = ctx.fingerprinter(default_field(), dimension)
+        smp = first.samples(fp, cls, 2, salt=5, physical=dimension == 4)
+        want, got = first.compute(cls, fp, smp), now.compute(cls, fp, smp)
+        assert want.cached == 0 and got.cached == len(got.graphs) > 0
+        assert np.array_equal(got.N0, want.N0) and want.N1.any()
+        filled, data = (ResolvedLoopData(c, ctx.space, cache=cache) for c in (first, now))
+        numbers = filled.values("breaking", cls, fp, smp)
+        reads = (lambda: got.N1, lambda: data.values("breaking", cls, fp, smp))
+        for read, value in zip(reads, (want.N1, numbers)):
+            if dimension == 6:
+                with pytest.raises(BookkeepingError, match="in D = 6: the back-end returns the finite part"):
+                    read()
+            else:
+                assert np.array_equal(read(), value)
+        assert data.stats.evaluations == 0 and data.stats.cached == len(got.graphs)
 
 
 def test_localised_poles_of_chiral_qed(qed):

@@ -77,10 +77,11 @@ changed rule, sample or request gives a new key. The entry holds the rational co
 the transcendental channel (``"transcendental"``), the flag ``"exact"`` and why the finite part is missing
 (``"finite_missing"``). The back-end's code enters only through its :attr:`~hepkit_renorm.backend.LoopBackend.cache_id`
 (default: its class name) and :data:`CACHE_VERSION`, one of
-which must change when a back-end changes its values. With flavour the cached values are those of the flavour-blind
-graphs on the flavour-blind samples, which carry no flavour matrices: they do not depend on the matrices (nor on
-the structure of the piece, which multiplies them afterwards), so a cache stays valid for any per-sample matrices;
-matrices fixed in the fingerprinter's values enter the key (conservatively).
+which must change when a back-end changes its values. What a back-end declares when a value is read holds for this
+value, as for a new one (:func:`~hepkit_renorm.backend.as_declared`). With flavour the cached values are those of the
+flavour-blind graphs on the flavour-blind samples, which carry no flavour matrices: they do not depend on the matrices
+(nor on the structure of the piece, which multiplies them afterwards), so a cache stays valid for any per-sample
+matrices; matrices fixed in the fingerprinter's values enter the key (conservatively).
 """
 
 from __future__ import annotations
@@ -96,7 +97,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .backend import ONE_LOOP, BookkeepingError, LoopBackend, LoopRequest
+from .backend import ONE_LOOP, BookkeepingError, LoopBackend, LoopRequest, as_declared
 from .classes import spinor_chirality
 from .diagrams import Enumeration, VertexFamily, enumerate_graphs, graph_propagators, store_families
 from .fingerprint import Fingerprinter, Samples
@@ -546,7 +547,7 @@ class ClassComputer:
                 keys[k] = ResultCache.key(pc.graph, self.backend, fp, flavour.blind, req)
                 hit = self.cache.get(keys[k], fp, samples.n)
                 if hit is not None:
-                    values[k] = hit
+                    values[k] = as_declared(self.backend, fp.dimension, hit)
                     continue
             todo.append(k)
         if todo:

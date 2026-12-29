@@ -73,7 +73,7 @@ import numpy as np
 from symbolica import Expression
 
 from . import linalg
-from .backend import LoopRequest, PreparedGraph, evaluate_jobs
+from .backend import LoopRequest, PreparedGraph, as_declared, evaluate_jobs
 from .bases import BasisElement
 from .class_results import (
     ClassComputer,
@@ -312,7 +312,7 @@ class ResolvedLoopData:
                     keys.append(key)
                     hit = self.cache.get(key, fpj, req.samples.n) if self.cache is not None else None
                     if hit is not None:
-                        values[slot] = hit
+                        values[slot] = as_declared(comp.backend, fpj.dimension, hit)
                         self.stats.cached += 1
                     else:
                         jobs.append((slot, (pg, fpj, flavour.blind), pc.graph.name))
