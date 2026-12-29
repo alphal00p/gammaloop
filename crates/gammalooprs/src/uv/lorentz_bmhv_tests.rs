@@ -3219,11 +3219,10 @@ fn integrated_simplify_contracts_unexpanded_trace_chain_product_canonically() ->
 }
 
 // ---------------------------------------------------------------------------
-// FeynKit's tensor reducer counts every metric of a sum that is not split into
-// its terms as part of the loop block, also a barred or hatted one
-// (`feynkit-tensor`, `reduction/blocks.rs`, `block_rows_with`), and then
-// multiplies it by `4/d` or `dh/d`. The tests below ask whether that can be
-// seen in a value of the vacuum integration.
+// A barred or hatted metric does not depend on the loop momenta, so it must not
+// take part in their average, which would multiply it by `4/d` or `dh/d`. The
+// tests below hold this in the values of the vacuum integration, with the fast
+// table and with FeynKit's tensor reducer.
 // ---------------------------------------------------------------------------
 
 /// The equal-mass vacuum graph of `loops` loops (the tadpole, the sunset, the
@@ -3278,7 +3277,8 @@ fn has_sum_as_factor(numerator: &Atom) -> bool {
 /// `GAMMALOOP_FAST_VACUUM_TENSOR=0` it answered none and Vakint's call of
 /// FeynKit's reducer was made. With `GAMMALOOP_FAST_VACUUM_TENSOR_CHECK=1` the
 /// table was compared with that reducer at least once, and without it never.
-/// nextest runs every test in its own process.
+/// Both switches at once are refused: there is no table to compare. nextest runs
+/// every test in its own process.
 fn assert_who_reduced(what: &str) {
     use crate::uv::approx::{fast_vacuum_tensor::repo_adapter as fast, prefactor};
     let [accepted, gate, grammar, checked, mismatch] = fast::stats();
@@ -3289,6 +3289,10 @@ fn assert_who_reduced(what: &str) {
         "{what}: fast table on {}, accepted {accepted}, refused {gate} + {grammar}, checked \
          {checked}, mismatches {mismatch}; tables made {misses}",
         fast::enabled_raw()
+    );
+    assert!(
+        fast::enabled_raw() || !fast::check_raw(),
+        "{what}: GAMMALOOP_FAST_VACUUM_TENSOR=0 leaves nothing for GAMMALOOP_FAST_VACUUM_TENSOR_CHECK=1 to compare"
     );
     if fast::enabled_raw() {
         assert!(accepted > 0, "{what}: the fast table was not asked");
@@ -3531,28 +3535,21 @@ fn loop_tensors_hold_no_metric_and_no_sum() -> Result<()> {
     Ok(())
 }
 
-/// The control: handed to FeynKit's reducer directly, a barred or hatted
-/// metric comes back with the factor `4/d` or `dh/d` if a sum with a Lorentz
-/// object stands beside it or if it stands in such a sum, and unchanged in a
-/// product without a sum. When the reducer is repaired this test has to be
-/// changed: then all factors are one.
+/// Handed to FeynKit's reducer directly, a barred, hatted or full metric comes
+/// back unchanged: in a product, beside a sum with a Lorentz object, and in the
+/// terms of such a sum.
 #[test]
-fn control_reducer_called_directly_changes_a_split_metric_of_a_sum() -> Result<()> {
+fn reducer_called_directly_keeps_a_split_metric() -> Result<()> {
     test_initialise()?;
     let reducer = feynkit_tensor::TensorReducer::new(full()).with_integrated_head(GS.loop_mom);
     let ll = first_dot_last(1);
     let mut wrong = Vec::new();
     for (name, space) in [("hatted", hatted()), ("barred", barred()), ("full", full())] {
-        let g = metric(slot(space.clone(), "nu"), slot(space.clone(), "rho"));
-        let fault = &space / full();
-        for (what, numerator, factor) in [
-            ("product", &g * &ll, Atom::one()),
-            ("beside a sum", &g * (mass() + &ll), fault.clone()),
-            (
-                "in the terms of a sum",
-                mass() * &g + &ll * &g,
-                fault.clone(),
-            ),
+        let g = metric(slot(space.clone(), "nu"), slot(space, "rho"));
+        for (what, numerator) in [
+            ("product", &g * &ll),
+            ("beside a sum", &g * (mass() + &ll)),
+            ("in the terms of a sum", mass() * &g + &ll * &g),
         ] {
             let source = reducer.admit(numerator.clone())?;
             let found = reducer
@@ -3560,8 +3557,8 @@ fn control_reducer_called_directly_changes_a_split_metric_of_a_sum() -> Result<(
                 .into_expression()?
                 .into_expression();
             println!("{name}, {what}: {numerator} -> {found}");
-            if !vanishes(&(&found - &numerator * &factor)) {
-                wrong.push(format!("{name}, {what}: {found}, expected factor {factor}"));
+            if !vanishes(&(&found - &numerator)) {
+                wrong.push(format!("{name}, {what}: {found}"));
             }
         }
     }
