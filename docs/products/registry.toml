@@ -150,7 +150,7 @@ pages = [
 ]
 related = ["gammaloop"]
 rust_components = [
-  { id = "vakint", package = "vakint", kind = "library", version_source = "crates/vakint/Cargo.toml" },
+  { id = "vakint", package = "vakint", kind = "library", version_source = "crates/vakint/Cargo.toml", features = ["mimalloc"] },
 ]
 python_components = [
   { id = "vakint-community", package = "vakint", kind = "symbolica-community-module", version_source = "crates/vakint/Cargo.toml", module = "symbolica.community.hepkit.vakint", features = ["symbolica_community_module", "python_stubgen"] },
@@ -169,6 +169,7 @@ pages = [
   { id = "quickstart-python", title = "Using FeynKit from Python", summary = "Use a combined Symbolica host to generate diagrams, round-trip JSON, and construct a CFF expression.", source = "docs/products/feynkit/content/quickstart-python.typ", symbol = "quickstart-python", route = "quickstart/python/", group = "Getting started" },
   { id = "tutorial", title = "From a model to finalized diagrams", summary = "Model and UFO loading, parameter evaluation, process configuration, symbolic numerators, and diagram ownership.", source = "docs/products/feynkit/content/tutorial.typ", symbol = "tutorial", route = "tutorial/", group = "Tutorial" },
   { id = "tensor-reduction", title = "Covariant tensor reduction and momentum selectors", summary = "Reduce vacuum and external-basis loop tensors while preserving dimension conventions and diagram prefactors.", source = "docs/products/feynkit/content/tensor-reduction.typ", symbol = "tensor-reduction", route = "guides/tensor-reduction/", group = "Guides" },
+  { id = "counterterm-extraction", title = "Symbolic ultraviolet counterterms with the BMHV tag", summary = "Extract the local ultraviolet part of a one-loop diagram in the BMHV scheme: the steps, the tag of the evanescent dimension, errors and limits.", source = "docs/products/feynkit/content/counterterm-extraction.typ", symbol = "counterterm-extraction", route = "guides/counterterm-extraction/", group = "Guides" },
   { id = "feyncalc-coverage", title = "FeynCalc example coverage", summary = "Gallery requirements, shared component ownership, external-state sums, symbolic kinematics, and remaining validation.", source = "docs/products/feynkit/content/feyncalc-coverage.typ", symbol = "feyncalc-coverage", route = "guides/feyncalc-coverage/", group = "Guides" },
   { id = "integral-families", title = "Loop-integral families", summary = "Detect dependent propagators, complete scalar-product bases, and rewrite loop numerators with Symbolica.", source = "docs/products/feynkit/content/integral-families.typ", symbol = "integral-families", route = "guides/integral-families/", group = "Guides" },
   { id = "notebooks", title = "Notebook figures and symbolic output", summary = "Render diagrams as Typst, SVG, HTML, or automatic notebook figures and inspect symbolic expressions separately.", source = "docs/products/feynkit/content/notebooks.typ", symbol = "notebooks", route = "guides/notebooks/", group = "Guides" },
