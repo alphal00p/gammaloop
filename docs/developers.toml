@@ -2218,7 +2218,11 @@ anchor = "pub struct Involution<E = EdgeIndex> {"
 # compass point through `dot_fmt_with_compass`/`dot_io_with_compass` and writes it after
 # the port (`a:3:w`), so a parse restores it; linnet-architecture records it in the round trip.
 # Involution storage, half-edge order and graph invariants are unchanged.
-digest = "188ec3f1698b7313d03701a8303001529fac6ac9"
+# Reviewed 2026-12-27 (pending owner confirmation): the dangling-edge writers take the
+# prefix of their invisible endpoints, which the DOT writers choose collision-free
+# (`ext<edge>`, `ext_<edge>`, ...) as linnet-architecture records; `dot_fmt`/`dot_io` keep
+# `ext<edge>`. Involution storage, half-edge order and graph invariants are unchanged.
+digest = "ce267972c05ead3588aab740b08232243f972e23"
 
 [[section.note.scope]]
 path = "crates/linnet/src/half_edge/subgraph.rs"
@@ -2263,7 +2267,12 @@ anchor = "pub struct DotGraph<N: Topology = NodeForest> {"
 # Reviewed 2026-12-22 (pending owner confirmation): `write_fmt`/`write_io` pass each
 # half-edge's compass point to the endpoint writer, completing the round trip that
 # linnet-architecture records; parsing, ordering and the other wire formats are unchanged.
-digest = "a1793298a0d837878f792e6eb5c4c736b1515f3f"
+# Reviewed 2026-12-27 (pending owner confirmation): `parser::graph_sources` slices the
+# verbatim source of each graph in a multi-graph input with Linnet's lexer, and the DOT
+# writers name dangling-edge endpoints with a prefix no node name collides with
+# (`ext<edge>`, `ext_<edge>`, ...); linnet-architecture records both. Parsing, ordering and
+# the other wire formats are unchanged.
+digest = "be27994ecdda9efcdabf3ec311b94dbe6c2d452c"
 
 [[section.note]]
 id = "vakint-architecture"
