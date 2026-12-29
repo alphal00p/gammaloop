@@ -182,6 +182,9 @@ pub enum BmhvRefusal {
     /// has no gamma matrix carrying the Lorentz port of a vector boson leaving
     /// the subgraph, as for a pseudoscalar or scalar Yukawa insertion.
     NonAxialCurrent,
+    /// The fermion and ghost legs of this vertex are not the two ends of one line, as at a
+    /// four-fermion contact.
+    Contact(usize),
 }
 
 impl fmt::Display for BmhvRefusal {
@@ -207,6 +210,10 @@ impl fmt::Display for BmhvRefusal {
             Self::NonAxialCurrent => write!(
                 f,
                 "the chiral vertex is not an axial-vector current gamma^mu gamma5 of a vector boson leaving the subgraph, whose finite axial renormalization is qualified"
+            ),
+            Self::Contact(vertex) => write!(
+                f,
+                "the fermion and ghost legs of vertex {vertex} are not the two ends of one line; the finite axial renormalization of one fermion line is qualified"
             ),
         }
     }

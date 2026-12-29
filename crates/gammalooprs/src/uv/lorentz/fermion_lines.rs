@@ -13,13 +13,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use linnet::half_edge::NodeIndex;
-use linnet::half_edge::involution::{Flow, Hedge, HedgePair, Orientation};
+use linnet::half_edge::involution::{Flow, Hedge, HedgePair};
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph};
 use spenso::network::tags::SPENSO_TAG;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
 use super::{LarinRefusal, LorentzCtx, NdrRefusal};
 use crate::graph::Graph;
+use crate::model::ParticleIdGammaLoopExt;
 use crate::uv::UltravioletGraph;
 
 /// The largest loop order of one connected chiral component that the NDR
@@ -121,6 +122,17 @@ pub(super) fn admit_ndr_larin(
         (false, true) => Ok(ChiralLines::Closed),
         _ => Ok(ChiralLines::Open),
     }
+}
+
+/// Whether the line of a fermion or ghost leaves the vertex of `hedge` there. A particle that is
+/// its own antiparticle has no direction.
+pub(super) fn outgoing(graph: &Graph, hedge: Hedge) -> Option<bool> {
+    let particle = graph[graph.underlying[&hedge]].particle.particle();
+    if particle.is_self_antiparticle(&graph.model) {
+        return None;
+    }
+    let forward = graph.underlying.flow(hedge) == Flow::Source;
+    Some(forward != particle.resolve(&graph.model).is_antiparticle())
 }
 
 /// The connected components of `subgraph` with a chiral vertex.
@@ -306,15 +318,7 @@ impl FermionLines {
                 [first, second] => [first, second],
                 _ => return Err(NdrRefusal::UnsupportedFermionFlow(vertex.0)),
             };
-            let outgoing = |hedge: Hedge| {
-                let particle = &graph[graph.underlying[&hedge]].particle;
-                if particle.is_self_antiparticle(model) {
-                    return None;
-                }
-                let forward = graph.underlying.flow(hedge) == Flow::Source;
-                Some(forward == (particle.orientation(model) == Orientation::Default))
-            };
-            match (outgoing(first), outgoing(second)) {
+            match (outgoing(graph, first), outgoing(graph, second)) {
                 (Some(first_out), Some(second_out)) if first_out != second_out => {}
                 _ => return Err(NdrRefusal::UnsupportedFermionFlow(vertex.0)),
             }

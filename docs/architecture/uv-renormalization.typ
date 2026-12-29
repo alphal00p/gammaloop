@@ -164,8 +164,9 @@ cograph or an external-state projector is outside this check.
   `G0 t t~` coupling `FFS2` is refused, because the restoration below is the
   axial-vector Ward identity. Multiloop, chiral-propagator, several-insertion,
   singlet (closed fermion loop), non-vector-exchange and non-axial-current
-  subgraphs are refused with typed errors. Subgraphs without chiral factors
-  keep the conventional algebra.
+  subgraphs are refused with typed errors, and so are subgraphs with a vertex
+  whose fermion and ghost legs are not the two ends of one line. Subgraphs
+  without chiral factors keep the conventional algebra.
 
 An `ndr` subgraph runs Idenso's NDR algebra on both sides of the Vakint
 projection, with no subspace splitting: on each open line gamma5 moves to the
