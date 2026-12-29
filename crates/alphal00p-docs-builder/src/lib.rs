@@ -1878,7 +1878,17 @@ impl SiteBuilder {
                 || !top_level
                 || !matches!(
                     entry.file_name().to_str(),
-                    Some(".git" | ".jj" | ".direnv" | ".venv" | "node_modules" | "target" | "dist")
+                    // `gamma5_docs` is a web page with its generator and no part of the manuals.
+                    Some(
+                        ".git"
+                            | ".jj"
+                            | ".direnv"
+                            | ".venv"
+                            | "node_modules"
+                            | "target"
+                            | "dist"
+                            | "gamma5_docs"
+                    )
                 )
         }) {
             let entry = entry?;
@@ -10768,6 +10778,35 @@ mod tests {
 
         fs::write(asset.with_extension("typ"), "= Parallel prose").unwrap();
         assert!(builder.check_prose_sources().is_err());
+    }
+
+    #[test]
+    fn prose_source_gate_passes_over_the_web_page_folder_only() {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut builder = SiteBuilder::discover().unwrap();
+        builder.root = temporary.path().to_path_buf();
+        for source in ["gamma5_docs/DATA_FORMAT.md", "gamma5_docs/site/index.html"] {
+            let path = temporary.path().join(source);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "A page").unwrap();
+        }
+        builder.check_prose_sources().unwrap();
+
+        // Beside the folder, in a folder whose name begins alike, and in a
+        // folder of the same name elsewhere the rule holds.
+        for source in [
+            "gamma5_docs.md",
+            "gamma5_docs_2/note.md",
+            "docs/gamma5_docs/note.md",
+        ] {
+            let path = temporary.path().join(source);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "New prose").unwrap();
+            let error = builder.check_prose_sources().unwrap_err().to_string();
+            assert!(error.contains(source), "{error}");
+            fs::remove_file(path).unwrap();
+        }
+        builder.check_prose_sources().unwrap();
     }
 
     #[test]

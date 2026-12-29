@@ -159,6 +159,10 @@ These rules are intentionally broad and should shape most code changes.
   compatibility exceptions: agent tooling discovers the former, while GitHub,
   Cargo, and package indexes discover the latter. Keep those files concise and
   link them to the canonical Typst documentation.
+- The folder `gamma5_docs` is a web page with its generator and no part of the
+  manuals. Its pages, downloads and notes keep their formats; the documentation
+  check skips this folder at the top level, and besides it only those of the
+  version control, the dependencies and the build output.
 - Do not add a separately maintained `README.typ`; the compatibility README is
   its own deliberately small source. This applies in every directory. Changing
   extension spelling or case (`.MD`, `.mdx`, `.HTML`, `.TYP`, and similar) does
