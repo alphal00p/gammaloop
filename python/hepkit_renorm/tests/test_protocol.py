@@ -208,7 +208,10 @@ def test_requests_and_capabilities(sm, records):
     assert issubclass(BookkeepingError, ValueError)
     be = OneLoopBackend()
     assert LoopBackend in type(be).__mro__
-    assert be.capabilities == Capabilities(max_order=1, bookkeepings=frozenset({"A", "B"}), exact_finite=False)
+    declared = dict(max_order=1, bookkeepings=frozenset({"A", "B"}), exact_finite=False)
+    assert be.capabilities == Capabilities(**declared, hatted_constant=True)
+    with pytest.raises(TypeError, match="hatted_constant"):  # no default: every back-end says it
+        Capabilities(**declared)
     _, recs = records
     g = recs[0]
     assert be.supports(g) and be.supports(g, LoopRequest(order=1, bookkeeping="A"))
@@ -222,7 +225,9 @@ def test_default_prepare_many_forwards_the_request(sm, records):
     seen = []
 
     class Recorder(LoopBackend):
-        capabilities = Capabilities(max_order=4, bookkeepings=frozenset({"B"}), exact_finite=True)
+        capabilities = Capabilities(
+            max_order=4, bookkeepings=frozenset({"B"}), exact_finite=True, hatted_constant=True
+        )
 
         def prepare(self, graph, model, request=ONE_LOOP):
             seen.append((graph, request))

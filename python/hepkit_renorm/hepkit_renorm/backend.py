@@ -81,11 +81,15 @@ ONE_LOOP = LoopRequest()
 @dataclass(frozen=True)
 class Capabilities:
     """What a back-end declares: ``max_order`` the highest total order it serves, ``bookkeepings`` the forest policies
-    it implements, ``exact_finite`` whether it returns complete finite parts."""
+    it implements, ``exact_finite`` whether it returns complete finite parts, ``hatted_constant`` whether the finite
+    part of its counterterms holds its hatted parts; every back-end says it, there is no default. ``False``: the finite
+    part is projected to four dimensions, so it is a datum in ``D = 4`` only; the driver then refuses a target above the
+    order, and the data in ``D != 4`` come without a finite part (:func:`as_declared`)."""
 
     max_order: int
     bookkeepings: frozenset[str]
     exact_finite: bool
+    hatted_constant: bool
 
 
 @dataclass
@@ -128,7 +132,26 @@ class LoopBackend(Protocol):
         return [self.prepare(g, model, request) for g in graphs]
 
     def evaluate(self, prepared: PreparedGraph, fingerprinter: Fingerprinter, samples: Samples) -> Laurent:
-        """The local ultraviolet data on the samples (in ``fingerprinter.dimension`` dimensions)."""
+        """The local ultraviolet data on the samples (in ``fingerprinter.dimension`` dimensions). A back-end whose
+        finite part is projected to four dimensions gives it in ``D = 4`` only (:func:`as_declared`)."""
+
+
+def as_declared(backend: LoopBackend, dimension: int, laurent: Laurent) -> Laurent:
+    """The data ``laurent`` of ``backend`` on samples in ``dimension`` dimensions, without the finite part
+    (:meth:`~hepkit_renorm.laurent.Laurent.without_finite`) in ``D != 4`` unless the back-end declares that it holds
+    the hatted parts (:attr:`Capabilities.hatted_constant`; a back-end that does not say so is not believed).
+    :func:`local_uv` and :func:`evaluate_jobs` return no other data."""
+    declared = getattr(getattr(backend, "capabilities", None), "hatted_constant", None)
+    if dimension == 4 or declared:
+        return laurent
+    if declared is None:
+        why = "the back-end does not say whether its finite part holds the hatted parts (capabilities.hatted_constant)"
+    else:
+        why = (
+            "the back-end returns the finite part projected to four dimensions (capabilities.hatted_constant is "
+            "False), so its hatted parts would be missing"
+        )
+    return laurent.without_finite(f"in D = {dimension}: {why}")
 
 
 def _default_backend() -> LoopBackend:
@@ -144,17 +167,18 @@ def local_uv(
     be = backend or _default_backend()
     if not be.supports(graph):
         raise NotImplementedError(f"the back-end does not support the graph {graph.name or ''}")
-    return be.evaluate(be.prepare(graph, model), fingerprinter, samples)
+    return as_declared(be, fingerprinter.dimension, be.evaluate(be.prepare(graph, model), fingerprinter, samples))
 
 
 # ---------------------------------------------------------------------------------------------- many graphs
 _POOL_STATE: dict[str, object] = {}
 
 
-def _pool_task(index: int) -> tuple[int, dict[tuple[int, int], np.ndarray]]:
+def _pool_task(index: int) -> tuple[int, tuple[dict[tuple[int, int], np.ndarray], tuple[str, ...]]]:
     backend, jobs = _POOL_STATE["backend"], _POOL_STATE["jobs"]
     pg, fp, smp = jobs[index]
-    return index, dict(backend.evaluate(pg, fp, smp).coefficients)
+    lau = as_declared(backend, fp.dimension, backend.evaluate(pg, fp, smp))
+    return index, (dict(lau.coefficients), lau.finite_missing)
 
 
 def evaluate_jobs(
@@ -170,7 +194,7 @@ def evaluate_jobs(
     be = backend or _default_backend()
     jobs = list(jobs)
     if processes <= 1 or len(jobs) < 2:
-        return [be.evaluate(pg, fp, smp) for pg, fp, smp in jobs]
+        return [as_declared(be, fp.dimension, be.evaluate(pg, fp, smp)) for pg, fp, smp in jobs]
     import multiprocessing
 
     def cost(k: int) -> int:
@@ -185,4 +209,7 @@ def evaluate_jobs(
             results = dict(pool.imap_unordered(_pool_task, order))
     finally:
         _POOL_STATE.clear()
-    return [Laurent(pg.loops, fp.field, smp.n, results[k]) for k, (pg, fp, smp) in enumerate(jobs)]
+    return [
+        Laurent(pg.loops, fp.field, smp.n, coefficients, finite_missing=missing)
+        for (pg, fp, smp), (coefficients, missing) in zip(jobs, (results[k] for k in range(len(jobs))))
+    ]

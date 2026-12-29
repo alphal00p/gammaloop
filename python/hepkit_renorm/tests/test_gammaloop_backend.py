@@ -15,20 +15,24 @@ Without a binary (default suite):
   Idenso's Casimirs against the package's own generators; the PDG codes of every particle of the written model;
 * the stored form of every evanescent vertex the back-end writes (the 23 breaking rules, "full minus barred plus
   hatted"), and the same vertex in its purely hatted form through the engine on the same graphs;
-* recorded engine output (``data/gammaloop_records/``: records of the GammaLoop binary of gl_cli on the package's
-  DOTs, with provenance) served by a stand-in binary that follows the contract (records, journal, ``--resume``, the
-  two-attempt rule): every graph of the recorded classes, every component tuple, every key ``c[r, k]`` equal to the
-  package's one-loop back-end on ``D = 6`` and on physically projected ``D = 4`` samples;
-* the outcomes of a graph: a ``refused`` record, a failed or rejected diagram, a record with other run fields,
-  ``checks`` or loop count, a translation refusal, a dying or hanging worker, a hanging binary: each refuses its
-  graph by name (never zero, never the batch); resume independent of the number of processes; the cache identity
-  (gate item (iv)); the registration.
+* recorded engine output (``data/gammaloop_records/``: records of the direct method on the package's DOTs, with
+  provenance) served by a stand-in binary that behaves as the binary does with this method (a run never continues
+  another one and ends at the first graph without a value): on the records ``one_loop``, ``one_loop_ghost1`` and
+  ``one_loop_g4`` every graph, all its component diagrams added, equals the package's one-loop back-end
+  (:func:`compare`), in the poles on ``D = 6`` and on physically projected ``D = 4`` samples and at ghost number one in
+  the constant on the ``D = 4`` samples; every class of ``one_loop_dropped`` differs, and so does the constant of
+  ``G G gh_G`` in ``D = 4`` when the sign of the Levi-Civita tensor is turned;
+* the outcomes of a graph: a ``refused`` record, a failed or rejected diagram, a record with other run fields, key
+  form, ``checks``, loop count or an uncertified constant, a translation refusal, a dying or hanging worker, a hanging
+  or dying binary: each refuses its graph by name (never zero, never the batch); a rerun in the same work directory
+  independent of the number of processes; the cache identity; the registration.
 
 With a binary (``HEPKIT_RENORM_GAMMALOOP=<gammaloop binary>``; gate item (i), "G0"): the eleven classes of
 scout_swap 5.2 and the six classes with mixed groups of rule alpha through the binary against the package's back-end,
 every graph, every component tuple, every key, on both sample sets, with ``HEPKIT_RENORM_PROCESSES`` workers under a
 watchdog; the colour ratio of the quark-gluon vertex graphs, ``(3/2) C_A / (C_F - C_A/2) = -27`` (Feynman gauge,
-``N = 3``).
+``N = 3``); the restart behind every refused graph; chiral QED through the driver with the same outputs as with the
+package's back-end.
 """
 
 from __future__ import annotations
@@ -141,11 +145,11 @@ def recorded(name: str):
 
 # ---------------------------------------------------------------------------------------------- stand-in binary
 _STAND_IN = r'''#!{python}
-"""A stand-in for the GammaLoop binary that follows the gl_cli contract (sections 2-6) and serves recorded records:
-the configuration (JSON, path in $HEPKIT_RENORM_TEST_GAMMALOOP) maps the digest of a DOT to its record and to a
-behaviour ("hang": the graph never ends; "crash": the process dies); "blank" lists DOT attributes left out of the
-digest (the model's fingerprint, for a model whose coupling VALUES a test changes: the DOT holds their names)."""
-import collections, hashlib, json, os, re, sys, time, tomllib
+"""A stand-in for the GammaLoop binary with the direct method that serves recorded records: the configuration (JSON,
+path in $HEPKIT_RENORM_TEST_GAMMALOOP) maps the digest of a DOT to its record and to a behaviour ("hang": the graph
+never ends; "crash": the process dies); "blank" lists DOT attributes left out of the digest (the model's fingerprint,
+for a model whose coupling VALUES a test changes: the DOT holds their names)."""
+import hashlib, json, os, re, sys, time, tomllib
 from pathlib import Path
 
 cfg = json.loads(Path(os.environ["HEPKIT_RENORM_TEST_GAMMALOOP"]).read_text())
@@ -181,46 +185,34 @@ def put(path, obj):
         os.fsync(f.fileno())
 
 
-def renormalize(dots, path, resume):
+def renormalize(dots, path, rule):
     journal = Path(str(path) + ".journal")
-    if path.exists() and path.stat().st_size and not resume:
-        print("refused: records file exists without --resume", file=sys.stderr)
+    if path.exists() or journal.exists():  # the direct method never continues a run
+        print("refused: DirectRecordsExist", file=sys.stderr)
         return 1
-    done = {{(x := json.loads(line))["id"]: x["status"] for line in path.read_text().splitlines()}} if path.exists() else {{}}
-    events = [json.loads(x) for x in journal.read_text().splitlines()] if journal.exists() else []
-    started = collections.Counter(e["id"] for e in events if e["event"] == "started")
     path.touch()
-    put(journal, {{"event": "begin", "gammaloop_id": cfg["gammaloop_id"], "resume": resume}})
-    counts = collections.Counter()
+    put(journal, {{"event": "begin", "gammaloop_id": cfg["gammaloop_id"]}})
+    ok = 0
     for i, dot in enumerate(sorted(Path(dots).glob("*.dot"))):
         text = dot.read_text()
         gid = NAME.search(text).group(1)
-        if gid in done:
-            put(journal, {{"event": "skipped", "id": gid, "index": i}})
-            counts["skipped"] += 1
-            continue
         k = key(text)
-        if started[gid] >= 2:
-            rec = {{"status": "failed", "error": "no record after 2 attempts"}}
-        else:
-            put(journal, {{"event": "started", "id": gid, "index": i, "attempt": started[gid] + 1}})
-            how = cfg["behaviour"].get(k, "")
-            if how == "hang":
-                time.sleep(3600)
-            if how == "crash":
-                os._exit(3)
-            rec = cfg["records"].get(k) or {{"status": "failed", "error": "stand-in: no recorded record"}}
-        rec = {{**cfg["base"], **rec, "id": gid, "gammaloop_id": cfg["gammaloop_id"]}}
+        put(journal, {{"event": "started", "id": gid, "index": i, "attempt": 1}})
+        how = cfg["behaviour"].get(k, "")
+        if how == "hang":
+            time.sleep(3600)
+        if how == "crash":
+            os._exit(3)
+        rec = cfg["records"].get(k) or {{"status": "failed", "error": "stand-in: no recorded record"}}
+        rec = {{**cfg["base"], "loop_momentum_rule": rule, **rec, "id": gid, "gammaloop_id": cfg["gammaloop_id"]}}
         put(path, rec)
         put(journal, {{"event": "done", "id": gid, "index": i, "status": rec["status"]}})
-        counts[rec["status"]] += 1
         if rec["status"] != "ok":  # the command ends at the first graph without a value
             put(journal, {{"event": "stopped", "reason": rec["status"], "id": gid}})
             return 120 if rec["status"] == "refused" else 121
-    left = collections.Counter(status for status in done.values() if status != "ok")
-    put(journal, {{"event": "finished", "ok": counts["ok"], "failed": left["failed"], "refused": left["refused"],
-                  "skipped": counts["skipped"]}})
-    return 123 if left else 0
+        ok += 1
+    put(journal, {{"event": "finished", "ok": ok, "failed": 0, "refused": 0, "skipped": 0}})
+    return 0
 
 
 graphs = {{}}
@@ -230,24 +222,41 @@ for command in [c.strip() for c in commands]:
         continue
     if w[0] == "renormalize" and "--capabilities" in w:
         Path(w[w.index("--capabilities") + 1]).write_text(json.dumps({{
-            "schema": "gammaloop.renormalize.capabilities/1", "gammaloop_id": cfg["gammaloop_id"],
-            "lorentz_schemes": ["conventional", "bmhv"], "record_schema": "gammaloop.renormalize.record/1",
+            "schema": "gammaloop.renormalize.capabilities/2", "gammaloop_id": cfg["gammaloop_id"],
+            "lorentz_schemes": ["conventional", "bmhv_direct"], "record_schema": "gammaloop.renormalize.record/1",
+            "key_form": {{"conventional": "raw_dummies_renamed/1", "bmhv_direct": "bmhv_direct/1"}},
+            "options": ["records", "resume", "symbolic-couplings", "wall-limit", "loop-momentum-rule"],
             **cfg.get("capabilities", {{}})}}))
     elif w[:2] == ["import", "graphs"]:
         graphs[w[w.index("-p") + 1]] = w[2]
     elif w[0] == "renormalize":
-        status = renormalize(graphs[w[w.index("-p") + 1]], Path(w[w.index("--records") + 1]), "--resume" in w)
+        if "--symbolic-couplings" in w or "--resume" in w:  # neither goes with the direct method
+            sys.exit("stand-in: an option that the direct method refuses")
+        rule = "--loop-momentum-rule" in w and w[w.index("--loop-momentum-rule") + 1] == "on"
+        status = renormalize(graphs[w[w.index("-p") + 1]], Path(w[w.index("--records") + 1]), rule)
         if status:
             sys.exit(status)
 '''
 
 _BASE = {
     "schema": "gammaloop.renormalize.record/1",
-    "lorentz_scheme": "bmhv",
-    "symbolic_couplings": True,
+    "lorentz_scheme": "bmhv_direct",
+    "direct_option": "A",
+    "couplings": "input_parameters",
     "record_level": "elements",
     "depth_margin": 0,
+    "max_split_gammas": 1000,
 }
+"""The run fields of the recorded records, which the files leave out; the stand-in adds ``loop_momentum_rule`` as its
+command line sets it."""
+
+CERTIFIED = {
+    "key_form": "bmhv_direct/1",
+    "constant": "complete",
+    "constant_flagged_groups": "no_flagged_group",
+    "retained_constant_groups": [],
+}
+"""What an ``ok`` record of ghost number one says of its constant when nothing is left open."""
 
 
 class StandIn:
@@ -309,7 +318,9 @@ def stand_in(tmp_path, monkeypatch):
 
 def compare(backend, model, store, classes, processes, samples=2):
     """Every graph of ``classes`` through ``backend`` and through the package's one-loop back-end, on ``D = 6`` and
-    on physically projected ``D = 4`` samples: ``(compared keys, non-zero keys, failures)``."""
+    on physically projected ``D = 4`` samples: ``(compared keys, non-zero keys, failures)``. The constant, key
+    ``(1, 1)``, is compared in ``D = 4`` only, because a record holds it projected to four dimensions while the
+    package's back-end keeps its hatted parts, which do not vanish on samples in ``D = 6``."""
     from hepkit_renorm.class_results import ClassComputer
     from hepkit_renorm.fingerprint import Fingerprinter
     from hepkit_renorm.loops import OneLoopBackend
@@ -328,6 +339,8 @@ def compare(backend, model, store, classes, processes, samples=2):
             p = fp.field.p
             for gw, gg in zip(want.graphs, got.graphs):
                 for rk in sorted(set(gw.laurent.coefficients) | set(gg.laurent.coefficients)):
+                    if rk == (1, 1) and fp.dimension != 4:
+                        continue
                     w, g = gw.laurent.coefficient(*rk) % p, gg.laurent.coefficient(*rk) % p
                     compared += 1
                     nonzero += bool(np.any(w) or np.any(g))
@@ -484,16 +497,16 @@ def _toy_value(record, couplings, order, loops=None):
 
 
 def test_two_loop_toy_records_give_the_exact_toy_values(split):
-    """The real records of the report's two-loop toy (graph (a), ``loops`` 2, and the contact graph (c'), ``loops``
-    1, with the inserted remainder coupling ``GC_HATDELTA1``; ``data/gammaloop_records/toy_two_loop.json``, the
-    engine's own toy model: its tree couplings carry no ``i``), each divided by the factor of ITS OWN loop count, in
-    the convention of gl_cli contract 13 (section 3.1): the remainder's coupling is ``GC_HATDELTA1 = -c/6 = i/(96
-    pi^2)`` (``c = -i/(16 pi^2)``) and (c') enters order 2 with ``(16 pi^2)^1`` and ``(-i)^1``. Graph (a), (c') and
-    their physical sum ``pbar^2 (eta/(72 eps^2) - 5 eta/(432 eps))`` equal the toy's exact values. The two
-    conventions mixed (the per-order coupling ``c/6`` of the forest's own test with the per-graph division) give the
-    known wrong ``-29/432``, ``c`` gives ``-89/432`` (contract 13, item 5); a normalisation fitted at one loop turns
-    graph (a); dividing graph (a) by the one-loop factor, or a remainder coupling without its loop factor, leaves
-    ``pi`` (refused)."""
+    """The real records (tagged method) of the report's two-loop toy (graph (a), ``loops`` 2, and the contact graph
+    (c'), ``loops`` 1, with the inserted remainder coupling ``GC_HATDELTA1``;
+    ``data/gammaloop_records/toy_two_loop.json``, the engine's own toy model: its tree couplings carry no ``i``), each
+    divided by the factor of ITS OWN loop count, in the convention of the engine's records: the remainder's coupling is
+    ``GC_HATDELTA1 = -c/6 = i/(96 pi^2)`` (``c = -i/(16 pi^2)``) and (c') enters order 2 with ``(16 pi^2)^1`` and
+    ``(-i)^1``. Graph (a), (c') and their physical sum ``pbar^2 (eta/(72 eps^2) - 5 eta/(432 eps))`` equal the toy's
+    exact values. The two conventions mixed (the per-order coupling ``c/6`` of the forest's own test with the per-graph
+    division) give the known wrong ``-29/432``, ``c`` gives ``-89/432``; a normalisation fitted at one loop turns graph
+    (a); dividing graph (a) by the one-loop factor, or a remainder coupling without its loop factor, leaves ``pi``
+    (refused)."""
     from hepkit_renorm import tensors as tn
     from hepkit_renorm.extraction import TranslationError, per_loop_factor
 
@@ -660,10 +673,10 @@ def test_locality_is_decided_after_canonicalisation(split, sm):
 
 def test_dummy_labels_are_relabelled_canonically(split, sm):
     """Review finding B2: GammaLoop writes, in some runs only, function-valued dummy labels
-    ``gammalooprs::dummy(N)`` (here inside an adjoint colour chain ``f(coad(8, dummy(N)), in, out)``, as in two of the
-    42 four-gluon records), which Spenso refuses. :func:`relabel_dummies` renames every contracted label canonically
-    (the same label alike everywhere, open slots ``hedge`` kept); the translated value equals that of the same term
-    with the label written as a plain symbol, on samples."""
+    ``gammalooprs::dummy(N)`` (here inside an adjoint colour chain ``f(coad(8, dummy(N)), in, out)``; no kept record has
+    one), which Spenso refuses. :func:`relabel_dummies` renames every contracted label canonically (the same label
+    alike everywhere, open slots ``hedge`` kept); the translated value equals that of the same term with the label
+    written as a plain symbol, on samples."""
     from symbolica.community.tensor import TensorExpression
 
     from hepkit_renorm.extraction import relabel_dummies
@@ -856,9 +869,9 @@ def _hatted(glb, backend):
 def test_the_breaking_vertex_means_the_same_through_the_engine_in_both_forms(split, tree, glb, stand_in, tmp_path):
     """The same graphs through the engine with the breaking vertex in its stored form (full minus barred plus hatted)
     and in its purely hatted form (:func:`written_model_support.hatted_breaking`), recorded from the binary
-    (``one_loop_ghost1.json.gz`` and ``one_loop_hatted.json.gz``): both equal the package's one-loop back-end (which reads
-    both forms alike, ``g = gbar + ghat``) on every graph and key, the tagged ``c[1, 1]`` included, on ``D = 6`` and
-    physical ``D = 4`` samples. So at one loop the engine means by "full minus barred" what the package means."""
+    (``one_loop_ghost1.json.gz`` and ``one_loop_hatted.json.gz``): both equal the package's one-loop back-end (which
+    reads both forms alike, ``g = gbar + ghat``) on every graph, poles and constants (:func:`compare`). So at one loop
+    the engine means by "full minus barred" what the package means."""
     sm, store = tree
     doc_w, written_records = recorded("one_loop_ghost1.json.gz")
     doc_h, hatted_records = recorded("one_loop_hatted.json.gz")
@@ -877,7 +890,7 @@ def test_the_breaking_vertex_means_the_same_through_the_engine_in_both_forms(spl
 def test_the_two_forms_test_sees_the_full_minus_barred_part(split, tree, glb, stand_in, tmp_path):
     """The control of the previous test: the breaking rules WITHOUT their full-minus-barred pairs
     (:func:`written_model_support.dropped_breaking`, records of the binary in ``one_loop_dropped.json.gz``) give
-    values that differ from the package's, untagged and tagged keys alike: that part of the vertex does contribute
+    values that differ from the package's, poles and constants alike: that part of the vertex does contribute
     on these graphs, so the agreement of its two forms is not trivial."""
     from written_model_support import dropped_breaking
 
@@ -890,7 +903,7 @@ def test_the_two_forms_test_sees_the_full_minus_barred_part(split, tree, glb, st
     _, _, failures = compare(backend, sm, store, classes, PROCESSES)
     assert not backend.incomplete() and backend.statistics["diagrams"] == len(records)
     assert {f[0] for f in failures} == set(classes)
-    assert {f[3][0] for f in failures} == {0, 1}  # untagged and tagged keys
+    assert {f[3] for f in failures} == {(0, 1), (1, 1)}  # poles and constants
 
 
 # ---------------------------------------------------------------------------------------------- recorded output
@@ -899,8 +912,8 @@ def test_recorded_records_equal_the_package_back_end(split, tree, glb, stand_in,
     """Recorded engine output of the binary (module docstring) through the back-end and the stand-in binary: every
     graph of the recorded classes, every component tuple and key, equal to the package's one-loop back-end; every
     component diagram had its record. ``one_loop.json.gz``: ``H Hdag``, ``G Q Qbar``, ``G G G`` (the colour ``f``);
-    ``one_loop_ghost1.json.gz``: ``B gh_B``, ``gh_G Q Qbar``, ``G G gh_G`` (tagged keys; Idenso's Levi-Civita tensor);
-    ``one_loop_g4.json.gz``: ``G G G G`` of a run whose records carry function-valued dummy labels."""
+    ``one_loop_ghost1.json.gz``: ``B gh_B``, ``gh_G Q Qbar``, ``G G gh_G`` (constants; the Levi-Civita tensor);
+    ``one_loop_g4.json.gz``: ``G G G G``."""
     sm, store = tree
     doc, records = recorded(name)
     classes = [tuple(c) for c in doc["classes"]]
@@ -914,22 +927,87 @@ def test_recorded_records_equal_the_package_back_end(split, tree, glb, stand_in,
         assert any(needle in t for t in texts), needle
 
 
+def test_the_turned_sign_of_the_levi_civita_tensor_is_seen(split, tree, glb, stand_in, tmp_path, monkeypatch):
+    """The control of the previous test for the one sign that nothing else in it fixes: with ``levi_civita`` read with
+    the other sign the constants of ``G G gh_G`` differ from the package's. A record writes ``eps^0123 = +1``, as the
+    package does, so the translator changes nothing there; the poles of these graphs hold no Levi-Civita tensor."""
+    from types import SimpleNamespace
+
+    from hepkit_renorm import extraction
+
+    sm, store = tree
+    _, records = recorded("one_loop_ghost1.json.gz")
+    fields = ("G", "G", "gh_G")
+    tn = extraction.tn
+    monkeypatch.setattr(extraction, "tn", SimpleNamespace(**{**vars(tn), "eps": lambda *labels: -tn.eps(*labels)}))
+    backend = backend_for(glb, tree, stand_in, tmp_path, [fields], records, processes=PROCESSES)
+    compared, nonzero, failures = compare(backend, sm, store, [fields], PROCESSES)
+    assert not backend.incomplete() and 0 < len(failures) < nonzero <= compared
+    assert {(f[1], f[3]) for f in failures} == {(4, (1, 1))}
+
+
+LEVI_CIVITA = "gammalooprs::{antisymmetric,spenso::tensor}::levi_civita("
+IDENSO_LEVI_CIVITA = "spenso::{antisymmetric,spenso::tensor}::epsilon("
+
+
+def test_idensos_levi_civita_tensor_is_minus_i_times_the_one_of_a_record(split, sm):
+    """Idenso's own ``epsilon``, which HepKIT's extraction writes, is ``-i`` times the ``levi_civita`` of a record
+    (``eps^0123 = +1``), by value on samples of three vector legs; the reader of records does not take it."""
+    from hepkit_renorm.extraction import Couplings, DiagramLegs, TranslationError, leg_labels, to_package
+    from hepkit_renorm.fingerprint import Fingerprinter
+    from hepkit_renorm.functional import standard_legs
+
+    fields = ("B", "B", "B")
+    legs = DiagramLegs({0: 1, 1: 2, 2: 3}, {0: (1, 1), 1: (2, 1), 2: (3, 1)}, {0: (1, 1)})
+    slots = ",".join(f"{MINK}(4,{HEDGE}({leg},1))" for leg in range(3))
+    fp = Fingerprinter(sm, seed=5)
+    smp, p = fp.samples(list(fields), 2), fp.field.p
+
+    def value(head, **options):
+        expr = Expression.parse(f"{head}{slots},{MINK}(4,a))*{VEC}(0,{MINK}(4,a))")
+        labels = leg_labels(sm, standard_legs(sm.fields, list(fields)))
+        return np.asarray(fp.evaluate(to_package(expr, labels, legs, Couplings({}, {}), **options), smp), object) % p
+
+    record, idenso = value(LEVI_CIVITA), value(IDENSO_LEVI_CIVITA)
+    assert record.any() and np.array_equal(idenso, -fp.rep.i * record % p)
+    assert np.array_equal(value(LEVI_CIVITA, idenso_epsilon=False), record)
+    with pytest.raises(TranslationError, match="epsilon"):
+        value(IDENSO_LEVI_CIVITA, idenso_epsilon=False)
+
+
+def test_a_record_with_idensos_levi_civita_tensor_is_refused(split, tree, glb, stand_in, tmp_path):
+    """The key form of a record has ``levi_civita`` with ``eps^0123 = +1``. A record with Idenso's own tensor in its
+    place is not of this form: its graph is refused by name and not read with a guessed sign. The open slots of a record
+    are in the full dimension, and the library takes this tensor with slots of one dimension only, so it refuses first;
+    what the reader says where the library takes the tensor is in the test above."""
+    sm, store = tree
+    _, records = recorded("one_loop_ghost1.json.gz")
+    fields = ("G", "G", "gh_G")
+    victim = next(k for k, r in sorted(records.items()) if LEVI_CIVITA in json.dumps(r["keys"], ensure_ascii=False))
+    text = json.dumps(records[victim], ensure_ascii=False).replace(LEVI_CIVITA, IDENSO_LEVI_CIVITA)
+    changed = {**records, victim: json.loads(text)}
+    backend = backend_for(glb, tree, stand_in, tmp_path, [fields], changed, processes=PROCESSES)
+    with pytest.raises(glb.IncompleteClass, match="cannot be served") as info:
+        backend.prepare_many(class_records(sm, store, fields), sm)
+    ((_, _, outcomes),) = info.value.graphs
+    (bad,) = [o for o in outcomes if o.status != "ok"]
+    assert (bad.status, bad.reason) == ("rejected", "ValueError") and "epsilon" in bad.detail
+
+
 @pytest.mark.parametrize("factor", [1, 2])
 def test_raw_logarithms_are_judged_after_canonicalisation_in_a_record(split, tree, glb, stand_in, tmp_path, factor):
-    """Review finding M4 on a real record: one ``H Hdag`` record gets the raw terms ``log(mUV^2) (D - E)``, ``D`` a
-    term of its own key with ``dot(P, P)`` and ``E`` the same term with the scalar product written as an explicit
-    contraction (equal tensors, different raw forms, as in FACTS 06:48 E4). With ``factor`` 1 the logarithm cancels
-    after canonicalisation: the class is served and equals the package; with ``factor`` 2 (``log(mUV^2) (2 D - E)``)
-    it survives and the graph is refused (:class:`~hepkit_renorm.extraction.NonLocalKey`)."""
+    """On a real record: one ``H Hdag`` record gets the raw terms ``log(mUV^2) (D - E)``, ``D`` a term with ``dot(P,
+    P)`` and the size of its own pole and ``E`` the same term with the scalar product written as an explicit contraction
+    (equal tensors, different raw forms). With ``factor`` 1 the logarithm cancels after canonicalisation: the class is
+    served and equals the package; with ``factor`` 2 (``log(mUV^2) (2 D - E)``) it survives and the graph is refused
+    (:class:`~hepkit_renorm.extraction.NonLocalKey`)."""
     sm, store = tree
     _, records = recorded("one_loop.json.gz")
     fields = ("H", "Hdag")
     dot = f"spenso::{{symmetric,linear,scalar}}::dot({VEC}(0,{MINK}({DIM})),{VEC}(0,{MINK}({DIM})))"
     explicit = f"{VEC}(0,{MINK}({DIM},spenso::{{spenso::dummy-index}}::d_77))^2"
-    term = "(𝑖/24)*UFO::{}::GC_44*UFO::{}::GC_45*𝜋^(-2)"
-    victim = next(
-        k for k, r in sorted(records.items()) if r["id"].startswith("H_Hdag-") and "GC_44" in r["keys"][0]["value"]
-    )
+    term = "(𝑖/24)*UFO::{}::g^2*𝜋^(-2)"
+    victim = next(k for k, r in sorted(records.items()) if r["id"].startswith("H_Hdag-") and r["keys"])
     rec = json.loads(json.dumps(records[victim]))
     log = "symbolica::log(gammalooprs::{}::mUV^2)"
     rec["keys"][0]["value"] += f"+{term}*{log}*({factor}*{dot}-{explicit})"
@@ -946,7 +1024,7 @@ def test_raw_logarithms_are_judged_after_canonicalisation_in_a_record(split, tre
 
 def test_a_refused_graph_is_never_zero_and_its_class_is_incomplete(split, tree, glb, stand_in, tmp_path):
     """Records of ``B gh_B`` refused by the engine's split guard (``refused`` / ``SplitLimit``, recorded with
-    ``max_split_gammas = 12``; ``one_loop_refused.json.gz``): every graph of the class is refused by name
+    ``max_split_gammas = 2``; ``one_loop_refused.json.gz``): every graph of the class is refused by name
     (:class:`IncompleteClass` with the refusal's name), never served as zero; :meth:`incomplete` names the class;
     a class without a refused diagram is still served."""
     sm, store = tree
@@ -1050,8 +1128,16 @@ def test_a_diagram_whose_odd_slots_are_undetermined_is_rejected_by_name(
     "change, reason, match",
     [
         ({"lorentz_scheme": "conventional"}, "RecordError", "run field lorentz_scheme"),
-        ({"symbolic_couplings": False}, "RecordError", "run field symbolic_couplings"),
+        ({"direct_option": "B"}, "RecordError", "run field direct_option"),
+        ({"couplings": "symbols"}, "RecordError", "run field couplings"),
+        ({"external_space": "four_dimensional"}, "RecordError", "run field external_space"),
+        ({"loop_momentum_rule": False}, "RecordError", "run field loop_momentum_rule"),
+        ({"max_split_gammas": 12}, "RecordError", "run field max_split_gammas"),
         ({"depth_margin": 1}, "RecordError", "run field depth_margin"),
+        ({"key_form": "bmhv_blocks/2"}, "RecordError", "key form 'bmhv_blocks/2'"),
+        ({"key_form": None}, "RecordError", "key form None"),
+        ({"constant": "complete"}, "RecordError", "constant 'complete' of a graph of ghost number 0"),
+        ({"constant_flagged_groups": "unresolved"}, "RecordError", "constant_flagged_groups 'unresolved'"),
         ({"loops": 2}, "RecordError", "2 loops, but the generated graph has 1"),
         ({"loops": None}, "RecordError", "no loop count"),
         ({"checks": None}, "RecordError", "engine checks"),
@@ -1141,11 +1227,14 @@ def test_translation_errors_and_dying_or_hanging_workers_refuse_one_graph(
     assert good and any(pg.data for pg in backend.prepare_many(good, sm))
 
 
-def test_a_hanging_binary_is_stopped_and_its_graph_recorded_failed(split, tree, glb, stand_in, tmp_path):
+def test_a_graph_on_which_the_binary_hangs_or_dies_is_refused_and_a_rerun_makes_it_afresh(
+    split, tree, glb, stand_in, tmp_path
+):
     """Review finding M7: a graph on which the binary hangs (the stand-in never ends it) is stopped by the watchdog
-    (no progress in the journals for ``graph_timeout`` seconds), the binary is started again with ``--resume``, hangs
-    on its second attempt, and the third start records it ``failed`` ("no record after 2 attempts", the contract's
-    rule); its graph is refused, the others are served; a crashing binary is started again the same way."""
+    (no progress in the journals for ``graph_timeout`` seconds), one on which it dies ends the process; the binary is
+    started again for the sets behind, never for these two graphs. Both are refused (``NoRecord``), the others are
+    served. A second back-end in the same work directory, with a binary that has got over it, runs these two sets
+    afresh and no other one."""
     sm, store = tree
     _, records = recorded("one_loop.json.gz")
     fields = ("H", "Hdag")
@@ -1175,11 +1264,52 @@ def test_a_hanging_binary_is_stopped_and_its_graph_recorded_failed(split, tree, 
         backend.prepare_many(recs, sm)
     assert time.time() - t0 < 120
     outcomes = {o.id: o for _, _, os_ in info.value.graphs for o in os_}
-    assert sorted(o.reason for o in outcomes.values()) == ["EngineFailure", "EngineFailure"]
-    assert all("no record after 2 attempts" in o.detail for o in outcomes.values())
-    assert backend.statistics["stalled"] >= 2
+    assert sorted((o.status, o.reason) for o in outcomes.values()) == [("failed", "NoRecord")] * 2
+    assert set(outcomes) == set(dots) and all("no record" in o.detail for o in outcomes.values())
+    assert backend.statistics["stalled"] == 1
     good = [r for r in recs if r.key not in keys[:2]]
     assert good and any(pg.data for pg in backend.prepare_many(good, sm))
+    before = len(stand_in.calls())
+    again = backend_for(glb, tree, stand_in, tmp_path, [fields], records, name="hang")
+    assert len(again.prepare_many(recs, sm)) == len(recs) and not again.incomplete()
+    (call,) = stand_in.calls()[before:]
+    assert call.count("import graphs") == 2
+
+
+def test_the_constant_of_a_graph_with_a_ghost_needs_its_certificate(split, tree, glb, stand_in, tmp_path):
+    """A graph of ghost number one is served only when its record certifies the constant: ``incomplete`` (a part of the
+    constant was left out), ``not_requested`` (poles only), a group of constants that the record holds back, a key with
+    a power of a tag and a constant under the certificate ``zero_convergent_root`` are each refused by name; the other
+    graphs of ``B gh_B`` are served."""
+    sm, store = tree
+    _, records = recorded("one_loop_ghost1.json.gz")
+    fields = ("B", "gh_B")
+    recs = class_records(sm, store, fields)
+    victim = next(
+        k for k, r in sorted(records.items()) if r["id"].startswith("B_gh_B-") and any(x["k"] == 0 for x in r["keys"])
+    )
+    group = {"key": 0, "coefficient": "1", "value": "1"}
+    tagged = [{**x, "r": 1} for x in records[victim]["keys"]]
+    for n, (change, match) in enumerate(
+        (
+            ({"constant": "incomplete"}, "constant 'incomplete' of a graph of ghost number 1"),
+            ({"constant": "not_requested"}, "constant 'not_requested' of a graph of ghost number 1"),
+            ({"constant": None}, "constant None of a graph of ghost number 1"),
+            ({"constant_flagged_groups": "flagged_all_resolved"}, "'flagged_all_resolved', 0 retained"),
+            ({"retained_constant_groups": [group]}, "'no_flagged_group', 1 retained"),
+            ({"keys": tagged}, "is not one of a record of the form bmhv_direct/1"),
+            ({"constant": "zero_convergent_root"}, "is not one of a record of the form bmhv_direct/1"),
+        )
+    ):
+        changed = {**records, victim: {**records[victim], **change}}
+        backend = backend_for(glb, tree, stand_in, tmp_path, [fields], changed, name=f"changed{n}")
+        with pytest.raises(glb.IncompleteClass, match="RecordError") as info:
+            backend.prepare_many(recs, sm)
+        ((_, name, outcomes),) = info.value.graphs
+        (bad,) = [o for o in outcomes if o.status != "ok"]
+        assert match in bad.detail, (change, bad.detail)
+        good = [r for r in recs if (r.name or str(r.key)) != name]
+        assert good and any(pg.data for pg in backend.prepare_many(good, sm))
 
 
 def run_sets(glb, stand_in, tmp_path, sets):
@@ -1202,7 +1332,6 @@ def run_sets(glb, stand_in, tmp_path, sets):
         workdir=tmp_path / "work",
         binary=stand_in.binary,
         model_path="model.json",
-        record_level="elements",
         loop_momentum_rule=None,
         wall_limit=None,
         wall_limits={},
@@ -1224,31 +1353,51 @@ def run_sets(glb, stand_in, tmp_path, sets):
     return statuses, started, len(stand_in.calls())
 
 
-def test_every_graph_of_a_set_that_kills_the_binary_gets_its_record(glb, stand_in, tmp_path):
-    """Three graphs, and each kills the binary: two starts each and a third process that records it and ends. One more
-    finds a record of every graph and writes the ``finished`` line of the set. No limit of starts is in the way."""
-    statuses, started, launches = run_sets(glb, stand_in, tmp_path, {"a": dict.fromkeys(["g0", "g1", "g2"], "crash")})
-    assert statuses == {"a": {"g0": "failed", "g1": "failed", "g2": "failed"}}
-    assert (len(started), launches) == (6, 10)
-
-
-@pytest.mark.parametrize("refused", ["g0", "g1", "g2"])
-def test_the_sets_behind_a_refused_graph_get_their_values(refused, glb, stand_in, tmp_path):
-    """One refused graph in the first of the two sets of a process. The process ends behind it, the next one makes the
-    rest of the set and ends with it (a set with such a graph has its own exit status), a third one makes the other set.
-    No graph is started twice."""
-    first = {name: "refused" if name == refused else "ok" for name in ["g0", "g1", "g2"]}
-    sets = {"a": first, "b": {"g0": "ok", "g1": "ok"}}
+def test_a_graph_that_kills_the_binary_is_started_once(glb, stand_in, tmp_path):
+    """Three sets of one graph, and each graph kills the binary: one process for each, no graph started twice, no
+    record. The loop ends by itself: every process begins a set, and a set that was begun is not begun again."""
+    sets = {name: {f"g_{name}": "crash"} for name in "abc"}
     statuses, started, launches = run_sets(glb, stand_in, tmp_path, sets)
-    assert statuses == sets
-    assert (sorted(started), launches) == ([(x, g) for x, graphs in sets.items() for g in graphs], 3)
+    assert statuses == {"a": {}, "b": {}, "c": {}}
+    assert (started, launches) == ([("a", "g_a"), ("b", "g_b"), ("c", "g_c")], 3)
 
 
-def test_resume_does_not_depend_on_the_number_of_processes(split, tree, glb, stand_in, tmp_path):
-    """Review finding M6: graph sets live in ``<workdir>/sets/<label>`` named by their ids only. A run with three
-    processes, then a run with one process in the same work directory: no binary call, the same values; a set left
-    unfinished (its journal without ``finished``) is the only one run again, with ``--resume``, by a run with two
-    processes."""
+@pytest.mark.parametrize("bad", ["a", "b", "c"])
+@pytest.mark.parametrize("end", ["refused", "crash"])
+def test_the_sets_behind_a_graph_without_a_value_get_theirs(end, bad, glb, stand_in, tmp_path):
+    """Three sets of one graph in one process, one graph refused or fatal. The process ends there and a second one makes
+    the sets behind it; when it was the last set nothing is left to do. No graph is started twice."""
+    sets = {name: {f"g_{name}": end if name == bad else "ok"} for name in "abc"}
+    statuses, started, launches = run_sets(glb, stand_in, tmp_path, sets)
+    assert statuses == {**sets, bad: {} if end == "crash" else sets[bad]}
+    assert (started, launches) == ([(name, f"g_{name}") for name in "abc"], 1 if bad == "c" else 2)
+
+
+def test_a_binary_that_begins_no_set_is_not_started_again(glb, stand_in, tmp_path):
+    """A binary that ends before its first set (the run card's settings or model refused, say) is started once."""
+    stand_in.binary.write_text("#!/bin/sh\nexit 1\n")
+    stand_in.binary.chmod(0o755)
+    backend = glb.GammaLoopBackend.__new__(glb.GammaLoopBackend)
+    vars(backend).update(
+        workdir=tmp_path / "work",
+        binary=stand_in.binary,
+        model_path="model.json",
+        loop_momentum_rule=None,
+        wall_limit=None,
+        wall_limits={},
+        graph_timeout=600.0,
+        statistics={"launches": 0, "stalled": 0},
+        _set_class={"a": ("H", "Hdag"), "b": ("H", "Hdag")},
+    )
+    backend._run_chunk([("a", ["g_a"]), ("b", ["g_b"])], tmp_path / "sets", tmp_path / "settings.toml")
+    assert backend.statistics["launches"] == 1
+
+
+def test_a_rerun_does_not_depend_on_the_number_of_processes(split, tree, glb, stand_in, tmp_path):
+    """Graph sets live in ``<workdir>/sets/<label>`` named by their ids only. A run with three
+    processes, then a run with one process in the same work directory: no binary call, the same values; a set that was
+    begun and has no record (as a binary that was killed leaves it) is the only one run again, afresh, by a run with
+    two processes."""
     from hepkit_renorm.fingerprint import Fingerprinter
 
     sm, store = tree
@@ -1269,16 +1418,16 @@ def test_resume_does_not_depend_on_the_number_of_processes(split, tree, glb, sta
     first = backend_for(glb, tree, stand_in, tmp_path, classes, records, processes=3)
     v1 = values(first)
     calls = len(stand_in.calls())
-    assert calls >= 2 and first.statistics["chunks"] == 3
+    assert calls == 3 and first.statistics["chunks"] == 3
+    assert len(list((tmp_path / "work" / "sets").iterdir())) == first.statistics["diagrams"]  # one graph in each set
     again = backend_for(glb, tree, stand_in, tmp_path, classes, records, processes=1)
     assert values(again) == v1 and len(stand_in.calls()) == calls
-    journal = sorted((tmp_path / "work" / "sets").glob("*/records.jsonl.journal"))[0]
-    journal.write_text("".join(x + "\n" for x in journal.read_text().splitlines() if '"finished"' not in x))
+    path = sorted((tmp_path / "work" / "sets").glob("*/records.jsonl"))[0]
+    path.write_text("")
     third = backend_for(glb, tree, stand_in, tmp_path, classes, records, processes=2)
     assert values(third) == v1
     new = stand_in.calls()[calls:]
-    assert len(new) == 1 and new[0].count("import graphs") == 1 and journal.parent.name in new[0]
-    assert "--resume" in new[0]
+    assert len(new) == 1 and new[0].count("import graphs") == 1 and path.parent.name in new[0]
 
 
 def test_a_cached_value_is_not_taken_under_another_gammaloop_id(split, tree, glb, stand_in, tmp_path):
@@ -1317,18 +1466,44 @@ def test_read_records_and_record_problem(glb, tmp_path):
 
     path = tmp_path / "records.jsonl"
     checks = dict.fromkeys(glb.CHECK_FLAGS, False)
-    ok = dict(_BASE, id="a", status="ok", gammaloop_id="X", loops=1, keys=[], legs=[], checks=checks)
+    ok = dict(_BASE, id="a", status="ok", gammaloop_id="X", loops=1, keys=[], legs=[], checks=checks, **CERTIFIED)
     path.write_text(json.dumps(ok) + "\n" + '{"id": "b", "sta')  # a last line cut by a crash
     records, finished = read_records(path, ["a", "b"])
     assert list(records) == ["a"] and not finished
     Path(f"{path}.journal").write_text(json.dumps({"event": "finished"}) + "\n")
     assert read_records(path, ["a"])[1]
-    assert record_problem(ok, "X", 1) is None
-    assert "of binary 'X', not 'Y'" in record_problem(ok, "Y", 1)
-    assert "schema" in record_problem(dict(ok, schema="other"), "X", 1)
+    assert record_problem(ok, "X", 1, 1) is None
+    assert record_problem(dict(ok, constant="zero_convergent_root"), "X", 1, 1) is None
+    assert "of binary 'X', not 'Y'" in record_problem(ok, "Y", 1, 1)
+    assert "schema" in record_problem(dict(ok, schema="other"), "X", 1, 1)
+    assert "ghost number 0" in record_problem(ok, "X", 1, 0)
+    assert record_problem(dict(ok, constant="not_requested"), "X", 1, 0) is None
     refused = dict(_BASE, id="a", status="refused", refusal="SplitLimit", gammaloop_id="X", loops=1)
-    assert record_problem(refused, "X", 1) is None
-    assert record_problem({k: v for k, v in ok.items() if k != "depth_margin"}, "X", 1) is None  # before v10
+    assert record_problem(refused, "X", 1, 1) is None
+    without = {k: v for k, v in ok.items() if k != "depth_margin"}
+    assert "run field depth_margin = None" in record_problem(without, "X", 1, 1)
+
+
+def test_direct_keys_name_the_poles_and_the_constant(glb):
+    """``k >= 1`` is the pole ``c[0, k]``, ``k = 0`` the constant ``c[1, 1]``; a missing constant stays missing (zero
+    under the certificate ``complete``)."""
+    from hepkit_renorm.extraction import RecordError
+
+    def record(*keys, constant="complete"):
+        return {"id": "a", "constant": constant, "keys": [{"r": r, "k": k, "value": v} for r, k, v in keys]}
+
+    assert glb.direct_keys(record((0, 1, "x"), (0, 0, "y"))) == {(0, 1): "x", (1, 1): "y"}
+    assert glb.direct_keys(record((0, 2, "x"))) == {(0, 2): "x"}
+    assert glb.direct_keys(record((0, 1, "x"), constant="not_requested")) == {(0, 1): "x"}
+    for bad in (
+        record((1, 1, "x")),
+        record((0, -1, "x")),
+        record((0, 1, "x"), (0, 1, "y")),
+        record((0, 0, "x"), constant="zero_convergent_root"),
+        record((0, 0, "x"), constant="not_requested"),
+    ):
+        with pytest.raises(RecordError, match="is not one of a record of the form"):
+            glb.direct_keys(bad)
 
 
 def test_watched_map_contains_errors_deaths_and_hangs(glb):
@@ -1381,46 +1556,77 @@ needs_binary = pytest.mark.skipif(BINARY is None, reason="HEPKIT_RENORM_GAMMALOO
 
 
 @needs_binary
-def test_the_binary_by_its_contract(split, tree, glb, tmp_path, monkeypatch):
-    """The binary of ``HEPKIT_RENORM_GAMMALOOP`` by the contract its capabilities name.
-
-    gl_cli contract 14 (``capabilities/2``):
-    - a reader of ``capabilities/1`` only fails loudly on it (a ``GammaLoopError`` naming the schema);
-    - ``key_form`` is read as an object per scheme;
-    - the binary's own ``fixed_defects`` decide its exclusions (E5 lifted when declared, no list of ids needed);
-    - the loop-momentum rule goes ON through the command line by default (``--loop-momentum-rule on``);
-    - every record names ``loop_momentum_rule`` (true) and ``max_split_gammas`` (the settings' 1000).
-
-    Contract 13 (``capabilities/1``): nothing is sent, the records carry no such field, and the E5 list applies.
-
-    Either way, the class ``W H Hdag`` (with the W bubble that has no engine diagram, zero by the package's evaluator)
-    equals the package's back-end key by key."""
+def test_what_the_binary_says_of_itself_and_of_its_records(split, tree, glb, tmp_path):
+    """The binary of ``HEPKIT_RENORM_GAMMALOOP``: its capabilities are of the schema this back-end reads and name the
+    direct method with its key form; its own ``fixed_defects`` decide its exclusions; the loop-momentum rule goes ON
+    through the command line by default; every record names the values of the run (:data:`RUN_FIELDS`), the key form and
+    what it certifies of its constant. The class ``W H Hdag`` (with the W bubble that has no engine diagram, zero by the
+    package's evaluator) and ``B gh_B`` equal the package's back-end key by key."""
     import hepkit_renorm.gammaloop_backend as gb
 
     sm, store = tree
     caps = gb.gammaloop_capabilities(BINARY, tmp_path / "caps")
-    fields = ("W", "H", "Hdag")
-    backend = glb.GammaLoopBackend(sm, store, BINARY, tmp_path / "work", processes=PROCESSES, classes=[fields])
-    compared, nonzero, failures = compare(backend, sm, store, [fields], PROCESSES)
+    assert caps["schema"] == gb.CAPABILITIES_SCHEMA and caps["key_form"]["bmhv_direct"] == gb.KEY_FORM
+    classes = [("W", "H", "Hdag"), ("B", "gh_B")]
+    backend = glb.GammaLoopBackend(sm, store, BINARY, tmp_path / "work", processes=PROCESSES, classes=classes)
+    compared, nonzero, failures = compare(backend, sm, store, classes, PROCESSES)
     assert not failures and nonzero >= 10 and not backend.incomplete(), failures[:5]
     assert backend.statistics["zero_by_evaluator"] == 1
+    assert backend.exclusions == tuple(n for n in gb.EXCLUSIONS if n not in caps["fixed_defects"])
+    cards = "".join(f.read_text() for f in (tmp_path / "work").glob("chunks/*/gammaloop.log.commands.toml"))
+    assert "--loop-momentum-rule on" in cards and backend.statistics["loop_momentum_rule"] is True
     records = [
         json.loads(x) for f in (tmp_path / "work").glob("sets/*/records.jsonl") for x in f.read_text().splitlines()
     ]
-    cards = "".join(f.read_text() for f in (tmp_path / "work").glob("chunks/*/gammaloop.log.commands.toml"))
-    assert records and all(r["status"] == "ok" for r in records)
-    if caps["schema"] == gb.CAPABILITIES_SCHEMA_V14:
-        assert isinstance(caps["key_form"], dict) and isinstance(caps["fixed_defects"], list)
-        assert backend.exclusions == tuple(n for n in gb.EXCLUSIONS if n not in caps["fixed_defects"])
-        assert "--loop-momentum-rule on" in cards and backend.statistics["loop_momentum_rule"] is True
-        assert {(r["loop_momentum_rule"], r["max_split_gammas"]) for r in records} == {(True, gb.MAX_SPLIT_GAMMAS)}
-        monkeypatch.setattr(gb, "CAPABILITIES_SCHEMA_V14", "gammaloop.renormalize.capabilities/1")  # a v1 reader
-        with pytest.raises(gb.GammaLoopError, match="capabilities of schema 'gammaloop.renormalize.capabilities/2'"):
-            gb.gammaloop_capabilities(BINARY, tmp_path / "caps1")
-    else:
-        assert caps["schema"] == gb.CAPABILITIES_SCHEMA and "--loop-momentum-rule" not in cards
-        assert not any("loop_momentum_rule" in r or "max_split_gammas" in r for r in records)
-        assert backend.exclusions == gb.binary_exclusions(caps)
+    assert len(records) == backend.statistics["diagrams"] and all(r["status"] == "ok" for r in records)
+    for r in records:
+        assert {k: r.get(k) for k in backend.run_fields} == backend.run_fields and r["key_form"] == gb.KEY_FORM
+        assert r["constant"] in gb.CONSTANT_CERTIFICATES[int(r["id"].startswith("B_gh_B-"))]
+    elements = [el for some in backend.elements[("B", "gh_B")].values() for el in some]
+    assert len(elements) == sum(r["id"].startswith("B_gh_B-") for r in records)  # one loop: the graph itself
+    assert all(el["ct_identifier"]["external"] == ["B", "gh_B"] and el["ghost_number"] == 1 for el in elements)
+
+
+@needs_binary
+def test_the_binary_is_started_again_behind_every_refused_graph(split, tree, glb, tmp_path, monkeypatch):
+    """``G G G`` with a split limit of 2 in one process: the binary ends at each graph it refuses and is started again
+    for the graphs behind it. Every graph has one record, and the number of starts is that of the refused graphs plus
+    one when a graph with a value is the last."""
+    sm, store = tree
+    fields = ("G", "G", "G")
+    limit = f"max_split_gammas = {glb.MAX_SPLIT_GAMMAS}"
+    assert glb.SETTINGS.count(limit) == 1
+    monkeypatch.setattr(glb, "SETTINGS", glb.SETTINGS.replace(limit, "max_split_gammas = 2"))
+    monkeypatch.setattr(glb, "RUN_FIELDS", {**glb.RUN_FIELDS, "max_split_gammas": 2})
+    backend = glb.GammaLoopBackend(sm, store, BINARY, tmp_path, processes=1, classes=[fields])
+    with pytest.raises(glb.IncompleteClass, match="SplitLimit"):
+        backend.prepare_many(class_records(sm, store, fields), sm)
+    outcomes = {o.id: o for by in backend.outcomes.values() for some in by.values() for o in some}
+    refused = {k for k, o in outcomes.items() if (o.status, o.reason) == ("refused", "SplitLimit")}
+    assert len(outcomes) == backend.statistics["diagrams"] == 14 and len(refused) == 8
+    assert {o.status for k, o in outcomes.items() if k not in refused} == {"ok"}
+    files = sorted(tmp_path.glob("sets/*/records.jsonl"))  # one process takes the sets in the order of their names
+    assert [len(f.read_text().splitlines()) for f in files] == [1] * 14
+    ends = [json.loads(Path(f"{f}.journal").read_text().splitlines()[-1])["event"] for f in files]
+    assert sorted(ends) == ["finished"] * 6 + ["stopped"] * 8
+    assert backend.statistics["launches"] == len(refused) + (ends[-1] == "finished")
+
+
+@needs_binary
+def test_chiral_qed_through_the_driver_gives_the_same_outputs(split, glb, tmp_path):
+    """The whole one-loop run of the driver (poles, pole identity, breaking, restoring counterterms) of chiral QED with
+    ``--loop-backend gammaloop`` writes the four files :data:`~test_loop_backend_options.OUTPUTS` with the same bytes as
+    with the package's back-end: the driver reads nothing that the constant of the direct method leaves out."""
+    from test_loop_backend_options import OUTPUTS, _spec
+
+    from hepkit_renorm.__main__ import main
+
+    spec = _spec(tmp_path)
+    for name, extra in (("python", []), ("gammaloop", ["--gammaloop", BINARY])):
+        args = [str(spec), "-o", str(tmp_path / name), "-j", str(PROCESSES), "--no-cache", "-q"]
+        assert main([*args, "--loop-backend", name, *extra]) == 0
+    for f in OUTPUTS:
+        assert (tmp_path / "python" / f).read_bytes() == (tmp_path / "gammaloop" / f).read_bytes(), f
 
 
 @needs_binary
@@ -1519,7 +1725,7 @@ W_BUBBLE = "[S0:W W H Hdag @1,2] [S0:W W W @0] | 1-0:W 1-0:W"
 
 def test_a_graph_without_engine_diagram_is_zero_only_by_the_package_evaluator(split, tree, glb, stand_in, tmp_path):
     """Full SM run (follow-up 3, defect 1): the enumeration's W bubble of ``W H Hdag`` (group factor zero) has no
-    diagram of the generator (``one_loop_w_h_hdag.json.gz``, recorded through gl-6bbaec7d40cf). The package's own
+    diagram of the generator (``one_loop_w_h_hdag.json.gz``). The package's own
     evaluator gives it exactly zero: it is served as zero and recorded once in the run's statistics (class, graph,
     reason, dimensions); every other graph equals the package. A non-zero graph left without its diagrams
     (artificially) refuses its class with both facts (``NoDiagramNotZero``: no engine diagram, the non-zero keys)."""

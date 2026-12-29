@@ -782,7 +782,9 @@ class OneLoopBackend(LoopBackend):
     cache identity."""
 
     max_loops = 1
-    capabilities = Capabilities(max_order=1, bookkeepings=frozenset({"A", "B"}), exact_finite=False)
+    capabilities = Capabilities(
+        max_order=1, bookkeepings=frozenset({"A", "B"}), exact_finite=False, hatted_constant=True
+    )
 
     def __init__(self, *, identify_dimensions: bool = False) -> None:
         self.identify_dimensions = identify_dimensions

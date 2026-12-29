@@ -20,7 +20,10 @@ At one loop the two numbers the recipe needs are
 
 The values are exact (``GF(p)``) on the samples of a :class:`~hepkit_renorm.fingerprint.Fingerprinter`, so the
 same samples evaluate any local functional (:meth:`ClassResult.compare`, or a fingerprint matrix of a basis on
-``ClassResult.samples`` for :mod:`hepkit_renorm.linalg`).
+``ClassResult.samples`` for :mod:`hepkit_renorm.linalg`). ``N1`` is there only where the back-end has the whole finite
+part: one that projects it to four dimensions has none in ``D != 4``, and one that is asked for the poles of a class has
+none at all. Reading it there is refused by name (:attr:`~hepkit_renorm.laurent.Laurent.finite_missing`). A class
+without graphs is zero.
 
 Requests and checks
 -------------------
@@ -71,14 +74,13 @@ Laurent couplings of the vertices that have one, propagators, symmetry factor), 
 dimension, the embedding of ``i``, the parameter values, the sample arrays (with flavour: the per-sample flavour
 matrices, if the samples carry any) and the request when it is not :data:`~hepkit_renorm.backend.ONE_LOOP`. A
 changed rule, sample or request gives a new key. The entry holds the rational coefficients and, only when present,
-the transcendental channel (``"transcendental"``) and the flag ``"exact"``; so every one-loop key and entry is the
-same as before the order-``l`` machinery. The back-end's code enters only through its
-:attr:`~hepkit_renorm.backend.LoopBackend.cache_id` (default: its class name) and :data:`CACHE_VERSION`, one of
+the transcendental channel (``"transcendental"``), the flag ``"exact"`` and why the finite part is missing
+(``"finite_missing"``). The back-end's code enters only through its :attr:`~hepkit_renorm.backend.LoopBackend.cache_id`
+(default: its class name) and :data:`CACHE_VERSION`, one of
 which must change when a back-end changes its values. With flavour the cached values are those of the flavour-blind
 graphs on the flavour-blind samples, which carry no flavour matrices: they do not depend on the matrices (nor on
 the structure of the piece, which multiplies them afterwards), so a cache stays valid for any per-sample matrices;
-matrices fixed in the fingerprinter's values enter the key (conservatively). Without flavour the keys are those of
-stage A, so existing one-family caches stay valid.
+matrices fixed in the fingerprinter's values enter the key (conservatively).
 """
 
 from __future__ import annotations
@@ -258,11 +260,13 @@ class ClassResult:
 
     @property
     def N1(self) -> np.ndarray:
-        """One loop: the ``eta / eps`` coefficient ``c[1, 1]`` (``P N1`` in ``D = 4`` with physical legs)."""
+        """One loop: the ``eta / eps`` coefficient ``c[1, 1]`` (``P N1`` in ``D = 4`` with physical legs); refused
+        (:class:`~hepkit_renorm.backend.BookkeepingError`) when the finite part is missing (module docstring)."""
         return self.laurent.N1
 
     def compare(self, values: np.ndarray, r: int = 0, k: int = 1) -> bool:
-        """True if ``c[r, k]`` equals ``values`` on every sample (e.g. ``fingerprinter.functional(F, samples)``)."""
+        """True if ``c[r, k]`` equals ``values`` on every sample (e.g. ``fingerprinter.functional(F, samples)``);
+        refused like :attr:`N1` for ``r >= k`` when the finite part is missing."""
         return bool(
             np.array_equal(
                 self.laurent.coefficient(r, k) % self.fingerprinter.field.p,
@@ -406,7 +410,15 @@ class ResultCache:
             return {tuple(int(x) for x in rk.split(",")): np.array(v, dtype=np.int64) for rk, v in per.items()}
 
         trans = {t: read(per) for t, per in doc.get("transcendental", {}).items()}
-        return Laurent(int(doc["loops"]), fp.field, n, read(doc["coefficients"]), trans, bool(doc.get("exact", False)))
+        return Laurent(
+            int(doc["loops"]),
+            fp.field,
+            n,
+            read(doc["coefficients"]),
+            trans,
+            bool(doc.get("exact", False)),
+            tuple(doc.get("finite_missing", ())),
+        )
 
     def put(self, key: str, lau: Laurent, name: str = "") -> None:
         path = self._path(key)
@@ -426,6 +438,8 @@ class ResultCache:
             doc["transcendental"] = {t: write(per) for t, per in sorted(lau.transcendental.items())}
         if lau.exact:
             doc["exact"] = True
+        if lau.finite_missing:
+            doc["finite_missing"] = list(lau.finite_missing)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc))
         tmp.replace(path)

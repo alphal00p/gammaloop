@@ -162,11 +162,12 @@ class selection (partial results).
   and the insertion model of the next order is written beside the renormalised one (`<name>_bstar_insertions.json`;
   every hatted remainder written with `Hat` slots, never as full minus barred). Example, the order-1 remainders of
   the one-family SM for the order-2 insertion model: `python -m hepkit_renorm sm_one_family --schema v2 --target 2
-  -o OUT`. With `T > 1` or an order `>= 2` the models are written in the internal-parameter form (default; switch
+  -o OUT` (with the back-end `python`; `gammaloop` is refused at a target above the order, section "Loop back-ends").
+  With `T > 1` or an order `>= 2` the models are written in the internal-parameter form (default; switch
   with `--no-coefficient-parameters`).
-- Orders `l >= 2` need a loop back-end whose capabilities reach `l` loops (`--loop-backend gammaloop --gammaloop
-  BINARY` once its order-`l` back-end exists; bookkeeping A only with exact finite parts, never on that route) and an
-  explicit class selection: `--classes all` or a JSON file `{"order": 2, "ghost_number_0": "all" | [[fields]],
+- Orders `l >= 2` need a loop back-end whose capabilities reach `l` loops (none of the two that the command line offers
+  does: section "Loop back-ends"; bookkeeping A only with exact finite parts) and an explicit class selection:
+  `--classes all` or a JSON file `{"order": 2, "ghost_number_0": "all" | [[fields]],
   "ghost_number_1": ..., "through": "all" | "poles" | "readouts", "reason": ..., "excluded": {...}}`. A class
   missing from the selection is missing: a step that needs it stops the loop by `IncompleteClassSelection`; a class
   whose graph the back-end refuses has no sum (`ClassRefused`), never a zero. The first two-loop SM run selects
@@ -241,13 +242,25 @@ The graphs are evaluated by the loop back-end that `--loop-backend` (`RunOptions
 | name | back-end | state |
 |---|---|---|
 | `python` (default) | `loops.OneLoopBackend`, the package's own one-loop back-end | registered |
-| `gammaloop` | GammaLoop's UV forest through the command-line binary given by `--gammaloop BINARY` (`RunOptions.gammaloop`) | registered by the module `hepkit_renorm.gammaloop_backend` when it exists (package `swap_adapter`, one loop; orders `>= 2`: `gl_adapter`); without it a run that names it is refused by that name (exit status 2) |
+| `gammaloop` | GammaLoop's UV forest through the command-line binary given by `--gammaloop BINARY` (`RunOptions.gammaloop`) | order 1 with target 1, by the direct method; registered by the module `hepkit_renorm.gammaloop_backend` |
+
+The back-end `gammaloop` runs the binary with the Lorentz scheme `bmhv_direct`, option `A`: the poles with their hatted
+parts and, for a class of ghost number one, the finite breaking as a constant projected to four dimensions. That is what
+the one-loop run reads: chiral QED gives the same tree model, renormalised model, store and order data as with `python`
+(the report and the manifest name the back-end, so they differ). Refused by name before any computation: an order above
+1 (the class sums of the direct method take more than the records of the graphs from two loops on) and a target above 1
+(the remainders are made of the hatted parts of the constant). A graph that the binary refuses, or whose constant it
+does not certify, leaves its class without a sum, never with a zero. Records of the binary's older method, Lorentz
+scheme `bmhv`, are not read. In Python calls the finite part of this back-end is there in `D = 4` only (section
+"loops").
 
 A back-end the command line does not offer (the recorded data of a test, for instance) is added under a name of its
 own with `driver.add_loop_backend(name, factory)`, never under `python` or `gammaloop`; a factory declares its
-back-ends' capabilities as its attribute `capabilities`, so that an order it does not reach is refused before any
-computation; a factory without the declaration is taken to reach one loop (`driver.UNDECLARED_MAX_ORDER`): an order
-`>= 2` with it is refused up front, naming the back-end. From order 2 on the driver makes ONE format-2
+back-ends' capabilities as its attribute `capabilities`, so that an order it does not reach, and a target above the
+order without the hatted parts of the finite part (`Capabilities.hatted_constant`, which has no default), is refused
+before any computation; a factory without the declaration is taken to reach one loop
+(`driver.UNDECLARED_MAX_ORDER`): an order `>= 2` with it is refused up front, naming the back-end.
+From order 2 on the driver makes ONE format-2
 `output.insertion_model` call per order and hands it to the factory as `options.insertion_model`, a
 `driver.InsertionModel` (the `WrittenModel` the writer returned, the absolute path of the file it was written to, its
 sha256; path and sha256 also in the manifest): the back-end generates the order's graphs from that model, which holds
@@ -399,8 +412,8 @@ the report's names. Comparisons with the report go by functionals (fingerprints)
 ### What is not supported (yet)
 
 - A loop back-end for `L >= 2` loops in this package (the order loop runs orders up to 4 and refuses an order by
-  the back-end's capabilities: `OneLoopBackend` reaches one loop; the two-loop back-end on GammaLoop's forest is the
-  package `gl_adapter`); orders above 4 (`driver.missing_for_order(5)`).
+  the back-end's capabilities: `OneLoopBackend` and the back-end on GammaLoop's forest reach one loop); orders above 4
+  (`driver.missing_for_order(5)`).
 - Gauges other than Feynman gauge in the graphs; four-fermion vertices; different numbers of generations per
   multiplet, flavoured scalars, flavour vectors (a matrix between a flavoured and an unflavoured fermion); neutral
   chiral fermions at one generation (their fermion-number-violating classes, e.g. `L L` of `toy_flavour` with
@@ -718,8 +731,11 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
   prepared_list, fp, {leg fields: Samples}, processes=N)` (forked workers, identical results).
 - `Laurent(loops, field, n, coefficients)`: `T G = (i/(16 pi^2))^L sum c[r, k] eta^r / eps^k`, `c[r, k]` as values on
   the samples (contracted with the polarisations like `Fingerprinter.evaluate`, any `D`); `N0 = c[0,1]`, `N1 =
-  c[1,1]`; pole operators `K()`, `Kf()`, `Ke()` (sec:m-K); `+`, `scale`. Compare `sum_G N0` with the fingerprint of
-  `-16 pi^2 eps V_{delta S}` and `P N1` (D = 4) of the ghost-number-one graphs with `X_1`.
+  c[1,1]`; pole operators `K()`, `Kf()`, `Ke()` (sec:m-K); `+`, `scale`. The poles are there in any `D`. The finite part
+  (`r >= k`: `c[1,1]`) that the back-end `gammaloop` reads from records is there in `D = 4` only and at ghost number one
+  only: elsewhere the data come without it, `finite_missing` says why, and reading it raises `BookkeepingError`. Compare
+  `sum_G N0` with the fingerprint of `-16 pi^2 eps V_{delta S}` and `P N1` (D = 4) of the ghost-number-one graphs with
+  `X_1`.
 - `LoopBackend` (Protocol) for later l-loop back-ends; `divergent_subgraphs(graph, table)` (forest elements);
   `embed_samples(samples, fp, fp_larger)`.
 - Method (module docstring): massless Taylor expansion to the superficial degree (logarithmic terms only), tensor
@@ -763,8 +779,9 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
   propagators=None)`: `enumerate(fields)`, `records(fields)`, `samples(fp, fields, n, salt=0, physical=False)`,
   `compute(fields, fp, samples) -> ClassResult`; insertions = ghost number of the class (0 or 1).
 - `ClassResult(fields, ghost_number, order, samples, fingerprinter, graphs, vanishing, seconds, cached)`:
-  `laurent` (sum; `by_loops()` at `l > 1`), `N0`, `N1`, `compare(values, r=0, k=1)`; `GraphResult(name,
-  symmetry_factor, sign, power, laurent)`.
+  `laurent` (sum; `by_loops()` at `l > 1`), `N0`, `N1`, `compare(values, r=0, k=1)`; `N1`, and `compare` with `r >= k`,
+  raise `BookkeepingError` where the data say that their finite part is missing (records of `gammaloop`: outside
+  `D = 4`, or ghost number zero); `GraphResult(name, symmetry_factor, sign, power, laurent)`.
 - `physical_samples(fp, samples)` (`Pphys` on the fermion legs); `ResultCache(directory)` (per-graph JSON files keyed
   by SHA-256 of the graph record, back-end, prime, dimension, `i` embedding, parameter values and samples).
 - Gates (`tests/test_class_results.py`): V5 (pole, D = 6, full spinors: `V_G`, `V_{b_d G}`) and V6 (`P N1`, D = 4:

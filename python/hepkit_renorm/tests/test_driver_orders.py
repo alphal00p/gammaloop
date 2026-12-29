@@ -143,7 +143,8 @@ def test_bookkeeping_a_and_missing_selections_are_refused(tmp_path):
     selection with a class of another ghost number or an unknown field, a selection for order 1 and a selection
     without one of its ghost numbers are refused; nothing is written."""
     model = _qed()
-    add_loop_backend("two_loop_stand_in", _stand_in(Capabilities(2, frozenset({"A", "B"}), False)))
+    no_finite = Capabilities(2, frozenset({"A", "B"}), False, hatted_constant=True)
+    add_loop_backend("two_loop_stand_in", _stand_in(no_finite))
     two = dict(loop_backend="two_loop_stand_in")
     with pytest.raises(BackendCapabilityError, match="bookkeeping A at order 2 needs exact finite parts"):
         renormalise(model, RunOptions(output=tmp_path / "a", order=2, bookkeeping="A", classes="all", **two))
@@ -592,7 +593,12 @@ def test_target_one_is_the_one_loop_run(qed_runs):
     assert m["orders"]["1"]["loop_backend"] == {
         "name": "python",
         "identity": "OneLoopBackend:alpha",
-        "capabilities": {"max_order": 1, "bookkeepings": ["A", "B"], "exact_finite": False},
+        "capabilities": {
+            "max_order": 1,
+            "bookkeepings": ["A", "B"],
+            "exact_finite": False,
+            "hatted_constant": True,
+        },
     }
     assert len(m["orders"]["1"]["classes"]["finished"]) == 15 + 12
 
@@ -804,7 +810,7 @@ def test_a_higher_target_recomputes_the_orders_and_the_old_store_is_a_prefix(qed
     assert any(c.name.startswith("C11") and c.passed for c in res.report.checks)
     m = _manifest(out)
     assert m["run"]["rerun_lower_orders"] is True and m["run"]["start_store_sha256"]
-    add_loop_backend("two_loop_stand_in", _stand_in(Capabilities(2, frozenset({"B"}), False)))
+    add_loop_backend("two_loop_stand_in", _stand_in(Capabilities(2, frozenset({"B"}), False, hatted_constant=True)))
     with pytest.raises(RunOptionsError, match="written for target 2 < 3"):
         run_from_store(
             model,
@@ -832,7 +838,7 @@ def test_the_loop_checks_the_store_before_it_inserts(qed_t3, tmp_path):
     model = _qed()
     store = qed_t3[0].store
     # declares two loops but builds the one-loop back-end: refused when built, at the start of the order
-    add_loop_backend("one_loop_stand_in", _stand_in(Capabilities(2, frozenset({"B"}), False)))
+    add_loop_backend("one_loop_stand_in", _stand_in(Capabilities(2, frozenset({"B"}), False, hatted_constant=True)))
     nonzero = LocalFunctional.integrate(store.entry("DeltaS1").coefficient(0, 0).scale(Expression.num(3) / 7))
     e1_entry, eta = store.entry("E1"), store.entry("deltaS1_eta")
     plus = LocalFunctional.integrate(e1_entry.coefficient(1, 0) + nonzero)
@@ -981,7 +987,7 @@ class _ZeroTwoLoop:
     nothing; it lets the order-2 step of the loop run on a real model (chiral QED) through every call of the steps on
     the whole basis, with real stores, bases and trees. Its numbers are not physics."""
 
-    capabilities = Capabilities(2, frozenset({"B"}), False)
+    capabilities = Capabilities(2, frozenset({"B"}), False, hatted_constant=True)
     cache_id = "ZeroTwoLoopStandIn"
 
     def supports(self, graph, request=LoopRequest()):
@@ -1049,7 +1055,7 @@ def test_order_two_on_zero_data_reaches_the_pole_identity(qed_runs, tmp_path):
     assert o2["loop_backend"] == {
         "name": "zero_two_loop",
         "identity": "ZeroTwoLoopStandIn",
-        "capabilities": {"max_order": 2, "bookkeepings": ["B"], "exact_finite": False},
+        "capabilities": {"max_order": 2, "bookkeepings": ["B"], "exact_finite": False, "hatted_constant": True},
     }
     results = res.report.results["2"]
     assert set(results["poles"]) == {"1", "2"} and all(p == "0" for p in results["poles"].values())
@@ -1142,7 +1148,7 @@ class _Serving(_ZeroTwoLoop):
             loops,
             monomial,
         )
-        self.capabilities = Capabilities(order, frozenset({"B"}), False)
+        self.capabilities = Capabilities(order, frozenset({"B"}), False, hatted_constant=True)
         self.cache_id = f"Serving{order}"
         self.first = None
 
@@ -1468,11 +1474,39 @@ def test_the_checks_of_a_start_store_must_be_recorded(tmp_path):
         )
 
 
+@pytest.mark.parametrize("said", [False, None])
+def test_the_target_is_checked_on_the_back_end_that_was_built(tmp_path, said):
+    """A factory without ``capabilities`` passes the checks of the options. The back-end that it builds projects its
+    finite part (``hatted_constant`` False) or does not say whether it does: a target above the order is refused by name
+    when it is built, before a graph is prepared; a target equal to the order is not. The manifest has the field."""
+    from types import SimpleNamespace
+
+    declared = dict(max_order=1, bookkeepings=frozenset({"B"}), exact_finite=False)
+
+    class Projecting(OneLoopBackend):
+        capabilities = SimpleNamespace(**declared) if said is None else Capabilities(**declared, hatted_constant=said)
+
+        def prepare_many(self, graphs, model, request=LoopRequest(), *, processes=1):
+            raise AssertionError("a graph is prepared")
+
+    add_loop_backend("undeclared", lambda model, store, order, options: Projecting())
+    match = "target 2 above order 1: the loop back-end 'undeclared' " + (
+        "returns the finite part projected" if said is False else "does not say whether"
+    )
+    with pytest.raises(BackendCapabilityError, match=match):
+        renormalise(_qed(), RunOptions(output=tmp_path / "two", target=2, loop_backend="undeclared"))
+    assert _manifest(tmp_path / "two")["error"]["type"] == "BackendCapabilityError"
+    with pytest.raises(AssertionError, match="a graph is prepared"):
+        renormalise(_qed(), RunOptions(output=tmp_path / "one", target=1, loop_backend="undeclared"))
+    written = _manifest(tmp_path / "one")["orders"]["1"]["loop_backend"]["capabilities"]
+    assert written["hatted_constant"] is said
+
+
 def test_the_excluded_classes_of_a_selection_are_checked(tmp_path):
     """Review m6 (c) (verification N10): ``excluded`` names classes of the model's list, none of them selected as
     well, with a reason; anything else is refused before any computation."""
     model = _qed()
-    add_loop_backend("two_loop_stand_in", _stand_in(Capabilities(2, frozenset({"B"}), False)))
+    add_loop_backend("two_loop_stand_in", _stand_in(Capabilities(2, frozenset({"B"}), False, hatted_constant=True)))
 
     def plan(excluded, g1=(("X", "gh_X"),)):
         sel = {

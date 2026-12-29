@@ -53,8 +53,9 @@ Checks on the records (when they are read)
 What is served (and refused)
 ----------------------------
 * :attr:`capabilities`: ``max_order`` the highest recorded order, ``bookkeepings`` the recorded one,
-  ``exact_finite`` the recorded flag. :attr:`cache_id` names the records by their SHA-256, so the per-graph cache
-  of :class:`~hepkit_renorm.class_results.ResultCache` never mixes two record sets.
+  ``exact_finite`` the recorded flag, ``hatted_constant`` True: the listed keys are the whole support of a record, its
+  structures with the hatted metric ``ghat`` among them. :attr:`cache_id` names the records by their SHA-256, so the
+  per-graph cache of :class:`~hepkit_renorm.class_results.ResultCache` never mixes two record sets.
 * :meth:`prepare` refuses (:class:`UnrecordedSetting`) a model of another name, a request whose order is not
   recorded, another bookkeeping, a request for exact finite parts or per-element records the records do not have;
   and (:class:`UnrecordedGraph`) a graph without a record: none of the same name, or one whose legs, vertices
@@ -248,7 +249,9 @@ class RecordedLaurentBackend(LoopBackend):
                 or spec.get("derivatives") not in (0, 1)
             ):
                 raise MalformedRecords(f"structure {s!r}: only metric(mu, nu) X d_mu d_nu Y forms are read: {spec}")
-        self.capabilities = Capabilities(max(self.orders), frozenset({self.bookkeeping}), self.exact)
+        self.capabilities = Capabilities(
+            max(self.orders), frozenset({self.bookkeeping}), self.exact, hatted_constant=True
+        )
         self._records: list[_Record] = []
         seen = set()
         for index, doc in enumerate(records["graphs"]):

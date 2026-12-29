@@ -132,7 +132,10 @@ the message names the loop count, e.g. "three-loop"); a back-end whose factory d
 to reach one loop (:data:`UNDECLARED_MAX_ORDER`), so an order ``l >= 2`` with it is refused naming the back-end (its
 declaration is checked again against the back-end built at the start of each order); bookkeeping A at ``l >= 2`` with a
 back-end without exact finite parts ("exact finite parts"), bookkeeping A with a target above the order (the
-remainders are B*'s), orders above :data:`MAX_ORDER` (always), an order ``l >= 2`` without a class selection, the pole
+remainders are B*'s), a target above the order with a back-end whose finite parts are projected to four dimensions or
+that does not say so (``Capabilities.hatted_constant``: the remainders are made of the parts such a back-end leaves out;
+checked again on the back-end built at the start of each order), orders above
+:data:`MAX_ORDER` (always), an order ``l >= 2`` without a class selection, the pole
 identity switched off at an order ``l >= 2`` (``--no-pole-identity``: from order 2 on it is the check of the inserted
 remainders and of ``[S_q(C)]^(l)``), a verification dimension among the fit dimensions, a start store that does not
 match the run or was written for a target above the run's (its store could not be written for the run's target), a
@@ -220,7 +223,8 @@ The graphs of every order are evaluated by the loop back-end named by ``RunOptio
 ``--loop-backend``), one of :data:`LOOP_BACKEND_NAMES`:
 
 * ``"python"`` (the default): :class:`~hepkit_renorm.loops.OneLoopBackend`, the package's own one-loop back-end;
-* ``"gammaloop"``: GammaLoop's UV forest through its command-line binary ``RunOptions.gammaloop`` (``--gammaloop``).
+* ``"gammaloop"``: GammaLoop's UV forest through its command-line binary ``RunOptions.gammaloop`` (``--gammaloop``),
+  by the direct method: order 1 with target 1.
 
 A name is usable only once a factory is registered under it (:data:`LOOP_BACKENDS`,
 :func:`register_loop_backend`). Only ``"python"`` is registered by the driver itself; the module of another name
@@ -747,15 +751,30 @@ def _loops(n: int) -> str:
     return LOOP_WORDS.get(n, f"{n}-loop")
 
 
-def check_capabilities(name: str, capabilities: Capabilities, order: int, bookkeeping: str = "B") -> None:
+def check_capabilities(
+    name: str, capabilities: Capabilities, order: int, bookkeeping: str = "B", target: int | None = None
+) -> None:
     """Refuse (:class:`BackendCapabilityError`) an order ``order`` that the back-end ``name`` with ``capabilities``
     cannot serve: more loops than ``max_order`` (the message names the loop count), at ``order >= 2`` a bookkeeping
-    it does not implement, or bookkeeping A without exact finite parts."""
+    it does not implement, or bookkeeping A without exact finite parts; a ``target`` above the order, whose remainders
+    of this order need the hatted parts of its finite part, unless the back-end declares them (``hatted_constant``)."""
     m = capabilities.max_order
     if order > m:
         raise BackendCapabilityError(
             f"order {order} needs {_loops(order)} graphs: the loop back-end {name!r} reaches {_loops(m)} graphs only "
-            f"(capabilities max_order {m}); choose a loop back-end whose capabilities reach {order} loops"
+            f"(capabilities max_order {m}). No loop back-end of this package reaches {_loops(order)} graphs: a run of "
+            "this order needs one of your own, added with driver.add_loop_backend"
+        )
+    if target is not None and target > order and not getattr(capabilities, "hatted_constant", None):
+        said = (
+            "returns the finite part projected to four dimensions (capabilities hatted_constant False)"
+            if getattr(capabilities, "hatted_constant", None) is False
+            else "does not say whether its finite part holds the hatted parts (capabilities hatted_constant)"
+        )
+        raise BackendCapabilityError(
+            f"target {target} above order {order}: the loop back-end {name!r} {said}, and the remainders E{order}, "
+            f"hatDelta{order} of a higher target are made of these parts; use a target equal to the order, or a "
+            "back-end that has them ('python' at one loop)"
         )
     if order >= 2 and bookkeeping == "A" and not capabilities.exact_finite:
         raise BackendCapabilityError(
@@ -1440,7 +1459,7 @@ def _static_checks(options: RunOptions) -> LoopBackendFactory:
     caps = getattr(factory, "capabilities", None)
     if isinstance(caps, Capabilities):
         for lo in range(options.order, 0, -1):  # the order of the run first: the refusal names its loop count
-            check_capabilities(options.loop_backend, caps, lo, options.bookkeeping)
+            check_capabilities(options.loop_backend, caps, lo, options.bookkeeping, target)
         if options.order >= 2:
             _accepted_forms(options.loop_backend, caps, factory)  # refused here when it reads no form the driver writes
     elif options.order > UNDECLARED_MAX_ORDER:
@@ -1941,7 +1960,7 @@ class _Run:
                 families=lambda model, store, order, bookkeeping: list(frozen),
             )
         be = self.backend_factory(self.model, self.store, lo, opts)
-        check_capabilities(self.opt.loop_backend, be.capabilities, lo, self.opt.bookkeeping)
+        check_capabilities(self.opt.loop_backend, be.capabilities, lo, self.opt.bookkeeping, self.target)
         caps = be.capabilities
         self.manifest_order(lo)["loop_backend"] = {
             "name": self.opt.loop_backend,
@@ -1950,6 +1969,7 @@ class _Run:
                 "max_order": caps.max_order,
                 "bookkeepings": sorted(caps.bookkeepings),
                 "exact_finite": caps.exact_finite,
+                "hatted_constant": getattr(caps, "hatted_constant", None),
             },
         }
         self.write_manifest()

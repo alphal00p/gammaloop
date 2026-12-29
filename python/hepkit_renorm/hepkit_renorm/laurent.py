@@ -12,6 +12,11 @@ sample in ``GF(p)``) and the loop number ``L`` (the units); the pole operators o
 (:meth:`Laurent.K`, :meth:`Laurent.Kf`, :meth:`Laurent.Ke`). Ultraviolet back-ends return keys ``k >= 1``; an exact
 back-end (complete finite parts, :attr:`Laurent.exact`) also returns ``k <= 0``.
 
+The finite part (the keys ``r >= k``) of some back-ends is not always there: one that projects it to four dimensions has
+no hatted parts in ``D != 4``. Such data come without these keys and say why (:attr:`Laurent.finite_missing`). Reading
+one of them, or a sum that holds them, is refused (:class:`~hepkit_renorm.backend.BookkeepingError`) here, the one place
+that every way to a finite part passes: a missing entry is not a zero.
+
 Transcendental channel
 ----------------------
 ``coefficients`` are the rational parts. A coefficient that is not rational is a polynomial in named transcendental
@@ -51,7 +56,7 @@ providers (:mod:`hepkit_renorm.matching`) are these two readouts (:meth:`Readout
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, Literal
 
@@ -84,8 +89,10 @@ class Laurent:
 
     ``coefficients[(r, k)]`` are arrays of values (one per sample) in ``GF(p)`` (module docstring): the rational
     parts. ``transcendental[t][(r, k)]`` are the parts of the transcendental monomial ``t``. ``exact``: every
-    coefficient through ``eps^0`` (``k <= 0`` included) is present (exact back-ends only). Graph values add: ``a + b``
-    is the sum of the two graphs (same samples and loop number); the sum is exact iff both are.
+    coefficient through ``eps^0`` (``k <= 0`` included) is present (exact back-ends only). ``finite_missing``: why the
+    finite part (the keys ``r >= k``) is not in the data, empty when it is complete (:meth:`without_finite`, module
+    docstring). Graph values add: ``a + b`` is the sum of the two graphs (same samples and loop number); the sum is
+    exact iff both are, and its finite part is complete iff both have one.
     """
 
     loops: int
@@ -94,19 +101,41 @@ class Laurent:
     coefficients: Mapping[tuple[int, int], np.ndarray]
     transcendental: Mapping[str, Mapping[tuple[int, int], np.ndarray]] = field(default_factory=dict)
     exact: bool = False
+    finite_missing: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if RATIONAL in self.transcendental:
             raise ValueError(f"{RATIONAL!r} names the rational part, not a transcendental monomial")
 
+    def without_finite(self, reason: str) -> Laurent:
+        """The data without the finite part (the keys ``r >= k`` of every channel), which cannot be read because of
+        ``reason`` (a text that goes on after the name of what is read: ``"in D = 6: ..."``)."""
+
+        def poles(per: Mapping[tuple[int, int], np.ndarray]) -> dict[tuple[int, int], np.ndarray]:
+            return {rk: c for rk, c in per.items() if rk[0] < rk[1]}
+
+        trans = {t: poles(per) for t, per in self.transcendental.items()}
+        reasons = tuple(dict.fromkeys((*self.finite_missing, reason)))
+        return Laurent(self.loops, self.field, self.n, poles(self.coefficients), trans, False, reasons)
+
+    def need_finite(self, what: str) -> None:
+        """Refuse (:class:`~hepkit_renorm.backend.BookkeepingError`) to read ``what`` when it holds a finite part that
+        is missing (:attr:`finite_missing`)."""
+        if self.finite_missing:
+            from .backend import BookkeepingError  # the protocol module imports this one
+
+            raise BookkeepingError(f"{what} {'; '.join(self.finite_missing)}")
+
     def coefficient(self, r: int, k: int) -> np.ndarray:
-        """``c[r, k]``, rational part (zeros if absent)."""
+        """``c[r, k]``, rational part (zeros if absent; a missing finite part is refused, :meth:`need_finite`)."""
+        if r >= k:
+            self.need_finite(f"c[{r}, {k}]")
         c = self.coefficients.get((r, k))
         return c if c is not None else _zeros(self.n)
 
     def channel(self, monomial: str) -> Mapping[tuple[int, int], np.ndarray]:
         """The coefficients of one channel: :data:`RATIONAL` (``"1"``) or a transcendental monomial (empty if
-        absent)."""
+        absent); a missing finite part has no keys here (:attr:`finite_missing`)."""
         return self.coefficients if monomial == RATIONAL else self.transcendental.get(monomial, {})
 
     def channels(self) -> Iterator[tuple[str, Mapping[tuple[int, int], np.ndarray]]]:
@@ -150,6 +179,7 @@ class Laurent:
     def Kf(self) -> dict[tuple[int, int], np.ndarray]:
         """``K_f``: the pole part at fixed ``eta``, ``eta`` kept: ``{(r, k): c[r, k]}`` for ``k > 0`` (rational
         part)."""
+        self.need_finite("K_f")
         return {rk: c for rk, c in self.coefficients.items() if rk[1] > 0}
 
     def Ke(self) -> dict[int, np.ndarray]:
@@ -186,6 +216,7 @@ class Laurent:
             add(self.coefficients, other.coefficients),
             trans,
             self.exact and other.exact,
+            tuple(dict.fromkeys((*self.finite_missing, *other.finite_missing))),
         )
 
     def scale(self, factor: int | Fraction) -> Laurent:
@@ -197,7 +228,7 @@ class Laurent:
         p = self.field.p
         v = np.asarray(value, dtype=object)
         coeffs, trans = self._map(lambda c: (np.asarray(c, dtype=object) * v % p).astype(np.int64))
-        return Laurent(self.loops, self.field, self.n, coeffs, trans, self.exact)
+        return Laurent(self.loops, self.field, self.n, coeffs, trans, self.exact, self.finite_missing)
 
     def in_order(self, order: int, fingerprinter: Fingerprinter) -> Laurent:
         """The data in the units ``(i/(16 pi^2))^order`` of order ``order``: ``(-i)^(order - loops)`` times the data
@@ -211,8 +242,7 @@ class Laurent:
             return self
         p = self.field.p
         factor = pow((-fingerprinter.rep.i) % p, shift, p)
-        scaled = self.multiply(factor)
-        return Laurent(order, self.field, self.n, scaled.coefficients, scaled.transcendental, self.exact)
+        return replace(self.multiply(factor), loops=order)
 
 
 # ---------------------------------------------------------------------------------------------- readouts
@@ -314,11 +344,20 @@ class Readout:
         with ``k <= 0`` (a key an ultraviolet back-end does not return, so its absence is not a zero)."""
         return (self.kind == "eta_eps" and self.n >= 0) or (self.kind == "kf" and self.k <= 0)
 
+    def reads_finite(self) -> bool:
+        """True for the readouts that sum a finite part (``r >= k``): ``finite()``, ``at_eta_eps(n)`` with ``n >= 0``
+        and ``kf(r, k)`` with ``r >= k``."""
+        if self.kind == "kf":
+            return self.r >= self.k
+        return self.kind == "finite" or (self.kind == "eta_eps" and self.n >= 0)
+
     def apply(self, lau: Laurent, allowed: frozenset[str] = frozenset()) -> dict[str, np.ndarray]:
         """``{"1": rational part, t: part of each allowed monomial t}`` of the readout on ``lau`` (a monomial that is
         zero on the readout's keys is omitted). Raises :class:`NonLocalReadout` if a monomial outside ``allowed`` is
         non-zero on the readout's keys, and :class:`~hepkit_renorm.backend.BookkeepingError` if the readout needs
-        exact data and ``lau`` is not exact."""
+        exact data and ``lau`` is not exact, or sums a finite part that ``lau`` lacks (:meth:`Laurent.need_finite`)."""
+        if self.reads_finite():
+            lau.need_finite(str(self))
         if self.needs_exact() and not lau.exact:
             from .backend import BookkeepingError  # the protocol module imports this one
 

@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -80,13 +81,15 @@ class Stub(LoopBackend):
     """Returns, per graph, ``1/eps`` (``c[0, 1] = 1``) in the units of its loop number, plus ``extra`` (a function of
     the graph name giving ``(coefficients, transcendental)`` as rationals)."""
 
-    capabilities = Capabilities(max_order=4, bookkeepings=frozenset({"A", "B"}), exact_finite=False)
+    capabilities = Capabilities(
+        max_order=4, bookkeepings=frozenset({"A", "B"}), exact_finite=False, hatted_constant=True
+    )
 
     def __init__(self, extra=None, exact: bool = False) -> None:
         self.extra = extra
         self.exact = exact
         if exact:
-            self.capabilities = Capabilities(max_order=4, bookkeepings=frozenset({"A", "B"}), exact_finite=True)
+            self.capabilities = replace(self.capabilities, exact_finite=True)
 
     def supports(self, graph, request=ONE_LOOP) -> bool:
         return True

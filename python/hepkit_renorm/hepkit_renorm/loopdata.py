@@ -358,6 +358,7 @@ class ResolvedLoopData:
                     names = sorted({t for v in vals for t in v.transcendental})
                     trans = {t: solved(t) for t in names}
                     exact = all(v.exact for v in vals)
+                    missing = tuple(dict.fromkeys(why for v in vals for why in v.finite_missing))
                     parts = {
                         e: Laurent(
                             order,
@@ -369,6 +370,7 @@ class ResolvedLoopData:
                                 for t, per in trans.items()
                             },
                             exact,
+                            missing,
                         )
                         for i, e in enumerate(sup)
                     }
@@ -394,7 +396,8 @@ class ResolvedLoopData:
 
     def laurent(self, fields: Sequence[str], fp: Fingerprinter, samples: Samples) -> dict[Exponent, Laurent]:
         """The summed Laurent data of a class on the samples as ``{exponents: data}`` in the free parameters, in the
-        units of the order."""
+        units of the order (a finite part that the back-end does not have is missing in each of them,
+        :attr:`~hepkit_renorm.laurent.Laurent.finite_missing`)."""
         return self._data(Request(tuple(fields), fp, samples, True))[0]
 
     def structures(
@@ -411,17 +414,18 @@ class ResolvedLoopData:
         return self._data(Request(tuple(fields), fp, samples, resolved))[1]
 
     # ------------------------------------------------------------------ the ClassData protocol
-    def _read(self, quantity: str | Readout, lau: Laurent) -> np.ndarray:
-        return Readout.of(quantity).value(lau, Constants.allowed(self.computer.order))
+    def _read(self, readout: Readout, lau: Laurent) -> np.ndarray:
+        return readout.value(lau, Constants.allowed(self.computer.order))
 
     def values(
         self, quantity: str | Readout, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples
     ) -> np.ndarray:
         """``quantity`` (a :class:`~hepkit_renorm.laurent.Readout` or its name) at the parameter point of ``fp``
-        (one evaluation per graph)."""
+        (one evaluation per graph); a missing finite part is refused (:meth:`~hepkit_renorm.laurent.Readout.apply`)."""
+        readout = Readout.of(quantity)
         data = self._data(Request(tuple(fields), fp, samples, False))[0]
         lau = data.get(())
-        return self._read(quantity, lau) % fp.field.p if lau is not None else np.zeros(samples.n, np.int64)
+        return self._read(readout, lau) % fp.field.p if lau is not None else np.zeros(samples.n, np.int64)
 
     def parametric(
         self,
@@ -434,10 +438,11 @@ class ResolvedLoopData:
         """``quantity`` as a polynomial in the free parameters (a one-column :class:`ParametricMatrix`)."""
         if tuple(space.names) != tuple(self.space.names):
             raise ValueError("the parameter space differs from the one of the loop data")
+        readout = Readout.of(quantity)
         data = self.laurent(fields, fp, samples)
         terms = {}
         for e, lau in data.items():
-            col = np.asarray(self._read(quantity, lau), dtype=np.int64) % fp.field.p
+            col = np.asarray(self._read(readout, lau), dtype=np.int64) % fp.field.p
             if np.any(col):
                 terms[tuple(e)] = col[:, None]
         return ParametricMatrix(fp.field, (samples.n, 1), terms)

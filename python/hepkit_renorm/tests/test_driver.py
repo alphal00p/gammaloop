@@ -118,7 +118,7 @@ def test_higher_orders_are_refused_with_what_is_missing(tmp_path, monkeypatch):
     def two_loops(model, store, order, options):  # never called: refused before any computation
         raise AssertionError("built")
 
-    two_loops.capabilities = Capabilities(2, frozenset({"A", "B"}), False)
+    two_loops.capabilities = Capabilities(2, frozenset({"A", "B"}), False, hatted_constant=True)
     driver.add_loop_backend("two_loop_stand_in", two_loops)
     with pytest.raises(OrderNotSupported, match="needs exact finite parts"):
         renormalise(
