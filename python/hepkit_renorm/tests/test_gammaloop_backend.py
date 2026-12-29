@@ -197,7 +197,8 @@ def renormalize(dots, path, rule):
         print("refused: DirectRecordsExist", file=sys.stderr)
         return 1
     path.touch()
-    graphs = sorted(p for p in Path(dots).iterdir() if p.suffix == ".dot")  # as the binary: not the name ".dot"
+    names = [p for p in Path(dots).iterdir() if p.name.endswith(".dot") and p.name != ".dot"]  # as the binary
+    graphs = sorted(names)
     begin = {{"lorentz_scheme": cfg["base"]["lorentz_scheme"], "gammaloop_id": cfg["gammaloop_id"]}}
     put(journal, {{"event": "begin", "graphs": len(graphs), **begin}})
     ok, digest, size = 0, hashlib.sha256(), 0
@@ -1377,14 +1378,16 @@ def _unfinished(glb, tree, stand_in, tmp_path):
 
 def test_what_lies_beside_the_dot_files_of_a_set_stays(split, tree, glb, stand_in, tmp_path):
     """A note, a file whose whole name is ``.dot`` and a folder with files of its own lie beside the DOT file of a set
-    that did not finish: they are there after the next run, which gives the value. A file ``.another.dot``, which the
-    binary would read, is gone."""
+    that did not finish: they are there after the next run, which gives the value. The files ``.another.dot``, ``..dot``
+    and ``...dot``, which the binary would read, are gone, in every version of Python."""
     recs, records, path = _unfinished(glb, tree, stand_in, tmp_path)
     names = ("notes.txt", ".dot", "more/notes.txt", "more/another.dot")
     kept = [path.parent / name for name in names]
     kept[2].parent.mkdir()
-    for p in (*kept, path.with_name(".another.dot")):
+    read = [path.parent / name for name in (".another.dot", "..dot", "...dot")]
+    for p in (*kept, *read):
         p.write_text(f"text of {p.name}")
+    assert set(glb._left_over(path.parents[1])[1]) == {path, *read}
     again = backend_for(glb, tree, stand_in, tmp_path, [("B", "gh_B")], records)
     assert len(again.prepare_many(recs, tree[0])) == len(recs) and not again.incomplete()
     assert [p.read_text() for p in kept] == [f"text of {p.name}" for p in kept]

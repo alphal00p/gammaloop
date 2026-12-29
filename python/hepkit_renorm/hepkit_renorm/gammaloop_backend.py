@@ -737,7 +737,8 @@ def _left_over(folder: Path) -> tuple[str, list[Path]]:
         if path.is_symlink() or (path.exists() and not path.is_dir()):
             return f"{path} is a link or no folder", []
     try:
-        entries = [path for path in dots.iterdir() if path.suffix == ".dot"]
+        # not `Path.suffix`: from Python 3.14 on a name such as `..dot` has none, and the program reads this file
+        entries = [path for path in dots.iterdir() if path.name.endswith(".dot") and path.name != ".dot"]
     except FileNotFoundError:
         return "", []
     except OSError as error:
