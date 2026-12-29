@@ -7,7 +7,7 @@ use std::{
 use clap::Subcommand;
 use feynkit_graph::FeynmanDiagram;
 use gammalooprs::feyngen::feynkit::FeynmanDiagramGammaLoopExt;
-use gammalooprs::graph::Graph;
+use gammalooprs::graph::{Graph, GraphFileDigest};
 use model::ImportModel;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -166,8 +166,24 @@ impl Import {
     ) -> Result<Vec<Graph>> {
         let input = fs::read_to_string(path)
             .with_context(|| format!("Could not read graph file '{}'.", path.display()))?;
+        let mut graphs = Self::graphs_of_text(&input, path, model, shared_model)?;
+        // The digest of the bytes that were parsed here: the file can change after this.
+        let digest = GraphFileDigest::of(input.as_bytes());
+        for graph in &mut graphs {
+            graph.file_digest = digest.clone();
+        }
+        Ok(graphs)
+    }
+
+    /// The graphs of the text `input`; `path` is for the messages only.
+    fn graphs_of_text(
+        input: &str,
+        path: &Path,
+        model: &gammalooprs::model::Model,
+        shared_model: Option<&Arc<gammalooprs::model::Model>>,
+    ) -> Result<Vec<Graph>> {
         if !input.contains("model_fingerprint") {
-            return Graph::from_finalized_runtime_string(&input, model).with_context(|| {
+            return Graph::from_finalized_runtime_string(input, model).with_context(|| {
                 format!(
                     "Could not import finalized runtime graphs from '{}'.",
                     path.display()
@@ -178,7 +194,7 @@ impl Import {
         let model_arc = shared_model
             .cloned()
             .unwrap_or_else(|| Arc::new(model.clone()));
-        let diagrams = FeynmanDiagram::from_dot_set(model_arc, &input).with_context(|| {
+        let diagrams = FeynmanDiagram::from_dot_set(model_arc, input).with_context(|| {
             format!(
                 "Could not import canonical FeynKit diagrams from '{}'.",
                 path.display()

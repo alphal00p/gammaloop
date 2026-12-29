@@ -202,6 +202,10 @@ CAPABILITIES_SCHEMA = "gammaloop.renormalize.capabilities/2"
 ``loop-momentum-rule``; records then carry the run fields ``loop_momentum_rule`` and ``max_split_gammas``. Any other
 schema is refused by name."""
 
+GRAPH_FILE = "graph_file_sha256"
+"""The member of a ``started`` line of the journal with the digest of the graph file that the program has read; the
+capabilities of a program that writes it have a member of this name with the value ``true``."""
+
 INSERTION_MODEL_FORMS = frozenset({"coupling"})
 """The insertion-model forms the translator reads (``insertion_model_forms``, ``S/driver_orders/FOR_ADAPTERS.md`` item
 11): ``"coupling"``, every coupling an expression in the model's parameters (``WriterOptions(coefficient_parameters=
@@ -539,6 +543,8 @@ def gammaloop_capabilities(binary: Path | str, scratch: Path | str) -> dict:
             f"{binary} writes the records of {scheme} in the key form {caps['key_form'].get(scheme)!r}; this back-end "
             f"reads {KEY_FORM}; {SAME_SOURCE}"
         )
+    if caps.get(GRAPH_FILE) is not True:
+        raise GammaLoopError(f"{binary} does not say in its journal which graph files it has read; {SAME_SOURCE}")
     if caps.get("record_schema") != RECORD_SCHEMA:
         raise GammaLoopError(
             f"{binary} writes records of schema {caps.get('record_schema')!r}, expected {RECORD_SCHEMA}; {SAME_SOURCE}"
@@ -579,9 +585,32 @@ def _json_lines(data: bytes) -> tuple[list[dict | None], bool]:
     return out, not rest
 
 
-def read_set(path: Path | str, ids: Sequence[str]) -> GraphSet:
-    """What the records file ``path`` of the graphs ``ids`` holds: the one place that decides whether a record may be
-    used, for a set that an earlier run left and for one just made.
+def _other_file(file: Path, generated: str, read: Sequence[object]) -> str:
+    """Why the record of a graph is not one of the text ``generated``: ``file`` is its DOT file, and ``read`` holds the
+    digests of the files that the program says it has read for it, one for each start. Empty if it is."""
+    try:
+        data = file.read_bytes()
+        same = canonical_dot(data.decode()) == canonical_dot(generated)
+    except OSError as error:
+        return f"{file} cannot be read: {error}"
+    except (ValueError, TypeError):  # no text, or a list in it that is none or cannot be sorted
+        same = False
+    if not same:
+        return f"{file} was changed: it is not the graph that was generated"
+    if not any(isinstance(said, str) for said in read):
+        return f"the journal has no digest of the file that the program has read for this graph: {file}"
+    digest = hashlib.sha256(data).hexdigest()
+    if any(said != digest for said in read):
+        return (
+            f"the program has read another file, or one without a digest, for this graph: {file} has the sha256"
+            f" {digest}, the journal {read}"
+        )
+    return ""
+
+
+def read_set(path: Path | str, dots: Mapping[str, str]) -> GraphSet:
+    """What the records file ``path`` of the graphs ``dots`` (their ids, with the generated DOT texts) holds: the one
+    place that decides whether a record may be used, for a set that an earlier run left and for one just made.
 
     A run of the direct method writes its records, and as its last line in the journal ``<path>.journal`` how it ended:
     ``finished`` with the length and the SHA-256 of the records file, or ``stopped`` with ``void``. Only that line makes
@@ -591,11 +620,15 @@ def read_set(path: Path | str, ids: Sequence[str]) -> GraphSet:
     twice. (The engine asks for that line and the digest too, before it reads the records of a finished run:
     ``direct_completion.rs`` of ``feynkit-renorm``.)
 
+    A record counts only for the text that was generated for its graph. So the file in the folder ``dots`` beside
+    ``path`` has to be that text, up to the order that :func:`canonical_dot` settles, and the ``started`` lines of the
+    journal have to hold the digest of this file: they say which bytes the program has read.
+
     A journal without such a line is the one of a run that was interrupted, and its last line may be cut. A run that an
     error ends outside of a graph (``error``, ``panic``) names no graph, and its set is unfinished too; the text of the
     error, if the journal has it, is handed on. Every other stop has to name its graph, and every whole line has to be a
     JSON object; otherwise the set is refused."""
-    path, wanted = Path(path), set(ids)
+    path, wanted = Path(path), set(dots)
     data = path.read_bytes() if path.exists() else b""
     journal = Path(f"{path}.journal")
 
@@ -641,16 +674,30 @@ def read_set(path: Path | str, ids: Sequence[str]) -> GraphSet:
     records = {name: record for name, record in zip(names, lines) if isinstance(name, str)}
     if len(records) != len(names) or not set(records) <= wanted:
         return refused(f"the records are those of {names}: a graph twice, or one that is not of this set")
+
+    def changed() -> str:
+        read = defaultdict(list)
+        for event in events:
+            if event.get("event") == "started" and isinstance(event.get("id"), str):
+                read[event["id"]].append(event.get(GRAPH_FILE))
+        found = (_other_file(path.parent / "dots" / f"{name}.dot", dots[name], read[name]) for name in records)
+        return next(filter(None, found), "")
+
     if stopped:
         end, status = records.get(last["id"]), "timed_out" if timed_out else last.get("status")
         if end is None or status == "ok" or end.get("status") != status:
             return refused(f"the run ended at {last['id']!r} with {status!r}, and the records file does not say so")
-        return GraphSet("stopped", {last["id"]: end})
+        records = {last["id"]: end}
+        if why := changed():
+            return refused(why)
+        return GraphSet("stopped", records)
     counts = tuple(last.get(name) for name in ("ok", "failed", "refused", "skipped"))
     if counts != (len(wanted), 0, 0, 0) or set(records) != wanted:
         return refused(f"(ok, failed, refused, skipped) = {counts} and {len(records)} records for {len(wanted)} graphs")
     if any(record.get("status") != "ok" for record in records.values()):
         return refused("a finished run with a record that is not ok")
+    if why := changed():
+        return refused(why)
     return GraphSet("finished", records)
 
 
@@ -931,11 +978,11 @@ _INTERFACE = re.compile(r'num_interface="((?:[^"\\]|\\.)*)"')
 
 
 def canonical_dot(text: str) -> str:
-    """A DOT of ``FeynmanDiagram.to_dot()`` with every ``num_interface`` list sorted, for the graph id only: the
-    generator writes these lists in an order that changes from run to run (measured), and the graph id is a digest of
-    the DOT. The DOT handed to GammaLoop keeps FeynKit's own order, which its reader needs (measured: a sorted list
-    makes ``import graphs`` refuse the diagram, "diagram-wide numerator differs from the product of the vertex and edge
-    numerator fragments")."""
+    """A DOT of ``FeynmanDiagram.to_dot()`` with every ``num_interface`` list sorted, for the graph id and for the
+    comparison of a graph file with the generated text (:func:`_other_file`): the generator writes these lists in an
+    order that changes from run to run (measured), and the graph id is a digest of the DOT. The DOT handed to
+    GammaLoop keeps FeynKit's own order, which its reader needs (measured: a sorted list makes ``import graphs`` refuse
+    the diagram, "diagram-wide numerator differs from the product of the vertex and edge numerator fragments")."""
 
     def sort(match: re.Match) -> str:
         entries = json.loads(match.group(1).replace('\\"', '"'))
@@ -1663,7 +1710,11 @@ class GammaLoopBackend(LoopBackend):
     ) -> dict[str, GraphSet]:
         """What each of ``sets`` in the folder ``root`` holds, after a run of those that are unfinished; ``lock`` is
         that of :func:`_folder_lock`."""
-        held = {label: read_set(root / label / "records.jsonl", ids) for label, ids in sets}
+
+        def read(label: str, ids: Sequence[str]) -> GraphSet:
+            return read_set(root / label / "records.jsonl", {gid: diagrams[gid].dot for gid in ids})
+
+        held = {label: read(label, ids) for label, ids in sets}
         old: dict[str, list[Path]] = {}
         for label, _ in sets:  # asked for every set before anything is removed
             if held[label].state == "unfinished":
@@ -1695,7 +1746,7 @@ class GammaLoopBackend(LoopBackend):
         if chunks:
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunks)) as pool:
                 list(pool.map(lambda chunk: self._run_chunk(chunk, root, settings, lock), chunks))
-            held.update((label, read_set(root / label / "records.jsonl", ids)) for label, ids in todo)
+            held.update((label, read(label, ids)) for label, ids in todo)
         return held
 
     def _run_forest(self, diagrams: Mapping[str, _Diagram], outcomes: dict[str, DiagramOutcome]) -> dict[str, dict]:

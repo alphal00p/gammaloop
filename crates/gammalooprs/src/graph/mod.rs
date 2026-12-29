@@ -67,6 +67,43 @@ pub struct FinalizedTopologyThresholdCandidate {
     pub right: SuBitGraph,
 }
 
+/// The SHA-256 of the graph file that a graph was read from, as 64 hexadecimal digits. The command `import graphs` sets it.
+///
+/// A graph that came another way has none: a generated one, one of a loaded state, since a saved state does not hold it,
+/// and one that another reader has read from a file, such as [`Graph::from_finalized_runtime_path`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphFileDigest(Option<String>);
+
+impl GraphFileDigest {
+    /// The digest of a file with these bytes.
+    pub fn of(bytes: &[u8]) -> Self {
+        use sha2::{Digest, Sha256};
+        Self(Some(format!("{:x}", Sha256::digest(bytes))))
+    }
+
+    /// The 64 digits, if the command `import graphs` has read the graph.
+    pub fn sha256(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+}
+
+impl bincode::Encode for GraphFileDigest {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        _encoder: &mut E,
+    ) -> std::result::Result<(), bincode::error::EncodeError> {
+        Ok(())
+    }
+}
+
+impl<C> bincode::Decode<C> for GraphFileDigest {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        _decoder: &mut D,
+    ) -> std::result::Result<Self, bincode::error::DecodeError> {
+        Ok(Self::default())
+    }
+}
+
 #[derive(Clone, bincode_trait_derive::Encode, bincode_trait_derive::Decode)]
 #[trait_decode(trait = crate::GammaLoopContext)]
 pub struct Graph {
@@ -88,6 +125,8 @@ pub struct Graph {
     pub finalized_cuts: Vec<FinalizedCut>,
     /// Complete topology-only threshold inventory finalized by FeynKit.
     pub finalized_topology_threshold_candidates: Vec<FinalizedTopologyThresholdCandidate>,
+    /// Which file `import graphs` has read this graph from.
+    pub file_digest: GraphFileDigest,
 }
 
 impl LogMessage for Graph {

@@ -670,6 +670,10 @@ pub const RECORD_SCHEMA: &str = "gammaloop.renormalize.record/1";
 /// form of each Lorentz scheme (version 1: one string), and `fixed_defects` lists the engine defects fixed in the
 /// binary's code; a reader that knows only version 1 must refuse version 2.
 pub const CAPABILITIES_SCHEMA: &str = "gammaloop.renormalize.capabilities/2";
+/// The member of a journal's `started` line with the SHA-256 of the graph file that the graph was read from. It is `null`
+/// for a graph that the command `import graphs` has not read, for example one of a saved state. The capabilities have a
+/// member of this name with the value `true`.
+const GRAPH_FILE: &str = "graph_file_sha256";
 /// The form of the values of an `ok` record whose forest keys are raw ([`KeyForm::Raw`], the conventional scheme),
 /// its field `key_form`: the forest's keys as it returns them (no tensor canonicalisation), with their contracted
 /// dummy labels renamed by [`canonical_dummies`]. Keys in a canonical form of the forest carry that form's label
@@ -940,6 +944,7 @@ pub fn capabilities() -> Value {
             "records", "record-level", "symbolic-couplings", "resume", "depth-margin", "wall-limit",
             "loop-momentum-rule", "max-split-gammas", "workflow-trace", "workflow-dump", "external-space",
         ],
+        GRAPH_FILE: true,
         "fixed_defects": FIXED_DEFECTS.iter().map(|(label, _, _)| *label).collect::<Vec<_>>(),
         "max_vacuum_loops": gammalooprs::utils::init_vakint()
             .and_then(|_| gammalooprs::uv::records::capabilities())
@@ -1950,7 +1955,10 @@ where
                 attempts += 1;
                 append_line(
                     &mut journal,
-                    &json!({"event": "started", "id": id, "index": index, "attempt": attempts, "utc": utc_now()}),
+                    &json!({
+                        "event": "started", "id": id, "index": index, "attempt": attempts, "utc": utc_now(),
+                        GRAPH_FILE: graph.file_digest.sha256(),
+                    }),
                 )?;
                 let watchdog = match options.wall_limit {
                     Some(limit) => Some(Watchdog::start(
@@ -4596,7 +4604,7 @@ mod tests {
 
     /// A limit that the manual states: a run with `--resume` knows a graph by its name. The graph with twice the
     /// coefficient has twice the value in a run of its own, and under the old name it is skipped and the old record stays.
-    /// With a digest of the graph in the journal this test has to change.
+    /// The journal names the file of a graph, and `--resume` does not compare it.
     #[test]
     fn a_resumed_run_knows_a_graph_by_its_name_alone() -> Result<()> {
         let (model, graphs, _) = direct_fixture()?;
@@ -4618,6 +4626,55 @@ mod tests {
         assert_ne!(old[0]["keys"], new[0]["keys"], "twice the coefficient, another value");
         let (ended, after) = run("records.jsonl", &double, true)?;
         assert_eq!((ended, &after), (None, &old));
+        Ok(())
+    }
+
+    /// The `started` line names the bytes that were read, also when the file is another one by then. A graph that came
+    /// from no file has `null` there.
+    #[test]
+    fn the_journal_names_the_graph_file_that_was_read() -> Result<()> {
+        let (model, _, settings) = direct_fixture()?;
+        let directory = tempfile::tempdir()?;
+        let dots = directory.path().join("dots");
+        fs::create_dir(&dots)?;
+        let file = dots.join("graph.dot");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/resources/renormalize_records/toy_one_loop/toy_child_1l_o1_0.dot");
+        let text = fs::read(source)?;
+        fs::write(&file, &text)?;
+        let from_file = Import::load_graphs(&file, &model)?.remove(0);
+        let from_folder = Import::load_graphs(&dots, &model)?.remove(0);
+        fs::write(&file, "another text")?;
+        let mut from_no_file = from_file.clone();
+        from_no_file.file_digest = Default::default();
+        let sha256 = json!(feynkit_renorm::group_graphs::sha256_hex(&text));
+        for (name, graph, expected) in [
+            ("file", from_file, &sha256),
+            ("folder", from_folder, &sha256),
+            ("none", from_no_file, &Value::Null),
+        ] {
+            let records = directory.path().join(format!("{name}.jsonl"));
+            write_records(
+                &records,
+                &direct_options(None),
+                &model,
+                &[&graph],
+                &settings,
+                not_evaluated,
+            )?;
+            let journal = lines(&journal_path(&records));
+            let started: Vec<_> = journal
+                .iter()
+                .filter(|line| line["event"] == "started")
+                .collect();
+            assert_eq!(started.len(), 1, "{name}");
+            assert_eq!(
+                started[0].get("graph_file_sha256"),
+                Some(expected),
+                "{name}"
+            );
+        }
+        assert_eq!(capabilities()["graph_file_sha256"], true);
         Ok(())
     }
 

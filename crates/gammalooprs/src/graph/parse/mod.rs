@@ -6,8 +6,8 @@ use std::{
 
 use crate::{
     graph::{
-        FinalizedCut, FinalizedTopologyThresholdCandidate, GraphGroup, GroupId, LoopMomentumBasis,
-        attribute_warnings::warn_about_unknown_attributes, edge::EdgeExtraData,
+        FinalizedCut, FinalizedTopologyThresholdCandidate, GraphFileDigest, GraphGroup, GroupId,
+        LoopMomentumBasis, attribute_warnings::warn_about_unknown_attributes, edge::EdgeExtraData,
     },
     integrands::process::ParamBuilder,
     model::{Model, ParticleId, ParticleIdGammaLoopExt},
@@ -500,6 +500,7 @@ impl Graph {
             param_builder,
             finalized_cuts,
             finalized_topology_threshold_candidates,
+            file_digest: GraphFileDigest::default(),
         };
         result.param_builder = ParamBuilder::new(
             &result,
@@ -624,6 +625,7 @@ impl Graph {
             param_builder,
             finalized_cuts: Vec::new(),
             finalized_topology_threshold_candidates: Vec::new(),
+            file_digest: GraphFileDigest::default(),
         };
 
         let external_momentum_edge_order = g.external_momentum_edge_order();

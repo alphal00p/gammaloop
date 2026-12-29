@@ -44,6 +44,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import time
 from fractions import Fraction
@@ -204,7 +205,8 @@ def renormalize(dots, path, rule):
         text = dot.read_text()
         gid = NAME.search(text).group(1)
         k = key(text)
-        put(journal, {{"event": "started", "id": gid, "index": i, "attempt": 1}})
+        file = hashlib.sha256(text.encode()).hexdigest()
+        put(journal, {{"event": "started", "id": gid, "index": i, "attempt": 1, "graph_file_sha256": file}})
         how = cfg["behaviour"].get(k, "")
         if how == "hang":
             time.sleep(3600)
@@ -242,6 +244,7 @@ for command in [c.strip() for c in commands]:
             "lorentz_schemes": ["conventional", "bmhv_direct"], "record_schema": "gammaloop.renormalize.record/1",
             "key_form": {{"conventional": "raw_dummies_renamed/1", "bmhv_direct": "bmhv_direct/1"}},
             "options": ["records", "resume", "symbolic-couplings", "wall-limit", "loop-momentum-rule"],
+            "graph_file_sha256": True,
             **cfg.get("capabilities", {{}})}}))
     elif w[:2] == ["import", "graphs"]:
         graphs[w[w.index("-p") + 1]] = w[2]
@@ -1767,13 +1770,27 @@ OK_LINES = [{"id": name, "status": "ok"} for name in "ab"]
 """The records of the sets of :func:`test_a_set_is_judged_by_its_journal`, which judges nothing else in a record."""
 
 
+DOTS = {name: f'digraph {{ feynkit_name="{name}"; num_interface="[1,2]" }}' for name in "ab"}
+"""The generated texts of the two graphs of these sets."""
+
+
+def _started(name: str, text: str) -> dict:
+    return {"event": "started", "id": name, "graph_file_sha256": hashlib.sha256(text.encode()).hexdigest()}
+
+
+def _write_dots(folder: Path) -> None:
+    (folder / "dots").mkdir()
+    for name, text in DOTS.items():
+        (folder / "dots" / f"{name}.dot").write_text(text)
+
+
 def _journal(records: bytes, *middle, begin=None, end=None) -> list[dict]:
     """The journal of a finished run of the graphs ``a`` and ``b`` over the bytes ``records``; ``begin`` and ``end``
     change its first and last line."""
     last = {"event": "finished", "ok": 2, "failed": 0, "refused": 0, "skipped": 0}
     last |= {"records_sha256": hashlib.sha256(records).hexdigest(), "records_bytes": len(records)}
     first = {"event": "begin", "graphs": 2, "lorentz_scheme": "bmhv_direct"}
-    return [first | (begin or {}), *middle, last | (end or {})]
+    return [first | (begin or {}), *(_started(*graph) for graph in DOTS.items()), *middle, last | (end or {})]
 
 
 def _lines(objects) -> bytes:
@@ -1849,7 +1866,8 @@ def test_a_set_is_judged_by_its_journal(glb, tmp_path, name):
     Path(f"{path}.journal").write_bytes(
         _lines(_journal(data, *said.get("middle", ()), begin=said.get("begin"), end=said.get("end")))
     )
-    held = glb.read_set(path, ["a", "b"])
+    _write_dots(tmp_path)
+    held = glb.read_set(path, DOTS)
     assert (held.state, sorted(held.records)) == (state, {"finished": ["a", "b"], "stopped": ["b"]}.get(state, []))
     assert why in held.why and bool(held.why) == (state in ("unfinished", "refused"))
 
@@ -1871,7 +1889,8 @@ def test_a_long_error_does_not_hide_the_folder(glb):
 def test_a_set_whose_bytes_changed_or_that_has_no_journal(glb, tmp_path):
     """The table of the test above has the journal over the bytes that are read; here the bytes change after it, by one
     letter and by a line, and the journal goes."""
-    path, ids = tmp_path / "records.jsonl", ["a", "b"]
+    path, ids = tmp_path / "records.jsonl", DOTS
+    _write_dots(tmp_path)
     data = _lines(OK_LINES)
     journal = Path(f"{path}.journal")
     assert glb.read_set(path, ids).state == "unfinished"
@@ -1883,13 +1902,99 @@ def test_a_set_whose_bytes_changed_or_that_has_no_journal(glb, tmp_path):
         assert "did not finish" in glb.read_set(path, ids).why and glb.read_set(path, ids).state == "unfinished"
     journal.write_bytes(_lines(_journal(data)))
     assert glb.read_set(path, ids).state == "finished"
-    assert glb.read_set(path, ["a"]).state == "refused"
+    assert glb.read_set(path, {"a": DOTS["a"]}).state == "refused"
     for changed in (data.replace(b'"b"', b'"a"'), data.replace(b'"ok"', b'"oK"'), data + b"\n", data[:-1], b""):
         path.write_bytes(changed)
         held = glb.read_set(path, ids)
         assert held.state == "refused" and "the journal says" in held.why, changed
     path.unlink()
     assert "the journal says" in glb.read_set(path, ids).why
+
+
+def test_a_record_counts_only_for_the_text_that_was_generated(glb, tmp_path):
+    """The program has read another file than the one that lies there, or the one that lies there is not the generated
+    graph: the set is refused with the file and the reason. The order of a ``num_interface`` list does not matter: the
+    generator writes another one in each run."""
+    path, file = tmp_path / "records.jsonl", tmp_path / "dots" / "b.dot"
+    _write_dots(tmp_path)
+    changed, turned = DOTS["b"].replace("digraph", "digraph changed"), DOTS["b"].replace("1,2", "2,1")
+
+    def held(records, *read, end=None):
+        """``read`` is what the program says it has read for ``b``; ``a`` is as it was generated."""
+        data = _lines(records)
+        begin, *_, last = _journal(data, end=end)
+        path.write_bytes(data)
+        started = [_started("a", DOTS["a"]), *read]
+        Path(f"{path}.journal").write_bytes(_lines([begin, *started, last]))
+        return glb.read_set(path, DOTS)
+
+    right, other = _started("b", DOTS["b"]), _started("b", changed)
+    for records, end, state in ((OK_LINES, None, "finished"), (REFUSED, STOP, "stopped")):
+        file.write_text(DOTS["b"])
+        assert held(records, right, end=end).state == state
+        nothing = {"event": "started", "id": "b"}
+        another, none = "has read another file, or one without a digest", "the journal has no digest"
+        for why, *read in (
+            (another, other),
+            (another, right, other),
+            (another, right, nothing),
+            (none,),
+            (none, nothing),
+            (none, nothing | {"graph_file_sha256": [1]}),
+        ):
+            found = held(records, *read, end=end)
+            assert found.state == "refused" and not found.records, read
+            assert why in found.why and str(file) in found.why
+        file.write_text(turned)
+        assert held(records, _started("b", turned), end=end).state == state
+        assert "has read another file" in held(records, right, end=end).why
+        no_lists = (DOTS["b"].replace("[1,2]", text) for text in ("[1,", "null", "[1,{}]"))
+        for text in (changed, *no_lists):  # changed before the program has read it
+            file.write_text(text)
+            found = held(records, _started("b", text), end=end)
+            assert found.state == "refused" and "was changed" in found.why and str(file) in found.why
+        file.write_bytes(b"\xff")
+        assert "was changed" in held(records, right, end=end).why
+        file.unlink()
+        assert "cannot be read" in held(records, right, end=end).why
+
+
+def test_a_graph_file_that_is_changed_while_the_program_runs_gives_no_value(
+    split, tree, glb, stand_in, tmp_path, monkeypatch
+):
+    """Between the writing of the DOT files and the program one of them is changed in its factor. The stand-in has a value
+    for the changed text too: the graph is refused, and the message names the file. When the folder of the set is gone,
+    the next run gives the value."""
+    sm, store = tree
+    _, records = recorded("one_loop_ghost1.json.gz")
+    fields = ("B", "gh_B")
+    recs = class_records(sm, store, fields)
+    victim = min(k for k, r in records.items() if r["id"].startswith("B_gh_B-"))
+    run, touched = glb.GammaLoopBackend._run_chunk, []
+
+    def change(self, chunk, root, *rest):
+        for path in root.glob("*/dots/*.dot"):
+            if not touched and dot_key(path.read_text()) == victim:
+                text, n = re.subn(r'\boverall_factor="([^"]*)"', r'overall_factor="2*(\1)"', path.read_text())
+                assert n == 1
+                path.write_text(text)
+                stand_in.serve({**records, dot_key(text): records[victim]})
+                touched.append(path)
+        return run(self, chunk, root, *rest)
+
+    monkeypatch.setattr(glb.GammaLoopBackend, "_run_chunk", change)
+    backend = backend_for(glb, tree, stand_in, tmp_path, [fields], records)
+    with pytest.raises(glb.IncompleteClass, match="SetRefused") as info:
+        backend.prepare_many(recs, sm)
+    (path,) = touched
+    ((_, _, outcomes),) = info.value.graphs
+    assert any(str(path) in o.detail and "was changed" in o.detail for o in outcomes)
+    again = backend_for(glb, tree, stand_in, tmp_path, [fields], records)
+    with pytest.raises(glb.IncompleteClass, match="SetRefused"):
+        again.prepare_many(recs, sm)
+    shutil.rmtree(path.parents[1])
+    again = backend_for(glb, tree, stand_in, tmp_path, [fields], records)
+    assert len(again.prepare_many(recs, sm)) == len(recs) and not again.incomplete()
 
 
 def test_record_problem(glb):

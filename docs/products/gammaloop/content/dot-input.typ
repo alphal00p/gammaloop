@@ -306,7 +306,9 @@ changed index-model block is), and the old records stay.
 
 With `bmhv_direct` a run starts on new files, and a stopped run is void and cannot be resumed: a records file, a journal
 or a group file that exists is refused (`DirectRecordsExist`), with or without the flag. Make such a run again on fresh
-paths. If it ended at a graph without a value, its `stopped` line also has the status and the error of that graph and the
+paths. The `started` line of the journal has the SHA-256 of the graph file that `import graphs` has read
+(`graph_file_sha256`; `null` for a graph that came another way, for example from a saved state), so a reader can see whether a file was changed since. If a run
+ended at a graph without a value, its `stopped` line also has the status and the error of that graph and the
 digest and size of the records file (`records_sha256`, `records_bytes`): a program that runs many graphs can note the reason
 from it and go on with the other graphs, but no value is read from such a run.
 
