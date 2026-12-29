@@ -90,8 +90,10 @@ The steps of :meth:`GammaLoopBackend.prepare_many`
    the watchdog stopped it) is not begun again in this run, and a record that it may hold does not count: its graph is
    ``failed`` (``NoRecord``); a rerun makes such a set afresh, its DOT file first. One place decides whether a set is
    finished and whether its files are the ones that the run wrote, :func:`read_set`; files that are not are refused
-   (``SetRefused``) and left as they are. Every record is checked (:func:`record_problem`: schema, binary, run fields,
-   ``loops``, key form, the certificate of its constant, the engine's checks).
+   (``SetRefused``) and left as they are. One run works in ``sets`` at a time: a second one, or one that finds a
+   ``gammaloop`` process that a dead run has left behind, is refused before it changes a set (:func:`_folder_lock`);
+   it does not wait. Every record is checked (:func:`record_problem`: schema, binary, run fields, ``loops``, key form,
+   the certificate of its constant, the engine's checks).
 4. Translation (watched worker processes): every key of every ``ok`` record, once per diagram; the
    coefficients of the diagrams of one component tuple and one multiplet-level key are added.
 
@@ -104,6 +106,8 @@ for another.
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
+import fcntl
 import hashlib
 import json
 import multiprocessing
@@ -113,7 +117,7 @@ import signal
 import subprocess
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from multiprocessing.connection import wait as _wait
 from pathlib import Path
@@ -443,6 +447,7 @@ def run_gammaloop(
     stall: float | None = None,
     timeout: float | None = None,
     poll: float = 2.0,
+    pass_fds: Sequence[int] = (),
 ) -> int:
     """Run ``commands`` (each a command of ``gammaloop run``) in one process of ``binary`` with the private state
     directory ``state`` (deleted first by ``--clean-state``), output and errors appended to ``log``; the exit status.
@@ -452,7 +457,7 @@ def run_gammaloop(
     (``RAYON_NUM_THREADS=1``; parallelism comes from several processes) in its own process group. Watchdog: with
     ``stall``, the process group is killed when none of ``journals`` (the journals of its records files) has changed
     for ``stall`` seconds; with ``timeout``, when the call has run for ``timeout`` seconds; the status is then
-    ``_STALLED`` and the log says so."""
+    ``_STALLED`` and the log says so. ``pass_fds``: open files that the process holds too (:func:`_folder_lock`)."""
     env = dict(os.environ, RAYON_NUM_THREADS="1")
     card = Path(log).with_name(Path(log).name + ".commands.toml")
     card.write_text(run_card([*commands, "quit"]))
@@ -471,6 +476,7 @@ def run_gammaloop(
             stdin=subprocess.DEVNULL,
             env=env,
             start_new_session=True,
+            pass_fds=pass_fds,
         )
         if stall is not None:
             poll = min(poll, max(0.2, stall / 4))
@@ -646,6 +652,32 @@ def read_set(path: Path | str, ids: Sequence[str]) -> GraphSet:
     if any(record.get("status") != "ok" for record in records.values()):
         return refused("a finished run with a record that is not ok")
     return GraphSet("finished", records)
+
+
+@contextlib.contextmanager
+def _folder_lock(sets: Path, note: Callable[[str], None]) -> Iterator[tuple[int, ...]]:
+    """The folder ``sets`` for one run alone, by a lock on the file ``lock`` in it: another process, or another
+    back-end of this one, that works in the folder is a :class:`GammaLoopError`. What the ``with`` statement gives is
+    the open file, for the processes that the run starts (:func:`run_gammaloop`, ``pass_fds``): the lock is held until
+    the last of them has ended, also when this process has died before. The file itself says nothing and stays. Where it
+    cannot be made or locked (a folder that is only read, a file system without locks), ``note`` gets the reason, the
+    run goes on and nothing is given."""
+    held: tuple[int, ...] = ()
+    with contextlib.ExitStack() as stack:
+        try:
+            sets.mkdir(parents=True, exist_ok=True)
+            fd = os.open(sets / "lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o666)
+            stack.callback(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = (fd,)
+        except BlockingIOError:
+            raise GammaLoopError(
+                f"{sets}: another run works in this folder, or a program gammaloop that one has left behind. Wait for "
+                "its end, or take another work folder. No set was changed"
+            ) from None
+        except OSError as error:
+            note(f"gammaloop: {sets} is not locked against a second run: {error}")
+        yield held
 
 
 def _left_over(folder: Path) -> tuple[str, list[Path]]:
@@ -1626,13 +1658,11 @@ class GammaLoopBackend(LoopBackend):
                 out.append((label, part))
         return out
 
-    def _run_forest(self, diagrams: Mapping[str, _Diagram], outcomes: dict[str, DiagramOutcome]) -> dict[str, dict]:
-        """Step 3 of the module docstring: the records of every diagram (``{id: record}``); fills ``outcomes`` with
-        the outcome of every diagram (``ok`` for a usable ``ok`` record, before translation)."""
-        if not diagrams:
-            return {}
-        sets = self._sets(diagrams)
-        root = self.workdir / "sets"
+    def _run_sets(
+        self, sets: Sequence[tuple[str, list[str]]], diagrams: Mapping[str, _Diagram], root: Path, lock: Sequence[int]
+    ) -> dict[str, GraphSet]:
+        """What each of ``sets`` in the folder ``root`` holds, after a run of those that are unfinished; ``lock`` is
+        that of :func:`_folder_lock`."""
         held = {label: read_set(root / label / "records.jsonl", ids) for label, ids in sets}
         old: dict[str, list[Path]] = {}
         for label, _ in sets:  # asked for every set before anything is removed
@@ -1664,8 +1694,19 @@ class GammaLoopBackend(LoopBackend):
         self.statistics["chunks"] += len(chunks)
         if chunks:
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunks)) as pool:
-                list(pool.map(lambda chunk: self._run_chunk(chunk, root, settings), chunks))
+                list(pool.map(lambda chunk: self._run_chunk(chunk, root, settings, lock), chunks))
             held.update((label, read_set(root / label / "records.jsonl", ids)) for label, ids in todo)
+        return held
+
+    def _run_forest(self, diagrams: Mapping[str, _Diagram], outcomes: dict[str, DiagramOutcome]) -> dict[str, dict]:
+        """Step 3 of the module docstring: the records of every diagram (``{id: record}``); fills ``outcomes`` with
+        the outcome of every diagram (``ok`` for a usable ``ok`` record, before translation)."""
+        if not diagrams:
+            return {}
+        sets = self._sets(diagrams)
+        root = self.workdir / "sets"
+        with _folder_lock(root, self._note) as lock:
+            held = self._run_sets(sets, diagrams, root, lock)
         out: dict[str, dict] = {}
         for label, ids in sets:
             for gid in ids:
@@ -1691,9 +1732,12 @@ class GammaLoopBackend(LoopBackend):
         """The ghost number of a class, 0 or 1."""
         return sum(self.model.fields[f].ghost_number for f in fields)
 
-    def _run_chunk(self, chunk: Sequence[tuple[str, list[str]]], root: Path, settings: Path) -> None:
+    def _run_chunk(
+        self, chunk: Sequence[tuple[str, list[str]]], root: Path, settings: Path, lock: Sequence[int] = ()
+    ) -> None:
         """One chunk of graph sets in one ``gammaloop`` process at a time (step 3 of the module docstring), started
-        again for the sets that have no records file yet, as long as the last process began one."""
+        again for the sets that have no records file yet, as long as the last process began one. Each process holds
+        ``lock`` too (:func:`_folder_lock`)."""
         name = hashlib.sha256("\n".join(label for label, _ in chunk).encode()).hexdigest()[:16]
         base = self.workdir / "chunks" / name
         base.mkdir(parents=True, exist_ok=True)
@@ -1722,6 +1766,7 @@ class GammaLoopBackend(LoopBackend):
                 base / "gammaloop.log",
                 journals=[root / x / "records.jsonl.journal" for x in labels],
                 stall=self.graph_timeout,
+                pass_fds=lock,
             )
             self.statistics["launches"] += 1
             if rc == _STALLED:

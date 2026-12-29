@@ -38,6 +38,7 @@ package's back-end.
 from __future__ import annotations
 
 import faulthandler
+import fcntl
 import gzip
 import hashlib
 import json
@@ -1408,6 +1409,60 @@ def test_a_set_whose_dot_files_cannot_be_listed_is_refused(split, tree, glb, sta
     assert len(files) == 2 and {p: p.read_bytes() for p in files} == files
 
 
+def test_a_second_run_in_a_work_folder_is_refused(split, tree, glb, stand_in, tmp_path, monkeypatch):
+    """Somebody else holds the lock of a work folder with a set that did not finish: the run is refused before it
+    changes a set or starts a run of one. When the lock is free the same run gives the values, and the binary holds the
+    lock."""
+    recs, records, path = _unfinished(glb, tree, stand_in, tmp_path)
+    sets, held, original = path.parents[2], [], glb.run_gammaloop
+    files = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in sets.rglob("*") if p.is_file()}
+    calls = len(stand_in.calls())
+    with open(sets / "lock", "r+") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        with pytest.raises(glb.GammaLoopError, match="another run works in this folder.*No set was changed"):
+            backend_for(glb, tree, stand_in, tmp_path, [("B", "gh_B")], records).prepare_many(recs, tree[0])
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in sets.rglob("*") if p.is_file()} == files
+    assert len(files) > 3 and len(stand_in.calls()) == calls
+
+    def run(*args, pass_fds=(), **kw):
+        held.extend(os.fstat(fd).st_ino for fd in pass_fds)
+        return original(*args, pass_fds=pass_fds, **kw)
+
+    monkeypatch.setattr(glb, "run_gammaloop", run)
+    again = backend_for(glb, tree, stand_in, tmp_path, [("B", "gh_B")], records)
+    assert len(again.prepare_many(recs, tree[0])) == len(recs) and not again.incomplete()
+    assert held == [(sets / "lock").stat().st_ino]
+
+
+def test_a_binary_that_a_run_left_behind_keeps_the_lock(glb, tmp_path):
+    """A binary that has started another process and ends: this process holds the lock of the folder until its own end,
+    though the run has given it back. Where no lock can be made, a note says so and nothing is held."""
+    sets, go, notes = tmp_path / "sets", tmp_path / "go", []
+    binary = tmp_path / "gammaloop"
+    binary.write_text(f'#!/bin/sh\n(while [ ! -e "{go}" ]; do sleep 0.1; done) &\nexit 0\n')
+    binary.chmod(0o755)
+    try:
+        with glb._folder_lock(sets, notes.append) as lock:
+            assert glb.run_gammaloop(binary, tmp_path / "state", [], tmp_path / "log", timeout=60, pass_fds=lock) == 0
+        with pytest.raises(glb.GammaLoopError, match="that one has left behind"), glb._folder_lock(sets, notes.append):
+            pass
+    finally:
+        go.touch()
+    end = time.monotonic() + 60
+    while True:
+        try:
+            with glb._folder_lock(sets, notes.append) as lock:
+                assert len(lock) == 1
+            break
+        except glb.GammaLoopError:
+            assert time.monotonic() < end, "the lock is still held after the end of the process"
+            time.sleep(0.1)
+    assert notes == [] and (sets / "lock").read_bytes() == b""
+    (tmp_path / "other" / "lock").mkdir(parents=True)
+    with glb._folder_lock(tmp_path / "other", notes.append) as lock:
+        assert lock == () and len(notes) == 1 and "is not locked against a second run" in notes[0]
+
+
 @pytest.mark.parametrize("what", ["linked dots", "linked set", "dots is a file", "a DOT entry is a folder"])
 def test_a_set_whose_folder_is_no_plain_folder_is_refused(what, split, tree, glb, stand_in, tmp_path):
     """The set that did not finish has a folder that no run makes: the next run refuses its graph by name, calculates
@@ -1664,7 +1719,7 @@ def test_a_rerun_does_not_depend_on_the_number_of_processes(split, tree, glb, st
     v1 = values(first)
     calls = len(stand_in.calls())
     assert calls == 3 and first.statistics["chunks"] == 3
-    assert len(list((tmp_path / "work" / "sets").iterdir())) == first.statistics["diagrams"]  # one graph in each set
+    assert len(list((tmp_path / "work" / "sets").glob("*/dots"))) == first.statistics["diagrams"]  # one graph in each
     again = backend_for(glb, tree, stand_in, tmp_path, classes, records, processes=1)
     assert values(again) == v1 and len(stand_in.calls()) == calls
     path = sorted((tmp_path / "work" / "sets").glob("*/records.jsonl"))[0]
