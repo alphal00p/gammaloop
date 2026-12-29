@@ -24,7 +24,7 @@ import sympy
 from test_class_results import SELECTION
 
 from hepkit_renorm.backend import BookkeepingError
-from hepkit_renorm.class_results import ClassComputer, physical_samples
+from hepkit_renorm.class_results import ClassComputer, ClassResult, GraphResult, physical_samples
 from hepkit_renorm.exact import default_field
 from hepkit_renorm.fingerprint import Fingerprinter
 from hepkit_renorm.laurent import BREAKING, POLE, Constants, Laurent, NonLocalReadout, Readout
@@ -146,6 +146,30 @@ def test_a_sum_with_data_that_are_not_exact_holds_no_key_of_one_term_alone():
                 if not one_exact:
                     with pytest.raises(BookkeepingError, match="exact data"):
                         total.coefficient(0, 0)
+
+
+def test_compare_sees_a_transcendental_part(sm):
+    """``ClassResult.compare`` with zero is false for ``8 zeta3`` at ``(0, 1)`` and for ``8 L`` at ``(0, 0)``, where the
+    rational part is zero, and true at a key that has no such part. Two graphs whose parts cancel are zero."""
+    fp = Fingerprinter(sm, seed=5)
+    fields = ("H", "Hdag")
+    samples = fp.samples(list(fields), 1, 3)
+
+    def result(*data):
+        graphs = [GraphResult(f"g{n}", Fraction(1), 1, 0, lau) for n, lau in enumerate(data)]
+        return ClassResult(fields, 0, 2, samples, fp, graphs)
+
+    zero = np.zeros(1, dtype=np.int64)
+    zeta3 = _lau({(0, 1): 0}, exact=True, trans={"zeta3": {(0, 1): 8}})
+    logarithm = _lau({(0, 0): 0}, exact=True, trans={"L": {(0, 0): 8}})
+    assert not result(zeta3).compare(zero, 0, 1) and result(zeta3).compare(zero, 0, 0)
+    assert not result(logarithm).compare(zero, 0, 0) and result(logarithm).compare(zero, 0, 1)
+    assert not result(zeta3, logarithm).compare(zero, 0, 1)
+    for one, key in ((zeta3, (0, 1)), (logarithm, (0, 0))):
+        assert result(one, one.scale(-1)).compare(zero, *key)
+        three = _lau({key: 3}, exact=True)
+        assert result(one, three, one.scale(-1)).compare(zero + 3, *key)
+        assert not result(one, three).compare(zero + 3, *key) and not result(three).compare(zero, *key)
 
 
 def test_a_coefficient_is_refused_where_its_readout_is():
