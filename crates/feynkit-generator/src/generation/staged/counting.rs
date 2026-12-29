@@ -4,18 +4,16 @@
 //! it has no cut, sewn-pair or mirror filter, charge-conjugation repair keeps the generator's
 //! rules, and those already passed the vertex restrictions. What [`crate::Request::count`] reads
 //! from it is the automorphism order of the compact assignment, the multiplicity of its
-//! interchangeable legs, its coupling orders and the Grassmann sign of its prepared input. When
-//! every rule joins anticommuting lines pairwise and in flow (one incoming and one outgoing
-//! anticommuting stub, or none: [`feynkit_model::VertexRule::has_graph_sign`]), and every
-//! anticommuting leg is a directed particle or antiparticle, those lines neither branch nor end
-//! inside the graph, so preparation raises no fermion-flow error and [`FieldLines`] reads the sign
-//! from the compact assignment as it does from a prepared graph. Other requests count through
-//! physical preparation.
+//! interchangeable legs, its coupling orders and the Grassmann sign of its prepared input.
+//! [`FieldLines`] reads this sign from the compact assignment as it does from a prepared graph if
+//! preparation refuses no rule ([`feynkit_model::VertexRule::has_graph_sign`] and a limit of the
+//! fermion loops) and every anticommuting leg is a directed particle or antiparticle. Other
+//! requests count through physical preparation.
 
 use super::{
     BTreeMap, BigInt, BigRational, CompactDiagram, Counts, ExternalLabel, GenerationError,
-    GenerationReport, GenerationType, LoopCounts, Model, OrderClasses, ParticleId, PreparedSearch,
-    Request, Run, Stage,
+    GenerationReport, GenerationType, Generator, LoopCounts, OrderClasses, ParticleId,
+    ParticleStub, PreparedSearch, Request, Run, Stage,
 };
 use crate::generation::fermion_sign::{ExternalOrder, FieldLines};
 use linnet::half_edge::involution::Flow;
@@ -31,9 +29,11 @@ struct Bucket {
 /// Counts of the assignments of one search; see the module documentation.
 pub(super) struct Counter<'a> {
     search: &'a PreparedSearch,
-    model: &'a Model,
+    generator: &'a Generator,
     /// Per particle index: whether the particle anticommutes.
     anticommuting: Vec<bool>,
+    /// Whether some rule is a contact.
+    contacts: bool,
     /// Whether some rule has anticommuting stubs; otherwise every sign is positive.
     signed: bool,
     /// Whether the external line ordering enters the sign.
@@ -44,14 +44,17 @@ pub(super) struct Counter<'a> {
     buckets: BTreeMap<(BTreeMap<String, usize>, usize, u128), Bucket>,
     // Reused for every assignment.
     lines: FieldLines,
+    /// The node of every vertex, the first one of a contact.
+    nodes: Vec<usize>,
 }
 
 impl<'a> Counter<'a> {
     /// The counter of `search`, or `None` when its request counts through preparation.
     pub(super) fn new(
         search: &'a PreparedSearch,
-        model: &'a Model,
+        generator: &'a Generator,
     ) -> Result<Option<Self>, GenerationError> {
+        let model = &*generator.model;
         let request = &search.request;
         if request.kind != GenerationType::Amplitude
             || request.has_pruning_hooks()
@@ -65,21 +68,32 @@ impl<'a> Counter<'a> {
             .iter()
             .map(|particle| particle.is_anticommutating())
             .collect::<Vec<_>>();
+        let external_ordering = search.resolved.orders_external_fermions();
+        let mut contacts = false;
         let mut signed = false;
         for (&rule, stubs) in search.signatures.rules.iter().zip(&search.signatures.stubs) {
-            if !model.vertex_rule_by_id(rule)?.has_graph_sign(model)? {
+            let definition = model.vertex_rule_by_id(rule)?;
+            if !definition.has_graph_sign(model)?
+                || generator.evades_loop_limit(request, definition)?
+            {
                 return Ok(None);
             }
+            contacts |= generator.cache.stars.rule(rule).contact().len() > 0;
             for stub in stubs {
                 let particle = model.particle_by_id(stub.field)?;
-                if anticommuting[stub.field.index()] != anticommuting[particle.antiparticle.index()]
+                let anticommutes = anticommuting[stub.field.index()];
+                if anticommutes != anticommuting[particle.antiparticle.index()]
+                    || anticommutes && stub.flow.is_none()
                 {
                     return Ok(None);
                 }
-                signed |= anticommuting[stub.field.index()];
+                signed |= anticommutes;
             }
         }
-        let external_ordering = search.resolved.orders_external_fermions();
+        // Preparation refuses a contact if the external fermions are not ordered.
+        if contacts && !external_ordering {
+            return Ok(None);
+        }
         for (label, stub) in search.externals.legs() {
             let particle = model.particle_by_id(stub.field)?;
             if anticommuting[stub.field.index()] != anticommuting[particle.antiparticle.index()] {
@@ -112,14 +126,16 @@ impl<'a> Counter<'a> {
         });
         Ok(Some(Self {
             search,
-            model,
+            generator,
             anticommuting,
+            contacts,
             signed,
             external_ordering,
             multiplicity: search.externals.interchangeable_leg_permutations()?.into(),
             rule_orders,
             buckets: BTreeMap::new(),
             lines: FieldLines::default(),
+            nodes: Vec::new(),
         }))
     }
 
@@ -232,11 +248,39 @@ impl<'a> Counter<'a> {
         &mut self,
         compact: &CompactDiagram<ParticleId, ExternalLabel>,
     ) -> Result<bool, GenerationError> {
-        self.lines.reset(compact.rules().len());
+        let rules = compact.rules();
+        self.lines.reset(rules.len());
+        self.nodes.clear();
+        self.nodes.extend(0..rules.len());
+        let model = &*self.generator.model;
+        let stars = &self.generator.cache.stars;
+        let rule = |rule: u32| self.search.signatures.rules[rule as usize];
+        if self.contacts {
+            stars.check_odd_contacts(rules.iter().copied().map(rule), model)?;
+            for (node, &local) in self.nodes.iter_mut().zip(rules) {
+                let contact = stars.rule(rule(local)).contact();
+                if contact.len() > 0 {
+                    *node = self.lines.contact(contact);
+                }
+            }
+        }
+        // The node of a leg of a vertex. The nodes of contacts follow those of all vertices.
+        let node = |vertex: usize, field: ParticleId, flow: Option<Flow>| {
+            let first = self.nodes[vertex];
+            if first < rules.len() {
+                return first;
+            }
+            let leg = stars
+                .rule(rule(rules[vertex]))
+                .contact_leg(&ParticleStub { field, flow });
+            first + leg.expect("a contact has every anticommuting leg of its vertex")
+        };
         for edge in compact.edges() {
             let stub = edge.stub.expect("a complete diagram assigns every edge");
             if self.anticommuting[stub.field.index()] {
                 let [left, right] = edge.vertices;
+                let left = node(left, *stub.field, stub.flow);
+                let right = node(right, *stub.field, stub.flow.map(|flow| -flow));
                 self.lines.join(left, right);
             }
         }
@@ -248,11 +292,13 @@ impl<'a> Counter<'a> {
                 let ExternalLabel::Exact { index, .. } = *label else {
                     unreachable!("ordered anticommuting legs are labelled exactly")
                 };
-                let mut particle = self.model.particle_by_id(*stub.field)?;
+                let mut particle = model.particle_by_id(*stub.field)?;
                 if stub.flow == Some(Flow::Source) {
-                    particle = self.model.particle_by_id(particle.antiparticle)?;
+                    particle = model.particle_by_id(particle.antiparticle)?;
                 }
-                self.lines.external(vertex, index, particle);
+                let node = node(vertex, *stub.field, stub.flow);
+                // A leg without a direction counts through preparation.
+                self.lines.external(node, index, particle, false);
             }
         }
         let signs = self.lines.signs(ExternalOrder::Process)?;
@@ -291,7 +337,9 @@ mod tests {
     use crate::generation::Generator;
     use crate::generation::cases::Case;
     use crate::{Classes, Loops, Orders, Process, Symmetrize, TopologyRules};
+    use feynkit_model::Model;
     use num_bigint::BigUint;
+    use serde_json::{Value, json};
     use std::sync::Arc;
 
     /// The counts of `request` read from its assignments, when it has them, and through
@@ -299,7 +347,7 @@ mod tests {
     fn counts(model: &Arc<Model>, request: &Request, run: &Run) -> (Option<Counts>, Counts) {
         let generator = Generator::new(Arc::clone(model));
         let search = generator.search(request, run.classes).unwrap();
-        let fast = Counter::new(&search, &generator.model)
+        let fast = Counter::new(&search, &generator)
             .unwrap()
             .map(|counter| counter.count(request, run).unwrap());
         let prepared = request.count_prepared(&generator, &search, run).unwrap();
@@ -353,6 +401,39 @@ mod tests {
             let case = Case::named(name);
             let model = Arc::new(case.model());
             check(name, &model, &case.request(&model), fast_path);
+        }
+    }
+
+    /// Quantum electrodynamics in version 2 with a contact of an electron and a muon line.
+    fn contact_model() -> Arc<Model> {
+        let mut definition: Value = serde_json::from_str(&Model::qed().to_json().unwrap()).unwrap();
+        definition["schema_version"] = json!(2);
+        (definition["lorentz_structures"].as_array_mut().unwrap()).push(json!({
+            "name": "LINES", "spins": [2, 2, 2, 2], "structure": "Identity(1,2)*Identity(3,4)"
+        }));
+        let rules = definition["vertex_rules"].as_array_mut().unwrap();
+        for rule in rules.iter_mut() {
+            rule["grassmann_order"] = json!([0, 1]);
+        }
+        let coupling = rules[0]["couplings"].clone();
+        rules.push(json!({
+            "name": "EM", "particles": ["e+", "e-", "mu+", "mu-"],
+            "grassmann_order": [0, 1, 2, 3], "color_structures": ["1"],
+            "lorentz_structures": ["LINES"], "couplings": coupling
+        }));
+        Arc::new(Model::from_json(&definition.to_string()).unwrap())
+    }
+
+    #[test]
+    fn assignment_counts_include_contacts_of_different_legs() {
+        for (process, loops) in [
+            (Process::new(["e-", "mu-"], ["e-", "mu-"]), 2),
+            (Process::new(["e-", "e+"], ["mu-", "mu+"]), 1),
+            (Process::new(["e-"], ["e-"]), 2),
+            (Process::new(["a"], ["a"]), 2),
+        ] {
+            let request = process.amplitude(Loops::total(0..=loops));
+            check("contact", &contact_model(), &request, true);
         }
     }
 

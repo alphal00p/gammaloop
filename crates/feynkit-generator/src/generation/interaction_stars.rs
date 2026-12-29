@@ -29,6 +29,9 @@ pub(super) struct RulePorts {
     conjugate: Option<Vec<ParticleStub>>,
     cp_candidates: OnceLock<Vec<VertexRuleId>>,
     slots: RwLock<HashMap<Vec<ParticleStub>, Box<[usize]>>>,
+    /// The slots of the anticommuting legs in the reference order of a rule at which every one of
+    /// them ends a line. Empty for a rule that continues at most one line.
+    contact: Vec<usize>,
 }
 
 /// Scratch incidence, reused across a diagram's vertices. Both ends of a loop
@@ -37,6 +40,13 @@ pub(super) struct RulePorts {
 pub(super) struct InteractionStar {
     legs: Vec<NumeratorHalfEdge>,
     stubs: Vec<ParticleStub>,
+}
+
+impl InteractionStar {
+    /// The legs with their stubs.
+    pub(super) fn legs(&self) -> impl Iterator<Item = (&ParticleStub, &NumeratorHalfEdge)> {
+        self.stubs.iter().zip(&self.legs)
+    }
 }
 
 impl InteractionStars {
@@ -138,12 +148,23 @@ impl InteractionStars {
                         signature.sort();
                         signature
                     });
+                let mut contact = Vec::new();
+                // A file of version 1 does not state the order of the legs, and its rules
+                // continue the lines through them.
+                if model.schema_version() > 1 {
+                    contact = (rule.reference_order(model)).expect("validated particles");
+                    let flows = contact.iter().map(|&slot| ports[slot].stub.flow);
+                    if flows.eq([Some(Flow::Source), Some(Flow::Sink)]) {
+                        contact.clear();
+                    }
+                }
                 RulePorts {
                     ports,
                     signature,
                     conjugate,
                     cp_candidates: OnceLock::new(),
                     slots: RwLock::default(),
+                    contact,
                 }
             })
             .collect();
@@ -159,8 +180,39 @@ impl InteractionStars {
             .ok_or(GenerationError::UndeclaredGhostCpPartner { particle: id })
     }
 
+    /// The particle that a beam or a cut has in the mirror image of a graph in place of `id`: the
+    /// image has the CP partner of the field of the line, and the exchange of the two sides then
+    /// conjugates it. So it is `id` itself for every particle but a ghost, whose ghost number CP
+    /// keeps. `None` for a ghost without a CP partner.
+    pub(super) fn mirror_particle(&self, id: ParticleId, model: &Model) -> Option<ParticleId> {
+        let field = self.incoming[id.index()].field;
+        let image = self.cp_particles[field.index()]?;
+        Some(if field == id {
+            model.particles()[image.index()].antiparticle
+        } else {
+            image
+        })
+    }
+
     pub(super) fn rule(&self, id: VertexRuleId) -> &RulePorts {
         &self.rules[id.index()]
+    }
+
+    /// Refuse several vertices with an odd number of anticommuting legs among `rules`, the rules
+    /// of all vertices of a graph. The exchange of two such vertices changes the sign.
+    pub(super) fn check_odd_contacts(
+        &self,
+        rules: impl Iterator<Item = VertexRuleId>,
+        model: &Model,
+    ) -> Result<(), GenerationError> {
+        let mut odd = rules.filter(|&rule| self.rule(rule).contact.len() % 2 == 1);
+        let (Some(first), Some(second)) = (odd.next(), odd.next()) else {
+            return Ok(());
+        };
+        let rules = ([first, second].into_iter().chain(odd))
+            .map(|rule| Ok(model.vertex_rule_by_id(rule)?.name.clone()))
+            .collect::<Result<_, GenerationError>>()?;
+        Err(GenerationError::SeveralOddVertices { rules })
     }
 
     pub(super) fn read(
@@ -292,6 +344,18 @@ impl RulePorts {
                 .name
                 .clone(),
         })
+    }
+
+    /// The anticommuting legs of a contact in reference order, by whether each is a conjugate
+    /// field. Empty for any other rule.
+    pub(super) fn contact(&self) -> impl ExactSizeIterator<Item = bool> {
+        (self.contact.iter()).map(|&slot| self.ports[slot].stub.flow == Some(Flow::Source))
+    }
+
+    /// The place of the leg with this stub among the legs of [`Self::contact`], which are all
+    /// different in a graph that has a sign.
+    pub(super) fn contact_leg(&self, stub: &ParticleStub) -> Option<usize> {
+        (self.contact.iter()).position(|&slot| self.ports[slot].stub == *stub)
     }
 
     pub(super) fn spin_color(&self, slot: usize) -> (i64, i64) {

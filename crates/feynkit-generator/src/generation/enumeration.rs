@@ -338,6 +338,7 @@ impl VertexSignatures {
         };
         let (minimum, maximum) = options.topology.fermion_loops.bounds();
         if minimum != 0 || maximum.is_some() {
+            // A graph whose lines branch passes every limit. Preparation refuses it.
             query = query.count(
                 Countable::ClosedLines(fermions()),
                 (

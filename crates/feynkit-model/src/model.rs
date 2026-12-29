@@ -944,19 +944,22 @@ impl VertexRule {
 
     /// Whether the fermion sign of a graph with this rule is defined.
     ///
-    /// That sign counts closed lines and orders open ones, so the rule must continue at most one
-    /// line of anticommuting fields and direct it: it has no anticommuting leg, or exactly one
-    /// antiparticle and one particle, neither of them self-conjugate. In a model of version 2 the
-    /// generator refuses a graph with any other rule. In a model of version 1 it does not refuse
-    /// a graph for this reason.
+    /// A rule of a model file of version 2 states the order of its anticommuting legs, so they
+    /// may be any different fields except a fermion that is its own antiparticle. Two equal legs
+    /// have two assignments to the edges of a graph with opposite signs, and which end of the
+    /// line of a self-conjugate fermion is the conjugate one is not decided by the rule. A rule of
+    /// version 1 does not state the order. It has a sign if it continues at most one line and
+    /// directs it: it has no anticommuting leg, or exactly one antiparticle and one particle,
+    /// neither of them self-conjugate.
     ///
-    /// The sign is computed along lines that run from an antiparticle leg to a particle leg. For
-    /// two self-conjugate legs, nothing here fixes the direction of the line and the matching form
-    /// of the spinor structure.
+    /// This is a statement about one rule. In a model of version 2 the generator refuses a graph
+    /// with a rule for which it is false, and also a graph with several vertices that have an odd
+    /// number of anticommuting legs. In a model of version 1 it does not refuse a graph for one of
+    /// these reasons.
     ///
     /// A graph that is written by hand is not refused for its fermion sign: it states its own
     /// overall factor, or has the factor 1. The fermion sign in this factor is the one for the
-    /// fixed order of every rule, see [`Self::coupling_sign`], and not for the order that a rule
+    /// [reference order](Self::reference_order) of every rule, and not for the order that a rule
     /// states. FeynKit puts [`Self::coupling_sign`] into each vertex that it builds. In a vertex
     /// numerator you supply yourself, multiply each coupling taken from a rule by that rule's
     /// [`Self::coupling_sign`] once.
@@ -977,6 +980,17 @@ impl VertexRule {
     /// Another model is not noticed otherwise.
     pub fn has_graph_sign(&self, model: &Model) -> Result<bool, ModelError> {
         let legs = self.anticommuting_legs(model)?;
+        if model.schema_version() > 1 {
+            let mut different = BTreeSet::new();
+            for (position, leg) in legs {
+                let id = self.particles[position];
+                let own = leg == AnticommutingLeg::SelfConjugate;
+                if own && model.particle_by_id(id)?.is_fermion() || !different.insert(id) {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
         Ok(legs.is_empty()
             || legs.len() == 2
                 && legs.values().any(|leg| *leg == AnticommutingLeg::Particle)

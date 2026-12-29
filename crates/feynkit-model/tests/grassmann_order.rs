@@ -261,14 +261,34 @@ fn the_factor_is_the_sign_of_the_permutation_to_the_reference_order() {
 }
 
 #[test]
-fn a_graph_sign_needs_one_antiparticle_and_one_particle() {
-    for model in [definition(), version_2()].map(|definition| read(&definition).unwrap()) {
+fn a_graph_sign_needs_the_order_of_the_legs_and_different_directed_fermions() {
+    // MIXED, NEUTRAL, THREE and ONE have a leg of the fermion that is its own antiparticle, and
+    // SAME and FOUR have two equal legs.
+    let line = ["PAIR", "SWAPPED", "GHOSTS", "NONE"];
+    let mut version_1 = definition();
+    (version_1["lorentz_structures"].as_array_mut().unwrap())
+        .push(json!({"name": "FUFU", "spins": [2, -1, 2, -1], "structure": "Identity(1,3)"}));
+    (version_1["vertex_rules"].as_array_mut().unwrap()).push(json!({
+        "name": "DIFFERENT", "particles": ["e+", "c~", "e-", "c"], "color_structures": ["1"],
+        "lorentz_structures": ["FUFU"], "couplings": [["GC"]]
+    }));
+    let mut version_2 = self::version_2();
+    for key in ["lorentz_structures", "vertex_rules"] {
+        let added = version_1[key].as_array().unwrap().last().unwrap().clone();
+        version_2[key].as_array_mut().unwrap().push(added);
+    }
+    rule_of(&mut version_2, "DIFFERENT")["grassmann_order"] = json!([0, 1, 2, 3]);
+    // Without an order, only the line of one antiparticle and one particle has a sign.
+    for (definition, expected) in [
+        (version_1, line.to_vec()),
+        (version_2, [&line[..], &["DIFFERENT"]].concat()),
+    ] {
+        let model = read(&definition).unwrap();
         let supported = (model.vertex_rules().iter())
             .filter(|rule| rule.has_graph_sign(&model).unwrap())
             .map(|rule| rule.name.as_str())
             .collect::<Vec<_>>();
-        // MIXED has a self-conjugate leg, which is neither of the two.
-        assert_eq!(supported, ["PAIR", "SWAPPED", "GHOSTS", "NONE"]);
+        assert_eq!(supported, expected);
     }
 }
 

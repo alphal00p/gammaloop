@@ -5,11 +5,12 @@
 //! version 2 file can state it. The tests of the rule with four fermions and of the Standard
 //! Model file say themselves what they compare.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use feynkit_generator::{
     Classes, Cuts, FeynmanDiagramRulesExt, GenerationError, GraphGroupingOptions, Grouping, Loops,
-    NumeratorOptions, Process, Request, Restrict, Run, Symmetrize, TopologyRules,
+    NumeratorOptions, Orders, Process, Request, Restrict, Run, Symmetrize, TopologyRules,
 };
 use feynkit_graph::{DotDiagram, FeynmanDiagram, expressions};
 use feynkit_model::Model;
@@ -203,21 +204,27 @@ fn same_model(particle_first: &[&str], writing: Writing) -> Arc<Model> {
 
 /// The interactions of [`version_1`] and rules whose anticommuting legs are not one
 /// antiparticle and one particle.
-fn with_unsupported_rules(version: u32) -> Arc<Model> {
+fn with_other_rules(version: u32) -> Arc<Model> {
     let mut definition = definition();
-    // A self-conjugate fermion.
-    let mut chi = definition["particles"][2].clone();
-    for (key, value) in [("name", "x"), ("antiname", "x")] {
-        chi[key] = json!(value);
+    // A fermion and a ghost that are their own antiparticles.
+    for (index, name, pdg_code) in [(2, "x", 9000012), (11, "k", 9000013)] {
+        let mut particle = definition["particles"][index].clone();
+        for (key, value) in [("name", name), ("antiname", name)] {
+            particle[key] = json!(value);
+        }
+        particle["pdg_code"] = json!(pdg_code);
+        (definition["particles"].as_array_mut().unwrap()).push(particle);
     }
-    chi["pdg_code"] = json!(9000012);
-    definition["particles"].as_array_mut().unwrap().push(chi);
     let structures = definition["lorentz_structures"].as_array_mut().unwrap();
-    structures.push(json!({"name": "FSV", "spins": [2, 1, 3], "structure": "1"}));
-    structures.push(json!({"name": "FFF", "spins": [2, 2, 2], "structure": "1"}));
-    structures.push(
-        json!({"name": "FFFF", "spins": [2, 2, 2, 2], "structure": "Identity(1,2)*Identity(3,4)"}),
-    );
+    for (name, spins, structure) in [
+        ("FSV", vec![2, 1, 3], "1"),
+        ("FFF", vec![2, 2, 2], "1"),
+        ("FFFF", vec![2, 2, 2, 2], "Identity(1,2)*Identity(3,4)"),
+        ("UUS", vec![-1, -1, 1], "1"),
+        ("FFP", vec![2, 2, 1], "C(1,2)"),
+    ] {
+        structures.push(json!({"name": name, "spins": spins, "structure": structure}));
+    }
     let rules = definition["vertex_rules"].as_array_mut().unwrap();
     for (name, particles, lorentz) in [
         // One leg.
@@ -234,8 +241,14 @@ fn with_unsupported_rules(version: u32) -> Arc<Model> {
         ("TWO", vec!["e-", "e-", "h"], "FFS"),
         // Three legs.
         ("THREE", vec!["e+", "e-", "x"], "FFF"),
+        ("BAR_K", vec!["c~", "k", "h"], "UUS"),
+        ("K", vec!["k", "c", "h"], "UUS"),
         // Two lines.
         ("FOUR", vec!["e+", "e-", "mu+", "mu-"], "FFFF"),
+        // Two different particles, and two equal ones with a structure whose sign changes if the
+        // fields are exchanged. That of FFS does not change.
+        ("HEAD_ON", vec!["e-", "mu-", "h"], "FFP"),
+        ("ANTISYMMETRIC", vec!["mu-", "mu-", "h"], "FFP"),
     ] {
         rules.push(json!({
             "name": name, "particles": particles, "color_structures": ["1"],
@@ -442,6 +455,23 @@ fn left_right_symmetrization_with_conjugate_rules_in_different_writings() {
         }
     }
     assert_eq!(counts, [4, 4, 4, 4, 3, 3, 3, 3]);
+}
+
+#[test]
+fn the_plan_names_the_condition_for_mirror_images_in_version_2() {
+    let request = cross_section(["e-", "e+"], ["mu-", "mu+"], 1, &["EA", "MA"])
+        .with_cuts(Cuts::new().with_symmetrize_left_right(true));
+    let always = "one global exchange of every sewn initial pair; canonical representatives merge \
+                  with summed multiplicities";
+    let condition = "; an image is used only if it is a graph of the same request";
+    for (version, expected) in [(1, always.to_owned()), (2, format!("{always}{condition}"))] {
+        let plan = request.explain(&with_other_rules(version)).unwrap();
+        let quotient = (plan.criteria.iter())
+            .filter(|criterion| criterion.criterion == "left/right quotient")
+            .map(|criterion| criterion.effective.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(quotient, [expected], "version {version}");
+    }
 }
 
 #[test]
@@ -670,101 +700,227 @@ fn external_ghosts_that_are_their_own_antiparticles() {
 }
 
 #[test]
+fn a_limit_of_fermion_loops_refuses_only_graphs_with_a_vertex_of_two_lines() {
+    let model = with_other_rules(2);
+    let run = Run::default().threads(1);
+    let limited = |request: Request, loops: usize| {
+        let topology = TopologyRules::new().with_self_loops(false);
+        request.with_topology(topology.with_fermion_loops(loops..=loops))
+    };
+    // No graph of the first four requests can contain FOUR.
+    for (request, graphs) in [
+        (
+            limited(amplitude(["e-", "e+"], ["a"], 0, &["EA", "FOUR"]), 0)
+                .with_orders(Orders::new().exact("QED", 1)),
+            Some(1),
+        ),
+        (
+            limited(amplitude(["e-", "e+"], ["a", "a"], 0, &["EA", "FOUR"]), 0),
+            Some(2),
+        ),
+        (
+            limited(amplitude(["a"], ["a"], 1, &["EA", "MA", "FOUR"]), 1),
+            Some(2),
+        ),
+        (
+            limited(amplitude(["a"], ["a"], 1, &["EA", "MA", "FOUR"]), 0),
+            Some(0),
+        ),
+        // The line of e and that of m meet at FOUR.
+        (
+            limited(amplitude(["a"], ["a"], 2, &["EA", "MA", "FOUR"]), 2),
+            None,
+        ),
+        (
+            limited(amplitude(["e-", "e+"], ["mu-", "mu+"], 0, &["FOUR"]), 0),
+            None,
+        ),
+    ] {
+        // A hook without an effect changes nothing.
+        for request in [request.clone(), request.select(|_| true)] {
+            assert!(request.explain(&model).is_ok(), "{request:?}");
+            let counted = (request.count(Arc::clone(&model), &run))
+                .map(|counts| counts.diagrams.to_string())
+                .map_err(|error| error.to_string());
+            let generated = (request.generate(Arc::clone(&model), &run))
+                .map(|set| set.len().to_string())
+                .map_err(|error| error.to_string());
+            assert_eq!(generated, counted, "{request:?}");
+            match (counted, graphs) {
+                (Ok(counted), Some(graphs)) => assert_eq!(counted, graphs.to_string()),
+                (Err(error), None) => {
+                    for part in ["'FOUR'", "fermion loops", "more than two fermion legs"] {
+                        assert!(error.contains(part), "{part}: {error}");
+                    }
+                }
+                (counted, _) => panic!("{request:?}: {counted:?}"),
+            }
+        }
+    }
+}
+
+#[test]
 fn version_2_refuses_a_graph_whose_sign_is_not_defined() {
     let run = Run::default().threads(1);
-    let version_1 = with_unsupported_rules(1);
-    let version_2 = with_unsupported_rules(2);
-    for (request, rules, legs) in [
-        // The two rules with one leg are joined by a line.
+    let version_1 = with_other_rules(1);
+    let version_2 = with_other_rules(2);
+    let four = amplitude(["e-", "mu-"], ["e-", "mu-"], 0, &["FOUR"]);
+    let several = [r#""ONE_BAR""#, r#""ONE""#, "cross section always has"];
+    let own = ["its own antiparticle", "'k'", "propagates or is a beam"];
+    for (request, parts) in [
+        // Two vertices with one leg, joined by a line, and on the two sides of a cut.
         (
             amplitude(["h", "a"], ["h", "a"], 0, &["ONE_BAR", "ONE"]),
-            ["ONE_BAR", "ONE"],
-            [vec!["e+"], vec!["e-"]],
+            several,
         ),
-        // The self-conjugate leg is inside an open line and inside a loop.
+        (
+            cross_section(["e-"], ["h", "a"], 1, &["ONE_BAR", "ONE"]),
+            several,
+        ),
+        // A fermion that is its own antiparticle, inside an open line, in a loop and outside.
         (
             amplitude(["e-", "h"], ["e-", "h"], 0, &["BAR_CHI", "CHI"]),
-            ["BAR_CHI", "CHI"],
-            [vec!["e+", "x"], vec!["x", "e-"]],
+            ["vertex rule", "\"x\"", "its own antiparticle"],
         ),
         (
             amplitude(["h"], ["h"], 1, &["BAR_CHI", "CHI"]),
-            ["BAR_CHI", "CHI"],
-            [vec!["e+", "x"], vec!["x", "e-"]],
+            ["vertex rule", "\"x\"", "its own antiparticle"],
         ),
         // The order of two self-conjugate legs does not matter for the refusal.
         (
             amplitude(["h"], ["h"], 1, &["CHI_CHI"]),
-            ["CHI_CHI", "CHI_CHI"],
-            [vec!["x", "x"], vec![]],
+            [
+                "vertex rule 'CHI_CHI'",
+                r#"["x", "x"]"#,
+                "its own antiparticle",
+            ],
         ),
         (
             amplitude(["h"], ["h"], 1, &["CHI_CHI_TURNED"]),
-            ["CHI_CHI_TURNED", "CHI_CHI_TURNED"],
-            [vec!["x", "x"], vec![]],
+            [
+                "vertex rule 'CHI_CHI_TURNED'",
+                r#"["x", "x"]"#,
+                "its own antiparticle",
+            ],
         ),
-        // Two particles, and two antiparticles, each rule in a graph of its own.
+        // Two equal legs, whatever their coefficient, each rule in a graph of its own.
         (
             amplitude(["e-", "e-"], ["h"], 0, &["TWO"]),
-            ["TWO", "TWO"],
-            [vec!["e-", "e-"], vec![]],
+            ["vertex rule 'TWO'", r#"["e-", "e-"]"#, "two equal legs"],
         ),
         (
             amplitude(["h"], ["e-", "e-"], 0, &["TWO_BAR"]),
-            ["TWO_BAR", "TWO_BAR"],
-            [vec!["e+", "e+"], vec![]],
+            ["vertex rule 'TWO_BAR'", r#"["e+", "e+"]"#, "two equal legs"],
+        ),
+        (
+            amplitude(["mu-", "mu-"], ["h"], 0, &["ANTISYMMETRIC"]),
+            [
+                "vertex rule 'ANTISYMMETRIC'",
+                r#"["mu-", "mu-"]"#,
+                "two equal legs",
+            ],
         ),
         (
             amplitude(["e-", "e+"], ["e-", "e+"], 0, &["THREE"]),
-            ["THREE", "THREE"],
-            [vec!["e+", "e-", "x"], vec![]],
+            [
+                "vertex rule 'THREE'",
+                r#"["e+", "e-", "x"]"#,
+                "its own antiparticle",
+            ],
         ),
         (
-            amplitude(["e-", "mu-"], ["e-", "mu-"], 0, &["FOUR"]),
-            ["FOUR", "FOUR"],
-            [vec!["e+", "e-", "mu+", "mu-"], vec![]],
+            amplitude(["x"], ["e-", "h"], 0, &["BAR_CHI"]),
+            [
+                "vertex rule 'BAR_CHI'",
+                r#"["e+", "x"]"#,
+                "its own antiparticle",
+            ],
         ),
+        // A ghost that is its own antiparticle, as an internal line and as a beam.
+        (amplitude(["c", "h"], ["c", "h"], 0, &["BAR_K", "K"]), own),
+        (cross_section(["k"], ["c", "h"], 1, &["BAR_K", "K"]), own),
+        // The factor of a graph with symmetrized external fermions does not order them.
         (
-            cross_section(["e-", "e+"], ["mu-", "mu+"], 1, &["EA", "MA", "FOUR"]),
-            ["FOUR", "FOUR"],
-            [vec!["e+", "e-", "mu+", "mu-"], vec![]],
+            (four.clone()).with_symmetrize(Symmetrize::INITIAL | Symmetrize::EXTERNAL_FERMIONS),
+            [
+                "vertex rule 'FOUR'",
+                r#"["e+", "e-", "mu+", "mu-"]"#,
+                "symmetrized",
+            ],
+        ),
+        // The number of loops through a vertex with two lines is not limited.
+        (
+            (four.clone()).with_topology(TopologyRules::new().with_fermion_loops(0..=0)),
+            [
+                "vertex rule 'FOUR'",
+                "fermion loops",
+                "more than two fermion legs",
+            ],
         ),
     ] {
         let refused = |what: &str, error: Option<GenerationError>| {
-            let Some(GenerationError::UnsupportedAnticommutingLegs { rule, legs: found }) = &error
-            else {
-                panic!("{what} {rules:?}: {error:?}");
-            };
-            let index = rules.iter().position(|name| name == rule).unwrap();
-            assert_eq!(*found, legs[index], "{what}");
-            let text = error.as_ref().unwrap().to_string();
-            assert!(text.contains(&format!("vertex rule '{rule}'")), "{text}");
-            assert!(text.contains("one antiparticle and one particle"), "{text}");
-            assert!(text.contains("neither may be self-conjugate"), "{text}");
+            let error = error.unwrap_or_else(|| panic!("{what} accepts {parts:?}"));
+            let text = error.to_string();
+            for part in parts {
+                assert!(text.contains(part), "{what}, {part}: {text}");
+            }
+            matches!(
+                error,
+                GenerationError::UnsupportedAnticommutingLegs { .. }
+                    | GenerationError::SeveralOddVertices { .. }
+                    | GenerationError::UnsupportedSelfConjugateLine { .. }
+                    | GenerationError::UnsupportedFermionLoopLimit { .. }
+            )
         };
         // No numerator is built here. `route` needs the diagrams of `generate`, which refuses first.
-        refused("count", request.count(Arc::clone(&version_2), &run).err());
-        refused(
+        assert!(refused(
+            "count",
+            request.count(Arc::clone(&version_2), &run).err()
+        ));
+        assert!(refused(
             "generate",
             request.generate(Arc::clone(&version_2), &run).err(),
-        );
-        let routed = request
-            .generate(Arc::clone(&version_2), &run)
+        ));
+        let routed = (request.generate(Arc::clone(&version_2), &run))
             .and_then(|set| set.route(&NumeratorOptions::default(), &run));
-        refused("route", routed.err());
+        assert!(refused("route", routed.err()));
 
-        // Version 1 keeps its behaviour, which never has this error.
+        // Version 1 keeps its behaviour, which never has these errors.
         for error in [
             request.count(Arc::clone(&version_1), &run).err(),
             request.generate(Arc::clone(&version_1), &run).err(),
         ] {
             assert!(!matches!(
                 error,
-                Some(GenerationError::UnsupportedAnticommutingLegs { .. })
+                Some(
+                    GenerationError::UnsupportedAnticommutingLegs { .. }
+                        | GenerationError::SeveralOddVertices { .. }
+                        | GenerationError::UnsupportedSelfConjugateLine { .. }
+                        | GenerationError::UnsupportedFermionLoopLimit { .. }
+                )
             ));
         }
     }
-    // The same model generates every graph without these rules.
+    // The order of a contact is not stated in version 1.
+    assert!(matches!(
+        four.generate(Arc::clone(&version_1), &run),
+        Err(GenerationError::UnsupportedFermionBranching { .. })
+    ));
+    // The same model generates the graphs without these properties.
+    for request in [
+        four,
+        // One vertex with one leg, and an external ghost that is its own antiparticle.
+        amplitude(["e-"], ["h", "a"], 0, &["ONE"]),
+        amplitude(["k"], ["c", "h"], 0, &["BAR_K"]),
+        amplitude(["e-", "mu-"], ["h"], 0, &["HEAD_ON"]),
+        // A limit of loops does not matter for rules with two fermion legs.
+        amplitude(["e-", "mu-"], ["h"], 0, &["HEAD_ON", "MA"])
+            .with_topology(TopologyRules::new().with_fermion_loops(0..=0)),
+    ] {
+        let counts = request.count(Arc::clone(&version_2), &run).unwrap();
+        assert_eq!(counts.diagrams, 1_u32.into());
+        assert_eq!(values(&build(&version_2, &request, &run)).len(), 1);
+    }
     let request = amplitude(["e-", "e+"], ["mu-", "mu+"], 0, &["EA", "MA"]);
     assert_eq!(
         values(&build(&version_2, &request, &run)),
@@ -775,7 +931,7 @@ fn version_2_refuses_a_graph_whose_sign_is_not_defined() {
 /// The sign of a hand-written graph is the overall factor that its author states, so its
 /// rules need no supported order.
 #[test]
-fn hand_written_graph_with_a_rule_that_generation_refuses() {
+fn hand_written_graph_with_a_contact() {
     let dot = r#"digraph contact {
         overall_factor="-1";
         ext [style=invis];
@@ -791,11 +947,10 @@ fn hand_written_graph_with_a_rule_that_generation_refuses() {
             .apply_feynman_rules()
             .unwrap()
     };
-    let version_1 = with_unsupported_rules(1);
+    let version_1 = with_other_rules(1);
     let expected = value(&ruled(&version_1, dot));
     assert!(!expected.is_zero());
-    let definition: Value =
-        serde_json::from_str(&with_unsupported_rules(2).to_json().unwrap()).unwrap();
+    let definition: Value = serde_json::from_str(&with_other_rules(2).to_json().unwrap()).unwrap();
     // Antiparticles, then particles, each kind as it stands in `particles`: e+ mu+ e- mu-.
     // This order keeps the value that a graph written by hand has in version 1.
     for (order, sign) in [([0, 2, 1, 3], 1), ([0, 1, 2, 3], -1), ([1, 0, 2, 3], 1)] {
@@ -912,6 +1067,15 @@ fn standard_model_with_the_order_of_version_1() {
             Process::new(["ta-"], ["vt", "W-"]).cross_section(Loops::forward(1..=1)),
             2,
         ),
+        // Any massless particle of a QCD vertex may be in the cut, with a ghost also its
+        // antiparticle. So the two graphs with a photon and a Z boson are one here, too.
+        (
+            (Process::new(["e-", "e+"], ["mu-", "mu+"]).cross_section(Loops::forward(1..=1)))
+                .with_restrict(Restrict::new().only_particles(["e-", "mu-", "a", "Z"]))
+                .with_orders(Orders::new().perturbative("QCD", 1))
+                .with_cuts(Cuts::new().with_symmetrize_left_right(true)),
+            3,
+        ),
     ] {
         let request = request.with_topology(topology.clone());
         let expected = described(&old, &request);
@@ -926,4 +1090,28 @@ fn standard_model_with_the_order_of_version_1() {
     assert_eq!(expected.len(), 1);
     assert_eq!(same, expected);
     assert_eq!(opposite, [-&expected[0]]);
+
+    // The mirror image of a loop of ghWp is a loop of ghWm, which the request excludes here.
+    let request = (Process::new(["e-", "e+"], ["mu-", "mu+"]).cross_section(Loops::forward(2..=2)))
+        .with_topology(topology)
+        .with_restrict(Restrict::new().only_particles(["a", "e-", "mu-", "ghWp"]));
+    let mirrored = (request.clone()).with_cuts(Cuts::new().with_symmetrize_left_right(true));
+    let total = |request: &Request| {
+        let counts = request.count(Arc::clone(&new), &run).unwrap();
+        counts.physical_weight
+    };
+    assert_eq!(total(&mirrored), total(&request));
+    let mut loops = 0;
+    for diagram in build(&new, &mirrored, &run) {
+        let names = (diagram.edges())
+            .map(|(_, _, data)| new.particle_by_id(data.particle).unwrap().name.as_str())
+            .collect::<BTreeSet<_>>();
+        assert!(
+            !names.contains("ghWm") && !names.contains("ghWm~"),
+            "{names:?}"
+        );
+        loops += usize::from(names.contains("ghWp") || names.contains("ghWp~"));
+    }
+    // On either side of the cut.
+    assert_eq!(loops, 2);
 }

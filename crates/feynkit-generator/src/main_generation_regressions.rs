@@ -422,7 +422,12 @@ fn ghost_box_reflection_preserves_the_derivative_momentum_chart() {
                 fixture.chart(&sorted, false),
                 fixture.chart(&repeated, false)
             );
-            let lines = FermionLines::new(&sorted, &fixture.model).unwrap();
+            let lines = FermionLines::new(
+                &sorted,
+                &InteractionStars::new(&fixture.model),
+                &fixture.model,
+            )
+            .unwrap();
             ResolvedProcess::normalize_fermion_flows(&lines, &fixture.model)
                 .unwrap()
                 .graph
@@ -467,7 +472,12 @@ fn cp_preserves_neutral_adjoint_ghost_derivative_flow() {
         [(false, false), (false, true), (true, false), (true, true)].map(|(reverse, storage)| {
             let sorted = canonical(reverse, storage, true);
             let normalize = |graph: &GeneratedGraph| {
-                let mut lines = FermionLines::new(graph, &fixture.model).unwrap();
+                let mut lines = FermionLines::new(
+                    graph,
+                    &InteractionStars::new(&fixture.model),
+                    &fixture.model,
+                )
+                .unwrap();
                 let signs = process.fermion_signs(&mut lines).unwrap();
                 assert!(!signs.external_ordering_negative);
                 ResolvedProcess::normalize_fermion_flows(&lines, &fixture.model).unwrap()
