@@ -928,6 +928,130 @@ fn a_mirror_image_with_a_missing_or_excluded_rule_is_not_used() {
     );
 }
 
+/// The value of a graph of e- e- → h H and back at a point that neither the exchange of the beams
+/// nor the mirror image changes: both beams have the same product with the momentum of `h`, and
+/// with that of `H`.
+fn symmetric_value(diagram: &FeynmanDiagram) -> Atom {
+    const BEAMS: [[i64; 4]; 2] = [[5, 1, 2, 0], [5, -1, -2, 0]];
+    let model = diagram.model();
+    let scalar = |particle| match model.particle_by_id(particle).unwrap().pdg_code {
+        25 => Some([7_i64, 0, 0, -1]),
+        35 => Some([3, 0, 0, 1]),
+        _ => None,
+    };
+    // Every vertex has one beam, which enters or leaves there, and one scalar. The edge of a beam
+    // goes from the vertex where it leaves to the one where it enters.
+    let mut beams = BTreeMap::new();
+    let mut scalars = BTreeMap::new();
+    for (_, ends, data) in diagram.edges() {
+        for (vertex, enters) in [(ends.source, false), (ends.target, true)] {
+            let vertex = vertex.unwrap();
+            if let Some(leg) = &data.external {
+                beams.insert(vertex, (BEAMS[leg.index], enters));
+            } else if let Some(momentum) = scalar(data.particle) {
+                scalars.insert(vertex, momentum);
+            }
+        }
+    }
+    // The momenta along the edges. The scalars go from the vertices where the beams enter to those
+    // where they leave.
+    let momenta = (diagram.edges())
+        .map(|(edge, ends, data)| {
+            if let Some(leg) = &data.external {
+                return (edge.0, BEAMS[leg.index]);
+            }
+            let source = ends.source.unwrap();
+            let (beam, enters) = beams[&source];
+            let along = std::array::from_fn(|component| {
+                let forward = match scalar(data.particle) {
+                    Some(momentum) => momentum[component],
+                    None => beam[component] - scalars[&source][component],
+                };
+                if enters { forward } else { -forward }
+            });
+            (edge.0, along)
+        })
+        .collect::<BTreeMap<usize, [i64; 4]>>();
+    let value = diagram.numerator().unwrap().expression()
+        * diagram.numerator_prefactor().expression()
+        * spin_sums(diagram)
+        * evaluate_overall_factor(diagram.overall_factor().as_view());
+    let labels = momenta.keys().copied().collect();
+    reduce(value, &labels, &|left, right| {
+        Atom::num(minkowski_product(momenta[&left], momenta[&right]))
+    })
+}
+
+/// A rule and its conjugate may list two legs of one kind in different orders. Then a graph and
+/// its mirror image have different signs, and a member of a group must have the factor of the one
+/// whose numerator is compared.
+///
+/// Both beams are e-, and each side of a graph has one of the leptons n, m and t. The rules of t
+/// have a momentum, and n is a copy of t. If the beams and the two sides may be exchanged, a graph
+/// is generated with the lepton of the first rules on one fixed side. The rules of n stand before
+/// those of m, and those of t after them. So the graphs of n, m and of m, t have the momentum on
+/// different sides, and they agree only if one of them is exchanged. Its sign changes, because
+/// only the rules of m list the two antiparticles in the order of the two particles.
+#[test]
+fn a_member_of_a_group_has_the_factor_of_the_frame_that_is_compared() {
+    let line = |particles, structure| rule(particles, &[0, 1], [(structure, "x")]);
+    let head_on = "C(1,2)";
+    let model = model(
+        2,
+        &[
+            line(&["e-", "n-", "h"], head_on),
+            line(&["n+", "e-", "H"], "Identity(1,2)*P(-1,2)*P(-1,3)"),
+            line(&["n+", "e+", "h"], head_on),
+            line(&["e+", "n-", "H"], "Identity(1,2)*P(-1,1)*P(-1,3)"),
+            line(&["e-", "m-", "h"], head_on),
+            line(&["m+", "e-", "H"], SCALAR),
+            line(&["e+", "m+", "h"], head_on),
+            line(&["e+", "m-", "H"], SCALAR),
+            line(&["e-", "t-", "h"], head_on),
+            line(&["t+", "e-", "H"], "Identity(1,2)*P(-1,2)*P(-1,3)"),
+            line(&["t+", "e+", "h"], head_on),
+            line(&["e+", "t-", "H"], "Identity(1,2)*P(-1,1)*P(-1,3)"),
+        ],
+    );
+    let run = Run::default().threads(1);
+    let options = NumeratorOptions::default();
+    let total = |diagrams: &[FeynmanDiagram]| sum(values_of(diagrams, symmetric_value));
+    let request = cross_section(&["e-", "e-"], &["h", "H"]);
+    let graphs = build_with(&model, &request, &options);
+    // Three leptons on either side, and two ways to attach the beams on either side.
+    assert_eq!(graphs.len(), 36);
+    let expected = total(&graphs);
+    let exchanged_beams = (request.clone()).with_symmetrize(Symmetrize::INITIAL);
+    // The number of members that are compared in a frame with another sign.
+    for (request, members) in [
+        (request.clone(), 0),
+        (exchanged_beams.clone(), 0),
+        (mirrored(&request), 0),
+        (mirrored(&exchanged_beams), 1),
+    ] {
+        for grouping in [Grouping::Identical, Grouping::UpToSign] {
+            let grouping = grouping(GraphGroupingOptions::default());
+            let built = (request.generate(Arc::clone(&model), &run).unwrap())
+                .build(&options, &run)
+                .unwrap();
+            let own = (built.diagrams().iter())
+                .map(|diagram| evaluate_overall_factor(diagram.overall_factor().as_view()))
+                .collect::<Vec<_>>();
+            let grouped = built.group(&grouping, &run).unwrap();
+            assert_eq!(total(grouped.diagrams()), expected, "{request:?}");
+            let mut other_sign = 0;
+            for member in grouped.groups().iter().flat_map(|group| &group.members) {
+                let compared = evaluate_overall_factor(member.overall_factor.as_view());
+                if compared != own[member.source_diagram] {
+                    assert_eq!(compared, -&own[member.source_diagram]);
+                    other_sign += 1;
+                }
+            }
+            assert_eq!(other_sign, members, "{request:?}");
+        }
+    }
+}
+
 #[test]
 fn exchanged_beams_change_the_weight_of_an_odd_contact() {
     let contact = rule(&["w", "c", "d", "h"], &[0, 1, 2], [("1", "x")]);

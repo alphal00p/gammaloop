@@ -324,7 +324,8 @@ pub struct GroupMember {
     pub diagram: usize,
     /// The numerator of this member divided by the numerator of the master.
     pub ratio: Atom,
-    /// Numerator-independent factor contributed by this source diagram.
+    /// Numerator-independent factor contributed by this source diagram, in the frame of the
+    /// diagram whose numerator gives the ratio.
     pub overall_factor: Atom,
 }
 
