@@ -1744,6 +1744,12 @@ SETS = {  # name: (records, what the journal says over them, state, text)
     "no last line and a list": (OK_LINES, {"middle": ["[]\n"], "end": NO_END}, "refused", "no JSON object"),
     "void without a graph": (OK_LINES, {"end": {**STOP, "reason": "error", "id": None}}, "unfinished", "ended void"),
     "a panic outside of a graph": (OK_LINES, {"end": {**UNNAMED, "reason": "panic"}}, "unfinished", "ended void"),
+    "an error outside of a graph": (
+        OK_LINES,
+        {"end": {**UNNAMED, "reason": "error", "error": "no model of this name"}},
+        "unfinished",
+        "('error') and at no graph: no model of this name",
+    ),
     "a refusal at null": (REFUSED, {"end": {**STOP, "id": None}}, "refused", "no name of a graph"),
     "a refusal at no graph": (REFUSED, {"end": UNNAMED}, "refused", "no name of a graph"),
     "a wall limit at null": (
@@ -1791,6 +1797,20 @@ def test_a_set_is_judged_by_its_journal(glb, tmp_path, name):
     held = glb.read_set(path, ["a", "b"])
     assert (held.state, sorted(held.records)) == (state, {"finished": ["a", "b"], "stopped": ["b"]}.get(state, []))
     assert why in held.why and bool(held.why) == (state in ("unfinished", "refused"))
+
+
+def test_a_long_error_does_not_hide_the_folder(glb):
+    """What :class:`IncompleteClass` prints of a graph ends after 1,500 letters. Behind an error text that is longer,
+    the folder of the set and what to do are still there."""
+    long, where = "x" * 5000, "set /work/sets/s1"
+    failed = glb.GraphSet("stopped", {"a": {"id": "a", "status": "failed", "error": long}})
+    for held, how in (
+        (failed, "until the folder is removed"),
+        (glb.GraphSet("unfinished", {}, long), "no record of a finished run"),
+        (glb.GraphSet("refused", {}, long), "when the folder is gone"),
+    ):
+        told = glb._outcome("a", held, None, where).describe()
+        assert where in told and how in told and told.endswith("xxx") and len(told) < 1700
 
 
 def test_a_set_whose_bytes_changed_or_that_has_no_journal(glb, tmp_path):

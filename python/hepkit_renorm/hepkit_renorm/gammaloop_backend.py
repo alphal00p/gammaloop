@@ -586,8 +586,9 @@ def read_set(path: Path | str, ids: Sequence[str]) -> GraphSet:
     ``direct_completion.rs`` of ``feynkit-renorm``.)
 
     A journal without such a line is the one of a run that was interrupted, and its last line may be cut. A run that an
-    error ends outside of a graph (``error``, ``panic``) names no graph, and its set is unfinished too. Every other stop
-    has to name its graph, and every whole line has to be a JSON object; otherwise the set is refused."""
+    error ends outside of a graph (``error``, ``panic``) names no graph, and its set is unfinished too; the text of the
+    error, if the journal has it, is handed on. Every other stop has to name its graph, and every whole line has to be a
+    JSON object; otherwise the set is refused."""
     path, wanted = Path(path), set(ids)
     data = path.read_bytes() if path.exists() else b""
     journal = Path(f"{path}.journal")
@@ -616,7 +617,8 @@ def read_set(path: Path | str, ids: Sequence[str]) -> GraphSet:
     if stopped != (last.get("void") is True):
         return refused(f"the journal ends with {last['event']!r} and void {last.get('void')!r}")
     if stopped and last.get("reason") in ("error", "panic") and last.get("id") is None:
-        return GraphSet("unfinished", {}, f"the run ended void ({last['reason']!r}) and at no graph")
+        said = f": {last['error']}" if last.get("error") else ""
+        return GraphSet("unfinished", {}, f"the run ended void ({last['reason']!r}) and at no graph{said}")
     if stopped and not isinstance(last.get("id"), str):
         return refused(f"the run ended at {last.get('id')!r}, which is no name of a graph")
     bound = (last.get("records_sha256"), last.get("records_bytes"))
@@ -757,20 +759,23 @@ def direct_keys(record: Mapping) -> dict[tuple[int, int], str]:
 
 
 def _outcome(gid: str, held: GraphSet, problem: str | None, where: str) -> DiagramOutcome:
+    """The outcome of the graph ``gid`` of a set. The folder ``where`` and what to do come first in the text, what the
+    program says last: it may be long, and :meth:`DiagramOutcome.describe` cuts the text."""
     record = held.records.get(gid)
     if held.state == "refused":
         how = "the files are left as they are; the graph is calculated again when the folder is gone"
-        return DiagramOutcome(gid, "rejected", "SetRefused", f"{held.why}; {where}: {how}")
+        return DiagramOutcome(gid, "rejected", "SetRefused", f"{where}: {how}. The reason: {held.why}")
     if record is None:
         why = held.why or "the run ended at another graph"
-        return DiagramOutcome(gid, "failed", "NoRecord", f"no record of a finished run: {why}; {where}")
+        return DiagramOutcome(gid, "failed", "NoRecord", f"{where}: no record of a finished run: {why}")
     if problem is not None:
         return DiagramOutcome(gid, "rejected", "RecordError", problem)
     status = record["status"]
     if status == "refused":
         return DiagramOutcome(gid, "refused", str(record["refusal"]), str(record.get("error", "")))
     if status in ("failed", "timed_out"):  # timed_out: the binary's own wall limit for each graph
-        why = f"{record.get('error', '')}; {where}: a rerun keeps this outcome until the folder is removed"
+        how = "a rerun keeps this outcome until the folder is removed"
+        why = f"{where}: {how}. The record says: {record.get('error', 'nothing')}"
         return DiagramOutcome(gid, "failed", "EngineFailure" if status == "failed" else "TimedOut", why)
     return DiagramOutcome(gid, "ok")
 
