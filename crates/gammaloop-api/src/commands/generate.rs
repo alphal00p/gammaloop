@@ -145,7 +145,7 @@ pub struct SpecArgs {
     ///
     /// Notes:
     /// - `veto` and `only` are synonyms for `/` and `|`.
-    /// - The `[ ... ]` block holds perturbative spec: `{n}`, `{{n}}`, and orders `QCD=n` with shorthand `QCD`≡1.
+    /// - The `[ ... ]` block holds perturbative spec: `{2}`, `{{2}}` (a loop count in braces), and orders `QCD=2` with shorthand `QCD`≡1.
     #[arg(value_name = "TOKENS", num_args = 1..)]
     pub tokens: Vec<String>,
 
