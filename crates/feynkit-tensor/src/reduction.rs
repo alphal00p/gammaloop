@@ -613,6 +613,15 @@ impl TensorReducer {
     /// with more than two occurrences of one Minkowski index are rejected as
     /// ambiguous rather than silently dropping a contraction.
     ///
+    /// # A metric of another dimension gets a wrong factor
+    ///
+    /// Do not hand over a sum with integrated momenta in which an open metric
+    /// stands whose dimension `N` is not `D`, such as a four-dimensional one in
+    /// `D` dimensions, nor such a metric as a factor beside the sum: the metric
+    /// comes back with the factor `N/D`, and nothing says so. In a product
+    /// without a sum it comes back unchanged. Take the metric out and multiply
+    /// the result with it.
+    ///
     /// # Examples
     ///
     /// ```no_run

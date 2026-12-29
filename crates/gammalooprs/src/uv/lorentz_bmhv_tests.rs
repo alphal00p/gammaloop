@@ -313,7 +313,10 @@ fn bmhv_boundary_keeps_free_split_vectors_and_open_split_metrics() -> Result<()>
     for spectator in spectators {
         // With and without a loop-momentum factor (`l.l / P^3` has the
         // calibration's pole).
-        for (numerator, power) in [(spectator.clone(), 2), (&spectator * &ll, 3)] {
+        // The last one is not multiplied out, and its `M2 / P^3` is finite.
+        let bracket = &spectator * (mass() + &ll);
+        assert!(has_sum_as_factor(&bracket), "{bracket}");
+        for (numerator, power) in [(spectator.clone(), 2), (&spectator * &ll, 3), (bracket, 3)] {
             let value = integrate(&lorentz, &numerator, tadpole(power))?;
             let ratio = (laurent(&lorentz, &value, -1)? / &calibration).expand();
             assert_zero(&ratio - &spectator, "split spectator", &ratio);
@@ -3212,5 +3215,411 @@ fn integrated_simplify_contracts_unexpanded_trace_chain_product_canonically() ->
             .is_none(),
         "both orderings must simplify to identical values: r1={r1} (norm={n1}) vs r2={r2} (norm={n2})"
     );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// FeynKit's tensor reducer counts every metric of a sum that is not split into
+// its terms as part of the loop block, also a barred or hatted one
+// (`feynkit-tensor`, `reduction/blocks.rs`, `block_rows_with`), and then
+// multiplies it by `4/d` or `dh/d`. The tests below ask whether that can be
+// seen in a value of the vacuum integration.
+// ---------------------------------------------------------------------------
+
+/// The equal-mass vacuum graph of `loops` loops (the tadpole, the sunset, the
+/// tetrahedron) with propagators to the first power; the tadpole's to the
+/// third.
+fn vacuum_graph(loops: i64) -> Atom {
+    let s = &vakint::symbols::S;
+    let momentum = |n: i64| function!(s.k, n);
+    let line = |n: i64, from: i64, to: i64, q: Atom| {
+        function!(s.prop, n, function!(s.edge, from, to), q, mass(), 1)
+    };
+    match loops {
+        1 => tadpole(3),
+        2 => sunset(),
+        3 => function!(
+            s.topo,
+            line(1, 1, 2, momentum(1))
+                * line(2, 2, 3, momentum(2))
+                * line(3, 3, 1, momentum(3))
+                * line(4, 1, 4, momentum(3) - momentum(1))
+                * line(5, 2, 4, momentum(1) - momentum(2))
+                * line(6, 3, 4, momentum(2) - momentum(3))
+        ),
+        _ => unreachable!("one to three loops"),
+    }
+}
+
+/// `K(1).K(last)` in the full space.
+fn first_dot_last(last: i64) -> Atom {
+    dot(k(1, compact(full())), k(last, compact(full())))
+}
+
+/// Whether `difference` is zero as a rational function of `epsilon`, the mass,
+/// the masters and the metrics that stand in it.
+fn vanishes(difference: &Atom) -> bool {
+    difference.expand().is_zero() || difference.together().expand().is_zero()
+}
+
+/// Whether `numerator` is a product with a sum, or a power of a sum, as a
+/// factor, as it is written.
+fn has_sum_as_factor(numerator: &Atom) -> bool {
+    let is_sum = |factor: AtomView<'_>| match factor {
+        AtomView::Add(_) => true,
+        AtomView::Pow(power) => matches!(power.get_base(), AtomView::Add(_)),
+        _ => false,
+    };
+    matches!(numerator.as_view(), AtomView::Mul(product) if product.iter().any(is_sum))
+}
+
+/// Which of the two reductions served this process so far: with the fast table
+/// on (the default) it answered every loop tensor, with
+/// `GAMMALOOP_FAST_VACUUM_TENSOR=0` it answered none and Vakint's call of
+/// FeynKit's reducer was made. With `GAMMALOOP_FAST_VACUUM_TENSOR_CHECK=1` the
+/// table was compared with that reducer at least once, and without it never.
+/// nextest runs every test in its own process.
+fn assert_who_reduced(what: &str) {
+    use crate::uv::approx::{fast_vacuum_tensor::repo_adapter as fast, prefactor};
+    let [accepted, gate, grammar, checked, mismatch] = fast::stats();
+    let misses = prefactor::TENSOR_MEMO_COUNTS
+        .misses
+        .load(std::sync::atomic::Ordering::Relaxed);
+    println!(
+        "{what}: fast table on {}, accepted {accepted}, refused {gate} + {grammar}, checked \
+         {checked}, mismatches {mismatch}; tables made {misses}",
+        fast::enabled_raw()
+    );
+    if fast::enabled_raw() {
+        assert!(accepted > 0, "{what}: the fast table was not asked");
+        assert_eq!((gate, grammar, mismatch), (0, 0, 0), "{what}");
+        assert_eq!(
+            checked > 0,
+            fast::check_raw(),
+            "{what}: {checked} comparisons"
+        );
+    } else {
+        assert_eq!(accepted, 0, "{what}: the fast table is switched off");
+        assert!(misses > 0, "{what}: FeynKit's reducer was not asked");
+    }
+}
+
+/// value(g N) = g value(N) and its variants for the vacuum graph of `loops`
+/// loops, with a barred and with a hatted metric; the numerators are not
+/// multiplied out.
+fn split_metrics_keep_their_value(loops: i64) -> Result<()> {
+    test_initialise()?;
+    split_metrics_keep_their_value_in("direct", &direct_ctx()?, loops)?;
+    split_metrics_keep_their_value_in("tagged", &bmhv_ctx()?, loops)?;
+    assert_who_reduced(&format!("{loops} loops"));
+    Ok(())
+}
+
+/// The direct method on the `scalars` model with a `regularization` block.
+fn direct_ctx() -> Result<LorentzCtx> {
+    Ok(LorentzCtx::new(
+        &direct_c_settings(),
+        &scalars_with_regularization()?,
+    )?)
+}
+
+fn split_metrics_keep_their_value_in(scheme: &str, lorentz: &LorentzCtx, loops: i64) -> Result<()> {
+    let (graph, last) = (vacuum_graph(loops), loops);
+    let value = |numerator: &Atom| integrate(lorentz, numerator, graph.clone());
+    let kk = first_dot_last(last);
+    let bracket = mass() + &kk;
+    let of_bracket = value(&bracket)?;
+    let of_kk = value(&kk)?;
+    assert!(!vanishes(&of_bracket) && !vanishes(&of_kk));
+    let d = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+
+    for (name, space, wrong) in [
+        (
+            "hatted",
+            hatted(),
+            Atom::num(-2) * Atom::var(GS.dim_epsilon) / &d,
+        ),
+        ("barred", barred(), Atom::num(4) / &d),
+    ] {
+        let g = metric(slot(space.clone(), "nu"), slot(space.clone(), "rho"));
+
+        // (a) the metric beside the bracket
+        let numerator = &g * &bracket;
+        assert!(has_sum_as_factor(&numerator), "{numerator}");
+        let found = value(&numerator)?;
+        let difference = &found - &g * &of_bracket;
+        assert!(
+            vanishes(&difference),
+            "{scheme}, {loops} loops, {name}, (a): got {found}, difference {difference}"
+        );
+        // the comparison would see the fault
+        assert!(!vanishes(&(&found * &wrong - &g * &of_bracket)));
+
+        // (b) the metric inside the bracket, beside open loop momenta
+        let open = k(1, slot(space.clone(), "nu")) * k(last, slot(space.clone(), "rho"));
+        let of_open = value(&open)?;
+        let inside = mass() * &g + &kk * &g + &open;
+        let numerator = &bracket * &inside;
+        assert!(has_sum_as_factor(&numerator), "{numerator}");
+        let found = value(&numerator)?;
+        let squared = value(&(&bracket * &bracket))?;
+        let with_open = value(&(&bracket * &open))?;
+        let difference = &found - &g * &squared - &with_open;
+        assert!(
+            vanishes(&difference),
+            "{scheme}, {loops} loops, {name}, (b): got {found}, difference {difference}"
+        );
+        // the average of two open loop momenta, g_X / d, pole by pole
+        for power in -loops..=-1 {
+            let difference =
+                laurent(lorentz, &(&of_open * &d), power)? - &g * laurent(lorentz, &of_kk, power)?;
+            assert!(
+                vanishes(&difference),
+                "{scheme}, {loops} loops, {name}, average, epsilon^{power}: {difference}"
+            );
+        }
+
+        // (c) the metric beside a bracket and a split product of loop momenta,
+        // and the same product written with the metric and open slots
+        let split = dot(
+            k(1, compact(space.clone())),
+            k(last, compact(space.clone())),
+        );
+        let of_split = value(&(&bracket * &split))?;
+        assert!(!vanishes(&of_split));
+        let found = value(&(&g * &bracket * &split))?;
+        let difference = &found - &g * &of_split;
+        assert!(
+            vanishes(&difference),
+            "{scheme}, {loops} loops, {name}, (c): got {found}, difference {difference}"
+        );
+        let contracted = metric(slot(space.clone(), "a"), slot(space.clone(), "b"))
+            * k(1, slot(space.clone(), "a"))
+            * k(last, slot(space.clone(), "b"));
+        let found = value(&(&bracket * &contracted))?;
+        let difference = &found - &of_split;
+        assert!(
+            vanishes(&difference),
+            "{scheme}, {loops} loops, {name}, (d): got {found}, difference {difference}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn split_metrics_keep_their_value_at_one_loop() -> Result<()> {
+    split_metrics_keep_their_value(1)
+}
+
+#[test]
+fn split_metrics_keep_their_value_at_two_loops() -> Result<()> {
+    split_metrics_keep_their_value(2)
+}
+
+#[test]
+fn split_metrics_keep_their_value_at_three_loops() -> Result<()> {
+    split_metrics_keep_their_value(3)
+}
+
+/// Shapes the tests above do not have, at one and two loops: a bracket with an
+/// external momentum, four open loop momenta, and a split metric that shares
+/// one index with a loop momentum.
+#[test]
+fn split_metrics_keep_their_value_beside_external_momenta_and_on_a_loop_momentum() -> Result<()> {
+    test_initialise()?;
+    for (scheme, lorentz) in [("direct", direct_ctx()?), ("tagged", bmhv_ctx()?)] {
+        for loops in 1..=2 {
+            let (graph, last) = (vacuum_graph(loops), loops);
+            let value = |numerator: &Atom| integrate(&lorentz, numerator, graph.clone());
+            for (name, space) in [("hatted", hatted()), ("barred", barred())] {
+                let what = format!("{scheme}, {loops} loops, {name}");
+                let at = |index: &str| slot(space.clone(), index);
+
+                // (e) up to four open loop momenta, two of them split
+                let full_bracket = mass() + dot(k(1, compact(full())), q(compact(full())));
+                let split_bracket =
+                    mass() + dot(k(last, compact(space.clone())), q(compact(space.clone())));
+                let brackets = full_bracket.pow(Atom::num(2)) * split_bracket.pow(Atom::num(2));
+                let g = metric(at("nu"), at("rho"));
+                let of_brackets = value(&brackets)?;
+                assert!(!vanishes(&of_brackets), "{what}, (e)");
+                let numerator = &g * &brackets;
+                assert!(has_sum_as_factor(&numerator), "{numerator}");
+                let found = value(&numerator)?;
+                let difference = &found - &g * &of_brackets;
+                assert!(
+                    vanishes(&difference),
+                    "{what}, (e): got {found}, difference {difference}"
+                );
+
+                // (f) the metric moves the index of a loop momentum
+                let bracket = mass() + first_dot_last(last);
+                let moved = metric(at("nu"), at("a")) * k(1, at("a")) * k(last, at("rho"));
+                let written = k(1, at("nu")) * k(last, at("rho"));
+                let of_written = value(&(&bracket * &written))?;
+                assert!(!vanishes(&of_written), "{what}, (f)");
+                let found = value(&(&bracket * &moved))?;
+                let difference = &found - &of_written;
+                assert!(
+                    vanishes(&difference),
+                    "{what}, (f): got {found}, difference {difference}"
+                );
+            }
+        }
+    }
+    assert_who_reduced("further shapes");
+    Ok(())
+}
+
+/// What the reducer is given: for the numerators of the tests above every loop
+/// tensor is one product of loop momenta, without a metric and without a sum;
+/// with the shield, and also without it (the split alone).
+#[test]
+fn loop_tensors_hold_no_metric_and_no_sum() -> Result<()> {
+    use crate::uv::approx::prefactor;
+    test_initialise()?;
+    let lorentz = direct_ctx()?;
+    let mut tensors = 0;
+    for loops in 1..=3 {
+        let (graph, last) = (vacuum_graph(loops), loops);
+        let kk = first_dot_last(last);
+        let bracket = mass() + &kk;
+        for space in [hatted(), barred(), full()] {
+            let g = metric(slot(space.clone(), "nu"), slot(space.clone(), "rho"));
+            let open = k(1, slot(full(), "nu")) * k(last, slot(full(), "rho"));
+            for numerator in [
+                &g * &bracket,
+                &bracket * (mass() * &g + &kk * &g + &open),
+                &g * bracket.pow(Atom::num(2)),
+            ] {
+                let written = vakint_rename(numerator.as_view());
+                let mut aliases = SpectatorAliases::default();
+                let shielded = lorentz.before_canonicalize(written.clone(), &mut aliases)?;
+                for text in [shielded, written] {
+                    let expression = VakintExpression::try_from(text * &graph)
+                        .map_err(|error| eyre!("vakint expression: {error}"))?;
+                    for term in prefactor::collect(&expression)? {
+                        for (loop_part, _, _) in &term.groups {
+                            let factors: Vec<AtomView<'_>> = match loop_part.as_view() {
+                                AtomView::Mul(product) => product.iter().collect(),
+                                AtomView::Num(_) => Vec::new(),
+                                other => vec![other],
+                            };
+                            tensors += usize::from(!factors.is_empty());
+                            for factor in factors {
+                                assert!(prefactor::is_loop_form(factor), "{loop_part}");
+                            }
+                            for head in
+                                [vakint::symbols::S.g, vakint::symbols::S.metric, ETS.metric]
+                            {
+                                assert!(!loop_part.contains_symbol(head), "{loop_part}");
+                            }
+                            loop_part.as_view().visitor(&mut |part| {
+                                assert!(!matches!(part, AtomView::Add(_)), "{loop_part}");
+                                true
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("loop tensors looked at: {tensors}");
+    // seven of each text: 1, 4 and 2 of the three numerators; with and without
+    // the shield, three metrics, three graphs
+    assert_eq!(tensors, 126);
+    Ok(())
+}
+
+/// The control: handed to FeynKit's reducer directly, a barred or hatted
+/// metric comes back with the factor `4/d` or `dh/d` if a sum with a Lorentz
+/// object stands beside it or if it stands in such a sum, and unchanged in a
+/// product without a sum. When the reducer is repaired this test has to be
+/// changed: then all factors are one.
+#[test]
+fn control_reducer_called_directly_changes_a_split_metric_of_a_sum() -> Result<()> {
+    test_initialise()?;
+    let reducer = feynkit_tensor::TensorReducer::new(full()).with_integrated_head(GS.loop_mom);
+    let ll = first_dot_last(1);
+    let mut wrong = Vec::new();
+    for (name, space) in [("hatted", hatted()), ("barred", barred()), ("full", full())] {
+        let g = metric(slot(space.clone(), "nu"), slot(space.clone(), "rho"));
+        let fault = &space / full();
+        for (what, numerator, factor) in [
+            ("product", &g * &ll, Atom::one()),
+            ("beside a sum", &g * (mass() + &ll), fault.clone()),
+            (
+                "in the terms of a sum",
+                mass() * &g + &ll * &g,
+                fault.clone(),
+            ),
+        ] {
+            let source = reducer.admit(numerator.clone())?;
+            let found = reducer
+                .reduce(&source)?
+                .into_expression()?
+                .into_expression();
+            println!("{name}, {what}: {numerator} -> {found}");
+            if !vanishes(&(&found - &numerator * &factor)) {
+                wrong.push(format!("{name}, {what}: {found}, expected factor {factor}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+/// Vakint's own step in front of the reducer, without the shield and without
+/// the split into monomials: a free metric beside a closed loop square comes
+/// back without a factor. Vakint first takes the square out under a name, so
+/// the reducer gets the metric alone; the case of the control is not reached
+/// here. A metric with Vakint's head (the head of [`vakint_rename`]) comes back
+/// with its own slots; one with Spenso's head comes back without its space.
+#[test]
+fn vakint_alone_gives_a_split_metric_no_factor() -> Result<()> {
+    test_initialise()?;
+    let mut settings = rustred().true_settings();
+    // the loop square comes back as `dot(k(1), k(1))`, as it is written below
+    settings.use_dot_product_notation = true;
+    let vakint = crate::utils::vakint()?;
+    let s = &vakint::symbols::S;
+    let d = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+    let square = function!(s.dot, function!(s.k, 1), function!(s.k, 1));
+    let bracket = mass() + &square;
+    let mut expression = VakintExpression::try_from(tadpole(3))
+        .map_err(|error| eyre!("vakint expression: {error}"))?;
+    expression.canonicalize(&settings, &vakint.topologies, false)?;
+    let mut wrong = Vec::new();
+    for (name, space) in [
+        ("hatted", hatted()),
+        ("barred", barred()),
+        ("full", d.clone()),
+    ] {
+        let (nu, rho) = (slot(space.clone(), "nu"), slot(space.clone(), "rho"));
+        let label = |name: &str| Atom::var(symbol!(format!("uv_bmhv_test::{name}")));
+        for (head, g, back) in [
+            (
+                "vakint",
+                function!(s.g, &nu, &rho),
+                function!(s.g, &nu, &rho),
+            ),
+            (
+                "spenso",
+                metric(nu.clone(), rho.clone()),
+                function!(s.g, label("nu"), label("rho")),
+            ),
+        ] {
+            let mut case = expression.clone();
+            assert_eq!(case.0.len(), 1);
+            case.0[0].numerator = &g * &bracket;
+            case.tensor_reduce(vakint, &settings)?;
+            let found = case.0[0].numerator.clone();
+            println!("{name}, {head}: {found}");
+            if !vanishes(&(&found - &back * &bracket)) {
+                wrong.push(format!("{name}, {head}: {found}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
