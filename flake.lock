@@ -3,17 +3,17 @@
     "cargo-dyndrv": {
       "flake": false,
       "locked": {
-        "lastModified": 1796732115,
-        "narHash": "sha256-Iy0JCsLKaMuxj+1memcAb2hnPh3OnRznlujEy2sOPOM=",
+        "lastModified": 1798563215,
+        "narHash": "sha256-bXgisdxRMATmwzjV4iWf/dUeIhrvBglnJK+FcdytqXo=",
         "owner": "lcnbr",
         "repo": "cargo-dyndrv",
-        "rev": "f607528e61414eecd0e05e10cb0ba79451e8a976",
+        "rev": "d9a088bff32c7adaacf140160a26cd655b8dcfbc",
         "type": "github"
       },
       "original": {
         "owner": "lcnbr",
         "repo": "cargo-dyndrv",
-        "rev": "f607528e61414eecd0e05e10cb0ba79451e8a976",
+        "rev": "d9a088bff32c7adaacf140160a26cd655b8dcfbc",
         "type": "github"
       }
     },
