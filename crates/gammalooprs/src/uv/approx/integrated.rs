@@ -133,7 +133,7 @@ impl IntegratedCts {
             expansion: series(&(pole - finite_counterterm), depth)?,
             scale_power,
             // a product of truncated poles and a product of finite parts: no Laurent window (the
-            // the tagged method and the conventional scheme read none)
+            // tagged method and the conventional scheme read none)
             window: None,
         })
     }
