@@ -35,8 +35,15 @@ and phase-space symmetry factors are not included.</p>
 </div></details></div></details><details class="toggle implementors-toggle" open><summary><section id="impl-FourMomentum%3CT%3E-3" class="impl"><a href="#impl-FourMomentum%3CT%3E-3" class="anchor">§</a><h3 class="code-header">impl&lt;T&gt; <a class="struct" href="struct.FourMomentum.html" title="struct feynkit::FourMomentum">FourMomentum</a>&lt;T&gt;<div class="where">where
     T: KinematicScalar,</div></h3></section></summary><div class="impl-items"><details class="toggle method-toggle" open><summary><section id="method.transverse_basis" class="method"><h4 class="code-header">pub fn <a href="#method.transverse_basis" class="fn">transverse_basis</a>(&amp;self) -&gt; [<a class="primitive" href="https://doc.rust-lang.org/1.98.1/std/primitive.array.html">[T; 4]</a>; <a class="primitive" href="https://doc.rust-lang.org/1.98.1/std/primitive.array.html">2</a>]</h4></section></summary><div class="docblock"><p>GammaLoop’s two real transverse basis vectors, in <code>(E,x,y,z)</code> order.</p>
 <p>The beam-axis branches and phases are inherited from its HELAS/MadGraph
-implementation. This basis also fixes the convention at zero momentum.</p>
+implementation. This basis also fixes the convention at zero momentum.
+A momentum that is not finite gives NaN vectors.</p>
 </div></details><details class="toggle method-toggle" open><summary><section id="method.helicity_spinor" class="method"><h4 class="code-header">pub fn <a href="#method.helicity_spinor" class="fn">helicity_spinor</a>(&amp;self, helicity: Sign) -&gt; [Complex&lt;T&gt;; <a class="primitive" href="https://doc.rust-lang.org/1.98.1/std/primitive.array.html">2</a>]</h4></section></summary><div class="docblock"><p>The two-component helicity spinor used by both <code>u</code> and <code>v</code>.</p>
+<p>The larger of <code>cos(theta/2)</code> and <code>sin(theta/2)</code> is the square root of
+<code>(|p| + |p_z|) / (2|p|)</code>, and the smaller follows from it and <code>p_T</code>. No
+difference of <code>|p|</code> and <code>|p_z|</code> cancels, so the azimuth is kept next to
+the negative z axis. The momentum is scaled first, so tiny, subnormal
+and huge components keep the state in every precision. A momentum that
+is not finite gives a NaN spinor.</p>
 </div></details><details class="toggle method-toggle" open><summary><section id="method.spinor_energy_factor" class="method"><h4 class="code-header">pub fn <a href="#method.spinor_energy_factor" class="fn">spinor_energy_factor</a>(&amp;self, sign: Sign) -&gt; Complex&lt;T&gt;</h4></section></summary><div class="docblock"><p>GammaLoop’s principal square root of <code>E ± |p|</code>.</p>
 </div></details><details class="toggle method-toggle" open><summary><section id="method.wavefunction" class="method"><h4 class="code-header">pub fn <a href="#method.wavefunction" class="fn">wavefunction</a>(
     &amp;self,
@@ -60,6 +67,17 @@ momentum. The result is the state of the unrotated momentum transformed
 by each rotation, so a state at rest keeps its rotated quantization axis.
 For a moving state it differs from <a href="struct.FourMomentum.html#method.wavefunction" title="method feynkit::FourMomentum::wavefunction"><code>Self::wavefunction</code></a> of the rotated
 momentum only by a phase.</p>
+<p>Undoing the rotations leaves rounding noise where a rotation tilts the
+z axis. A transverse momentum within 16 units in the last place of <code>|p|</code>
+per unit of tilt is then taken as zero, so a momentum on the z axis
+keeps the phase of its transverse or spinor state. For <code>f64</code> and
+double-doubles, so is one below <code>|p_z|</code> within 16 subnormal spacings per
+tilting step that reaches the subnormal range, if it matches the same
+round trip of <code>(0, 0, p_z)</code> within two spacings per step. A <code>p_x</code> or
+<code>p_y</code> that the rotations keep exactly is no noise and stays, and only
+the other component is zeroed. Longitudinal states have no such phase
+and are kept, as are momenta without <code>p_z</code> and states with a component
+or angle that is not finite.</p>
 </div></details></div></details><details class="toggle implementors-toggle" open><summary><section id="impl-FourMomentum%3CAtom%3E" class="impl"><a href="#impl-FourMomentum%3CAtom%3E" class="anchor">§</a><h3 class="code-header">impl <a class="struct" href="struct.FourMomentum.html" title="struct feynkit::FourMomentum">FourMomentum</a>&lt;Atom&gt;</h3></section></summary><div class="impl-items"><details class="toggle method-toggle" open><summary><section id="method.weyl_matrix" class="method"><h4 class="code-header">pub fn <a href="#method.weyl_matrix" class="fn">weyl_matrix</a>(&amp;self) -&gt; [[Atom; <a class="primitive" href="https://doc.rust-lang.org/1.98.1/std/primitive.array.html">2</a>]; <a class="primitive" href="https://doc.rust-lang.org/1.98.1/std/primitive.array.html">2</a>]</h4></section></summary><div class="docblock"><p>The Weyl matrix <code>[[E+pz, px-i py], [px+i py, E-pz]]</code>.</p>
 <p>Its determinant is the mostly-minus invariant <code>p.p</code>. Components are
 exact Symbolica expressions, suitable for precision-generic evaluators.</p>
