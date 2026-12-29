@@ -623,9 +623,7 @@ impl Graph {
         open: impl Fn(&Atom) -> bool,
     ) -> Result<()> {
         // Tensor structures keep their indices encoded; compare their source spelling.
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let dangling = full_numerator
             .structure()
             .logical_slots()

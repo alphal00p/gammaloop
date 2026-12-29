@@ -6,8 +6,9 @@
 FeynKit reduces Lorentz-covariant tensor numerators to scalar Spenso invariants, retaining
 metric tensors when free Lorentz indices remain. Vectors carry `spenso::mink(D,index)` slots;
 compact vectors omit the index, and scalar contractions are represented by `spenso::dot`.
-The reducer's dimension must match every Lorentz slot; native encoded dimensions
-are interpreted through their scalar source payloads.
+The reducer's dimension must match every Lorentz slot exactly, including native
+composite dimensions such as `4 - 2*epsilon`. A slice such as `spenso::slice(D, 4, D - 4)`
+identifies its slots, while projector coefficients use its length `D - 4`.
 Without an external basis, the denominator must have vacuum rotational symmetry.
 
 == Select what is integrated
@@ -69,11 +70,10 @@ Ordinary generated FeynKit rules carry dimension `4`;
 a Taylor-expanded expression whose slots carry symbolic `D` requires that same `D` instead.
 
 Exact compact selectors are source inputs. The constructor admits each selector
-once into the same native index and dimension encoding used by retained
-numerators. This matters for a compound dimension such as `4 - 2*epsilon`:
-`Q(0,mink(4 - 2*epsilon))` must match the native vector for edge zero while
-leaving edge one under the same `Q` head unselected. Comparing the raw selector
-to an encoded numerator by Atom spelling would silently miss that selection.
+once into the same native index encoding used by retained numerators; composite
+dimensions such as `4 - 2*epsilon` stay native slot dimensions. Thus
+`Q(0,mink(4 - 2*epsilon))` matches the native vector for edge zero while
+leaving edge one under the same `Q` head unselected.
 This admission does not decode or re-admit the numerator passed to `reduce`.
 
 == Denominators with external momenta
@@ -157,8 +157,8 @@ and evaluation remain available directly. The tensor overrides of `replace`,
 incompatible changes. Other inherited methods keep Symbolica's return types.
 Use `to_expression()` to deliberately discard the tensor interface, for example before a
 rank-changing rewrite. It returns an ordinary `Expression` without tensor metadata.
-The expression can still contain interned index or dimension symbols;
-`to_expression()` does not decode those source labels.
+The expression can still contain interned index symbols; `to_expression()` does not
+decode those source labels. Representation dimensions are always native.
 Use `tensor.with_lorentz_dimension(D)` before contracting indices to promote four-dimensional
 Lorentz slots, including compact representations. Spinor/color dimensions, scalar coefficients,
 and Lorentz slots already in other dimensions remain unchanged.

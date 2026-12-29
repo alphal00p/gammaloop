@@ -3090,9 +3090,8 @@ impl VakintTerm {
         // This is the external Vakint source boundary. Admit the complete
         // converted tensor once; retain it through reduction and decode only
         // when returning to Vakint's raw projector/index notation.
-        let cooking = idenso::CookSettings::indices()
-            .with_mode(idenso::CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking =
+            idenso::CookSettings::indices().with_mode(idenso::CookMode::ReversibleEncoding);
         let numerator = reducer.admit(
             cooking
                 .try_cook(numerator.as_view())
@@ -3805,9 +3804,7 @@ impl VakintTerm {
         dimension: &Atom,
         opaque_compact_vectors: &BTreeMap<Atom, Atom>,
     ) -> Atom {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let dots_mapped = numerator.replace_map(|term, _context, out| {
             let AtomView::Fun(function) = term else {
                 return;
@@ -3816,7 +3813,8 @@ impl VakintTerm {
                 return;
             }
             // Global uncooking keeps scalar dots opaque. This bridge owns their
-            // vector operands; decode their ports while retaining scalar metadata.
+            // vector operands; restore reversible aliases in them while retaining
+            // scalar metadata.
             let arguments =
                 [function.get(0), function.get(1)].map(|argument| cooking.uncook(argument));
             let Some(left) = Self::compact_spenso_vector(
@@ -6727,6 +6725,7 @@ mod tests {
     use std::io::Write;
     use std::sync::{Arc, Mutex};
 
+    use spenso::structure::dimension::Dimension;
     use spenso::vector_symbol;
     use symbolica::parse_lit;
     use tracing_subscriber::filter::LevelFilter;
@@ -6736,18 +6735,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_dot_bridge_decodes_ports_without_opening_scalar_metadata() {
+    fn native_dot_bridge_keeps_native_dimensions_without_opening_scalar_metadata() {
         initialize_spenso_reps();
         let dimension = vk_parse!("4-2*ε").unwrap();
+        assert!(matches!(
+            Dimension::try_from(dimension.as_view()),
+            Ok(Dimension::Expr(_))
+        ));
         let representation = function!(Minkowski::selfless_symbol(), &dimension);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
-        let cooked_representation = cooking.try_cook(representation.as_view()).unwrap();
-        assert_ne!(cooked_representation, representation);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        // Index cooking leaves the native composite dimension untouched.
+        assert_eq!(
+            cooking.try_cook(representation.as_view()).unwrap(),
+            representation
+        );
+        let private_slot = function!(
+            Minkowski::selfless_symbol(),
+            &dimension,
+            function!(symbol!("vakint::bridge_private_label"), 1)
+        );
+        let cooked_slot = cooking.try_cook(private_slot.as_view()).unwrap();
+        assert_ne!(cooked_slot, private_slot);
+        // The bridge restores aliases in dot operands, but scalar metadata keeps
+        // its literal encoded label.
         let metadata = function!(
             symbol!("vakint::bridge_private_scalar_metadata"; Scalar),
-            &cooked_representation
+            &cooked_slot
         );
         let original = function!(
             vector_symbol!("vakint::bridge_scalar_metadata_vector"),
@@ -6757,13 +6770,9 @@ mod tests {
         let external = function!(
             *FEYNKIT_EXTERNAL_VECTOR,
             function!(SPENSO_TAG.pure_scalar, &original),
-            &cooked_representation
+            &representation
         );
-        let input = function!(
-            SPENSO_TAG.dot,
-            external,
-            function!(S.k, 1, &cooked_representation)
-        );
+        let input = function!(SPENSO_TAG.dot, external, function!(S.k, 1, &representation));
         let expected = function!(S.dot, original, function!(S.k, 1));
         assert_eq!(
             VakintTerm::spenso_to_vakint_numerator(input.as_view(), &dimension, &BTreeMap::new()),

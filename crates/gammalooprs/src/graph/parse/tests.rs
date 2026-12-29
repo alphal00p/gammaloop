@@ -710,8 +710,8 @@ fn compact_short_names_keep_composite_slots_and_private_contractions_apart() {
         )
     };
 
-    // Every piece is retained as written. Admission encodes composite
-    // dimensions portably, so compare source notation.
+    // Every piece is retained as written. Admission keeps the native composite
+    // dimension but may encode non-native index labels, so compare source notation.
     let source_of =
         |tensor: &SymbolicTensor<IndexedStructure>| NumeratorInterface::export(tensor).0;
     let (edge, edge_num) = graph

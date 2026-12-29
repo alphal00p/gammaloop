@@ -202,10 +202,10 @@ impl PyParticle {
     ///     Divide by two for Dirac fermions, D-2 for massless vectors, or D-1
     ///     for massive vectors. Scalars have one state.
     /// dimension : Expression | int | None
-    ///     Integer or symbolic Lorentz dimension; defaults to four. Dirac
-    ///     spinor slots and their trace dimension stay four. To use a fixed
-    ///     two-state vector average at symbolic D, leave average=False and
-    ///     divide the result by two.
+    ///     Integer, symbolic or composite Lorentz dimension, such as
+    ///     ``4 - 2*eps``; defaults to four. Dirac spinor slots and their trace
+    ///     dimension stay four. To use a fixed two-state vector average at
+    ///     symbolic D, leave average=False and divide the result by two.
     /// reference : Expression | None
     ///     Axial reference momentum for a massless vector; need not be null.
     /// covariant : bool
@@ -291,10 +291,10 @@ impl PyParticle {
     ///     Divide by two for Dirac fermions, D-2 for massless vectors, or D-1
     ///     for massive vectors. Scalars have one state.
     /// dimension : Expression | int | None
-    ///     Integer or symbolic Lorentz dimension; defaults to four. Dirac
-    ///     spinor slots and their trace dimension stay four. To use a fixed
-    ///     two-state vector average at symbolic D, leave average=False and
-    ///     divide the result by two.
+    ///     Integer, symbolic or composite Lorentz dimension, such as
+    ///     ``4 - 2*eps``; defaults to four. Dirac spinor slots and their trace
+    ///     dimension stay four. To use a fixed two-state vector average at
+    ///     symbolic D, leave average=False and divide the result by two.
     /// reference : Expression | None
     ///     Axial reference for a massless vector; need not be null.
     /// covariant : bool

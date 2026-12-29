@@ -6,23 +6,15 @@ use super::{
     Outside, ProjectedTerm, TensorMonomial, TensorReducer, TensorReductionError, dot,
     indexed_vector, outside_pair, vector_with_representation,
 };
-use idenso::CookSettings;
-use spenso::structure::dimension::Dimension;
-use spenso::structure::representation::{BaseRepName, Minkowski};
 use std::collections::HashMap;
 use symbolica::{
     atom::{Atom, AtomCore, AtomView},
     symbol,
 };
 
-struct BasisProjector {
+pub(super) struct ExternalProjector {
     basis: Vec<Atom>,
     inverse: Vec<Atom>,
-}
-
-pub(super) struct ExternalProjector {
-    admitted: BasisProjector,
-    native: Option<BasisProjector>,
 }
 
 fn basis_for_outside(basis_vector: &Atom, side: &Outside) -> Atom {
@@ -35,7 +27,7 @@ fn basis_for_outside(basis_vector: &Atom, side: &Outside) -> Atom {
     basis_vector.clone()
 }
 
-impl BasisProjector {
+impl ExternalProjector {
     fn parallel_pair(&self, left: &Outside, right: &Outside) -> Atom {
         let mut result = Atom::Zero;
         for (i, p) in self.basis.iter().enumerate() {
@@ -49,42 +41,6 @@ impl BasisProjector {
     }
 }
 
-impl ExternalProjector {
-    /// Choose the Gram inverse matching the vectors and slots being projected,
-    /// ignoring scalar spectators carried alongside the monomial.
-    fn for_monomial(&self, monomial: &TensorMonomial) -> &BasisProjector {
-        match &self.native {
-            Some(native) if !monomial_encodes_minkowski_dimension(monomial) => native,
-            _ => &self.admitted,
-        }
-    }
-}
-
-fn atom_encodes_minkowski_dimension(atom: &Atom) -> bool {
-    let mut found = false;
-    atom.visitor(&mut |node| {
-        if let AtomView::Fun(representation) = node
-            && representation.get_symbol() == Minkowski::selfless_symbol()
-            && let Some(AtomView::Var(dimension)) = representation.iter().next()
-        {
-            found |= CookSettings::dimension_payload(dimension.get_symbol()).is_some();
-        }
-        !found
-    });
-    found
-}
-
-fn monomial_encodes_minkowski_dimension(monomial: &TensorMonomial) -> bool {
-    monomial
-        .integrated
-        .iter()
-        .any(atom_encodes_minkowski_dimension)
-        || monomial.outside.iter().any(|outside| match outside {
-            Outside::Vector(vector) => atom_encodes_minkowski_dimension(vector),
-            Outside::Index { slot } => atom_encodes_minkowski_dimension(slot),
-        })
-}
-
 impl TensorReducer {
     pub(super) fn external_projector(
         &self,
@@ -92,21 +48,9 @@ impl TensorReducer {
         if self.external_vectors.is_empty() {
             return Ok(None);
         }
-        let admitted = self.basis_projector(self.external_vectors.values().cloned().collect())?;
-        let native = if matches!(
-            Dimension::try_from(self.dimension.as_view()),
-            Ok(Dimension::Expr(_))
-        ) {
-            Some(self.basis_projector(self.external_vectors.keys().cloned().collect())?)
-        } else {
-            None
-        };
-        Ok(Some(ExternalProjector { admitted, native }))
-    }
-
-    fn basis_projector(&self, basis: Vec<Atom>) -> Result<BasisProjector, TensorReductionError> {
-        if let Ok(dimension) = usize::try_from(self.dimension.as_view())
-            && basis.len() > dimension
+        let basis = self.external_vectors.iter().cloned().collect::<Vec<_>>();
+        if let Ok(cardinality) = usize::try_from(self.cardinality.as_view())
+            && basis.len() > cardinality
         {
             return Err(TensorReductionError::ExternalGram(
                 "more basis vectors than Lorentz dimensions".into(),
@@ -144,7 +88,7 @@ impl TensorReducer {
             .into_iter()
             .map(|value| value.to_expression())
             .collect();
-        Ok(BasisProjector { basis, inverse })
+        Ok(Some(ExternalProjector { basis, inverse }))
     }
 
     pub(super) fn reduce_external_monomial(
@@ -155,7 +99,6 @@ impl TensorReducer {
         if monomial.integrated.is_empty() {
             return self.reduce_monomial(monomial);
         }
-        let projector = projector.for_monomial(&monomial);
         let mut transverse_pairs = HashMap::new();
         for vectors in [
             monomial
@@ -176,11 +119,11 @@ impl TensorReducer {
         }
         // Keep longitudinal factors unexpanded. The same configured budget
         // limits intermediate assignments and the final projector terms.
-        let transverse_dimension = &self.dimension - Atom::num(projector.basis.len());
+        let transverse_cardinality = &self.cardinality - Atom::num(projector.basis.len());
         let mut assignments = vec![(Atom::one(), Vec::new(), Vec::new())];
         for (integrated, outside) in monomial.integrated.iter().zip(&monomial.outside) {
             let parallel = projector.parallel_pair(&Outside::Vector(integrated.clone()), outside);
-            let transverse_is_zero = transverse_dimension.is_zero()
+            let transverse_is_zero = transverse_cardinality.is_zero()
                 || matches!(outside, Outside::Vector(vector) if self.is_external(vector));
             let mut next = Vec::new();
             for (factor, integrated_terms, outside_terms) in assignments {
@@ -208,7 +151,8 @@ impl TensorReducer {
             assignments = next;
         }
         let mut transverse_reducer = self.clone();
-        transverse_reducer.dimension = transverse_dimension;
+        // Slots keep their dimension; only the averaged coordinates shrink.
+        transverse_reducer.cardinality = transverse_cardinality;
         let mut result = Vec::new();
         for (parallel, integrated, outside) in assignments {
             if integrated.len() % 2 == 1 {
@@ -253,7 +197,10 @@ mod tests {
     use super::*;
     use idenso::tensor::SymbolicTensor;
     use spenso::network::library::symbolic::ETS;
-    use spenso::structure::representation::RepName;
+    use spenso::structure::dimension::Dimension;
+    use spenso::structure::partial::PartialStructureExt;
+    use spenso::structure::representation::{Minkowski, RepName};
+    use spenso::vector_symbol;
     use symbolica::function;
 
     #[test]
@@ -391,6 +338,86 @@ mod tests {
         assert!(matches!(
             too_many.reduce(&SymbolicTensor::infer((numerator.as_view()).to_owned()).unwrap()),
             Err(TensorReductionError::ExternalGram(_))
+        ));
+    }
+
+    #[test]
+    fn sliced_dimensions_project_over_the_transverse_slice_length() {
+        let d = symbol!("external_slice::D");
+        let root = Dimension::from(d);
+        let extra_length = d.to_atom() - Atom::num(4);
+        let [mu, nu] = [
+            symbol!("external_slice::mu").to_atom(),
+            symbol!("external_slice::nu").to_atom(),
+        ];
+        for (slice, length) in [
+            (root.slice(0, 4).unwrap(), Atom::num(4)),
+            (
+                root.slice(4, Dimension::try_from(extra_length.as_view()).unwrap())
+                    .unwrap(),
+                extra_length.clone(),
+            ),
+        ] {
+            assert!(matches!(slice, Dimension::Slice(_)));
+            let rep = Minkowski {}.new_rep(slice);
+            let [k, q, p] = [
+                vector_symbol!("external_slice::k"),
+                vector_symbol!("external_slice::q"),
+                vector_symbol!("external_slice::p"),
+            ]
+            .map(|head| rep.vector(head.to_atom().as_view(), []));
+            let [km, qn, pm, pn] = [
+                indexed_vector(&k, &mu),
+                indexed_vector(&q, &nu),
+                indexed_vector(&p, &mu),
+                indexed_vector(&p, &nu),
+            ];
+            let reducer = TensorReducer::new(slice.to_symbolic())
+                .with_integrated_vector(k.clone())
+                .unwrap()
+                .with_integrated_vector(q.clone())
+                .unwrap()
+                .with_external_vector(p.clone())
+                .unwrap();
+            let source = SymbolicTensor::infer(&km * &qn).unwrap();
+            let rank_two = reducer.reduce(&source).unwrap().into_expression().unwrap();
+            assert_eq!(
+                rank_two.structure().logical_slots(),
+                source.structure().logical_slots()
+            );
+            let transverse_metric =
+                function!(ETS.metric, rep.pattern(&mu), rep.pattern(&nu)) - &pm * &pn / dot(&p, &p);
+            // One external direction leaves `length - 1` transverse coordinates,
+            // 3 for `slice(D, 0, 4)`.
+            let expected = (dot(&k, &q) - dot(&k, &p) * dot(&q, &p) / dot(&p, &p))
+                / (&length - Atom::num(1))
+                * transverse_metric
+                + dot(&k, &p) * dot(&q, &p) / dot(&p, &p).pow(2) * pm * pn;
+            assert!((rank_two.into_expression() - expected).together().is_zero());
+        }
+
+        // `slice(D, 0, 4)` has four coordinates, so five basis vectors cannot be independent.
+        let rep = Minkowski {}.new_rep(root.slice(0, 4).unwrap());
+        let [k, p0, p1, p2, p3, p4] = [
+            vector_symbol!("external_slice::k"),
+            vector_symbol!("external_slice::p0"),
+            vector_symbol!("external_slice::p1"),
+            vector_symbol!("external_slice::p2"),
+            vector_symbol!("external_slice::p3"),
+            vector_symbol!("external_slice::p4"),
+        ]
+        .map(|head| rep.vector(head.to_atom().as_view(), []));
+        let reducer = [p0, p1, p2, p3, p4].into_iter().fold(
+            TensorReducer::new(rep.dim.to_symbolic())
+                .with_integrated_vector(k.clone())
+                .unwrap(),
+            |reducer, external| reducer.with_external_vector(external).unwrap(),
+        );
+        let numerator = indexed_vector(&k, &mu) * indexed_vector(&k, &nu);
+        assert!(matches!(
+            reducer.reduce(&SymbolicTensor::infer(numerator).unwrap()),
+            Err(TensorReductionError::ExternalGram(message))
+                if message.contains("more basis vectors")
         ));
     }
 }

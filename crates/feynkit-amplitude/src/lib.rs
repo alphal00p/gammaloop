@@ -901,9 +901,7 @@ impl Amplitude {
                 Ok(slot.rep().slot::<AbstractIndex, _>(index))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let mut legs = BTreeMap::new();
         let mut identified = 0;
         for (pair, _, edge) in diagram.underlying().iter_edges() {
