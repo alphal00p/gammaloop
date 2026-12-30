@@ -1484,6 +1484,89 @@ fn production_energy_gate_includes_factorized_global_numerator() {
     assert!(generation_error.contains("DOD_E=0"), "{generation_error}");
 }
 
+/// The step to `dim` changes a plain 4 only, so a numerator typed in another
+/// Lorentz space keeps it up to the tensor reduction. That would make full
+/// squares of those in a Minkowski subspace. It would also give the open
+/// Euclidean pair the metric of `euc(3)`, which does not fit into `mink(dim)`.
+#[test]
+fn typed_momenta_outside_the_full_space_are_refused_by_name() {
+    test_initialise().unwrap();
+    let model = load_generic_model("scalars");
+    let renormalize = |numerator: &str, projector: &str| {
+        let source = format!(
+            r#"digraph typed_triangle {{
+                graph [projector="{projector}"]
+                node [num=1]
+                ext [style=invis]
+                ext -> A [particle=scalar_1 id=0]
+                ext -> B [particle=scalar_1 id=1]
+                C -> ext [particle=scalar_1 id=2]
+                A -> B [particle=scalar_2 id=3 lmb_id=0 num="{numerator}"]
+                B -> C [particle=scalar_2 id=4 num=1]
+                C -> A [particle=scalar_2 id=5 num=1]
+            }}"#
+        );
+        let graph: Graph = source.as_str().into_graph(&model).unwrap();
+        let settings = UVgenerationSettings {
+            softct: false,
+            ..Default::default()
+        };
+        AmplitudeGraph::new(graph)
+            .renormalization_part(&model, &settings)
+            .map(|part| part.expression)
+    };
+    let square = "spenso::dot(Q(3,spenso::mink(dim)),Q(3,spenso::mink(dim)))";
+    let full = renormalize(square, "1").unwrap();
+    assert!(!full.is_zero());
+    // The full space, with its dimension written out.
+    for typed in [
+        "spenso::dot(Q(3,spenso::mink(4-2*gammalooprs::ε)),Q(3,spenso::mink(4-2*gammalooprs::ε)))",
+        "Q(3,spenso::mink(4-2*gammalooprs::ε,x))*Q(3,spenso::mink(4-2*gammalooprs::ε,x))",
+    ] {
+        assert_eq!(renormalize(typed, "1").unwrap(), full, "{typed}");
+    }
+    let mut accepted = Vec::new();
+    for (numerator, projector, momentum) in [
+        (
+            "spenso::dot(Q(3,spenso::mink(spenso::slice(dim,0,4))),Q(3,spenso::mink(spenso::slice(dim,0,4))))",
+            "1",
+            "loop momentum vakint::k(0,spenso::mink(spenso::slice(gammalooprs::dim,0,4)))",
+        ),
+        (
+            "Q(3,spenso::mink(3,x))*Q(3,spenso::mink(3,x))",
+            "1",
+            "loop momentum vakint::k(0,spenso::mink(3))",
+        ),
+        (
+            "Q(3,spenso::euc(3,a))*Q(3,spenso::euc(3,b))",
+            "spenso::g(spenso::euc(3,a),spenso::euc(3,b))",
+            "loop momentum vakint::k(0,spenso::euc(3,",
+        ),
+        (
+            &format!("spenso::dot(Q(0,spenso::mink(3)),Q(0,spenso::mink(3)))*{square}"),
+            "1",
+            "external momentum vakint::p(0,spenso::mink(3))",
+        ),
+        (
+            &format!("Q(0,spenso::mink(3,x))*Q(0,spenso::mink(3,x))*{square}"),
+            "1",
+            "external momentum vakint::p(0,spenso::mink(3))",
+        ),
+    ] {
+        match renormalize(numerator, projector) {
+            Ok(value) => accepted.push(format!("{numerator} gives {value}")),
+            Err(error) => {
+                let error = format!("{error:#}");
+                assert!(error.contains(&format!("the {momentum}")), "{error}");
+            }
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "{accepted:#?}, the full square gives {full}"
+    );
+}
+
 #[test]
 fn four_d_renormalization_without_cff_preserves_source_energy_gate() {
     test_initialise().unwrap();
