@@ -411,6 +411,14 @@ class GammaLoopAPI:
         r"""
         Load or create a GammaLoop state and initialize its CLI session.
 
+        Examples
+        --------
+        Open an existing generated state without permitting writes to it:
+
+        ```python
+        api = GammaLoopAPI(state_folder="./state", read_only_state=True)
+        ```
+
         Parameters
         ----------
         state_folder : path-like, optional
@@ -448,14 +456,6 @@ class GammaLoopAPI:
         Exception
             If startup options conflict, the state or settings cannot be loaded, a
             boot command fails, or a boot card requests process exit.
-
-        Examples
-        --------
-        Open an existing generated state without permitting writes to it:
-
-        ```python
-        api = GammaLoopAPI(state_folder="./state", read_only_state=True)
-        ```
         """
     def is_read_only_state(self) -> builtins.bool: ...
     def state_access_mode(self) -> builtins.str: ...
@@ -477,6 +477,31 @@ class GammaLoopAPI:
     def evaluate_sample(self, point: typing.Sequence[builtins.float], process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, use_arb_prec: builtins.bool = False, minimal_output: builtins.bool = False, return_events: typing.Optional[builtins.bool] = None, momentum_space: builtins.bool = False, integrator_weight: typing.Optional[builtins.float] = None, discrete_dim: typing.Optional[typing.Sequence[builtins.int]] = None, graph_name: typing.Optional[builtins.str] = None, orientation: typing.Optional[builtins.int] = None, return_observables: builtins.bool = False) -> EvaluationResult:
         r"""
         Evaluate one integration or momentum-space sample.
+
+        Examples
+        --------
+        Evaluate one point from the repository's differential API regression fixture:
+
+        ```python
+        from pathlib import Path
+
+        from gammaloop import GammaLoopAPI
+
+        example = Path("examples/api/python/epem_a_ddxg_xs_LO")
+        api = GammaLoopAPI(
+            state_folder=example / "state",
+            boot_commands_path=example / "run.toml",
+            clean_state=True,
+        )
+        point = [0.17, 0.31, 0.53, 0.23, 0.41, 0.67]
+        result = api.evaluate_sample(point, return_events=True)
+        assert result.parameterization_jacobian is not None
+        assert result.stability_results
+        assert result.event_groups
+        ```
+
+        This card verifies API and event plumbing. Its powered coupling selector is not an
+        independently reviewed perturbative-order definition or normalization benchmark.
 
         Parameters
         ----------
@@ -537,14 +562,19 @@ class GammaLoopAPI:
         --------
         GammaLoop's sample-evaluation contract in the interface guide and the
         maintained events-and-observables example.
+        """
+    def evaluate_samples(self, points: numpy.typing.NDArray[numpy.float64], process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, use_arb_prec: builtins.bool = False, minimal_output: builtins.bool = False, return_events: typing.Optional[builtins.bool] = None, momentum_space: builtins.bool = False, integrator_weights: typing.Optional[numpy.typing.NDArray[numpy.float64]] = None, discrete_dims: numpy.typing.NDArray[numpy.unsignedinteger] | None = None, graph_names: typing.Optional[typing.Sequence[typing.Optional[builtins.str]]] = None, orientations: typing.Optional[typing.Sequence[typing.Optional[builtins.int]]] = None, return_observables: builtins.bool = False) -> BatchEvaluationResult:
+        r"""
+        Evaluate a batch of integration or momentum-space samples.
 
         Examples
         --------
-        Evaluate one point from the repository's differential API regression fixture:
+        Evaluate two rows and explicitly accumulate their correlated observable contributions:
 
         ```python
         from pathlib import Path
 
+        import numpy as np
         from gammaloop import GammaLoopAPI
 
         example = Path("examples/api/python/epem_a_ddxg_xs_LO")
@@ -553,19 +583,23 @@ class GammaLoopAPI:
             boot_commands_path=example / "run.toml",
             clean_state=True,
         )
-        point = [0.17, 0.31, 0.53, 0.23, 0.41, 0.67]
-        result = api.evaluate_sample(point, return_events=True)
-        assert result.parameterization_jacobian is not None
-        assert result.stability_results
-        assert result.event_groups
+        points = np.array([
+            [0.17, 0.31, 0.53, 0.23, 0.41, 0.67],
+            [0.11, 0.29, 0.47, 0.19, 0.37, 0.59],
+        ], dtype=float)
+        result = api.evaluate_samples(points, return_events=True)
+        assert len(result.samples) == 2
+        assert all(sample.event_groups for sample in result.samples)
+        accumulator = api.observable_accumulator()
+        for sample in result.samples:
+            accumulator.add_sample(sample, sample.integrator_weight)
+        histograms = accumulator.snapshot()
+        assert histograms["leading_jet_pt_hist"].sample_count == 2
+        assert len(histograms["leading_jet_pt_hist"].bins) == 8
         ```
 
-        This card verifies API and event plumbing. Its powered coupling selector is not an
-        independently reviewed perturbative-order definition or normalization benchmark.
-        """
-    def evaluate_samples(self, points: numpy.typing.NDArray[numpy.float64], process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, use_arb_prec: builtins.bool = False, minimal_output: builtins.bool = False, return_events: typing.Optional[builtins.bool] = None, momentum_space: builtins.bool = False, integrator_weights: typing.Optional[numpy.typing.NDArray[numpy.float64]] = None, discrete_dims: numpy.typing.NDArray[numpy.unsignedinteger] | None = None, graph_names: typing.Optional[typing.Sequence[typing.Optional[builtins.str]]] = None, orientations: typing.Optional[typing.Sequence[typing.Optional[builtins.int]]] = None, return_observables: builtins.bool = False) -> BatchEvaluationResult:
-        r"""
-        Evaluate a batch of integration or momentum-space samples.
+        The fixture exercises the API surface; its powered coupling selector is not a validated
+        perturbative-order or normalization benchmark.
 
         Parameters
         ----------
@@ -625,44 +659,18 @@ class GammaLoopAPI:
         --------
         GammaLoop's sample-evaluation contract in the interface guide and the
         maintained events-and-observables example.
-
-        Examples
-        --------
-        Evaluate two rows and explicitly accumulate their correlated observable contributions:
-
-        ```python
-        from pathlib import Path
-
-        import numpy as np
-        from gammaloop import GammaLoopAPI
-
-        example = Path("examples/api/python/epem_a_ddxg_xs_LO")
-        api = GammaLoopAPI(
-            state_folder=example / "state",
-            boot_commands_path=example / "run.toml",
-            clean_state=True,
-        )
-        points = np.array([
-            [0.17, 0.31, 0.53, 0.23, 0.41, 0.67],
-            [0.11, 0.29, 0.47, 0.19, 0.37, 0.59],
-        ], dtype=float)
-        result = api.evaluate_samples(points, return_events=True)
-        assert len(result.samples) == 2
-        assert all(sample.event_groups for sample in result.samples)
-        accumulator = api.observable_accumulator()
-        for sample in result.samples:
-            accumulator.add_sample(sample, sample.integrator_weight)
-        histograms = accumulator.snapshot()
-        assert histograms["leading_jet_pt_hist"].sample_count == 2
-        assert len(histograms["leading_jet_pt_hist"].bins) == 8
-        ```
-
-        The fixture exercises the API surface; its powered coupling selector is not a validated
-        perturbative-order or normalization benchmark.
         """
     def evaluate_observables(self, points: numpy.typing.NDArray[numpy.float64], process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, use_arb_prec: builtins.bool = False, momentum_space: builtins.bool = False, integrator_weights: typing.Optional[numpy.typing.NDArray[numpy.float64]] = None, discrete_dims: numpy.typing.NDArray[numpy.unsignedinteger] | None = None, graph_names: typing.Optional[typing.Sequence[typing.Optional[builtins.str]]] = None, orientations: typing.Optional[typing.Sequence[typing.Optional[builtins.int]]] = None) -> ObservableBatchDelta:
         r"""
         Evaluate samples and return only a sparse observable delta.
+
+        Examples
+        --------
+        ```python
+        bundle = api.observable_bundle()
+        delta = api.evaluate_observables(points)
+        bundle.merge_delta(delta)
+        ```
 
         Parameters
         ----------
@@ -696,14 +704,6 @@ class GammaLoopAPI:
         is accumulated and released before evaluating the next. Integrand-owned
         observable statistics and event-generation settings are not modified.
         Use evaluate_samples(return_observables=True) if numerical results are also needed.
-
-        Examples
-        --------
-        ```python
-        bundle = api.observable_bundle()
-        delta = api.evaluate_observables(points)
-        bundle.merge_delta(delta)
-        ```
         """
     def import_graphs(self, graphs: builtins.str, process_name: typing.Optional[builtins.str] = None, process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None, format: builtins.str = 'dot', overwrite: builtins.bool = False, append: builtins.bool = False) -> None:
         r"""
@@ -835,23 +835,6 @@ class GammaLoopAPI:
         r"""
         Describe the selected generated integrand and its graph structure.
 
-        Parameters
-        ----------
-        process_id : int, optional
-            Process containing the integrand. Supply this when selection is ambiguous.
-        integrand_name : str, optional
-            Integrand to inspect. Supply this when selection is ambiguous.
-
-        Returns
-        -------
-        IntegrandInfo
-            Structured process, backend, graph, orientation, cut, and size metadata.
-
-        Raises
-        ------
-        Exception
-            If no unique generated integrand matches the selection.
-
         Examples
         --------
         Inspect the generated graph groups in the repository's differential API fixture:
@@ -879,10 +862,36 @@ class GammaLoopAPI:
 
         This fixture's powered coupling selector is a regression input, not a reviewed physical
         perturbative-order definition.
+
+        Parameters
+        ----------
+        process_id : int, optional
+            Process containing the integrand. Supply this when selection is ambiguous.
+        integrand_name : str, optional
+            Integrand to inspect. Supply this when selection is ambiguous.
+
+        Returns
+        -------
+        IntegrandInfo
+            Structured process, backend, graph, orientation, cut, and size metadata.
+
+        Raises
+        ------
+        Exception
+            If no unique generated integrand matches the selection.
         """
     def get_integrand_settings(self, process_id: typing.Optional[builtins.int] = None, integrand_name: typing.Optional[builtins.str] = None) -> SettingsValue:
         r"""
         Return a detached, read-only snapshot of one integrand's settings.
+
+        Examples
+        --------
+        Read a nested setting without changing the live integrand:
+
+        ```python
+        settings = api.get_integrand_settings(process_id=0)
+        print(settings.get("general.generate_events"))
+        ```
 
         Parameters
         ----------
@@ -902,15 +911,6 @@ class GammaLoopAPI:
         Exception
             If selection fails, the integrand has not been generated, or its settings
             cannot be serialized.
-
-        Examples
-        --------
-        Read a nested setting without changing the live integrand:
-
-        ```python
-        settings = api.get_integrand_settings(process_id=0)
-        print(settings.get("general.generate_events"))
-        ```
         """
     def get_run_history(self) -> builtins.str:
         r"""
@@ -1027,6 +1027,14 @@ class GammaLoopAPI:
         r"""
         Parse and execute a CLI command in this API instance's session.
 
+        Examples
+        --------
+        Display the processes loaded in the current state:
+
+        ```python
+        api.run("display processes")
+        ```
+
         Parameters
         ----------
         command : str
@@ -1049,14 +1057,6 @@ class GammaLoopAPI:
         history. ``read_only_state=True`` only blocks writes inside the active state
         directory. The API does not automatically persist the session after this call;
         persistence depends on the executed command's explicit output behavior.
-
-        Examples
-        --------
-        Display the processes loaded in the current state:
-
-        ```python
-        api.run("display processes")
-        ```
         """
     def generate_cff(self, dot_string: builtins.str, subgraph_nodes: typing.Sequence[builtins.str], reverse_dangling: typing.Sequence[builtins.int], orientation_pattern: typing.Optional[builtins.str] = None) -> builtins.list[tuple[builtins.dict[builtins.int, builtins.int], builtins.str]]:
         r"""
@@ -2770,6 +2770,14 @@ def atom_to_canonical_string(atom_str: builtins.str) -> builtins.str:
     r"""
     Parse a Symbolica expression and return its canonical string form.
 
+    Examples
+    --------
+    Normalize a symbolic expression before comparing or storing it:
+
+    ```python
+    atom_to_canonical_string("x + x")
+    ```
+
     Parameters
     ----------
     atom_str : str
@@ -2784,19 +2792,19 @@ def atom_to_canonical_string(atom_str: builtins.str) -> builtins.str:
     ------
     Exception
         If ``atom_str`` is not a valid Symbolica expression.
-
-    Examples
-    --------
-    Normalize a symbolic expression before comparing or storing it:
-
-    ```python
-    atom_to_canonical_string("x + x")
-    ```
     """
 
 def contract(atom_str: builtins.str) -> builtins.str:
     r"""
     Contract repeated tensor indices using Idenso's structural contraction.
+
+    Examples
+    --------
+    Rewrite a contraction before passing it to an Idenso workflow:
+
+    ```python
+    contract("spenso::g(spenso::mink(4,mu),spenso::mink(4,mu))")
+    ```
 
     Parameters
     ----------
@@ -2812,19 +2820,21 @@ def contract(atom_str: builtins.str) -> builtins.str:
     ------
     Exception
         If ``atom_str`` cannot be parsed or converted.
-
-    Examples
-    --------
-    Rewrite a contraction before passing it to an Idenso workflow:
-
-    ```python
-    contract("spenso::g(spenso::mink(4,mu),spenso::mink(4,mu))")
-    ```
     """
 
 def evaluate_graph_overall_factor(overall_factor: builtins.str) -> builtins.str:
     r"""
     Evaluate a graph's symbolic overall factor and return its canonical form.
+
+    Examples
+    --------
+    Evaluate the symmetry and fermion-loop factors attached to a graph:
+
+    ```python
+    evaluate_graph_overall_factor(
+        "AutG(2)^-1*InternalFermionLoopSign(-1)"
+    )
+    ```
 
     Parameters
     ----------
@@ -2840,14 +2850,4 @@ def evaluate_graph_overall_factor(overall_factor: builtins.str) -> builtins.str:
     ------
     Exception
         If the expression cannot be parsed or evaluated.
-
-    Examples
-    --------
-    Evaluate the symmetry and fermion-loop factors attached to a graph:
-
-    ```python
-    evaluate_graph_overall_factor(
-        "AutG(2)^-1*InternalFermionLoopSign(-1)"
-    )
-    ```
     """

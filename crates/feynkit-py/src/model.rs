@@ -343,7 +343,7 @@ impl PyParticle {
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    /// Native Typst math label without dollar delimiters, or None if not supplied.
+    /// Typst math label without dollar delimiters, or None if not supplied.
     ///
     /// Examples
     /// --------
@@ -355,7 +355,7 @@ impl PyParticle {
         self.inner().typstname.as_deref()
     }
 
-    /// Native Typst math label of the antiparticle without dollar delimiters,
+    /// Typst math label of the antiparticle without dollar delimiters,
     /// or None if not supplied.
     ///
     /// Examples
@@ -880,7 +880,7 @@ impl PyParameter {
         self.inner().mathmlname.as_ref().map(|label| label.as_str())
     }
 
-    /// Native Typst math label without dollar delimiters, or None if not supplied.
+    /// Typst math label without dollar delimiters, or None if not supplied.
     ///
     /// Examples
     /// --------
@@ -905,7 +905,7 @@ impl PyParameter {
     }
 
     /// The model's LaTeX display label, or None when no label was supplied.
-    /// Native Typst output uses ``typstname`` independently.
+    /// Typst output uses ``typstname`` independently.
     ///
     /// >>> hep.Model.standard_model().parameter("ee").texname
     /// 'e'
@@ -977,7 +977,7 @@ impl PyParameter {
         self.inner().parameter_type.clone().into()
     }
 
-    /// Return the evaluated value as a native Python complex number.
+    /// Return the evaluated value as a Python ``complex`` number.
     ///
     /// Raises :class:`ModelError` when this parameter has not been evaluated.
     ///
@@ -1199,7 +1199,7 @@ impl PyCoupling {
         self.inner().orders.clone()
     }
 
-    /// Return the evaluated coupling as a native Python complex number.
+    /// Return the evaluated coupling as a Python ``complex`` number.
     ///
     /// Raises :class:`ModelError` when this coupling has not been evaluated.
     ///
@@ -3701,7 +3701,7 @@ impl PyModel {
     /// Returns
     /// -------
     /// dict[Expression, Expression]
-    ///     Native exact expressions keyed by model and additional override symbols.
+    ///     Exact symbolic expressions keyed by model and additional override symbols.
     #[pyo3(signature = (card=None, *, overrides=None))]
     #[gen_stub(override_return_type(type_repr="typing.Dict[symbolica.Expression, symbolica.Expression]", imports=("typing", "symbolica")))]
     fn scalar_bindings<'py>(

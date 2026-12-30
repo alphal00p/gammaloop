@@ -27,6 +27,8 @@ use pyo3::types::{PyModule, PyModuleMethods};
 #[cfg(feature = "python-stubs")]
 use pyo3::Python;
 use pyo3::{Bound, PyResult};
+#[macro_use]
+mod stub_docs;
 pub mod drawing;
 mod error;
 mod scene;
@@ -66,7 +68,19 @@ fn stub_info() -> StubResult<StubInfo> {
         .or_else(|| env::var_os("NEXTEST_WORKSPACE_ROOT"))
         .map(|root| PathBuf::from(root).join("crates/linnet-render-py"))
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
-    StubInfo::from_project_root("symbolica".into(), project_root)
+    let mut info = StubInfo::from_project_root("symbolica".into(), project_root)?;
+    document_manual_stubs(&mut info);
+    Ok(info)
+}
+
+/// Copy the shared docstrings of members with hand-written stub signatures into `info`.
+///
+/// Call this on every `StubInfo` that includes the graph display classes: their
+/// hand-written signatures leave the docstring to the text the runtime members use.
+#[cfg(feature = "python-stubs")]
+pub fn document_manual_stubs(info: &mut StubInfo) {
+    drawing::document_manual_stubs(info);
+    typst::document_manual_stubs(info);
 }
 #[cfg(feature = "python-stubs")]
 const STUB_TYPE_ALIASES: &str = r#"class _TypstValueRef(typing.Protocol): ...
@@ -388,6 +402,47 @@ mod tests {
                     "unexpected generic graph export {name}"
                 );
             }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn hand_stubbed_members_expose_their_shared_docstrings_at_runtime() {
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            let module = PyModule::new(py, "symbolica.community.graph")?;
+            register(&module)?;
+            let doc = |owner: &str, member: Option<&str>| -> PyResult<String> {
+                let mut object = module.getattr(owner)?;
+                if let Some(member) = member {
+                    object = object.getattr(member)?;
+                }
+                object.getattr("__doc__")?.extract()
+            };
+            // Constructor docstrings follow the class summary, since PyO3 does not expose
+            // `__new__` documentation; methods carry theirs directly.
+            for (class, expected) in [
+                ("NodeDrawing", node_drawing_new_doc!()),
+                ("EdgeDrawing", edge_drawing_new_doc!()),
+                ("HalfEdgeDrawing", half_edge_drawing_new_doc!()),
+                ("Stroke", stroke_new_doc!()),
+                ("Insets", insets_new_doc!()),
+                ("Mark", mark_new_doc!()),
+                ("TextLabel", text_label_new_doc!()),
+                ("GraphStyleOptions", graph_style_options_new_doc!()),
+                ("DrawingSelectors", drawing_selectors_new_doc!()),
+                ("LayoutSettings", layout_settings_new_doc!()),
+                ("DrawOptions", draw_options_new_doc!()),
+                ("RenderSettings", render_settings_new_doc!()),
+            ] {
+                let doc = doc(class, None)?;
+                assert!(doc.ends_with(&format!("\n\n{expected}")), "{class}: {doc}");
+            }
+            assert_eq!(
+                doc("LayoutSettings", Some("then"))?,
+                layout_settings_then_doc!()
+            );
             Ok(())
         })
         .unwrap();

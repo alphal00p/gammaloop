@@ -224,6 +224,17 @@ For example, `numerator.simplify_algebra(collect_coefficients=False)` requests
 the nested form without changing the enabled identity families or contraction
 mode. Global arithmetic expansion remains an explicit `expand()` call.
 
+`collect_factors=True` pulls common factors out of the sums of the reduced
+result, as `collect_factors()` does, retaining the interface and
+`reduction_status`. Identities and contractions still work on the uncollected
+intermediate expressions, so the option changes the form of the result, not the
+reduction. A pair which an enclosing factor also writes takes a fresh dummy, and
+tensor-bearing powers stay whole. Rerunning the same request on a collected
+result which reported `Complete` reports `Complete` without expanding it again.
+A `Capped` or `Deferred` result is not complete, so a rerun under the same
+`max_steps_per_domain` may still report `Capped`. The default
+`collect_factors=False` leaves the reduced sums as the identities produced them.
+
 === Gamma output and conventions
 
 Optional family keywords default to `None`, meaning the native family default
@@ -418,8 +429,8 @@ canonicalization, inspection and tensor conjugation remain separate operations.
 Rust calls the same operations with `ContractSettings` and `AlgebraSettings`.
 `ContractSettings::default()` enables structural work without filters or a limit.
 `AlgebraSettings::default()` instead has `gamma=None`, `color=None`,
-`epsilon=false`, `contract=AlgebraContraction::Fully`, `collect_coefficients=true`
-and `max_passes=None`.
+`epsilon=false`, `contract=AlgebraContraction::Fully`, `collect_coefficients=true`,
+`collect_factors=false` and `max_passes=None`.
 This differs from Python's enabled gamma/colour default. Enable a native family
 with `Some(GammaSimplifySettings::default())` or
 `Some(ColorSimplifySettings::default())`; `AlgebraSettings::hep()` enables all

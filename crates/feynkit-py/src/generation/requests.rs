@@ -514,8 +514,8 @@ macro_rules! topology_doc {
     () => {
         "Return the topology rules, or a new request whose topology rules are ``topology``.
 
-Unlike the field refinements such as ``snails()`` or ``bridges()``, passing rules replaces
-them entirely. The refined request keeps the hooks and execution preferences; this
+Unlike individual rule updates such as ``snails()`` or ``bridges()``, passing rules
+replaces them entirely. The refined request keeps the hooks and execution preferences; this
 request is unchanged.
 
 Examples
@@ -579,15 +579,16 @@ cuts : Cuts or None, optional
 
 macro_rules! generate_doc {
     () => {
-        "Generate the diagrams: compact by default, or with numerators for ``numerators=True``.
+        concat!(
+            r#"Generate the diagrams: compact by default, or with numerators for ``numerators=True``.
 
 ``numerators=False`` returns a compact ``DiagramSet``: cheap to count, iterate, render
 and select before ``DiagramSet.apply_feynman_rules()``. ``numerators=True`` also applies
-the Feynman rules under the same Run and returns a ``FeynmanDiagramSet``, exactly like
-``generate_diagrams()``.
+the Feynman rules with the same execution settings and returns a ``FeynmanDiagramSet``,
+exactly like ``generate_diagrams()``.
 
-Hooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings apply
-to generation. When this call returns normally (including an incomplete result after
+Hooks, ``check_heredity``, ``class_dressings``, cancellation and the execution settings
+apply to generation. When this call returns normally (including an incomplete result after
 cancellation), progress receives one terminal ``Stage.Done``; errors raise before
 emitting it.
 
@@ -597,36 +598,100 @@ Using the setup in this class example:
 
 >>> compact = request.generate(threads=1)
 >>> assert len(compact) == request.count().diagrams
->>> built = request.generate(numerators=True, name_prefix=\"D\")
+>>> built = request.generate(numerators=True, name_prefix="D")
 >>> assert len(built) == len(compact)
 
 Parameters
 ----------
 numerators : bool
-    False for compact diagrams without numerators, True to apply the Feynman rules.
-prefactor : Expression | None
-    NumeratorOptions field: global numerator prefactor. Requires numerators=True.
-projector : Expression | None
-    NumeratorOptions field: optional numerator projector. Requires numerators=True.
-name_prefix : Naming | str | None
-    NumeratorOptions field: diagram-name prefix such as ``\"D\"``, or a naming policy;
-    None requests no names. Requires numerators=True.
-filter_zero_color : bool
-    NumeratorOptions field: True removes diagrams whose color numerator vanishes and
-    requires numerators=True. Defaults to False.
-loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name. Requires
-    numerators=True.
-run : Run | None
-    Execution settings, cancellation, and progress. Mutually exclusive with threads.
-threads : int | None
-    Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    False, the default, returns the compact ``DiagramSet`` of topologies with their
+    particle assignments; True also applies the Feynman rules and returns a
+    ``FeynmanDiagramSet`` with numerators. The numerator keywords below require True.
+"#,
+            numerator_option_parameters_doc!(" Requires numerators=True."),
+            "\n",
+            execution_parameters_doc!(),
+            r#"
 
 Raises
 ------
 TypeError
     If a numerator setting (including filter_zero_color=True) is given with
-    numerators=False, or run is combined with threads."
+    numerators=False, or run is combined with threads."#
+        )
+    };
+}
+
+macro_rules! generate_diagrams_doc {
+    () => {
+        concat!(
+            r#"Generate the diagrams and apply the Feynman rules: the usual way to obtain
+diagrams with numerators.
+
+Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
+``DiagramSet.apply_feynman_rules(...)`` with the same execution settings. Pass
+``name_prefix="D"`` to name the diagrams ``D0``, ``D1``, ... To pass a ready-made
+``NumeratorOptions`` object instead, use ``generate().apply_feynman_rules(options)``.
+
+Examples
+--------
+Using the setup in this class example:
+
+>>> built = request.generate_diagrams(name_prefix="D", threads=1)
+>>> assert built.report.completed and all(d.name.startswith("D") for d in built)
+>>> assert len(request.generate_diagrams(run=hep.diagram.Run(threads=1))) == len(built)
+
+Parameters
+----------
+"#,
+            numerator_option_parameters_doc!(""),
+            "\n",
+            execution_parameters_doc!(),
+            r#"
+
+Raises
+------
+TypeError
+    If run is combined with threads."#
+        )
+    };
+}
+
+macro_rules! amplitude_doc {
+    () => {
+        concat!(
+            r#"Generate the diagrams, apply the Feynman rules and sum them coherently into an
+``Amplitude``.
+
+Equal to ``generate_diagrams(...).to_amplitude(...)``: ``dimension=`` and ``real=``
+control how the amplitude is assembled, and the numerator keywords work as in
+``generate_diagrams``. To pass ready-made ``AmplitudeOptions`` or ``NumeratorOptions``
+objects instead, use
+``generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
+
+Examples
+--------
+Using the setup in this class example:
+
+>>> amplitude = request.amplitude(name_prefix="D", threads=1)
+>>> in_four = request.amplitude(dimension=4)
+>>> squared = amplitude.squared()
+
+Parameters
+----------
+"#,
+            amplitude_option_parameters_doc!(""),
+            "\n",
+            numerator_option_parameters_doc!(""),
+            "\n",
+            execution_parameters_doc!(),
+            r#"
+
+Raises
+------
+TypeError
+    If run is combined with threads."#
+        )
     };
 }
 
@@ -735,8 +800,10 @@ macro_rules! request_class {
                 Self::register_hook(slf, Hook::Select, callback, thread_safe)
             }
 
-            /// Enable native hereditary-pruning checks for this Python request.
-            /// Either this preference or ``Run(check_heredity=True)`` enables checking; False
+            /// Whether generation checks that the pruning hooks of this request are
+            /// hereditary: the search then runs without pruning, marks the partial states a
+            /// hook rejects, and raises an error if a completed diagram grown from a rejected
+            /// state is accepted. Slower; a debugging aid. Either this preference or ``Run(check_heredity=True)`` enables checking; False
             /// never disables an explicitly enabled Run. Refined requests keep the preference,
             /// which is not persisted.
             ///
@@ -751,7 +818,7 @@ macro_rules! request_class {
                 self.core.check_heredity
             }
 
-            /// Set the request-local preference for native hereditary-pruning checks.
+            /// Turn the hereditary check of this request's pruning hooks on or off.
             ///
             /// Examples
             /// --------
@@ -915,7 +982,10 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// particles : sequence[Particle | ParticleSelector | str | int]
-            ///     Allowed internal particle species.
+            ///     Particle species, with their antiparticles, that the diagrams may
+            ///     contain. Only vertex rules whose particles all belong to the set are
+            ///     used, so the external particles must be listed too. Repeated calls
+            ///     intersect.
             fn only_particles(&self, py: Python<'_>, particles: Vec<SelectorInput>) -> PyResult<Self> {
                 self.with_restrict_fields(
                     py,
@@ -942,7 +1012,9 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// particles : sequence[Particle | ParticleSelector | str | int]
-            ///     Excluded internal particle species.
+            ///     Particle species, with their antiparticles, that no diagram may contain:
+            ///     every vertex rule involving one is dropped, and excluding an external
+            ///     particle leaves no diagram. Repeated calls accumulate.
             fn exclude_particles(
                 &self,
                 py: Python<'_>,
@@ -972,7 +1044,8 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// vertices : sequence[VertexRule | str]
-            ///     Allowed vertex rules.
+            ///     Vertex rules, given as records or model rule names, that the diagrams
+            ///     may use. Repeated calls intersect.
             fn only_vertices(&self, py: Python<'_>, vertices: Vec<VertexInput>) -> PyResult<Self> {
                 self.with_restrict_fields(
                     py,
@@ -999,7 +1072,8 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// vertices : sequence[VertexRule | str]
-            ///     Excluded vertex rules.
+            ///     Vertex rules, given as records or model rule names, that no diagram may
+            ///     use. Repeated calls accumulate.
             fn exclude_vertices(
                 &self,
                 py: Python<'_>,
@@ -1052,7 +1126,10 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// options : str | sequence[str]
-            ///     One QGRAF option or several.
+            ///     QGRAF ``options`` keywords, one string or a sequence: ``"onepi"`` requires
+            ///     one-particle-irreducible diagrams, ``"onshell"`` removes every loop insertion on an
+            ///     external leg, ``"notadpole"`` removes tadpoles, and ``"nosnail"`` removes both
+            ///     snails and tadpoles. Unmentioned rules keep their current values.
             ///
             /// Raises
             /// ------
@@ -1079,7 +1156,10 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int
-            ///     Bridge policy; an int ``n`` means ``Bridges.at_most(n)``.
+            ///     How many bridges, internal propagators whose removal disconnects the diagram, a
+            ///     diagram may contain: ``"any"`` any number, ``"one_pi"`` none (1PI diagrams),
+            ///     ``"one_pi_in_loops"`` none from one loop on while trees stay unrestricted, and an
+            ///     int ``n`` at most ``n``, as ``Bridges.at_most(n)``.
             fn bridges(&self, py: Python<'_>, bridges: BridgesInput) -> PyResult<Self> {
                 self.with_topology_fields(
                     py,
@@ -1105,7 +1185,10 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            ///     Which tadpoles to veto; ``"none"`` allows them again.
+            ///     Which tadpoles to veto, by the mass of the lines they hang from (massive if any
+            ///     of them is massive): ``"massless"`` those on massless lines, ``"massive"`` those
+            ///     on massive lines, ``"all"``, the default, both, and ``"none"`` neither, which
+            ///     allows them again.
             #[pyo3(signature=(veto=VetoInput::all()))]
             fn tadpoles(&self, py: Python<'_>, veto: VetoInput) -> PyResult<Self> {
                 self.with_topology_fields(
@@ -1133,7 +1216,10 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            ///     Which snails to veto; ``"none"`` allows them again.
+            ///     Which snails to veto, by the mass of the lines at their vertex (massive if any of
+            ///     them is massive): ``"massless"`` those on massless lines, ``"massive"`` those on
+            ///     massive lines, ``"all"``, the default, both, and ``"none"`` neither, which allows
+            ///     them again.
             #[pyo3(signature=(veto=VetoInput::all()))]
             fn snails(&self, py: Python<'_>, veto: VetoInput) -> PyResult<Self> {
                 self.with_topology_fields(
@@ -1163,7 +1249,10 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            ///     Which external self-energy insertions to veto; ``"none"`` allows them again.
+            ///     Which self-energy insertions to veto, by the mass of their leg: ``"massless"``
+            ///     those on massless legs, ``"massive"`` those on massive legs, ``"all"``, the
+            ///     default, both, and ``"none"`` neither, which allows them again. In a two-point
+            ///     function both legs need the vetoed mass.
             #[pyo3(signature=(veto=VetoInput::all()))]
             fn self_energies(&self, py: Python<'_>, veto: VetoInput) -> PyResult<Self> {
                 self.with_topology_fields(
@@ -1193,8 +1282,10 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// veto : Veto | 'all' | 'massless' | 'massive' | 'none'
-            ///     Which leg insertions to veto, by the mass of their leg; ``"none"`` allows
-            ///     them again.
+            ///     Which leg insertions to veto, by the mass of their leg: ``"massless"`` those on
+            ///     massless legs, ``"massive"`` those on massive legs, ``"all"``, the default,
+            ///     both, and ``"none"`` neither, which allows them again. In a two-point function
+            ///     both legs need the vetoed mass.
             #[pyo3(signature=(veto=VetoInput::all()))]
             fn leg_insertions(&self, py: Python<'_>, veto: VetoInput) -> PyResult<Self> {
                 self.with_topology_fields(
@@ -1220,7 +1311,8 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// allowed : bool
-            ///     Whether self-loop edges are allowed.
+            ///     True allows propagators that start and end at the same vertex, one-edge loops
+            ///     such as the snail of a quartic vertex; False forbids them.
             fn self_loops(&self, py: Python<'_>, allowed: bool) -> PyResult<Self> {
                 self.with_topology_fields(
                     py,
@@ -1246,7 +1338,9 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// allowed : bool
-            ///     Whether zero-momentum edges are allowed.
+            ///     True allows bridges with no external leg beyond them, which carry identically
+            ///     zero momentum, such as tadpole stems and the bridges of vacuum diagrams; False
+            ///     forbids them, and with them the tadpoles hanging from such a bridge.
             fn zero_flow_edges(&self, py: Python<'_>, allowed: bool) -> PyResult<Self> {
                 self.with_topology_fields(
                     py,
@@ -1271,7 +1365,8 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// n : int
-            ///     Upper bound on the number of internal vertices.
+            ///     The largest number of internal interaction vertices a diagram may have. Models
+            ///     with one- or two-point vertex rules need such a bound to keep the search finite.
             fn max_vertices(&self, py: Python<'_>, n: NonNegativeInt) -> PyResult<Self> {
                 self.with_topology_fields(
                     py,
@@ -1296,8 +1391,10 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// bounds : Range | int | tuple[int, int | None]
-            ///     Exact count or inclusive ``(minimum, maximum)`` range; None as maximum means
-            ///     unbounded.
+            ///     Allowed number of closed fermion loops, fermion lines that close on themselves and
+            ///     each contribute a factor of -1 and a spinor trace; ghost loops do not count. An int
+            ///     is an exact count and a pair an inclusive ``(minimum, maximum)`` range, with None
+            ///     for no maximum.
             fn fermion_loops(&self, py: Python<'_>, bounds: RangeInput) -> PyResult<Self> {
                 self.with_topology_fields(
                     py,
@@ -1322,8 +1419,11 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// bounds : Range | int | tuple[int, int | None]
-            ///     Exact count or inclusive ``(minimum, maximum)`` range; None as maximum means
-            ///     unbounded.
+            ///     Allowed number of factorized loops, the loop blocks (biconnected components
+            ///     containing a cycle) through which the momentum of at most one external leg flows:
+            ///     vacuum bubbles, snails, tadpoles and self-energy insertions on external legs. An
+            ///     int is an exact count and a pair an inclusive ``(minimum, maximum)`` range, with
+            ///     None for no maximum.
             fn factorized_loops(&self, py: Python<'_>, bounds: RangeInput) -> PyResult<Self> {
                 self.with_topology_fields(
                     py,
@@ -1347,10 +1447,12 @@ macro_rules! request_class {
             /// Parameters
             /// ----------
             /// run : Run or None, optional
-            ///     Execution controls; no FeynmanDiagram or numerator is constructed. Mutually
-            ///     exclusive with threads.
+            ///     Execution settings (worker threads, flavour-class search, cancellation, and
+            ///     progress reporting). Defaults to ``None``. Cannot be combined with ``threads``.
             /// threads : int or None, optional
-            ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+            ///     Maximum number of worker threads to use; pass ``1`` to count serially.
+            ///     Defaults to ``None`` (uses the default thread pool size, honoring
+            ///     ``RAYON_NUM_THREADS``). Cannot be combined with ``run``.
             ///
             /// Raises
             /// ------
@@ -1407,46 +1509,8 @@ macro_rules! request_class {
                 self.core.generate(py, numerators, fields, run, threads)
             }
 
-            /// Generate the diagrams and apply the Feynman rules: the usual way to obtain
-            /// diagrams with numerators.
-            ///
-            /// Equal to ``generate(numerators=True, ...)``, or to ``generate()`` followed by
-            /// ``DiagramSet.apply_feynman_rules(...)`` under one Run. Pass ``name_prefix="D"``
-            /// to name the diagrams ``D0``, ``D1``, ... For a complete ``NumeratorOptions``
-            /// object, use ``generate().apply_feynman_rules(options)``.
-            ///
-            /// Examples
-            /// --------
-            /// Using the setup in this class example:
-            ///
-            /// >>> built = request.generate_diagrams(name_prefix="D", threads=1)
-            /// >>> assert built.report.completed and all(d.name.startswith("D") for d in built)
-            /// >>> assert len(request.generate_diagrams(run=hep.diagram.Run(threads=1))) == len(built)
-            ///
-            /// Parameters
-            /// ----------
-            /// prefactor : Expression | None
-            ///     NumeratorOptions field: global numerator prefactor.
-            /// projector : Expression | None
-            ///     NumeratorOptions field: optional numerator projector.
-            /// name_prefix : Naming | str | None
-            ///     NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming
-            ///     policy; None requests no names.
-            /// filter_zero_color : bool
-            ///     NumeratorOptions field: True removes diagrams whose color numerator
-            ///     vanishes. Defaults to False.
-            /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-            ///     NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
-            /// run : Run | None
-            ///     Execution settings, cancellation, and progress for generation and
-            ///     construction. Mutually exclusive with threads.
-            /// threads : int | None
-            ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
-            ///
-            /// Raises
-            /// ------
-            /// TypeError
-            ///     If run is combined with threads.
+            #[doc = generate_diagrams_doc!()]
+            #[gen_stub(skip)]
             #[pyo3(signature=(*, prefactor=None, projector=None, name_prefix=None, filter_zero_color=false, loop_momentum_bases=None, run=None, threads=None))]
             #[allow(
                 clippy::too_many_arguments,
@@ -1600,50 +1664,8 @@ impl PyAmplitudeRequest {
         )
     }
 
-    /// Generate the diagrams, apply the Feynman rules and sum them coherently into an
-    /// ``Amplitude``.
-    ///
-    /// Equal to ``generate_diagrams(...).to_amplitude(...)``: amplitude settings go inline as
-    /// ``dimension=`` and ``real=``; numerator settings as in ``generate_diagrams``. For
-    /// complete ``AmplitudeOptions`` or ``NumeratorOptions`` objects, use
-    /// ``generate().apply_feynman_rules(options).to_amplitude(amplitude_options)``.
-    ///
-    /// Examples
-    /// --------
-    /// Using the setup in this class example:
-    ///
-    /// >>> amplitude = request.amplitude(name_prefix="D", threads=1)
-    /// >>> in_four = request.amplitude(dimension=4)
-    /// >>> squared = amplitude.squared()
-    ///
-    /// Parameters
-    /// ----------
-    /// dimension : Expression | int | None
-    ///     AmplitudeOptions field: Lorentz dimension; None keeps the default.
-    /// real : sequence[Expression] | None
-    ///     AmplitudeOptions field: additional expressions treated as real under complex
-    ///     conjugation.
-    /// prefactor : Expression | None
-    ///     NumeratorOptions field: global numerator prefactor.
-    /// projector : Expression | None
-    ///     NumeratorOptions field: optional numerator projector.
-    /// name_prefix : Naming | str | None
-    ///     NumeratorOptions field: diagram-name prefix such as ``"D"``, or a naming policy;
-    ///     None requests no names.
-    /// filter_zero_color : bool
-    ///     NumeratorOptions field: True removes diagrams whose color numerator vanishes.
-    ///     Defaults to False.
-    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    ///     NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
-    /// run : Run | None
-    ///     Execution settings, cancellation, and progress. Mutually exclusive with threads.
-    /// threads : int | None
-    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
-    ///
-    /// Raises
-    /// ------
-    /// TypeError
-    ///     If run is combined with threads.
+    #[doc = amplitude_doc!()]
+    #[gen_stub(skip)]
     #[pyo3(signature=(*, dimension=None, real=None, prefactor=None, projector=None, name_prefix=None, filter_zero_color=false, loop_momentum_bases=None, run=None, threads=None))]
     #[allow(
         clippy::too_many_arguments,
@@ -1769,13 +1791,40 @@ macro_rules! request_overloads {
                 stub_param!(KeywordOnly run: Option<PyRun> = "None"),
                 stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
             ]),
+            stub_method!("generate_diagrams", generate_diagrams_doc!(), PyFeynmanDiagramSet, &[
+                stub_param!(KeywordOnly prefactor: Option<PythonExpression> = "None"),
+                stub_param!(KeywordOnly projector: Option<PythonExpression> = "None"),
+                stub_param!(KeywordOnly name_prefix: Option<NamingInput> = "None"),
+                stub_param!(KeywordOnly filter_zero_color: bool = "False"),
+                stub_param!(KeywordOnly loop_momentum_bases: Option<LoopMomentumBases> = "None"),
+                stub_param!(KeywordOnly run: Option<PyRun> = "None"),
+                stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
+            ]),
             $($extra),*
         ]);
     };
 }
 
 #[cfg(feature = "python-stubs")]
-request_overloads!(PyAmplitudeRequest, []);
+request_overloads!(
+    PyAmplitudeRequest,
+    [stub_method!(
+        "amplitude",
+        amplitude_doc!(),
+        PyAmplitude,
+        &[
+            stub_param!(KeywordOnly dimension: Option<ConvertibleToExpression> = "None"),
+            stub_param!(KeywordOnly real: Option<Vec<PythonExpression>> = "None"),
+            stub_param!(KeywordOnly prefactor: Option<PythonExpression> = "None"),
+            stub_param!(KeywordOnly projector: Option<PythonExpression> = "None"),
+            stub_param!(KeywordOnly name_prefix: Option<NamingInput> = "None"),
+            stub_param!(KeywordOnly filter_zero_color: bool = "False"),
+            stub_param!(KeywordOnly loop_momentum_bases: Option<LoopMomentumBases> = "None"),
+            stub_param!(KeywordOnly run: Option<PyRun> = "None"),
+            stub_param!(KeywordOnly threads: Option<NonNegativeInt> = "None"),
+        ]
+    ),]
+);
 
 #[cfg(feature = "python-stubs")]
 request_overloads!(

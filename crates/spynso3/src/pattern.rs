@@ -394,6 +394,13 @@ impl PortPattern {
 
     /// Match one specific representation and optionally an index.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> port = PortPattern.exact(Representation.euc(3), i_)
+    ///
     /// Parameters
     /// ----------
     /// rep : Representation
@@ -408,13 +415,6 @@ impl PortPattern {
     /// -------
     /// PortPattern
     ///     Symbolica expression for a typed port or a stripped representation.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> port = PortPattern.exact(Representation.euc(3), i_)
     #[staticmethod]
     #[pyo3(signature = (rep, index=None))]
     fn exact(
@@ -447,6 +447,13 @@ impl PortPattern {
 
     /// Match any registered representation head.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> port = PortPattern.any("R_", D_, i_)
+    ///
     /// Parameters
     /// ----------
     /// name : str
@@ -461,13 +468,6 @@ impl PortPattern {
     /// -------
     /// PortPattern
     ///     Tagged Symbolica pattern, without constructing a concrete index space.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> port = PortPattern.any("R_", D_, i_)
     #[staticmethod]
     #[pyo3(signature = (name, dimension, index=None))]
     fn any(
@@ -488,6 +488,13 @@ impl PortPattern {
 
     /// Match a self-dual representation head.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> port = PortPattern.self_dual("SelfDual_", D_, i_)
+    ///
     /// Parameters
     /// ----------
     /// name : str
@@ -502,13 +509,6 @@ impl PortPattern {
     /// -------
     /// PortPattern
     ///     Tagged Symbolica pattern, without constructing a concrete index space.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> port = PortPattern.self_dual("SelfDual_", D_, i_)
     #[staticmethod]
     #[pyo3(signature = (name, dimension, index=None))]
     fn self_dual(
@@ -534,6 +534,13 @@ impl PortPattern {
 
     /// Match a dualizable representation head.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> port = PortPattern.dualizable("Dual_", D_, i_)
+    ///
     /// Parameters
     /// ----------
     /// name : str
@@ -550,13 +557,6 @@ impl PortPattern {
     /// -------
     /// PortPattern
     ///     Tagged Symbolica pattern, without constructing a concrete index space.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> port = PortPattern.dualizable("Dual_", D_, i_)
     #[staticmethod]
     #[pyo3(signature = (name, dimension, index=None, *, dual=false))]
     fn dualizable(
@@ -645,6 +645,13 @@ impl TensorPattern {
 impl TensorPattern {
     /// Match a fixed tensor function with separately specified arguments and ports.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern(TensorName("B"), ports=[PortPattern.exact(Representation.euc(3), i_)])
+    ///
     /// Parameters
     /// ----------
     /// head : TensorName
@@ -659,13 +666,6 @@ impl TensorPattern {
     /// -------
     /// TensorPattern
     ///     Pattern expression with args before ports.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern(TensorName("B"), ports=[PortPattern.exact(Representation.euc(3), i_)])
     #[new]
     #[gen_stub(override_return_type(type_repr = "TensorPattern"))]
     #[pyo3(signature = (head, *, args=Vec::new(), ports=Vec::new()))]
@@ -684,6 +684,14 @@ impl TensorPattern {
 
     /// Match any tensor-tagged function.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> rest = S("ports___")
+    /// >>> pattern = TensorPattern.any("T_", ports=[rest])
+    ///
     /// Parameters
     /// ----------
     /// name : str
@@ -699,14 +707,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Tagged pattern. Concrete arity is not imposed, so sequence wildcards
     ///     can match the argument and port lists.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> rest = S("ports___")
-    /// >>> pattern = TensorPattern.any("T_", ports=[rest])
     #[staticmethod]
     #[pyo3(signature = (name, *, args=Vec::new(), ports=Vec::new()))]
     fn any(
@@ -722,6 +722,14 @@ impl TensorPattern {
 
     /// Match a function tagged as a rank-one tensor.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> rest = S("ports___")
+    /// >>> pattern = TensorPattern.vector("V_", ports=[rest])
+    ///
     /// Parameters
     /// ----------
     /// name : str
@@ -737,14 +745,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Tagged pattern. Concrete arity is not imposed, so sequence wildcards
     ///     can match the argument and port lists.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> rest = S("ports___")
-    /// >>> pattern = TensorPattern.vector("V_", ports=[rest])
     #[staticmethod]
     #[pyo3(signature = (name, *, args=Vec::new(), ports=Vec::new()))]
     fn vector(
@@ -760,6 +760,13 @@ impl TensorPattern {
 
     /// Match a compact tensor dot product.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.dot(S("left_"), S("right_"))
+    ///
     /// Parameters
     /// ----------
     /// left, right : scalar expression
@@ -769,13 +776,6 @@ impl TensorPattern {
     /// -------
     /// TensorPattern
     ///     Pattern for the compact dot notation, not explicit indexed products.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.dot(S("left_"), S("right_"))
     #[staticmethod]
     fn dot(py: Python<'_>, left: PatternArgument, right: PatternArgument) -> PyResult<Py<Self>> {
         Self::from_atom(
@@ -785,6 +785,13 @@ impl TensorPattern {
     }
 
     /// Match an ordered tensor chain with endpoints and factor patterns.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.chain(i_, j_, S("factors___"))
     ///
     /// Parameters
     /// ----------
@@ -799,13 +806,6 @@ impl TensorPattern {
     /// -------
     /// TensorPattern
     ///     A chain pattern that does not infer a concrete matrix interface.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.chain(i_, j_, S("factors___"))
     #[staticmethod]
     #[pyo3(signature = (start, end, *factors))]
     fn chain(
@@ -822,6 +822,13 @@ impl TensorPattern {
 
     /// Match a compact cyclic trace.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.trace(Representation.euc(3), S("factors___"))
+    ///
     /// Parameters
     /// ----------
     /// representation : Representation or Expression
@@ -833,13 +840,6 @@ impl TensorPattern {
     /// -------
     /// TensorPattern
     ///     Trace pattern with the cyclic factor wrapper used by tensor notation.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.trace(Representation.euc(3), S("factors___"))
     #[staticmethod]
     #[pyo3(signature = (representation, *factors))]
     fn trace(
@@ -855,6 +855,13 @@ impl TensorPattern {
 
     /// Match a symbolic Casimir invariant.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.casimir(S("degree_"), S("rep_"))
+    ///
     /// Parameters
     /// ----------
     /// degree : scalar expression
@@ -866,13 +873,6 @@ impl TensorPattern {
     /// -------
     /// TensorPattern
     ///     Pattern for a scalar representation invariant.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.casimir(S("degree_"), S("rep_"))
     #[staticmethod]
     fn casimir(
         py: Python<'_>,
@@ -884,6 +884,13 @@ impl TensorPattern {
 
     /// Match a symbolic Dynkin index.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.dynkin_index(S("degree_"), S("rep_"))
+    ///
     /// Parameters
     /// ----------
     /// degree : scalar expression
@@ -895,13 +902,6 @@ impl TensorPattern {
     /// -------
     /// TensorPattern
     ///     Pattern for a scalar representation invariant.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.dynkin_index(S("degree_"), S("rep_"))
     #[staticmethod]
     fn dynkin_index(
         py: Python<'_>,
@@ -913,6 +913,13 @@ impl TensorPattern {
 
     /// Match a normalized symmetric group of matrix factors.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.symmetric(S("factors___"))
+    ///
     /// Parameters
     /// ----------
     /// *factors : scalar expression
@@ -922,13 +929,6 @@ impl TensorPattern {
     /// -------
     /// TensorPattern
     ///     Pattern for the compact FactorProjector syntax inside a chain or trace.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.symmetric(S("factors___"))
     #[staticmethod]
     #[pyo3(signature = (*factors))]
     fn symmetric(py: Python<'_>, factors: Vec<PatternArgument>) -> PyResult<Py<Self>> {
@@ -937,6 +937,13 @@ impl TensorPattern {
 
     /// Match a normalized antisymmetric group of matrix factors.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.antisymmetric(S("factors___"))
+    ///
     /// Parameters
     /// ----------
     /// *factors : scalar expression
@@ -946,13 +953,6 @@ impl TensorPattern {
     /// -------
     /// TensorPattern
     ///     Pattern for the compact FactorProjector syntax inside a chain or trace.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.antisymmetric(S("factors___"))
     #[staticmethod]
     #[pyo3(signature = (*factors))]
     fn antisymmetric(py: Python<'_>, factors: Vec<PatternArgument>) -> PyResult<Py<Self>> {
@@ -961,6 +961,13 @@ impl TensorPattern {
 
     /// Match a normalized cyclic group of matrix factors.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.cyclic(S("factors___"))
+    ///
     /// Parameters
     /// ----------
     /// *factors : scalar expression
@@ -970,13 +977,6 @@ impl TensorPattern {
     /// -------
     /// TensorPattern
     ///     Pattern for the compact FactorProjector syntax inside a chain or trace.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.cyclic(S("factors___"))
     #[staticmethod]
     #[pyo3(signature = (*factors))]
     fn cyclic(py: Python<'_>, factors: Vec<PatternArgument>) -> PyResult<Py<Self>> {
@@ -984,6 +984,13 @@ impl TensorPattern {
     }
 
     /// Match the time-component Dirac matrix gamma^0.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.gamma0(D_, i_, j_)
     ///
     /// Parameters
     /// ----------
@@ -997,13 +1004,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.gamma0(D_, i_, j_)
     #[staticmethod]
     fn gamma0(
         py: Python<'_>,
@@ -1024,6 +1024,13 @@ impl TensorPattern {
 
     /// Match the Dirac charge-conjugation matrix.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.charge_conjugation(D_, i_, j_)
+    ///
     /// Parameters
     /// ----------
     /// spinor_dimension : scalar expression
@@ -1036,13 +1043,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.charge_conjugation(D_, i_, j_)
     #[staticmethod]
     fn charge_conjugation(
         py: Python<'_>,
@@ -1063,6 +1063,13 @@ impl TensorPattern {
 
     /// Match the totally antisymmetric Levi-Civita tensor.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.levi_civita(Representation.euc(D_), i_, j_, a_)
+    ///
     /// Parameters
     /// ----------
     /// rep_pattern : Representation or Expression
@@ -1080,13 +1087,6 @@ impl TensorPattern {
     /// -----
     /// For an unrestricted number of epsilon axes, use
     /// TensorPattern(TensorName.levi_civita(), ports=[ports___]).
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.levi_civita(Representation.euc(D_), i_, j_, a_)
     #[staticmethod]
     #[pyo3(signature = (rep_pattern, *indices))]
     fn levi_civita(
@@ -1103,6 +1103,13 @@ impl TensorPattern {
 
     /// Match the metric pairing.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.g(Representation.euc(D_), i_, j_)
+    ///
     /// Parameters
     /// ----------
     /// rep_pattern : Representation or Expression
@@ -1115,13 +1122,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.g(Representation.euc(D_), i_, j_)
     #[staticmethod]
     fn g(
         py: Python<'_>,
@@ -1136,6 +1136,13 @@ impl TensorPattern {
 
     /// Match the metric map for raising or lowering an index.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.flat(Representation.euc(D_), i_, j_)
+    ///
     /// Parameters
     /// ----------
     /// rep_pattern : Representation or Expression
@@ -1148,13 +1155,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.flat(Representation.euc(D_), i_, j_)
     #[staticmethod]
     fn flat(
         py: Python<'_>,
@@ -1168,6 +1168,14 @@ impl TensorPattern {
     }
 
     /// Match the projection between two subspaces of one space.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, Representation
+    /// >>> d, i_, j_ = S("proj_pattern_docs::d", "i_", "j_")
+    /// >>> full = Representation.mink(d)
+    /// >>> pattern = TensorPattern.proj(full, i_, full.slice(0, 4), j_)
     ///
     /// Parameters
     /// ----------
@@ -1192,14 +1200,6 @@ impl TensorPattern {
     /// ``spenso::Π`` is symmetric, so a pattern also matches its ports in the
     /// other order. Fully literal ports of equal or disjoint spaces normalize to
     /// the metric or zero, as ``TensorExpression.proj`` does.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, Representation
-    /// >>> d, i_, j_ = S("proj_pattern_docs::d", "i_", "j_")
-    /// >>> full = Representation.mink(d)
-    /// >>> pattern = TensorPattern.proj(full, i_, full.slice(0, 4), j_)
     #[staticmethod]
     fn proj(
         py: Python<'_>,
@@ -1215,6 +1215,13 @@ impl TensorPattern {
 
     /// Match the Dirac gamma matrices for Clifford algebra.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.dirac_gamma(D_, i_, j_, mu_)
+    ///
     /// Parameters
     /// ----------
     /// minkowski_dimension : scalar expression
@@ -1229,13 +1236,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.dirac_gamma(D_, i_, j_, mu_)
     #[staticmethod]
     fn dirac_gamma(
         py: Python<'_>,
@@ -1255,6 +1255,13 @@ impl TensorPattern {
 
     /// Match the Dirac chirality matrix gamma^5.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.gamma5(D_, i_, j_)
+    ///
     /// Parameters
     /// ----------
     /// spinor_dimension : scalar expression
@@ -1267,13 +1274,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.gamma5(D_, i_, j_)
     #[staticmethod]
     fn gamma5(
         py: Python<'_>,
@@ -1291,6 +1291,13 @@ impl TensorPattern {
 
     /// Match the left-chiral Dirac projector (I - gamma^5)/2.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.projm(D_, i_, j_)
+    ///
     /// Parameters
     /// ----------
     /// spinor_dimension : scalar expression
@@ -1303,13 +1310,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.projm(D_, i_, j_)
     #[staticmethod]
     fn projm(
         py: Python<'_>,
@@ -1327,6 +1327,13 @@ impl TensorPattern {
 
     /// Match the right-chiral Dirac projector (I + gamma^5)/2.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.projp(D_, i_, j_)
+    ///
     /// Parameters
     /// ----------
     /// spinor_dimension : scalar expression
@@ -1339,13 +1346,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.projp(D_, i_, j_)
     #[staticmethod]
     fn projp(
         py: Python<'_>,
@@ -1363,6 +1363,13 @@ impl TensorPattern {
 
     /// Match the antisymmetric Dirac sigma tensor.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.sigma(D_, mu_, nu_, i_, j_)
+    ///
     /// Parameters
     /// ----------
     /// minkowski_dimension : scalar expression
@@ -1377,13 +1384,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.sigma(D_, mu_, nu_, i_, j_)
     #[staticmethod]
     fn sigma(
         py: Python<'_>,
@@ -1405,6 +1405,13 @@ impl TensorPattern {
 
     /// Match the antisymmetric color structure constants f^{abc}.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.color_f(D_, a_, b_, c_)
+    ///
     /// Parameters
     /// ----------
     /// adjoint_dimension : scalar expression
@@ -1417,13 +1424,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.color_f(D_, a_, b_, c_)
     #[staticmethod]
     fn color_f(
         py: Python<'_>,
@@ -1443,6 +1443,13 @@ impl TensorPattern {
 
     /// Match the fundamental color generators T^a.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+    /// >>> pattern = TensorPattern.color_t(D_, S("N_"), a_, i_, j_)
+    ///
     /// Parameters
     /// ----------
     /// adjoint_dimension : scalar expression
@@ -1459,13 +1466,6 @@ impl TensorPattern {
     /// TensorPattern
     ///     Registered tensor syntax with representation-aware port patterns.
     ///     Wildcards are retained rather than checked as a concrete tensor.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-    /// >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-    /// >>> pattern = TensorPattern.color_t(D_, S("N_"), a_, i_, j_)
     #[staticmethod]
     fn color_t(
         py: Python<'_>,

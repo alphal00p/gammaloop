@@ -289,11 +289,62 @@ class Angle:
     r"""
     A Typst angle in degrees or radians.
     """
-    def __new__(cls, value: builtins.float, unit: typing.Literal['deg', 'rad']) -> Angle: ...
+    def __new__(cls, value: builtins.float, unit: typing.Literal['deg', 'rad']) -> Angle:
+        r"""
+        Create an angle from a magnitude and a unit.
+
+        Parameters
+        ----------
+        value : float
+            Magnitude of the angle in `unit`. It must be finite.
+        unit : {'deg', 'rad'}
+            Typst angle unit: degrees or radians.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite or `unit` is neither `'deg'` nor `'rad'`.
+        """
     @staticmethod
-    def degrees(value: builtins.float) -> Angle: ...
+    def degrees(value: builtins.float) -> Angle:
+        r"""
+        Create an angle of `value` degrees (Typst unit `deg`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in degrees. It must be finite.
+
+        Returns
+        -------
+        Angle
+            The angle `value` in unit `deg`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     @staticmethod
-    def radians(value: builtins.float) -> Angle: ...
+    def radians(value: builtins.float) -> Angle:
+        r"""
+        Create an angle of `value` radians (Typst unit `rad`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in radians. It must be finite.
+
+        Returns
+        -------
+        Angle
+            The angle `value` in unit `rad`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -465,24 +516,105 @@ class Color:
     r"""
     A safe Typst color value.
     """
-    def __new__(cls, value: builtins.str) -> Color: ...
+    def __new__(cls, value: builtins.str) -> Color:
+        r"""
+        Create a color from a hexadecimal code or a Typst color name.
+
+        Parameters
+        ----------
+        value : str
+            Either `#` followed by 3, 4, 6 or 8 hexadecimal digits (RGB or RGBA; stored in
+            lower case), or one of the Typst color names `black`, `gray`, `silver`, `white`,
+            `navy`, `blue`, `aqua`, `teal`, `eastern`, `purple`, `fuchsia`, `maroon`, `red`,
+            `orange`, `yellow`, `olive` and `green`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is neither a valid hexadecimal code nor a supported color name.
+        """
     @staticmethod
-    def rgb(red: builtins.int, green: builtins.int, blue: builtins.int, alpha: typing.Optional[builtins.int] = None) -> Color: ...
+    def rgb(red: builtins.int, green: builtins.int, blue: builtins.int, alpha: typing.Optional[builtins.int] = None) -> Color:
+        r"""
+        Create a color from 8-bit RGB components and an optional alpha.
+
+        Parameters
+        ----------
+        red : int
+            Red component from 0 to 255.
+        green : int
+            Green component from 0 to 255.
+        blue : int
+            Blue component from 0 to 255.
+        alpha : int or None, optional
+            Opacity from 0 (transparent) to 255 (opaque); `None` gives an opaque color.
+
+        Returns
+        -------
+        Color
+            The Typst color `rgb(red, green, blue)` or `rgb(red, green, blue, alpha)`.
+
+        Raises
+        ------
+        OverflowError
+            If a component is outside 0 to 255.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class Countable:
     r"""
-    A native rule/propagator/chord/closed-line count selector.
+    What a count constraint counts: vertices of given rules, propagators, chords or closed lines.
     """
     @staticmethod
-    def vertices(rules: typing.Sequence[builtins.int]) -> Countable: ...
+    def vertices(rules: typing.Sequence[builtins.int]) -> Countable:
+        r"""
+        Count the vertices whose rule is one of `rules`.
+
+        Parameters
+        ----------
+        rules : Sequence[int]
+            Rule indices, that is positions in the `vertices` list given to `Theory`.
+        """
     @staticmethod
-    def propagators(fields: typing.Sequence[_Key]) -> Countable: ...
+    def propagators(fields: typing.Sequence[_Key]) -> Countable:
+        r"""
+        Count the propagators carrying one of `fields`.
+
+        Propagators are paired internal edges; external legs are never counted.
+
+        Parameters
+        ----------
+        fields : Sequence[hashable or Expression]
+            Field keys, compared with the keys of the theory's edge signatures.
+        """
     @staticmethod
-    def chords(fields: typing.Sequence[_Key]) -> Countable: ...
+    def chords(fields: typing.Sequence[_Key]) -> Countable:
+        r"""
+        Count the propagators carrying one of `fields` that lie on a cycle.
+
+        A chord here is a propagator that is not a bridge.
+
+        Parameters
+        ----------
+        fields : Sequence[hashable or Expression]
+            Field keys, compared with the keys of the theory's edge signatures.
+        """
     @staticmethod
-    def closed_lines(fields: typing.Sequence[_Key]) -> Countable: ...
+    def closed_lines(fields: typing.Sequence[_Key]) -> Countable:
+        r"""
+        Count the closed lines of `fields`, such as closed fermion loops.
+
+        A closed line is a cycle of edges carrying the fields through vertices that have no
+        other stubs of them; a line through an external leg of one of the fields is open. Lines
+        are only defined while every vertex has at most two stubs of the fields, so a graph with
+        a vertex carrying three or more is not constrained by this count.
+
+        Parameters
+        ----------
+        fields : Sequence[hashable or Expression]
+            Field keys, compared with the keys of the theory's edge signatures.
+        """
 
 @typing.final
 class Counts:
@@ -490,18 +622,30 @@ class Counts:
     Exact totals for a generation run, including whether the search completed.
     """
     @property
-    def skeletons(self) -> builtins.int: ...
+    def skeletons(self) -> builtins.int:
+        r"""
+        Number of complete untyped skeletons that reached decoration, over all loop orders.
+        """
     @property
-    def diagrams(self) -> builtins.int: ...
+    def diagrams(self) -> builtins.int:
+        r"""
+        Number of accepted diagrams, one per isomorphism class, over all loop orders.
+        """
     @property
     def sum_inv_aut(self) -> fractions.Fraction:
         r"""
         The exact sum of inverse automorphism orders, without process-specific factors.
         """
     @property
-    def per_loop(self) -> dict[int, LoopCounts]: ...
+    def per_loop(self) -> dict[int, LoopCounts]:
+        r"""
+        Totals per loop order, keyed by loop order; orders that produced no skeleton are absent.
+        """
     @property
-    def complete(self) -> builtins.bool: ...
+    def complete(self) -> builtins.bool:
+        r"""
+        Whether the search was exhausted; `False` when it was cancelled or stopped early.
+        """
     def __repr__(self) -> builtins.str:
         r"""
         Exact totals with their completion status.
@@ -555,13 +699,31 @@ class CutPartition:
     One source-side, oriented-boundary, target-side cut partition.
     """
     @property
-    def source_side(self) -> Subgraph: ...
+    def source_side(self) -> Subgraph:
+        r"""
+        Every half-edge of the source-side nodes, including their dangling half-edges.
+
+        The side is a union of whole node crowns containing all source terminals, and each of
+        its connected components contains a source terminal.
+        """
     @property
-    def boundary(self) -> OrientedCut: ...
+    def boundary(self) -> OrientedCut:
+        r"""
+        The oriented cutset between the two sides.
+
+        Its `left` side holds the source-side half-edges of the crossing edges and its `right`
+        side their target-side partners. Dangling half-edges never cross the boundary.
+        """
     @property
-    def target_side(self) -> Subgraph: ...
+    def target_side(self) -> Subgraph:
+        r"""
+        Every half-edge of the target-side nodes: the complement of `source_side`.
+        """
     @property
-    def edges(self) -> builtins.list[Edge]: ...
+    def edges(self) -> builtins.list[Edge]:
+        r"""
+        Live views of the edges that cross from the source side to the target side.
+        """
     def render(self, *, config: RenderSettings | None = None) -> DiagramView:
         r"""
         Prepare the owner graph with the cut drawn: source-side nodes in blue, target-side
@@ -581,6 +743,13 @@ class CutPartition:
         >>> cut = path.all_cuts(["s"], ["t"])[0]
         >>> view = cut.render(config=g.RenderSettings(title="First cut"))
         >>> assert "DiagramView" in repr(view)
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Settings layered over the owner graph's `render_config` for this drawing only;
+            fields left unset inherit the stored configuration. `None` (the default) draws
+            with the stored configuration unchanged.
         """
     def _mime_(self) -> typing.Any:
         r"""
@@ -620,9 +789,19 @@ class Cycle:
     A cycle in a particular graph revision.
     """
     @property
-    def filter(self) -> Subgraph: ...
+    def filter(self) -> Subgraph:
+        r"""
+        The cycle's half-edges as a `Subgraph` of the same graph revision.
+        """
     @property
-    def loop_count(self) -> typing.Optional[builtins.int]: ...
+    def loop_count(self) -> typing.Optional[builtins.int]:
+        r"""
+        How many times the cycle runs around its edges, when known.
+
+        Cycles from `Graph.cycle_basis()`, `Graph.all_cycles()` and
+        `TraversalTree.fundamental_cycle()` are simple circuits with a count of 1; `None`
+        marks a half-edge set that is not known to form a single circuit.
+        """
     def render(self, *, config: RenderSettings | None = None) -> DiagramView:
         r"""
         Prepare the owner graph with this cycle highlighted and its complement dotted.
@@ -641,6 +820,13 @@ class Cycle:
         >>> cycle = triangle.cycle_basis()[0][0]
         >>> view = cycle.render(config=g.RenderSettings(title="Triangle"))
         >>> assert "DiagramView" in repr(view)
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Settings layered over the owner graph's `render_config` for this drawing only;
+            fields left unset inherit the stored configuration. `None` (the default) draws
+            with the stored configuration unchanged.
         """
     def _mime_(self) -> typing.Any:
         r"""
@@ -680,9 +866,41 @@ class Dash:
     r"""
     A named or explicit Typst dash pattern.
     """
-    def __new__(cls, pattern: DashPattern) -> Dash: ...
+    def __new__(cls, pattern: DashPattern) -> Dash:
+        r"""
+        Create a dash from one of Typst's named dash patterns.
+
+        Parameters
+        ----------
+        pattern : DashPattern
+            Named pattern, such as `DashPattern.Dashed` or `DashPattern.Dotted`.
+        """
     @staticmethod
-    def pattern(values: _LengthArray, *, phase: _LengthValue | None = None) -> Dash: ...
+    def pattern(values: _LengthArray, *, phase: _LengthValue | None = None) -> Dash:
+        r"""
+        Create an explicit dash pattern of alternating dash and gap lengths.
+
+        Parameters
+        ----------
+        values : list or tuple of float, Length, Ratio, RelativeLength or Typst value
+            Lengths of alternating dashes and gaps, starting with a dash. It must contain at
+            least one entry.
+        phase : float, Length, Ratio, RelativeLength, Typst value or None, optional
+            Distance into the pattern at which the stroke starts; `None` omits it.
+
+        Returns
+        -------
+        Dash
+            The Typst dash dictionary `(array: values, phase: phase)`.
+
+        Raises
+        ------
+        TypeError
+            If `values` is not a list or tuple, or an entry or `phase` is not a number or
+            length.
+        ValueError
+            If `values` is empty.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -691,13 +909,76 @@ class Diagram:
     Owned compact output. Graph and canonical identity are computed only by their accessors.
     """
     @property
-    def loops(self) -> builtins.int: ...
-    def symmetry_factor(self) -> builtins.int: ...
-    def rules(self) -> builtins.list[builtins.int]: ...
-    def edges(self) -> builtins.list[tuple[builtins.int, builtins.int, EdgeSignature]]: ...
-    def legs(self) -> list[tuple[int, _Key, EdgeSignature]]: ...
-    def skeleton(self) -> SkeletonView: ...
-    def graph(self) -> Graph: ...
+    def loops(self) -> builtins.int:
+        r"""
+        Loop order of this diagram.
+        """
+    def symmetry_factor(self) -> builtins.int:
+        r"""
+        Order of the diagram's half-edge automorphism group, its symmetry factor.
+
+        Interchangeable parallel edges or legs contribute `m!` and an undirected self-loop
+        contributes `2`. No graph is materialized to compute it.
+
+        Raises
+        ------
+        OverflowError
+            If the group order is `2**128` or more, beyond the largest representable order
+            `2**128 - 1`.
+        """
+    def rules(self) -> builtins.list[builtins.int]:
+        r"""
+        Vertex rule indices in vertex order, without building a full `Graph`.
+
+        A rule index is the position of the vertex rule in the `vertices` list given to
+        `Theory`.
+        """
+    def edges(self) -> builtins.list[tuple[builtins.int, builtins.int, EdgeSignature]]:
+        r"""
+        Internal edges as `(u, v, signature)` tuples, in decorator order.
+
+        `u` and `v` are vertex indices (equal for a self-loop) and `signature` is the edge's
+        field and direction at `u`: an outgoing signature makes the edge point from `u` to `v`.
+
+        Raises
+        ------
+        ReferenceError
+            If the diagram was cleared by garbage collection.
+        """
+    def legs(self) -> list[tuple[int, _Key, EdgeSignature]]:
+        r"""
+        External legs as `(vertex, label, signature)` tuples, one per external slot.
+
+        `vertex` is the index of the vertex the leg attaches to and `signature` is the leg's
+        field and direction at that vertex.
+
+        Raises
+        ------
+        ReferenceError
+            If the diagram was cleared by garbage collection.
+        """
+    def skeleton(self) -> SkeletonView:
+        r"""
+        Return an owned `SkeletonView` of this diagram's untyped topology that never expires.
+
+        Raises
+        ------
+        ReferenceError
+            If the diagram was cleared by garbage collection.
+        """
+    def graph(self) -> Graph:
+        r"""
+        Build a new `Graph` from this diagram.
+
+        Edge data is the field key, node data is the vertex's rule index, the dangling
+        half-edge of each external leg carries its label, and paired half-edges carry `None`.
+        Directed edges point from the outgoing to the incoming stub.
+
+        Raises
+        ------
+        ReferenceError
+            If the diagram was cleared by garbage collection.
+        """
     def render(self, *, config: RenderSettings | None = None) -> DiagramView:
         r"""
         Prepare a drawing of this diagram's graph with each edge labelled by its field.
@@ -716,6 +997,13 @@ class Diagram:
         >>> diagram = next(iter(plan.diagrams()))
         >>> view = diagram.render(config=g.RenderSettings(title="Gluon self-energy"))
         >>> assert "DiagramView" in repr(view)
+
+        Parameters
+        ----------
+        config : RenderSettings or None
+            Rendering settings. Its title replaces the generated one and its selectors fill
+            every drawing field the field labels leave unset. `None` (the default) uses the
+            generated title and field labels only.
         """
     def _mime_(self) -> typing.Any:
         r"""
@@ -747,13 +1035,13 @@ class Diagram:
         """
     def canonical_form(self) -> tuple[tuple[int, ...], tuple[int, ...], tuple[_Key, ...], tuple[tuple[typing.Any, ...], ...]]:
         r"""
-        Hashable native canonical words and key tables; no graph materialization is needed.
+        Hashable canonical representation of this diagram for deduplication or dictionary keys, without building a full `Graph`.
         """
 
 @typing.final
 class DiagramRender:
     r"""
-    An immutable native SVG rendering with file exports and notebook display.
+    A rendered SVG diagram with file export and notebook display helpers.
     Geometry and typeset labels are captured when the result is created.
     """
     @property
@@ -764,17 +1052,111 @@ class DiagramRender:
     def to_svg(self) -> builtins.str:
         r"""
         Return the one-page SVG. Use to_svg_pages for multipage documents.
+
+        Returns
+        -------
+        str
+            The SVG document of the only page.
+
+        Raises
+        ------
+        ValueError
+            If the render does not have exactly one page.
         """
-    def to_svg_pages(self) -> builtins.list[builtins.str]: ...
-    def to_html(self) -> builtins.str: ...
-    def to_linnest(self) -> builtins.str: ...
+    def to_svg_pages(self) -> builtins.list[builtins.str]:
+        r"""
+        Return every page as a standalone SVG document, in page order.
+
+        Returns
+        -------
+        list of str
+            One SVG document per page.
+        """
+    def to_html(self) -> builtins.str:
+        r"""
+        Return an HTML fragment showing the render, as used for notebook display.
+
+        The fragment is the HTML captured with the render, or a `<figure class="linnet-graph">`
+        wrapping the SVG pages. When a page embeds a label font, its `@font-face` style is
+        included once at the start.
+
+        Returns
+        -------
+        str
+            The HTML fragment.
+        """
+    def to_linnest(self) -> builtins.str:
+        r"""
+        Return a Typst document that embeds each SVG page as an image.
+
+        Each page is set on an auto-sized page without margins; pages are separated by
+        `#pagebreak()`.
+
+        Returns
+        -------
+        str
+            Typst source of the document.
+
+        Raises
+        ------
+        ValueError
+            If a page still contains MathML labels; export a snapshot of `view.outlined()`
+            instead.
+        """
     def save(self, output: builtins.str | os.PathLike | pathlib.Path) -> pathlib.Path:
         r"""
         Export SVG, HTML, Typst, PDF, or PNG, selected by the filename suffix.
+
+        `.svg` writes `to_svg()`, `.html` writes `to_html()`, `.typ` writes `to_linnest()`,
+        `.pdf` writes one PDF page per SVG page, and `.png` rasterizes the only page. Missing
+        parent directories are created and an existing file is overwritten.
+
+        Parameters
+        ----------
+        output : str or os.PathLike[str]
+            Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects
+            the format.
+
+        Returns
+        -------
+        pathlib.Path
+            The written path, `output`.
+
+        Raises
+        ------
+        ValueError
+            If the suffix is not supported, an `.svg` or `.png` export has several pages, or a
+            `.typ` export still contains MathML labels.
+        RuntimeError
+            If a `.pdf` or `.png` export still contains MathML labels (export a snapshot of
+            `view.outlined()` instead), conversion fails, or the file cannot be written.
         """
     def save_pages(self, directory: builtins.str | os.PathLike | pathlib.Path, *, format: builtins.str = 'svg') -> builtins.list[pathlib.Path]:
         r"""
         Export every SVG or PNG page to a directory and return the written paths.
+
+        Pages are written as `page-1.<format>`, `page-2.<format>` and so on; the directory is
+        created if needed and existing files are overwritten.
+
+        Parameters
+        ----------
+        directory : str or os.PathLike[str]
+            Directory receiving the page files.
+        format : {'svg', 'png'}, default 'svg'
+            Page file format. For a multipage PDF, use `save` with a `.pdf` path.
+
+        Returns
+        -------
+        list of pathlib.Path
+            The written page paths, in page order.
+
+        Raises
+        ------
+        ValueError
+            If `format` is neither `'svg'` nor `'png'`.
+        RuntimeError
+            If a PNG export still contains MathML labels (export a snapshot of
+            `view.outlined()` instead), conversion fails, or a file cannot be written.
         """
     def _repr_html_(self) -> builtins.str: ...
     def _repr_svg_(self) -> typing.Optional[builtins.str]: ...
@@ -784,101 +1166,137 @@ class DiagramRender:
 @typing.final
 class DiagramView:
     r"""
-    A resolved drawing with static exports and optional browser measurements.
+    A diagram view supporting notebook display, static exports, and browser label measurement.
 
-    Clones retain the same scenes, receipt identity, and completion cells. A
-    widget and its caller therefore observe the same completed snapshot. Each
-    freshly constructed view has a new identity; receipts belong to that view,
-    and a completed view rejects different measurements. SVG/HTML exports are
-    immutable snapshots and never trigger implicit remeasurement.
+    Copies of a view share their completed measurement state, so a notebook widget and
+    Python code holding the same view observe the same completed snapshot. Static SVG and
+    HTML exports never trigger remeasurement.
 
+    Examples
+    --------
     With the generic graph bindings installed:
 
     >>> from symbolica.community.graph import DotCodec, Graph
     >>> graph = Graph.from_dot("graph { a -- b }", DotCodec.topology())
     >>> view = graph.render()
-    >>> static = view.snapshot()  # Complete static output with default settings.
+    >>> static = view.snapshot()  # Static output with default settings.
     >>> svg = static.to_svg()
-    >>> measured = view.measured(browser="chromium")  # Explicit Playwright capture.
-    >>> outlined = view.outlined()  # Optional typst-py vector labels.
-    >>> static.to_svg() == svg  # Earlier snapshots remain immutable.
+    >>> measured = view.measured(browser="chromium")  # Headless browser measurement.
+    >>> outlined = view.outlined()  # Vector labels via the optional typst package.
+    >>> static.to_svg() == svg
     True
     """
     @property
     def diagrams(self) -> builtins.list[DiagramView]:
         r"""
-        Configured child views for a collection, retaining their original scenes.
-        See [`Self`] for an example. Returned clones share child completion state.
+        Child views of a multi-diagram view, sharing measurement state with the parent.
         """
     def measurement_request(self) -> dict:
         r"""
-        The exact ordered MathML probes, fixed font, and receipt identity.
+        Return the label measurement request for external browser measurement.
 
-        See [`Self`] for the measurement lifecycle. A receipt must echo this
-        request's `id` and contain one finite, nonnegative rectangle per label in
-        request order. All dimensions and the baseline are SVG user units (points).
+        Returns a dictionary containing the request ``"id"``, ordered MathML ``"labels"``,
+        font metadata, and coordinate system (SVG user units / points). Pass the matching
+        measurement results back to ``measured(measurements=...)``.
 
-        # Errors
-        Returns a Python error if bundled font loading, hashing, or request
-        serialization fails. No browser or notebook dependency is imported here.
+        Raises
+        ------
+        RuntimeError
+            If loading the bundled font or serializing the measurement request fails.
         """
     def measured(self, measurements: typing.Optional[dict] = None, *, browser: typing.Optional[builtins.str] = None) -> DiagramRender:
         r"""
-        Obtain a completed immutable snapshot, or explicitly measure using Chromium.
+        Return the completed browser-measured render, or measure labels now using Chromium.
 
-        See [`Self`] for an example. Calling without arguments reuses completion;
-        pending labels need either an external receipt or explicit browser mode.
-        The same receipt is idempotent, including through a retained clone.
-        Notebook widgets allow 15 seconds for font-resource transfer, followed by
-        a separate five-second browser layout deadline. Explicit Chromium capture
-        has the font inline and a five-second measurement deadline; expiry raises
-        Python `TimeoutError`. Widgets retain static output on either timeout.
+        Calling without arguments returns an already completed measurement. If labels have
+        not been measured yet, supply either ``measurements`` (from ``measurement_request()``)
+        or ``browser="chromium"`` to measure them in headless Chromium (5-second timeout,
+        raising ``TimeoutError`` on expiry).
 
-        # Errors
-        Returns `ValueError` for conflicting arguments, an unsupported browser,
-        stale/malformed receipts, changed measurements, or invalid label sources.
-        Returns `RuntimeError` while measurement is pending or native rendering
-        fails. Optional browser setup and execution errors propagate as Python
-        errors. Failed capture does not publish this view's completed snapshot;
-        child views already completed remain independently usable.
+        Parameters
+        ----------
+        measurements : dict or None, optional
+            Measured label dimensions matching ``measurement_request()``: a dictionary with
+            the request ``"id"`` and a ``"metrics"`` list of
+            ``{"id", "width", "height", "baseline"}`` entries in SVG user units (finite,
+            non-negative, with ``baseline <= height``). Pass ``None`` to reuse an earlier
+            measurement or use ``browser``.
+        browser : {'chromium'} or None, optional
+            Measure pending labels in headless Chromium. Cannot be combined with
+            ``measurements``.
+
+        Returns
+        -------
+        DiagramRender
+            The measured diagram render; subsequent calls return the same render.
+
+        Raises
+        ------
+        ValueError
+            If arguments conflict, the browser is unsupported, or measurement data is invalid.
+        RuntimeError
+            If measurement is still pending or rendering fails.
+        TimeoutError
+            If headless browser measurement times out.
         """
     def outlined(self) -> DiagramRender:
         r"""
         Outline labels with the optional Python Typst compiler; no browser is used.
 
-        See [`Self`] for an example. The vector snapshot has its own completion
-        cell, shared by clones, and never changes an existing measured export.
+        The vector snapshot is cached independently of any browser-measured export and
+        never alters an existing measured snapshot.
 
-        # Errors
-        Returns `ValueError` if labels lack Typst sources or captured MathML has
-        no retained scene, `ImportError` if the optional `typst` package is absent,
-        or a Python error on compilation/rendering failure. Compiler exceptions
-        retain their Python cause via [`typst_export::compile_sources`].
+        Raises
+        ------
+        ValueError
+            If labels lack Typst sources or captured MathML has no retained scene.
+        ImportError
+            If the optional ``typst`` package is not installed.
+        RuntimeError
+            If Typst compilation or rendering fails (preserving the underlying cause).
         """
     def snapshot(self, *, browser: typing.Optional[builtins.str] = None) -> DiagramRender:
         r"""
-        Static export owner: completed measurement, optional Typst, then estimates.
+        Capture a static diagram render using completed measurements, optional Typst outlines,
+        or estimated label sizes.
 
-        Estimates use [`LabelSource::estimated_metrics`] at the request's fixed
-        9px STIX style. They never complete measurement; a later receipt replaces
-        them. See [`Self::to_svg`] for an export example.
+        Estimated label sizes use a fixed 9px STIX metric and do not finalize browser
+        measurement; a subsequent measurement replaces them.
 
-        # Errors
-        Propagates label validation, optional compiler, and rendering errors.
+        Parameters
+        ----------
+        browser : {'chromium'} or None, optional
+            Measure pending labels in headless Chromium, as `measured(browser=...)` does.
+            `None` uses a completed measurement, then outlined Typst labels when the optional
+            `typst` package is available, then estimated label sizes.
+
+        Returns
+        -------
+        DiagramRender
+            The static snapshot.
+
+        Raises
+        ------
+        ValueError, RuntimeError
+            If label validation, optional Typst compilation, or rendering fails.
         """
     def to_svg(self) -> builtins.str:
         r"""
-        Return a static single-page SVG; see [`Self`] for an example.
+        Return a static single-page SVG string.
 
-        # Errors
-        Propagates [`Self::snapshot`] errors and rejects multipage snapshots.
+        Raises
+        ------
+        ValueError, RuntimeError
+            If rendering fails or the snapshot contains multiple pages.
         """
     def to_svg_pages(self) -> builtins.list[builtins.str]:
         r"""
-        Return independent strings for all static pages; see [`Self`].
+        Return static SVG strings for all rendered pages.
 
-        # Errors
-        Propagates [`Self::snapshot`] errors.
+        Raises
+        ------
+        ValueError, RuntimeError
+            If snapshot generation or rendering fails.
         """
     def _widget_html(self, measurements: typing.Optional[dict] = None) -> builtins.str:
         r"""
@@ -888,10 +1306,12 @@ class DiagramView:
         """
     def to_html(self) -> builtins.str:
         r"""
-        Return static HTML with its shared font resource; see [`Self`].
+        Return static HTML with its embedded font resource.
 
-        # Errors
-        Propagates [`Self::snapshot`] errors.
+        Raises
+        ------
+        ValueError, RuntimeError
+            If snapshot generation or rendering fails.
         """
     def save(self, output: builtins.str | os.PathLike | pathlib.Path) -> pathlib.Path:
         r"""
@@ -901,44 +1321,69 @@ class DiagramView:
         >>> view = Graph.from_dot("graph { a -- b }", DotCodec.topology()).render()
         >>> path = view.save("diagram.svg")
 
-        # Errors
-        Propagates [`Self::snapshot`] errors, filesystem/export errors, and
-        invalid format/page-count errors. PDF/PNG need an outlined snapshot.
+        Parameters
+        ----------
+        output : str or os.PathLike[str]
+            Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects
+            the format, as in `DiagramRender.save`.
+
+        Returns
+        -------
+        pathlib.Path
+            The written path, `output`.
+
+        Raises
+        ------
+        ValueError, OSError, RuntimeError
+            If snapshot generation fails, writing the file fails, or the format/page count is
+            unsupported (PDF and PNG require an outlined snapshot).
         """
     def widget(self) -> typing.Any:
         r"""
-        Optional notebook dependencies are imported only when displaying a view.
-        The widget retains a clone of the backend owner until it is closed.
+        Build an interactive notebook widget for this view.
 
+        Optional notebook dependencies are imported only when displaying or constructing a
+        widget. The widget keeps the view alive until closed.
+
+        Examples
+        --------
         >>> from symbolica.community.graph import DotCodec, Graph
         >>> view = Graph.from_dot("graph { a -- b }", DotCodec.topology()).render()
         >>> widget = view.widget()  # Requires anywidget in this environment.
 
-        # Errors
-        Propagates font/request errors and Python import or widget setup errors.
+        Raises
+        ------
+        ImportError, RuntimeError
+            If required notebook dependencies are missing or widget setup fails.
         """
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
         r"""
         Static Jupyter bundle with an optional widget, respecting MIME filters.
-        See [`Self::widget`] for explicit notebook construction.
+        Use ``widget()`` for explicit notebook widget construction.
 
-        # Errors
-        Propagates widget setup and Python MIME protocol errors.
+        Raises
+        ------
+        RuntimeError
+            If widget setup or MIME bundle construction fails.
         """
     def _display_(self) -> typing.Any:
         r"""
-        Marimo adapter: retained widget when available, otherwise isolated HTML.
-        See [`Self::widget`] for explicit widget construction.
+        Marimo display hook returning an interactive widget when available, or isolated HTML.
+        Use ``widget()`` for explicit widget construction.
 
-        # Errors
-        Propagates widget errors and missing/failed Marimo imports or adapters.
+        Raises
+        ------
+        ImportError, RuntimeError
+            If Marimo is unavailable or widget setup fails.
         """
     def _mime_(self) -> typing.Any:
         r"""
-        Marimo MIME hook for [`Self::_display_`]; see [`Self::widget`].
+        Marimo MIME display hook delegating to ``_display_()`` (use ``widget()`` for explicit widget construction).
 
-        # Errors
-        Propagates display adapter and Python MIME protocol errors.
+        Raises
+        ------
+        ImportError, RuntimeError
+            If Marimo display setup or MIME conversion fails.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -948,7 +1393,11 @@ class Diagrams:
     A lazy stream of compact diagrams; no Python Graph or canonical form is created by next().
     """
     @property
-    def aborted(self) -> builtins.bool: ...
+    def aborted(self) -> builtins.bool:
+        r"""
+        Whether the execution was stopped early by cancellation, a progress veto or an error,
+        rather than exhausting the search.
+        """
     def __iter__(self) -> Diagrams: ...
     def __next__(self) -> Diagram: ...
 
@@ -957,11 +1406,56 @@ class DotCodec:
     r"""
     An explicit mapping between graph values and DOT-representable records.
     """
-    def __new__(cls, *, encode_node: typing.Callable[[NodeValue], DotVertexData], decode_node: typing.Callable[[DotVertexData], NodeValue], encode_edge: typing.Callable[[EdgeValue], DotEdgeData], decode_edge: typing.Callable[[DotEdgeData], EdgeValue], encode_half_edge: typing.Callable[[HalfEdgeValue], DotHalfEdgeData], decode_half_edge: typing.Callable[[DotHalfEdgeData], HalfEdgeValue]) -> DotCodec: ...
+    def __new__(cls, *, encode_node: typing.Callable[[NodeValue], DotVertexData], decode_node: typing.Callable[[DotVertexData], NodeValue], encode_edge: typing.Callable[[EdgeValue], DotEdgeData], decode_edge: typing.Callable[[DotEdgeData], EdgeValue], encode_half_edge: typing.Callable[[HalfEdgeValue], DotHalfEdgeData], decode_half_edge: typing.Callable[[DotHalfEdgeData], HalfEdgeValue]) -> DotCodec:
+        r"""
+        Create a codec from six conversion callbacks.
+
+        `Graph.to_dot()` calls the encoders once per element with a detached snapshot of its data
+        and drawing metadata. DOT import (`Graph.from_dot()`, `Graph.from_dot_set()` and
+        `Graph.from_dot_file()`) calls the decoders once per element with its parsed record.
+        Node and edge names travel independently of the codec.
+
+        Parameters
+        ----------
+        encode_node : typing.Callable[[NodeValue], DotVertexData]
+            Convert one node's data and drawing into its DOT record.
+        decode_node : typing.Callable[[DotVertexData], NodeValue]
+            Convert one parsed DOT node record into the node's data and drawing.
+        encode_edge : typing.Callable[[EdgeValue], DotEdgeData]
+            Convert one edge's data and drawing into its DOT record.
+        decode_edge : typing.Callable[[DotEdgeData], EdgeValue]
+            Convert one parsed DOT edge record into the edge's data and drawing.
+        encode_half_edge : typing.Callable[[HalfEdgeValue], DotHalfEdgeData]
+            Convert one half-edge's data and drawing into its DOT record.
+        decode_half_edge : typing.Callable[[DotHalfEdgeData], HalfEdgeValue]
+            Convert one parsed DOT half-edge record into the half-edge's data and drawing.
+
+        Raises
+        ------
+        TypeError
+            If an argument is not callable. A callback returning the wrong type raises
+            `TypeError` when the codec is used.
+        """
     @classmethod
-    def linnest(cls) -> DotCodec: ...
+    def linnest(cls) -> DotCodec:
+        r"""
+        Return the codec that round-trips Linnet drawing metadata through DOT.
+
+        Node and edge drawing fields are stored as hex-encoded Linnest values in
+        `linnet_node_*` and `linnet_edge_*` attributes, and each half-edge drawing in the
+        half-edge payload, whose literal `statement`, `port_label` and `compass` strings are
+        also copied into the half-edge record. Element data is not transported: decoded values
+        carry None. Decoding DOT without these attributes leaves drawing fields unset, except
+        half-edge statements, port names and compass points read from the DOT endpoint.
+        """
     @classmethod
-    def topology(cls) -> DotCodec: ...
+    def topology(cls) -> DotCodec:
+        r"""
+        Return the codec that transports only topology, element indices and names.
+
+        Drawing metadata and element data are dropped: decoded values carry None data and no
+        drawing fields.
+        """
 
 @typing.final
 class DotEdgeData:
@@ -969,14 +1463,52 @@ class DotEdgeData:
     The DOT-representable record exchanged for one edge by a `DotCodec`.
     """
     @property
-    def edge_id(self) -> typing.Optional[builtins.int]: ...
+    def edge_id(self) -> typing.Optional[builtins.int]:
+        r"""
+        Explicit edge index, or None. On import it comes from the edge's `id` attribute.
+        """
     @property
-    def payload(self) -> typing.Optional[builtins.list[builtins.int]]: ...
+    def payload(self) -> typing.Optional[builtins.list[builtins.int]]:
+        r"""
+        Opaque byte values carried through `Graph.to_dot()` and DOT import, or None.
+        """
     @property
-    def statements(self) -> builtins.dict[builtins.str, builtins.str]: ...
+    def statements(self) -> builtins.dict[builtins.str, builtins.str]:
+        r"""
+        Effective DOT edge attributes, as a copy.
+
+        On import they include the `edge [...]` defaults and the edge's own attributes, except
+        `dir`, `source`, `sink` and `id`, which DOT parsing turns into the orientation, endpoint
+        statements and edge index.
+        """
     @property
-    def local_statements(self) -> builtins.dict[builtins.str, builtins.str]: ...
-    def __new__(cls, *, edge_id: typing.Optional[builtins.int] = None, payload: typing.Optional[typing.Sequence[builtins.int]] = None, statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, local_statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None) -> DotEdgeData: ...
+    def local_statements(self) -> builtins.dict[builtins.str, builtins.str]:
+        r"""
+        The attributes written on the edge statement itself, without inherited defaults, as a
+        copy.
+        """
+    def __new__(cls, *, edge_id: typing.Optional[builtins.int] = None, payload: typing.Optional[typing.Sequence[builtins.int]] = None, statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, local_statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None) -> DotEdgeData:
+        r"""
+        Create the DOT record of one edge.
+
+        Parameters
+        ----------
+        edge_id : int or None, optional
+            Explicit edge index. `Graph.to_dot()` reorders edges so that each record with an
+            index lands at that position; indices must be in range and unique. Defaults to None.
+        payload : collections.abc.Sequence[int] or None, optional
+            Opaque byte values (0-255) that `Graph.to_dot()` stores in a Linnet metadata
+            attribute and DOT import restores. Defaults to None.
+        statements : dict[str, str] or None, optional
+            DOT edge attributes keyed by attribute name. The keys `id`, `linnet_name`,
+            `linnet_codec_edge_metadata`, `linnet_codec_source_half_edge` and
+            `linnet_codec_sink_half_edge` are reserved for the transport. Defaults to None,
+            meaning no attributes.
+        local_statements : dict[str, str] or None, optional
+            The attributes written on the edge statement itself, without inherited `edge [...]`
+            defaults; carried through `Graph.to_dot()` in a Linnet metadata attribute. Defaults
+            to None, meaning none.
+        """
 
 @typing.final
 class DotHalfEdgeData:
@@ -984,16 +1516,58 @@ class DotHalfEdgeData:
     The DOT-representable record exchanged for one half-edge by a `DotCodec`.
     """
     @property
-    def statement(self) -> typing.Optional[builtins.str]: ...
+    def statement(self) -> typing.Optional[builtins.str]:
+        r"""
+        Endpoint statement from the edge's DOT `source=` or `sink=` attribute, or None.
+        """
     @property
-    def index(self) -> typing.Optional[builtins.int]: ...
+    def index(self) -> typing.Optional[builtins.int]:
+        r"""
+        Explicit half-edge index, or None. On import it comes from a numeric port name.
+        """
     @property
-    def payload(self) -> typing.Optional[builtins.list[builtins.int]]: ...
+    def payload(self) -> typing.Optional[builtins.list[builtins.int]]:
+        r"""
+        Opaque byte values carried through `Graph.to_dot()` and DOT import, or None.
+        """
     @property
-    def port_label(self) -> typing.Optional[builtins.str]: ...
+    def port_label(self) -> typing.Optional[builtins.str]:
+        r"""
+        DOT port name of the endpoint, or None.
+        """
     @property
-    def compass(self) -> typing.Optional[builtins.str]: ...
-    def __new__(cls, *, statement: typing.Optional[builtins.str] = None, index: typing.Optional[builtins.int] = None, payload: typing.Optional[typing.Sequence[builtins.int]] = None, port_label: typing.Optional[builtins.str] = None, compass: typing.Optional[builtins.str] = None) -> DotHalfEdgeData: ...
+    def compass(self) -> typing.Optional[builtins.str]:
+        r"""
+        Lowercase DOT compass point of the endpoint (`"n"`, `"ne"`, `"e"`, `"se"`, `"s"`, `"sw"`,
+        `"w"`, `"nw"`, `"c"` or `"_"`), or None.
+        """
+    def __new__(cls, *, statement: typing.Optional[builtins.str] = None, index: typing.Optional[builtins.int] = None, payload: typing.Optional[typing.Sequence[builtins.int]] = None, port_label: typing.Optional[builtins.str] = None, compass: typing.Optional[builtins.str] = None) -> DotHalfEdgeData:
+        r"""
+        Create the DOT record of one half-edge.
+
+        Parameters
+        ----------
+        statement : str or None, optional
+            Endpoint statement: the value of the edge's DOT `source=` or `sink=` attribute for
+            this endpoint. Defaults to None.
+        index : int or None, optional
+            Explicit half-edge index. `Graph.to_dot()` reorders half-edges so that each record
+            with an index lands at that position; indices must be in range and unique. Defaults
+            to None.
+        payload : collections.abc.Sequence[int] or None, optional
+            Opaque byte values (0-255) that `Graph.to_dot()` stores in a Linnet metadata
+            attribute and DOT import restores. Defaults to None.
+        port_label : str or None, optional
+            DOT port name of the endpoint, as in `node:port`. Defaults to None.
+        compass : str or None, optional
+            DOT compass point of the endpoint: one of `"n"`, `"ne"`, `"e"`, `"se"`, `"s"`,
+            `"sw"`, `"w"`, `"nw"`, `"c"` or `"_"`, matched case-insensitively. Defaults to None.
+
+        Raises
+        ------
+        ValueError
+            If `compass` is not a DOT compass point.
+        """
 
 @typing.final
 class DotVertexData:
@@ -1001,14 +1575,48 @@ class DotVertexData:
     The DOT-representable record exchanged for one node by a `DotCodec`.
     """
     @property
-    def name(self) -> typing.Optional[builtins.str]: ...
+    def name(self) -> typing.Optional[builtins.str]:
+        r"""
+        Codec-level node name; for DOT text not written by `Graph.to_dot()`, the DOT node
+        identifier.
+        """
     @property
-    def index(self) -> typing.Optional[builtins.int]: ...
+    def index(self) -> typing.Optional[builtins.int]:
+        r"""
+        Explicit node index, or None. On import it comes from the node's `id` attribute or a
+        numeric node identifier.
+        """
     @property
-    def payload(self) -> typing.Optional[builtins.list[builtins.int]]: ...
+    def payload(self) -> typing.Optional[builtins.list[builtins.int]]:
+        r"""
+        Opaque byte values carried through `Graph.to_dot()` and DOT import, or None.
+        """
     @property
-    def statements(self) -> builtins.dict[builtins.str, builtins.str]: ...
-    def __new__(cls, *, name: typing.Optional[builtins.str] = None, index: typing.Optional[builtins.int] = None, payload: typing.Optional[typing.Sequence[builtins.int]] = None, statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None) -> DotVertexData: ...
+    def statements(self) -> builtins.dict[builtins.str, builtins.str]:
+        r"""
+        DOT node attributes keyed by attribute name, as a copy.
+        """
+    def __new__(cls, *, name: typing.Optional[builtins.str] = None, index: typing.Optional[builtins.int] = None, payload: typing.Optional[typing.Sequence[builtins.int]] = None, statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None) -> DotVertexData:
+        r"""
+        Create the DOT record of one node.
+
+        Parameters
+        ----------
+        name : str or None, optional
+            Codec-level node name, carried through `Graph.to_dot()` in a Linnet metadata
+            attribute and returned to `decode_node`. The graph node's own name travels
+            separately. Defaults to None.
+        index : int or None, optional
+            Explicit node index. `Graph.to_dot()` reorders nodes so that each record with an
+            index lands at that position; indices must be in range and unique. Defaults to None.
+        payload : collections.abc.Sequence[int] or None, optional
+            Opaque byte values (0-255) that `Graph.to_dot()` stores in a Linnet metadata
+            attribute and DOT import restores. Defaults to None.
+        statements : dict[str, str] or None, optional
+            DOT node attributes keyed by attribute name. The keys `id`, `linnet_name` and
+            `linnet_codec_node_metadata` are reserved for the transport. Defaults to None,
+            meaning no attributes.
+        """
 
 @typing.final
 class DrawOptions:
@@ -1016,7 +1624,158 @@ class DrawOptions:
     Full typed option surface for `linnest.draw`.
     """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, scope: _Dictionary = ..., unit: _AutoLengthValue = ..., title: _AutoOptionalStaticContent = ..., subgraph: _DrawSubgraphs = ..., debug: _DebugValue = ..., debug_label_collisions: _Boolean = ..., label_collision_padding: _Number = ..., show_half_edge_ids: _Boolean = ..., node_radius: _AutoRadius = ..., node_min_radius: _Number = ..., node_label_padding: _Number = ..., node_fill: _Paint = ..., node_stroke: _StrokeValue = ..., node_outset: _AutoNumber = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., node_label: _AutoOptionalContent = ..., draw_node: _AutoFunction = ..., edge_stroke: _StrokeValue = ..., edge_offset: _Number = ..., edge_length: _OptionalNumber = ..., edge_ratio: _OptionalNumber = ..., edge_resolve_length: _EdgeLengthResolver = ..., edge_accuracy: _Number = ..., edge_optimize: _Boolean = ..., edge_split_gap: _Number = ..., edge_dangling_tangent: _DanglingTangentValue = ..., source_style: _OptionalStyleLayers = ..., sink_style: _OptionalStyleLayers = ..., edge_label: _OptionalContent = ..., edge_label_style: _OptionalStyle = ..., external_label_gap: _Number = ..., edge_omega: _Number = ..., edge_trim_accuracy: _Number = ..., padding: _OptionalPadding = ..., debug_edge_radius: _Number = ..., debug_edge_fill: _Paint = ..., debug_edge_stroke: _StrokeValue = ..., debug_edge_label_fill: _Paint = ..., subgraph_edge_style: _Style = ..., subgraph_edge_underlay: _Boolean = ...) -> DrawOptions: ...
+    def __new__(cls, *, scope: _Dictionary = ..., unit: _AutoLengthValue = ..., title: _AutoOptionalStaticContent = ..., subgraph: _DrawSubgraphs = ..., debug: _DebugValue = ..., debug_label_collisions: _Boolean = ..., label_collision_padding: _Number = ..., show_half_edge_ids: _Boolean = ..., node_radius: _AutoRadius = ..., node_min_radius: _Number = ..., node_label_padding: _Number = ..., node_fill: _Paint = ..., node_stroke: _StrokeValue = ..., node_outset: _AutoNumber = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., node_label: _AutoOptionalContent = ..., draw_node: _AutoFunction = ..., edge_stroke: _StrokeValue = ..., edge_offset: _Number = ..., edge_length: _OptionalNumber = ..., edge_ratio: _OptionalNumber = ..., edge_resolve_length: _EdgeLengthResolver = ..., edge_accuracy: _Number = ..., edge_optimize: _Boolean = ..., edge_split_gap: _Number = ..., edge_dangling_tangent: _DanglingTangentValue = ..., source_style: _OptionalStyleLayers = ..., sink_style: _OptionalStyleLayers = ..., edge_label: _OptionalContent = ..., edge_label_style: _OptionalStyle = ..., external_label_gap: _Number = ..., edge_omega: _Number = ..., edge_trim_accuracy: _Number = ..., padding: _OptionalPadding = ..., debug_edge_radius: _Number = ..., debug_edge_fill: _Paint = ..., debug_edge_stroke: _StrokeValue = ..., debug_edge_label_fill: _Paint = ..., subgraph_edge_style: _Style = ..., subgraph_edge_underlay: _Boolean = ...) -> DrawOptions:
+        r"""
+        Create options for `linnest.draw`; omitted options keep the renderer defaults.
+
+        The native SVG renderer reads only `title`, `unit` (`AUTO` only), `node_label`,
+        `edge_label`, `node_label_style`, `edge_label_style`, `node_style`, `node_radius` (a
+        number or `AUTO`), `node_min_radius`, `node_label_padding`, `node_fill`,
+        `node_stroke` and `edge_stroke`; rendering raises `ValueError` when any other option
+        is set or a value refers to a Typst module.
+
+        Parameters
+        ----------
+        scope : dict, Typst value or INHERIT, optional
+            Additional values merged into node and edge callback dictionaries. `INHERIT`
+            (the default) leaves it unset.
+        unit : float, Length, Ratio, RelativeLength, Typst value, AUTO or INHERIT, optional
+            Length of one graph-layout unit; numbers are interpreted as `em`. `AUTO` uses
+            the unit stored by `GraphStyleOptions`, falling back to `1em`. `INHERIT` (the
+            default) leaves it unset.
+        title : str, TextLabel, MathSymbol, Typst content, None, AUTO or INHERIT, optional
+            Title displayed above the diagram; `AUTO` uses the graph name in Linnest, while
+            the native SVG renderer draws no title for `AUTO` or `None`. `INHERIT` (the
+            default) leaves it unset.
+        subgraph : list of bool, list of selections, Typst ref, None or INHERIT, optional
+            Half-edge selection, one boolean per half-edge, whose half-edges are shaded; or
+            a list of selections, each a boolean list, module value or function, or a
+            dictionary with a `subgraph` selection and an optional `edge-style`. `INHERIT`
+            (the default) leaves it unset.
+        debug : DebugLevel, Typst value or INHERIT, optional
+            `DebugLevel.Canvas` enables CeTZ canvas debugging; `DebugLevel.EdgePositions`
+            also marks edge positions. `INHERIT` (the default) leaves it unset.
+        debug_label_collisions : bool, Typst value or INHERIT, optional
+            Whether to show the padded boxes used by label placement. `INHERIT` (the
+            default) leaves it unset.
+        label_collision_padding : float, Typst value or INHERIT, optional
+            Non-negative extra padding on every side of label collision boxes, in canvas
+            units. `INHERIT` (the default) leaves it unset.
+        show_half_edge_ids : bool, Typst value or INHERIT, optional
+            Whether to show `h_i` beside every half-edge without an explicit endpoint label.
+            `INHERIT` (the default) leaves it unset.
+        node_radius : float, list of float, Typst value, AUTO or INHERIT, optional
+            Default node radius; `AUTO` fits the node label. Numbers must not be negative.
+            `INHERIT` (the default) leaves it unset.
+        node_min_radius : float, Typst value or INHERIT, optional
+            Non-negative minimum radius used when `node_radius` is `AUTO`. `INHERIT` (the
+            default) leaves it unset.
+        node_label_padding : float, Typst value or INHERIT, optional
+            Non-negative canvas-unit padding around labels when `node_radius` is `AUTO`.
+            `INHERIT` (the default) leaves it unset.
+        node_fill : Color, Typst value or INHERIT, optional
+            Default node fill. `INHERIT` (the default) leaves it unset.
+        node_stroke : Stroke, Color, float, Length, Typst value or INHERIT, optional
+            Default node stroke. A number or absolute length must not be negative. `INHERIT`
+            (the default) leaves it unset.
+        node_outset : float, Typst value, AUTO or INHERIT, optional
+            Edge clearance from node centers; `AUTO` uses each node's circle radius.
+            `INHERIT` (the default) leaves it unset.
+        node_label_style : dict, Typst value, Typst function or INHERIT, optional
+            Default node-label style forwarded to `cetz.draw.content`. `INHERIT` (the
+            default) leaves it unset.
+        node_style : dict, Typst value, Typst function, None or INHERIT, optional
+            Node style dictionary, or a module function receiving node data. `INHERIT` (the
+            default) leaves it unset.
+        node_label : str, TextLabel, MathSymbol, Typst ref, None, AUTO or INHERIT, optional
+            Node label content or a module function computing it. In Typst output `AUTO`
+            uses the `label` entry of a node's dictionary data, falling back to the node name
+            (an unnamed node gets no label). For a generic graph the native SVG renderer used
+            by `render()` ignores names and data and labels each node `n_i` with its index
+            `i` for `AUTO`. `INHERIT` (the default) leaves it unset.
+        draw_node : Typst function, AUTO or INHERIT, optional
+            CeTZ node drawing function receiving `(node, box)`; `AUTO` draws the default
+            circular node and label. `INHERIT` (the default) leaves it unset.
+        edge_stroke : Stroke, Color, float, Length, Typst value or INHERIT, optional
+            Default edge stroke. A number or absolute length must not be negative. `INHERIT`
+            (the default) leaves it unset.
+        edge_offset : float, Typst value or INHERIT, optional
+            Default normal offset of edge paths, applied before patterns. `INHERIT` (the
+            default) leaves it unset.
+        edge_length : float, Typst value, None or INHERIT, optional
+            Maximum visible arc length of centered parallel edge paths; `None` keeps the
+            full path. `INHERIT` (the default) leaves it unset.
+        edge_ratio : float, Typst value, None or INHERIT, optional
+            Maximum visible fraction of the full offset path length of centered edge paths,
+            combined with `edge_length` by `edge_resolve_length`. `INHERIT` (the default)
+            leaves it unset.
+        edge_resolve_length : EdgeLengthResolution, Typst ref or INHERIT, optional
+            How `edge_length` and `edge_ratio` combine, or a module function receiving
+            `(offset-path-length, length, ratio)`. `INHERIT` (the default) leaves it unset.
+        edge_accuracy : float, Typst value or INHERIT, optional
+            Non-negative arc-length accuracy of fitted parallel edge paths. `INHERIT` (the
+            default) leaves it unset.
+        edge_optimize : bool, Typst value or INHERIT, optional
+            Whether Kurbo optimizes fitted parallel paths. `INHERIT` (the default) leaves it
+            unset.
+        edge_split_gap : float, Typst value or INHERIT, optional
+            Non-negative total arc-length gap centered on the source/sink split at the edge
+            layout point. `INHERIT` (the default) leaves it unset.
+        edge_dangling_tangent : DanglingTangent, Typst value, AUTO or INHERIT, optional
+            Tangent constraint at dangling edge positions, preserving `bend`. `INHERIT` (the
+            default) leaves it unset.
+        source_style : dict, list of dict, Typst ref, None or INHERIT, optional
+            Source half-edge style dictionary, list of layer dictionaries, or module
+            function. `INHERIT` (the default) leaves it unset.
+        sink_style : dict, list of dict, Typst ref, None or INHERIT, optional
+            Sink half-edge style dictionary, list of layer dictionaries, or module function.
+            `INHERIT` (the default) leaves it unset.
+        edge_label : str, TextLabel, MathSymbol, Typst ref, None or INHERIT, optional
+            Edge label content or a module function receiving edge data. `INHERIT` (the
+            default) leaves it unset.
+        edge_label_style : dict, Typst value, Typst function, None or INHERIT, optional
+            Edge-label style forwarded to `cetz.draw.content`; its `anchor` chooses which
+            point of the label sits at the layout label position. `INHERIT` (the default)
+            leaves it unset.
+        external_label_gap : float, Typst value or INHERIT, optional
+            Non-negative clearance, in canvas units, from a dangling endpoint to its
+            automatic label's text box along the outward tangent. `INHERIT` (the default)
+            leaves it unset.
+        edge_omega : float, Typst value or INHERIT, optional
+            Hobby curl at the endpoints of paired edge curves. `INHERIT` (the default)
+            leaves it unset.
+        edge_trim_accuracy : float, Typst value or INHERIT, optional
+            Non-negative arc-length accuracy for trimming edge curves at node outsets.
+            `INHERIT` (the default) leaves it unset.
+        padding : float, list, dict, Insets, Typst value, None or INHERIT, optional
+            CeTZ canvas padding. `INHERIT` (the default) leaves it unset.
+        debug_edge_radius : float, Typst value or INHERIT, optional
+            Non-negative radius of the edge-position markers shown by
+            `DebugLevel.EdgePositions`. `INHERIT` (the default) leaves it unset.
+        debug_edge_fill : Color, Typst value or INHERIT, optional
+            Fill of the edge-position markers shown by `DebugLevel.EdgePositions`. `INHERIT`
+            (the default) leaves it unset.
+        debug_edge_stroke : Stroke, Color, float, Length, Typst value or INHERIT, optional
+            Stroke of the edge-position markers shown by `DebugLevel.EdgePositions`.
+            `INHERIT` (the default) leaves it unset.
+        debug_edge_label_fill : Color, Typst value or INHERIT, optional
+            Label fill of the edge-position markers shown by `DebugLevel.EdgePositions`.
+            `INHERIT` (the default) leaves it unset.
+        subgraph_edge_style : dict, Typst value, Typst function or INHERIT, optional
+            Default CeTZ style shading the half-edges included in `subgraph`. `INHERIT` (the
+            default) leaves it unset.
+        subgraph_edge_underlay : bool, Typst value or INHERIT, optional
+            Whether subgraph shading is drawn below the normal half-edge style. `INHERIT`
+            (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a drawing option or a value has the wrong type, including a
+            negative value for an option documented as non-negative.
+        ValueError
+            If `node_radius` is negative.
+        """
 
 @typing.final
 class DrawingSelectors:
@@ -1024,7 +1783,40 @@ class DrawingSelectors:
     Per-render Python callbacks returning typed drawing patches.
     """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, node: _NodeDrawingSelector = ..., edge: _EdgeDrawingSelector = ..., source: _HalfEdgeDrawingSelector = ..., sink: _HalfEdgeDrawingSelector = ...) -> DrawingSelectors: ...
+    def __new__(cls, *, node: _NodeDrawingSelector = ..., edge: _EdgeDrawingSelector = ..., source: _HalfEdgeDrawingSelector = ..., sink: _HalfEdgeDrawingSelector = ...) -> DrawingSelectors:
+        r"""
+        Create per-render callbacks that patch element drawing metadata.
+
+        A returned patch fills only the fields that are unset (`INHERIT`) on the element;
+        fields already set on the element win. A selector that returns another type raises
+        `TypeError`, and one that changes the graph topology raises `ReferenceError` during
+        rendering.
+
+        Parameters
+        ----------
+        node : Callable[[Node], NodeDrawing | None], None or INHERIT, optional
+            Callable receiving a live `Node` view and returning a `NodeDrawing` patch or
+            `None`, called once per node during each render. `None` disables it; `INHERIT`
+            (the default) leaves it unset.
+        edge : Callable[[Edge], EdgeDrawing | None], None or INHERIT, optional
+            Callable receiving a live `Edge` view and returning an `EdgeDrawing` patch or
+            `None`, called once per edge during each render. `None` disables it; `INHERIT`
+            (the default) leaves it unset.
+        source : Callable[[HalfEdge], HalfEdgeDrawing | None], None or INHERIT, optional
+            Callable receiving a live `HalfEdge` view and returning a `HalfEdgeDrawing`
+            patch or `None`, called once per source half-edge during each render. `None`
+            disables it; `INHERIT` (the default) leaves it unset.
+        sink : Callable[[HalfEdge], HalfEdgeDrawing | None], None or INHERIT, optional
+            Callable receiving a live `HalfEdge` view and returning a `HalfEdgeDrawing`
+            patch or `None`, called once per sink half-edge during each render. `None`
+            disables it; `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a selector name or a value is not callable, `None` or
+            `INHERIT`.
+        """
 
 @typing.final
 class Dressed:
@@ -1054,11 +1846,43 @@ class EdgeSignature:
     A field and its direction at a vertex: outgoing True, incoming False, undirected None.
     """
     @property
-    def data(self) -> _Key: ...
+    def data(self) -> _Key:
+        r"""
+        The field key supplied at construction, returned by identity.
+        """
     @property
-    def direction(self) -> typing.Optional[builtins.bool]: ...
-    def __new__(cls, data: _Key, direction: typing.Optional[builtins.bool] = None) -> EdgeSignature: ...
-    def flip(self) -> EdgeSignature: ...
+    def direction(self) -> typing.Optional[builtins.bool]:
+        r"""
+        `True` for an outgoing stub, `False` for an incoming one, `None` when undirected.
+        """
+    def __new__(cls, data: _Key, direction: typing.Optional[builtins.bool] = None) -> EdgeSignature:
+        r"""
+        Create a typed stub: a field key with its direction relative to a vertex.
+
+        Two stubs pair into an internal edge when they carry equal field keys and are either
+        both undirected or one outgoing and the other incoming. An external leg keeps the
+        direction of its stub at the vertex it attaches to.
+
+        Parameters
+        ----------
+        data : hashable or Expression
+            Field key. Keys are compared by Python equality and hashing, or structurally for
+            Symbolica expressions; the object is stored and returned by identity.
+        direction : bool or None
+            `True` for a stub flowing out of the vertex, `False` for one flowing into it, and
+            `None` (the default) for an undirected, self-conjugate field.
+        """
+    def flip(self) -> EdgeSignature:
+        r"""
+        Return the conjugate stub: the same field key with the opposite direction.
+
+        Outgoing becomes incoming and vice versa; an undirected stub is returned unchanged.
+
+        Raises
+        ------
+        ReferenceError
+            If the signature's field key was cleared by garbage collection.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -1067,15 +1891,43 @@ class EdgeSpec:
     A reusable declarative edge description accepted by `build()` and `Graph.add_edge()`.
     """
     @property
-    def name(self) -> typing.Optional[builtins.str]: ...
+    def name(self) -> typing.Optional[builtins.str]:
+        r"""
+        Edge name used by `Graph.edge()` and other edge lookups, or `None` for an unnamed edge.
+
+        Names must be unique among the edges of one graph.
+        """
     @property
-    def data(self) -> typing.Any: ...
+    def data(self) -> typing.Any:
+        r"""
+        Arbitrary Python payload stored on the edge, kept by identity (not copied).
+
+        Raises `ReferenceError` if the specification was cleared by the garbage collector.
+        """
     @data.setter
-    def data(self, value: typing.Any) -> None: ...
+    def data(self, value: typing.Any) -> None:
+        r"""
+        Replace the edge payload that `build()` or `Graph.add_edge()` will store, by identity.
+
+        Any Python object is accepted, including `None`.
+        """
     @property
-    def drawing(self) -> EdgeDrawing: ...
+    def drawing(self) -> EdgeDrawing:
+        r"""
+        Drawing metadata as an `EdgeDrawing` view that shares this specification's storage.
+
+        Assigning fields on the returned view changes what later `build()` or
+        `Graph.add_edge()` calls copy into a graph; graphs built earlier keep their own copy.
+        Raises `ReferenceError` if the specification was cleared by the garbage collector.
+        """
     @property
-    def orientation(self) -> Orientation: ...
+    def orientation(self) -> Orientation:
+        r"""
+        Logical direction of the edge relative to its source and sink endpoints.
+
+        `Orientation.Default` points from source to sink, `Orientation.Reversed` from sink
+        to source, and `Orientation.Undirected` has no direction.
+        """
 
 @typing.final
 class Fraction:
@@ -1083,8 +1935,24 @@ class Fraction:
     A Typst fractional track size such as `1fr`.
     """
     @property
-    def value(self) -> builtins.float: ...
-    def __new__(cls, value: builtins.float) -> Fraction: ...
+    def value(self) -> builtins.float:
+        r"""
+        Number of fractional units, so `1.0` means Typst `1fr`.
+        """
+    def __new__(cls, value: builtins.float) -> Fraction:
+        r"""
+        Create the Typst fraction `value fr`.
+
+        Parameters
+        ----------
+        value : float
+            Number of fractional units. It must be finite and non-negative.
+
+        Raises
+        ------
+        ValueError
+            If `value` is negative or not finite.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -1093,26 +1961,86 @@ class GlobalData:
     DOT graph metadata kept separate from arbitrary Python element data.
     """
     @property
-    def name(self) -> builtins.str: ...
+    def name(self) -> builtins.str:
+        r"""
+        DOT graph identifier, preserved across `Graph.to_dot()` and DOT import and independent of
+        `Graph.name`.
+        """
     @name.setter
-    def name(self, value: builtins.str) -> None: ...
+    def name(self, value: builtins.str) -> None:
+        r"""
+        Replace the DOT graph identifier with any string.
+        """
     @property
-    def payload(self) -> typing.Optional[builtins.list[builtins.int]]: ...
+    def payload(self) -> typing.Optional[builtins.list[builtins.int]]:
+        r"""
+        Opaque byte values carried through `Graph.to_dot()` and DOT import, or None.
+        """
     @payload.setter
-    def payload(self, value: typing.Optional[builtins.list[builtins.int]]) -> None: ...
+    def payload(self, value: typing.Optional[builtins.list[builtins.int]]) -> None:
+        r"""
+        Replace the opaque payload with a sequence of byte values (0-255), or clear it with None.
+        """
     @property
-    def statements(self) -> builtins.dict[builtins.str, builtins.str]: ...
+    def statements(self) -> builtins.dict[builtins.str, builtins.str]:
+        r"""
+        Graph-level DOT attributes keyed by attribute name.
+
+        The property returns a copy; assign a new dictionary to change it. The key
+        `linnet_codec_global_metadata` is reserved: `Graph.to_dot()` raises `ValueError` when
+        it is present.
+        """
     @statements.setter
-    def statements(self, value: builtins.dict[builtins.str, builtins.str]) -> None: ...
+    def statements(self, value: builtins.dict[builtins.str, builtins.str]) -> None:
+        r"""
+        Replace the graph-level DOT attributes with a string-to-string dictionary.
+        """
     @property
-    def edge_statements(self) -> builtins.dict[builtins.str, builtins.str]: ...
+    def edge_statements(self) -> builtins.dict[builtins.str, builtins.str]:
+        r"""
+        Default edge attributes, as written in a DOT `edge [...]` statement.
+
+        The property returns a copy; assign a new dictionary to change it.
+        """
     @edge_statements.setter
-    def edge_statements(self, value: builtins.dict[builtins.str, builtins.str]) -> None: ...
+    def edge_statements(self, value: builtins.dict[builtins.str, builtins.str]) -> None:
+        r"""
+        Replace the default edge attributes with a string-to-string dictionary.
+        """
     @property
-    def node_statements(self) -> builtins.dict[builtins.str, builtins.str]: ...
+    def node_statements(self) -> builtins.dict[builtins.str, builtins.str]:
+        r"""
+        Default node attributes, as written in a DOT `node [...]` statement.
+
+        The property returns a copy; assign a new dictionary to change it.
+        """
     @node_statements.setter
-    def node_statements(self, value: builtins.dict[builtins.str, builtins.str]) -> None: ...
-    def __new__(cls, name: builtins.str = '', *, payload: typing.Optional[typing.Sequence[builtins.int]] = None, statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, edge_statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, node_statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None) -> GlobalData: ...
+    def node_statements(self, value: builtins.dict[builtins.str, builtins.str]) -> None:
+        r"""
+        Replace the default node attributes with a string-to-string dictionary.
+        """
+    def __new__(cls, name: builtins.str = '', *, payload: typing.Optional[typing.Sequence[builtins.int]] = None, statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, edge_statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, node_statements: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None) -> GlobalData:
+        r"""
+        Create DOT graph metadata.
+
+        Parameters
+        ----------
+        name : str, optional
+            DOT graph identifier. `Graph.to_dot()` stores it in a Linnet metadata attribute and
+            DOT import restores it; it is independent of `Graph.name`. Defaults to `""`.
+        payload : collections.abc.Sequence[int] or None, optional
+            Opaque byte values (0-255) that `Graph.to_dot()` stores in a Linnet metadata
+            attribute and DOT import restores. Defaults to None.
+        statements : dict[str, str] or None, optional
+            Graph-level DOT attributes keyed by attribute name. Defaults to None, meaning no
+            attributes.
+        edge_statements : dict[str, str] or None, optional
+            Default edge attributes, as written in a DOT `edge [...]` statement. Defaults to None,
+            meaning no defaults.
+        node_statements : dict[str, str] or None, optional
+            Default node attributes, as written in a DOT `node [...]` statement. Defaults to None,
+            meaning no defaults.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -1128,104 +2056,961 @@ class Graph:
     ```
     """
     @property
-    def name(self) -> typing.Optional[builtins.str]: ...
+    def name(self) -> typing.Optional[builtins.str]:
+        r"""
+        Graph name, or `None`. It is set at construction or by DOT import and exported by
+        `to_dot()`.
+        """
     @property
-    def global_data(self) -> GlobalData: ...
+    def global_data(self) -> GlobalData:
+        r"""
+        A copy of the graph-level DOT data; assign a `GlobalData` to replace it.
+        """
     @global_data.setter
-    def global_data(self, value: GlobalData) -> None: ...
+    def global_data(self, value: GlobalData) -> None:
+        r"""
+        Replace the graph-level DOT data with a `GlobalData`; other values raise `TypeError`.
+        """
     @property
-    def render_config(self) -> RenderSettings: ...
+    def render_config(self) -> RenderSettings:
+        r"""
+        Default `RenderSettings` used by `render()`, `to_svg()` and notebook display.
+
+        Settings passed to `render(config=...)` are merged over these defaults.
+        """
     @render_config.setter
-    def render_config(self, value: RenderSettings) -> None: ...
+    def render_config(self, value: RenderSettings) -> None:
+        r"""
+        Replace the default rendering settings; values other than `RenderSettings` raise
+        `TypeError`.
+        """
     @property
-    def n_nodes(self) -> builtins.int: ...
+    def n_nodes(self) -> builtins.int:
+        r"""
+        Number of nodes, equal to `len(graph)`.
+        """
     @property
-    def n_edges(self) -> builtins.int: ...
+    def n_edges(self) -> builtins.int:
+        r"""
+        Number of edges, counting internal and dangling edges.
+        """
     @property
-    def n_half_edges(self) -> builtins.int: ...
-    def __new__(cls, *, name: typing.Optional[builtins.str] = None, global_data: typing.Optional[GlobalData] = None, codec: typing.Optional[DotCodec] = None, render_config: RenderSettings | None = None) -> Graph: ...
+    def n_half_edges(self) -> builtins.int:
+        r"""
+        Number of half-edges: two per internal edge and one per dangling edge.
+        """
+    def __new__(cls, *, name: typing.Optional[builtins.str] = None, global_data: typing.Optional[GlobalData] = None, codec: typing.Optional[DotCodec] = None, render_config: RenderSettings | None = None) -> Graph:
+        r"""
+        Create an empty graph; add elements with `add_node()` and `add_edge()`, or use `build()`.
+
+        Parameters
+        ----------
+        name : str or None, optional
+            Graph name, exported with DOT metadata. Defaults to None.
+        global_data : GlobalData or None, optional
+            Graph-level DOT data. Defaults to an empty `GlobalData`.
+        codec : DotCodec or None, optional
+            Codec stored with the graph and used by `to_dot()` when no codec is passed.
+            Defaults to None.
+        render_config : RenderSettings or None, optional
+            Default rendering settings stored with the graph. Defaults to an empty
+            `RenderSettings`.
+
+        Raises
+        ------
+        TypeError
+            If `render_config` is not `RenderSettings`.
+        """
     def __len__(self) -> builtins.int: ...
-    def node(self, key: builtins.int | builtins.str) -> Node: ...
-    def edge(self, key: builtins.int | builtins.str) -> Edge: ...
-    def half_edge(self, index: builtins.int) -> HalfEdge: ...
-    def nodes(self) -> builtins.list[Node]: ...
-    def edges(self) -> builtins.list[Edge]: ...
-    def half_edges(self) -> builtins.list[HalfEdge]: ...
-    def reorder_nodes(self, order: typing.Sequence[builtins.int]) -> None: ...
-    def reorder_edges(self, order: typing.Sequence[builtins.int]) -> None: ...
+    def node(self, key: builtins.int | builtins.str) -> Node:
+        r"""
+        Return a live view of one node.
+
+        Parameters
+        ----------
+        key : int or str
+            Node index in `0..n_nodes` or a node name.
+
+        Returns
+        -------
+        Node
+            A live view whose data and drawing edits update this graph.
+
+        Raises
+        ------
+        IndexError
+            If the index is out of range.
+        KeyError
+            If no node has the given name.
+        TypeError
+            If `key` is neither an integer nor a string.
+        """
+    def edge(self, key: builtins.int | builtins.str) -> Edge:
+        r"""
+        Return a live view of one edge.
+
+        Parameters
+        ----------
+        key : int or str
+            Edge index in `0..n_edges` or an edge name.
+
+        Returns
+        -------
+        Edge
+            A live view whose data and drawing edits update this graph.
+
+        Raises
+        ------
+        IndexError
+            If the index is out of range.
+        KeyError
+            If no edge has the given name.
+        TypeError
+            If `key` is neither an integer nor a string.
+        """
+    def half_edge(self, index: builtins.int) -> HalfEdge:
+        r"""
+        Return a live view of one half-edge.
+
+        Parameters
+        ----------
+        index : int
+            Half-edge index in `0..n_half_edges`.
+
+        Returns
+        -------
+        HalfEdge
+            A live view whose data and drawing edits update this graph.
+
+        Raises
+        ------
+        IndexError
+            If the index is out of range.
+        """
+    def nodes(self) -> builtins.list[Node]:
+        r"""
+        Return live views of all nodes, ordered by index.
+        """
+    def edges(self) -> builtins.list[Edge]:
+        r"""
+        Return live views of all edges, ordered by index.
+        """
+    def half_edges(self) -> builtins.list[HalfEdge]:
+        r"""
+        Return live views of all half-edges, ordered by index.
+        """
+    def reorder_nodes(self, order: typing.Sequence[builtins.int]) -> None:
+        r"""
+        Permute node indices in place, moving node `order[i]` to index `i`.
+
+        Every payload, name and drawing stays with its node. Existing element views and
+        topology selections become stale.
+
+        Parameters
+        ----------
+        order : list[int]
+            A permutation of `0..n_nodes` listing the current node indices in their new order.
+
+        Raises
+        ------
+        ValueError
+            If `order` has the wrong length or is not a permutation.
+        """
+    def reorder_edges(self, order: typing.Sequence[builtins.int]) -> None:
+        r"""
+        Permute edge indices in place, moving edge `order[i]` to index `i`.
+
+        Half-edges are renumbered to follow their edges, source before sink. Every payload,
+        name and drawing stays with its element. Existing element views and topology
+        selections become stale.
+
+        Parameters
+        ----------
+        order : list[int]
+            A permutation of `0..n_edges` listing the current edge indices in their new order.
+
+        Raises
+        ------
+        ValueError
+            If `order` has the wrong length or is not a permutation.
+        """
     def set_orientation(self, key: builtins.int | builtins.str, orientation: Orientation) -> None:
         r"""
         Change an edge's direction, preserving element identities and invalidating topology views.
+
+        The source and sink half-edges keep their roles; only the logical orientation changes.
+        Element views stay valid, while subgraphs and other topology results become stale.
+
+        Parameters
+        ----------
+        key : int or str
+            Edge index or edge name.
+        orientation : Orientation
+            New orientation: `Orientation.Default` (source to sink), `Orientation.Reversed`
+            (sink to source) or `Orientation.Undirected`.
+
+        Raises
+        ------
+        IndexError
+            If the edge index is out of range.
+        KeyError
+            If no edge has the given name.
         """
-    def reverse_edge(self, key: builtins.int | builtins.str) -> None: ...
-    def map(self, *, node: typing.Callable[[Node], typing.Any] | None = None, edge: typing.Callable[[Edge], typing.Any] | None = None, source: typing.Callable[[HalfEdge], typing.Any] | None = None, sink: typing.Callable[[HalfEdge], typing.Any] | None = None) -> Graph: ...
+    def reverse_edge(self, key: builtins.int | builtins.str) -> None:
+        r"""
+        Swap the source and sink roles of an edge's half-edges, keeping its `Orientation` value.
+
+        For an internal edge the former sink half-edge becomes the source and vice versa; a
+        dangling half-edge flips its flow. Element views stay valid, while subgraphs and other
+        topology results become stale.
+
+        Parameters
+        ----------
+        key : int or str
+            Edge index or edge name.
+
+        Raises
+        ------
+        IndexError
+            If the edge index is out of range.
+        KeyError
+            If no edge has the given name.
+        """
+    def map(self, *, node: typing.Callable[[Node], typing.Any] | None = None, edge: typing.Callable[[Edge], typing.Any] | None = None, source: typing.Callable[[HalfEdge], typing.Any] | None = None, sink: typing.Callable[[HalfEdge], typing.Any] | None = None) -> Graph:
+        r"""
+        Return a copy of the graph whose payloads are replaced by callback results.
+
+        Topology, names, drawing metadata, global data, codec and render settings are copied.
+        Each callback receives a live view into this (unchanged) graph and its return value
+        becomes the copy's payload; elements without a callback keep their payload by identity.
+
+        Parameters
+        ----------
+        node : typing.Callable[[Node], typing.Any] or None, optional
+            Called once per node. Defaults to None.
+        edge : typing.Callable[[Edge], typing.Any] or None, optional
+            Called once per edge. Defaults to None.
+        source : typing.Callable[[HalfEdge], typing.Any] or None, optional
+            Called once per source half-edge, including dangling source half-edges.
+            Defaults to None.
+        sink : typing.Callable[[HalfEdge], typing.Any] or None, optional
+            Called once per sink half-edge, including dangling sink half-edges.
+            Defaults to None.
+
+        Returns
+        -------
+        Graph
+            The mapped copy.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback changes this graph's topology.
+        """
     @classmethod
-    def from_dot(cls, source: builtins.str, codec: DotCodec) -> Graph: ...
+    def from_dot(cls, source: builtins.str, codec: DotCodec) -> Graph:
+        r"""
+        Decode one DOT graph into a `Graph`.
+
+        Node, edge and half-edge payloads and drawing metadata come from the codec's decode
+        callbacks. Names and metadata written by `to_dot()` are restored; otherwise the DOT
+        graph name becomes the graph name. The codec is stored for later `to_dot()` calls and
+        the render settings start empty.
+
+        Parameters
+        ----------
+        source : str
+            DOT source text of a single graph.
+        codec : DotCodec
+            Codec that converts DOT element data into payloads and drawing metadata.
+
+        Returns
+        -------
+        Graph
+            The decoded graph.
+
+        Raises
+        ------
+        ValueError
+            If the DOT text cannot be parsed, embedded metadata is invalid, or node or edge
+            names repeat.
+        """
     @classmethod
-    def from_dot_set(cls, source: builtins.str, codec: DotCodec) -> builtins.list[Graph]: ...
+    def from_dot_set(cls, source: builtins.str, codec: DotCodec) -> builtins.list[Graph]:
+        r"""
+        Decode every graph of a DOT document, in document order.
+
+        Each graph is decoded as by `from_dot()` with the same codec.
+
+        Parameters
+        ----------
+        source : str
+            DOT source text containing any number of graphs.
+        codec : DotCodec
+            Codec that converts DOT element data into payloads and drawing metadata.
+
+        Returns
+        -------
+        list[Graph]
+            The decoded graphs.
+
+        Raises
+        ------
+        ValueError
+            If the DOT text cannot be parsed, embedded metadata is invalid, or names repeat
+            within a graph.
+        """
     @classmethod
-    def from_dot_file(cls, path: builtins.str | os.PathLike[builtins.str], codec: DotCodec) -> Graph: ...
-    def to_dot(self, codec: typing.Optional[DotCodec] = None) -> builtins.str: ...
+    def from_dot_file(cls, path: builtins.str | os.PathLike[builtins.str], codec: DotCodec) -> Graph:
+        r"""
+        Read a file and decode its single DOT graph as by `from_dot()`.
+
+        Parameters
+        ----------
+        path : str or os.PathLike[str]
+            Path of a UTF-8 DOT file.
+        codec : DotCodec
+            Codec that converts DOT element data into payloads and drawing metadata.
+
+        Returns
+        -------
+        Graph
+            The decoded graph.
+
+        Raises
+        ------
+        ValueError
+            If the file cannot be read or its DOT text cannot be decoded.
+        """
+    def to_dot(self, codec: typing.Optional[DotCodec] = None) -> builtins.str:
+        r"""
+        Encode the graph as DOT text that `from_dot()` can decode again.
+
+        Payloads and drawing metadata pass through the codec's encode callbacks; graph, node and
+        edge names and codec payloads are embedded as Linnet metadata attributes.
+
+        Parameters
+        ----------
+        codec : DotCodec or None, optional
+            Codec used for encoding. Defaults to None, which uses the codec stored with the graph.
+
+        Returns
+        -------
+        str
+            The DOT source.
+
+        Raises
+        ------
+        ValueError
+            If no codec is given or stored, or encoded attributes use reserved names.
+        """
     def render(self, *, config: RenderSettings | None = None) -> DiagramView:
         r"""
         Snapshot a drawing, using native SVG geometry for ordinary graph settings.
+
+        Drawing selectors in the effective settings are evaluated against live element views
+        before the scene is laid out.
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Settings merged over `render_config` for this drawing only; fields it sets take
+            precedence. Defaults to None, which uses `render_config` unchanged.
+
+        Returns
+        -------
+        DiagramView
+            A prepared view that can be displayed or exported.
+
+        Raises
+        ------
+        TypeError
+            If `config` is not `RenderSettings`.
         """
-    def to_svg(self, *, config: RenderSettings | None = None, browser: typing.Optional[builtins.str] = None) -> builtins.str: ...
+    def to_svg(self, *, config: RenderSettings | None = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Render the graph and return a static single-page SVG document.
+
+        Without `browser`, labels use a completed notebook measurement when available, outlines
+        from the optional `typst` Python package when installed, and estimated metrics
+        otherwise.
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Settings merged over `render_config` for this export. Defaults to None.
+        browser : str or None, optional
+            `"chromium"` measures labels in headless Chromium before exporting. Defaults to
+            None.
+
+        Returns
+        -------
+        str
+            The SVG markup.
+
+        Raises
+        ------
+        TypeError
+            If `config` is not `RenderSettings`.
+        ValueError
+            If `browser` is not `"chromium"`.
+        """
     def _mime_(self) -> typing.Any: ...
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any: ...
-    def full_subgraph(self) -> Subgraph: ...
-    def empty_subgraph(self) -> Subgraph: ...
-    def subgraph(self, *, nodes: typing.Sequence[builtins.int | builtins.str] = ..., edges: typing.Sequence[builtins.int | builtins.str] = ..., half_edges: typing.Sequence[builtins.int] = ...) -> Subgraph: ...
-    def filter(self, *, node: typing.Callable[[Node], builtins.bool] | None = None, edge: typing.Callable[[Edge], builtins.bool] | None = None, half_edge: typing.Callable[[HalfEdge], builtins.bool] | None = None) -> Subgraph: ...
-    def nodes_of(self, subgraph: Subgraph) -> builtins.list[Node]: ...
-    def edges_of(self, subgraph: Subgraph) -> builtins.list[Edge]: ...
-    def half_edges_of(self, subgraph: Subgraph) -> builtins.list[HalfEdge]: ...
+    def full_subgraph(self) -> Subgraph:
+        r"""
+        Select every half-edge of the graph together with its isolated nodes.
+        """
+    def empty_subgraph(self) -> Subgraph:
+        r"""
+        Return a selection of this graph that contains nothing.
+        """
+    def subgraph(self, *, nodes: typing.Sequence[builtins.int | builtins.str] = ..., edges: typing.Sequence[builtins.int | builtins.str] = ..., half_edges: typing.Sequence[builtins.int] = ...) -> Subgraph:
+        r"""
+        Select elements of the graph by index or name.
+
+        The selection is the union of each node's incident half-edges (an isolated node is
+        recorded as a node), both half-edges of each edge (the single half-edge of a dangling
+        edge) and each listed half-edge.
+
+        Parameters
+        ----------
+        nodes : typing.Sequence[int | str], optional
+            Node indices or names to include. Defaults to none.
+        edges : typing.Sequence[int | str], optional
+            Edge indices or names to include. Defaults to none.
+        half_edges : typing.Sequence[int], optional
+            Half-edge indices to include. Defaults to none.
+
+        Returns
+        -------
+        Subgraph
+            The selection, valid until the graph's topology changes.
+
+        Raises
+        ------
+        IndexError
+            If an index is out of range.
+        KeyError
+            If a name matches no node or edge.
+        """
+    def filter(self, *, node: typing.Callable[[Node], builtins.bool] | None = None, edge: typing.Callable[[Edge], builtins.bool] | None = None, half_edge: typing.Callable[[HalfEdge], builtins.bool] | None = None) -> Subgraph:
+        r"""
+        Select elements for which predicates return a truthy value.
+
+        Each predicate receives a live view of every element of its kind. Accepted nodes
+        contribute their incident half-edges (or themselves when isolated), accepted edges both
+        half-edges, and accepted half-edges themselves.
+
+        Parameters
+        ----------
+        node : typing.Callable[[Node], bool] or None, optional
+            Node predicate. Defaults to None, which selects no node.
+        edge : typing.Callable[[Edge], bool] or None, optional
+            Edge predicate. Defaults to None, which selects no edge.
+        half_edge : typing.Callable[[HalfEdge], bool] or None, optional
+            Half-edge predicate. Defaults to None, which selects no half-edge.
+
+        Returns
+        -------
+        Subgraph
+            The union of all accepted elements.
+
+        Raises
+        ------
+        ReferenceError
+            If a predicate changes the graph's topology.
+        """
+    def nodes_of(self, subgraph: Subgraph) -> builtins.list[Node]:
+        r"""
+        Return live views of the nodes a selection touches, in ascending index order.
+
+        A node is touched when one of its half-edges is selected or it is a selected isolated
+        node.
+
+        Parameters
+        ----------
+        subgraph : Subgraph
+            Selection of this graph at its current revision.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
+        """
+    def edges_of(self, subgraph: Subgraph) -> builtins.list[Edge]:
+        r"""
+        Return live views of the edges with at least one selected half-edge.
+
+        Parameters
+        ----------
+        subgraph : Subgraph
+            Selection of this graph at its current revision.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
+        """
+    def half_edges_of(self, subgraph: Subgraph) -> builtins.list[HalfEdge]:
+        r"""
+        Return live views of the selected half-edges, in ascending index order.
+
+        Parameters
+        ----------
+        subgraph : Subgraph
+            Selection of this graph at its current revision.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
+        """
     def internal_boundary(self, subgraph: Subgraph) -> Subgraph:
         r"""
         Return selected half-edges that lie on the selection's internal boundary.
+
+        These are the selected half-edges that are dangling or whose opposite half-edge is not
+        selected.
+
+        Parameters
+        ----------
+        subgraph : Subgraph
+            Selection of this graph at its current revision.
+
+        Returns
+        -------
+        Subgraph
+            The internal boundary half-edges.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
         """
     def boundary(self, subgraph: Subgraph) -> Subgraph:
         r"""
         Return all boundary half-edges incident to nodes touched by the selection.
+
+        A half-edge at a touched node belongs to the boundary when it is dangling or its
+        opposite half-edge is not selected, so unselected half-edges can be included.
+
+        Parameters
+        ----------
+        subgraph : Subgraph
+            Selection of this graph at its current revision.
+
+        Returns
+        -------
+        Subgraph
+            The boundary half-edges.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
         """
     def external_half_edges(self) -> Subgraph:
         r"""
         Return dangling/external half-edges as a composable structural selection.
         """
-    def connected_components(self, subgraph: typing.Optional[Subgraph] = None) -> builtins.list[Subgraph]: ...
-    def count_connected_components(self, subgraph: typing.Optional[Subgraph] = None) -> builtins.int: ...
-    def is_connected(self, subgraph: typing.Optional[Subgraph] = None) -> builtins.bool: ...
-    def cyclomatic_number(self, subgraph: typing.Optional[Subgraph] = None) -> builtins.int: ...
+    def connected_components(self, subgraph: typing.Optional[Subgraph] = None) -> builtins.list[Subgraph]:
+        r"""
+        Split a selection into its connected components.
+
+        Components are connected through selected half-edges; each selected isolated node forms
+        its own component, listed after the others.
+
+        Parameters
+        ----------
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+
+        Returns
+        -------
+        list[Subgraph]
+            One selection per component.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
+        """
+    def count_connected_components(self, subgraph: typing.Optional[Subgraph] = None) -> builtins.int:
+        r"""
+        Count the connected components of a selection, including selected isolated nodes.
+
+        Parameters
+        ----------
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
+        """
+    def is_connected(self, subgraph: typing.Optional[Subgraph] = None) -> builtins.bool:
+        r"""
+        Return whether a selection has at most one connected component.
+
+        Selected isolated nodes count as components, so an empty selection is connected.
+
+        Parameters
+        ----------
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
+        """
+    def cyclomatic_number(self, subgraph: typing.Optional[Subgraph] = None) -> builtins.int:
+        r"""
+        Return the number of independent cycles of a selection.
+
+        This is the number of internal edges plus the number of connected components minus the
+        number of nodes.
+
+        Parameters
+        ----------
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
+        """
     def is_reachable(self, source: Node | builtins.int | builtins.str, target: Node | builtins.int | builtins.str, *, subgraph: typing.Optional[Subgraph] = None, direction: DirectionBasis = DirectionBasis.Underlying) -> builtins.bool:
         r"""
         Test directed reachability within an optional structural selection.
 
         Both endpoints must belong to the selected subgraph; otherwise this raises `ValueError`.
+
+        A node always reaches itself; a selected isolated node reaches no other node.
+
+        Parameters
+        ----------
+        source : Node, int, or str
+            Start node, as a live view, index or name.
+        target : Node, int, or str
+            Destination node, as a live view, index or name.
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+        direction : DirectionBasis, optional
+            `DirectionBasis.Underlying` follows the stored source-to-sink roles;
+            `DirectionBasis.Superficial` applies each edge's orientation and ignores undirected
+            edges. Defaults to `DirectionBasis.Underlying`.
+
+        Returns
+        -------
+        bool
+            Whether a directed path from `source` to `target` exists within the selection.
+
+        Raises
+        ------
+        ValueError
+            If an endpoint is not part of the selection, `subgraph` is a live selection of a
+            different graph, or a live `Node` view belongs to another graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created, or if a `Node`
+            view is stale after a topology transformation of its graph.
         """
     def topological_order(self, *, subgraph: typing.Optional[Subgraph] = None, direction: DirectionBasis = DirectionBasis.Underlying) -> builtins.list[Node]:
         r"""
         Return a deterministic topological order for the selected directed graph.
 
         Explicitly selected zero-crown nodes appear first in ascending graph order.
+
+        The remaining nodes follow in Kahn order.
+
+        Parameters
+        ----------
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+        direction : DirectionBasis, optional
+            `DirectionBasis.Underlying` follows the stored source-to-sink roles;
+            `DirectionBasis.Superficial` applies each edge's orientation and ignores undirected
+            edges. Defaults to `DirectionBasis.Underlying`.
+
+        Returns
+        -------
+        list[Node]
+            Live views in topological order.
+
+        Raises
+        ------
+        ValueError
+            If the selected directed graph contains a cycle, or `subgraph` is a live selection
+            of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
         """
     def transitive_reduction(self, *, direction: DirectionBasis = DirectionBasis.Underlying) -> Graph:
         r"""
         Return a new graph with directionally redundant DAG edges removed.
+
+        An edge is redundant when a longer directed path connects the same nodes. The copy keeps
+        the graph's name, global data, codec and render settings; this graph is unchanged.
+
+        Parameters
+        ----------
+        direction : DirectionBasis, optional
+            `DirectionBasis.Underlying` follows the stored source-to-sink roles;
+            `DirectionBasis.Superficial` applies each edge's orientation and ignores undirected
+            edges. Defaults to `DirectionBasis.Underlying`.
+
+        Returns
+        -------
+        Graph
+            The reduced graph.
+
+        Raises
+        ------
+        ValueError
+            If the directed graph contains a cycle.
         """
-    def depth_first_traverse(self, root: Node | builtins.int | builtins.str, *, subgraph: typing.Optional[Subgraph] = None, include: typing.Optional[builtins.int] = None) -> TraversalTree: ...
-    def breadth_first_traverse(self, root: Node | builtins.int | builtins.str, *, subgraph: typing.Optional[Subgraph] = None, include: typing.Optional[builtins.int] = None) -> TraversalTree: ...
-    def bridges(self, subgraph: typing.Optional[Subgraph] = None) -> Subgraph: ...
-    def cycle_basis(self, subgraph: typing.Optional[Subgraph] = None) -> tuple[builtins.list[Cycle], Subgraph]: ...
-    def all_spanning_forests(self, subgraph: typing.Optional[Subgraph] = None) -> builtins.list[Subgraph]: ...
+    def depth_first_traverse(self, root: Node | builtins.int | builtins.str, *, subgraph: typing.Optional[Subgraph] = None, include: typing.Optional[builtins.int] = None) -> TraversalTree:
+        r"""
+        Build a depth-first traversal tree from a root node.
+
+        Parameters
+        ----------
+        root : Node, int, or str
+            Root node, as a live view, index or name; it must belong to the selection.
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+        include : int or None, optional
+            Index of an internal half-edge at the root that the traversal follows first.
+            Defaults to None.
+
+        Returns
+        -------
+        TraversalTree
+            The traversal tree over the reachable part of the selection.
+
+        Raises
+        ------
+        ValueError
+            If the root is not part of the selection, `include` is dangling or not incident to
+            the root (or the root is an isolated node), `subgraph` is a live selection of a
+            different graph, or a live `Node` view belongs to another graph.
+        IndexError
+            If `include` is out of range.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created, or if a `Node`
+            view is stale after a topology transformation of its graph.
+        """
+    def breadth_first_traverse(self, root: Node | builtins.int | builtins.str, *, subgraph: typing.Optional[Subgraph] = None, include: typing.Optional[builtins.int] = None) -> TraversalTree:
+        r"""
+        Build a breadth-first traversal tree from a root node.
+
+        Parameters
+        ----------
+        root : Node, int, or str
+            Root node, as a live view, index or name; it must belong to the selection.
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+        include : int or None, optional
+            Index of an internal half-edge at the root that the traversal follows first.
+            Defaults to None.
+
+        Returns
+        -------
+        TraversalTree
+            The traversal tree over the reachable part of the selection.
+
+        Raises
+        ------
+        ValueError
+            If the root is not part of the selection, `include` is dangling or not incident to
+            the root (or the root is an isolated node), `subgraph` is a live selection of a
+            different graph, or a live `Node` view belongs to another graph.
+        IndexError
+            If `include` is out of range.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created, or if a `Node`
+            view is stale after a topology transformation of its graph.
+        """
+    def bridges(self, subgraph: typing.Optional[Subgraph] = None) -> Subgraph:
+        r"""
+        Select the half-edges of a selection that lie on no cycle within it.
+
+        Dangling half-edges lie on no cycle and are therefore included.
+
+        Parameters
+        ----------
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+
+        Returns
+        -------
+        Subgraph
+            The bridge half-edges.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
+        """
+    def cycle_basis(self, subgraph: typing.Optional[Subgraph] = None) -> tuple[builtins.list[Cycle], Subgraph]:
+        r"""
+        Compute a cycle basis of a selection from depth-first spanning trees.
+
+        Each non-tree internal edge closes one fundamental cycle with the tree.
+
+        Parameters
+        ----------
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+
+        Returns
+        -------
+        tuple[list[Cycle], Subgraph]
+            The basis cycles and the spanning forest that defines them.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
+        """
+    def all_spanning_forests(self, subgraph: typing.Optional[Subgraph] = None) -> builtins.list[Subgraph]:
+        r"""
+        Enumerate every spanning forest of a selection.
+
+        Each forest also records the selection's isolated nodes.
+
+        Parameters
+        ----------
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+
+        Returns
+        -------
+        list[Subgraph]
+            One selection per spanning forest.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
+        """
     def all_bonds(self, *, subgraph: typing.Optional[Subgraph] = None, min_size: typing.Optional[builtins.int] = None, max_size: typing.Optional[builtins.int] = None) -> builtins.list[Subgraph]:
         r"""
         Enumerate inclusion-minimal cutsets with an inclusive boundary-size range.
 
         Bounds default to `[1, unbounded]`; `min_size=0` is rejected because a bond is non-empty.
+
+        A bond is returned as the boundary half-edges of one side of the cut, and its size is
+        the number of those half-edges. Results are sorted by their half-edge indices.
+
+        Parameters
+        ----------
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+        min_size : int or None, optional
+            Smallest accepted bond size. Defaults to None, meaning 1.
+        max_size : int or None, optional
+            Largest accepted bond size. Defaults to None, meaning unbounded.
+
+        Returns
+        -------
+        list[Subgraph]
+            The bonds within the size range.
+
+        Raises
+        ------
+        ValueError
+            If `min_size` is 0, exceeds `max_size`, or `subgraph` is a live selection of a
+            different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
         """
     def find_bond(self, *, subgraph: typing.Optional[Subgraph] = None, min_size: typing.Optional[builtins.int] = None, max_size: typing.Optional[builtins.int] = None) -> typing.Optional[Subgraph]:
         r"""
-        Find one native inclusion-minimal cutset within an inclusive size range.
+        Find one inclusion-minimal cutset within an inclusive size range.
+
+        The bond is returned as in `all_bonds()`; which bond is found depends on the search
+        order.
+
+        Parameters
+        ----------
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+        min_size : int or None, optional
+            Smallest accepted bond size. Defaults to None, meaning 1.
+        max_size : int or None, optional
+            Largest accepted bond size. Defaults to None, meaning unbounded.
+
+        Returns
+        -------
+        Subgraph or None
+            One bond within the size range, or None if none exists.
+
+        Raises
+        ------
+        ValueError
+            If `min_size` is 0, exceeds `max_size`, or `subgraph` is a live selection of a
+            different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
         """
     def all_cycles(self, *, max_results: builtins.int, subgraph: typing.Optional[Subgraph] = None) -> builtins.list[Cycle]:
         r"""
@@ -1233,66 +3018,431 @@ class Graph:
 
         `max_results` bounds all non-empty combinations of a cycle basis, not only
         the combinations that ultimately form circuits.
+
+        Parameters
+        ----------
+        max_results : int
+            Upper bound on `2**r - 1`, the number of candidate combinations for cycle-space
+            rank `r`.
+        subgraph : Subgraph or None, optional
+            Restrict the computation to this selection of the graph at its current revision.
+            Defaults to None, the whole graph.
+
+        Returns
+        -------
+        list[Cycle]
+            Every circuit (simple cycle) of the selection.
+
+        Raises
+        ------
+        ValueError
+            If the candidate count exceeds `max_results` or is not representable, or `subgraph`
+            is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
         """
     def tadpoles(self, externals: typing.Sequence[Node | builtins.int | builtins.str]) -> builtins.list[Subgraph]:
         r"""
         Enumerate tadpole components after identifying a non-empty terminal node set.
+
+        After identifying the terminals into one node, each tadpole is a bridge-separated
+        component of cycles that does not touch the identified node. Its selection also contains
+        every edge incident to its nodes. Results are sorted by their half-edge indices.
+
+        Parameters
+        ----------
+        externals : typing.Sequence[Node | int | str]
+            Distinct terminal nodes, as live views, indices or names, each with at least one
+            incident half-edge.
+
+        Returns
+        -------
+        list[Subgraph]
+            One selection per tadpole.
+
+        Raises
+        ------
+        ValueError
+            If `externals` is empty, repeats a node, contains a node without incident
+            half-edges, or a live `Node` view belongs to another graph.
+        ReferenceError
+            If a `Node` view is stale after a topology transformation of its graph.
         """
     def all_cuts(self, source: typing.Sequence[builtins.int | builtins.str], target: typing.Sequence[builtins.int | builtins.str]) -> builtins.list[CutPartition]:
         r"""
-        Enumerate all native separating partitions between two disjoint, non-empty node groups.
+        Enumerate all separating partitions between two disjoint, non-empty node groups.
 
         Returns an empty list if no terminal-rooted partition exists (for example, when the graph
         contains live isolated nodes or components disconnected from both terminal groups).
         Disconnected terminal-rooted components yield a partition with an empty boundary.
+
+        Results are sorted by the half-edge indices of the source side, boundary and target
+        side.
+
+        Parameters
+        ----------
+        source : typing.Sequence[int | str]
+            Indices or names of the source-side terminal nodes.
+        target : typing.Sequence[int | str]
+            Indices or names of the target-side terminal nodes.
+
+        Returns
+        -------
+        list[CutPartition]
+            The separating partitions.
+
+        Raises
+        ------
+        ValueError
+            If a group is empty, the groups overlap, a terminal has no incident half-edge, or a
+            group has no boundary half-edge.
+        IndexError
+            If a node index is out of range.
+        KeyError
+            If a name matches no node.
         """
     def add_node(self, spec: NodeSpec) -> Node:
         r"""
         Append one declarative node and return its fresh live view.
+
+        The node receives the next node index, the spec's data by identity and a copy of its
+        drawing metadata. Existing element views stay valid; subgraphs and other topology results
+        become stale.
+
+        Parameters
+        ----------
+        spec : NodeSpec
+            Node description returned by `node()`.
+
+        Returns
+        -------
+        Node
+            Live view of the new node.
+
+        Raises
+        ------
+        ValueError
+            If the spec's name is already used by a node of this graph.
         """
     def add_edge(self, spec: EdgeSpec) -> Edge:
         r"""
         Append one declarative internal or dangling edge and return its fresh live view.
+
+        The edge receives the next edge index, the spec's data by identity and copies of its
+        drawing metadata. Endpoint targets resolve against this graph: live `Node` views of
+        this graph, named `NodeSpec`s by name, node indices and node names. Existing element views
+        stay valid; subgraphs and other topology results become stale.
+
+        Parameters
+        ----------
+        spec : EdgeSpec
+            Edge description returned by `edge()`.
+
+        Returns
+        -------
+        Edge
+            Live view of the new edge.
+
+        Raises
+        ------
+        ValueError
+            If the spec's name is already used by an edge of this graph, a live `Node` endpoint
+            view belongs to another graph, or both endpoints have the same flow.
+        TypeError
+            If an endpoint is an unnamed `NodeSpec` or has an unsupported type.
+        KeyError
+            If an endpoint name matches no node.
+        IndexError
+            If an endpoint index is out of range.
+        ReferenceError
+            If a `Node` endpoint view is stale after a topology transformation of its graph.
         """
     def split_edge(self, at: _HalfEdgeTarget, replacement: EdgeValue, *, name: typing.Optional[builtins.str] = None, orientation: Orientation = Orientation.Default) -> tuple[Edge, Edge]:
         r"""
         Split a paired edge at one half-edge, preserving the opposite edge value.
+
+        Both half-edges become dangling and keep their flows. The half-edge `at` gets a new
+        edge built from `replacement`, while the opposite half-edge keeps the original edge's
+        data, name, drawing and orientation. Existing element views and topology results of this
+        graph become stale.
+
+        Parameters
+        ----------
+        at : HalfEdge or int
+            Half-edge (live view of this graph, or index) that receives the new edge.
+        replacement : EdgeValue
+            Data and drawing metadata for the new edge; data is stored by identity and drawing
+            metadata is copied.
+        name : str or None, optional
+            Unique name of the new edge. Defaults to None.
+        orientation : Orientation, optional
+            Orientation of the new edge. Defaults to `Orientation.Default`.
+
+        Returns
+        -------
+        tuple[Edge, Edge]
+            Live views of the new edge at `at` and of the original edge at the opposite
+            half-edge.
+
+        Raises
+        ------
+        ValueError
+            If `at` is a dangling half-edge, `name` duplicates an edge name, or a live
+            `HalfEdge` view belongs to another graph.
+        IndexError
+            If the half-edge index is out of range.
+        ReferenceError
+            If a `HalfEdge` view is stale after a topology transformation of its graph.
         """
     def connect(self, source: _HalfEdgeTarget, sink: _HalfEdgeTarget, replacement: EdgeValue, *, name: typing.Optional[builtins.str] = None, orientation: Orientation = Orientation.Default) -> Edge:
         r"""
         Connect two dangling half-edges; the first becomes the source endpoint.
+
+        The two dangling edges are replaced by one internal edge built from `replacement`; the
+        data of the replaced dangling edges is discarded. Existing element views and topology
+        results of this graph become stale.
+
+        Parameters
+        ----------
+        source : HalfEdge or int
+            Dangling half-edge (live view of this graph, or index) that becomes the source.
+        sink : HalfEdge or int
+            A different dangling half-edge that becomes the sink.
+        replacement : EdgeValue
+            Data and drawing metadata for the connected edge; data is stored by identity and
+            drawing metadata is copied.
+        name : str or None, optional
+            Unique name of the connected edge. Defaults to None.
+        orientation : Orientation, optional
+            Orientation of the connected edge. Defaults to `Orientation.Default`.
+
+        Returns
+        -------
+        Edge
+            Live view of the connected edge.
+
+        Raises
+        ------
+        ValueError
+            If both arguments name the same half-edge, either half-edge is not dangling, `name`
+            duplicates an edge name, or a live `HalfEdge` view belongs to another graph.
+        IndexError
+            If a half-edge index is out of range.
+        ReferenceError
+            If a `HalfEdge` view is stale after a topology transformation of its graph.
         """
     def concretize(self, subgraph: Subgraph) -> Graph:
         r"""
         Copy a structural subgraph into an independent graph.
+
+        The copy contains the touched nodes and selected half-edges; an edge with only one
+        selected half-edge becomes dangling. Payloads are shared by identity, drawing metadata is
+        copied, and the graph's name, global data, codec and render settings are carried over.
+        This graph is unchanged.
+
+        Parameters
+        ----------
+        subgraph : Subgraph
+            Selection of this graph at its current revision.
+
+        Returns
+        -------
+        Graph
+            The independent copy.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
         """
     def extract(self, subgraph: Subgraph) -> Graph:
         r"""
         Remove a structural subgraph and return it as an independent graph.
+
+        The returned graph is built as by `concretize()` and carries this graph's name, global
+        data, codec and render settings. An empty selection returns an empty graph and leaves
+        this graph untouched; otherwise existing element views and topology results of this graph
+        become stale.
+
+        Parameters
+        ----------
+        subgraph : Subgraph
+            Selection of this graph at its current revision.
+
+        Returns
+        -------
+        Graph
+            The removed part.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
         """
     def delete(self, subgraph: Subgraph) -> None:
         r"""
         Delete a structural subgraph.
+
+        Selected half-edges and selected isolated nodes are removed. An empty selection leaves
+        the graph untouched; otherwise existing element views and topology results of this graph
+        become stale.
+
+        Parameters
+        ----------
+        subgraph : Subgraph
+            Selection of this graph at its current revision.
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
         """
     def contract(self, subgraph: Subgraph, replacement: NodeValue, *, name: typing.Optional[builtins.str] = None) -> None:
         r"""
         Contract a non-empty subgraph into one replacement node.
+
+        The selected nodes and half-edges are replaced by a single node built from
+        `replacement`; half-edges leaving the selection attach to it. A selection with no
+        half-edge leaving it is deleted and the replacement node is added separately.
+        Existing element views and topology results of this graph become stale.
+
+        Parameters
+        ----------
+        subgraph : Subgraph
+            Selection of this graph at its current revision.
+        replacement : NodeValue
+            Data and drawing metadata for the new node; data is stored by identity and drawing
+            metadata is copied.
+        name : str or None, optional
+            Unique name of the new node. Defaults to None.
+
+        Raises
+        ------
+        ValueError
+            If the selection is empty, `name` duplicates a node name, or `subgraph` is a live
+            selection of a different graph.
+        ReferenceError
+            If `subgraph` is stale because its graph was cleared or its topology changed (for
+            example by a mutation or `set_orientation`) after it was created.
         """
     def append(self, other: Graph) -> Graph:
         r"""
         Append another graph without matching dangling half-edges.
+
+        The result contains this graph's elements followed by copies of `other`'s, with indices
+        of `other`'s elements shifted accordingly. It keeps this graph's name, global data,
+        codec and render settings. Neither input is changed.
+
+        Parameters
+        ----------
+        other : Graph
+            Graph whose elements are appended.
+
+        Returns
+        -------
+        Graph
+            The combined graph.
+
+        Raises
+        ------
+        ValueError
+            If node or edge names collide between the two graphs.
         """
     def append_mut(self, other: Graph) -> None:
         r"""
         Append another graph in place without matching dangling half-edges.
+
+        Copies of `other`'s elements are added after this graph's elements; `other` is
+        unchanged. Existing element views and topology results of this graph become stale.
+
+        Parameters
+        ----------
+        other : Graph
+            Graph whose elements are appended.
+
+        Raises
+        ------
+        ValueError
+            If node or edge names collide between the two graphs.
         """
     def join(self, other: Graph, *, matching: typing.Callable[[HalfEdge, HalfEdge], builtins.bool], merge: typing.Callable[[HalfEdge, HalfEdge], tuple[Flow, Orientation, builtins.str | None, EdgeValue]]) -> Graph:
         r"""
         Join dangling half-edges selected by Python callbacks.
+
+        Dangling half-edges of this graph are visited in index order and paired with the first
+        dangling half-edge of `other` that `matching` accepts; each matched pair becomes one
+        internal edge described by `merge`. Unmatched dangling half-edges remain dangling. The
+        callbacks receive live views into the unchanged input graphs.
+
+        Parameters
+        ----------
+        other : Graph
+            Graph whose elements are joined after this graph's elements; it is not changed.
+        matching : typing.Callable[[HalfEdge, HalfEdge], bool]
+            Called with a dangling half-edge of this graph and one of `other`; returns whether
+            they should be connected.
+        merge : typing.Callable[[HalfEdge, HalfEdge], tuple]
+            Called with each matched pair; returns the flow of this graph's half-edge in the new
+            edge (`Flow.Source` makes it the source), the new edge's orientation and name, and an
+            `EdgeValue` with its data and drawing metadata.
+
+        Returns
+        -------
+        Graph
+            The joined graph, keeping this graph's name, global data, codec and render
+            settings.
+
+        Raises
+        ------
+        TypeError
+            If `matching` does not return a bool, or `merge` does not return a
+            `(Flow, Orientation, str | None, EdgeValue)` tuple.
+        ValueError
+            If node or edge names collide in the joined graph.
+        ReferenceError
+            If a callback changes the topology of either input graph.
         """
     def join_mut(self, other: Graph, *, matching: typing.Callable[[HalfEdge, HalfEdge], builtins.bool], merge: typing.Callable[[HalfEdge, HalfEdge], tuple[Flow, Orientation, builtins.str | None, EdgeValue]]) -> None:
         r"""
         Join another graph in place while leaving the other graph unchanged.
+
+        Dangling half-edges of this graph are visited in index order and paired with the first
+        dangling half-edge of `other` that `matching` accepts; each matched pair becomes one
+        internal edge described by `merge`. Unmatched dangling half-edges remain dangling. The
+        callbacks receive live views into the input graphs before the join. Existing element
+        views and topology results of this graph become stale.
+
+        Parameters
+        ----------
+        other : Graph
+            Graph whose elements are joined after this graph's elements; it is not changed.
+        matching : typing.Callable[[HalfEdge, HalfEdge], bool]
+            Called with a dangling half-edge of this graph and one of `other`; returns whether
+            they should be connected.
+        merge : typing.Callable[[HalfEdge, HalfEdge], tuple]
+            Called with each matched pair; returns the flow of this graph's half-edge in the new
+            edge (`Flow.Source` makes it the source), the new edge's orientation and name, and an
+            `EdgeValue` with its data and drawing metadata.
+
+        Raises
+        ------
+        TypeError
+            If `matching` does not return a bool, or `merge` does not return a
+            `(Flow, Orientation, str | None, EdgeValue)` tuple.
+        ValueError
+            If node or edge names collide in the joined graph.
+        ReferenceError
+            If a callback changes the topology of either input graph.
         """
     def __repr__(self) -> builtins.str: ...
     def __copy__(self) -> Graph: ...
@@ -1308,12 +3458,97 @@ class Graph:
         the same for equal keys and differ for distinct ones; the default repr is rejected.
         The group counts permutations of identical dangling half-edges at a node, and swaps
         the ends of an undirected edge only when they have equal half-edge keys.
+
+        The canonical graph is a reordered copy in which every edge is stored in a normal
+        direction, so `Orientation.Reversed` edges become `Orientation.Default` with swapped
+        roles. This graph is unchanged.
+
+        Parameters
+        ----------
+        node_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each node payload; the result is the node's key. Defaults to None,
+            which uses the payload itself as the key.
+        edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each edge payload; the result is the edge's key. Defaults to None,
+            which uses the payload itself as the key.
+        half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each half-edge payload; the result is the half-edge's key. Defaults
+            to None, which uses the payload itself as the key.
+
+        Returns
+        -------
+        tuple[Graph, list[int], int, list[int]]
+            The canonical graph, the canonical index of each original node, the automorphism
+            group order, and the orbit representative of each canonical node.
+
+        Raises
+        ------
+        TypeError
+            If a key is unhashable, or keys outside the built-in kinds lack a canonical order
+            (default repr, or type and repr that do not identify equality).
+        ValueError
+            If a key is NaN.
+        OverflowError
+            If the automorphism group order is `2**128` or more, beyond the largest
+            representable order `2**128 - 1`.
         """
-    def is_isomorphic(self, other: Graph, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> builtins.bool: ...
+    def is_isomorphic(self, other: Graph, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> builtins.bool:
+        r"""
+        Return whether two graphs are isomorphic when elements must have equal keys.
+
+        Keys are compared for equality only, so they need not be orderable. Names and drawing
+        metadata do not affect the result.
+
+        Parameters
+        ----------
+        other : Graph
+            Graph to compare with.
+        node_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each node payload; the result is the node's key. Defaults to None,
+            which uses the payload itself as the key.
+        edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each edge payload; the result is the edge's key. Defaults to None,
+            which uses the payload itself as the key.
+        half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each half-edge payload; the result is the half-edge's key. Defaults
+            to None, which uses the payload itself as the key.
+
+        Returns
+        -------
+        bool
+            Whether a key-preserving isomorphism exists.
+
+        Raises
+        ------
+        TypeError
+            If a key is unhashable.
+        ValueError
+            If a key is NaN.
+        """
     def canonize_edges(self, *, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> None:
         r"""
         Sort edges by their endpoints and keys, ordered as in `canonize`, while fixing every
         vertex.
+
+        The graph is reordered in place, so existing element views and topology results become
+        stale.
+
+        Parameters
+        ----------
+        edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each edge payload; the result is the edge's key. Defaults to None,
+            which uses the payload itself as the key.
+        half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each half-edge payload; the result is the half-edge's key. Defaults
+            to None, which uses the payload itself as the key.
+
+        Raises
+        ------
+        TypeError
+            If a key is unhashable, or keys outside the built-in kinds lack a canonical order
+            (default repr, or type and repr that do not identify equality).
+        ValueError
+            If a key is NaN.
         """
     def canonical_form(self, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> tuple[tuple[builtins.int, ...], tuple[_Key, ...], tuple[_Key, ...], tuple[_Key, ...]]:
         r"""
@@ -1321,11 +3556,65 @@ class Graph:
 
         Equal for isomorphic graphs under the same key functions, without constructing a
         reordered graph. Key ordering follows the same rules as `canonize`.
+
+        Parameters
+        ----------
+        node_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each node payload; the result is the node's key. Defaults to None,
+            which uses the payload itself as the key.
+        edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each edge payload; the result is the edge's key. Defaults to None,
+            which uses the payload itself as the key.
+        half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each half-edge payload; the result is the half-edge's key. Defaults
+            to None, which uses the payload itself as the key.
+
+        Returns
+        -------
+        tuple
+            `(words, node_keys, edge_keys, half_edge_keys)`: the canonical integer words and
+            the distinct node, edge and half-edge keys they refer to.
+
+        Raises
+        ------
+        TypeError
+            If a key is unhashable, or keys outside the built-in kinds lack a canonical order
+            (default repr, or type and repr that do not identify equality).
+        ValueError
+            If a key is NaN.
         """
     def isomorphism_to(self, other: Graph, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> typing.Optional[Isomorphism]:
         r"""
         Return an `Isomorphism` mapping `self`'s nodes, edges, and half-edges to `other`'s,
         or `None` if the graphs are not isomorphic under the given keys.
+
+        Keys are compared for equality only, as in `is_isomorphic()`.
+
+        Parameters
+        ----------
+        other : Graph
+            Target graph of the isomorphism.
+        node_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each node payload; the result is the node's key. Defaults to None,
+            which uses the payload itself as the key.
+        edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each edge payload; the result is the edge's key. Defaults to None,
+            which uses the payload itself as the key.
+        half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each half-edge payload; the result is the half-edge's key. Defaults
+            to None, which uses the payload itself as the key.
+
+        Returns
+        -------
+        Isomorphism or None
+            Index maps from this graph's elements to `other`'s, or None.
+
+        Raises
+        ------
+        TypeError
+            If a key is unhashable.
+        ValueError
+            If a key is NaN.
         """
     def automorphism_generators(self, *, node_key: _LabelKey = None, edge_key: _LabelKey = None, half_edge_key: _LabelKey = None) -> builtins.list[Automorphism]:
         r"""
@@ -1333,6 +3622,32 @@ class Graph:
 
         Each `Automorphism` gives the node and half-edge permutations indexed by `self`'s
         element indices. The generated subgroup has order `canonize(...)[2]`.
+
+        Keys are compared for equality only, as in `is_isomorphic()`.
+
+        Parameters
+        ----------
+        node_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each node payload; the result is the node's key. Defaults to None,
+            which uses the payload itself as the key.
+        edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each edge payload; the result is the edge's key. Defaults to None,
+            which uses the payload itself as the key.
+        half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+            Called with each half-edge payload; the result is the half-edge's key. Defaults
+            to None, which uses the payload itself as the key.
+
+        Returns
+        -------
+        list[Automorphism]
+            Generators of the key-preserving automorphism group.
+
+        Raises
+        ------
+        TypeError
+            If a key is unhashable.
+        ValueError
+            If a key is NaN.
         """
     def to_mermaid(self) -> builtins.str:
         r"""
@@ -1345,7 +3660,49 @@ class GraphStyleOptions:
     Options applied by `linnest.graph.style` before layout measurement.
     """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, scope: _Dictionary = ..., unit: _LengthValue = ..., node_label: _AutoOptionalContent = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., edge_label: _OptionalContent = ..., edge_label_style: _Style = ...) -> GraphStyleOptions: ...
+    def __new__(cls, *, scope: _Dictionary = ..., unit: _LengthValue = ..., node_label: _AutoOptionalContent = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., edge_label: _OptionalContent = ..., edge_label_style: _Style = ...) -> GraphStyleOptions:
+        r"""
+        Create graph style options for `linnest.graph.style`.
+
+        Linnest applies these options before layout measurement.
+
+        The native SVG renderer reads `node_label`, `node_label_style`, `node_style`,
+        `edge_label` and `edge_label_style`; rendering raises `ValueError` when `scope` or
+        `unit` is set or a value refers to a Typst module.
+
+        Parameters
+        ----------
+        scope : dict, Typst value or INHERIT, optional
+            Extra values visible to Typst label and style callbacks. `INHERIT` (the default)
+            leaves it unset.
+        unit : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Length of one graph-layout unit; numbers are interpreted as `em`. `INHERIT` (the
+            default) leaves it unset.
+        node_label : str, TextLabel, MathSymbol, Typst ref, None, AUTO or INHERIT, optional
+            Node label content or a module function computing it; `None` draws no node
+            labels. In Typst output `AUTO` uses the `label` entry of a node's dictionary
+            data, falling back to the node name (an unnamed node gets no label). For a
+            generic graph the native SVG renderer used by `render()` ignores names and data
+            and labels each node `n_i` with its index `i` for `AUTO`. `INHERIT` (the
+            default) leaves it unset.
+        node_label_style : dict, Typst value, Typst function or INHERIT, optional
+            CeTZ content style of node labels; its padding contributes to the measured node
+            size. `INHERIT` (the default) leaves it unset.
+        node_style : dict, Typst value, Typst function, None or INHERIT, optional
+            CeTZ node shape style; explicit numeric radii contribute to the measured node
+            size. `INHERIT` (the default) leaves it unset.
+        edge_label : str, TextLabel, MathSymbol, Typst ref, None or INHERIT, optional
+            Edge label content or a module function computing it; `None` leaves edge labels
+            unstyled and unmeasured. `INHERIT` (the default) leaves it unset.
+        edge_label_style : dict, Typst value, Typst function or INHERIT, optional
+            CeTZ content style of edge labels; its padding contributes to the measured
+            edge-label size. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a style option or a value has the wrong type.
+        """
 
 @typing.final
 class HalfEdgeSpec:
@@ -1353,49 +3710,158 @@ class HalfEdgeSpec:
     A declarative edge endpoint produced by `source()` or `sink()`.
     """
     @property
-    def flow(self) -> Flow: ...
+    def flow(self) -> Flow:
+        r"""
+        `Flow.Source` for a spec made by `source()`, `Flow.Sink` for one made by `sink()`.
+        """
     @property
-    def data(self) -> typing.Any: ...
+    def data(self) -> typing.Any:
+        r"""
+        Arbitrary Python payload stored on the endpoint's half-edge, kept by identity.
+
+        Raises `ReferenceError` if the specification was cleared by the garbage collector.
+        """
     @data.setter
-    def data(self, value: typing.Any) -> None: ...
+    def data(self, value: typing.Any) -> None:
+        r"""
+        Replace the half-edge payload that later builds store, by identity.
+
+        Any Python object is accepted, including `None`.
+        """
     @property
-    def drawing(self) -> HalfEdgeDrawing: ...
+    def drawing(self) -> HalfEdgeDrawing:
+        r"""
+        Drawing metadata as a `HalfEdgeDrawing` view that shares this specification's storage.
+
+        Assigning fields on the returned view changes what later builds copy into a graph;
+        graphs built earlier keep their own copy. Raises `ReferenceError` if the
+        specification was cleared by the garbage collector.
+        """
 
 @typing.final
 class ImpredStream:
     r"""
     Interactive, crossing-free live ImPrEd solver stream for notebooks and widgets.
 
-    Backed directly by `linnet::ImpredLayoutSession`, supporting incremental
-    stepping, live crossing-free vertex dragging (`set_drag` / `clear_drag`),
-    dynamic vertex pinning (`set_pinned` / `clear_pins`), and cooling reheat.
+    Supports incremental stepping, live crossing-free vertex dragging
+    (`set_drag` / `clear_drag`), dynamic vertex pinning (`set_pinned` / `clear_pins`),
+    and cooling reheat.
     """
     @staticmethod
     def from_dot(dot: builtins.str, *, every: builtins.int = 4, steps: typing.Optional[builtins.int] = None, spacing: typing.Optional[builtins.float] = None, external_length: typing.Optional[builtins.float] = None) -> ImpredStream:
         r"""
         Start an interactive crossing-free ImPrEd stream from a DOT graph.
+
+        Iterating yields the starting frame first, then one frame every `every` solver
+        iterations, and stops after the frame whose `done` is true.
+
+        Parameters
+        ----------
+        dot : str
+            Source text of exactly one DOT graph.
+        every : int, optional
+            Solver iterations between consecutive iterator frames; must be positive. Defaults
+            to 4.
+        steps : int or None, optional
+            Nominal duration of the cooling schedule, in reference steps. `None` uses 500.
+        spacing : float or None, optional
+            Target vertex spacing in layout units; must be finite and positive. `None` uses 2.4.
+        external_length : float or None, optional
+            Preferred length multiplier for external (dangling) routes; must be finite and
+            positive. `None` uses 1.0.
+
+        Returns
+        -------
+        ImpredStream
+
+        Raises
+        ------
+        ValueError
+            If `every` is zero, an option is invalid, or `dot` is not exactly one valid DOT
+            graph.
         """
     def frame(self) -> LayoutFrame:
         r"""
         Return the current frame without advancing the solver.
+
+        Returns
+        -------
+        LayoutFrame
         """
     def step(self, iterations: builtins.int = 1) -> LayoutFrame:
         r"""
         Advance the live ImPrEd solver by `iterations` crossing-free steps.
+
+        Stepping stops early once the cooling schedule has ended and nothing is dragged.
+
+        Parameters
+        ----------
+        iterations : int, optional
+            Largest number of solver iterations to run; 0 leaves the geometry unchanged.
+            Defaults to 1.
+
+        Returns
+        -------
+        LayoutFrame
+            The geometry after stepping.
+
+        Raises
+        ------
+        ValueError
+            If the solver fails.
         """
     def set_drag(self, node: builtins.int, x: builtins.float, y: builtins.float) -> None:
         r"""
         Pull vertex `node` toward `(x, y)` on subsequent `step()` calls while
         enforcing ImPrEd's crossing-free separating halfplanes.
+
+        The drag replaces any previous one and lasts until `clear_drag()`. An out-of-range
+        node index or a non-finite coordinate is ignored.
+
+        Parameters
+        ----------
+        node : int
+            Node index, in the order of the frame's `nodes`.
+        x : float
+            Target x coordinate in layout units.
+        y : float
+            Target y coordinate in layout units.
         """
     def set_drag_edge(self, edge: builtins.int, x: builtins.float, y: builtins.float) -> None:
         r"""
         Pull an internal edge midpoint or dangling half-edge tip toward `(x, y)`
         under ImPrEd's crossing-free constraints.
+
+        An internal edge drags its middle route point, or translates both endpoints of a
+        straight two-point route together. The drag replaces any previous one and lasts
+        until `clear_drag()`. An out-of-range edge index or a non-finite coordinate is
+        ignored.
+
+        Parameters
+        ----------
+        edge : int
+            Edge index, in the order of the frame's `edges`.
+        x : float
+            Target x coordinate in layout units.
+        y : float
+            Target y coordinate in layout units.
         """
     def set_drag_seam_pair(self, left_edge: builtins.int, right_edge: builtins.int, y: builtins.float) -> None:
         r"""
         Pull a glued pair of left/right seam half-edges together to strip height `y`.
+
+        Each edge's tip moves vertically to `y`, keeping its x coordinate, so the pair stays
+        combined across the seam. An edge index without a route is skipped and a non-finite
+        `y` is ignored. The drag lasts until `clear_drag()`.
+
+        Parameters
+        ----------
+        left_edge : int
+            Edge index of the dangling half-edge on the left side of the seam.
+        right_edge : int
+            Edge index of the dangling half-edge on the right side of the seam.
+        y : float
+            Target height of both tips in layout units.
         """
     def clear_drag(self) -> None:
         r"""
@@ -1404,6 +3870,20 @@ class ImpredStream:
     def set_pinned(self, node: builtins.int, pinned: builtins.bool) -> None:
         r"""
         Pin or unpin vertex `node` at its current position.
+
+        Parameters
+        ----------
+        node : int
+            Node index, in the order of the frame's `nodes`.
+        pinned : bool
+            `True` fixes the vertex where it is; `False` restores its original constraints
+            at its current position.
+
+        Raises
+        ------
+        ValueError
+            If `node` is out of range or is a grouped reference node whose pin state cannot
+            change.
         """
     def clear_pins(self) -> None:
         r"""
@@ -1412,6 +3892,12 @@ class ImpredStream:
     def reheat(self, warm_u: builtins.float = 0.25) -> None:
         r"""
         Reheat the cooling schedule to `warm_u` in `[0, 1)`.
+
+        Parameters
+        ----------
+        warm_u : float, optional
+            Cooling progress to resume from, clamped to `[0, 0.95]`; smaller values restart
+            hotter. Defaults to 0.25.
         """
     def __iter__(self) -> ImpredStream: ...
     def __next__(self) -> LayoutFrame: ...
@@ -1431,7 +3917,37 @@ class Insets:
     Typed CeTZ/Typst inset values.
     """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, all: _LengthValue = ..., x: _LengthValue = ..., y: _LengthValue = ..., left: _LengthValue = ..., right: _LengthValue = ..., top: _LengthValue = ..., bottom: _LengthValue = ...) -> Insets: ...
+    def __new__(cls, *, all: _LengthValue = ..., x: _LengthValue = ..., y: _LengthValue = ..., left: _LengthValue = ..., right: _LengthValue = ..., top: _LengthValue = ..., bottom: _LengthValue = ...) -> Insets:
+        r"""
+        Create typed CeTZ/Typst insets, such as a `DrawOptions` `padding` value.
+
+        Parameters
+        ----------
+        all : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset applied to every side. It cannot be combined with any other field.
+            `INHERIT` (the default) leaves it unset.
+        x : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset applied to the left and right sides. `INHERIT` (the default) leaves it
+            unset.
+        y : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset applied to the top and bottom sides. `INHERIT` (the default) leaves it
+            unset.
+        left : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset of the left side. `INHERIT` (the default) leaves it unset.
+        right : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset of the right side. `INHERIT` (the default) leaves it unset.
+        top : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset of the top side. `INHERIT` (the default) leaves it unset.
+        bottom : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Inset of the bottom side. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        ValueError
+            If no field is given, or `all` is combined with another field.
+        TypeError
+            If a keyword is not an inset field or a value has the wrong type.
+        """
 
 @typing.final
 class Isomorphism:
@@ -1494,17 +4010,37 @@ class LayoutFrame:
     A position snapshot from one continuous force-layout run.
     """
     @property
-    def nodes(self) -> builtins.list[tuple[builtins.float, builtins.float]]: ...
+    def nodes(self) -> builtins.list[tuple[builtins.float, builtins.float]]:
+        r"""
+        Node positions `(x, y)` in node index order, the order of `LayoutStream.node_names`.
+        """
     @property
-    def edges(self) -> builtins.list[tuple[builtins.float, builtins.float]]: ...
+    def edges(self) -> builtins.list[tuple[builtins.float, builtins.float]]:
+        r"""
+        One anchor point `(x, y)` per edge, in edge index order.
+        """
     @property
-    def paths(self) -> builtins.list[builtins.list[tuple[builtins.float, builtins.float]]]: ...
+    def paths(self) -> builtins.list[builtins.list[tuple[builtins.float, builtins.float]]]:
+        r"""
+        One polyline per edge, in edge index order: the complete source-to-sink carrier
+        through the route bends and the edge anchor. A dangling edge has only one node end.
+        """
     @property
-    def iteration(self) -> builtins.int: ...
+    def iteration(self) -> builtins.int:
+        r"""
+        Number of solver iterations completed so far.
+        """
     @property
-    def done(self) -> builtins.bool: ...
+    def done(self) -> builtins.bool:
+        r"""
+        Whether the run has finished: its schedule ended or it converged, and nothing is
+        being dragged.
+        """
     @property
-    def max_movement(self) -> builtins.float: ...
+    def max_movement(self) -> builtins.float:
+        r"""
+        Largest point displacement during the most recent solver iteration.
+        """
 
 @typing.final
 class LayoutSettings:
@@ -1528,17 +4064,533 @@ class LayoutSettings:
     strengthen balancing. It does not change radial pull.
     """
     @property
-    def pass_count(self) -> builtins.int: ...
+    def pass_count(self) -> builtins.int:
+        r"""
+        Number of layout passes, run in order.
+        """
     @staticmethod
-    def sequence(passes: typing.Sequence[LayoutSettings]) -> LayoutSettings: ...
+    def sequence(passes: typing.Sequence[LayoutSettings]) -> LayoutSettings:
+        r"""
+        Concatenate layout settings into one ordered sequence of passes.
+
+        Parameters
+        ----------
+        passes : list of LayoutSettings
+            Settings whose passes run in list order; every pass of each item is kept.
+
+        Returns
+        -------
+        LayoutSettings
+            The concatenated passes.
+
+        Raises
+        ------
+        ValueError
+            If `passes` is empty.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings: ...
-    def then(self, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings: ...
+    def __new__(cls, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings:
+        r"""
+        Create one Linnest layout pass; omitted options use the renderer defaults.
+
+        A later pass continues from the previous pass's geometry, but its options start from
+        the renderer defaults again. Options beginning with `impred_` apply to the
+        `LayoutAlgorithm.Impred` algorithm, which the native SVG renderer uses when
+        `algorithm` is unset.
+
+        Parameters
+        ----------
+        impred_spacing : float, Typst value or INHERIT, optional
+            ImPrEd target route spacing; finite and positive (default 2.4). `INHERIT` (the
+            default) leaves it unset.
+        impred_repulsion : float, Typst value or INHERIT, optional
+            ImPrEd point repulsion multiplier; finite and non-negative (default 2.5).
+            `INHERIT` (the default) leaves it unset.
+        impred_attraction : float, Typst value or INHERIT, optional
+            ImPrEd route attraction multiplier; finite and non-negative (default 2.5).
+            `INHERIT` (the default) leaves it unset.
+        impred_parallel_balance : float, Typst value or INHERIT, optional
+            ImPrEd correction for multiple parallel edges; finite and non-negative (default
+            1). `INHERIT` (the default) leaves it unset.
+        impred_pull : float, Typst value or INHERIT, optional
+            ImPrEd topology-normalized external pull; finite and non-negative (default
+            0.45). `INHERIT` (the default) leaves it unset.
+        impred_pull_balance : float, Typst value or INHERIT, optional
+            ImPrEd external-pull normalization exponent; finite and non-negative (default
+            1). `INHERIT` (the default) leaves it unset.
+        impred_pull_attachment : float, Typst value or INHERIT, optional
+            ImPrEd pull transmitted to constrained external attachments; finite and
+            non-negative (default 4). `INHERIT` (the default) leaves it unset.
+        impred_external_length : float, Typst value or INHERIT, optional
+            ImPrEd preferred-length multiplier for external routes; finite and positive
+            (default 1). `INHERIT` (the default) leaves it unset.
+        impred_external_max_points : int, Typst value or INHERIT, optional
+            Maximum number of intermediate points on each ImPrEd external route, from 0 to 3
+            (default 2). `INHERIT` (the default) leaves it unset.
+        impred_split_length_ratio : float, Typst value or INHERIT, optional
+            ImPrEd segment length, relative to spacing, above which a route segment is
+            subdivided (default 1.5). `INHERIT` (the default) leaves it unset.
+        impred_contract_chord_ratio : float, Typst value or INHERIT, optional
+            ImPrEd chord length, relative to spacing, below which route points are
+            contracted; it must be positive and below `impred_split_length_ratio` (default
+            1.25). `INHERIT` (the default) leaves it unset.
+        impred_edge_clearance : float, Typst value or INHERIT, optional
+            ImPrEd node-to-edge clearance; finite and positive (default 0.4). `INHERIT` (the
+            default) leaves it unset.
+        impred_node_edge_strength : float, Typst value or INHERIT, optional
+            ImPrEd point-to-segment repulsion multiplier; finite and non-negative (default
+            4). `INHERIT` (the default) leaves it unset.
+        impred_edge_repulsion : float, Typst value or INHERIT, optional
+            ImPrEd repulsion between edge points (route samples and external anchors),
+            relative to vertex repulsion; larger values widen bubbles and spread incident
+            edges (default 1). `INHERIT` (the default) leaves it unset.
+        impred_steps : int, Typst value or INHERIT, optional
+            ImPrEd nominal cooling budget (default 500); accelerated integration can use
+            fewer solves. `INHERIT` (the default) leaves it unset.
+        impred_step_scale : int, Typst value or INHERIT, optional
+            Positive maximum ImPrEd integration stride after the first 20% of fine steps
+            (default 2); 1 keeps the reference schedule. `INHERIT` (the default) leaves it
+            unset.
+        impred_level : bool, Typst value or INHERIT, optional
+            Whether ImPrEd rotates the drawing to its external-pull optimum at every
+            refinement checkpoint, levelling mixed incoming and outgoing legs (default
+            `True`). `INHERIT` (the default) leaves it unset.
+        impred_labels : bool, Typst value or INHERIT, optional
+            Whether ImPrEd reserves room for measured internal labels by laying each out as
+            a point tethered beside its carrier (default `False`). `INHERIT` (the default)
+            leaves it unset.
+        subgraph : list of bool, Typst value, Typst function, None or INHERIT, optional
+            Half-edge selection restricting the pass, one boolean per half-edge, or `None`.
+            The native SVG renderer rejects this option with `ValueError`. `INHERIT` (the
+            default) leaves it unset.
+        viewport_width : float, Typst value or INHERIT, optional
+            Non-negative width of the layout viewport, used by the force solvers to derive
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        viewport_height : float, Typst value or INHERIT, optional
+            Non-negative height of the layout viewport, used by the force solvers to derive
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        tree_dx : float, Typst value or INHERIT, optional
+            Positive horizontal spacing multiplier for tree and layered placement; the force
+            solvers scale their initial placement by it. `INHERIT` (the default) leaves it
+            unset.
+        tree_dy : float, Typst value or INHERIT, optional
+            Positive vertical spacing multiplier for tree and layered placement; the force
+            solvers scale their initial placement by it. `INHERIT` (the default) leaves it
+            unset.
+        steps : int, Typst value or INHERIT, optional
+            Force integration steps per epoch for `Force` and `StochasticFire`, or the total
+            number of hops for `Anneal`. With the `Impred` algorithm, the native renderer
+            treats it as `impred_steps`. `INHERIT` (the default) leaves it unset.
+        seed : int, Typst value or INHERIT, optional
+            Non-negative seed for initialization, jitter, thermal kicks and Metropolis tests
+            of the force solvers. `INHERIT` (the default) leaves it unset.
+        step : float, Typst value or INHERIT, optional
+            Initial movement scale: a force multiplier for `Force` and `StochasticFire`, and
+            the starting thermal-kick size of `Anneal`. `INHERIT` (the default) leaves it
+            unset.
+        cool : float, Typst value or INHERIT, optional
+            Cooling factor applied once per epoch to `step` (and to `temperature` for
+            `StochasticFire` and `Anneal`). `INHERIT` (the default) leaves it unset.
+        early_tolerance : float, Typst value or INHERIT, optional
+            Non-negative early-stop threshold of `Force` and `StochasticFire` for the
+            largest movement in one step, as a multiple of the natural spring length.
+            `INHERIT` (the default) leaves it unset.
+        temperature : float, Typst value or INHERIT, optional
+            Non-negative initial temperature of `Anneal` and `StochasticFire`, in units of
+            the natural spring length squared. `INHERIT` (the default) leaves it unset.
+        delta : float, Typst value or INHERIT, optional
+            Non-negative per-step movement clamp of the force solvers, as a multiple of the
+            natural spring length. `INHERIT` (the default) leaves it unset.
+        beta : float, Typst value or INHERIT, optional
+            Base vertex-vertex repulsion strength of the force solvers; the other repulsion
+            and centering strengths are relative to it. `INHERIT` (the default) leaves it
+            unset.
+        spring_strength : float, Typst value or INHERIT, optional
+            Spring stiffness of node-to-edge incidence lengths in the force solvers.
+            `INHERIT` (the default) leaves it unset.
+        spring_length_scale : float, Typst value or INHERIT, optional
+            Non-negative multiplier of each edge's rest length, independent of drawing scale
+            and repulsion. `INHERIT` (the default) leaves it unset.
+        initial_repulsion : float, Typst value or INHERIT, optional
+            Non-negative initial fraction of the final repulsion in force layout; 1 disables
+            the gradual increase. `INHERIT` (the default) leaves it unset.
+        repulsion_growth : float, Typst value or INHERIT, optional
+            Non-negative fraction of the iteration budget spent growing repulsion to its
+            final value. `INHERIT` (the default) leaves it unset.
+        centering_strength : float, Typst value or INHERIT, optional
+            Centering strength of the force solvers, relative to `beta`. `INHERIT` (the
+            default) leaves it unset.
+        epochs : int, Typst value or INHERIT, optional
+            Number of cooling epochs of the force solvers. `INHERIT` (the default) leaves it
+            unset.
+        crossing_penalty : float, Typst value or INHERIT, optional
+            Energy penalty per edge crossing, in units of the natural spring length squared,
+            used by the Metropolis tests of `Anneal` and `StochasticFire` and by planar
+            relaxation. `INHERIT` (the default) leaves it unset.
+        dangling_repulsion : float, Typst value or INHERIT, optional
+            Repulsion of dangling half-edges in the force solvers, relative to `beta`.
+            `INHERIT` (the default) leaves it unset.
+        dangling_centroid_repulsion : float, Typst value or INHERIT, optional
+            Repulsion of every dangling endpoint from the node centroid in the force
+            solvers, relative to `beta`. `INHERIT` (the default) leaves it unset.
+        external_pull : float, Typst value or INHERIT, optional
+            Constant outward pull on external legs in the force solvers, scaled by
+            `spring_strength` and the natural spring length; 0 disables it. `INHERIT` (the
+            default) leaves it unset.
+        external_pull_balance : float, Typst value or INHERIT, optional
+            Finite non-negative exponent on the topology weights of `external_pull`: 0 gives
+            uniform pull, 1 the default balancing, and larger values strengthen it.
+            `INHERIT` (the default) leaves it unset.
+        external_pull_attachment : float, Typst value or INHERIT, optional
+            Finite non-negative multiplier of the extra pull demand from distributed owners
+            sharing an external X coordinate; 1 keeps the default correction. `INHERIT` (the
+            default) leaves it unset.
+        edge_edge_repulsion : float, Typst value or INHERIT, optional
+            Local edge-edge repulsion of the force solvers, relative to `beta`. `INHERIT`
+            (the default) leaves it unset.
+        directional_force : float, Typst value or INHERIT, optional
+            Bias pushing points in directions implied by pin and port constraints, scaled by
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        internal_label_length_scale : float, Typst value or INHERIT, optional
+            Target offset of paired-edge labels, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        external_label_length_scale : float, Typst value or INHERIT, optional
+            Target offset of dangling-edge labels, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        label_spring : float, Typst value or INHERIT, optional
+            Spring strength pulling each label toward its target offset. `INHERIT` (the
+            default) leaves it unset.
+        label_charge : float, Typst value or INHERIT, optional
+            Repulsion between labels and graph points, scaled by the spring length squared.
+            `INHERIT` (the default) leaves it unset.
+        label_steps : int, Typst value or INHERIT, optional
+            Maximum number of label relaxation steps after the force solvers; 0 skips label
+            placement. `INHERIT` (the default) leaves it unset.
+        label_layout : LabelLayout, Typst value or INHERIT, optional
+            Edge-label relaxation model. `INHERIT` (the default) leaves it unset.
+        label_step : float, Typst value or INHERIT, optional
+            Step size of label relaxation. `INHERIT` (the default) leaves it unset.
+        label_early_tolerance : float, Typst value or INHERIT, optional
+            Non-negative early-stop threshold of label relaxation. `INHERIT` (the default)
+            leaves it unset.
+        label_max_delta_scale : float, Typst value or INHERIT, optional
+            Non-negative per-step label movement clamp, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        edge_vertex_repulsion : float, Typst value or INHERIT, optional
+            Edge-vertex repulsion of the force solvers, relative to `beta`. `INHERIT` (the
+            default) leaves it unset.
+        epsilon : float, Typst value or INHERIT, optional
+            Non-negative softening term in the inverse-square force and energy terms.
+            `INHERIT` (the default) leaves it unset.
+        algorithm : LayoutAlgorithm, Typst value or INHERIT, optional
+            Layout algorithm of this pass. `INHERIT` (the default) leaves it unset.
+        nodes : LayoutNodes, Typst value or INHERIT, optional
+            Whether the pass moves nodes (`LayoutNodes.Layout`) or keeps them in place and
+            moves only edge control points (`LayoutNodes.Fixed`). `INHERIT` (the default)
+            leaves it unset.
+        direction : LayoutDirection, Typst value or INHERIT, optional
+            Direction of increasing rank for tree and layered placement. `INHERIT` (the
+            default) leaves it unset.
+        rank_align : RankAlignment, Typst value or INHERIT, optional
+            Alignment of nodes within a rank: centers, or the start or end side of their
+            measured boxes. `INHERIT` (the default) leaves it unset.
+        roots : list of int, Typst value or INHERIT, optional
+            Ordered non-negative node indices preferred as roots by the `Tree`, `Dot` and
+            `StableLayered` algorithms. `INHERIT` (the default) leaves it unset.
+        rank_same : list of (list of int or Typst ref), Typst value or INHERIT, optional
+            Groups of nodes that share a rank in `Dot` and `StableLayered` layouts, each a
+            list of non-negative node indices or a module value or function. `INHERIT` (the
+            default) leaves it unset.
+        route_edge_weight : float, Typst value or INHERIT, optional
+            Relative weight of paired edges outside the layered rank subgraph; lower values
+            let them guide routing without dominating the rank tree. `INHERIT` (the default)
+            leaves it unset.
+        route_exit_weight : float, Typst value or INHERIT, optional
+            Extra straightening weight for the first or last segment of an edge whose route
+            exit is set to a vertical side. `INHERIT` (the default) leaves it unset.
+        route_label_width_scale : float, Typst value or INHERIT, optional
+            Multiplier of measured edge-label width when sizing layered routing dummies.
+            `INHERIT` (the default) leaves it unset.
+        route_label_width_cap : float, Typst value or INHERIT, optional
+            Maximum layered routing-dummy label width, as a multiple of `tree_dx`; 0 or less
+            disables the cap. `INHERIT` (the default) leaves it unset.
+        z_spring : float, Typst value or INHERIT, optional
+            Value written to the `z-spring` pass option, which the bundled Linnest layout
+            does not read. The native SVG renderer rejects this option with `ValueError`.
+            `INHERIT` (the default) leaves it unset.
+        z_spring_growth : float, Typst value or INHERIT, optional
+            Value written to the `z-spring-growth` pass option, which the bundled Linnest
+            layout does not read. The native SVG renderer rejects this option with
+            `ValueError`. `INHERIT` (the default) leaves it unset.
+        length_scale : float, Typst value or INHERIT, optional
+            Natural spring-length multiplier of the force solvers; changing only this mostly
+            zooms the result. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a layout option or a value has the wrong type, including a
+            negative value for an option documented as non-negative.
+        ValueError
+            If `tree_dx` or `tree_dy` is not positive, or a concrete ImPrEd value is out of
+            range.
+        """
+    def then(self, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings:
+        r"""
+        Return these passes followed by one new pass built from the given options.
+
+        The new pass continues from the previous pass's geometry, but its options start from
+        the renderer defaults instead. Options beginning with
+        `impred_` apply to the `LayoutAlgorithm.Impred` algorithm, which the native SVG
+        renderer uses when `algorithm` is unset.
+
+        Parameters
+        ----------
+        impred_spacing : float, Typst value or INHERIT, optional
+            ImPrEd target route spacing; finite and positive (default 2.4). `INHERIT` (the
+            default) leaves it unset.
+        impred_repulsion : float, Typst value or INHERIT, optional
+            ImPrEd point repulsion multiplier; finite and non-negative (default 2.5).
+            `INHERIT` (the default) leaves it unset.
+        impred_attraction : float, Typst value or INHERIT, optional
+            ImPrEd route attraction multiplier; finite and non-negative (default 2.5).
+            `INHERIT` (the default) leaves it unset.
+        impred_parallel_balance : float, Typst value or INHERIT, optional
+            ImPrEd correction for multiple parallel edges; finite and non-negative (default
+            1). `INHERIT` (the default) leaves it unset.
+        impred_pull : float, Typst value or INHERIT, optional
+            ImPrEd topology-normalized external pull; finite and non-negative (default
+            0.45). `INHERIT` (the default) leaves it unset.
+        impred_pull_balance : float, Typst value or INHERIT, optional
+            ImPrEd external-pull normalization exponent; finite and non-negative (default
+            1). `INHERIT` (the default) leaves it unset.
+        impred_pull_attachment : float, Typst value or INHERIT, optional
+            ImPrEd pull transmitted to constrained external attachments; finite and
+            non-negative (default 4). `INHERIT` (the default) leaves it unset.
+        impred_external_length : float, Typst value or INHERIT, optional
+            ImPrEd preferred-length multiplier for external routes; finite and positive
+            (default 1). `INHERIT` (the default) leaves it unset.
+        impred_external_max_points : int, Typst value or INHERIT, optional
+            Maximum number of intermediate points on each ImPrEd external route, from 0 to 3
+            (default 2). `INHERIT` (the default) leaves it unset.
+        impred_split_length_ratio : float, Typst value or INHERIT, optional
+            ImPrEd segment length, relative to spacing, above which a route segment is
+            subdivided (default 1.5). `INHERIT` (the default) leaves it unset.
+        impred_contract_chord_ratio : float, Typst value or INHERIT, optional
+            ImPrEd chord length, relative to spacing, below which route points are
+            contracted; it must be positive and below `impred_split_length_ratio` (default
+            1.25). `INHERIT` (the default) leaves it unset.
+        impred_edge_clearance : float, Typst value or INHERIT, optional
+            ImPrEd node-to-edge clearance; finite and positive (default 0.4). `INHERIT` (the
+            default) leaves it unset.
+        impred_node_edge_strength : float, Typst value or INHERIT, optional
+            ImPrEd point-to-segment repulsion multiplier; finite and non-negative (default
+            4). `INHERIT` (the default) leaves it unset.
+        impred_edge_repulsion : float, Typst value or INHERIT, optional
+            ImPrEd repulsion between edge points (route samples and external anchors),
+            relative to vertex repulsion; larger values widen bubbles and spread incident
+            edges (default 1). `INHERIT` (the default) leaves it unset.
+        impred_steps : int, Typst value or INHERIT, optional
+            ImPrEd nominal cooling budget (default 500); accelerated integration can use
+            fewer solves. `INHERIT` (the default) leaves it unset.
+        impred_step_scale : int, Typst value or INHERIT, optional
+            Positive maximum ImPrEd integration stride after the first 20% of fine steps
+            (default 2); 1 keeps the reference schedule. `INHERIT` (the default) leaves it
+            unset.
+        impred_level : bool, Typst value or INHERIT, optional
+            Whether ImPrEd rotates the drawing to its external-pull optimum at every
+            refinement checkpoint, levelling mixed incoming and outgoing legs (default
+            `True`). `INHERIT` (the default) leaves it unset.
+        impred_labels : bool, Typst value or INHERIT, optional
+            Whether ImPrEd reserves room for measured internal labels by laying each out as
+            a point tethered beside its carrier (default `False`). `INHERIT` (the default)
+            leaves it unset.
+        subgraph : list of bool, Typst value, Typst function, None or INHERIT, optional
+            Half-edge selection restricting the pass, one boolean per half-edge, or `None`.
+            The native SVG renderer rejects this option with `ValueError`. `INHERIT` (the
+            default) leaves it unset.
+        viewport_width : float, Typst value or INHERIT, optional
+            Non-negative width of the layout viewport, used by the force solvers to derive
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        viewport_height : float, Typst value or INHERIT, optional
+            Non-negative height of the layout viewport, used by the force solvers to derive
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        tree_dx : float, Typst value or INHERIT, optional
+            Positive horizontal spacing multiplier for tree and layered placement; the force
+            solvers scale their initial placement by it. `INHERIT` (the default) leaves it
+            unset.
+        tree_dy : float, Typst value or INHERIT, optional
+            Positive vertical spacing multiplier for tree and layered placement; the force
+            solvers scale their initial placement by it. `INHERIT` (the default) leaves it
+            unset.
+        steps : int, Typst value or INHERIT, optional
+            Force integration steps per epoch for `Force` and `StochasticFire`, or the total
+            number of hops for `Anneal`. With the `Impred` algorithm, the native renderer
+            treats it as `impred_steps`. `INHERIT` (the default) leaves it unset.
+        seed : int, Typst value or INHERIT, optional
+            Non-negative seed for initialization, jitter, thermal kicks and Metropolis tests
+            of the force solvers. `INHERIT` (the default) leaves it unset.
+        step : float, Typst value or INHERIT, optional
+            Initial movement scale: a force multiplier for `Force` and `StochasticFire`, and
+            the starting thermal-kick size of `Anneal`. `INHERIT` (the default) leaves it
+            unset.
+        cool : float, Typst value or INHERIT, optional
+            Cooling factor applied once per epoch to `step` (and to `temperature` for
+            `StochasticFire` and `Anneal`). `INHERIT` (the default) leaves it unset.
+        early_tolerance : float, Typst value or INHERIT, optional
+            Non-negative early-stop threshold of `Force` and `StochasticFire` for the
+            largest movement in one step, as a multiple of the natural spring length.
+            `INHERIT` (the default) leaves it unset.
+        temperature : float, Typst value or INHERIT, optional
+            Non-negative initial temperature of `Anneal` and `StochasticFire`, in units of
+            the natural spring length squared. `INHERIT` (the default) leaves it unset.
+        delta : float, Typst value or INHERIT, optional
+            Non-negative per-step movement clamp of the force solvers, as a multiple of the
+            natural spring length. `INHERIT` (the default) leaves it unset.
+        beta : float, Typst value or INHERIT, optional
+            Base vertex-vertex repulsion strength of the force solvers; the other repulsion
+            and centering strengths are relative to it. `INHERIT` (the default) leaves it
+            unset.
+        spring_strength : float, Typst value or INHERIT, optional
+            Spring stiffness of node-to-edge incidence lengths in the force solvers.
+            `INHERIT` (the default) leaves it unset.
+        spring_length_scale : float, Typst value or INHERIT, optional
+            Non-negative multiplier of each edge's rest length, independent of drawing scale
+            and repulsion. `INHERIT` (the default) leaves it unset.
+        initial_repulsion : float, Typst value or INHERIT, optional
+            Non-negative initial fraction of the final repulsion in force layout; 1 disables
+            the gradual increase. `INHERIT` (the default) leaves it unset.
+        repulsion_growth : float, Typst value or INHERIT, optional
+            Non-negative fraction of the iteration budget spent growing repulsion to its
+            final value. `INHERIT` (the default) leaves it unset.
+        centering_strength : float, Typst value or INHERIT, optional
+            Centering strength of the force solvers, relative to `beta`. `INHERIT` (the
+            default) leaves it unset.
+        epochs : int, Typst value or INHERIT, optional
+            Number of cooling epochs of the force solvers. `INHERIT` (the default) leaves it
+            unset.
+        crossing_penalty : float, Typst value or INHERIT, optional
+            Energy penalty per edge crossing, in units of the natural spring length squared,
+            used by the Metropolis tests of `Anneal` and `StochasticFire` and by planar
+            relaxation. `INHERIT` (the default) leaves it unset.
+        dangling_repulsion : float, Typst value or INHERIT, optional
+            Repulsion of dangling half-edges in the force solvers, relative to `beta`.
+            `INHERIT` (the default) leaves it unset.
+        dangling_centroid_repulsion : float, Typst value or INHERIT, optional
+            Repulsion of every dangling endpoint from the node centroid in the force
+            solvers, relative to `beta`. `INHERIT` (the default) leaves it unset.
+        external_pull : float, Typst value or INHERIT, optional
+            Constant outward pull on external legs in the force solvers, scaled by
+            `spring_strength` and the natural spring length; 0 disables it. `INHERIT` (the
+            default) leaves it unset.
+        external_pull_balance : float, Typst value or INHERIT, optional
+            Finite non-negative exponent on the topology weights of `external_pull`: 0 gives
+            uniform pull, 1 the default balancing, and larger values strengthen it.
+            `INHERIT` (the default) leaves it unset.
+        external_pull_attachment : float, Typst value or INHERIT, optional
+            Finite non-negative multiplier of the extra pull demand from distributed owners
+            sharing an external X coordinate; 1 keeps the default correction. `INHERIT` (the
+            default) leaves it unset.
+        edge_edge_repulsion : float, Typst value or INHERIT, optional
+            Local edge-edge repulsion of the force solvers, relative to `beta`. `INHERIT`
+            (the default) leaves it unset.
+        directional_force : float, Typst value or INHERIT, optional
+            Bias pushing points in directions implied by pin and port constraints, scaled by
+            the natural spring length. `INHERIT` (the default) leaves it unset.
+        internal_label_length_scale : float, Typst value or INHERIT, optional
+            Target offset of paired-edge labels, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        external_label_length_scale : float, Typst value or INHERIT, optional
+            Target offset of dangling-edge labels, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        label_spring : float, Typst value or INHERIT, optional
+            Spring strength pulling each label toward its target offset. `INHERIT` (the
+            default) leaves it unset.
+        label_charge : float, Typst value or INHERIT, optional
+            Repulsion between labels and graph points, scaled by the spring length squared.
+            `INHERIT` (the default) leaves it unset.
+        label_steps : int, Typst value or INHERIT, optional
+            Maximum number of label relaxation steps after the force solvers; 0 skips label
+            placement. `INHERIT` (the default) leaves it unset.
+        label_layout : LabelLayout, Typst value or INHERIT, optional
+            Edge-label relaxation model. `INHERIT` (the default) leaves it unset.
+        label_step : float, Typst value or INHERIT, optional
+            Step size of label relaxation. `INHERIT` (the default) leaves it unset.
+        label_early_tolerance : float, Typst value or INHERIT, optional
+            Non-negative early-stop threshold of label relaxation. `INHERIT` (the default)
+            leaves it unset.
+        label_max_delta_scale : float, Typst value or INHERIT, optional
+            Non-negative per-step label movement clamp, as a multiple of the spring length.
+            `INHERIT` (the default) leaves it unset.
+        edge_vertex_repulsion : float, Typst value or INHERIT, optional
+            Edge-vertex repulsion of the force solvers, relative to `beta`. `INHERIT` (the
+            default) leaves it unset.
+        epsilon : float, Typst value or INHERIT, optional
+            Non-negative softening term in the inverse-square force and energy terms.
+            `INHERIT` (the default) leaves it unset.
+        algorithm : LayoutAlgorithm, Typst value or INHERIT, optional
+            Layout algorithm of this pass. `INHERIT` (the default) leaves it unset.
+        nodes : LayoutNodes, Typst value or INHERIT, optional
+            Whether the pass moves nodes (`LayoutNodes.Layout`) or keeps them in place and
+            moves only edge control points (`LayoutNodes.Fixed`). `INHERIT` (the default)
+            leaves it unset.
+        direction : LayoutDirection, Typst value or INHERIT, optional
+            Direction of increasing rank for tree and layered placement. `INHERIT` (the
+            default) leaves it unset.
+        rank_align : RankAlignment, Typst value or INHERIT, optional
+            Alignment of nodes within a rank: centers, or the start or end side of their
+            measured boxes. `INHERIT` (the default) leaves it unset.
+        roots : list of int, Typst value or INHERIT, optional
+            Ordered non-negative node indices preferred as roots by the `Tree`, `Dot` and
+            `StableLayered` algorithms. `INHERIT` (the default) leaves it unset.
+        rank_same : list of (list of int or Typst ref), Typst value or INHERIT, optional
+            Groups of nodes that share a rank in `Dot` and `StableLayered` layouts, each a
+            list of non-negative node indices or a module value or function. `INHERIT` (the
+            default) leaves it unset.
+        route_edge_weight : float, Typst value or INHERIT, optional
+            Relative weight of paired edges outside the layered rank subgraph; lower values
+            let them guide routing without dominating the rank tree. `INHERIT` (the default)
+            leaves it unset.
+        route_exit_weight : float, Typst value or INHERIT, optional
+            Extra straightening weight for the first or last segment of an edge whose route
+            exit is set to a vertical side. `INHERIT` (the default) leaves it unset.
+        route_label_width_scale : float, Typst value or INHERIT, optional
+            Multiplier of measured edge-label width when sizing layered routing dummies.
+            `INHERIT` (the default) leaves it unset.
+        route_label_width_cap : float, Typst value or INHERIT, optional
+            Maximum layered routing-dummy label width, as a multiple of `tree_dx`; 0 or less
+            disables the cap. `INHERIT` (the default) leaves it unset.
+        z_spring : float, Typst value or INHERIT, optional
+            Value written to the `z-spring` pass option, which the bundled Linnest layout
+            does not read. The native SVG renderer rejects this option with `ValueError`.
+            `INHERIT` (the default) leaves it unset.
+        z_spring_growth : float, Typst value or INHERIT, optional
+            Value written to the `z-spring-growth` pass option, which the bundled Linnest
+            layout does not read. The native SVG renderer rejects this option with
+            `ValueError`. `INHERIT` (the default) leaves it unset.
+        length_scale : float, Typst value or INHERIT, optional
+            Natural spring-length multiplier of the force solvers; changing only this mostly
+            zooms the result. `INHERIT` (the default) leaves it unset.
+
+        Returns
+        -------
+        LayoutSettings
+            A new value; `self` is not modified.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a layout option or a value has the wrong type, including a
+            negative value for an option documented as non-negative.
+        ValueError
+            If `tree_dx` or `tree_dy` is not positive, or a concrete ImPrEd value is out of
+            range.
+        """
 
 @typing.final
 class LayoutStream:
     r"""
-    A synchronous iterator that advances the native force solver in batches.
+    A synchronous iterator that advances the force-layout solver in batches.
 
     Topology is fixed for the lifetime of the stream. Frames contain only
     coordinates and progress, so notebook viewers can retain their SVG elements.
@@ -1558,18 +4610,77 @@ class LayoutStream:
         r"""
         Start a force-layout preview from a single DOT graph.
 
-        This preview uses native graph geometry, without Typst label measurement
+        This preview uses the built-in graph geometry, without Typst label measurement
         or final edge-label relaxation. A new stream restarts from the same seed.
-        `spring_length_scale` changes spring rest lengths without scaling repulsion.
-        `external_pull_attachment` multiplies the extra demand from distributed
-        owners sharing an external X coordinate; zero disables that correction.
-        `external_pull` applies a constant left/right pull for mixed external flows,
-        or a radial pull when all flows agree. `external_pull_balance` is a finite
-        nonnegative exponent on topology weights: 0 gives uniform pull, 1 (the
-        default) balances topology, and values above 1 strengthen balancing.
-        It does not change radial pull.
-        `initial_repulsion` grows to one
-        over the `repulsion_growth` fraction of the iteration budget.
+        Iterating yields the starting frame first, then one frame every `every`
+        solver iterations, and stops after the frame whose `done` is true.
+
+        Parameters
+        ----------
+        dot : str
+            Source text of exactly one DOT graph.
+        every : int, optional
+            Solver iterations between consecutive frames; must be positive. Defaults to 4.
+        steps : int, optional
+            Solver iterations per cooling epoch. Defaults to 200.
+        epochs : int, optional
+            Number of cooling epochs; the iteration budget is `steps * epochs`. Defaults to 8.
+        seed : int, optional
+            Seed of the random jitter that breaks symmetric starting positions. Defaults to 1.
+        step : float, optional
+            Initial solver step, capped at the explicit-Euler stability limit of the springs.
+            Defaults to 0.02.
+        cool : float, optional
+            Factor in `[0, 1]` that scales the step after every epoch. Defaults to 0.85.
+        spring_strength : float, optional
+            Stiffness of the edge springs. Defaults to 1.0.
+        repulsion : float, optional
+            Strength of the vertex-vertex repulsion. Defaults to 1.5.
+        length_scale : float, optional
+            Positive multiplier of the natural length shared by springs and repulsion.
+            Defaults to 1.0.
+        spring_length_scale : float, optional
+            Positive multiplier of the spring rest lengths only, leaving repulsion unscaled.
+            Defaults to 1.0.
+        external_pull : float, optional
+            Constant pull on external endpoints, relative to `spring_strength` times the natural
+            length: left/right for mixed external flows, radial when all flows agree. Defaults
+            to 0.0, which disables the pull.
+        external_pull_balance : float, optional
+            Exponent on the topology weights of the left/right pull: 0 gives uniform pull, 1
+            balances topology and values above 1 strengthen balancing. It does not change the
+            radial pull. Defaults to 1.0.
+        external_pull_attachment : float, optional
+            Multiplier of the extra pull demanded by distributed owners sharing an external X
+            coordinate; 0 disables that correction. Defaults to 1.0.
+        initial_repulsion : float, optional
+            Starting fraction in `[0, 1]` of the final repulsion. Defaults to 1.0.
+        repulsion_growth : float, optional
+            Fraction in `[0, 1]` of the iteration budget over which repulsion grows from
+            `initial_repulsion` to its final strength. Defaults to 0.7.
+        depth_scale : float, optional
+            Initial multiplier of the auxiliary out-of-plane depths. Defaults to 1.0.
+        flattening_end : float, optional
+            Fraction in `[0, 1]` of the iteration budget over which the depths collapse onto the
+            plane; 0 starts planar. Defaults to 0.5.
+        delta : float, optional
+            Largest movement of a point per iteration, as a multiple of the natural spring
+            length. Defaults to 0.1.
+        early_tolerance : float, optional
+            The run may finish early once the largest movement falls below this multiple of the
+            natural spring length. Defaults to 1e-6.
+
+        Returns
+        -------
+        LayoutStream
+
+        Raises
+        ------
+        ValueError
+            If `every` is zero, a float setting is negative or not finite, `cool`,
+            `initial_repulsion`, `repulsion_growth` or `flattening_end` lies outside `[0, 1]`,
+            `length_scale` or `spring_length_scale` is zero, or `dot` is not exactly one valid
+            DOT graph with supported layout settings.
         """
     def __iter__(self) -> LayoutStream: ...
     def __next__(self) -> LayoutFrame: ...
@@ -1579,9 +4690,60 @@ class Legs:
     r"""
     Ordered external slots. Equal labels and signatures describe interchangeable legs.
     """
-    def __new__(cls, slots: typing.Sequence[tuple[_Key, EdgeSignature]] | None = None) -> Legs: ...
-    def leg(self, label: _Key, stub: EdgeSignature) -> Legs: ...
-    def identical(self, label: _Key, stub: EdgeSignature, multiplicity: builtins.int) -> Legs: ...
+    def __new__(cls, slots: typing.Sequence[tuple[_Key, EdgeSignature]] | None = None) -> Legs:
+        r"""
+        Create an ordered list of external slots.
+
+        Parameters
+        ----------
+        slots : Sequence[tuple[hashable or Expression, EdgeSignature]] or None
+            Initial `(label, signature)` slots in order. The label names the external leg and
+            the signature is its stub at the vertex it attaches to. Slots with equal labels and
+            signatures are interchangeable. `None` (the default) starts with no slots.
+
+        Raises
+        ------
+        ReferenceError
+            If a signature's field key was cleared by garbage collection.
+        """
+    def leg(self, label: _Key, stub: EdgeSignature) -> Legs:
+        r"""
+        Append one external slot and return this `Legs` for chaining.
+
+        Parameters
+        ----------
+        label : hashable or Expression
+            Label of the external leg; it becomes the data of the leg's dangling half-edge in
+            generated graphs.
+        stub : EdgeSignature
+            Field and direction of the leg at the vertex it attaches to.
+
+        Returns
+        -------
+        Legs
+            This object, after appending the slot.
+        """
+    def identical(self, label: _Key, stub: EdgeSignature, multiplicity: builtins.int) -> Legs:
+        r"""
+        Append `multiplicity` copies of one external slot and return this `Legs`.
+
+        The copies are interchangeable legs, exactly as if `leg(label, stub)` were called
+        `multiplicity` times; this expresses symmetrized identical external states.
+
+        Parameters
+        ----------
+        label : hashable or Expression
+            Label shared by every copy.
+        stub : EdgeSignature
+            Field and direction shared by every copy, at the vertex each copy attaches to.
+        multiplicity : int
+            Number of copies to append; `0` appends nothing.
+
+        Returns
+        -------
+        Legs
+            This object, after appending the copies.
+        """
     def __len__(self) -> builtins.int: ...
 
 @typing.final
@@ -1590,20 +4752,132 @@ class Length:
     A Typst length such as `2pt` or `1.2em`.
     """
     @property
-    def value(self) -> builtins.float: ...
+    def value(self) -> builtins.float:
+        r"""
+        Magnitude of the length, expressed in `unit`.
+        """
     @property
-    def unit(self) -> builtins.str: ...
-    def __new__(cls, value: builtins.float, unit: typing.Literal['pt', 'mm', 'cm', 'in', 'em']) -> Length: ...
+    def unit(self) -> builtins.str:
+        r"""
+        Typst unit of the length: `'pt'`, `'mm'`, `'cm'`, `'in'` or `'em'`.
+        """
+    def __new__(cls, value: builtins.float, unit: typing.Literal['pt', 'mm', 'cm', 'in', 'em']) -> Length:
+        r"""
+        Create a length from a magnitude and a Typst unit.
+
+        Parameters
+        ----------
+        value : float
+            Magnitude of the length in `unit`. It must be finite and may be negative.
+        unit : {'pt', 'mm', 'cm', 'in', 'em'}
+            Typst unit: points, millimetres, centimetres, inches, or `em` (relative to the
+            current font size).
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite or `unit` is not one of the listed units.
+        """
     @staticmethod
-    def pt(value: builtins.float) -> Length: ...
+    def pt(value: builtins.float) -> Length:
+        r"""
+        Create a length of `value` points (Typst unit `pt`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in points. It must be finite.
+
+        Returns
+        -------
+        Length
+            The length `value` in unit `pt`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     @staticmethod
-    def mm(value: builtins.float) -> Length: ...
+    def mm(value: builtins.float) -> Length:
+        r"""
+        Create a length of `value` millimetres (Typst unit `mm`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in millimetres. It must be finite.
+
+        Returns
+        -------
+        Length
+            The length `value` in unit `mm`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     @staticmethod
-    def cm(value: builtins.float) -> Length: ...
+    def cm(value: builtins.float) -> Length:
+        r"""
+        Create a length of `value` centimetres (Typst unit `cm`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in centimetres. It must be finite.
+
+        Returns
+        -------
+        Length
+            The length `value` in unit `cm`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     @staticmethod
-    def inches(value: builtins.float) -> Length: ...
+    def inches(value: builtins.float) -> Length:
+        r"""
+        Create a length of `value` inches (Typst unit `in`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in inches. It must be finite.
+
+        Returns
+        -------
+        Length
+            The length `value` in unit `in`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     @staticmethod
-    def em(value: builtins.float) -> Length: ...
+    def em(value: builtins.float) -> Length:
+        r"""
+        Create a length of `value` `em`, relative to the current font size (Typst unit `em`).
+
+        Parameters
+        ----------
+        value : float
+            Magnitude in `em`, relative to the current font size. It must be finite.
+
+        Returns
+        -------
+        Length
+            The length `value` in unit `em`.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -1612,11 +4886,21 @@ class LoopCounts:
     Exact totals for one loop order.
     """
     @property
-    def skeletons(self) -> builtins.int: ...
+    def skeletons(self) -> builtins.int:
+        r"""
+        Number of complete untyped skeletons of this loop order that reached decoration.
+        """
     @property
-    def diagrams(self) -> builtins.int: ...
+    def diagrams(self) -> builtins.int:
+        r"""
+        Number of accepted diagrams of this loop order, one per isomorphism class.
+        """
     @property
-    def sum_inv_aut(self) -> fractions.Fraction: ...
+    def sum_inv_aut(self) -> fractions.Fraction:
+        r"""
+        The exact sum of inverse automorphism orders of this loop order's diagrams, without
+        process-specific factors.
+        """
     def __repr__(self) -> builtins.str:
         r"""
         Exact totals for this loop order.
@@ -1669,18 +4953,93 @@ class Mark:
     Typed CeTZ mark configuration.
     """
     @staticmethod
-    def barbed() -> Mark: ...
+    def barbed() -> Mark:
+        r"""
+        Create a mark with a barbed arrowhead at the path end.
+
+        Returns
+        -------
+        Mark
+            A mark whose only option is `end=MarkSymbol.Barbed`.
+        """
     @staticmethod
-    def straight() -> Mark: ...
+    def straight() -> Mark:
+        r"""
+        Create a mark with a straight arrowhead at the path end.
+
+        Returns
+        -------
+        Mark
+            A mark whose only option is `end=MarkSymbol.Straight`.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, start: _NativeValue = ..., end: _NativeValue = ..., fill: _OptionalPaint = ..., stroke: _OptionalStrokeValue = ..., scale: _Number = ..., anchor: _MarkAnchor = ..., shorten_to: _MarkShorten = ...) -> Mark: ...
+    def __new__(cls, *, start: _NativeValue = ..., end: _NativeValue = ..., fill: _OptionalPaint = ..., stroke: _OptionalStrokeValue = ..., scale: _Number = ..., anchor: _MarkAnchor = ..., shorten_to: _MarkShorten = ...) -> Mark:
+        r"""
+        Create a typed CeTZ mark configuration from the given options.
+
+        Parameters
+        ----------
+        start : MarkSymbol, native Typst value, None or INHERIT, optional
+            Mark drawn at the start of the path; `None` writes Typst `none`. `INHERIT` (the
+            default) leaves it unset.
+        end : MarkSymbol, native Typst value, None or INHERIT, optional
+            Mark drawn at the end of the path; `None` writes Typst `none`. `INHERIT` (the
+            default) leaves it unset.
+        fill : Color, Typst value, None or INHERIT, optional
+            Fill color of the mark; `None` writes Typst `none`. `INHERIT` (the default)
+            leaves it unset.
+        stroke : Stroke, Color, float, Length, Typst value, None or INHERIT, optional
+            Outline stroke of the mark; `None` writes Typst `none`. `INHERIT` (the default)
+            leaves it unset.
+        scale : float, Typst value or INHERIT, optional
+            Non-negative size factor of the mark. `INHERIT` (the default) leaves it unset.
+        anchor : Anchor, Typst value or INHERIT, optional
+            Point of the mark placed at its position on the path. `INHERIT` (the default)
+            leaves it unset.
+        shorten_to : float, Length, Ratio, RelativeLength, None, AUTO or INHERIT, optional
+            Index, or a Typst module value, of the last mark that shortens the path, written
+            to `shorten-to`. It applies to marks drawn at the path ends (`MarkPosition.End`,
+            the default `mark-position`): Linnest shortens the path for those whose index is
+            at most this value, `AUTO` lets every end mark shorten it and `None` disables
+            shortening. Centered marks (`MarkPosition.Center`, or
+            `MarkPosition.CenterIfDangling` on a dangling edge) and numeric mark positions
+            never shorten the path. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        ValueError
+            If no option is given.
+        TypeError
+            If a keyword is not a mark option or a value has the wrong type, including a
+            negative `scale`.
+        """
 
 @typing.final
 class MathSymbol:
     r"""
     Safe mathematical identifier content, optionally with scripts.
     """
-    def __new__(cls, symbol: builtins.str, *, subscript: builtins.str | builtins.int | None = None, superscript: builtins.str | builtins.int | None = None) -> MathSymbol: ...
+    def __new__(cls, symbol: builtins.str, *, subscript: builtins.str | builtins.int | None = None, superscript: builtins.str | builtins.int | None = None) -> MathSymbol:
+        r"""
+        Create the math content `symbol`, optionally with a subscript and a superscript.
+
+        Parameters
+        ----------
+        symbol : str
+            Non-empty token of letters, digits, `_` and `-`, such as `p` or `alpha`.
+        subscript : str, int or None, optional
+            Subscript: an integer or a token of the same form as `symbol`; `None` omits it.
+        superscript : str, int or None, optional
+            Superscript: an integer or a token of the same form as `symbol`; `None` omits
+            it.
+
+        Raises
+        ------
+        ValueError
+            If `symbol` or a string script is empty or contains other characters.
+        TypeError
+            If a script is neither a string nor an integer (`bool` is rejected).
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -1689,13 +5048,35 @@ class NodeSpec:
     A reusable declarative node description accepted by `build()` and `Graph.add_node()`.
     """
     @property
-    def name(self) -> typing.Optional[builtins.str]: ...
+    def name(self) -> typing.Optional[builtins.str]:
+        r"""
+        Node name used to resolve string endpoint targets, or `None` for an unnamed node.
+
+        Names must be unique among the nodes passed to `build()` or present in a graph.
+        """
     @property
-    def data(self) -> typing.Any: ...
+    def data(self) -> typing.Any:
+        r"""
+        Arbitrary Python payload stored on the node, kept by identity (not copied).
+
+        Raises `ReferenceError` if the specification was cleared by the garbage collector.
+        """
     @data.setter
-    def data(self, value: typing.Any) -> None: ...
+    def data(self, value: typing.Any) -> None:
+        r"""
+        Replace the payload that `build()` or `Graph.add_node()` will store, by identity.
+
+        Any Python object is accepted, including `None`.
+        """
     @property
-    def drawing(self) -> NodeDrawing: ...
+    def drawing(self) -> NodeDrawing:
+        r"""
+        Drawing metadata as a `NodeDrawing` view that shares this specification's storage.
+
+        Assigning fields on the returned view changes what later `build()` or
+        `Graph.add_node()` calls copy into a graph; graphs built earlier keep their own copy.
+        Raises `ReferenceError` if the specification was cleared by the garbage collector.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -1704,22 +5085,91 @@ class OrientedCut:
     An oriented cut in a particular graph revision.
     """
     @property
-    def left(self) -> Subgraph: ...
+    def left(self) -> Subgraph:
+        r"""
+        The cut's left half-edges; for a `CutPartition.boundary`, the source-side halves of the
+        crossing edges. Equivalent to `side(True)`.
+        """
     @property
-    def right(self) -> Subgraph: ...
+    def right(self) -> Subgraph:
+        r"""
+        The opposite half-edges paired with the left half-edges; for a `CutPartition.boundary`, the
+        target-side halves of the crossing edges. Equivalent to `side(False)`.
+        """
     @property
     def edges(self) -> builtins.list[Edge]:
         r"""
         Return the cut edges in stable graph order.
         """
-    def side(self, left: builtins.bool) -> Subgraph: ...
+    def side(self, left: builtins.bool) -> Subgraph:
+        r"""
+        Return one side of the cut as a `Subgraph`.
+
+        For a `CutPartition.boundary`, the left side holds the crossing edges' half-edges on the
+        source side and the right side their partners on the target side.
+
+        Parameters
+        ----------
+        left : bool
+            `True` returns the `left` half-edges, `False` the `right` half-edges.
+
+        Returns
+        -------
+        Subgraph
+        """
     def orientation(self, edge: Edge | builtins.int | builtins.str) -> Orientation:
         r"""
         Return one edge's orientation relative to this cut.
+
+        Parameters
+        ----------
+        edge : Edge or int or str
+            A live `Edge` view, an edge index or an edge name of the owner graph. The edge
+            must cross this cut.
+
+        Returns
+        -------
+        Orientation
+            `Orientation.Default` when the edge's source half-edge lies on the left side,
+            so the edge points from the left side to the right side, and
+            `Orientation.Reversed` when its sink half-edge lies on the left side.
+
+        Raises
+        ------
+        ValueError
+            If the edge is not part of this cut, or a live `Edge` view belongs to another graph.
+        IndexError
+            If an edge index is out of range.
+        KeyError
+            If no edge has the given name.
+        ReferenceError
+            If this cut is stale because its graph was cleared or its topology changed after it
+            was computed, or if an `Edge` view is stale after a topology transformation of its
+            graph.
         """
     def winding_number(self, cycle: Cycle) -> builtins.int:
         r"""
         Return the signed intersection count with a cycle from the same graph revision.
+
+        Each half-edge of the cycle contributes +1 when it lies on the cut's left side and
+        -1 when it lies on the right side.
+
+        Parameters
+        ----------
+        cycle : Cycle
+            A cycle of the same graph at the same topology revision.
+
+        Returns
+        -------
+        int
+
+        Raises
+        ------
+        ValueError
+            If `cycle` is a live cycle of a different graph.
+        ReferenceError
+            If this cut or `cycle` is stale because its graph was cleared or its topology
+            changed (for example by a mutation or `set_orientation`) after it was created.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -1728,11 +5178,153 @@ class Plan:
     r"""
     A compiled request, reusable across independent executions.
     """
-    def __new__(cls, theory: Theory, query: Query) -> Plan: ...
-    def explain(self) -> PlanReport: ...
-    def count(self, run: typing.Optional[Run] = None, *, parallel: typing.Optional[builtins.bool] = None, check_heredity: typing.Optional[builtins.bool] = None) -> Counts: ...
-    def diagrams(self, run: typing.Optional[Run] = None, *, parallel: typing.Optional[builtins.bool] = None, check_heredity: typing.Optional[builtins.bool] = None) -> Diagrams: ...
-    def skeletons(self, run: typing.Optional[Run] = None, *, parallel: typing.Optional[builtins.bool] = None, check_heredity: typing.Optional[builtins.bool] = None) -> Skeletons: ...
+    def __new__(cls, theory: Theory, query: Query) -> Plan:
+        r"""
+        Compile `query` against `theory` once, validating it and planning every loop order.
+
+        Loop orders whose vertex multisets cannot meet the request are recorded in `explain()`
+        and are never searched.
+
+        Parameters
+        ----------
+        theory : Theory
+            Vertex rules and weight columns to generate from.
+        query : Query
+            External legs, loop orders, restrictions, bounds and hooks to compile.
+
+        Raises
+        ------
+        ValueError
+            If the request cannot be compiled: an unknown weight name, an unbounded request
+            (neither a finite loop range nor `max_vertices` bounds the vertex count where
+            needed), too many legs, counts or vertices, or an infeasible request. An infeasible
+            request's exception carries the `PlanReport` as its `report` attribute.
+        ReferenceError
+            If the theory was cleared by garbage collection.
+        """
+    def explain(self) -> PlanReport:
+        r"""
+        Return the report produced while compiling this plan, without planning again.
+        """
+    def count(self, run: typing.Optional[Run] = None, *, parallel: typing.Optional[builtins.bool] = None, check_heredity: typing.Optional[builtins.bool] = None) -> Counts:
+        r"""
+        Count skeletons, diagrams and the exact sum of inverse symmetry factors.
+
+        The search runs to completion (or cancellation) without creating Python diagrams.
+
+        Parameters
+        ----------
+        run : Run or None
+            Shared execution settings (cancellation, progress reporting, and dispatch
+            statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or
+            ``check_heredity``.
+        parallel : bool or None
+            Whether to search independent branches on several threads. The output order is
+            the same as for a sequential search; builds without threads, such as WebAssembly,
+            always search sequentially. `None` (the default) searches sequentially. Cannot be
+            combined with `run`.
+        check_heredity : bool or None
+            Debugging aid for the pruning hooks: keep searching past states rejected by
+            `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook
+            later accepts a refinement of a rejected state, which means the hook is not
+            hereditary. Built-in restrictions still prune. `None` (the default) performs no
+            such check. Cannot be combined with `run`.
+
+        Returns
+        -------
+        Counts
+            Exact totals, with `complete=False` if the execution was stopped early.
+
+        Raises
+        ------
+        ValueError
+            If `run` is combined with `parallel` or `check_heredity`.
+        OverflowError
+            If an automorphism order is `2**128` or more, beyond the largest representable
+            order `2**128 - 1`, so its reciprocal cannot be summed.
+        RuntimeError
+            If `check_heredity` detects a non-hereditary pruning hook.
+        """
+    def diagrams(self, run: typing.Optional[Run] = None, *, parallel: typing.Optional[builtins.bool] = None, check_heredity: typing.Optional[builtins.bool] = None) -> Diagrams:
+        r"""
+        Start a lazy stream of diagrams, one per isomorphism class.
+
+        The search runs as `next()` requests diagrams, but it buffers ahead: later search
+        branches may be evaluated, and accepted diagrams held back until their turn, before
+        even the first diagram is yielded, also when `parallel` is `False`. `prune_skeletons`,
+        `prune_dressings` and `select` can therefore be called for candidates beyond the
+        diagram that `next()` returns, including before the first one is yielded. Output
+        order is the depth-first order of the search, independent of `parallel` and of this
+        buffering.
+
+        Parameters
+        ----------
+        run : Run or None
+            Shared execution settings (cancellation, progress reporting, and dispatch
+            statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or
+            ``check_heredity``.
+        parallel : bool or None
+            Whether to search independent branches on several threads. The output order is
+            the same as for a sequential search; builds without threads, such as WebAssembly,
+            always search sequentially. `None` (the default) searches sequentially. Cannot be
+            combined with `run`.
+        check_heredity : bool or None
+            Debugging aid for the pruning hooks: keep searching past states rejected by
+            `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook
+            later accepts a refinement of a rejected state, which means the hook is not
+            hereditary. Built-in restrictions still prune. `None` (the default) performs no
+            such check. Cannot be combined with `run`.
+
+        Returns
+        -------
+        Diagrams
+            An iterator of compact `Diagram` objects.
+
+        Raises
+        ------
+        ValueError
+            If `run` is combined with `parallel` or `check_heredity`.
+        """
+    def skeletons(self, run: typing.Optional[Run] = None, *, parallel: typing.Optional[builtins.bool] = None, check_heredity: typing.Optional[builtins.bool] = None) -> Skeletons:
+        r"""
+        Start a lazy stream of complete untyped skeletons, without decorating them.
+
+        Skeletons are the complete topologies accepted by the structural restrictions and
+        `prune_skeletons`; `Skeleton.diagrams()` decorates one later without repeating the
+        topology search. As for `diagrams()`, the search buffers ahead: later search branches
+        may be evaluated before even the first skeleton is yielded, also when `parallel` is
+        `False`, so `prune_skeletons` can be called for candidates beyond the skeleton that
+        `next()` returns, including before the first one is yielded. Output order stays the
+        depth-first order of the search.
+
+        Parameters
+        ----------
+        run : Run or None
+            Shared execution settings (cancellation, progress reporting, and dispatch
+            statistics). Defaults to ``None``. Cannot be combined with ``parallel`` or
+            ``check_heredity``.
+        parallel : bool or None
+            Whether to search independent branches on several threads. The output order is
+            the same as for a sequential search; builds without threads, such as WebAssembly,
+            always search sequentially. `None` (the default) searches sequentially. Cannot be
+            combined with `run`.
+        check_heredity : bool or None
+            Debugging aid for the pruning hooks: keep searching past states rejected by
+            `prune_skeletons` or `prune_dressings` and raise `RuntimeError` if the same hook
+            later accepts a refinement of a rejected state, which means the hook is not
+            hereditary. Built-in restrictions still prune. `None` (the default) performs no
+            such check. Cannot be combined with `run`.
+
+        Returns
+        -------
+        Skeletons
+            An iterator of `Skeleton` objects.
+
+        Raises
+        ------
+        ValueError
+            If `run` is combined with `parallel` or `check_heredity`.
+        """
 
 @typing.final
 class PlanCriterion:
@@ -1740,15 +5332,33 @@ class PlanCriterion:
     One effective constraint and where it is enforced.
     """
     @property
-    def criterion(self) -> builtins.str: ...
+    def criterion(self) -> builtins.str:
+        r"""
+        Name of the requested constraint, such as `"loops"`, `"bridges"` or `"select"`.
+        """
     @property
-    def effective(self) -> builtins.str: ...
+    def effective(self) -> builtins.str:
+        r"""
+        The effective value after compilation, as text (`"user predicate"` for hooks).
+        """
     @property
-    def stage(self) -> builtins.str: ...
+    def stage(self) -> builtins.str:
+        r"""
+        Where the constraint is enforced: `"planning"`, `"skeletons"`, `"dressing"`,
+        `"rules"`, `"selection"` or `"preparation"`.
+        """
     @property
-    def hereditary(self) -> builtins.bool: ...
+    def hereditary(self) -> builtins.bool:
+        r"""
+        Whether rejecting a partial state also rejects all its refinements, so it can prune.
+        """
     @property
-    def role(self) -> builtins.str: ...
+    def role(self) -> builtins.str:
+        r"""
+        How the constraint acts: `"restriction"` rejects states directly, `"propagator"`
+        bounds every partial assignment by propagating its budget, and `"final_check"` only
+        tests completed assignments.
+        """
 
 @typing.final
 class PlanReport:
@@ -1756,11 +5366,20 @@ class PlanReport:
     Effective restrictions and propagation decisions from compiling a query.
     """
     @property
-    def criteria(self) -> builtins.list[PlanCriterion]: ...
+    def criteria(self) -> builtins.list[PlanCriterion]:
+        r"""
+        Effective constraints in the order the planner recorded them.
+        """
     @property
-    def empty_partitions(self) -> builtins.list[tuple[builtins.int, builtins.str]]: ...
+    def empty_partitions(self) -> builtins.list[tuple[builtins.int, builtins.str]]:
+        r"""
+        `(loop_order, reason)` pairs for loop orders proven empty before any search.
+        """
     @property
-    def infeasible(self) -> typing.Optional[builtins.str]: ...
+    def infeasible(self) -> typing.Optional[builtins.str]:
+        r"""
+        Why the whole request is infeasible, or `None` when at least one loop order is searched.
+        """
     def __str__(self) -> builtins.str: ...
 
 @typing.final
@@ -1769,11 +5388,21 @@ class Progress:
     Progress at an exact committed-output boundary; returning false stops before further work.
     """
     @property
-    def loops(self) -> builtins.int: ...
+    def loops(self) -> builtins.int:
+        r"""
+        Loop order currently being generated.
+        """
     @property
-    def topologies(self) -> int: ...
+    def topologies(self) -> int:
+        r"""
+        Complete topologies decorated so far; loop orders proven empty before the search add
+        none.
+        """
     @property
-    def diagrams(self) -> int: ...
+    def diagrams(self) -> int:
+        r"""
+        Diagrams emitted so far.
+        """
 
 @typing.final
 class GenerationDiagramView:
@@ -1781,80 +5410,342 @@ class GenerationDiagramView:
     A scoped fully assigned diagram supplied to final selection.
     """
     @property
-    def stage(self) -> GenerationStage: ...
+    def stage(self) -> GenerationStage:
+        r"""
+        How far this view has been built: topology, partial fields, or complete.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
     def loop_order(self) -> builtins.int:
         r"""
         The loop order being generated.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     @property
-    def n_vertices(self) -> builtins.int: ...
+    def n_vertices(self) -> builtins.int:
+        r"""
+        Number of vertices placed so far.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
     def loops(self) -> builtins.int:
         r"""
         Independent cycles of the edges placed so far.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     @property
-    def unplaced_legs(self) -> builtins.int: ...
+    def unplaced_legs(self) -> builtins.int:
+        r"""
+        External legs not attached to a vertex yet; zero from the `Fields` stage on.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
-    def is_topology_complete(self) -> builtins.bool: ...
+    def is_topology_complete(self) -> builtins.bool:
+        r"""
+        Whether every vertex, edge and leg is placed, leaving no open stubs and no
+        unattached legs; always true from the `Fields` stage on.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
-    def is_complete(self) -> builtins.bool: ...
-    def degree(self, vertex: builtins.int) -> builtins.int: ...
-    def open_stubs(self, vertex: builtins.int) -> builtins.int: ...
-    def self_loops(self, vertex: builtins.int) -> builtins.int: ...
+    def is_complete(self) -> builtins.bool:
+        r"""
+        Whether this is a complete diagram: every edge carries a field and every vertex a
+        rule.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
+    def degree(self, vertex: builtins.int) -> builtins.int:
+        r"""
+        Number of stubs of a vertex, fixed by its degree when it was placed.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
+    def open_stubs(self, vertex: builtins.int) -> builtins.int:
+        r"""
+        Stubs of a vertex not yet taken by an edge or a leg; zero from the `Fields` stage
+        on.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
+    def self_loops(self, vertex: builtins.int) -> builtins.int:
+        r"""
+        Number of self-loop edges at a vertex.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     def multiplicity(self, u: builtins.int, v: builtins.int) -> builtins.int:
         r"""
         Number of edges between distinct vertices; use self_loops for equal ends.
+
+        Parameters
+        ----------
+        u : int
+            Index of the first vertex, in `0..n_vertices`.
+        v : int
+            Index of the second vertex, in `0..n_vertices` and different from `u`.
+
+        Raises
+        ------
+        IndexError
+            If `u` or `v` is out of range.
+        ValueError
+            If `u == v`.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def legs(self, vertex: builtins.int) -> list[tuple[_Key, EdgeSignature]]:
         r"""
         Attached external labels and their field/direction at this vertex.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Returns
+        -------
+        list[tuple[hashable or Expression, EdgeSignature]]
+            One `(label, signature)` pair per leg attached to the vertex, with the leg's
+            stub at that vertex.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def edges(self) -> builtins.list[tuple[builtins.int, builtins.int, typing.Optional[EdgeSignature]]]:
         r"""
         Internal edges `(u, v, stub)`; stub is None before its field is assigned.
+
+        `u` and `v` are equal for a self-loop and an outgoing stub makes the edge point
+        from `u` to `v`. From the `Fields` stage on, edges are listed in the order their
+        fields are assigned.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def field(self, edge: builtins.int) -> typing.Optional[Dressed]:
         r"""
         A class or concrete original particle for this edge; None while unassigned.
+
+        A class is not a representative particle: pruning must hold for every particle
+        it may refine to.
+
+        Parameters
+        ----------
+        edge : int
+            Position of the edge in `edges()`. An out-of-range index gives None, as does
+            any index at the `Topology` stage.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def flow(self, edge: builtins.int) -> typing.Optional[Flow]:
         r"""
         Known direction at the edge's first vertex, including during class refinement.
         None denotes an undirected or unassigned edge; field() distinguishes them.
+
+        Parameters
+        ----------
+        edge : int
+            Position of the edge in `edges()`. An out-of-range index gives None, as does
+            any index at the `Topology` stage.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def rules(self, vertex: builtins.int) -> typing.Optional[builtins.list[builtins.int]]:
         r"""
         Exact matching rules once all vertex stubs have fields; otherwise None.
+
+        The rules are those whose stubs equal the vertex's assigned stubs; in a complete
+        diagram this is the single rule of the vertex.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def domains(self, vertex: builtins.int) -> builtins.list[builtins.int]:
         r"""
         Compatible rules in declaration order, including rules for partial assignments.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def order_bounds(self) -> dict[str, tuple[int, int]] | None:
         r"""
         Inclusive named weight bounds once the skeleton is complete and feasible.
+
+        Maps each declared theory weight to the `(low, high)` range its sum over the
+        vertices can still reach; None before the vertex set is final or when a vertex
+        has no possible rule.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def skeleton_id(self) -> tuple[typing.Any, ...] | None:
         r"""
         Stable untyped topology identity; None while edges or external labels are missing.
+
+        The tuple has the same form as `Skeleton.id()`.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def bridges(self) -> builtins.list[tuple[builtins.int, builtins.int, builtins.list[builtins.int]]]:
         r"""
         Bridges with a final side, as `(outside, inside, side_vertices)`.
+
+        The final side contains `inside` and has no open stubs, so no later vertex or
+        edge attaches to it and the bridge stays a bridge. In a complete topology each
+        bridge is listed once per side.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def loops_in(self, side: typing.Sequence[builtins.int]) -> builtins.int:
         r"""
         Independent cycles on a nonempty connected set of vertices.
+
+        Parameters
+        ----------
+        side : list[int]
+            Vertex indices, in `0..n_vertices`, forming a nonempty set connected by the
+            edges placed so far, such as the `side_vertices` of a bridge.
+
+        Raises
+        ------
+        IndexError
+            If a vertex is out of range.
+        ValueError
+            If `side` is empty or not connected by placed edges.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def graph(self) -> Graph:
         r"""
-        Materialize the current state, omitting open slots and using None for unknown keys.
+        Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.
+
+        Edges carry their resolved particle field or None (also for a class), nodes
+        carry their rule once it is unique, and leg half-edges carry their label.
+
+        Raises
+        ------
+        RuntimeError
+            If the view comes from FeynKit generation hooks and is called on a thread
+            other than the one that started the generation; graph snapshots there
+            require `thread_safe=False`.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def complete_graph(self) -> typing.Optional[Graph]:
         r"""
-        Materialize a fully assigned graph; None before the Complete stage.
+        Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.
+
+        The graph has the same data layout as `Diagram.graph()`.
+
+        Raises
+        ------
+        RuntimeError
+            If the view comes from FeynKit generation hooks and is called on a thread
+            other than the one that started the generation; graph snapshots there
+            require `thread_safe=False`.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
 
 @typing.final
@@ -1863,80 +5754,342 @@ class DressingView:
     A scoped complete topology with fields and rules being assigned.
     """
     @property
-    def stage(self) -> GenerationStage: ...
+    def stage(self) -> GenerationStage:
+        r"""
+        How far this view has been built: topology, partial fields, or complete.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
     def loop_order(self) -> builtins.int:
         r"""
         The loop order being generated.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     @property
-    def n_vertices(self) -> builtins.int: ...
+    def n_vertices(self) -> builtins.int:
+        r"""
+        Number of vertices placed so far.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
     def loops(self) -> builtins.int:
         r"""
         Independent cycles of the edges placed so far.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     @property
-    def unplaced_legs(self) -> builtins.int: ...
+    def unplaced_legs(self) -> builtins.int:
+        r"""
+        External legs not attached to a vertex yet; zero from the `Fields` stage on.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
-    def is_topology_complete(self) -> builtins.bool: ...
+    def is_topology_complete(self) -> builtins.bool:
+        r"""
+        Whether every vertex, edge and leg is placed, leaving no open stubs and no
+        unattached legs; always true from the `Fields` stage on.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
-    def is_complete(self) -> builtins.bool: ...
-    def degree(self, vertex: builtins.int) -> builtins.int: ...
-    def open_stubs(self, vertex: builtins.int) -> builtins.int: ...
-    def self_loops(self, vertex: builtins.int) -> builtins.int: ...
+    def is_complete(self) -> builtins.bool:
+        r"""
+        Whether this is a complete diagram: every edge carries a field and every vertex a
+        rule.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
+    def degree(self, vertex: builtins.int) -> builtins.int:
+        r"""
+        Number of stubs of a vertex, fixed by its degree when it was placed.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
+    def open_stubs(self, vertex: builtins.int) -> builtins.int:
+        r"""
+        Stubs of a vertex not yet taken by an edge or a leg; zero from the `Fields` stage
+        on.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
+    def self_loops(self, vertex: builtins.int) -> builtins.int:
+        r"""
+        Number of self-loop edges at a vertex.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     def multiplicity(self, u: builtins.int, v: builtins.int) -> builtins.int:
         r"""
         Number of edges between distinct vertices; use self_loops for equal ends.
+
+        Parameters
+        ----------
+        u : int
+            Index of the first vertex, in `0..n_vertices`.
+        v : int
+            Index of the second vertex, in `0..n_vertices` and different from `u`.
+
+        Raises
+        ------
+        IndexError
+            If `u` or `v` is out of range.
+        ValueError
+            If `u == v`.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def legs(self, vertex: builtins.int) -> list[tuple[_Key, EdgeSignature]]:
         r"""
         Attached external labels and their field/direction at this vertex.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Returns
+        -------
+        list[tuple[hashable or Expression, EdgeSignature]]
+            One `(label, signature)` pair per leg attached to the vertex, with the leg's
+            stub at that vertex.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def edges(self) -> builtins.list[tuple[builtins.int, builtins.int, typing.Optional[EdgeSignature]]]:
         r"""
         Internal edges `(u, v, stub)`; stub is None before its field is assigned.
+
+        `u` and `v` are equal for a self-loop and an outgoing stub makes the edge point
+        from `u` to `v`. From the `Fields` stage on, edges are listed in the order their
+        fields are assigned.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def field(self, edge: builtins.int) -> typing.Optional[Dressed]:
         r"""
         A class or concrete original particle for this edge; None while unassigned.
+
+        A class is not a representative particle: pruning must hold for every particle
+        it may refine to.
+
+        Parameters
+        ----------
+        edge : int
+            Position of the edge in `edges()`. An out-of-range index gives None, as does
+            any index at the `Topology` stage.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def flow(self, edge: builtins.int) -> typing.Optional[Flow]:
         r"""
         Known direction at the edge's first vertex, including during class refinement.
         None denotes an undirected or unassigned edge; field() distinguishes them.
+
+        Parameters
+        ----------
+        edge : int
+            Position of the edge in `edges()`. An out-of-range index gives None, as does
+            any index at the `Topology` stage.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def rules(self, vertex: builtins.int) -> typing.Optional[builtins.list[builtins.int]]:
         r"""
         Exact matching rules once all vertex stubs have fields; otherwise None.
+
+        The rules are those whose stubs equal the vertex's assigned stubs; in a complete
+        diagram this is the single rule of the vertex.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def domains(self, vertex: builtins.int) -> builtins.list[builtins.int]:
         r"""
         Compatible rules in declaration order, including rules for partial assignments.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def order_bounds(self) -> dict[str, tuple[int, int]] | None:
         r"""
         Inclusive named weight bounds once the skeleton is complete and feasible.
+
+        Maps each declared theory weight to the `(low, high)` range its sum over the
+        vertices can still reach; None before the vertex set is final or when a vertex
+        has no possible rule.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def skeleton_id(self) -> tuple[typing.Any, ...] | None:
         r"""
         Stable untyped topology identity; None while edges or external labels are missing.
+
+        The tuple has the same form as `Skeleton.id()`.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def bridges(self) -> builtins.list[tuple[builtins.int, builtins.int, builtins.list[builtins.int]]]:
         r"""
         Bridges with a final side, as `(outside, inside, side_vertices)`.
+
+        The final side contains `inside` and has no open stubs, so no later vertex or
+        edge attaches to it and the bridge stays a bridge. In a complete topology each
+        bridge is listed once per side.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def loops_in(self, side: typing.Sequence[builtins.int]) -> builtins.int:
         r"""
         Independent cycles on a nonempty connected set of vertices.
+
+        Parameters
+        ----------
+        side : list[int]
+            Vertex indices, in `0..n_vertices`, forming a nonempty set connected by the
+            edges placed so far, such as the `side_vertices` of a bridge.
+
+        Raises
+        ------
+        IndexError
+            If a vertex is out of range.
+        ValueError
+            If `side` is empty or not connected by placed edges.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def graph(self) -> Graph:
         r"""
-        Materialize the current state, omitting open slots and using None for unknown keys.
+        Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.
+
+        Edges carry their resolved particle field or None (also for a class), nodes
+        carry their rule once it is unique, and leg half-edges carry their label.
+
+        Raises
+        ------
+        RuntimeError
+            If the view comes from FeynKit generation hooks and is called on a thread
+            other than the one that started the generation; graph snapshots there
+            require `thread_safe=False`.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def complete_graph(self) -> typing.Optional[Graph]:
         r"""
-        Materialize a fully assigned graph; None before the Complete stage.
+        Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.
+
+        The graph has the same data layout as `Diagram.graph()`.
+
+        Raises
+        ------
+        RuntimeError
+            If the view comes from FeynKit generation hooks and is called on a thread
+            other than the one that started the generation; graph snapshots there
+            require `thread_safe=False`.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
 
 @typing.final
@@ -1945,82 +6098,406 @@ class Edge:
     A live edge view whose data and drawing metadata update its graph.
     """
     @property
-    def index(self) -> builtins.int: ...
+    def index(self) -> builtins.int:
+        r"""
+        Position of this edge in `Graph.edges()`.
+
+        Raises `ReferenceError` once the view is stale after a topology transformation.
+        """
     @property
-    def name(self) -> typing.Optional[builtins.str]: ...
+    def name(self) -> typing.Optional[builtins.str]:
+        r"""
+        The edge's unique name, or `None` for an unnamed edge.
+        """
     @property
-    def data(self) -> typing.Any: ...
+    def data(self) -> typing.Any:
+        r"""
+        The edge's Python payload, returned by identity.
+        """
     @data.setter
-    def data(self, value: typing.Any) -> None: ...
+    def data(self, value: typing.Any) -> None:
+        r"""
+        Replace the edge's payload in the owning graph; any Python object is stored by identity.
+
+        Raises `ReferenceError` once the view is stale after a topology transformation.
+        """
     @property
-    def drawing(self) -> EdgeDrawing: ...
+    def drawing(self) -> EdgeDrawing:
+        r"""
+        Live `EdgeDrawing` view; assigning its fields updates the edge in the owning graph.
+
+        The returned view raises `ReferenceError` once the graph's element views go stale.
+        """
     @property
-    def orientation(self) -> Orientation: ...
+    def orientation(self) -> Orientation:
+        r"""
+        Logical direction relative to the source and sink half-edges.
+
+        Change it with `Graph.set_orientation()`.
+        """
     @property
-    def source(self) -> typing.Optional[HalfEdge]: ...
+    def source(self) -> typing.Optional[HalfEdge]:
+        r"""
+        The source half-edge, or `None` for a dangling edge whose only half-edge is a sink.
+        """
     @property
-    def sink(self) -> typing.Optional[HalfEdge]: ...
+    def sink(self) -> typing.Optional[HalfEdge]:
+        r"""
+        The sink half-edge, or `None` for a dangling edge whose only half-edge is a source.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class EdgeDrawing:
     r"""
     Mutable typed drawing metadata for an edge.
+
+    Views read from live graph elements write through to their graph; constructed views are
+    detached. Unset fields read `INHERIT` and leave the decision to `RenderSettings` and the
+    renderer; `None` stores an explicit Typst `none`. Template-specific values belong in
+    `extensions`.
+
+    The native SVG renderer used by `render()` reads only `label`, `placement`, `style` and
+    `label_style`; rendering raises `ValueError` when another field is set. Extension values
+    are attached to the drawn element as JSON inspection details.
     """
     @property
-    def label(self) -> _OptionalStaticContent: ...
+    def label(self) -> _OptionalStaticContent:
+        r"""
+        Visible label content for this edge: text, a `TextLabel`, a `MathSymbol` or Typst
+        module content. It takes precedence over the configured `edge_label`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label.setter
-    def label(self, value: _OptionalStaticContent) -> None: ...
+    def label(self, value: _OptionalStaticContent) -> None:
+        r"""
+        Visible label content for this edge: text, a `TextLabel`, a `MathSymbol` or Typst
+        module content. It takes precedence over the configured `edge_label`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def placement(self) -> _PlacementValue: ...
+    def placement(self) -> _PlacementValue:
+        r"""
+        Layout placement of the edge's control point. `Placement.Start` seeds the layout from
+        the current point. A dictionary may set `x` and `y` (numbers, grouped-coordinate
+        dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets, and
+        the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates layout
+        constraints and `Placement.Start` only seeds them. A bare `Placement.Pin` is rejected
+        because it constrains no coordinate; module values pass through unchanged.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @placement.setter
-    def placement(self, value: _PlacementValue) -> None: ...
+    def placement(self, value: _PlacementValue) -> None:
+        r"""
+        Layout placement of the edge's control point. `Placement.Start` seeds the layout from
+        the current point. A dictionary may set `x` and `y` (numbers, grouped-coordinate
+        dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets, and
+        the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates layout
+        constraints and `Placement.Start` only seeds them. A bare `Placement.Pin` is rejected
+        because it constrains no coordinate; module values pass through unchanged.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def label_position(self) -> _DrawingPoint: ...
+    def label_position(self) -> _DrawingPoint:
+        r"""
+        Explicit edge-label position in graph-layout coordinates, as an `(x, y)` pair, a
+        dictionary with `x` and `y` keys or a module value.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label_position.setter
-    def label_position(self, value: _DrawingPoint) -> None: ...
+    def label_position(self, value: _DrawingPoint) -> None:
+        r"""
+        Explicit edge-label position in graph-layout coordinates, as an `(x, y)` pair, a
+        dictionary with `x` and `y` keys or a module value.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def label_offset(self) -> _OptionalNumber: ...
+    def label_offset(self) -> _OptionalNumber:
+        r"""
+        Signed distance, in graph-layout units, by which the placed label moves away from the
+        edge layout point along their joining direction, or along the edge's left normal when
+        they coincide.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label_offset.setter
-    def label_offset(self, value: _OptionalNumber) -> None: ...
+    def label_offset(self, value: _OptionalNumber) -> None:
+        r"""
+        Signed distance, in graph-layout units, by which the placed label moves away from the
+        edge layout point along their joining direction, or along the edge's left normal when
+        they coincide.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def label_angle(self) -> _DrawingAngle: ...
+    def label_angle(self) -> _DrawingAngle:
+        r"""
+        Edge-label angle, an `Angle` or a number of radians, stored as the edge's
+        `label-angle` statement.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label_angle.setter
-    def label_angle(self, value: _DrawingAngle) -> None: ...
+    def label_angle(self, value: _DrawingAngle) -> None:
+        r"""
+        Edge-label angle, an `Angle` or a number of radians, stored as the edge's
+        `label-angle` statement.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def bend(self) -> _DrawingAngle: ...
+    def bend(self) -> _DrawingAngle:
+        r"""
+        Bend of the edge path at its layout point, an `Angle` or a number of radians. An
+        explicit bend replaces the layout-derived one; it shapes dangling edges, while paired
+        edges follow their endpoint nodes and layout point.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @bend.setter
-    def bend(self, value: _DrawingAngle) -> None: ...
+    def bend(self, value: _DrawingAngle) -> None:
+        r"""
+        Bend of the edge path at its layout point, an `Angle` or a number of radians. An
+        explicit bend replaces the layout-derived one; it shapes dangling edges, while paired
+        edges follow their endpoint nodes and layout point.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def routing(self) -> _RoutingValue: ...
+    def routing(self) -> _RoutingValue:
+        r"""
+        Route construction written to the edge style's `route` key: `Routing.EdgePosition`,
+        `Routing.Direct` (anchored cubic halves without the edge-position Hobby route),
+        `Routing.HobbyThrough` (one Hobby spline through both anchors, their guides and the
+        edge point) or `Routing.StraightThrough` (straight segments through the edge point).
+
+        Reads `INHERIT` while the field is unset.
+        """
     @routing.setter
-    def routing(self, value: _RoutingValue) -> None: ...
+    def routing(self, value: _RoutingValue) -> None:
+        r"""
+        Route construction written to the edge style's `route` key: `Routing.EdgePosition`,
+        `Routing.Direct` (anchored cubic halves without the edge-position Hobby route),
+        `Routing.HobbyThrough` (one Hobby spline through both anchors, their guides and the
+        edge point) or `Routing.StraightThrough` (straight segments through the edge point).
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def minimum_length(self) -> _OptionalInteger: ...
+    def minimum_length(self) -> _OptionalInteger:
+        r"""
+        Minimum rank span of the edge, a non-negative integer, for the `LayoutAlgorithm.Dot`
+        and `LayoutAlgorithm.StableLayered` layouts.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @minimum_length.setter
-    def minimum_length(self, value: _OptionalInteger) -> None: ...
+    def minimum_length(self, value: _OptionalInteger) -> None:
+        r"""
+        Minimum rank span of the edge, a non-negative integer, for the `LayoutAlgorithm.Dot`
+        and `LayoutAlgorithm.StableLayered` layouts.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def same_rank(self) -> _OptionalBoolean: ...
+    def same_rank(self) -> _OptionalBoolean:
+        r"""
+        Whether the `LayoutAlgorithm.Dot` and `LayoutAlgorithm.StableLayered` layouts place the
+        source and sink nodes of this paired edge on the same rank.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @same_rank.setter
-    def same_rank(self, value: _OptionalBoolean) -> None: ...
+    def same_rank(self, value: _OptionalBoolean) -> None:
+        r"""
+        Whether the `LayoutAlgorithm.Dot` and `LayoutAlgorithm.StableLayered` layouts place the
+        source and sink nodes of this paired edge on the same rank.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def style(self) -> _OptionalStyleLayers: ...
+    def style(self) -> _OptionalStyleLayers:
+        r"""
+        Logical-edge style: a style dictionary, a list of style-layer dictionaries or a module
+        function, patching the configured style of both halves. `None` hides the painted edge
+        without changing the topology.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @style.setter
-    def style(self, value: _OptionalStyleLayers) -> None: ...
+    def style(self, value: _OptionalStyleLayers) -> None:
+        r"""
+        Logical-edge style: a style dictionary, a list of style-layer dictionaries or a module
+        function, patching the configured style of both halves. `None` hides the painted edge
+        without changing the topology.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def label_style(self) -> _OptionalStyle: ...
+    def label_style(self) -> _OptionalStyle:
+        r"""
+        Edge-label style dictionary, module value or module function, merged over the
+        configured `edge_label_style` and forwarded to `cetz.draw.content`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label_style.setter
-    def label_style(self, value: _OptionalStyle) -> None: ...
+    def label_style(self, value: _OptionalStyle) -> None:
+        r"""
+        Edge-label style dictionary, module value or module function, merged over the
+        configured `edge_label_style` and forwarded to `cetz.draw.content`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def decoration(self) -> _DrawingDecoration: ...
+    def decoration(self) -> _DrawingDecoration:
+        r"""
+        Decoration of the base style layer: a `Pattern` sets its `pattern`, a style dictionary
+        patches it, and a list creates one patched layer per entry; `None` removes the
+        pattern.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @decoration.setter
-    def decoration(self, value: _DrawingDecoration) -> None: ...
+    def decoration(self, value: _DrawingDecoration) -> None:
+        r"""
+        Decoration of the base style layer: a `Pattern` sets its `pattern`, a style dictionary
+        patches it, and a list creates one patched layer per entry; `None` removes the
+        pattern.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]: ...
+    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]:
+        r"""
+        Template-specific drawing values keyed by name, returned as a detached copy.
+
+        Extensions are copied into the element's Typst data beside the built-in fields,
+        for templates that read additional keys. An unset field reads as an empty
+        dictionary.
+        """
     @extensions.setter
-    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None: ...
+    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None:
+        r"""
+        Replace all template-specific drawing values with a copy of a dictionary.
+
+        Keys must be strings that name neither a built-in field (in its Python or Typst
+        spelling), `shift`, `statements` nor `extensions`; values must be native Typst values.
+        Raises `ValueError` for an invalid or reserved key, `TypeError` for an
+        unsupported value and `ReferenceError` when a live element view is stale.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., label_position: _DrawingPoint = ..., label_offset: _OptionalNumber = ..., label_angle: _DrawingAngle = ..., bend: _DrawingAngle = ..., routing: _RoutingValue = ..., minimum_length: _OptionalInteger = ..., same_rank: _OptionalBoolean = ..., style: _OptionalStyleLayers = ..., label_style: _OptionalStyle = ..., decoration: _DrawingDecoration = ..., extensions: _NativeDict = ...) -> EdgeDrawing: ...
+    def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., label_position: _DrawingPoint = ..., label_offset: _OptionalNumber = ..., label_angle: _DrawingAngle = ..., bend: _DrawingAngle = ..., routing: _RoutingValue = ..., minimum_length: _OptionalInteger = ..., same_rank: _OptionalBoolean = ..., style: _OptionalStyleLayers = ..., label_style: _OptionalStyle = ..., decoration: _DrawingDecoration = ..., extensions: _NativeDict = ...) -> EdgeDrawing:
+        r"""
+        Create detached edge drawing metadata; omitted fields stay unset (`INHERIT`).
+
+        The native SVG renderer used by `render()` reads only `label`, `placement`, `style`
+        and `label_style`; rendering raises `ValueError` when another field is set.
+
+        Parameters
+        ----------
+        label : str, TextLabel, MathSymbol, Typst content, None or INHERIT, optional
+            Visible label content for this edge: text, a `TextLabel`, a `MathSymbol` or
+            Typst module content. It takes precedence over the configured `edge_label`.
+        placement : Placement, dict, Typst value, None or INHERIT, optional
+            Layout placement of the edge's control point. `Placement.Start` seeds the layout
+            from the current point. A dictionary may set `x` and `y` (numbers,
+            grouped-coordinate dictionaries or module values), `ref` (a node index) with
+            `dx` and `dy` offsets, and the modes `mode`, `x-mode` and `y-mode`:
+            `Placement.Pin` makes coordinates layout constraints and `Placement.Start` only
+            seeds them. A bare `Placement.Pin` is rejected because it constrains no
+            coordinate; module values pass through unchanged.
+        label_position : tuple[float, float], list, dict, Typst value, None or INHERIT, optional
+            Explicit edge-label position in graph-layout coordinates, as an `(x, y)` pair, a
+            dictionary with `x` and `y` keys or a module value.
+        label_offset : float, Typst value, None or INHERIT, optional
+            Signed distance, in graph-layout units, by which the placed label moves away
+            from the edge layout point along their joining direction, or along the edge's
+            left normal when they coincide.
+        label_angle : Angle, float, Typst value, None or INHERIT, optional
+            Edge-label angle, an `Angle` or a number of radians, stored as the edge's
+            `label-angle` statement.
+        bend : Angle, float, Typst value, None or INHERIT, optional
+            Bend of the edge path at its layout point, an `Angle` or a number of radians. An
+            explicit bend replaces the layout-derived one; it shapes dangling edges, while
+            paired edges follow their endpoint nodes and layout point.
+        routing : Routing, None or INHERIT, optional
+            Route construction written to the edge style's `route` key:
+            `Routing.EdgePosition`, `Routing.Direct` (anchored cubic halves without the
+            edge-position Hobby route), `Routing.HobbyThrough` (one Hobby spline through
+            both anchors, their guides and the edge point) or `Routing.StraightThrough`
+            (straight segments through the edge point).
+        minimum_length : int, Typst value, None or INHERIT, optional
+            Minimum rank span of the edge, a non-negative integer, for the
+            `LayoutAlgorithm.Dot` and `LayoutAlgorithm.StableLayered` layouts.
+        same_rank : bool, Typst value, None or INHERIT, optional
+            Whether the `LayoutAlgorithm.Dot` and `LayoutAlgorithm.StableLayered` layouts
+            place the source and sink nodes of this paired edge on the same rank.
+        style : dict, list[dict], Typst value or function, None or INHERIT, optional
+            Logical-edge style: a style dictionary, a list of style-layer dictionaries or a
+            module function, patching the configured style of both halves. `None` hides the
+            painted edge without changing the topology.
+        label_style : dict, Typst value or function, None or INHERIT, optional
+            Edge-label style dictionary, module value or module function, merged over the
+            configured `edge_label_style` and forwarded to `cetz.draw.content`.
+        decoration : Pattern, dict, list[dict], Typst function, None or INHERIT, optional
+            Decoration of the base style layer: a `Pattern` sets its `pattern`, a style
+            dictionary patches it, and a list creates one patched layer per entry; `None`
+            removes the pattern.
+        extensions : dict[str, native Typst value], optional
+            Template-specific drawing values copied into the edge's Typst data beside the
+            built-in fields. Keys must not name a built-in field (in its Python or Typst
+            spelling), `shift`, `statements` or `extensions`.
+
+        Raises
+        ------
+        ValueError
+            If a keyword is not a drawing field or an extension key is invalid or reserved.
+        TypeError
+            If a value is not accepted by its field.
+        """
 
 @typing.final
 class EdgeValue:
@@ -2028,12 +6505,32 @@ class EdgeValue:
     Detached edge data and drawing metadata passed across a `DotCodec` boundary.
     """
     @property
-    def data(self) -> typing.Any: ...
+    def data(self) -> typing.Any:
+        r"""
+        The element's arbitrary Python data, kept by identity.
+        """
     @data.setter
-    def data(self, value: typing.Any) -> None: ...
+    def data(self, value: typing.Any) -> None:
+        r"""
+        Replace the element's Python data with any object.
+        """
     @property
-    def drawing(self) -> EdgeDrawing: ...
-    def __new__(cls, *, data: typing.Any = None, drawing: typing.Optional[EdgeDrawing] = None) -> EdgeValue: ...
+    def drawing(self) -> EdgeDrawing:
+        r"""
+        A view of this value's drawing metadata; edits through it change this value.
+        """
+    def __new__(cls, *, data: typing.Any = None, drawing: typing.Optional[EdgeDrawing] = None) -> EdgeValue:
+        r"""
+        Create a detached value for a `DotCodec` callback.
+
+        Parameters
+        ----------
+        data : typing.Any, optional
+            The element's arbitrary Python data, kept by identity. Defaults to None.
+        drawing : EdgeDrawing or None, optional
+            Drawing metadata copied into the value. Defaults to None, meaning no
+            drawing fields are set.
+        """
 
 @typing.final
 class HalfEdge:
@@ -2041,66 +6538,295 @@ class HalfEdge:
     A live half-edge view whose data and drawing metadata update its graph.
     """
     @property
-    def index(self) -> builtins.int: ...
+    def index(self) -> builtins.int:
+        r"""
+        Position of this half-edge in `Graph.half_edges()`.
+
+        Raises `ReferenceError` once the view is stale after a topology transformation.
+        """
     @property
-    def flow(self) -> Flow: ...
+    def flow(self) -> Flow:
+        r"""
+        Whether this half-edge is the source or the sink end of its edge.
+        """
     @property
-    def data(self) -> typing.Any: ...
+    def data(self) -> typing.Any:
+        r"""
+        The half-edge's Python payload, returned by identity.
+        """
     @data.setter
-    def data(self, value: typing.Any) -> None: ...
+    def data(self, value: typing.Any) -> None:
+        r"""
+        Replace the half-edge's payload in the owning graph; any Python object is stored by
+        identity.
+
+        Raises `ReferenceError` once the view is stale after a topology transformation.
+        """
     @property
-    def drawing(self) -> HalfEdgeDrawing: ...
+    def drawing(self) -> HalfEdgeDrawing:
+        r"""
+        Live `HalfEdgeDrawing` view; assigning its fields updates the half-edge in the owning
+        graph.
+
+        The returned view raises `ReferenceError` once the graph's element views go stale.
+        """
     @property
-    def node(self) -> Node: ...
+    def node(self) -> Node:
+        r"""
+        Live view of the node this half-edge is attached to.
+        """
     @property
-    def edge(self) -> Edge: ...
+    def edge(self) -> Edge:
+        r"""
+        Live view of the edge this half-edge belongs to.
+        """
     @property
-    def pair(self) -> typing.Optional[HalfEdge]: ...
+    def pair(self) -> typing.Optional[HalfEdge]:
+        r"""
+        The opposite half-edge of an internal edge, or `None` for a dangling half-edge.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class HalfEdgeDrawing:
     r"""
     Mutable typed drawing metadata for one endpoint of an edge.
+
+    Views read from live graph elements write through to their graph; constructed views are
+    detached. Unset fields read `INHERIT` and leave the decision to `RenderSettings` and the
+    renderer; `None` stores an explicit Typst `none`. Template-specific values belong in
+    `extensions`.
+
+    The native SVG renderer used by `render()` draws no half-edge metadata; rendering raises
+    `ValueError` when a field or extension is set.
     """
     @property
-    def label(self) -> _OptionalStaticContent: ...
+    def label(self) -> _OptionalStaticContent:
+        r"""
+        Label content drawn beside this endpoint near its node: text, a `TextLabel`, a
+        `MathSymbol` or Typst module content.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label.setter
-    def label(self, value: _OptionalStaticContent) -> None: ...
+    def label(self, value: _OptionalStaticContent) -> None:
+        r"""
+        Label content drawn beside this endpoint near its node: text, a `TextLabel`, a
+        `MathSymbol` or Typst module content.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def statement(self) -> _DrawingString: ...
+    def statement(self) -> _DrawingString:
+        r"""
+        Flat DOT endpoint statement, used for example to match dangling half-edges when graphs
+        are joined; a string or module value.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @statement.setter
-    def statement(self, value: _DrawingString) -> None: ...
+    def statement(self, value: _DrawingString) -> None:
+        r"""
+        Flat DOT endpoint statement, used for example to match dangling half-edges when graphs
+        are joined; a string or module value.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def port_label(self) -> _DrawingString: ...
+    def port_label(self) -> _DrawingString:
+        r"""
+        DOT port name of this endpoint (the non-numeric port in `node:port`), a string or
+        module value.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @port_label.setter
-    def port_label(self, value: _DrawingString) -> None: ...
+    def port_label(self, value: _DrawingString) -> None:
+        r"""
+        DOT port name of this endpoint (the non-numeric port in `node:port`), a string or
+        module value.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def compass(self) -> _CompassValue: ...
+    def compass(self) -> _CompassValue:
+        r"""
+        DOT compass point at which this endpoint attaches to its node, a `Compass` value.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @compass.setter
-    def compass(self, value: _CompassValue) -> None: ...
+    def compass(self, value: _CompassValue) -> None:
+        r"""
+        DOT compass point at which this endpoint attaches to its node, a `Compass` value.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def route_points(self) -> _DrawingPoints: ...
+    def route_points(self) -> _DrawingPoints:
+        r"""
+        Interior route points ordered from the node toward the edge layout point, as a sequence
+        of `(x, y)` pairs or dictionaries with `x` and `y` keys, or a module value. The drawn
+        route follows them with a Hobby spline; they are not graph vertices.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @route_points.setter
-    def route_points(self, value: _DrawingPoints) -> None: ...
+    def route_points(self, value: _DrawingPoints) -> None:
+        r"""
+        Interior route points ordered from the node toward the edge layout point, as a sequence
+        of `(x, y)` pairs or dictionaries with `x` and `y` keys, or a module value. The drawn
+        route follows them with a Hobby spline; they are not graph vertices.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def anchor(self) -> _AnchorValue: ...
+    def anchor(self) -> _AnchorValue:
+        r"""
+        Named node-box anchor from which this endpoint is routed, an `Anchor`; `AUTO` keeps the
+        automatic attachment.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @anchor.setter
-    def anchor(self, value: _AnchorValue) -> None: ...
+    def anchor(self, value: _AnchorValue) -> None:
+        r"""
+        Named node-box anchor from which this endpoint is routed, an `Anchor`; `AUTO` keeps the
+        automatic attachment.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def routing(self) -> _RoutingValue: ...
+    def routing(self) -> _RoutingValue:
+        r"""
+        Route construction written to the `route` key of this endpoint's half style:
+        `Routing.EdgePosition`, `Routing.Direct`, `Routing.HobbyThrough` or
+        `Routing.StraightThrough`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @routing.setter
-    def routing(self, value: _RoutingValue) -> None: ...
+    def routing(self, value: _RoutingValue) -> None:
+        r"""
+        Route construction written to the `route` key of this endpoint's half style:
+        `Routing.EdgePosition`, `Routing.Direct`, `Routing.HobbyThrough` or
+        `Routing.StraightThrough`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def style(self) -> _OptionalStyleLayers: ...
+    def style(self) -> _OptionalStyleLayers:
+        r"""
+        Style of this endpoint's half of the edge: a style dictionary, a list of style-layer
+        dictionaries or a module function, applied over the edge-wide and configured endpoint
+        styles.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @style.setter
-    def style(self, value: _OptionalStyleLayers) -> None: ...
+    def style(self, value: _OptionalStyleLayers) -> None:
+        r"""
+        Style of this endpoint's half of the edge: a style dictionary, a list of style-layer
+        dictionaries or a module function, applied over the edge-wide and configured endpoint
+        styles.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]: ...
+    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]:
+        r"""
+        Template-specific drawing values keyed by name, returned as a detached copy.
+
+        Extensions are copied into the element's Typst data beside the built-in fields,
+        for templates that read additional keys. An unset field reads as an empty
+        dictionary.
+        """
     @extensions.setter
-    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None: ...
+    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None:
+        r"""
+        Replace all template-specific drawing values with a copy of a dictionary.
+
+        Keys must be strings that name neither a built-in field (in its Python or Typst
+        spelling) nor `extensions`; unlike node and edge drawings, `statements` is allowed.
+        Values must be native Typst values.
+        Raises `ValueError` for an invalid or reserved key, `TypeError` for an
+        unsupported value and `ReferenceError` when a live element view is stale.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., route_points: _DrawingPoints = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeDrawing: ...
+    def __new__(cls, *, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., route_points: _DrawingPoints = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeDrawing:
+        r"""
+        Create detached half-edge drawing metadata; unset fields stay `INHERIT`.
+
+        The native SVG renderer used by `render()` draws no half-edge metadata; rendering
+        raises `ValueError` when a field or extension is set.
+
+        Parameters
+        ----------
+        label : str, TextLabel, MathSymbol, Typst content, None or INHERIT, optional
+            Label content drawn beside this endpoint near its node: text, a `TextLabel`, a
+            `MathSymbol` or Typst module content.
+        statement : str, Typst value, None or INHERIT, optional
+            Flat DOT endpoint statement, used for example to match dangling half-edges when
+            graphs are joined; a string or module value.
+        port_label : str, Typst value, None or INHERIT, optional
+            DOT port name of this endpoint (the non-numeric port in `node:port`), a string
+            or module value.
+        compass : Compass, None or INHERIT, optional
+            DOT compass point at which this endpoint attaches to its node, a `Compass`
+            value.
+        route_points : sequence of points, Typst value, None or INHERIT, optional
+            Interior route points ordered from the node toward the edge layout point, as a
+            sequence of `(x, y)` pairs or dictionaries with `x` and `y` keys, or a module
+            value. The drawn route follows them with a Hobby spline; they are not graph
+            vertices.
+        anchor : Anchor, AUTO, None or INHERIT, optional
+            Named node-box anchor from which this endpoint is routed, an `Anchor`; `AUTO`
+            keeps the automatic attachment.
+        routing : Routing, None or INHERIT, optional
+            Route construction written to the `route` key of this endpoint's half style:
+            `Routing.EdgePosition`, `Routing.Direct`, `Routing.HobbyThrough` or
+            `Routing.StraightThrough`.
+        style : dict, list[dict], Typst value or function, None or INHERIT, optional
+            Style of this endpoint's half of the edge: a style dictionary, a list of
+            style-layer dictionaries or a module function, applied over the edge-wide and
+            configured endpoint styles.
+        extensions : dict[str, native Typst value], optional
+            Template-specific drawing values copied into the half-edge's Typst data beside
+            the built-in fields. Keys must not name a built-in field (in its Python or Typst
+            spelling) or `extensions`; unlike node and edge drawings, `statements` is
+            allowed.
+
+        Raises
+        ------
+        ValueError
+            If a keyword is not a drawing field or an extension key is invalid or reserved.
+        TypeError
+            If a value is not accepted by its field.
+        """
 
 @typing.final
 class HalfEdgeValue:
@@ -2108,12 +6834,32 @@ class HalfEdgeValue:
     Detached half-edge data and drawing metadata passed across a `DotCodec` boundary.
     """
     @property
-    def data(self) -> typing.Any: ...
+    def data(self) -> typing.Any:
+        r"""
+        The element's arbitrary Python data, kept by identity.
+        """
     @data.setter
-    def data(self, value: typing.Any) -> None: ...
+    def data(self, value: typing.Any) -> None:
+        r"""
+        Replace the element's Python data with any object.
+        """
     @property
-    def drawing(self) -> HalfEdgeDrawing: ...
-    def __new__(cls, *, data: typing.Any = None, drawing: typing.Optional[HalfEdgeDrawing] = None) -> HalfEdgeValue: ...
+    def drawing(self) -> HalfEdgeDrawing:
+        r"""
+        A view of this value's drawing metadata; edits through it change this value.
+        """
+    def __new__(cls, *, data: typing.Any = None, drawing: typing.Optional[HalfEdgeDrawing] = None) -> HalfEdgeValue:
+        r"""
+        Create a detached value for a `DotCodec` callback.
+
+        Parameters
+        ----------
+        data : typing.Any, optional
+            The element's arbitrary Python data, kept by identity. Defaults to None.
+        drawing : HalfEdgeDrawing or None, optional
+            Drawing metadata copied into the value. Defaults to None, meaning no
+            drawing fields are set.
+        """
 
 @typing.final
 class Node:
@@ -2121,62 +6867,294 @@ class Node:
     A live node view whose data and drawing metadata update its graph.
     """
     @property
-    def index(self) -> builtins.int: ...
+    def index(self) -> builtins.int:
+        r"""
+        Position of this node in `Graph.nodes()`.
+
+        Raises `ReferenceError` once the view is stale after a topology transformation.
+        """
     @property
-    def name(self) -> typing.Optional[builtins.str]: ...
+    def name(self) -> typing.Optional[builtins.str]:
+        r"""
+        The node's unique name, or `None` for an unnamed node.
+        """
     @property
-    def data(self) -> typing.Any: ...
+    def data(self) -> typing.Any:
+        r"""
+        The node's Python payload, returned by identity.
+        """
     @data.setter
-    def data(self, value: typing.Any) -> None: ...
+    def data(self, value: typing.Any) -> None:
+        r"""
+        Replace the node's payload in the owning graph; any Python object is stored by identity.
+
+        Raises `ReferenceError` once the view is stale after a topology transformation.
+        """
     @property
-    def drawing(self) -> NodeDrawing: ...
+    def drawing(self) -> NodeDrawing:
+        r"""
+        Live `NodeDrawing` view; assigning its fields updates the node in the owning graph.
+
+        The returned view raises `ReferenceError` once the graph's element views go stale.
+        """
     @property
-    def incidence(self) -> builtins.list[HalfEdge]: ...
+    def incidence(self) -> builtins.list[HalfEdge]:
+        r"""
+        Live views of the half-edges incident to this node, in the node's stored order.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class NodeDrawing:
     r"""
     Mutable typed drawing metadata for a node.
+
+    Views read from live graph elements write through to their graph; constructed views are
+    detached. Unset fields read `INHERIT` and leave the decision to `RenderSettings` and the
+    renderer; `None` stores an explicit Typst `none`. Template-specific values belong in
+    `extensions`.
+
+    The native SVG renderer used by `render()` reads only `label`, `placement`, `style` and
+    `label_style`; rendering raises `ValueError` when another field is set. Extension values
+    are attached to the drawn element as JSON inspection details.
     """
     @property
-    def label(self) -> _OptionalStaticContent: ...
+    def label(self) -> _OptionalStaticContent:
+        r"""
+        Visible label content for this node: text, a `TextLabel`, a `MathSymbol` or Typst
+        module content. It takes precedence over the configured `node_label`; `None` draws the
+        node without a label.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label.setter
-    def label(self, value: _OptionalStaticContent) -> None: ...
+    def label(self, value: _OptionalStaticContent) -> None:
+        r"""
+        Visible label content for this node: text, a `TextLabel`, a `MathSymbol` or Typst
+        module content. It takes precedence over the configured `node_label`; `None` draws the
+        node without a label.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def placement(self) -> _PlacementValue: ...
+    def placement(self) -> _PlacementValue:
+        r"""
+        Layout placement of the node. `Placement.Start` seeds the layout from the node's
+        current position. A dictionary may set `x` and `y` (numbers, grouped-coordinate
+        dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets, and
+        the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates layout
+        constraints and `Placement.Start` only seeds them. A bare `Placement.Pin` is rejected
+        because it constrains no coordinate; module values pass through unchanged.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @placement.setter
-    def placement(self, value: _PlacementValue) -> None: ...
+    def placement(self, value: _PlacementValue) -> None:
+        r"""
+        Layout placement of the node. `Placement.Start` seeds the layout from the node's
+        current position. A dictionary may set `x` and `y` (numbers, grouped-coordinate
+        dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets, and
+        the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates layout
+        constraints and `Placement.Start` only seeds them. A bare `Placement.Pin` is rejected
+        because it constrains no coordinate; module values pass through unchanged.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def shift(self) -> _DrawingPoint: ...
+    def shift(self) -> _DrawingPoint:
+        r"""
+        Offset added to the node's laid-out position, in graph-layout units, as an `(x, y)`
+        pair, a dictionary with `x` and `y` keys or a module value.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @shift.setter
-    def shift(self, value: _DrawingPoint) -> None: ...
+    def shift(self, value: _DrawingPoint) -> None:
+        r"""
+        Offset added to the node's laid-out position, in graph-layout units, as an `(x, y)`
+        pair, a dictionary with `x` and `y` keys or a module value.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def rank(self) -> _OptionalInteger: ...
+    def rank(self) -> _OptionalInteger:
+        r"""
+        Exact non-negative layer for the `LayoutAlgorithm.Dot` and
+        `LayoutAlgorithm.StableLayered` layouts. Nodes with equal ranks share a layer, and
+        larger ranks are placed further along the layout direction.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @rank.setter
-    def rank(self, value: _OptionalInteger) -> None: ...
+    def rank(self, value: _OptionalInteger) -> None:
+        r"""
+        Exact non-negative layer for the `LayoutAlgorithm.Dot` and
+        `LayoutAlgorithm.StableLayered` layouts. Nodes with equal ranks share a layer, and
+        larger ranks are placed further along the layout direction.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def minimum_size(self) -> _OptionalNumber: ...
+    def minimum_size(self) -> _OptionalNumber:
+        r"""
+        Non-negative lower bound, in graph-layout units, on the measured width and height that
+        layered layouts reserve for this node.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @minimum_size.setter
-    def minimum_size(self, value: _OptionalNumber) -> None: ...
+    def minimum_size(self, value: _OptionalNumber) -> None:
+        r"""
+        Non-negative lower bound, in graph-layout units, on the measured width and height that
+        layered layouts reserve for this node.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def maximum_size(self) -> _OptionalNumber: ...
+    def maximum_size(self) -> _OptionalNumber:
+        r"""
+        Non-negative upper bound, in graph-layout units, on the measured width and height that
+        layered layouts reserve for this node. It must not be smaller than `minimum_size`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @maximum_size.setter
-    def maximum_size(self, value: _OptionalNumber) -> None: ...
+    def maximum_size(self, value: _OptionalNumber) -> None:
+        r"""
+        Non-negative upper bound, in graph-layout units, on the measured width and height that
+        layered layouts reserve for this node. It must not be smaller than `minimum_size`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def style(self) -> _OptionalStyle: ...
+    def style(self) -> _OptionalStyle:
+        r"""
+        Node style dictionary, module value or module function, layered over the configured
+        `node_style`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @style.setter
-    def style(self, value: _OptionalStyle) -> None: ...
+    def style(self, value: _OptionalStyle) -> None:
+        r"""
+        Node style dictionary, module value or module function, layered over the configured
+        `node_style`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def label_style(self) -> _OptionalStyle: ...
+    def label_style(self) -> _OptionalStyle:
+        r"""
+        Node-label style dictionary, module value or module function, merged over the
+        configured `node_label_style` and forwarded to `cetz.draw.content`.
+
+        Reads `INHERIT` while the field is unset.
+        """
     @label_style.setter
-    def label_style(self, value: _OptionalStyle) -> None: ...
+    def label_style(self, value: _OptionalStyle) -> None:
+        r"""
+        Node-label style dictionary, module value or module function, merged over the
+        configured `node_label_style` and forwarded to `cetz.draw.content`.
+
+        Assigning validates and copies the value; `INHERIT` unsets the field.
+        Raises `TypeError` or `ValueError` for a rejected value and
+        `ReferenceError` when a live element view is stale after a topology
+        transformation.
+        """
     @property
-    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]: ...
+    def extensions(self) -> builtins.dict[builtins.str, _NativeValue]:
+        r"""
+        Template-specific drawing values keyed by name, returned as a detached copy.
+
+        Extensions are copied into the element's Typst data beside the built-in fields,
+        for templates that read additional keys. An unset field reads as an empty
+        dictionary.
+        """
     @extensions.setter
-    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None: ...
+    def extensions(self, value: builtins.dict[builtins.str, _NativeValue]) -> None:
+        r"""
+        Replace all template-specific drawing values with a copy of a dictionary.
+
+        Keys must be strings that name neither a built-in field (in its Python or Typst
+        spelling), `statements` nor `extensions`; values must be native Typst values.
+        Raises `ValueError` for an invalid or reserved key, `TypeError` for an
+        unsupported value and `ReferenceError` when a live element view is stale.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., shift: _DrawingPoint = ..., rank: _OptionalInteger = ..., minimum_size: _OptionalNumber = ..., maximum_size: _OptionalNumber = ..., style: _OptionalStyle = ..., label_style: _OptionalStyle = ..., extensions: _NativeDict = ...) -> NodeDrawing: ...
+    def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., shift: _DrawingPoint = ..., rank: _OptionalInteger = ..., minimum_size: _OptionalNumber = ..., maximum_size: _OptionalNumber = ..., style: _OptionalStyle = ..., label_style: _OptionalStyle = ..., extensions: _NativeDict = ...) -> NodeDrawing:
+        r"""
+        Create detached node drawing metadata; omitted fields stay unset (`INHERIT`).
+
+        The native SVG renderer used by `render()` reads only `label`, `placement`, `style`
+        and `label_style`; rendering raises `ValueError` when another field is set.
+
+        Parameters
+        ----------
+        label : str, TextLabel, MathSymbol, Typst content, None or INHERIT, optional
+            Visible label content for this node: text, a `TextLabel`, a `MathSymbol` or
+            Typst module content. It takes precedence over the configured `node_label`;
+            `None` draws the node without a label.
+        placement : Placement, dict, Typst value, None or INHERIT, optional
+            Layout placement of the node. `Placement.Start` seeds the layout from the node's
+            current position. A dictionary may set `x` and `y` (numbers, grouped-coordinate
+            dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets,
+            and the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates
+            layout constraints and `Placement.Start` only seeds them. A bare `Placement.Pin`
+            is rejected because it constrains no coordinate; module values pass through
+            unchanged.
+        shift : tuple[float, float], list, dict, Typst value, None or INHERIT, optional
+            Offset added to the node's laid-out position, in graph-layout units, as an
+            `(x, y)` pair, a dictionary with `x` and `y` keys or a module value.
+        rank : int, Typst value, None or INHERIT, optional
+            Exact non-negative layer for the `LayoutAlgorithm.Dot` and
+            `LayoutAlgorithm.StableLayered` layouts. Nodes with equal ranks share a layer,
+            and larger ranks are placed further along the layout direction.
+        minimum_size : float, Typst value, None or INHERIT, optional
+            Non-negative lower bound, in graph-layout units, on the measured width and
+            height that layered layouts reserve for this node.
+        maximum_size : float, Typst value, None or INHERIT, optional
+            Non-negative upper bound, in graph-layout units, on the measured width and
+            height that layered layouts reserve for this node. It must not be smaller than
+            `minimum_size`.
+        style : dict, Typst value or function, None or INHERIT, optional
+            Node style dictionary, module value or module function, layered over the
+            configured `node_style`.
+        label_style : dict, Typst value or function, None or INHERIT, optional
+            Node-label style dictionary, module value or module function, merged over the
+            configured `node_label_style` and forwarded to `cetz.draw.content`.
+        extensions : dict[str, native Typst value], optional
+            Template-specific drawing values copied into the node's Typst data beside the
+            built-in fields. Keys must not name a built-in field (in its Python or Typst
+            spelling), `statements` or `extensions`.
+
+        Raises
+        ------
+        ValueError
+            If a keyword is not a drawing field or an extension key is invalid or reserved.
+        TypeError
+            If a value is not accepted by its field.
+        """
 
 @typing.final
 class NodeValue:
@@ -2184,93 +7162,375 @@ class NodeValue:
     Detached node data and drawing metadata passed across a `DotCodec` boundary.
     """
     @property
-    def data(self) -> typing.Any: ...
+    def data(self) -> typing.Any:
+        r"""
+        The element's arbitrary Python data, kept by identity.
+        """
     @data.setter
-    def data(self, value: typing.Any) -> None: ...
+    def data(self, value: typing.Any) -> None:
+        r"""
+        Replace the element's Python data with any object.
+        """
     @property
-    def drawing(self) -> NodeDrawing: ...
-    def __new__(cls, *, data: typing.Any = None, drawing: typing.Optional[NodeDrawing] = None) -> NodeValue: ...
+    def drawing(self) -> NodeDrawing:
+        r"""
+        A view of this value's drawing metadata; edits through it change this value.
+        """
+    def __new__(cls, *, data: typing.Any = None, drawing: typing.Optional[NodeDrawing] = None) -> NodeValue:
+        r"""
+        Create a detached value for a `DotCodec` callback.
+
+        Parameters
+        ----------
+        data : typing.Any, optional
+            The element's arbitrary Python data, kept by identity. Defaults to None.
+        drawing : NodeDrawing or None, optional
+            Drawing metadata copied into the value. Defaults to None, meaning no
+            drawing fields are set.
+        """
 
 @typing.final
 class SkeletonView:
     r"""
-    An untyped topology, borrowed during a callback or retained as compact owned data.
+    An untyped diagram topology.
     """
     @property
-    def stage(self) -> GenerationStage: ...
+    def stage(self) -> GenerationStage:
+        r"""
+        How far this view has been built: topology, partial fields, or complete.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
     def loop_order(self) -> builtins.int:
         r"""
         The loop order being generated.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     @property
-    def n_vertices(self) -> builtins.int: ...
+    def n_vertices(self) -> builtins.int:
+        r"""
+        Number of vertices placed so far.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
     def loops(self) -> builtins.int:
         r"""
         Independent cycles of the edges placed so far.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     @property
-    def unplaced_legs(self) -> builtins.int: ...
+    def unplaced_legs(self) -> builtins.int:
+        r"""
+        External legs not attached to a vertex yet; zero from the `Fields` stage on.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
-    def is_topology_complete(self) -> builtins.bool: ...
+    def is_topology_complete(self) -> builtins.bool:
+        r"""
+        Whether every vertex, edge and leg is placed, leaving no open stubs and no
+        unattached legs; always true from the `Fields` stage on.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     @property
-    def is_complete(self) -> builtins.bool: ...
-    def degree(self, vertex: builtins.int) -> builtins.int: ...
-    def open_stubs(self, vertex: builtins.int) -> builtins.int: ...
-    def self_loops(self, vertex: builtins.int) -> builtins.int: ...
+    def is_complete(self) -> builtins.bool:
+        r"""
+        Whether this is a complete diagram: every edge carries a field and every vertex a
+        rule.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
+    def degree(self, vertex: builtins.int) -> builtins.int:
+        r"""
+        Number of stubs of a vertex, fixed by its degree when it was placed.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
+    def open_stubs(self, vertex: builtins.int) -> builtins.int:
+        r"""
+        Stubs of a vertex not yet taken by an edge or a leg; zero from the `Fields` stage
+        on.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
+    def self_loops(self, vertex: builtins.int) -> builtins.int:
+        r"""
+        Number of self-loop edges at a vertex.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
+        """
     def multiplicity(self, u: builtins.int, v: builtins.int) -> builtins.int:
         r"""
         Number of edges between distinct vertices; use self_loops for equal ends.
+
+        Parameters
+        ----------
+        u : int
+            Index of the first vertex, in `0..n_vertices`.
+        v : int
+            Index of the second vertex, in `0..n_vertices` and different from `u`.
+
+        Raises
+        ------
+        IndexError
+            If `u` or `v` is out of range.
+        ValueError
+            If `u == v`.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def legs(self, vertex: builtins.int) -> list[tuple[_Key, EdgeSignature]]:
         r"""
         Attached external labels and their field/direction at this vertex.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Returns
+        -------
+        list[tuple[hashable or Expression, EdgeSignature]]
+            One `(label, signature)` pair per leg attached to the vertex, with the leg's
+            stub at that vertex.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def edges(self) -> builtins.list[tuple[builtins.int, builtins.int, typing.Optional[EdgeSignature]]]:
         r"""
         Internal edges `(u, v, stub)`; stub is None before its field is assigned.
+
+        `u` and `v` are equal for a self-loop and an outgoing stub makes the edge point
+        from `u` to `v`. From the `Fields` stage on, edges are listed in the order their
+        fields are assigned.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def field(self, edge: builtins.int) -> typing.Optional[Dressed]:
         r"""
         A class or concrete original particle for this edge; None while unassigned.
+
+        A class is not a representative particle: pruning must hold for every particle
+        it may refine to.
+
+        Parameters
+        ----------
+        edge : int
+            Position of the edge in `edges()`. An out-of-range index gives None, as does
+            any index at the `Topology` stage.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def flow(self, edge: builtins.int) -> typing.Optional[Flow]:
         r"""
         Known direction at the edge's first vertex, including during class refinement.
         None denotes an undirected or unassigned edge; field() distinguishes them.
+
+        Parameters
+        ----------
+        edge : int
+            Position of the edge in `edges()`. An out-of-range index gives None, as does
+            any index at the `Topology` stage.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def rules(self, vertex: builtins.int) -> typing.Optional[builtins.list[builtins.int]]:
         r"""
         Exact matching rules once all vertex stubs have fields; otherwise None.
+
+        The rules are those whose stubs equal the vertex's assigned stubs; in a complete
+        diagram this is the single rule of the vertex.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def domains(self, vertex: builtins.int) -> builtins.list[builtins.int]:
         r"""
         Compatible rules in declaration order, including rules for partial assignments.
+
+        Parameters
+        ----------
+        vertex : int
+            Vertex index in `0..n_vertices`; vertex numbers are kept by every refinement
+            of a state.
+
+        Raises
+        ------
+        IndexError
+            If `vertex` is out of range.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def order_bounds(self) -> dict[str, tuple[int, int]] | None:
         r"""
         Inclusive named weight bounds once the skeleton is complete and feasible.
+
+        Maps each declared theory weight to the `(low, high)` range its sum over the
+        vertices can still reach; None before the vertex set is final or when a vertex
+        has no possible rule.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def skeleton_id(self) -> tuple[typing.Any, ...] | None:
         r"""
         Stable untyped topology identity; None while edges or external labels are missing.
+
+        The tuple has the same form as `Skeleton.id()`.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def bridges(self) -> builtins.list[tuple[builtins.int, builtins.int, builtins.list[builtins.int]]]:
         r"""
         Bridges with a final side, as `(outside, inside, side_vertices)`.
+
+        The final side contains `inside` and has no open stubs, so no later vertex or
+        edge attaches to it and the bridge stays a bridge. In a complete topology each
+        bridge is listed once per side.
+
+        Raises
+        ------
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def loops_in(self, side: typing.Sequence[builtins.int]) -> builtins.int:
         r"""
         Independent cycles on a nonempty connected set of vertices.
+
+        Parameters
+        ----------
+        side : list[int]
+            Vertex indices, in `0..n_vertices`, forming a nonempty set connected by the
+            edges placed so far, such as the `side_vertices` of a bridge.
+
+        Raises
+        ------
+        IndexError
+            If a vertex is out of range.
+        ValueError
+            If `side` is empty or not connected by placed edges.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def graph(self) -> Graph:
         r"""
-        Materialize the current state, omitting open slots and using None for unknown keys.
+        Build a `Graph` of the current partial state, omitting open slots and using `None` for unassigned labels.
+
+        Edges carry their resolved particle field or None (also for a class), nodes
+        carry their rule once it is unique, and leg half-edges carry their label.
+
+        Raises
+        ------
+        RuntimeError
+            If the view comes from FeynKit generation hooks and is called on a thread
+            other than the one that started the generation; graph snapshots there
+            require `thread_safe=False`.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
     def complete_graph(self) -> typing.Optional[Graph]:
         r"""
-        Materialize a fully assigned graph; None before the Complete stage.
+        Build a full `Graph` once generation reaches the complete stage, or return `None` earlier.
+
+        The graph has the same data layout as `Diagram.graph()`.
+
+        Raises
+        ------
+        RuntimeError
+            If the view comes from FeynKit generation hooks and is called on a thread
+            other than the one that started the generation; graph snapshots there
+            require `thread_safe=False`.
+        ReferenceError
+            If a callback view is used after its callback returned.
         """
 
 @typing.final
@@ -2278,7 +7538,55 @@ class Query:
     r"""
     A request snapshot. Later edits to the supplied Legs do not change it.
     """
-    def __new__(cls, legs: Legs, *, loops: int | range | None = None, structure: typing.Optional[Structure] = None, classes: typing.Optional[Classes] = None, weights: dict[str, tuple[int | None, int | None]] | None = None, counts: typing.Sequence[tuple[Countable, tuple[int | None, int | None]]] | None = None, prune_skeletons: typing.Callable[[SkeletonView], bool] | None = None, prune_dressings: typing.Callable[[DressingView], bool] | None = None, select: typing.Callable[[GenerationDiagramView], bool] | None = None) -> Query: ...
+    def __new__(cls, legs: Legs, *, loops: int | range | None = None, structure: typing.Optional[Structure] = None, classes: typing.Optional[Classes] = None, weights: dict[str, tuple[int | None, int | None]] | None = None, counts: typing.Sequence[tuple[Countable, tuple[int | None, int | None]]] | None = None, prune_skeletons: typing.Callable[[SkeletonView], bool] | None = None, prune_dressings: typing.Callable[[DressingView], bool] | None = None, select: typing.Callable[[GenerationDiagramView], bool] | None = None) -> Query:
+        r"""
+        Snapshot a generation request; compile it against a theory with `Plan(theory, query)`.
+
+        Parameters
+        ----------
+        legs : Legs
+            External slots. They are copied, so later edits to this `Legs` do not change the
+            request.
+        loops : int or range or None
+            Non-negative loop orders to generate: an `int` selects exactly that order and a
+            `range` with step 1 selects its orders (`range(0, 2)` is tree level and one loop).
+            `None` (the default) leaves the loop order unbounded, which then needs
+            `Structure(max_vertices=...)`.
+        structure : Structure or None
+            Topology restrictions. `None` (the default) is `Structure()`: any bridges, no
+            self-loops, no zero-flow edges and no vertex bound.
+        classes : Classes or None
+            Flavour refinement policy. `None` (the default) is `Classes.auto()`.
+        weights : dict[str, tuple[int or None, int or None]] or None
+            Inclusive bounds `(low, high)` on the sum over a diagram's vertices of each named
+            theory weight column; `None` leaves that side unbounded. Names must be declared in
+            the theory's `weights`. `None` (the default) adds no weight bounds.
+        counts : Sequence[tuple[Countable, tuple[int or None, int or None]]] or None
+            Inclusive bounds `(low, high)` on each `Countable`; `None` leaves that side
+            unbounded. At most 64 propagator, chord and closed-line counts are supported.
+            `None` (the default) adds no count bounds.
+        prune_skeletons : Callable[[SkeletonView], bool] or None
+            Predicate called on partial and complete untyped topologies; returning `False` prunes
+            the topology and all its extensions, `True` keeps it. It must be hereditary: once it
+            rejects a state it must reject every refinement of that state.
+        prune_dressings : Callable[[DressingView], bool] or None
+            Predicate called on partial and complete field and rule assignments of a complete
+            topology; returning `False` prunes the assignment, `True` keeps it. It must be
+            hereditary in the same sense as `prune_skeletons`.
+        select : Callable[[GenerationDiagramView], bool] or None
+            Final predicate on fully assigned diagrams; returning `True` keeps the diagram. It
+            may be arbitrary and does not change which skeletons `Plan.skeletons` streams.
+
+        Raises
+        ------
+        TypeError
+            If `loops` is a `bool`, neither an `int` nor a `range`, or a supplied hook is not
+            callable.
+        OverflowError
+            If `loops` is a negative `int`.
+        ValueError
+            If `loops` is a `range` with a negative endpoint or a step other than 1.
+        """
 
 @typing.final
 class Ratio:
@@ -2286,10 +7594,45 @@ class Ratio:
     A Typst ratio expressed in percent.
     """
     @property
-    def percent(self) -> builtins.float: ...
-    def __new__(cls, percent: builtins.float) -> Ratio: ...
+    def percent(self) -> builtins.float:
+        r"""
+        Ratio in percent, so `50.0` means Typst `50%`.
+        """
+    def __new__(cls, percent: builtins.float) -> Ratio:
+        r"""
+        Create a ratio from a percentage, such as `50` for Typst `50%`.
+
+        Parameters
+        ----------
+        percent : float
+            Ratio in percent. It must be finite and may be negative or exceed 100.
+
+        Raises
+        ------
+        ValueError
+            If `percent` is not finite.
+        """
     @staticmethod
-    def from_fraction(value: builtins.float) -> Ratio: ...
+    def from_fraction(value: builtins.float) -> Ratio:
+        r"""
+        Create a ratio from a fraction, where `1.0` is `100%`.
+
+        Parameters
+        ----------
+        value : float
+            Fraction of the whole; it is multiplied by 100 to give the percentage. It must be
+            finite.
+
+        Returns
+        -------
+        Ratio
+            The ratio `value * 100` percent.
+
+        Raises
+        ------
+        ValueError
+            If `value` is not finite.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -2297,7 +7640,22 @@ class RelativeLength:
     r"""
     A sum of a Typst ratio and length.
     """
-    def __new__(cls, ratio: typing.Optional[Ratio] = None, length: typing.Optional[Length] = None) -> RelativeLength: ...
+    def __new__(cls, ratio: typing.Optional[Ratio] = None, length: typing.Optional[Length] = None) -> RelativeLength:
+        r"""
+        Create the Typst relative length `ratio + length`.
+
+        Parameters
+        ----------
+        ratio : Ratio or None, optional
+            Part relative to the containing size; `None` omits it.
+        length : Length or None, optional
+            Absolute part; `None` omits it.
+
+        Raises
+        ------
+        ValueError
+            If both `ratio` and `length` are `None`.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -2306,28 +7664,123 @@ class RenderSettings:
     Complete typed rendering configuration.
     """
     @property
-    def title(self) -> _AutoOptionalStaticContent: ...
+    def title(self) -> _AutoOptionalStaticContent:
+        r"""
+        Title drawn above the diagram: static content, `None` (no title) or `AUTO`.
+        Reads `INHERIT` while unset.
+        """
     @title.setter
-    def title(self, value: _AutoOptionalStaticContent) -> None: ...
+    def title(self, value: _AutoOptionalStaticContent) -> None:
+        r"""
+        Set the diagram title: text, a `TextLabel`, a `MathSymbol`, Typst content, `None` or
+        `AUTO`. `INHERIT` unsets it. Raises `TypeError` for any other value.
+        """
     @property
-    def style(self) -> _RenderStyle: ...
+    def style(self) -> _RenderStyle:
+        r"""
+        Graph style options as a `GraphStyleOptions` copy, `None`, or `INHERIT` while
+        unset.
+        """
     @style.setter
-    def style(self, value: _RenderStyle) -> None: ...
+    def style(self, value: _RenderStyle) -> None:
+        r"""
+        Set the graph style options: a `GraphStyleOptions`, a dictionary of its keyword
+        arguments, or `None`. `INHERIT` unsets them. Raises `TypeError` for any other value
+        or for an invalid option, and `ValueError` for an option value outside its range.
+        """
     @property
-    def layouts(self) -> _RenderLayouts: ...
+    def layouts(self) -> _RenderLayouts:
+        r"""
+        Layout passes as a `LayoutSettings` copy, `None`, or `INHERIT` while unset.
+        """
     @layouts.setter
-    def layouts(self, value: _RenderLayouts) -> None: ...
+    def layouts(self, value: _RenderLayouts) -> None:
+        r"""
+        Set the layout passes: a `LayoutSettings`, a dictionary of its keyword arguments
+        (one pass), or `None`. `INHERIT` unsets them. In Typst output `None` runs no layout
+        pass; the native SVG renderer used by `render()` then runs its default ImPrEd pass, as
+        when unset. Raises `TypeError` for any other value or for an invalid option, and
+        `ValueError` for an option value outside its range.
+        """
     @property
-    def drawing(self) -> _RenderDrawing: ...
+    def drawing(self) -> _RenderDrawing:
+        r"""
+        Drawing options as a `DrawOptions` copy, `None`, or `INHERIT` while unset.
+        """
     @drawing.setter
-    def drawing(self, value: _RenderDrawing) -> None: ...
+    def drawing(self, value: _RenderDrawing) -> None:
+        r"""
+        Set the drawing options: a `DrawOptions`, a dictionary of its keyword arguments, or
+        `None`. `INHERIT` unsets them. Raises `TypeError` for any other value or for an
+        invalid option, and `ValueError` for an option value outside its range.
+        """
     @property
-    def selectors(self) -> _RenderSelectors: ...
+    def selectors(self) -> _RenderSelectors:
+        r"""
+        Drawing selectors as a `DrawingSelectors` copy, `None` when all four selectors
+        are `None`, or `INHERIT` while all four are unset.
+        """
     @selectors.setter
-    def selectors(self, value: _RenderSelectors) -> None: ...
-    def overlay(self, overlay: RenderSettings) -> RenderSettings: ...
+    def selectors(self, value: _RenderSelectors) -> None:
+        r"""
+        Set the drawing selectors: a `DrawingSelectors`, or `None` to set all four to
+        `None`. `INHERIT` unsets all four. Raises `TypeError` for any other value.
+        """
+    def overlay(self, overlay: RenderSettings) -> RenderSettings:
+        r"""
+        Return a copy of these settings with `overlay` applied on top.
+
+        Settings that are `INHERIT` in `overlay` keep their value from `self`. Otherwise the
+        overlay value replaces this one, except that when both `style` or both `drawing` hold
+        options, the options merge field by field. `layouts` is replaced as a whole, and each
+        of the four selectors is overlaid separately.
+
+        Parameters
+        ----------
+        overlay : RenderSettings
+            Settings applied on top of `self`.
+
+        Returns
+        -------
+        RenderSettings
+            The merged settings; neither input is modified.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, title: _AutoOptionalStaticContent = ..., style: _RenderStyle = ..., layouts: _RenderLayouts = ..., drawing: _RenderDrawing = ..., selectors: _RenderSelectors = ...) -> RenderSettings: ...
+    def __new__(cls, *, title: _AutoOptionalStaticContent = ..., style: _RenderStyle = ..., layouts: _RenderLayouts = ..., drawing: _RenderDrawing = ..., selectors: _RenderSelectors = ...) -> RenderSettings:
+        r"""
+        Create rendering settings; omitted settings stay unset (`INHERIT`).
+
+        Unset settings fall back to the base settings they are overlaid on; see `overlay`.
+
+        Parameters
+        ----------
+        title : str, TextLabel, MathSymbol, Typst content, None, AUTO or INHERIT, optional
+            Title drawn above the diagram; `None` draws none. The native SVG renderer also
+            draws no title for `AUTO`. `INHERIT` (the default) leaves it unset.
+        style : GraphStyleOptions, dict, None or INHERIT, optional
+            Graph style options; a dictionary is passed to `GraphStyleOptions`. `INHERIT`
+            (the default) leaves it unset.
+        layouts : LayoutSettings, dict, None or INHERIT, optional
+            Layout passes; a dictionary is passed to `LayoutSettings` as one pass. In Typst
+            output `None` runs no layout pass, so nodes keep their stored positions. The
+            native SVG renderer used by `render()` cannot skip layout: for `None` it runs its
+            default ImPrEd pass, as when `layouts` is unset. `INHERIT` (the default) leaves
+            it unset.
+        drawing : DrawOptions, dict, None or INHERIT, optional
+            Drawing options; a dictionary is passed to `DrawOptions`. `INHERIT` (the
+            default) leaves it unset.
+        selectors : DrawingSelectors, None or INHERIT, optional
+            Per-render drawing callbacks; `None` disables all four selectors. `INHERIT` (the
+            default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a setting, a value has the wrong type, or a dictionary
+            contains an invalid option.
+        ValueError
+            If a dictionary option value is outside its range.
+        """
 
 @typing.final
 class Run:
@@ -2336,14 +7789,47 @@ class Run:
     using this Run; callbacks are invoked on the Python thread advancing the execution.
     """
     @property
-    def cancelled(self) -> builtins.bool: ...
+    def cancelled(self) -> builtins.bool:
+        r"""
+        Whether `cancel()` has been called on this `Run`.
+        """
     @property
     def callback_round_trips(self) -> builtins.int:
         r"""
         Number of outer predicate-batch dispatches across executions using this Run.
         """
-    def __new__(cls, *, parallel: builtins.bool = False, check_heredity: builtins.bool = False, progress: typing.Callable[[Progress], bool] | None = None) -> Run: ...
-    def cancel(self) -> None: ...
+    def __new__(cls, *, parallel: builtins.bool = False, check_heredity: builtins.bool = False, progress: typing.Callable[[Progress], bool] | None = None) -> Run:
+        r"""
+        Create execution controls to pass to `Plan.count`, `Plan.diagrams` or `Plan.skeletons`.
+
+        Parameters
+        ----------
+        parallel : bool
+            Search independent subtrees on several threads. Output order is the same as
+            for a sequential run; builds without threads (such as WebAssembly) stay sequential.
+            Defaults to `False`.
+        check_heredity : bool
+            Continue searching past states rejected by `prune_skeletons` or `prune_dressings`
+            and raise `RuntimeError` if the same hook later accepts a refinement of a rejected
+            state. Built-in restrictions still prune. Defaults to `False`.
+        progress : Callable[[Progress], bool] or None
+            Called on the Python thread advancing the execution whenever its totals change at a
+            committed output boundary. Returning `False` stops the execution after the output
+            already counted at that notification. `None` (the default) reports no progress.
+
+        Raises
+        ------
+        TypeError
+            If `progress` is not callable.
+        """
+    def cancel(self) -> None:
+        r"""
+        Request cancellation of every execution using this `Run`.
+
+        Executions stop at their next cancellation check, between individual predicate calls or
+        after a batch; streams then end with `aborted` set and counts report `complete=False`.
+        Cancellation cannot be undone; create a new `Run` for further executions.
+        """
 
 @typing.final
 class Skeleton:
@@ -2351,11 +7837,56 @@ class Skeleton:
     An immutable compact skeleton and its originating plan, independent of its source iterator.
     """
     @property
-    def loops(self) -> builtins.int: ...
-    def automorphisms(self) -> builtins.int: ...
-    def graph(self) -> Graph: ...
-    def id(self) -> tuple[typing.Any, ...]: ...
-    def view(self) -> SkeletonView: ...
+    def loops(self) -> builtins.int:
+        r"""
+        Loop order of this skeleton.
+        """
+    def automorphisms(self) -> builtins.int:
+        r"""
+        Order of the half-edge automorphism group of this untyped skeleton.
+
+        It permutes vertices, identical legs and parallel edges, and swaps the ends of
+        self-loops; fields are not yet assigned.
+
+        Raises
+        ------
+        OverflowError
+            If the group order is `2**128` or more, beyond the largest representable order
+            `2**128 - 1`.
+        """
+    def graph(self) -> Graph:
+        r"""
+        Build a new `Graph` from this skeleton.
+
+        Edge data is `None` because no field is assigned yet; external legs are dangling
+        half-edges whose data is the leg label, and paired half-edges carry `None`.
+
+        Raises
+        ------
+        ReferenceError
+            If the skeleton was cleared by garbage collection.
+        """
+    def id(self) -> tuple[typing.Any, ...]:
+        r"""
+        Stable, hashable identity of this untyped topology.
+
+        The tuple holds the canonical words and node, edge and half-edge key tables of the
+        skeleton's canonical form, so isomorphic skeletons have equal ids.
+
+        Raises
+        ------
+        ReferenceError
+            If the skeleton was cleared by garbage collection.
+        """
+    def view(self) -> SkeletonView:
+        r"""
+        Return an owned, read-only `SkeletonView` of this topology that never expires.
+
+        Raises
+        ------
+        ReferenceError
+            If the skeleton was cleared by garbage collection.
+        """
     def diagrams(self) -> Diagrams:
         r"""
         Start fresh decoration without repeating topology search, using this execution's hooks.
@@ -2367,7 +7898,11 @@ class Skeletons:
     Complete untyped skeletons, streamed without decorating them.
     """
     @property
-    def aborted(self) -> builtins.bool: ...
+    def aborted(self) -> builtins.bool:
+        r"""
+        Whether the execution was stopped early by cancellation, a progress veto or an error,
+        rather than exhausting the search.
+        """
     def __iter__(self) -> Skeletons: ...
     def __next__(self) -> Skeleton: ...
 
@@ -2377,24 +7912,102 @@ class Stroke:
     A typed Typst stroke dictionary.
     """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, *, paint: _OptionalPaint = ..., thickness: _OptionalLengthValue = ..., cap: _OptionalStrokeCap = ..., join: _OptionalStrokeJoin = ..., dash: _OptionalDashValue = ..., miter_limit: _Number = ...) -> Stroke: ...
+    def __new__(cls, *, paint: _OptionalPaint = ..., thickness: _OptionalLengthValue = ..., cap: _OptionalStrokeCap = ..., join: _OptionalStrokeJoin = ..., dash: _OptionalDashValue = ..., miter_limit: _Number = ...) -> Stroke:
+        r"""
+        Create a typed Typst stroke from the given fields; omitted fields stay unset.
+
+        The native SVG renderer reads only `paint` (a `Color`), `thickness` (a number or an
+        absolute length, taken in points) and a `dash` of `DashPattern.Solid`,
+        `DashPattern.Dotted` or `DashPattern.Dashed`; rendering raises `ValueError` for a
+        stroke that sets anything else.
+
+        Parameters
+        ----------
+        paint : Color, Typst value, None or INHERIT, optional
+            Color of the line; `None` writes Typst `none`. `INHERIT` (the default) leaves it
+            unset.
+        thickness : float, Length, Ratio, RelativeLength, None or INHERIT, optional
+            Line width, or a Typst module value. A number or absolute length must not be
+            negative. `INHERIT` (the default) leaves it unset.
+        cap : StrokeCap, Typst value, None or INHERIT, optional
+            Shape drawn at the ends of open lines. `INHERIT` (the default) leaves it unset.
+        join : StrokeJoin, Typst value, None or INHERIT, optional
+            Shape drawn where line segments meet. `INHERIT` (the default) leaves it unset.
+        dash : Dash, Typst value, None or INHERIT, optional
+            Dash pattern of the line. `INHERIT` (the default) leaves it unset.
+        miter_limit : float, Typst value or INHERIT, optional
+            Non-negative limit, written to Typst's `miter-limit`, above which a sharp
+            `miter` join is drawn beveled instead; larger values keep sharper corners
+            mitered. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a stroke field or a value has the wrong type, including a
+            negative `miter_limit`.
+        ValueError
+            If `thickness` is negative.
+        """
 
 @typing.final
 class Structure:
     r"""
-    Restrictions decided by topology alone. Defaults are the native Structure defaults.
+    Restrictions on the shape of the generated graphs, independent of which fields they carry.
+
+    `Structure()` allows any number of bridges but no self-loops and no zero-flow edges, and
+    sets no vertex bound beyond the one implied by the loop order.
     """
     @property
-    def bridges(self) -> Bridges: ...
+    def bridges(self) -> Bridges:
+        r"""
+        The bridge (one-particle reducibility) policy.
+        """
     @property
-    def self_loops(self) -> builtins.bool: ...
+    def self_loops(self) -> builtins.bool:
+        r"""
+        Whether internal edges may start and end at the same vertex.
+        """
     @property
-    def zero_flow_edges(self) -> builtins.bool: ...
+    def zero_flow_edges(self) -> builtins.bool:
+        r"""
+        Whether bridges with no external leg on one side, including vacuum bridges, are allowed.
+        """
     @property
-    def max_vertices(self) -> typing.Optional[builtins.int]: ...
-    def __new__(cls, *, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = False, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None) -> Structure: ...
+    def max_vertices(self) -> typing.Optional[builtins.int]:
+        r"""
+        The upper bound on the number of vertices, or `None` when only the loop order bounds it.
+        """
+    def __new__(cls, *, bridges: typing.Optional[Bridges] = None, self_loops: builtins.bool = False, zero_flow_edges: builtins.bool = False, max_vertices: typing.Optional[builtins.int] = None) -> Structure:
+        r"""
+        Create shape restrictions for generated graphs.
+
+        By default any number of bridges is allowed, self-loops and zero-flow edges are
+        forbidden, and only the loop order bounds the number of vertices.
+
+        Parameters
+        ----------
+        bridges : Bridges or None
+            How many bridges a graph may contain, a bridge being an internal edge whose removal
+            disconnects the graph; `Bridges.one_pi()` keeps only one-particle-irreducible
+            graphs. `None` (the default) allows any number of bridges, like `Bridges.any()`.
+        self_loops : bool
+            Whether an internal edge may start and end at the same vertex. Defaults to `False`.
+        zero_flow_edges : bool
+            Whether to allow bridges with no external leg on one side, including vacuum
+            bridges such as bridge-attached tadpoles. Defaults to `False`.
+        max_vertices : int or None
+            Upper bound on the number of vertices of every diagram. `None` (the default) leaves
+            the bound to the loop order; a bound is required when the loop order is unbounded or
+            when a vertex rule has at most two stubs.
+        """
     @staticmethod
-    def one_pi() -> Structure: ...
+    def one_pi() -> Structure:
+        r"""
+        Restrictions that keep only one-particle-irreducible graphs, which contain no bridge.
+
+        Equivalent to `Structure(bridges=Bridges.one_pi())`: self-loops and zero-flow edges stay
+        forbidden and no vertex bound is set.
+        """
 
 @typing.final
 class Subgraph:
@@ -2402,36 +8015,274 @@ class Subgraph:
     A graph-bound structural selection.
     """
     @property
-    def graph(self) -> Graph: ...
+    def graph(self) -> Graph:
+        r"""
+        The graph that owns this selection.
+
+        Raises `ReferenceError` if the graph was cleared or its topology changed after the
+        selection was created.
+        """
     @property
-    def revision(self) -> builtins.int: ...
+    def revision(self) -> builtins.int:
+        r"""
+        The owner graph's topology revision at which this selection was created.
+
+        Every topology mutation of the graph starts a new revision and invalidates selections
+        from older revisions.
+        """
     @property
-    def size(self) -> builtins.int: ...
+    def size(self) -> builtins.int:
+        r"""
+        Total number of selectable elements in the graph: all half-edges plus isolated nodes.
+
+        This is the universe `complement()` is taken in; `len(subgraph)` counts the selected
+        atoms instead.
+        """
     @property
-    def n_half_edges(self) -> builtins.int: ...
+    def n_half_edges(self) -> builtins.int:
+        r"""
+        Number of selected half-edges.
+        """
     @property
-    def n_isolated_nodes(self) -> builtins.int: ...
+    def n_isolated_nodes(self) -> builtins.int:
+        r"""
+        Number of explicitly selected nodes that have no incident half-edges.
+        """
     def __len__(self) -> builtins.int: ...
     def __bool__(self) -> builtins.bool: ...
-    def includes(self, half_edge: builtins.int) -> builtins.bool: ...
+    def includes(self, half_edge: builtins.int) -> builtins.bool:
+        r"""
+        Whether a half-edge is selected; `half_edge in subgraph` is equivalent.
+
+        Parameters
+        ----------
+        half_edge : int
+            Half-edge index in the owner graph, from 0 to `graph.n_half_edges - 1`.
+
+        Returns
+        -------
+        bool
+
+        Raises
+        ------
+        IndexError
+            If `half_edge` is out of range.
+        ReferenceError
+            If the owner graph was cleared or its topology changed after this selection was
+            created.
+        """
     def half_edge_indices(self) -> builtins.list[builtins.int]:
         r"""
         Return stable indices suitable for constructing another selection on this revision.
         """
     def isolated_node_indices(self) -> builtins.list[builtins.int]:
         r"""
-        Return the explicitly selected zero-crown node indices.
+        Return the indices of explicitly selected isolated nodes.
         """
-    def includes_node(self, node: builtins.int) -> builtins.bool: ...
-    def to_half_edges(self) -> builtins.list[HalfEdge]: ...
-    def is_subset(self, other: Subgraph) -> builtins.bool: ...
-    def is_superset(self, other: Subgraph) -> builtins.bool: ...
-    def is_disjoint(self, other: Subgraph) -> builtins.bool: ...
-    def union(self, other: Subgraph) -> Subgraph: ...
-    def intersection(self, other: Subgraph) -> Subgraph: ...
-    def symmetric_difference(self, other: Subgraph) -> Subgraph: ...
-    def difference(self, other: Subgraph) -> Subgraph: ...
-    def complement(self) -> Subgraph: ...
+    def includes_node(self, node: builtins.int) -> builtins.bool:
+        r"""
+        Whether a node is touched by the selection.
+
+        A node is touched when it is an explicitly selected isolated node or when at least one
+        of its incident half-edges is selected.
+
+        Parameters
+        ----------
+        node : int
+            Node index in the owner graph.
+
+        Returns
+        -------
+        bool
+
+        Raises
+        ------
+        IndexError
+            If `node` is out of range.
+        ReferenceError
+            If the owner graph was cleared or its topology changed after this selection was
+            created.
+        """
+    def to_half_edges(self) -> builtins.list[HalfEdge]:
+        r"""
+        Return live `HalfEdge` views of the selected half-edges in ascending index order.
+
+        Explicitly selected isolated nodes have no half-edges and contribute nothing.
+        """
+    def is_subset(self, other: Subgraph) -> builtins.bool:
+        r"""
+        Whether every selected half-edge and isolated node is also selected by `other`.
+
+        The `<=` operator is equivalent; `<` additionally requires the selections to differ.
+
+        Parameters
+        ----------
+        other : Subgraph
+            A selection of the same graph at the same topology revision.
+
+        Returns
+        -------
+        bool
+
+        Raises
+        ------
+        ValueError
+            If `other` is a live selection of a different graph.
+        ReferenceError
+            If this selection or `other` is stale because its graph was cleared or its topology
+            changed (for example by a mutation or `set_orientation`) after it was created.
+        """
+    def is_superset(self, other: Subgraph) -> builtins.bool:
+        r"""
+        Whether this selection contains every half-edge and isolated node selected by `other`.
+
+        The `>=` operator is equivalent; `>` additionally requires the selections to differ.
+
+        Parameters
+        ----------
+        other : Subgraph
+            A selection of the same graph at the same topology revision.
+
+        Returns
+        -------
+        bool
+
+        Raises
+        ------
+        ValueError
+            If `other` is a live selection of a different graph.
+        ReferenceError
+            If this selection or `other` is stale because its graph was cleared or its topology
+            changed (for example by a mutation or `set_orientation`) after it was created.
+        """
+    def is_disjoint(self, other: Subgraph) -> builtins.bool:
+        r"""
+        Whether this selection and `other` share no half-edge and no isolated node.
+
+        Parameters
+        ----------
+        other : Subgraph
+            A selection of the same graph at the same topology revision.
+
+        Returns
+        -------
+        bool
+
+        Raises
+        ------
+        ValueError
+            If `other` is a live selection of a different graph.
+        ReferenceError
+            If this selection or `other` is stale because its graph was cleared or its topology
+            changed (for example by a mutation or `set_orientation`) after it was created.
+        """
+    def union(self, other: Subgraph) -> Subgraph:
+        r"""
+        Return everything selected by this selection or by `other`.
+
+        Both the selected half-edges and the explicitly selected isolated nodes are combined.
+        The `|` operator is equivalent.
+
+        Parameters
+        ----------
+        other : Subgraph
+            A selection of the same graph at the same topology revision.
+
+        Returns
+        -------
+        Subgraph
+            A new selection of the same graph revision.
+
+        Raises
+        ------
+        ValueError
+            If `other` is a live selection of a different graph.
+        ReferenceError
+            If this selection or `other` is stale because its graph was cleared or its topology
+            changed (for example by a mutation or `set_orientation`) after it was created.
+        """
+    def intersection(self, other: Subgraph) -> Subgraph:
+        r"""
+        Return everything selected by both this selection and `other`.
+
+        Both the selected half-edges and the explicitly selected isolated nodes are combined.
+        The `&` operator is equivalent.
+
+        Parameters
+        ----------
+        other : Subgraph
+            A selection of the same graph at the same topology revision.
+
+        Returns
+        -------
+        Subgraph
+            A new selection of the same graph revision.
+
+        Raises
+        ------
+        ValueError
+            If `other` is a live selection of a different graph.
+        ReferenceError
+            If this selection or `other` is stale because its graph was cleared or its topology
+            changed (for example by a mutation or `set_orientation`) after it was created.
+        """
+    def symmetric_difference(self, other: Subgraph) -> Subgraph:
+        r"""
+        Return everything selected by exactly one of this selection and `other`.
+
+        Both the selected half-edges and the explicitly selected isolated nodes are combined.
+        The `^` operator is equivalent.
+
+        Parameters
+        ----------
+        other : Subgraph
+            A selection of the same graph at the same topology revision.
+
+        Returns
+        -------
+        Subgraph
+            A new selection of the same graph revision.
+
+        Raises
+        ------
+        ValueError
+            If `other` is a live selection of a different graph.
+        ReferenceError
+            If this selection or `other` is stale because its graph was cleared or its topology
+            changed (for example by a mutation or `set_orientation`) after it was created.
+        """
+    def difference(self, other: Subgraph) -> Subgraph:
+        r"""
+        Return everything selected by this selection but not by `other`.
+
+        Both the selected half-edges and the explicitly selected isolated nodes are combined.
+        The `-` operator is equivalent.
+
+        Parameters
+        ----------
+        other : Subgraph
+            A selection of the same graph at the same topology revision.
+
+        Returns
+        -------
+        Subgraph
+            A new selection of the same graph revision.
+
+        Raises
+        ------
+        ValueError
+            If `other` is a live selection of a different graph.
+        ReferenceError
+            If this selection or `other` is stale because its graph was cleared or its topology
+            changed (for example by a mutation or `set_orientation`) after it was created.
+        """
+    def complement(self) -> Subgraph:
+        r"""
+        Return the complementary selection within the owner graph.
+
+        The result selects every half-edge not selected here and every node without incident
+        half-edges that is not explicitly selected here. The `~` operator is equivalent.
+        """
     def __contains__(self, half_edge: builtins.int) -> builtins.bool: ...
     def __or__(self, other: Subgraph) -> Subgraph: ...
     def __and__(self, other: Subgraph) -> Subgraph: ...
@@ -2447,10 +8298,35 @@ class Subgraph:
         r"""
         Prepare the full owner graph with this selection highlighted and its complement dotted.
         The owner's layout, drawing configuration, and topology remain unchanged.
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Settings layered over the owner graph's `render_config` for this drawing only;
+            fields left unset inherit the stored configuration. `None` (the default) draws
+            with the stored configuration unchanged.
         """
     def to_svg(self, *, config: RenderSettings | None = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
         r"""
         Render this selection in the context of the full graph, including isolated nodes.
+
+        Equivalent to `render(config=config).snapshot(browser=browser).to_svg()`.
+
+        Parameters
+        ----------
+        config : RenderSettings or None, optional
+            Settings layered over the owner graph's `render_config` for this drawing only;
+            fields left unset inherit the stored configuration. `None` (the default) draws
+            with the stored configuration unchanged.
+        browser : str or None, optional
+            `"chromium"` measures labels in headless Chromium through Playwright. `None`
+            (the default) reuses a completed measurement, otherwise uses Typst outlines when
+            the optional `typst` package is installed and estimated label metrics if not.
+
+        Returns
+        -------
+        str
+            A static single-page SVG document.
         """
     def _mime_(self) -> typing.Any: ...
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any:
@@ -2465,9 +8341,35 @@ class TextLabel:
     Literal text content with optional typed text styling.
     """
     @property
-    def text(self) -> builtins.str: ...
+    def text(self) -> builtins.str:
+        r"""
+        Literal text shown by the label.
+        """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, text: str, *, fill: _Paint = ..., size: _LengthValue = ..., weight: _NativeValue = ..., style: _TextStyleValue = ...) -> TextLabel: ...
+    def __new__(cls, text: str, *, fill: _Paint = ..., size: _LengthValue = ..., weight: _NativeValue = ..., style: _TextStyleValue = ...) -> TextLabel:
+        r"""
+        Create literal text content with optional Typst text styling.
+
+        Parameters
+        ----------
+        text : str
+            Literal text to show; it is not parsed as Typst markup.
+        fill : Color, Typst value or INHERIT, optional
+            Text color. `INHERIT` (the default) leaves it unset.
+        size : float, Length, Ratio, RelativeLength, Typst value or INHERIT, optional
+            Font size. `INHERIT` (the default) leaves it unset.
+        weight : native Typst value or INHERIT, optional
+            Font weight, such as an integer from 100 to 900 or a Typst weight name like
+            `"bold"`; it is passed to Typst unchanged. `INHERIT` (the default) leaves it
+            unset.
+        style : TextStyle, Typst value or INHERIT, optional
+            Font slant: normal, italic or oblique. `INHERIT` (the default) leaves it unset.
+
+        Raises
+        ------
+        TypeError
+            If a keyword is not a text option or a value has the wrong type.
+        """
 
 @typing.final
 class Theory:
@@ -2475,11 +8377,96 @@ class Theory:
     Ordered rules and reusable structural automata. Equal signatures remain distinct rules.
     """
     @property
-    def n_rules(self) -> builtins.int: ...
+    def n_rules(self) -> builtins.int:
+        r"""
+        Number of vertex rules, including rules with equal stubs.
+        """
     @property
-    def weight_names(self) -> builtins.list[builtins.str]: ...
-    def __new__(cls, vertices: typing.Sequence[typing.Sequence[EdgeSignature]], *, weights: dict[str, typing.Sequence[int]] | None = None) -> Theory: ...
-    def query(self, legs: Legs, *, loops: int | range | None = None, structure: typing.Optional[Structure] = None, classes: typing.Optional[Classes] = None, weights: dict[str, tuple[int | None, int | None]] | None = None, counts: typing.Sequence[tuple[Countable, tuple[int | None, int | None]]] | None = None, prune_skeletons: typing.Callable[[SkeletonView], bool] | None = None, prune_dressings: typing.Callable[[DressingView], bool] | None = None, select: typing.Callable[[GenerationDiagramView], bool] | None = None) -> Plan: ...
+    def weight_names(self) -> builtins.list[builtins.str]:
+        r"""
+        Names of the declared weight columns, in declaration order.
+        """
+    def __new__(cls, vertices: typing.Sequence[typing.Sequence[EdgeSignature]], *, weights: dict[str, typing.Sequence[int]] | None = None) -> Theory:
+        r"""
+        Compile vertex rules and their optional named weight columns.
+
+        Parameters
+        ----------
+        vertices : list[list[EdgeSignature]]
+            Vertex rules in order; each rule is the multiset of stubs meeting at the vertex.
+            A rule's position is its rule index in generated diagrams. Rules with equal stubs
+            remain distinct and produce distinct diagrams.
+        weights : dict[str, Sequence[int]] or None
+            Named weight columns, such as coupling orders, each with one integer per rule in
+            the order of `vertices`. `Query` bounds the sum of a column over a diagram's
+            vertices. `None` (the default) declares no weights.
+
+        Raises
+        ------
+        ValueError
+            If a weight column does not have one value per rule, a rule has fewer than 1 or
+            more than 15 stubs, or more than 84 distinct fields are used.
+        ReferenceError
+            If a signature's field key was cleared by garbage collection.
+        """
+    def query(self, legs: Legs, *, loops: int | range | None = None, structure: typing.Optional[Structure] = None, classes: typing.Optional[Classes] = None, weights: dict[str, tuple[int | None, int | None]] | None = None, counts: typing.Sequence[tuple[Countable, tuple[int | None, int | None]]] | None = None, prune_skeletons: typing.Callable[[SkeletonView], bool] | None = None, prune_dressings: typing.Callable[[DressingView], bool] | None = None, select: typing.Callable[[GenerationDiagramView], bool] | None = None) -> Plan:
+        r"""
+        Compile a generation request against this theory.
+
+        Equivalent to `Plan(theory, Query(legs, ...))` with the same arguments.
+
+        Parameters
+        ----------
+        legs : Legs
+            External slots. They are copied, so later edits to this `Legs` do not change the
+            request.
+        loops : int or range or None
+            Non-negative loop orders to generate: an `int` selects exactly that order and a
+            `range` with step 1 selects its orders (`range(0, 2)` is tree level and one loop).
+            `None` (the default) leaves the loop order unbounded, which then needs
+            `Structure(max_vertices=...)`.
+        structure : Structure or None
+            Topology restrictions. `None` (the default) is `Structure()`: any bridges, no
+            self-loops, no zero-flow edges and no vertex bound.
+        classes : Classes or None
+            Flavour refinement policy. `None` (the default) is `Classes.auto()`.
+        weights : dict[str, tuple[int or None, int or None]] or None
+            Inclusive bounds `(low, high)` on the sum over a diagram's vertices of each named
+            theory weight column; `None` leaves that side unbounded. Names must be declared in
+            the theory's `weights`. `None` (the default) adds no weight bounds.
+        counts : Sequence[tuple[Countable, tuple[int or None, int or None]]] or None
+            Inclusive bounds `(low, high)` on each `Countable`; `None` leaves that side
+            unbounded. At most 64 propagator, chord and closed-line counts are supported.
+            `None` (the default) adds no count bounds.
+        prune_skeletons : Callable[[SkeletonView], bool] or None
+            Predicate called on partial and complete untyped topologies; returning `False` prunes
+            the topology and all its extensions, `True` keeps it. It must be hereditary: once it
+            rejects a state it must reject every refinement of that state.
+        prune_dressings : Callable[[DressingView], bool] or None
+            Predicate called on partial and complete field and rule assignments of a complete
+            topology; returning `False` prunes the assignment, `True` keeps it. It must be
+            hereditary in the same sense as `prune_skeletons`.
+        select : Callable[[GenerationDiagramView], bool] or None
+            Final predicate on fully assigned diagrams; returning `True` keeps the diagram. It
+            may be arbitrary and does not change which skeletons `Plan.skeletons` streams.
+
+        Returns
+        -------
+        Plan
+            The compiled request, reusable across independent executions.
+
+        Raises
+        ------
+        TypeError
+            If `loops` is a `bool`, neither an `int` nor a `range`, or a supplied hook is not
+            callable.
+        OverflowError
+            If `loops` is a negative `int`.
+        ValueError
+            If `loops` is a `range` with a negative endpoint or a step other than 1, or the
+            request cannot be compiled, as for `Plan`; an infeasible request's exception carries
+            the `PlanReport` as its `report` attribute.
+        """
 
 @typing.final
 class TraversalTree:
@@ -2487,35 +8474,195 @@ class TraversalTree:
     A graph-bound DFS or BFS traversal tree.
     """
     @property
-    def subgraph(self) -> Subgraph: ...
+    def subgraph(self) -> Subgraph:
+        r"""
+        The tree as a `Subgraph`: both half-edges of every tree edge.
+
+        A traversal rooted at a node without incident half-edges selects that root as an
+        isolated node instead.
+        """
     @property
-    def nodes(self) -> builtins.list[Node]: ...
+    def nodes(self) -> builtins.list[Node]:
+        r"""
+        Live views of the reached nodes in traversal discovery order, starting with the root.
+        """
     @property
-    def half_edges(self) -> builtins.list[HalfEdge]: ...
-    def covers(self, subgraph: Subgraph) -> Subgraph: ...
+    def half_edges(self) -> builtins.list[HalfEdge]:
+        r"""
+        Live views of the tree's half-edges, both halves of every tree edge, in ascending index
+        order.
+        """
+    def covers(self, subgraph: Subgraph) -> Subgraph:
+        r"""
+        Restrict a selection to the half-edges whose node is reached by this traversal.
+
+        An isolated root is kept when `subgraph` selects it.
+
+        Parameters
+        ----------
+        subgraph : Subgraph
+            A selection of the same graph at the same topology revision.
+
+        Returns
+        -------
+        Subgraph
+
+        Raises
+        ------
+        ValueError
+            If `subgraph` is a live selection of a different graph.
+        ReferenceError
+            If this traversal tree or `subgraph` is stale because its graph was cleared or its
+            topology changed (for example by a mutation or `set_orientation`) after it was
+            created.
+        """
     def parent(self, node: Node | builtins.int | builtins.str) -> typing.Optional[Node]:
         r"""
         Return the immediate parent, or `None` for the traversal root.
+
+        Parameters
+        ----------
+        node : Node or int or str
+            A live `Node` view, a node index or a node name of the owner graph. The node must
+            be reached by this traversal.
+
+        Returns
+        -------
+        Node or None
+
+        Raises
+        ------
+        ValueError
+            If the node is not part of this traversal tree, or a live `Node` view belongs to
+            another graph.
+        IndexError
+            If a node index is out of range.
+        KeyError
+            If no node has the given name.
+        ReferenceError
+            If this tree is stale because its graph was cleared or its topology changed after it
+            was built, or if a `Node` view is stale after a topology transformation of its
+            graph.
         """
     def children(self, node: Node | builtins.int | builtins.str) -> builtins.list[Node]:
         r"""
         Return the immediate children in traversal discovery order.
+
+        Parameters
+        ----------
+        node : Node or int or str
+            A live `Node` view, a node index or a node name of the owner graph. The node must
+            be reached by this traversal.
+
+        Returns
+        -------
+        list[Node]
+
+        Raises
+        ------
+        ValueError
+            If the node is not part of this traversal tree, or a live `Node` view belongs to
+            another graph.
+        IndexError
+            If a node index is out of range.
+        KeyError
+            If no node has the given name.
+        ReferenceError
+            If this tree is stale because its graph was cleared or its topology changed after it
+            was built, or if a `Node` view is stale after a topology transformation of its
+            graph.
         """
     def ancestors(self, node: Node | builtins.int | builtins.str) -> builtins.list[Node]:
         r"""
         Return strict ancestors from the immediate parent through the root.
+
+        Parameters
+        ----------
+        node : Node or int or str
+            A live `Node` view, a node index or a node name of the owner graph. The node must
+            be reached by this traversal.
+
+        Returns
+        -------
+        list[Node]
+            Empty for the root.
+
+        Raises
+        ------
+        ValueError
+            If the node is not part of this traversal tree, or a live `Node` view belongs to
+            another graph.
+        IndexError
+            If a node index is out of range.
+        KeyError
+            If no node has the given name.
+        ReferenceError
+            If this tree is stale because its graph was cleared or its topology changed after it
+            was built, or if a `Node` view is stale after a topology transformation of its
+            graph.
         """
     def fundamental_cycle(self, half_edge: _HalfEdgeTarget) -> typing.Optional[Cycle]:
         r"""
         Return the fundamental cycle closed by an internal edge, or `None` for a tree edge.
+
+        The cycle consists of the edge and the tree paths from its two endpoints to their
+        common ancestor.
+
+        Parameters
+        ----------
+        half_edge : HalfEdge or int
+            A live `HalfEdge` view or half-edge index of either half of an internal edge
+            whose two endpoints are reached by this traversal.
+
+        Returns
+        -------
+        Cycle or None
+
+        Raises
+        ------
+        ValueError
+            If the half-edge is dangling (external), an endpoint is not part of this tree, or a
+            live `HalfEdge` view belongs to another graph.
+        IndexError
+            If a half-edge index is out of range.
+        ReferenceError
+            If this tree is stale because its graph was cleared or its topology changed after it
+            was built, or if a `HalfEdge` view is stale after a topology transformation of its
+            graph.
         """
 
 @typing.final
 class TypstBind:
     r"""
-    A Typst function partially applied through its native `.with` method.
+    A Typst function with some arguments pre-applied.
     """
-    def call(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstCall: ...
+    def call(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstCall:
+        r"""
+        Call the bound function with further arguments.
+
+        Arguments given here follow those already bound.
+
+        Parameters
+        ----------
+        args : object
+            Positional arguments, each a value accepted by the Typst bridge. `INHERIT` is not
+            allowed.
+        kwargs : object
+            Named arguments; each name must be a Typst identifier. Arguments whose value is
+            `INHERIT` are dropped.
+
+        Returns
+        -------
+        TypstCall
+            The call expression, usable where a setting accepts a module value or content.
+
+        Raises
+        ------
+        TypeError
+            If a positional argument is `INHERIT` or an argument is not a supported value.
+        ValueError
+            If a named argument is not a valid Typst identifier.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -2531,12 +8678,114 @@ class TypstModule:
     A local or package Typst module whose exports can be referenced safely.
     """
     @staticmethod
-    def file(path: builtins.str | os.PathLike[builtins.str]) -> TypstModule: ...
+    def file(path: builtins.str | os.PathLike[builtins.str]) -> TypstModule:
+        r"""
+        Reference a local Typst file as a module.
+
+        The path is stored as given and is not checked here. The native SVG renderer used by
+        `render()` does not import modules: rendering settings that reference one raises
+        `ValueError`.
+
+        Parameters
+        ----------
+        path : str or os.PathLike[str]
+            Path of the Typst source file.
+
+        Returns
+        -------
+        TypstModule
+            The module, whose exports can be referenced with `value`, `content` and `function`.
+        """
     @staticmethod
-    def package(specification: builtins.str) -> TypstModule: ...
-    def value(self, export: builtins.str) -> _TypstValueRef: ...
-    def content(self, export: builtins.str) -> _TypstContentRef: ...
-    def function(self, export: builtins.str) -> _TypstFunctionRef: ...
+    def package(specification: builtins.str) -> TypstModule:
+        r"""
+        Reference a Typst package as a module.
+
+        The native SVG renderer used by `render()` does not import modules: rendering settings
+        that reference one raises `ValueError`.
+
+        Parameters
+        ----------
+        specification : str
+            Package specification `'@namespace/name:version'`; each component is non-empty
+            and uses only ASCII letters, digits, `_`, `-`, `.` and `+`.
+
+        Returns
+        -------
+        TypstModule
+            The module, whose exports can be referenced with `value`, `content` and `function`.
+
+        Raises
+        ------
+        ValueError
+            If `specification` does not have that form.
+        """
+    def value(self, export: builtins.str) -> _TypstValueRef:
+        r"""
+        Reference an export of this module as a Typst value.
+
+        Use it where a setting accepts a module value.
+
+        Parameters
+        ----------
+        export : str
+            Name of the export; a dotted path such as `styles.edge` reaches nested names. Each
+            part starts with a letter or `_` and continues with letters, digits, `_` or `-`.
+
+        Returns
+        -------
+        TypstRef
+            A value reference to the export.
+
+        Raises
+        ------
+        ValueError
+            If a part of `export` is empty or not a valid Typst identifier.
+        """
+    def content(self, export: builtins.str) -> _TypstContentRef:
+        r"""
+        Reference an export of this module as a Typst content.
+
+        Use it where a setting accepts content, such as a label.
+
+        Parameters
+        ----------
+        export : str
+            Name of the export; a dotted path such as `styles.edge` reaches nested names. Each
+            part starts with a letter or `_` and continues with letters, digits, `_` or `-`.
+
+        Returns
+        -------
+        TypstRef
+            A content reference to the export.
+
+        Raises
+        ------
+        ValueError
+            If a part of `export` is empty or not a valid Typst identifier.
+        """
+    def function(self, export: builtins.str) -> _TypstFunctionRef:
+        r"""
+        Reference an export of this module as a Typst function.
+
+        Call it with `call`, or partially apply it with `bind`.
+
+        Parameters
+        ----------
+        export : str
+            Name of the export; a dotted path such as `styles.edge` reaches nested names. Each
+            part starts with a letter or `_` and continues with letters, digits, `_` or `-`.
+
+        Returns
+        -------
+        TypstRef
+            A function reference to the export.
+
+        Raises
+        ------
+        ValueError
+            If a part of `export` is empty or not a valid Typst identifier.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -2544,8 +8793,58 @@ class TypstRef:
     r"""
     A typed export from a Typst module.
     """
-    def call(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstCall: ...
-    def bind(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstBind: ...
+    def call(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstCall:
+        r"""
+        Call this function reference with the given arguments.
+
+        Parameters
+        ----------
+        args : object
+            Positional arguments, each a value accepted by the Typst bridge. `INHERIT` is not
+            allowed.
+        kwargs : object
+            Named arguments; each name must be a Typst identifier. Arguments whose value is
+            `INHERIT` are dropped.
+
+        Returns
+        -------
+        TypstCall
+            The call expression, usable where a setting accepts a module value or content.
+
+        Raises
+        ------
+        TypeError
+            If this reference is not a function, a positional argument is `INHERIT`, or an
+            argument is not a supported value.
+        ValueError
+            If a named argument is not a valid Typst identifier.
+        """
+    def bind(self, *args: _NativeValue, **kwargs: _NativeValue) -> TypstBind:
+        r"""
+        Partially apply this function reference through Typst's `.with`.
+
+        Parameters
+        ----------
+        args : object
+            Positional arguments, each a value accepted by the Typst bridge. `INHERIT` is not
+            allowed.
+        kwargs : object
+            Named arguments; each name must be a Typst identifier. Arguments whose value is
+            `INHERIT` are dropped.
+
+        Returns
+        -------
+        TypstBind
+            The bound function, usable where a setting accepts a module function.
+
+        Raises
+        ------
+        TypeError
+            If this reference is not a function, a positional argument is `INHERIT`, or an
+            argument is not a supported value.
+        ValueError
+            If a named argument is not a valid Typst identifier.
+        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -2564,7 +8863,7 @@ class DirectionBasis(enum.Enum):
     """
     Underlying = ...
     r"""
-    Follow the source/sink roles stored by the half-edge involution.
+    Follow each edge's intrinsic source-to-sink direction.
     """
     Superficial = ...
     r"""
@@ -2827,24 +9126,274 @@ class TextStyle(enum.Enum):
 def build(*items: _GraphItem, name: _OptionalString = None, global_data: _OptionalGlobalData = None, codec: _OptionalDotCodec = None, render_config: _OptionalRenderSettings = None) -> Graph:
     r"""
     Build a graph from declarative node and edge specs.
+
+    Nodes are numbered in the order their specs appear. Data is stored by identity and
+    drawing metadata is copied, so the specs stay reusable.
+
+    Parameters
+    ----------
+    *items : NodeSpec or EdgeSpec
+        Values returned by `node()` and `edge()`, in any order. Every `NodeSpec` used as
+        an edge endpoint must be among them.
+    name : str or None, optional
+        Graph name, exported with DOT metadata. Defaults to None.
+    global_data : GlobalData or None, optional
+        Graph-level DOT data. Defaults to an empty `GlobalData`.
+    codec : DotCodec or None, optional
+        Codec stored with the graph and used by `Graph.to_dot()` when no codec is
+        passed. Defaults to None.
+    render_config : RenderSettings or None, optional
+        Default rendering settings stored with the graph. Defaults to an empty
+        `RenderSettings`.
+
+    Returns
+    -------
+    Graph
+        A new graph containing the described nodes and edges.
+
+    Raises
+    ------
+    TypeError
+        If an item is not a `NodeSpec` or `EdgeSpec`, an endpoint target has an
+        unsupported type, or `render_config` is not `RenderSettings`.
+    ValueError
+        If node or edge names repeat, a `NodeSpec` is passed twice, an endpoint refers to
+        a `NodeSpec` or named live node not passed to this call, or both endpoints of an
+        edge have the same flow.
+    KeyError
+        If a string endpoint names no node.
+    IndexError
+        If an integer endpoint is out of range.
+    ReferenceError
+        If a live `Node` endpoint view is stale after a topology transformation of its
+        graph.
     """
 
 def edge(first: HalfEdgeSpec, name: _OptionalString = None, second: _OptionalHalfEdgeSpec = None, *, data: typing.Any = None, orientation: Orientation = Orientation.Default, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., label_position: _DrawingPoint = ..., label_offset: _OptionalNumber = ..., label_angle: _DrawingAngle = ..., bend: _DrawingAngle = ..., routing: _RoutingValue = ..., minimum_length: _OptionalInteger = ..., same_rank: _OptionalBoolean = ..., style: _OptionalStyleLayers = ..., label_style: _OptionalStyle = ..., decoration: _DrawingDecoration = ..., extensions: _NativeDict = ...) -> EdgeSpec:
     r"""
     Describe an edge from one or two endpoint specs.
+
+    Two endpoints with opposite flows describe an internal edge; a single endpoint
+    describes a dangling (external) edge at that node. Drawing keywords are validated
+    immediately; omitted keywords are not stored, so the render configuration decides
+    them.
+
+    Parameters
+    ----------
+    first : HalfEdgeSpec
+        One endpoint, made by `source()` or `sink()`.
+    name : str or None, optional
+        Unique edge name, used by `Graph.edge()` and other edge lookups. Defaults to None.
+    second : HalfEdgeSpec or None, optional
+        The opposite endpoint, whose flow must differ from `first`'s. Defaults to None,
+        which makes a dangling edge.
+    data : typing.Any, optional
+        Arbitrary payload stored on the edge by identity. Defaults to None.
+    orientation : Orientation, optional
+        Logical direction relative to the endpoints: `Orientation.Default` points from
+        source to sink, `Orientation.Reversed` from sink to source and
+        `Orientation.Undirected` has none. Defaults to `Orientation.Default`.
+    label : str, TextLabel, MathSymbol, Typst content, or None, optional
+        Content drawn as the edge label.
+    placement : Placement, dict, Typst expression, or None, optional
+        Explicit position of the edge's layout point, sent to Typst as `pos`, with the
+        same forms as `node(placement=...)`.
+    label_position : list, tuple, dict, Typst expression, or None, optional
+        Explicit label position `[x, y]`, `(x, y)` or `{"x": x, "y": y}`, sent to Typst
+        as `label-pos`.
+    label_offset : int, float, Typst expression, or None, optional
+        Distance by which the label moves farther from the edge along its radial
+        direction after label placement.
+    label_angle : int, float, Angle, Typst expression, or None, optional
+        Rotation of the edge label.
+    bend : int, float, Angle, Typst expression, or None, optional
+        Bend angle of the drawn edge curve.
+    routing : Routing or None, optional
+        Route construction used for an anchored edge.
+    minimum_length : int, Typst expression, or None, optional
+        Non-negative minimum number of layers the edge spans in layered layouts.
+    same_rank : bool, Typst expression, or None, optional
+        When true, layered layouts place both endpoint nodes on the same layer.
+    style : dict, list[dict], Typst expression, Typst function, or None, optional
+        Style layers merged into the template's `edge-style`.
+    label_style : dict, Typst expression, Typst function, or None, optional
+        Label style merged into the template's `edge-label-style`.
+    decoration : Pattern, dict, list[dict], Typst expression, or None, optional
+        Path decoration, either a `Pattern` such as `Pattern.Wave` or style layers.
+    extensions : dict[str, value], optional
+        Template-specific fields passed to Typst unchanged. Keys must be strings and must
+        not reuse a built-in field, its Typst name (such as `label-pos` or `edge-style`),
+        `shift`, `statements` or `extensions`.
+
+    Returns
+    -------
+    EdgeSpec
+        A declarative edge description for `build()` or `Graph.add_edge()`.
+
+    Raises
+    ------
+    ValueError
+        If both endpoints have the same flow, a drawing keyword is unknown, an extension
+        name is reserved, or a drawing value is invalid.
+    TypeError
+        If a drawing value has an unsupported type.
     """
 
 def node(name: _OptionalString = None, *, data: typing.Any = None, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., shift: _DrawingPoint = ..., rank: _OptionalInteger = ..., minimum_size: _OptionalNumber = ..., maximum_size: _OptionalNumber = ..., style: _OptionalStyle = ..., label_style: _OptionalStyle = ..., extensions: _NativeDict = ...) -> NodeSpec:
     r"""
     Describe a node while preserving its arbitrary Python data by identity.
+
+    The returned spec is reusable: `build()` and `Graph.add_node()` copy its drawing
+    metadata and store its data by identity. Drawing keywords are validated immediately;
+    omitted keywords are not stored, so the render configuration decides them.
+
+    Parameters
+    ----------
+    name : str or None, optional
+        Unique node name. Endpoint targets given as strings and `Graph.node()` resolve
+        nodes by this name. Defaults to None, an unnamed node.
+    data : typing.Any, optional
+        Arbitrary payload stored on the node by identity. Defaults to None.
+    label : str, TextLabel, MathSymbol, Typst content, or None, optional
+        Content drawn as the node label.
+    placement : Placement, dict, Typst expression, or None, optional
+        Explicit layout position, sent to Typst as `pos`. A dictionary may set `x`, `y`,
+        `ref`, `dx`, `dy`, `mode`, `x-mode` and `y-mode`, where the modes select whether
+        the coordinates pin the node (`Placement.Pin`) or only seed the layout
+        (`Placement.Start`). `Placement.Start` alone is shorthand for
+        `{"mode": Placement.Start}`; a bare `Placement.Pin` is rejected because a pin
+        must constrain a coordinate.
+    shift : list, tuple, dict, Typst expression, or None, optional
+        Offset `[x, y]`, `(x, y)` or `{"x": x, "y": y}` added to the laid-out node
+        position when drawing.
+    rank : int, Typst expression, or None, optional
+        Non-negative layer index requested from layered layouts.
+    minimum_size : int, float, Typst expression, or None, optional
+        Non-negative lower bound applied to the node's measured layout width and height.
+    maximum_size : int, float, Typst expression, or None, optional
+        Non-negative upper bound applied to the node's measured layout width and height;
+        the renderer rejects a bound smaller than `minimum_size`.
+    style : dict, Typst expression, Typst function, or None, optional
+        Per-node style merged into the template's `node-style`.
+    label_style : dict, Typst expression, Typst function, or None, optional
+        Per-node label style merged into the template's `node-label-style`.
+    extensions : dict[str, value], optional
+        Template-specific fields passed to Typst unchanged. Keys must be strings and must
+        not reuse a built-in field, its Typst name (such as `pos` or `node-style`),
+        `statements` or `extensions`.
+
+    Returns
+    -------
+    NodeSpec
+        A declarative node description for `build()` or `Graph.add_node()`.
+
+    Raises
+    ------
+    ValueError
+        If a drawing keyword is unknown, an extension name is reserved, or a drawing
+        value is invalid.
+    TypeError
+        If a drawing value has an unsupported type.
     """
 
 def sink(node: _EndpointTarget, *, data: typing.Any = None, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeSpec:
     r"""
-    Attach a sink endpoint. Build resolves specs, names, indices, and live-node keys; incremental insertion resolves current graph references.
+    Attach a sink endpoint, the half-edge an edge arrives at.
+
+    Build resolves specs, names, indices, and live-node keys; incremental insertion
+    resolves current graph references. Drawing keywords are validated immediately;
+    omitted keywords are not stored, so the render configuration decides them.
+
+    Parameters
+    ----------
+    node : NodeSpec, Node, int, or str
+        Node the half-edge attaches to. `build()` accepts a `NodeSpec` passed to the
+        same call, a live `Node` (matched by name, or by index when unnamed), a node index
+        or a node name. `Graph.add_edge()` accepts a live `Node` of that graph, a named
+        `NodeSpec` (matched by name), a node index or a node name.
+    data : typing.Any, optional
+        Arbitrary payload stored on the half-edge by identity. Defaults to None.
+    label : str, TextLabel, MathSymbol, Typst content, or None, optional
+        Content drawn at this end of the edge.
+    statement : str, Typst expression, or None, optional
+        Endpoint statement passed to Typst, where Linnest can match dangling half-edges
+        by it when joining graphs.
+    port_label : str, Typst expression, or None, optional
+        Non-numeric DOT port name at the node, sent to Typst as `port-label`.
+    compass : Compass or None, optional
+        DOT compass point at which the edge attaches to the node.
+    anchor : Anchor, AUTO, or None, optional
+        Node anchor at which the edge attaches; `AUTO` lets the renderer choose.
+    routing : Routing or None, optional
+        Route construction used for this end of an anchored edge.
+    style : dict, list[dict], Typst expression, Typst function, or None, optional
+        Style layers applied to this end of the edge.
+    extensions : dict[str, value], optional
+        Template-specific fields passed to Typst unchanged. Keys must be strings and must
+        not reuse a built-in field, its Typst name (such as `port-label`) or `extensions`.
+
+    Returns
+    -------
+    HalfEdgeSpec
+        A sink endpoint for `edge()`.
+
+    Raises
+    ------
+    TypeError
+        If `node` is not a `NodeSpec`, live `Node`, integer or string, or a drawing value
+        has an unsupported type.
+    ValueError
+        If a drawing keyword is unknown, an extension name is reserved, or a drawing
+        value is invalid.
     """
 
 def source(node: _EndpointTarget, *, data: typing.Any = None, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeSpec:
     r"""
-    Attach a source endpoint. Build resolves specs, names, indices, and live-node keys; incremental insertion resolves current graph references.
+    Attach a source endpoint, the half-edge an edge leaves from.
+
+    Build resolves specs, names, indices, and live-node keys; incremental insertion
+    resolves current graph references. Drawing keywords are validated immediately;
+    omitted keywords are not stored, so the render configuration decides them.
+
+    Parameters
+    ----------
+    node : NodeSpec, Node, int, or str
+        Node the half-edge attaches to. `build()` accepts a `NodeSpec` passed to the
+        same call, a live `Node` (matched by name, or by index when unnamed), a node index
+        or a node name. `Graph.add_edge()` accepts a live `Node` of that graph, a named
+        `NodeSpec` (matched by name), a node index or a node name.
+    data : typing.Any, optional
+        Arbitrary payload stored on the half-edge by identity. Defaults to None.
+    label : str, TextLabel, MathSymbol, Typst content, or None, optional
+        Content drawn at this end of the edge.
+    statement : str, Typst expression, or None, optional
+        Endpoint statement passed to Typst, where Linnest can match dangling half-edges
+        by it when joining graphs.
+    port_label : str, Typst expression, or None, optional
+        Non-numeric DOT port name at the node, sent to Typst as `port-label`.
+    compass : Compass or None, optional
+        DOT compass point at which the edge attaches to the node.
+    anchor : Anchor, AUTO, or None, optional
+        Node anchor at which the edge attaches; `AUTO` lets the renderer choose.
+    routing : Routing or None, optional
+        Route construction used for this end of an anchored edge.
+    style : dict, list[dict], Typst expression, Typst function, or None, optional
+        Style layers applied to this end of the edge.
+    extensions : dict[str, value], optional
+        Template-specific fields passed to Typst unchanged. Keys must be strings and must
+        not reuse a built-in field, its Typst name (such as `port-label`) or `extensions`.
+
+    Returns
+    -------
+    HalfEdgeSpec
+        A source endpoint for `edge()`.
+
+    Raises
+    ------
+    TypeError
+        If `node` is not a `NodeSpec`, live `Node`, integer or string, or a drawing value
+        has an unsupported type.
+    ValueError
+        If a drawing keyword is unknown, an extension name is reserved, or a drawing
+        value is invalid.
     """

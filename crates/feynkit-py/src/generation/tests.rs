@@ -1840,3 +1840,28 @@ fn inline_topology_keywords_build_presets_and_exclude_topology() {
 fn inline_threads_match_run_and_exclude_explicit_run() {
     check_staged_shorthands("check_inline_threads", false);
 }
+
+/// `help(Class)` renders the class docstring, so every constructor whose `Parameters` are
+/// shared macros documents them on the runtime class, exactly as its `__new__` stub does.
+#[test]
+fn runtime_class_docstrings_carry_their_constructor_parameters() {
+    Python::initialize();
+    Python::attach(|py| {
+        for doc in &CONSTRUCTOR_DOCS {
+            let class = (doc.type_object)(py);
+            let name = class.name().unwrap().to_string();
+            let runtime: String = class.getattr("__doc__").unwrap().extract().unwrap();
+            assert_eq!(runtime, doc.class_doc, "{name}.__doc__");
+            let parameters = &doc.new_doc[doc.new_doc.find("Parameters\n----------\n").unwrap()..];
+            assert!(
+                runtime.ends_with(parameters),
+                "{name}.__doc__ lacks its constructor sections"
+            );
+            assert_eq!(
+                runtime.matches("Parameters\n----------\n").count(),
+                1,
+                "{name}"
+            );
+        }
+    });
+}

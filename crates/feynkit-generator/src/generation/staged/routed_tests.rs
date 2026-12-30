@@ -753,3 +753,43 @@ fn explicit_loop_momentum_basis_preserves_cross_section_grouping_and_rejects_mem
         "expected InvalidRequest reporting conflict, got {conflict_err:?}"
     );
 }
+
+#[test]
+fn feynman_rules_matches_ext_and_rejects_mismatched_model() {
+    use crate::{FeynmanDiagramRulesExt, FeynmanRules};
+
+    let case = Case::named("qed_eeaa_scalar_L1");
+    let model = Arc::new(case.model());
+    let serial = Run::default().threads(1);
+    let prepared = case
+        .request(&model)
+        .generate(Arc::clone(&model), &serial)
+        .unwrap();
+    let options = case.numerators().with_naming(Naming::prefix("D"));
+    let expected = prepared.build(&options, &serial).unwrap();
+
+    // Reusable FeynmanRules matches FeynmanDiagramRulesExt across the batch and rejects
+    // mismatched models.
+    for rules in [
+        FeynmanRules::new(Arc::clone(&model)),
+        prepared.feynman_rules(),
+    ] {
+        for diagram in expected.iter() {
+            assert_eq!(
+                rules.explicit_factors(diagram).unwrap(),
+                diagram.explicit_factors().unwrap()
+            );
+            assert!(
+                rules
+                    .external_state_projector(diagram)
+                    .unwrap()
+                    .same_value(&diagram.external_state_projector().unwrap())
+            );
+        }
+    }
+    let other_rules = FeynmanRules::new(feynkit_model::Model::phi4());
+    assert!(matches!(
+        other_rules.explicit_factors(expected.get(0).unwrap()),
+        Err(GenerationError::InvalidRequest(_))
+    ));
+}

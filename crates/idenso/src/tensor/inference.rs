@@ -5,9 +5,8 @@
 //! See the [admission example](SymbolicTensor).
 use super::composition::{
     ExplicitIndexCounts, FreshDummies, IndexBindings, OuterBindings, ScopeRenaming,
-    TensorCompositionError, WrapTarget, WrittenSlot, compare_slot_key,
+    SeparatedDummies, TensorCompositionError, WrapTarget, WrittenSlot, compare_slot_key,
 };
-use super::network::RenamedLeafPorts;
 use super::raw_leaves::RawLeafInterfaces;
 use super::regions::AdmittedInterfaces;
 use super::simplification::observation::DomainObservations;
@@ -114,6 +113,7 @@ impl TensorInferenceError {
 
 type InferenceResult<T> = Result<T, TensorInferenceError>;
 
+mod factor_collection;
 mod observation;
 mod summand_owners;
 pub(super) use observation::ObservationScope;
@@ -2149,10 +2149,14 @@ impl SymbolicTensor<PartialStructure> {
     }
 
     /// A plain scalar symbol absent from `payload` and `selected`, which marks
-    /// selected occurrences during one expansion. Each candidate is requested
-    /// without attributes through the fallible builder: a name which another
-    /// owner registered differently is refused and skipped instead of
-    /// panicking, and a free plain candidate is reused by later expansions.
+    /// selected occurrences during one expansion or heads the placeholders of
+    /// one factor collection. Each candidate is requested without attributes
+    /// through the fallible builder: a name which another owner registered
+    /// differently is refused and skipped instead of panicking, and a free
+    /// plain candidate is reused by later calls. The builder accepts a
+    /// registered callback when it supplies none, so a candidate registered
+    /// with a normalization, derivative, series or evaluation callback is
+    /// skipped too: a placeholder built on it would run that callback.
     fn expansion_carrier(payload: AtomView<'_>, selected: AtomView<'_>) -> InferenceResult<Symbol> {
         let mut reserved = payload.get_all_symbols(true);
         reserved.extend(selected.get_all_symbols(true));
@@ -2163,6 +2167,7 @@ impl SymbolicTensor<PartialStructure> {
             )))
             .with_attributes(Vec::<SymbolAttribute>::new())
             .build()
+                && !symbol.has_semantic_callbacks()
                 && !reserved.contains(&symbol)
             {
                 return Ok(symbol);
@@ -2350,19 +2355,19 @@ impl SymbolicTensor<PartialStructure> {
             (None, None)
         };
         let reserved = OnceCell::new();
-        let mut dummies = FreshDummies::new(
-            || {
-                reserved
-                    .get_or_init(|| Self::reserved_dummies([self]))
-                    .fresh_index()
-            },
-            RenamedLeafPorts::new(&self.proofs),
-        );
+        let mut record = SeparatedDummies::of(self);
         let separated = composition::separate_expansion_scopes(
             marked.as_ref().unwrap_or(&self.expression).as_view(),
             marker.as_ref().map(Atom::as_view).or(var),
             via_poly,
-            &mut dummies,
+            &mut FreshDummies::new(
+                || {
+                    reserved
+                        .get_or_init(|| Self::reserved_dummies([self]))
+                        .fresh_index()
+                },
+                &mut record,
+            ),
         );
         // If no scope changed, retain the backend's exact original input and
         // selector, including its usual coefficient factorization.
@@ -2400,10 +2405,10 @@ impl SymbolicTensor<PartialStructure> {
             source.expand_via_poly::<i32, Atom>(None)
         } else {
             if self.structure.open_positions().is_empty()
-                && !dummies.had_hidden_bare()
+                && !record.had_hidden_bare()
                 && let Some(expression) = SlotContraction::expand_scalar_sum(source.as_view())
             {
-                let expression = dummies.compact_expanded(expression);
+                let expression = record.compact_expanded(expression);
                 if expression == self.expression {
                     return Ok(self.clone());
                 }
@@ -2411,31 +2416,23 @@ impl SymbolicTensor<PartialStructure> {
                 // before cancellation, and emitted only its normalized original.
                 // This is the same successful scalar-algebra interface proof.
                 let mut result = self.with_produced_expression(expression)?;
-                result.proofs.private_owners =
-                    dummies.transported_owners(result.proofs.private_owners.as_ref());
-                dummies
-                    .into_leaf_ports()
-                    .retain(result.expression.as_view(), &result.proofs)?;
+                record.transport(&mut result)?;
                 return Ok(result);
             }
             source.expand()
         };
-        let expression = dummies.compact_expanded(expression);
+        let expression = record.compact_expanded(expression);
         // Cancellation can leave one term whose formerly closed pairs now
         // belong to the outermost product, and distributing a hidden bare slot
         // can expose a third use beside public ports. Check them there.
-        if (!matches!(expression.as_view(), AtomView::Add(_)) || dummies.had_hidden_bare())
+        if (!matches!(expression.as_view(), AtomView::Add(_)) || record.had_hidden_bare())
             && !expression.is_zero()
         {
             ExplicitIndexCounts::from_atom(expression.as_view(), &mut SlotMatcher::default())
                 .validate()?;
         }
         let mut result = self.expansion_result(self.borrowed_parts(), expression)?;
-        result.proofs.private_owners =
-            dummies.transported_owners(result.proofs.private_owners.as_ref());
-        dummies
-            .into_leaf_ports()
-            .retain(result.expression.as_view(), &result.proofs)?;
+        record.transport(&mut result)?;
         Ok(result)
     }
 
@@ -11561,7 +11558,7 @@ pub(crate) mod tests {
                         allocations += 1;
                         AbstractIndex::Normal(0)
                     },
-                    RenamedLeafPorts::default(),
+                    &mut SeparatedDummies::of(&source),
                 ),
             );
             assert!(separated.is_none());

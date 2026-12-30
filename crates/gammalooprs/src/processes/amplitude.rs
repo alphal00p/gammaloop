@@ -767,8 +767,9 @@ impl Amplitude {
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<(), std::io::Error> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
         for graph in &self.graphs {
-            graph.write_dot(writer, settings)?;
+            graph.write_dot_with_cache(writer, settings, &mut cache)?;
             writeln!(writer)?;
         }
         Ok(())
@@ -785,8 +786,9 @@ impl Amplitude {
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<()> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
         for graph in &self.graphs {
-            graph.write_dot_fmt(writer, settings)?;
+            graph.write_dot_fmt_with_cache(writer, settings, &mut cache)?;
             writeln!(writer)?;
         }
         Ok(())
@@ -990,22 +992,45 @@ impl AmplitudeGraph {
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<(), std::io::Error> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
+        self.write_dot_with_cache(writer, settings, &mut cache)
+    }
+
+    pub(crate) fn write_dot_with_cache<W: std::io::Write>(
+        &self,
+        writer: &mut W,
+        settings: &DotExportSettings,
+        cache: &mut crate::graph::parse::GraphDotExportCache,
+    ) -> Result<(), std::io::Error> {
         if let Some(graph) = self.graph_with_materialized_threshold_counterterms(settings) {
-            graph.dot_serialize_io(writer, settings)
+            graph.dot_serialize_io_with_cache(writer, settings, cache)
         } else {
-            self.graph.dot_serialize_io(writer, settings)
+            self.graph
+                .dot_serialize_io_with_cache(writer, settings, cache)
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn write_dot_fmt<W: fmt::Write>(
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<()> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
+        self.write_dot_fmt_with_cache(writer, settings, &mut cache)
+    }
+
+    pub(crate) fn write_dot_fmt_with_cache<W: fmt::Write>(
+        &self,
+        writer: &mut W,
+        settings: &DotExportSettings,
+        cache: &mut crate::graph::parse::GraphDotExportCache,
+    ) -> Result<()> {
         if let Some(graph) = self.graph_with_materialized_threshold_counterterms(settings) {
-            graph.dot_serialize_fmt(writer, settings)
+            graph.dot_serialize_fmt_with_cache(writer, settings, cache)
         } else {
-            self.graph.dot_serialize_fmt(writer, settings)
+            self.graph
+                .dot_serialize_fmt_with_cache(writer, settings, cache)
         }
     }
 
@@ -1311,7 +1336,7 @@ impl AmplitudeGraph {
         let complex_params_vakint =
             if config.evaluate_numerically || pysec_dec_enabled_in_vakint.is_some() {
                 let mut param_builder = self.graph.param_builder.clone(); //ParamBuilder::<f64>::new(&self.graph, model);
-                param_builder.update_model_values(config.model)?;
+                param_builder.initialize_model_values(config.model)?;
                 param_builder.m_uv_value(Complex::new_re(F(config.run_time_settings.general.m_uv)));
                 param_builder.renormalization_localization_scale_value(Complex::new_re(F(config
                     .run_time_settings
@@ -2800,8 +2825,8 @@ fn threshold_counterterm_helper_atoms(
     let mut raised_local = Atom::Zero;
 
     // Only the LU threshold helpers localize their raised poles, with the dampers of
-    // `raised_threshold_damper_atom`; the amplitude helpers keep them undamped and take no
-    // raised-pole inputs.
+    // `ThresholdDamperProfile`; the amplitude helpers keep them undamped and take no raised-pole
+    // inputs.
     for pow in 2..=order {
         raised_local += laurent_coeffs.next().unwrap()
             * &jacobian_ratio

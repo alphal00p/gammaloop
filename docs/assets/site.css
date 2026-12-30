@@ -1358,6 +1358,11 @@ html:not(.js) .portal-showcase { display: none; }
   touch-action: inherit;
 }
 .hero-slice-stage .g-unit { transition: opacity 160ms ease; }
+/* Under the copy's lines the pile shows at a quarter of its strength. */
+.hero-slice-stage .copy-scrim { fill: var(--canvas); opacity: 0.76; pointer-events: none; }
+/* The still scrim and the moving blade keep layers of their own, so that
+   neither redraws the pile under it. */
+.hero-slice-stage :is(.scrim-layer, .blade-layer) { will-change: transform; }
 /* A diagram focused from the keyboard shows a ring around itself instead of
    the outline, which SVG groups draw unreliably. */
 .hero-slice-stage .g-unit:focus { outline: none; }
@@ -1517,9 +1522,10 @@ html:not(.js) :is(.hero-slice-svg, .hero-slice-hud) { display: none; }
 html:not(.js) .contract-controls { display: none; }
 html:not(.js) .tensor-stage .mu-hit { cursor: default; }
 
-:is(.portal-landing, #overview) { position: relative; }
-.portal-landing { overflow-x: clip; }
-:is(.portal-landing, #overview) > :not(.hero-slice-stage) { position: relative; z-index: 1; }
+.portal-landing { position: relative; overflow-x: clip; }
+/* Landing sections stack above the hero pile's stage. Inside the hero, the copy
+   keeps its own higher z-index so its buttons win hit testing over the stage. */
+.portal-landing > * { position: relative; z-index: 1; }
 
 /* Six-package strip. Library cards keep their inline crate list. */
 .portal-packages:not(.portal-project-card .portal-packages) {
@@ -1927,9 +1933,17 @@ body.sidebar-open .notebook-toolbar { visibility: hidden; }
 @media print { .notebook-toolbar { display: none; } body:has(.notebook-toolbar) { padding-bottom: 0; } }
 .notebook-toolbar button:not(.notebook-run-all) { font: .8rem var(--font-ui); color: var(--ink); background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius); padding: .4rem .7rem; cursor: pointer; }
 .notebook-toolbar button:disabled { opacity: .5; cursor: wait; }
-.notebook-cell { position: relative; margin-block: 0; border: 1px solid var(--hairline); background: var(--surface); padding: 0; min-width: 0; }
+.notebook-cell { position: relative; isolation: isolate; margin-block: 0; border: 1px solid var(--hairline); background: var(--surface); padding: 0; min-width: 0; }
 .notebook-cell:not([data-notebook-prose]) + .notebook-cell:not([data-notebook-prose]) { margin-top: -1px; }
+/* Each cell keeps its header, frame and gutter layers to itself. Editor popups
+   overflow the cell, so a hovered and above it a focused cell rise above their
+   neighbours. Above both, code-blocks.js marks the cells showing popups, the
+   most recent on top: a focused cell cannot cover hover type information in a
+   neighbour, and hovering a neighbour cannot cover the focused completion. */
+.notebook-cell:hover { z-index: 1; }
 .notebook-cell:focus-within { z-index: 2; }
+.notebook-cell[data-notebook-popup] { z-index: 3; }
+.notebook-cell[data-notebook-popup="latest"] { z-index: 4; }
 .notebook-cell[hidden] { display: none; }
 .notebook-cell-header { display: flex; align-items: center; flex-wrap: nowrap; gap: 2px; }
 .notebook-cell-header > .notebook-source-toggle { order: 0; margin-right: 0; }
@@ -2049,6 +2063,14 @@ body.sidebar-open .notebook-toolbar { visibility: hidden; }
 }
 .notebook-cell:not([data-notebook-prose])::before,
 .notebook-cell:not([data-notebook-prose])::after { z-index: 3; }
+/* Marimo's bundled carousel styles give every .marimo root position: relative
+   and z-index: 1. In an editor's shadow root, that stacking context traps
+   CodeMirror's completion, documentation and hover tooltips beneath the cell
+   header, frame and corner marks. Without it, the tooltips' own z-index places
+   them above the whole cell; the sticky gutter (natively z-index 200) stays
+   above the scrolled source but beneath the frame. */
+:host(marimo-code-editor) .marimo { z-index: auto; }
+:host(marimo-code-editor) .cm-gutters { z-index: 1; }
 :host(marimo-code-editor[data-notebook-source]) .cm-editor {
   --notebook-gutter-width: var(--code-gutter);
   width: calc(100% + var(--notebook-gutter-width));

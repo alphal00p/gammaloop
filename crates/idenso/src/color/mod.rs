@@ -577,6 +577,14 @@ impl ColorSimplifySettings {
         self.one_shot_traces = false;
         self
     }
+
+    /// Whether this policy evaluates a scalar invariant (`gram`, `cas` or
+    /// `idx`) of `expression` for its dimension. No other colour rule acts on
+    /// these finished results, so without one they need no colour round.
+    pub(crate) fn evaluates_invariants(self, expression: AtomView<'_>) -> bool {
+        self.substitute_cof_dimension_invariants
+            && CofDimensionInvariantRewriter.rewrites_any(expression)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
