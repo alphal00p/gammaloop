@@ -345,6 +345,82 @@ fn a_squared_mass_that_is_zero_is_a_line_without_a_mass() {
     }
 }
 
+/// A name that ends in `_` stands for itself and is no wildcard. A zero parameter with such a name leaves the squared mass
+/// of a particle alone, so a file without the mass term is refused. A squared mass with such a name that is exactly zero
+/// leaves the line of another particle alone.
+#[test]
+fn a_zero_parameter_whose_name_ends_in_an_underscore_is_no_wildcard() {
+    let file = || {
+        let mut value: Value = serde_json::from_str(&Model::phi4().to_json().unwrap()).unwrap();
+        value["schema_version"] = json!(2);
+        value
+    };
+    let add = |value: &mut Value, list: &str, changes: Value| {
+        let entries = value[list].as_array_mut().unwrap();
+        let mut entry = entries[0].clone();
+        for (key, change) in changes.as_object().unwrap() {
+            entry[key] = change.clone();
+        }
+        entries.push(entry);
+    };
+    let load = |value: &Value| Model::from_json(&value.to_string());
+
+    // the squared mass of phi is the external parameter `lam`, and another parameter is zero
+    for zero in ["z0", "z_"] {
+        let with = |denominator: &str| {
+            let mut value = file();
+            add(
+                &mut value,
+                "parameters",
+                json!({"name": zero, "expression": "0"}),
+            );
+            let mass = &mut value["parameters"][1];
+            assert_eq!(mass["name"], "mass");
+            for (key, change) in [("nature", json!("internal")), ("expression", json!("lam"))] {
+                mass[key] = change;
+            }
+            for key in ["value", "lhablock", "lhacode"] {
+                mass[key] = Value::Null;
+            }
+            value["particles"][0]["mass"] = json!("ZERO");
+            value["particles"][0]["mass_squared"] = json!("mass");
+            value["propagators"][0]["denominator"] = json!(denominator);
+            load(&value)
+        };
+        let model = with("P(1)^2-mass").unwrap();
+        assert_eq!(form(&model), LineForm::Mass, "{zero}");
+        assert!(
+            !model.particle("phi").unwrap().is_massless(&model),
+            "{zero}"
+        );
+        let error = with("P(1)^2").expect_err(zero).to_string();
+        assert!(error.contains("is not P^2 - mass"), "{zero}: {error}");
+    }
+
+    // beside phi with its mass a particle X whose squared mass is zero
+    for zero in ["MX2", "MX2_"] {
+        let mut value = file();
+        add(
+            &mut value,
+            "parameters",
+            json!({"name": zero, "expression": "0"}),
+        );
+        let x = json!({"name": "X", "antiname": "X", "pdg_code": 9000002, "mass": "ZERO", "mass_squared": zero,
+            "propagator": "X_prop"});
+        add(&mut value, "particles", x);
+        let line =
+            json!({"name": "X_prop", "particle": "X", "denominator": format!("P(1)^2-{zero}")});
+        add(&mut value, "propagators", line);
+        let model = load(&value).unwrap();
+        let x = model.particle("X").unwrap();
+        assert!(x.is_massless(&model), "{zero}");
+        assert_eq!(model.line_form(x).unwrap(), LineForm::Mass, "{zero}");
+        assert_eq!(form(&model), LineForm::Mass, "{zero}");
+        let numerator = |model: &Model| model.propagator("phi_prop").unwrap().numerator.clone();
+        assert_eq!(numerator(&model), numerator(&Model::phi4()), "{zero}");
+    }
+}
+
 /// The file for one family that comes with `hepkit_renorm`, restricted to `m2 = 0`: every line has the mass of its
 /// particle, and the doublet has none.
 #[test]

@@ -1191,12 +1191,7 @@ impl Model {
             let previous_len = zero_parameters.len();
             let replacements = zero_parameters
                 .iter()
-                .map(|name| {
-                    Replacement::new(
-                        Atom::var(symbol!(&format!("UFO::{name}"))).to_pattern(),
-                        Atom::Zero,
-                    )
-                })
+                .map(|name| literal_replacement(name, Atom::Zero))
                 .collect::<Vec<_>>();
             zero_parameters.extend(
                 parameters
@@ -1233,12 +1228,7 @@ impl Model {
             .filter(|mass| zero_parameters.contains(*mass))
             .collect::<BTreeSet<_>>()
             .into_iter()
-            .map(|name| {
-                Replacement::new(
-                    Atom::var(symbol!(&format!("UFO::{name}"))).to_pattern(),
-                    Atom::Zero,
-                )
-            })
+            .map(|name| literal_replacement(name, Atom::Zero))
             .collect::<Vec<_>>();
         // A mass, a squared mass or a medium parameter that is exactly zero becomes `ZERO`, if the model has that
         // parameter; otherwise it keeps its own, whose expression is zero. So the particle and the propagator above agree.
@@ -2527,12 +2517,7 @@ impl Model {
         self.coupling_replacement_rules.get_or_init(|| {
             self.couplings
                 .iter()
-                .map(|coupling| {
-                    Replacement::new(
-                        Atom::var(symbol!(&format!("UFO::{}", coupling.name))).to_pattern(),
-                        coupling.expression.clone(),
-                    )
-                })
+                .map(|coupling| literal_replacement(&coupling.name, coupling.expression.clone()))
                 .collect()
         })
     }
@@ -3415,6 +3400,15 @@ fn reference<'a, V>(
         })
 }
 
+/// The replacement of the parameter or the coupling `name` by `value`. The name stands for itself also if it ends in `_`,
+/// where a pattern would take it for a wildcard.
+fn literal_replacement(name: &str, value: Atom) -> Replacement {
+    Replacement::new(
+        Pattern::Literal(Atom::var(symbol!(&format!("UFO::{name}")))),
+        Pattern::Literal(value),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3834,6 +3828,17 @@ mod tests {
         let expanded = model.expand_parameters(&source).unwrap();
         assert_eq!(expanded, expected);
         assert_eq!(model.expand_parameters(&expanded).unwrap(), expanded);
+    }
+
+    #[test]
+    fn coupling_expansion_treats_trailing_underscores_as_literal_names() {
+        let mut definition: ModelDefinition = serde_json::from_str(&model_json("GC_")).unwrap();
+        definition.couplings[0].name = "GC_".to_owned();
+        let model = Model::from_json(&serde_json::to_string(&definition).unwrap()).unwrap();
+        let mass = Atom::var(symbol!("UFO::mass"));
+        let source = Atom::var(symbol!("UFO::GC_")) * &mass;
+        let expected = Atom::var(symbol!("UFO::double_mass")) * &mass;
+        assert_eq!(model.expand_couplings(&source), expected);
     }
 
     #[test]
