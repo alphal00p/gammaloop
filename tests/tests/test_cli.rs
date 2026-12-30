@@ -19,6 +19,7 @@ use gammalooprs::processes::{
 };
 use gammalooprs::settings::RuntimeSettings;
 use gammalooprs::settings::global::GenerationSettings;
+use serde_json::{Value, json};
 
 static TEMPLATE_CLI: OnceLock<Mutex<CLIState>> = OnceLock::new();
 
@@ -1297,6 +1298,69 @@ fn save_dot_reimports_amplitudes_and_cross_sections_at_both_levels() -> Result<(
             ("cross_sections", "bubble", "lo"),
         ],
     )?;
+
+    clean_test(&root);
+    Ok(())
+}
+
+/// The short level names a counterterm, also if it is the only rule with its legs, as `LINE_CT`
+/// here. `VERTEX_CT` has the legs of a tree rule, which is not named.
+#[test]
+fn save_dot_reimports_counterterms_at_both_levels() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    let root = cli_state_path("save_dot_reimports_counterterms_at_both_levels");
+    clean_test(&root);
+    fs::create_dir_all(&root)?;
+    let scalars = workspace_root().join("assets/models/json/scalars/scalars.json");
+    let mut model: Value = serde_json::from_str(&fs::read_to_string(scalars)?)?;
+    model["schema_version"] = json!(2);
+    let rule = |name: &str, particles: Value, lorentz: &str| {
+        json!({"name": name, "particles": particles, "color_structures": ["1"],
+               "lorentz_structures": [lorentz], "couplings": [["CT_COUPLING"]],
+               "role": "ct_finite", "loop_order": 1})
+    };
+    let line = rule("LINE_CT", json!(["scalar_2", "scalar_2"]), "LINE");
+    let legs = json!(["scalar_0", "scalar_0", "scalar_2"]);
+    let vertex = rule("VERTEX_CT", legs, "SCALAR_3_LORENTZ_STRUCTURE");
+    for (list, entry) in [
+        ("vertex_rules", line),
+        ("vertex_rules", vertex),
+        (
+            "lorentz_structures",
+            json!({"name": "LINE", "spins": [1, 1], "structure": "P(-1,1)*P(-1,1)"}),
+        ),
+        (
+            "orders",
+            json!({"name": "CT", "expansion_order": 99, "hierarchy": 1,
+                   "kind": "loop_counterterm"}),
+        ),
+        (
+            "couplings",
+            json!({"name": "CT_COUPLING", "expression": "-2𝑖*lam", "value": [0.0, -2.0],
+                   "orders": [["CT", 1]]}),
+        ),
+    ] {
+        model[list].as_array_mut().unwrap().push(entry);
+    }
+    let file = root.join("scalars.json");
+    fs::write(&file, model.to_string())?;
+    let mut cli = get_test_cli(None, root.join("state"), None, true)?;
+    cli.run_command(&format!("import model '{}'", file.display()))?;
+    // An exchange of `scalar_2`, with the counterterm of its line or of one of its two vertices.
+    cli.run_command(
+        "generate amp scalar_0 scalar_0 > scalar_0 scalar_0 CT==1 [{0}] --allowed-vertex-interactions V_3_SCALAR_002 LINE_CT VERTEX_CT -p tree -i exchange --numerator-grouping no_grouping --only-diagrams",
+    )?;
+    assert_save_dot_reimports(&mut cli, &root, &[("amplitudes", "tree", "exchange")])?;
+    let mut short = String::new();
+    for entry in fs::read_dir(root.join("short/processes/amplitudes/tree/exchange"))? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|extension| extension == "dot") {
+            short += &fs::read_to_string(path)?;
+        }
+    }
+    for (rule, count) in [("LINE_CT", 3), ("VERTEX_CT", 6), ("V_3_SCALAR_002", 0)] {
+        assert_eq!(short.matches(rule).count(), count, "{rule}:\n{short}");
+    }
 
     clean_test(&root);
     Ok(())
