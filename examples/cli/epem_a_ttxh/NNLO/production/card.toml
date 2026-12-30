@@ -1,0 +1,123 @@
+# Template of the run card of one graph. generate.py and produce.py fill in the values between @.
+# The settings below are common to all 166 graphs; graphs.json holds the four that differ.
+
+[cli_settings.state]
+folder = "@STATE@"
+name = "epem_a_tth_NNLO_@GRAPH@"
+
+[cli_settings.global.generation]
+three_dimensional_representations = @REPRESENTATIONS@
+explicit_orientation_sum_only = true
+
+[cli_settings.global.generation.evaluator]
+do_algebra = false
+iterative_orientation_optimization = false
+store_atom = true
+compile = false
+summed = false
+summed_function_map = false
+
+[cli_settings.global.generation.compile]
+compilation_mode = "assembly"
+optimization_level = "O3"
+fast_math = false
+unsafe_math = false
+
+[cli_settings.global.generation.uv]
+softct = true
+inner_products = true
+subtract_uv = true
+generate_integrated = true
+local_uv_cts_from_expanded_4d_integrands = @PROJECTED_4D_UV@
+
+# On-shell top mass and field, soft-improved gluons, MS-bar otherwise.
+[cli_settings.global.generation.uv.renormalization_prescription]
+massless_power_divergent = "IR"
+
+[[cli_settings.global.generation.uv.renormalization_prescription.overrides]]
+prescription = "OS"
+
+[cli_settings.global.generation.uv.renormalization_prescription.overrides.ct_identifier]
+external_pdg_set = [-6, 6]
+
+[cli_settings.global.generation.threshold_subtraction]
+enable_thresholds = true
+check_esurface_at_generation = true
+esurface_existence_threshold = 1.0e-14
+skip_thresholds_that_are_cuts = @SKIP_THRESHOLDS@
+
+[default_runtime_settings.kinematics]
+e_cm = 600.0
+externals = { type = "constant", data = { momenta = [[300.0, 0.0, 0.0, 300.0], [300.0, 0.0, 0.0, -300.0]], helicities = ["summed_averaged", "summed_averaged"] } }
+
+[default_runtime_settings.general]
+evaluator_method = "SingleParametric"
+integral_unit = "picobarn"
+enable_cache = false
+generate_events = false
+store_additional_weights_in_event = false
+renormalization_localization_scale = 600.0
+
+[[command_blocks]]
+name = "set_model_parameters"
+commands = ["set model MT=173 MH=125 WT=0 ymt=173 aS=0.118 aEWM1=132.507 Gf=1.166390e-05 MZ=91.188"]
+
+[[command_blocks]]
+name = "configure_generation"
+commands = ["""set global kv
+  global.generation.explicit_orientation_sum_only=true
+  global.generation.orientation_pattern.pat='null'
+  global.generation.evaluator.compile=false
+  global.generation.threshold_subtraction.esurface_existence_threshold=1e-14
+  global.n_cores.generate=$(generate_cores:4) global.n_cores.compile=$(generate_cores:4)
+"""]
+
+[[command_blocks]]
+name = "configure_runtime"
+commands = ["""set default-runtime string '
+  [general]
+  mu_r = 91.188
+  m_uv = 50.0
+  [subtraction]
+  disable_threshold_subtraction = false
+  esurface_existence_threshold = 1e-14
+  [subtraction.local_ct_settings.uv_localisation]
+  gaussian_width = 1.0
+  sliver_width = 10.0
+  smooth_sliver = false
+  dynamic_width = false
+  force_uv_dampers_to_one = false
+  [sampling]
+  default_channel_selection = []
+  graphs = "monte_carlo"
+  orientations = "summed"
+  sampling_multichanneling = true
+  sampling_channels = "$(sampling_channels:summed)"
+  sampling_channel_weight = "map_density"
+  alpha = 3.0
+  coordinate_system = "spherical"
+  mapping = "linear"
+  b = 0.3
+  power = 2.0
+  [stability]
+  integrated_energy_dimension = -2
+  check_on_norm = false
+  rotation_axis = [{ type = "euler_angles", alpha = 0.1, beta = 0.2, gamma = 0.3 }]
+  levels = [
+    @LTD_LEVEL@
+    { precision = "Double", three_dimensional_representation = "cff", required_precision_for_re = 1e-6, required_precision_for_im = 1e-6, escalate_for_large_weight_threshold = 0.9 },
+    { precision = "Quad", three_dimensional_representation = "cff", required_precision_for_re = 1e-10, required_precision_for_im = 1e-10, escalate_for_large_weight_threshold = -1.0 },
+    { precision = "Arb", three_dimensional_representation = "cff", ecm_relative_tolerance_for_re = 1e-100, ecm_relative_tolerance_for_im = 0.0, required_precision_for_re = 1e-12, required_precision_for_im = 1e-12, escalate_for_large_weight_threshold = -1.0 },
+  ]
+'"""]
+
+[[command_blocks]]
+name = "generate"
+commands = [
+  "import model sm-default.json",
+  "run set_model_parameters configure_runtime",
+  "import graphs @GRAPH_FILE@ --process-spec 'e+ e- > t t~ h | e+ e- g t t~ h d d~ ghG ghG~ a QCD^2==4 QED^2==6 [{{4}} QCD=2]' -p epem_a_tth -i NNLO -o",
+  "run configure_generation",
+  "generate existing -p epem_a_tth -i NNLO",
+  "save state -o",
+]

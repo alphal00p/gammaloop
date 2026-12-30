@@ -75,6 +75,8 @@ examples/cli/epem_a_ttxh/NNLO/*
 !examples/cli/epem_a_ttxh/NNLO/graphs/*.dot
 !examples/cli/epem_a_ttxh/NNLO/sampling/
 !examples/cli/epem_a_ttxh/NNLO/sampling/*.toml
+!examples/cli/epem_a_ttxh/NNLO/production/
+!examples/cli/epem_a_ttxh/NNLO/production/graphs/*.dot
 examples/**/*state*/
 examples/**/OLD_*
 examples/**/gammaloop_state/

@@ -1,0 +1,1423 @@
+{
+ "GL000": {
+  "graph": "graphs/GL000.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL002": {
+  "graph": "graphs/GL002.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL004": {
+  "graph": "graphs/GL004.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL006": {
+  "graph": "graphs/GL006.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL008": {
+  "graph": "graphs/GL008.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL009": {
+  "graph": "../graphs/GL009.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL012": {
+  "graph": "graphs/GL012.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL014": {
+  "graph": "graphs/GL014.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL048": {
+  "graph": "graphs/GL048.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL050": {
+  "graph": "graphs/GL050.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL052": {
+  "graph": "graphs/GL052.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL054": {
+  "graph": "graphs/GL054.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL056": {
+  "graph": "graphs/GL056.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL057": {
+  "graph": "graphs/GL057.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL060": {
+  "graph": "graphs/GL060.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL062": {
+  "graph": "graphs/GL062.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL070": {
+  "graph": "../graphs/GL070.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL072": {
+  "graph": "../graphs/GL072.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL074": {
+  "graph": "../graphs/GL074.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL076": {
+  "graph": "graphs/GL076.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL084": {
+  "graph": "../graphs/GL084.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL086": {
+  "graph": "../graphs/GL086.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL088": {
+  "graph": "graphs/GL088.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL090": {
+  "graph": "graphs/GL090.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL096": {
+  "graph": "graphs/GL096.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL098": {
+  "graph": "graphs/GL098.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL100": {
+  "graph": "graphs/GL100.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL112": {
+  "graph": "graphs/GL112.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL118": {
+  "graph": "graphs/GL118.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL120": {
+  "graph": "../graphs/GL120.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL124": {
+  "graph": "../graphs/GL124.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL126": {
+  "graph": "../graphs/GL126.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL128": {
+  "graph": "../graphs/GL128.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL130": {
+  "graph": "../graphs/GL130.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL132": {
+  "graph": "../graphs/GL132.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL134": {
+  "graph": "../graphs/GL134.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL136": {
+  "graph": "../graphs/GL136.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL138": {
+  "graph": "graphs/GL138.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL140": {
+  "graph": "graphs/GL140.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL142": {
+  "graph": "graphs/GL142.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL144": {
+  "graph": "../graphs/GL144.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL146": {
+  "graph": "../graphs/GL146.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL148": {
+  "graph": "../graphs/GL148.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL160": {
+  "graph": "../graphs/GL160.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL162": {
+  "graph": "graphs/GL162.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL164": {
+  "graph": "../graphs/GL164.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL166": {
+  "graph": "graphs/GL166.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL168": {
+  "graph": "../graphs/GL168.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL170": {
+  "graph": "../graphs/GL170.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL190": {
+  "graph": "../graphs/GL190.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL194": {
+  "graph": "../graphs/GL194.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL224": {
+  "graph": "graphs/GL224.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL226": {
+  "graph": "graphs/GL226.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL228": {
+  "graph": "graphs/GL228.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL230": {
+  "graph": "graphs/GL230.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL232": {
+  "graph": "graphs/GL232.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL233": {
+  "graph": "graphs/GL233.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL236": {
+  "graph": "graphs/GL236.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL238": {
+  "graph": "graphs/GL238.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL240": {
+  "graph": "graphs/GL240.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL242": {
+  "graph": "graphs/GL242.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL244": {
+  "graph": "graphs/GL244.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL246": {
+  "graph": "graphs/GL246.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL248": {
+  "graph": "../graphs/GL248.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL249": {
+  "graph": "graphs/GL249.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL252": {
+  "graph": "graphs/GL252.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL254": {
+  "graph": "graphs/GL254.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL268": {
+  "graph": "../graphs/GL268.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL270": {
+  "graph": "../graphs/GL270.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL272": {
+  "graph": "../graphs/GL272.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL274": {
+  "graph": "../graphs/GL274.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL276": {
+  "graph": "../graphs/GL276.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL278": {
+  "graph": "../graphs/GL278.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL280": {
+  "graph": "../graphs/GL280.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL286": {
+  "graph": "graphs/GL286.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL288": {
+  "graph": "graphs/GL288.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL290": {
+  "graph": "graphs/GL290.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL292": {
+  "graph": "graphs/GL292.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL293": {
+  "graph": "graphs/GL293.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL297": {
+  "graph": "../graphs/GL297.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL302": {
+  "graph": "graphs/GL302.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL304": {
+  "graph": "graphs/GL304.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL310": {
+  "graph": "graphs/GL310.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL312": {
+  "graph": "graphs/GL312.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL318": {
+  "graph": "graphs/GL318.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL328": {
+  "graph": "graphs/GL328.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL330": {
+  "graph": "graphs/GL330.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL332": {
+  "graph": "graphs/GL332.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL334": {
+  "graph": "graphs/GL334.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL340": {
+  "graph": "../graphs/GL340.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL342": {
+  "graph": "../graphs/GL342.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL344": {
+  "graph": "../graphs/GL344.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL346": {
+  "graph": "../graphs/GL346.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL348": {
+  "graph": "../graphs/GL348.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL358": {
+  "graph": "graphs/GL358.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL362": {
+  "graph": "../graphs/GL362.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL364": {
+  "graph": "graphs/GL364.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL368": {
+  "graph": "graphs/GL368.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL370": {
+  "graph": "graphs/GL370.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL378": {
+  "graph": "graphs/GL378.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL380": {
+  "graph": "graphs/GL380.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL382": {
+  "graph": "graphs/GL382.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL388": {
+  "graph": "../graphs/GL388.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL424": {
+  "graph": "../graphs/GL424.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL426": {
+  "graph": "../graphs/GL426.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL428": {
+  "graph": "../graphs/GL428.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL438": {
+  "graph": "graphs/GL438.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL443": {
+  "graph": "graphs/GL443.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL448": {
+  "graph": "graphs/GL448.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL450": {
+  "graph": "graphs/GL450.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL456": {
+  "graph": "graphs/GL456.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL458": {
+  "graph": "graphs/GL458.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL460": {
+  "graph": "graphs/GL460.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL468": {
+  "graph": "../graphs/GL468.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL472": {
+  "graph": "../graphs/GL472.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL474": {
+  "graph": "../graphs/GL474.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL476": {
+  "graph": "../graphs/GL476.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL488": {
+  "graph": "../graphs/GL488.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL490": {
+  "graph": "graphs/GL490.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL494": {
+  "graph": "../graphs/GL494.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL495": {
+  "graph": "graphs/GL495.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL500": {
+  "graph": "graphs/GL500.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL502": {
+  "graph": "graphs/GL502.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL512": {
+  "graph": "graphs/GL512.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL514": {
+  "graph": "graphs/GL514.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL516": {
+  "graph": "graphs/GL516.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL518": {
+  "graph": "graphs/GL518.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL522": {
+  "graph": "graphs/GL522.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL524": {
+  "graph": "graphs/GL524.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL530": {
+  "graph": "../graphs/GL530.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL534": {
+  "graph": "graphs/GL534.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL554": {
+  "graph": "graphs/GL554.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL558": {
+  "graph": "../graphs/GL558.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL562": {
+  "graph": "graphs/GL562.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": false
+ },
+ "GL564": {
+  "graph": "graphs/GL564.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL566": {
+  "graph": "graphs/GL566.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL568": {
+  "graph": "graphs/GL568.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL570": {
+  "graph": "graphs/GL570.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": false
+ },
+ "GL572": {
+  "graph": "graphs/GL572.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL586": {
+  "graph": "graphs/GL586.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL588": {
+  "graph": "graphs/GL588.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL590": {
+  "graph": "graphs/GL590.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": false
+ },
+ "GL592": {
+  "graph": "graphs/GL592.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL596": {
+  "graph": "graphs/GL596.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": false
+ },
+ "GL598": {
+  "graph": "graphs/GL598.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL612": {
+  "graph": "graphs/GL612.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": false
+ },
+ "GL614": {
+  "graph": "graphs/GL614.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL616": {
+  "graph": "graphs/GL616.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL632": {
+  "graph": "graphs/GL632.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL636": {
+  "graph": "graphs/GL636.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL638": {
+  "graph": "graphs/GL638.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": false
+ },
+ "GL644": {
+  "graph": "../graphs/GL644.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL648": {
+  "graph": "../graphs/GL648.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL650": {
+  "graph": "graphs/GL650.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL652": {
+  "graph": "../graphs/GL652.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL654": {
+  "graph": "../graphs/GL654.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL658": {
+  "graph": "graphs/GL658.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL662": {
+  "graph": "../graphs/GL662.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL664": {
+  "graph": "../graphs/GL664.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL672": {
+  "graph": "../graphs/GL672.dot",
+  "representations": [
+   "ltd",
+   "cff"
+  ],
+  "projected_4d_uv": true,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL673": {
+  "graph": "../graphs/GL673.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL674": {
+  "graph": "../graphs/GL674.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL677": {
+  "graph": "../graphs/GL677.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL679": {
+  "graph": "../graphs/GL679.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL701": {
+  "graph": "../graphs/GL701.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ },
+ "GL703": {
+  "graph": "../graphs/GL703.dot",
+  "representations": [
+   "cff"
+  ],
+  "projected_4d_uv": false,
+  "skip_thresholds_that_are_cuts": true
+ }
+}

@@ -1,0 +1,92 @@
+"""Run a plan: one JSON file per graph in OUT; finished graphs are skipped.
+
+produce.py plans/run1.json OUT [--graphs GL134,GL638] [--workers 3] [--threads 15]
+
+A file OUT/STOP ends the run after the graphs that are being computed.
+"""
+
+import argparse
+import json
+import os
+import queue
+import threading
+import traceback
+from pathlib import Path
+
+from common import Estimate, run
+
+
+def tasks_of(entry):
+    """Tasks of one graph of a plan: every channel in every scrambling."""
+    sizes = entry["sizes"]
+    first = entry.get("first") or [0] * len(sizes)
+    return [
+        [channel, scrambling, first[channel], size]
+        for scrambling in range(entry["scramblings"])
+        for channel, size in enumerate(sizes)
+        if size > 0
+    ]
+
+
+def produce(graph, entry, out, threads):
+    result = run(
+        graph,
+        entry["sampler"],
+        entry["program"],
+        tasks_of(entry),
+        entry["seed"],
+        threads,
+    )
+    result["corrected"] = [
+        [result["top"][index][0], old, new] for index, old, new in result["corrected"]
+    ]
+    partial = out / f"{graph}.json.partial"
+    partial.write_text(json.dumps(result))
+    os.replace(partial, out / f"{graph}.json")
+    if entry.get("first") and any(entry["first"]):
+        return f"{graph:6} continued"
+    estimate = Estimate(graph, [result])
+    return f"{graph:6} {estimate.value:+.6e} +- {estimate.error:.1e} pb"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plan", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--graphs", help="comma-separated, default: all of the plan")
+    parser.add_argument(
+        "--workers", type=int, default=3, help="graphs at the same time"
+    )
+    parser.add_argument("--threads", type=int, default=15, help="threads per graph")
+    arguments = parser.parse_args()
+    plan = json.loads(arguments.plan.read_text())["graphs"]
+    arguments.out.mkdir(parents=True, exist_ok=True)
+    waiting, lock = queue.Queue(), threading.Lock()
+    for graph in arguments.graphs.split(",") if arguments.graphs else plan:
+        if not (arguments.out / f"{graph}.json").exists():
+            waiting.put(graph)
+
+    def work():
+        while not (arguments.out / "STOP").exists():
+            try:
+                graph = waiting.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                line = produce(graph, plan[graph], arguments.out, arguments.threads)
+            except Exception:
+                line = f"{graph} FAILED {traceback.format_exc()[-1500:]}"
+            with lock:
+                print(line, flush=True)
+                with (arguments.out / "log.txt").open("a") as log:
+                    log.write(line + "\n")
+
+    workers = [threading.Thread(target=work) for _ in range(arguments.workers)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+
+if __name__ == "__main__":
+    main()

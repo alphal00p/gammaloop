@@ -1,0 +1,244 @@
+digraph GL562{
+    final_state = "H,t,t~|H,t,t~,g|H,t,t~,g,g|H,t,t~,d,d~|H,t,t~,ghG,ghG~";
+    num = "1";
+    overall_factor = "NumeratorDependentGrouping(562,1,(AutG(1))^(-1)*AntiFermionSpinSumSign(-1)*ExternalFermionOrderingSign(-1)*InternalFermionLoopSign(-1)*NumeratorIndependentSymmetryGrouping(2))+NumeratorDependentGrouping(563,1,(AutG(1))^(-1)*AntiFermionSpinSumSign(-1)*ExternalFermionOrderingSign(-1)*InternalFermionLoopSign(-1)*NumeratorIndependentSymmetryGrouping(2))";
+    overall_factor_evaluated = "-4";
+    projector = "u(1,spenso::bis(4,hedge(1,1)))*ubar(1,spenso::bis(4,hedge(29,1)))*v(0,spenso::bis(4,hedge(28,1)))*vbar(0,spenso::bis(4,hedge(0,1)))";
+
+    // Shared soft cycles retain native hard-intersection coverage.
+        // Rule 4b of the Rules tab (m439_rule4b_files.py): requires generation with
+    // global.generation.threshold_subtraction.skip_thresholds_that_are_cuts=false.
+    threshold_counterterms = "
+schema_version = 1
+
+[function_map]
+\"wQ()\" = \"P(0,cind(0))+P(1,cind(0))\"
+\"r4b_g1()\" = \"dE(UFO::MT,UFO::MT,E(star,7),E(star,10),Q3(star,7,cind(1)),Q3(star,7,cind(2)),Q3(star,7,cind(3)),Q3(star,10,cind(1)),Q3(star,10,cind(2)),Q3(star,10,cind(3)))+E(star,12)\"
+\"r4b_g2()\" = \"dE(UFO::MT,UFO::MT,E(star,13),E(star,6),Q3(star,13,cind(1)),Q3(star,13,cind(2)),Q3(star,13,cind(3)),Q3(star,6,cind(1)),Q3(star,6,cind(2)),Q3(star,6,cind(3)))+E(star,12)\"
+\"r4b_t1()\" = \"E(star,8)+E(star,10)+E(star,12)-wQ()\"
+\"r4b_t2()\" = \"E(star,7)+E(star,8)-wQ()\"
+\"r4b_J()\" = \"wQ()^2*(r4b_t1()/wQ())^2*(r4b_t2()/wQ())^2\"
+\"r4b_MC1()\" = \"r4b_g1()^2/(r4b_g1()^2+r4b_J())\"
+\"r4b_MC2()\" = \"r4b_g2()^2/(r4b_g2()^2+r4b_J())\"
+\"r4b_W()\" = \"r4b_MC1()*r4b_MC2()\"
+
+[[cuts]]
+edges = [2, 3, 7, 14]
+
+[[cuts.thresholds]]
+edges = [5, 7, 12]
+
+[[cuts.thresholds.counterterms]]
+name = \"maximal\"
+subspace = [5]
+parent_lmb = [2, 3, 5, 7]
+
+[[cuts.thresholds]]
+edges = [5, 10]
+
+[[cuts.thresholds.counterterms]]
+name = \"maximal\"
+subspace = [5]
+parent_lmb = [2, 3, 5, 7]
+
+[[cuts.thresholds]]
+edges = [2, 6, 10]
+
+[[cuts.thresholds.counterterms]]
+name = \"rule4b_surface\"
+subspace = [5]
+parent_lmb = [2, 3, 5, 7]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"r4b_W()\"
+
+[[cuts.thresholds]]
+edges = [2, 6, 7, 12]
+
+[[cuts.thresholds.counterterms]]
+name = \"lu_surface\"
+subspace = [5]
+parent_lmb = [2, 3, 5, 7]
+disable = true
+
+[[cuts]]
+edges = [2, 6, 7, 12]
+
+[[cuts.thresholds]]
+edges = [4, 7, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"maximal\"
+subspace = [3]
+parent_lmb = [2, 3, 5, 7]
+
+[[cuts.thresholds]]
+edges = [2, 3, 7, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"lu_surface\"
+subspace = [3]
+parent_lmb = [2, 3, 5, 7]
+disable = true
+
+[[cuts]]
+edges = [2, 6, 10]
+
+[[cuts.thresholds]]
+edges = [4, 7, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"rule4b_loop\"
+subspace = [3]
+parent_lmb = [2, 3, 5, 12]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"1-r4b_W()\"
+
+[[cuts.thresholds.counterterms]]
+name = \"rule4b_2l\"
+subspace = [3, 7]
+parent_lmb = [2, 3, 6, 7]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"r4b_W()\"
+
+[[cuts.thresholds]]
+edges = [4, 10, 12, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"rule4b_loop\"
+subspace = [3]
+parent_lmb = [2, 3, 5, 12]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"1-r4b_W()\"
+
+[[cuts.thresholds.counterterms]]
+name = \"rule4b_2l\"
+subspace = [3, 7]
+parent_lmb = [2, 3, 6, 7]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"r4b_W()\"
+
+[[cuts.thresholds]]
+edges = [7, 8]
+
+[[cuts.thresholds.counterterms]]
+name = \"rule4b_2l\"
+subspace = [3, 7]
+parent_lmb = [2, 3, 6, 7]
+
+[[cuts.thresholds]]
+edges = [8, 10, 12]
+
+[[cuts.thresholds.counterterms]]
+name = \"rule4b_2l\"
+subspace = [3, 7]
+parent_lmb = [2, 3, 6, 7]
+
+[[cuts.thresholds]]
+edges = [2, 7, 13]
+
+[[cuts.thresholds.counterterms]]
+name = \"rule4b_surface\"
+subspace = [3, 7]
+parent_lmb = [2, 3, 6, 7]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"r4b_W()\"
+
+[[cuts.thresholds]]
+edges = [2, 3, 7, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"rule4b_surface\"
+subspace = [3, 7]
+parent_lmb = [2, 3, 6, 7]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"r4b_W()\"
+
+[[cuts]]
+edges = [2, 7, 13]
+
+[[cuts.thresholds]]
+edges = [4, 7, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"maximal\"
+subspace = [3]
+parent_lmb = [2, 3, 5, 7]
+
+[[cuts.thresholds]]
+edges = [5, 7, 12]
+
+[[cuts.thresholds.counterterms]]
+name = \"maximal\"
+subspace = [5]
+parent_lmb = [2, 3, 5, 7]
+
+[[cuts.thresholds]]
+edges = [5, 10]
+
+[[cuts.thresholds.counterterms]]
+name = \"maximal\"
+subspace = [5]
+parent_lmb = [2, 3, 5, 7]
+
+[[cuts.thresholds]]
+edges = [2, 6, 10]
+
+[[cuts.thresholds.counterterms]]
+name = \"rule4b_surface\"
+subspace = [5]
+parent_lmb = [2, 3, 5, 7]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"r4b_W()\"
+
+[[cuts]]
+edges = [2, 10, 12, 13]
+
+[[cuts.thresholds]]
+edges = [4, 10, 12, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"maximal\"
+subspace = [3]
+parent_lmb = [2, 3, 5, 7]
+";
+
+	0 [int_id="V_141"];
+	1 [int_id="V_141"];
+	2 [int_id="V_134"];
+	3 [int_id="V_134"];
+	4 [int_id="V_137"];
+	5 [int_id="V_137"];
+	6 [int_id="V_137"];
+	7 [int_id="V_137"];
+	8 [int_id="V_98"];
+	9 [int_id="V_98"];
+	exte0	[style=invis];
+	exte0	-> 9:0	[id=0 is_cut="28" particle="e+" ];
+	exte1	[style=invis];
+	exte1	-> 9:1	[id=1 is_cut="29" particle="e-" ];
+	0:2	-> 1:3	[id=2 particle="H"];
+	0:4	-> 6:5	[id=3 lmb_id="0" particle="t"];
+	7:6	-> 0:7	[id=4 lmb_id="1" particle="t"];
+	1:8	-> 3:9	[id=5 particle="t"];
+	5:10	-> 1:11	[id=6 lmb_id="2" particle="t"];
+	4:12	-> 2:13	[id=7 lmb_id="3" particle="t"];
+	2:14	-> 7:15	[id=8 particle="t"];
+	2:16	-> 9:17	[id=9 particle="a"];
+	3:18	-> 4:19	[id=10 particle="t"];
+	3:20	-> 8:21	[id=11 particle="a"];
+	4:22	-> 5:23	[id=12 particle="g"];
+	6:24	-> 5:25	[id=13 particle="t"];
+	6:26	-> 7:27	[id=14 particle="g"];
+	exte15	[style=invis];
+	8:28	-> exte15	[id=15 is_cut="28" particle="e+" ];
+	exte16	[style=invis];
+	8:29	-> exte16	[id=16 is_cut="29" particle="e-" ];
+}

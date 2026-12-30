@@ -1,0 +1,728 @@
+diff --git a/crates/gammalooprs/src/integrands/process/replay/center.rs b/crates/gammalooprs/src/integrands/process/replay/center.rs
+index 1276c71..b70bda8 100644
+--- a/crates/gammalooprs/src/integrands/process/replay/center.rs
++++ b/crates/gammalooprs/src/integrands/process/replay/center.rs
+@@ -65,8 +65,6 @@ struct Structure {
+ pub(crate) struct Memory {
+     known: Vec<(u32, usize, Vec<Structure>)>,
+     merging: Vec<(u32, Small)>,
+-    /// deepest points of sets of thresholds at the last fixed momenta
+-    pub(crate) meeting: Vec<(u32, smallvec::SmallVec<[V3; 4]>, Option<([V3; 2], f64)>)>,
+     pub(crate) solved: u64,
+     pub(crate) direct: u64,
+     pub(crate) failed: u64,
+diff --git a/crates/gammalooprs/src/integrands/process/replay/sampler.rs b/crates/gammalooprs/src/integrands/process/replay/sampler.rs
+index 2e4ae14..789f6ea 100644
+--- a/crates/gammalooprs/src/integrands/process/replay/sampler.rs
++++ b/crates/gammalooprs/src/integrands/process/replay/sampler.rs
+@@ -116,14 +116,10 @@ struct ChannelData {
+     /// Part `[a1, b1, a2, b2]` of the unit square of these two coordinates to which the channel is restricted, for
+     /// thresholds that exist in a small corner of phase space only. The cells of the grid divide this window.
+     window: Option<[f64; 4]>,
+-    /// Fitted densities over up to three radial coordinates in the unit interval, `RADIAL_BINS` cells each: `r/(s0 + r)`
+-    /// or `lam/(1 + lam)`, or the cumulative distribution of the plain density.
+-    radial: Option<Vec<Vec<f64>>>,
++    /// fitted densities over the radial coordinates `r/(s0 + r)` or `lam/(1 + lam)`, `RADIAL_BINS` cells each
++    radial: Option<[Vec<f64>; 2]>,
+     /// fitted densities over the directions of the loops relative to the cut momenta, `ANGLE_BINS` cells each
+     angular: Option<[Vec<f64>; 2]>,
+-    /// Distances from the start points log-uniform below the threshold. Where a gluon is soft next to the start point, the
+-    /// counterterms of the real and the virtual cut cancel except very close to their slightly different start points.
+-    near: bool,
+ }
+ /// Cells of the fitted densities: first and second coordinate of the cut momenta, radial coordinates, and directions
+ /// (polar angle to the Higgs, azimuth to the plane of the next cut line).
+@@ -189,14 +185,14 @@ fn invert(density: impl Fn(usize) -> f64, n: usize, y: f64) -> f64 {
+ }
+ /// Density of a radial coordinate, one without a grid.
+ fn radial_density(c: &ChannelData, which: usize, x: f64) -> f64 {
+-    match c.radial.as_ref().and_then(|g| g.get(which)) {
+-        Some(grid) if !grid.is_empty() => grid[cell(x, RADIAL_BINS)],
++    match &c.radial {
++        Some(grids) if !grids[which].is_empty() => grids[which][cell(x, RADIAL_BINS)],
+         _ => 1.0,
+     }
+ }
+ fn radial_draw(c: &ChannelData, which: usize, y: f64) -> f64 {
+-    match c.radial.as_ref().and_then(|g| g.get(which)) {
+-        Some(grid) if !grid.is_empty() => invert(|i| grid[i], RADIAL_BINS, y),
++    match &c.radial {
++        Some(grids) if !grids[which].is_empty() => invert(|i| grids[which][i], RADIAL_BINS, y),
+         _ => y,
+     }
+ }
+@@ -255,9 +251,6 @@ enum Kind {
+     Spectator,
+     /// rays around the start points of two independent loops, for products of two counterterms
+     Double,
+-    /// Rays aimed at the place where threshold `T` almost touches another threshold which its start point does not
+-    /// contain: the counterterm goes like the inverse of the other threshold at the landing point.
+-    Cone,
+ }
+ struct Channel {
+     kind: Kind,
+@@ -327,11 +320,6 @@ const TOUCH_DEPTH: f64 = 10.0;
+ const TOUCH_LOW: f64 = 1e-3;
+ const TOUCH_HIGH: f64 = 400.0;
+ const SOFT_ANGLE: f64 = 1e-5;
+-/// Smallest `r/r*` of the log-uniform density next to the start points.
+-const NEAR_LOW: f64 = 1e-6;
+-/// The other threshold grows like `depth + (distance from the closest point)^2 / CONE_CURVE` on the first one.
+-const CONE_CURVE: f64 = 30.0;
+-const CONE_LOW: f64 = 1e-4;
+ const BASIS_SCALE: f64 = 180.0;
+ 
+ fn soft_angle_log() -> f64 {
+@@ -346,53 +334,8 @@ fn soft_density(m: f64) -> f64 {
+     let log = if m > LAND_LOW && m < LAND_HIGH { 1.0 / (m * (LAND_HIGH / LAND_LOW).ln()) } else { 0.0 };
+     (1.0 - LAND_LOG) * LAND_SCALE / (LAND_SCALE + m).powi(2) + LAND_LOG * log
+ }
+-/// Cumulative distribution of [`soft_density`].
+-fn soft_coordinate(m: f64) -> f64 {
+-    let log = (m / LAND_LOW).ln() / (LAND_HIGH / LAND_LOW).ln();
+-    (1.0 - LAND_LOG) * m / (LAND_SCALE + m) + LAND_LOG * log.clamp(0.0, 1.0)
+-}
+-fn soft_draw(y: f64) -> f64 {
+-    let linear = |v: f64| {
+-        let v = v / (1.0 - LAND_LOG);
+-        LAND_SCALE * v / (1.0 - v)
+-    };
+-    if y <= soft_coordinate(LAND_LOW) {
+-        linear(y)
+-    } else if y >= soft_coordinate(LAND_HIGH) {
+-        linear(y - LAND_LOG)
+-    } else {
+-        let t = quantile(LAND_LOW.ln(), LAND_HIGH.ln(), y, |t| {
+-            let m = t.exp();
+-            (soft_coordinate(m), m * soft_density(m))
+-        });
+-        t.exp()
+-    }
+-}
+-/// `x` between `a` and `b` where an increasing function, given with its derivative, has the value `y`.
+-fn quantile(mut a: f64, mut b: f64, y: f64, f: impl Fn(f64) -> (f64, f64)) -> f64 {
+-    let mut x = 0.5 * (a + b);
+-    for _ in 0..100 {
+-        let (value, slope) = f(x);
+-        if value < y {
+-            a = x;
+-        } else {
+-            b = x;
+-        }
+-        let newton = x - (value - y) / slope;
+-        let next = if newton > a && newton < b { newton } else { 0.5 * (a + b) };
+-        if (next - x).abs() <= 1e-13 * (1.0 + x.abs()) {
+-            return next;
+-        }
+-        x = next;
+-    }
+-    x
+-}
+-/// Density of `lam = r/r*` for channels next to the start points.
+-fn near_density(lam: f64) -> f64 {
+-    if lam < 1.0 { 1.0 / ((lam + NEAR_LOW) * (1.0 / NEAR_LOW).ln_1p()) } else { 0.0 }
+-}
+-fn near_draw(y: f64) -> f64 {
+-    NEAR_LOW * (y * (1.0 / NEAR_LOW).ln_1p()).exp_m1()
++fn soft_draw(y: f64, branch: f64) -> f64 {
++    if branch < LAND_LOG { LAND_LOW * (LAND_HIGH / LAND_LOW).powf(y) } else { LAND_SCALE * y / (1.0 - y) }
+ }
+ fn width(m: f64, v: f64) -> f64 {
+     (m / v.max(1e-12)).clamp(1e-9, 0.5)
+@@ -404,27 +347,19 @@ fn ray_density(lam: f64, w: f64, w2: f64) -> f64 {
+     let cauchy = 1.0 / (PI * w2 * (1.0 + (x / w2).powi(2))) / (0.5 + (1.0 / w2).atan() / PI);
+     (1.0 / (1.0 + lam).powi(2) + log + cauchy) / 3.0
+ }
+-/// Cumulative distribution of [`ray_density`].
+-fn ray_coordinate(lam: f64, w: f64, w2: f64) -> f64 {
+-    let d = lam - 1.0;
+-    let log = 0.5 * ((d.abs() / w).ln_1p() / (1.0 / w).ln_1p()).min(1.0);
+-    let low = (-1.0 / w2).atan() / PI + 0.5;
+-    let cauchy = ((d / w2).atan() / PI + 0.5 - low) / (1.0 - low);
+-    (lam / (1.0 + lam) + if d < 0.0 { 0.5 - log } else { 0.5 + log } + cauchy) / 3.0
+-}
+ fn cauchy_draw(v: f64, w: f64) -> f64 {
+     let low = (-1.0 / w).atan() / PI + 0.5;
+     1.0 + w * (PI * (low + v * (1.0 - low) - 0.5)).tan()
+ }
+-fn ray_draw(y: f64, w: f64, w2: f64) -> f64 {
+-    let scale = w.min(w2);
+-    let side = if y < ray_coordinate(1.0, w, w2) { -1.0 } else { 1.0 };
+-    let far = if side < 0.0 { (1.0 / scale).ln_1p() } else { (1e16 / scale).ln_1p() };
+-    let at = |t: f64| 1.0 + side * scale * t.exp_m1();
+-    at(quantile(0.0, far, side * y, |t| {
+-        let lam = at(t);
+-        (side * ray_coordinate(lam, w, w2), ray_density(lam, w, w2) * scale * t.exp())
+-    }))
++fn ray_draw(v: f64, branch: f64, sign: f64, w: f64, w2: f64) -> f64 {
++    if branch < 1.0 / 3.0 {
++        v / (1.0 - v)
++    } else if branch < 2.0 / 3.0 {
++        let x = w * (v * (1.0 / w).ln_1p()).exp_m1();
++        if sign < 0.5 { 1.0 + x } else { 1.0 - x }
++    } else {
++        cauchy_draw(v, w2)
++    }
+ }
+ /// Density of `lam` for the soft spectator: half `1/(1+lam)^2`, half Cauchy.
+ fn spectator_density(lam: f64, w: f64) -> f64 {
+@@ -434,25 +369,6 @@ fn spectator_density(lam: f64, w: f64) -> f64 {
+ fn spherical(s: f64, r: f64) -> f64 {
+     s / (s + r).powi(2) / (4.0 * PI * r * r)
+ }
+-/// Direction at the angle `1 - cos = z` from the unit vector `axis`, with the azimuth `2 pi v`.
+-fn around(axis: V3, z: f64, v: f64) -> V3 {
+-    let z = z.clamp(0.0, 2.0);
+-    let sin = (z * (2.0 - z)).sqrt();
+-    let (sp, cp) = (2.0 * PI * v).sin_cos();
+-    let helper = if axis[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+-    let e1 = cross(axis, helper);
+-    let e1 = mul(1.0 / norm(e1), e1);
+-    let e2 = cross(axis, e1);
+-    add(mul(1.0 - z, axis), mul(sin, add(mul(cp, e1), mul(sp, e2))))
+-}
+-/// Angle `1 - cos` up to which the gap between two thresholds stays as small as at the closest point.
+-fn cone_width(depth: f64, distance: f64) -> f64 {
+-    ((depth + CONE_LOW) * CONE_CURVE / (distance * distance)).clamp(1e-12, 1.0)
+-}
+-/// Coordinate of the distance from the meeting point in the channels for touching thresholds.
+-fn touch_coordinate(r: f64, h: f64) -> f64 {
+-    (r / h).ln_1p() / (TOUCH_HIGH / h).ln_1p()
+-}
+ fn direction(u: f64, v: f64) -> V3 {
+     let c = 2.0 * u - 1.0;
+     let s = (1.0 - c * c).max(0.0).sqrt();
+@@ -621,7 +537,6 @@ impl Sampler {
+                     "SoftOn" => Kind::SoftOn,
+                     "SpecT" => Kind::Spectator,
+                     "Double" => Kind::Double,
+-                    "ConeT" => Kind::Cone,
+                     other => return Err(eyre::eyre!("unknown channel type {other}")),
+                 };
+                 let lines = s.iter().map(|row| product(row, &data.BI)).collect();
+@@ -697,11 +612,10 @@ impl Sampler {
+             Kind::Flat => cut(&c.data) + 3 * (LOOPS + 1 - self.cuts[c.data.cut].data.m.len()),
+             Kind::Ray => cut(&c.data) + spectator(&c.data) + 1 + ray(&c.data) + 1,
+             Kind::Touch => cut(&c.data) + spectator(&c.data) + 1 + ray(&c.data) + 1,
+-            Kind::Landing => cut(&c.data) + 7,
+-            Kind::SoftOn => cut(&c.data) + 3 + 4,
+-            Kind::Spectator => cut(&c.data) + 3 + ray(&c.data) + 2,
++            Kind::Landing => cut(&c.data) + 10,
++            Kind::SoftOn => cut(&c.data) + 3 + 6,
++            Kind::Spectator => cut(&c.data) + 4 + ray(&c.data) + 2,
+             Kind::Double => cut(&c.data) + 8,
+-            Kind::Cone => cut(&c.data) + spectator(&c.data) + 5,
+         }
+     }
+ 
+@@ -909,16 +823,6 @@ impl Sampler {
+         out
+     }
+ 
+-    /// Smallest `r/r*` of the last point of [`Self::density`] for the group and threshold of a channel.
+-    pub fn nearest(&self, channel: usize, work: &Work) -> f64 {
+-        let c = &self.channels[channel].data;
+-        let s = &work.starts[c.group];
+-        (0..s.count)
+-            .filter(|m| s.mask[*m] >> c.T & 1 == 1)
+-            .map(|m| 1.0 / work.rays[c.group][c.T][m].ratio)
+-            .fold(f64::INFINITY, |a, b| if b > 0.0 { a.min(b) } else { a })
+-    }
+-
+     /// Images of the last point of [`Self::density`] on the other side of the thresholds of its counterterms, along the
+     /// rays from their start points: group, threshold, start point, `r*/r`, depth of the start point, scale of the cut and
+     /// the displacements of all lines at that scale.
+@@ -956,15 +860,15 @@ impl Sampler {
+         self
+     }
+ 
+-    /// For every channel at the last point of [`Self::density`]: cell of the cut momenta, the three radial cells and the
+-    /// cells of the two directions, 255 where a channel has none.
+-    pub fn cells(&self, work: &mut Work, out: &mut Vec<[u8; 6]>) {
++    /// For every channel at the last point of [`Self::density`]: cell of the cut momenta and the two radial cells, 255
++    /// where a channel has none.
++    pub fn cells(&self, work: &mut Work, out: &mut Vec<[u8; 5]>) {
+         out.clear();
+         let mut memory = std::mem::take(&mut work.memory);
+         for channel in &self.channels {
+             let c = &channel.data;
+             if channel.kind == Kind::Basis {
+-                out.push([255; 6]);
++                out.push([255; 5]);
+                 continue;
+             }
+             let at = &work.cuts[c.cut];
+@@ -991,45 +895,10 @@ impl Sampler {
+                             bin(r / (c.s0 + r))
+                         })
+                     };
+-                    [x(0), x(1), 255]
+-                }
+-                Kind::Ray if c.near => [255, spectator, 255],
+-                Kind::Ray => [ray(c.group, c.T), spectator, 255],
+-                Kind::Touch | Kind::Cone => {
+-                    let g = &self.groups[c.group].data;
+-                    let starts = &work.starts[c.group];
+-                    let fixed: Vec<V3> = g.fixed.iter().map(|e| p[*e]).collect();
+-                    let meeting = c.set.iter().all(|j| starts.existing >> j & 1 == 1).then(|| {
+-                        self.meeting_point(&self.groups[c.group], &fixed, &c.set, &mut memory[c.group])
+-                    });
+-                    let own = meeting.flatten().and_then(|(center, depth)| {
+-                        if channel.kind == Kind::Touch {
+-                            let r = (0..g.k).map(|a| sub(p[g.active[a]], center[a])).map(|x| dot(x, x)).sum::<f64>().sqrt();
+-                            return (r < TOUCH_HIGH).then(|| [touch_coordinate(r, depth.abs() + TOUCH_LOW), f64::NAN]);
+-                        }
+-                        let m = (0..starts.count).find(|m| starts.mask[*m] >> c.T & 1 == 1)?;
+-                        let ratio = work.rays[c.group][c.T][m].ratio;
+-                        let at = &starts.center[m];
+-                        self.cone(c, &work.x[c.group][m], ratio, sub(center[0], at[0]), depth, p).map(|x| x.1)
+-                    });
+-                    let [x, y] = own.map_or([255; 2], |x| x.map(bin));
+-                    [x, spectator, y]
++                    [x(0), x(1)]
+                 }
+-                Kind::Landing => {
+-                    let m = (0..work.starts[c.group].count).find(|m| work.starts[c.group].mask[*m] >> c.T & 1 == 1);
+-                    let own = m.and_then(|m| {
+-                        let ratio = work.rays[c.group][c.T][m].ratio;
+-                        self.landing(channel, &self.groups[c.group], &work.x[c.group][m], ratio, p).map(|x| x.1)
+-                    });
+-                    let [x, y] = own.map_or([255; 2], |x| x.map(bin));
+-                    [x, y, 255]
+-                }
+-                Kind::SoftOn => {
+-                    let m = (0..work.starts[c.group].count).find(|m| work.starts[c.group].mask[*m] >> c.T & 1 == 1);
+-                    let own = m.and_then(|m| self.soft_on(channel, &self.groups[c.group], &work.x[c.group][m], p));
+-                    own.map_or([255; 3], |x| x.1.map(bin))
+-                }
+-                Kind::Double if c.near => [255; 3],
++                Kind::Ray => [ray(c.group, c.T), spectator],
++                Kind::Touch => [255, spectator],
+                 Kind::Double => {
+                     let second = &self.groups[c.group2];
+                     let fixed: Vec<V3> = second.data.fixed.iter().map(|e| p[*e]).collect();
+@@ -1040,9 +909,9 @@ impl Sampler {
+                         let ratio = self.ratio(second, &second.own_lines[c.T2], &x, |e| p[e]);
+                         if ratio > 0.0 { bin(1.0 / (1.0 + ratio)) } else { 255 }
+                     });
+-                    [ray(c.group, c.T), other, 255]
++                    [ray(c.group, c.T), other]
+                 }
+-                _ => [255; 3],
++                _ => [255; 2],
+             };
+             // directions of the same loops, as in the density
+             let toward = |d: Option<V3>| d.map_or(255, |d| at.axes.cell(d) as u8);
+@@ -1088,11 +957,10 @@ impl Sampler {
+                     let m = (0..starts.count).find(|m| starts.mask[*m] >> c.T2 & 1 == 1);
+                     [displaced(c.group, c.T, 0), m.map(|m| sub(p[second.data.active[0]], starts.center[m][0]))]
+                 }
+-                Kind::Cone => [None, spectator],
+                 _ => [None, None],
+             };
+             let first = window_cell(c, at.first).map_or(255, |x| x.0 as u8);
+-            out.push([first, radial[0], radial[1], radial[2], toward(angular[0]), toward(angular[1])]);
++            out.push([first, radial[0], radial[1], toward(angular[0]), toward(angular[1])]);
+         }
+         work.memory = memory;
+     }
+@@ -1201,20 +1069,13 @@ impl Sampler {
+ 
+     /// Deepest point of the own thresholds `set` of a group and its depth, if all of them exist.
+     fn meeting_point(&self, group: &Group, fixed: &[V3], set: &[usize], memory: &mut Memory) -> Option<([V3; 2], f64)> {
+-        let set: u32 = set.iter().map(|j| 1 << j).sum();
+-        // Several channels ask for the same point.
+-        if let Some(x) = memory.meeting.iter().find(|x| x.0 == set && x.1[..] == *fixed) {
+-            return x.2;
+-        }
+         let mut b = [[0.0; 3]; 32];
+         let existing = self.offsets(group, fixed, &mut b)?;
++        let set: u32 = set.iter().map(|j| 1 << j).sum();
+         if existing & set != set {
+             return None;
+         }
+-        let found = group.space.deepest(&b, set, memory);
+-        memory.meeting.retain(|x| x.0 != set);
+-        memory.meeting.push((set, fixed.into(), found));
+-        found
++        group.space.deepest(&b, set, memory)
+     }
+ 
+     /// Distance of a threshold along `x` from the start point `center`, in units of `x`; negative if the start is not
+@@ -1359,11 +1220,7 @@ impl Sampler {
+                 g * spherical(c.s0, r) * radial_density(c, i, r / (c.s0 + r)) * angular_density(c, i, &at.axes, p[*e])
+             }));
+         }
+-        // `1/(1 + lam)^2` along the rays, or log-uniform next to the start point
+-        let along = |which: usize, lam: f64| {
+-            if c.near { near_density(lam) } else { radial_density(c, which, lam / (1.0 + lam)) / (1.0 + lam).powi(2) }
+-        };
+-        // rays of threshold `t` from its start points
++        // `1/(1 + lam)^2` along the rays of threshold `t` from its start points
+         let rays = |group: usize, t: usize| -> f64 {
+             let starts = &work.starts[group];
+             let d = 3 * self.groups[group].data.k;
+@@ -1373,7 +1230,8 @@ impl Sampler {
+                 let Ray { r, ratio } = work.rays[group][t][m];
+                 if ratio > 0.0 {
+                     let lam = 1.0 / ratio;
+-                    let mut x = along(0, lam) / (r.powi(d as i32 - 1) * ratio * r * sphere(d));
++                    let x = 1.0 / (1.0 + lam).powi(2) / (r.powi(d as i32 - 1) * ratio * r * sphere(d));
++                    let mut x = x * radial_density(c, 0, lam / (1.0 + lam));
+                     if c.angular.is_some() {
+                         let displacement = &work.x[group][m];
+                         x *= angular_density(c, 0, &at.axes, displacement[0]);
+@@ -1418,7 +1276,9 @@ impl Sampler {
+                     let ratio = self.ratio(second, &second.own_lines[c.T2], &x, |e| p[e]);
+                     if ratio > 0.0 {
+                         let (r, lam) = (norm(x[0]), 1.0 / ratio);
+-                        sum += along(1, lam) * angular_density(c, 1, &at.axes, x[0]) / (4.0 * PI * r.powi(3) * ratio);
++                        sum += radial_density(c, 1, lam / (1.0 + lam)) * angular_density(c, 1, &at.axes, x[0])
++                            / (1.0 + lam).powi(2)
++                            / (4.0 * PI * r.powi(3) * ratio);
+                     }
+                 }
+                 if count == 0 { 0.0 } else { rays(c.group, c.T) * sum / count as f64 * prefactor }
+@@ -1433,12 +1293,8 @@ impl Sampler {
+                 for m in (0..starts.count).filter(mine) {
+                     let x = &work.x[c.group][m];
+                     let ratio = work.rays[c.group][c.T][m].ratio;
+-                    if let Some((v, radial, [s, from])) = self.landing(channel, group, x, ratio, p) {
+-                        let v = v
+-                            * radial_density(c, 0, radial[0])
+-                            * radial_density(c, 1, radial[1])
+-                            * angular_density(c, 0, &at.axes, s)
+-                            * angular_density(c, 1, &at.axes, from);
++                    if ratio > 0.0 {
++                        let v = self.landing_density(channel, group, x, ratio, p, &at.axes);
+                         if v.is_finite() && v > 0.0 {
+                             sum += v / count;
+                         }
+@@ -1449,13 +1305,9 @@ impl Sampler {
+             Kind::SoftOn => {
+                 let mut sum = 0.0;
+                 for m in (0..starts.count).filter(mine) {
+-                    if let Some((v, radial, other)) = self.soft_on(channel, group, &work.x[c.group][m], p) {
+-                        let v = v
+-                            * (0..3).map(|i| radial_density(c, i, radial[i])).product::<f64>()
+-                            * angular_density(c, 1, &at.axes, other);
+-                        if v.is_finite() {
+-                            sum += v / count;
+-                        }
++                    let v = self.soft_on_density(channel, group, &work.x[c.group][m], p, &at.axes);
++                    if v.is_finite() {
++                        sum += v / count;
+                     }
+                 }
+                 sum * prefactor
+@@ -1477,37 +1329,12 @@ impl Sampler {
+                 if r >= TOUCH_HIGH {
+                     return Some(0.0);
+                 }
+-                prefactor * radial_density(c, 0, touch_coordinate(r, h)) / (1.0 + depth.abs() / TOUCH_DEPTH)
++                prefactor / (1.0 + depth.abs() / TOUCH_DEPTH)
+                     / ((r + h) * (TOUCH_HIGH / h).ln_1p())
+                     / (r.powi(d as i32 - 1) * sphere(d))
+                     * spectator
+                     * angular
+             }
+-            Kind::Cone => {
+-                let mut fixed = [[0.0; 3]; LOOPS];
+-                for (f, e) in fixed.iter_mut().zip(&g.fixed) {
+-                    *f = p[*e];
+-                }
+-                if !c.set.iter().all(|j| starts.existing >> j & 1 == 1) {
+-                    return Some(0.0);
+-                }
+-                let (meeting, depth) = self.meeting_point(group, &fixed[..g.fixed.len()], &c.set, &mut memory[c.group])?;
+-                if depth <= 0.0 {
+-                    return Some(0.0);
+-                }
+-                let mut sum = 0.0;
+-                for m in (0..starts.count).filter(mine) {
+-                    let axis = sub(meeting[0], starts.center[m][0]);
+-                    let ratio = work.rays[c.group][c.T][m].ratio;
+-                    if let Some((v, radial)) = self.cone(c, &work.x[c.group][m], ratio, axis, depth, p) {
+-                        let v = v * radial_density(c, 0, radial[0]) * radial_density(c, 2, radial[1]);
+-                        if v.is_finite() {
+-                            sum += v / count;
+-                        }
+-                    }
+-                }
+-                sum * prefactor * spectator / (1.0 + depth / TOUCH_DEPTH)
+-            }
+             Kind::Spectator => {
+                 let mut fixed = [[0.0; 3]; LOOPS];
+                 for (f, e) in fixed.iter_mut().zip(&g.fixed) {
+@@ -1590,14 +1417,8 @@ impl Sampler {
+         (y0, energy(y0) < self.energy)
+     }
+ 
+-    /// Plain density of a landing channel without the factor of the cut momenta, its radial coordinates and the
+-    /// directions of the soft line and of the other loop at the landing point.
+-    fn landing(
+-        &self, channel: &Channel, group: &Group, x: &[V3; 2], ratio: f64, p: &[V3],
+-    ) -> Option<(f64, [f64; 2], [V3; 2])> {
+-        if ratio <= 0.0 {
+-            return None;
+-        }
++    /// Density of a landing channel without the factor of the cut momenta.
++    fn landing_density(&self, channel: &Channel, group: &Group, x: &[V3; 2], ratio: f64, p: &[V3], axes: &Axes) -> f64 {
+         let c = &channel.data;
+         let g = &group.data;
+         let at = |e: usize| axpy(ratio - 1.0, combine(&g.A[e], x), p[e]);
+@@ -1615,83 +1436,47 @@ impl Sampler {
+         }
+         let (y0, inside) = self.slice(channel, &b);
+         if !inside {
+-            return None;
++            return 0.0;
+         }
+         let from = sub(y, y0);
+         let r = norm(from);
+         let dr: f64 = (0..c.ry.len()).map(|i| c.ry[i] * dot(star[i], from)).sum::<f64>() / r;
+         if dr <= 0.0 || dl <= 0.0 {
+-            return None;
++            return 0.0;
+         }
+-        let (w, w2) = (width(m, ratio * norm(combine(&g.A[c.s], x))), width(m, dl));
++        let w = width(m, ratio * norm(combine(&g.A[c.s], x)));
+         let lam = 1.0 / ratio;
+-        let v = soft_density(m) / (4.0 * PI * m * m) / (4.0 * PI) * ray_density(lam, w, w2) * dr
+-            / (lam.powi(3 * g.k as i32 - 1) * r * r * dl);
+-        Some((v, [soft_coordinate(m), ray_coordinate(lam, w, w2)], [s, from]))
++        soft_density(m) / (4.0 * PI * m * m) / (4.0 * PI) * ray_density(lam, w, width(m, dl)) * dr
++            / (lam.powi(3 * g.k as i32 - 1) * r * r * dl)
++            * angular_density(c, 0, axes, s)
++            * angular_density(c, 1, axes, from)
+     }
+ 
+-    /// Plain density of rays aimed at the place where threshold `T` almost touches the other threshold of `set`, without
+-    /// the factors of the cut momenta and of the spectator, and the coordinates of the angle and of the distance. `x` is
+-    /// the displacement of the point from the start point, `axis` the one of the meeting point.
+-    fn cone(&self, c: &ChannelData, x: &[V3; 2], ratio: f64, axis: V3, depth: f64, p: &[V3]) -> Option<(f64, [f64; 2])> {
+-        if ratio <= 0.0 || depth <= 0.0 {
+-            return None;
+-        }
+-        let (r, distance) = (norm(x[0]), norm(axis));
+-        let z = sub(mul(1.0 / r, x[0]), mul(1.0 / distance, axis));
+-        let angle = dot(z, z) / 2.0;
+-        let h = cone_width(depth, distance);
+-        let w = self.gap(c, x, ratio, p) / (ratio * r);
+-        let w = w.clamp(1e-9, 0.5);
+-        let lam = 1.0 / ratio;
+-        let log = (2.0 / h).ln_1p();
+-        let v = 1.0 / (2.0 * PI * log * (angle + h)) * ray_density(lam, w, w) / (r.powi(3) * ratio);
+-        Some((v, [(angle / h).ln_1p() / log, ray_coordinate(lam, w, w)]))
+-    }
+-
+-    /// Distance in energy of the other threshold of `set` at the landing point of `x` on `T`.
+-    fn gap(&self, c: &ChannelData, x: &[V3; 2], ratio: f64, p: &[V3]) -> f64 {
+-        let group = &self.groups[c.group];
+-        let other = c.set.iter().find(|j| **j != c.T).unwrap();
+-        let energy: f64 = group.own_lines[*other]
+-            .iter()
+-            .map(|&e| {
+-                let q = axpy(ratio - 1.0, combine(&group.data.A[e], x), p[e]);
+-                (self.m2[e] + dot(q, q)).sqrt()
+-            })
+-            .sum();
+-        (energy - self.energy).abs()
+-    }
+-
+-    /// Plain density of rays aimed at a soft line on the threshold, without the factor of the cut momenta, the coordinates
+-    /// of the angle, the distance and the size of the other loop, and its momentum. `x` is the displacement of the point
+-    /// from the start point.
+-    fn soft_on(&self, channel: &Channel, group: &Group, x: &[V3; 2], p: &[V3]) -> Option<(f64, [f64; 3], V3)> {
++    /// Density of rays aimed at a soft line on the threshold, without the factor of the cut momenta. `x` is the
++    /// displacement of the point from the start point.
++    fn soft_on_density(&self, channel: &Channel, group: &Group, x: &[V3; 2], p: &[V3], axes: &Axes) -> f64 {
+         let c = &channel.data;
+         let g = &group.data;
+         let xs = combine(&g.A[c.s], x);
+         let start = sub(p[c.s], xs);
+         let d = norm(start);
+         if d <= 1e-6 {
+-            return None;
++            return 0.0;
+         }
+         let r = norm(xs);
+         let e = mul(1.0 / r, xs);
+-        let (rs, slope) = self.soft_star(channel, p, start, e)?;
++        let Some((rs, slope)) = self.soft_star(channel, p, start, e) else {
++            return 0.0;
++        };
+         let m = norm(axpy(rs, e, start));
+         let lam = r / rs;
+         let z = add(e, mul(1.0 / d, start));
+         let angle = dot(z, z) / 2.0;
+         let (other, s) = if g.k == 1 { (p[c.y], c.S0) } else { (combine(&g.A[c.y], x), lam * c.S0) };
+-        let (w, w2) = (width(m, rs), width(m, slope * rs));
+-        let v = 1.0 / (2.0 * PI * soft_angle_log() * (angle + SOFT_ANGLE)) * ray_density(lam, w, w2) / (rs * r * r)
+-            * spherical(s, norm(other));
+-        let radial = [
+-            ((angle + SOFT_ANGLE) / SOFT_ANGLE).ln() / soft_angle_log(),
+-            ray_coordinate(lam, w, w2),
+-            norm(other) / (s + norm(other)),
+-        ];
+-        Some((v, radial, other))
++        1.0 / (2.0 * PI * soft_angle_log() * (angle + SOFT_ANGLE)) * ray_density(lam, width(m, rs), width(m, slope * rs))
++            / (rs * r * r)
++            * spherical(s, norm(other))
++            * angular_density(c, 1, axes, other)
+     }
+ 
+     /// Distance of the threshold from the start momentum `start` of the soft line along `e`, and the slope there.
+@@ -1760,53 +1545,13 @@ impl Sampler {
+                         *z = mul(c.s0 * x / (1.0 - x), u.aimed(c, i));
+                     }
+                 }
+-                Kind::Cone => {
+-                    let group = &self.groups[c.group];
+-                    let g = &group.data;
+-                    if c.spectator.is_some() {
+-                        let x = radial_draw(c, 1, u.next());
+-                        z[LOOPS - 1] = mul(c.S0 * x / (1.0 - x), u.aimed(c, 1));
+-                    }
+-                    let f = fixed(&z, g);
+-                    let f = &f[..g.fixed.len()];
+-                    let (meeting, depth) = self.meeting_point(group, f, &c.set, &mut memory[c.group])?;
+-                    if depth <= 0.0 || u.next() >= 1.0 / (1.0 + depth / TOUCH_DEPTH) {
+-                        return None;
+-                    }
+-                    let starts = self.starts(group, f, &mut memory[c.group]);
+-                    let start = starts.center[choose(&starts, u.next())?][0];
+-                    let axis = sub(meeting[0], start);
+-                    let distance = norm(axis);
+-                    let axis = mul(1.0 / distance, axis);
+-                    let h = cone_width(depth, distance);
+-                    let angle = h * (radial_draw(c, 0, u.next()) * (2.0 / h).ln_1p()).exp_m1();
+-                    let e = around(axis, angle, u.next());
+-                    let end = |line: usize| {
+-                        let mut p = combine(&g.A[line], &[add(start, e), [0.0; 3]]);
+-                        for (s, f) in g.F[line].iter().zip(f) {
+-                            p = axpy(*s, *f, p);
+-                        }
+-                        p
+-                    };
+-                    let e2 = [e, [0.0; 3]];
+-                    let star = self.ratio(group, &group.own_lines[c.T], &e2, end);
+-                    if star <= 0.0 {
+-                        return None;
+-                    }
+-                    let lines: smallvec::SmallVec<[V3; 32]> = (0..self.s.len()).map(end).collect();
+-                    let w = (self.gap(c, &e2, star, &lines) / star).clamp(1e-9, 0.5);
+-                    let lam = ray_draw(radial_draw(c, 2, u.next()), w, w);
+-                    if lam <= 0.0 {
+-                        return None;
+-                    }
+-                    shift.push((c.group, [sub(axpy(lam * star, e, start), line(&z, g.active[0])), [0.0; 3]]));
+-                }
+                 Kind::Ray | Kind::Touch | Kind::Spectator => {
+                     let group = &self.groups[c.group];
+                     let g = &group.data;
+                     let mut m = 0.0;
+                     if channel.kind == Kind::Spectator {
+-                        m = soft_draw(u.next());
++                        let (y, branch) = (u.next(), u.next());
++                        m = soft_draw(y, branch);
+                         z[LOOPS - 1] = mul(m, u.aimed(c, 1));
+                     } else if c.spectator.is_some() {
+                         let x = radial_draw(c, 1, u.next());
+@@ -1838,7 +1583,7 @@ impl Sampler {
+                     let (e, w) = u.ray(g.k, c);
+                     weight *= w;
+                     let r = if let Some(h) = distance {
+-                        h * (radial_draw(c, 0, u.next()) * (TOUCH_HIGH / h).ln_1p()).exp_m1()
++                        h * (u.next() * (TOUCH_HIGH / h).ln_1p()).exp_m1()
+                     } else {
+                         // momenta of the threshold's lines at the end of the unit vector
+                         let end = |line: usize| {
+@@ -1854,9 +1599,7 @@ impl Sampler {
+                             return None;
+                         }
+                         let x = u.next();
+-                        let lam = if c.near {
+-                            near_draw(x)
+-                        } else if channel.kind == Kind::Ray {
++                        let lam = if channel.kind == Kind::Ray {
+                             let x = radial_draw(c, 0, x);
+                             x / (1.0 - x)
+                         } else {
+@@ -1905,15 +1648,9 @@ impl Sampler {
+                         if star <= 0.0 {
+                             return None;
+                         }
+-                        let x = u.next();
+-                        let lam = if c.near {
+-                            near_draw(x)
+-                        } else {
+-                            let x = radial_draw(c, which, x);
+-                            x / (1.0 - x)
+-                        };
++                        let x = radial_draw(c, which, u.next());
+                         // The basis consists of the cut lines and the coordinates of the two loops.
+-                        let target = axpy(star * lam, e[0], center[0]);
++                        let target = axpy(star * x / (1.0 - x), e[0], center[0]);
+                         let slot = c.basis.iter().position(|l| *l == g.active[0])?;
+                         z[slot] = target;
+                         shift.push((index, [target, [0.0; 3]]));
+@@ -1922,7 +1659,8 @@ impl Sampler {
+                 Kind::Landing => {
+                     let group = &self.groups[c.group];
+                     let g = &group.data;
+-                    let m = soft_draw(radial_draw(c, 0, u.next()));
++                    let (y, branch) = (u.next(), u.next());
++                    let m = soft_draw(y, branch);
+                     z[LOOPS - 1] = mul(m, u.aimed(c, 0));
+                     let e = u.aimed(c, 1);
+                     let mut b = [[0.0; 3]; 6];
+@@ -1960,7 +1698,8 @@ impl Sampler {
+                     }
+                     let w = width(m, norm(combine(&g.A[c.s], &v)));
+                     let w2 = width(m, self.slope(group, &c.Tlines, &v, 1.0, |e| line(&z, e)));
+-                    let lam = ray_draw(radial_draw(c, 1, u.next()), w, w2);
++                    let (x, branch, sign) = (u.next(), u.next(), u.next());
++                    let lam = ray_draw(x, branch, sign, w, w2);
+                     if lam <= 0.0 {
+                         return None;
+                     }
+@@ -1970,7 +1709,7 @@ impl Sampler {
+                     let group = &self.groups[c.group];
+                     let g = &group.data;
+                     if g.k == 1 {
+-                        let x = radial_draw(c, 2, u.next());
++                        let x = u.next();
+                         z[LOOPS - 1] = mul(c.S0 * x / (1.0 - x), u.aimed(c, 1));
+                     }
+                     let f = fixed(&z, g);
+@@ -1991,18 +1730,25 @@ impl Sampler {
+                         return None;
+                     }
+                     let axis = mul(-1.0 / d, s0);
+-                    let angle = SOFT_ANGLE * (soft_angle_log() * radial_draw(c, 0, u.next())).exp_m1();
+-                    let e = around(axis, angle, u.next());
++                    let cos = 1.0 - (SOFT_ANGLE * (soft_angle_log() * u.next()).exp() - SOFT_ANGLE);
++                    let sin = (1.0 - cos * cos).max(0.0).sqrt();
++                    let (sp, cp) = (2.0 * PI * u.next()).sin_cos();
++                    let helper = if axis[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
++                    let e1 = cross(axis, helper);
++                    let e1 = mul(1.0 / norm(e1), e1);
++                    let e2 = cross(axis, e1);
++                    let e = add(mul(cos, axis), mul(sin, add(mul(cp, e1), mul(sp, e2))));
+                     let p: Vec<V3> = (0..self.s.len()).map(|e| line(&z, e)).collect();
+                     let (rs, slope) = self.soft_star(channel, &p, s0, e)?;
+                     let m = norm(axpy(rs, e, s0));
+-                    let lam = ray_draw(radial_draw(c, 1, u.next()), width(m, rs), width(m, slope * rs));
++                    let (x, branch, sign) = (u.next(), u.next(), u.next());
++                    let lam = ray_draw(x, branch, sign, width(m, rs), width(m, slope * rs));
+                     if lam <= 0.0 {
+                         return None;
+                     }
+                     z[LOOPS - 2] = axpy(lam * rs, e, s0);
+                     if g.k == 2 {
+-                        let x = radial_draw(c, 2, u.next());
++                        let x = u.next();
+                         z[LOOPS - 1] = axpy(lam * c.S0 * x / (1.0 - x), u.aimed(c, 1), y0);
+                     }
+                 }

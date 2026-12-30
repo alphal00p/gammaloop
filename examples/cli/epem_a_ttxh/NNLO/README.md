@@ -10,6 +10,8 @@ explain the settings and their validation limits.
   in separate states and workspaces. Each card documents its run command and
   parameter overrides; start with a small sample budget.
 - `../NNLO_experiment/gl134_*.toml` isolates one tree-level physical cut.
+- `production/` holds everything needed to repeat the integration of all 166 graphs with recorded
+  evaluations: graph files, settings, samplers, plans, stored sums and scripts.
 - `monitor_tth_nnlo_integration.py --list-available-graphs` discovers local
   comparison workspaces; `--graph gl638` displays their iteration results.
   The monitor requires Python, `prettytable` and `colorama`.

@@ -1,0 +1,325 @@
+digraph GL638{
+    final_state = "H,t,t~|H,t,t~,g|H,t,t~,g,g|H,t,t~,d,d~|H,t,t~,ghG,ghG~";
+    num = "1";
+    overall_factor = "NumeratorDependentGrouping(638,1,(AutG(1))^(-1)*AntiFermionSpinSumSign(-1)*ExternalFermionOrderingSign(-1)*InternalFermionLoopSign(-1)*NumeratorIndependentSymmetryGrouping(2))+NumeratorDependentGrouping(639,1,(AutG(1))^(-1)*AntiFermionSpinSumSign(-1)*ExternalFermionOrderingSign(-1)*InternalFermionLoopSign(-1)*NumeratorIndependentSymmetryGrouping(2))";
+    overall_factor_evaluated = "-4";
+    projector = "u(1,spenso::bis(4,hedge(1,1)))*ubar(1,spenso::bis(4,hedge(29,1)))*v(0,spenso::bis(4,hedge(28,1)))*vbar(0,spenso::bis(4,hedge(0,1)))";
+    // Metadata-only H/Z-corner fix (requires skip_thresholds_that_are_cuts = false at generation).
+    // M = MC_(2,6,12,13),0 * MC_(2,4,10,13),0 = G0^2/(G0^2+(P*Z/Q)^2) * G4^2/(G4^2+(P*Z/Q)^2):
+    // the channel where both cuts linking (2,6,10) to (2,4,12) are dropped. There the two cuts are
+    // not IR-connected, so each is subtracted as a threshold of the other with weight M:
+    // (2,4,12) on (2,6,10) in [3,7], and (2,6,10) on (2,4,12) in [5] (G0, G4 relative to that host).
+    // The two cuts are also linked through the cut (2,4,7,14): at soft g14, (2,4,12) and (2,4,7,14)
+    // coincide on (2,6,10) (eta(2,4,7,14)-eta(2,4,12) = E7+E14-E12 -> 0), and (2,4,7,14) is left to
+    // LU cancellation on (2,6,10). That is a choice: GammaLoop accepts it as a left threshold in [3,7]
+    // (checked 2026-12-17; it was earlier thought to span both sides). The pair therefore has weight
+    // M*T14, T14 = 1-(1-S14)*XiA*XiU, S14 = d14^2/(d14^2+(Q/20)^2), d14 = E7+E14-E12 >= 0 at the
+    // projected point (zero only at soft g14), XiA = etaA^2/(etaA^2+(Q/100)^2) and likewise XiU,
+    // with etaA = E7+E8-Q and etaU = E8+E12+E14-Q (the same residuals on both cuts).
+    // T14 = 1 on the A and U surfaces, where the pair must keep the A/U [3,7] weight M: the
+    // (2,4,12) products with the [7] counterterms sit there, and their [7] remainders must match
+    // those of (2,6,10). Elsewhere T14 ~ S14, which switches the pair off at soft g14.
+    // A and U keep M: A, U, V, P must share the [3,7] weight at soft g14.
+    // A=(7,8), U=(8,12,14) on (2,6,10): [7] weight 1-M, [3,7] weight M.
+    // F=(8,10,13,14): [7] weight 1-W_F, [3,7] weight W_F, W_F=G4^2/(G4^2+Z^2).
+    // V, P, Z keep unit-weight [3,7]; the other cut-cut thresholds are disabled (LU-cancelled).
+    // G0, G4 vanish only at soft g13, where P*Z != 0, so M has no common-zero corner.
+    threshold_counterterms = "
+schema_version = 1
+
+[function_map]
+\"WF()\" = \"g4()^2/denF()\"
+\"de3_10()\" = \"\"\"
+dE(UFO::MT,UFO::MT,E(star,3),E(star,10),
+   Q3(star,3,cind(1)),Q3(star,3,cind(2)),Q3(star,3,cind(3)),
+   Q3(star,10,cind(1)),Q3(star,10,cind(2)),Q3(star,10,cind(3)))
+\"\"\"
+\"de46()\" = \"\"\"
+dE(UFO::MT,UFO::MT,E(star,4),E(star,6),
+   Q3(star,4,cind(1)),Q3(star,4,cind(2)),Q3(star,4,cind(3)),
+   Q3(star,6,cind(1)),Q3(star,6,cind(2)),Q3(star,6,cind(3)))
+\"\"\"
+\"M()\" = \"g0()^2*g4()^2/(denG0()*denG4())\"
+\"denG0()\" = \"g0()^2+(wP()*wZ()/wQ())^2\"
+\"denG4()\" = \"g4()^2+(wP()*wZ()/wQ())^2\"
+\"denF()\" = \"g4()^2+wZ()^2\"
+\"g0()\" = \"de3_10()+E(star,13)\"
+\"g4()\" = \"de46()+E(star,13)\"
+\"wP()\" = \"2*E(star,3)-wQ()\"
+\"wQ()\" = \"P(0,cind(0))+P(1,cind(0))\"
+\"wZ()\" = \"E(star,3)+E(star,10)+E(star,13)-wQ()\"
+\"d14()\" = \"E(star,14)+dE(UFO::MT,UFO::MT,E(star,7),E(star,12),Q3(star,7,cind(1)),Q3(star,7,cind(2)),Q3(star,7,cind(3)),Q3(star,12,cind(1)),Q3(star,12,cind(2)),Q3(star,12,cind(3)))\"
+\"S14()\" = \"d14()^2/(d14()^2+(wQ()/20)^2)\"
+\"T14()\" = \"1-(1-S14())*XiA()*XiU()\"
+\"XiA()\" = \"etaA()^2/(etaA()^2+(wQ()/100)^2)\"
+\"XiU()\" = \"etaU()^2/(etaU()^2+(wQ()/100)^2)\"
+\"etaA()\" = \"E(star,7)+E(star,8)-wQ()\"
+\"etaU()\" = \"E(star,8)+E(star,12)+E(star,14)-wQ()\"
+
+[[cuts]]
+edges = [2, 4, 7, 14]
+
+[[cuts.thresholds]]
+edges = [5, 7, 13, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"default\"
+subspace = [5]
+parent_lmb = [4, 5, 7, 14]
+
+[[cuts.thresholds]]
+edges = [5, 10]
+
+[[cuts.thresholds.counterterms]]
+name = \"default\"
+subspace = [5]
+parent_lmb = [4, 5, 7, 14]
+
+[[cuts.thresholds]]
+edges = [2, 4, 10, 13]
+
+[[cuts.thresholds.counterterms]]
+name = \"lu_cancelled\"
+parent_lmb = [4, 5, 7, 14]
+disable = true
+
+[[cuts.thresholds]]
+edges = [2, 6, 10]
+
+[[cuts.thresholds.counterterms]]
+name = \"lu_cancelled\"
+parent_lmb = [4, 5, 7, 14]
+disable = true
+
+[[cuts]]
+edges = [2, 4, 10, 13]
+
+[[cuts.thresholds]]
+edges = [7, 8]
+
+[[cuts.thresholds.counterterms]]
+name = \"default\"
+subspace = [7]
+parent_lmb = [4, 7, 10, 13]
+
+[[cuts.thresholds]]
+edges = [8, 10, 13, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"default\"
+subspace = [7]
+parent_lmb = [4, 7, 10, 13]
+
+[[cuts.thresholds]]
+edges = [2, 4, 7, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"lu_cancelled\"
+parent_lmb = [4, 7, 10, 13]
+disable = true
+
+[[cuts]]
+edges = [2, 4, 12]
+
+[[cuts.thresholds]]
+edges = [5, 10]
+
+[[cuts.thresholds.counterterms]]
+name = \"default\"
+subspace = [5]
+parent_lmb = [4, 5, 7, 12]
+
+[[cuts.thresholds]]
+edges = [5, 12, 13]
+
+[[cuts.thresholds.counterterms]]
+name = \"default\"
+subspace = [5]
+parent_lmb = [4, 5, 7, 12]
+
+[[cuts.thresholds]]
+edges = [7, 8]
+
+[[cuts.thresholds.counterterms]]
+name = \"default\"
+subspace = [7]
+parent_lmb = [4, 5, 7, 12]
+
+[[cuts.thresholds]]
+edges = [8, 12, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"default\"
+subspace = [7]
+parent_lmb = [4, 5, 7, 12]
+
+[[cuts.thresholds]]
+edges = [2, 6, 10]
+
+[[cuts.thresholds.counterterms]]
+name = \"partners_dropped\"
+subspace = [5]
+parent_lmb = [4, 5, 7, 12]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"M()*T14()\"
+
+[cuts.thresholds.counterterms.multiplier.function_map]
+\"g0()\" = \"E(star,13)-de46()\"
+\"g4()\" = \"E(star,13)-de3_10()\"
+
+[[cuts]]
+edges = [2, 6, 10]
+
+[[cuts.thresholds]]
+edges = [3, 7, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"native_2l\"
+subspace = [3, 7]
+parent_lmb = [3, 6, 7, 10]
+
+[[cuts.thresholds]]
+edges = [3, 10, 13]
+
+[[cuts.thresholds.counterterms]]
+name = \"native_2l\"
+subspace = [3, 7]
+parent_lmb = [3, 6, 7, 10]
+
+[[cuts.thresholds]]
+edges = [3, 12]
+
+[[cuts.thresholds.counterterms]]
+name = \"native_2l\"
+subspace = [3, 7]
+parent_lmb = [3, 6, 7, 10]
+
+[[cuts.thresholds]]
+edges = [7, 8]
+
+[[cuts.thresholds.counterterms]]
+name = \"shared_1l\"
+subspace = [7]
+parent_lmb = [3, 6, 7, 10]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"1-M()\"
+
+[[cuts.thresholds.counterterms]]
+name = \"native_2l\"
+subspace = [3, 7]
+parent_lmb = [3, 6, 7, 10]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"M()\"
+
+[[cuts.thresholds]]
+edges = [8, 10, 13, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"shared_1l\"
+subspace = [7]
+parent_lmb = [3, 6, 7, 10]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"1-WF()\"
+
+[[cuts.thresholds.counterterms]]
+name = \"native_2l\"
+subspace = [3, 7]
+parent_lmb = [3, 6, 7, 10]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"WF()\"
+
+[[cuts.thresholds]]
+edges = [8, 12, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"shared_1l\"
+subspace = [7]
+parent_lmb = [3, 6, 7, 10]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"1-M()\"
+
+[[cuts.thresholds.counterterms]]
+name = \"native_2l\"
+subspace = [3, 7]
+parent_lmb = [3, 6, 7, 10]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"M()\"
+
+[[cuts.thresholds]]
+edges = [2, 4, 12]
+
+[[cuts.thresholds.counterterms]]
+name = \"partners_dropped\"
+subspace = [3, 7]
+parent_lmb = [3, 6, 7, 10]
+
+[cuts.thresholds.counterterms.multiplier]
+expression = \"M()*T14()\"
+
+[[cuts.thresholds]]
+edges = [2, 4, 7, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"lu_cancelled\"
+parent_lmb = [3, 6, 7, 10]
+disable = true
+
+[[cuts]]
+edges = [2, 6, 12, 13]
+
+[[cuts.thresholds]]
+edges = [7, 8]
+
+[[cuts.thresholds.counterterms]]
+name = \"default\"
+subspace = [7]
+parent_lmb = [6, 7, 12, 13]
+
+[[cuts.thresholds]]
+edges = [8, 12, 14]
+
+[[cuts.thresholds.counterterms]]
+name = \"default\"
+subspace = [7]
+parent_lmb = [6, 7, 12, 13]
+";
+
+	0 [int_id="V_141"];
+	1 [int_id="V_141"];
+	2 [int_id="V_134"];
+	3 [int_id="V_134"];
+	4 [int_id="V_137"];
+	5 [int_id="V_137"];
+	6 [int_id="V_137"];
+	7 [int_id="V_137"];
+	8 [int_id="V_98"];
+	9 [int_id="V_98"];
+	exte0	 [style=invis];
+	exte0	-> 9:0	 [id=0 is_cut="28" particle="e+"];
+	exte1	 [style=invis];
+	exte1	-> 9:1	 [id=1 is_cut="29" particle="e-"];
+	0:2	-> 1:3	 [id=2 particle="H"];
+	0:4	-> 6:5	 [id=3 lmb_id="0" particle="t"];
+	7:6	-> 0:7	 [id=4 lmb_id="1" particle="t"];
+	3:8	-> 1:9	 [id=5 particle="t"];
+	1:10	-> 7:11	 [id=6 particle="t"];
+	2:12	-> 5:13	 [id=7 lmb_id="2" particle="t"];
+	6:14	-> 2:15	 [id=8 particle="t"];
+	2:16	-> 9:17	 [id=9 particle="a"];
+	4:18	-> 3:19	 [id=10 lmb_id="3" particle="t"];
+	3:20	-> 8:21	 [id=11 particle="a"];
+	5:22	-> 4:23	 [id=12 particle="t"];
+	4:24	-> 7:25	 [id=13 particle="g"];
+	5:26	-> 6:27	 [id=14 particle="g"];
+	exte15	 [style=invis];
+	8:28	-> exte15	 [id=15 is_cut="28" particle="e+"];
+	exte16	 [style=invis];
+	8:29	-> exte16	 [id=16 is_cut="29" particle="e-"];
+}
