@@ -72,7 +72,8 @@ use crate::{
     },
     subtraction::{
         DamperNumber, RstarTDependenceEvaluator, RstarTDependenceInput, ThresholdDamperProfile,
-        evaluate_integrated_ct_normalisation, evaluate_integrated_ct_normalisation_dual,
+        comoving_center, evaluate_integrated_ct_normalisation,
+        evaluate_integrated_ct_normalisation_dual,
         overlap_subspace::{self, OverlapGroup, OverlapInput, OverlapKinematics, OverlapStructure},
     },
     utils::{
@@ -1962,8 +1963,14 @@ impl<T: FloatLike> LUCTKinematicPoint<T> {
         }
     }
 
-    pub fn non_dual_cut_params(&self) -> LUParams<T> {
-        self.lu_cut_parameter_cache[0].clone()
+    /// The LU rescaling `t*` of the representative sample.
+    fn t_star(&self) -> &F<T> {
+        match &self.lu_cut_parameter_cache[0].tstar {
+            DualOrNot::NonDual(t_star) => t_star,
+            DualOrNot::Dual(_) => {
+                unreachable!("representative LU cut parameters must stay non-dual")
+            }
+        }
     }
 
     pub fn cut_params_for_order(&self, order: usize) -> &LUParams<T> {
@@ -4329,22 +4336,16 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
         }
 
         let alpha_t_dependence = if rstar_t_dependence_evaluator.supports_t_derivatives() {
-            let t_star = match &self
-                .overlap_builder
-                .transformed_kinematic_point
-                .non_dual_cut_params()
-                .tstar
-            {
-                DualOrNot::NonDual(t_star) => t_star.clone(),
-                DualOrNot::Dual(_) => {
-                    unreachable!("representative LU cut parameters must stay non-dual")
-                }
-            };
+            let t_star = self.overlap_builder.transformed_kinematic_point.t_star();
+            if t_star.is_nan() || t_star.is_infinite() || t_star <= &zero {
+                warn!(%t_star, "raised LU cut requires a finite positive rescaling");
+                return None;
+            }
 
             Some(
                 rstar_t_dependence_evaluator.evaluate_alpha(
                     RstarTDependenceInput {
-                        t_star: &t_star,
+                        t_star,
                         alpha: &alpha,
                         overlap_center: &self.overlap_builder.center,
                         subspace,
@@ -4488,6 +4489,7 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             dual_loop_momenta.clone(),
             self.truncated_alpha_solution(order),
             source_sample.external_moms(),
+            (order > 0).then_some(0),
             None,
         )
     }
@@ -4521,6 +4523,7 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             dual_loop_momenta,
             self.embedded_truncated_alpha_solution(cut_cff_index),
             source_sample.external_moms(),
+            t_variable,
             threshold_variable,
         )
     }
@@ -4530,11 +4533,11 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
         mut dual_loop_momenta: LoopMomenta<HyperDual<F<T>>>,
         mut alpha: HyperDual<F<T>>,
         source_externals: &ExternalFourMomenta<F<T>>,
+        t_variable: Option<usize>,
         threshold_variable: Option<usize>,
     ) -> DualRstarGeometry<T> {
-        let representative = self
-            .esurface_ct_builder
-            .overlap_builder
+        let overlap_builder = self.esurface_ct_builder.overlap_builder;
+        let representative = overlap_builder
             .transformed_kinematic_point
             .representative_sample();
         // Higher-order packets retain their derivatives at the exact physical
@@ -4548,7 +4551,16 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             momentum.py.values[0] = base.py.clone();
             momentum.pz.values[0] = base.pz.clone();
         }
-        let center = dualize_loop_momenta(&alpha, &self.esurface_ct_builder.overlap_builder.center);
+        // The same ray as in the solve of `alpha(t)`.
+        let center = match t_variable {
+            Some(t_variable) => comoving_center(
+                &overlap_builder.center,
+                overlap_builder.transformed_kinematic_point.t_star(),
+                &alpha,
+                t_variable,
+            ),
+            None => dualize_loop_momenta(&alpha, &overlap_builder.center),
+        };
         let external_moms = dualize_external_momenta(&alpha, source_externals);
         let shifted_momenta = dual_loop_momenta
             .iter()

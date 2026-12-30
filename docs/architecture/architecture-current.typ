@@ -1460,6 +1460,14 @@ everywhere. The relative values make the weights independent of the energy unit.
 for amplitudes with explicit variants, and `overlap::OverlapStructure::build_evaluators` generates
 the same weights for the other amplitudes.
 
+On a raised cut, the LU rescaling `t` is differentiated along rays from the center
+`C(t) = (t/t*) C`. The counterterm integrates to zero around any interior center, so the motion of
+the center does not change the integral. A fixed center would add a term `~ 1/r^d` near `r = 0` to
+the derivative of `(r*/r)^(d-1)`, which is not absolutely integrable. The solve of the projection
+`alpha(t)` and the evaluation of the counterterm take the center from the same `comoving_center`.
+In a parent basis whose active lines carry an external momentum `s`, the displacement from this
+center still contains `(1 - t/t*) s`, which does not scale with the loop momenta.
+
 Only a strictly interior physical center proves an overlap. The origin, forced centers and
 solver results all pass the same test. Its margin follows the summed magnitude of the routed
 momenta and energies. Large fixed momenta can cancel, which leaves an `f64` error far above
