@@ -274,6 +274,49 @@ fn rqft_alignment_normalizes_positive_uv_scale_logs() {
     assert!(aligned.contains_symbol(symbolica::symbol!("user::mu_r_sq")));
 }
 
+// The tetrahedron has no divergent subgraph, so its counterterm is the simple pole -2 ζ(3)/ε, in units of
+// i/(16 π^2) per loop and in every minimal scheme.
+#[test]
+fn a_pole_is_not_read_off_an_unexpanded_master() {
+    test_initialise().unwrap();
+    let model = load_generic_model("scalars");
+    let pole = |evaluation_methods: &[&str], expand_masters| {
+        let mut settings = rqft_3loop_settings();
+        settings.vakint.normalization = "MSbar".to_owned();
+        settings.vakint.evaluation_methods =
+            evaluation_methods.iter().map(ToString::to_string).collect();
+        settings.vakint.matad.expand_masters = expand_masters;
+        let graph = Graph::from_dot(
+            r#"digraph tetrahedron {
+                graph [num=1 projector=1 overall_factor=1];
+                edge [particle=scalar_0 num=1]; node [num=1]; ext [style=invis];
+                ext -> A; B -> ext; ext -> C; D -> ext;
+                A -> B; A -> C; A -> D; B -> C; B -> D; C -> D;
+            }"#,
+            &model,
+        )
+        .unwrap();
+        let mut amplitude = Amplitude::from_graph_list("tetrahedron", graph).unwrap();
+        amplitude.graphs[0]
+            .renormalization_part(&model, &settings)
+            .map(|part| align_to_rqft(&part, &model))
+    };
+    let expected = parse!("vakint::Zeta(3)") * Atom::i()
+        / (Atom::num(2048) * Atom::var(Symbol::PI).pow(6) * Atom::var(GS.dim_epsilon));
+    // AlphaLoop has its own expansion and does not read the setting of MATAD.
+    for (evaluation_methods, expand_masters) in
+        [(&["matad"][..], true), (&["alphaloop", "matad"], false)]
+    {
+        let pole = pole(evaluation_methods, expand_masters).unwrap();
+        assert!((&pole - &expected).expand().is_zero(), "{pole}");
+    }
+    let error = format!("{:#}", pole(&["matad"], false).unwrap_err());
+    assert!(
+        error.contains("miD6") && error.contains("expand_masters"),
+        "{error}"
+    );
+}
+
 #[test]
 fn scalar_pole_part() {
     test_initialise().unwrap();

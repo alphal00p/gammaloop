@@ -1174,7 +1174,9 @@ end_anchor = "                coefficient = Atom::from(integrand_vakint).replace
 # Reviewed 2026-12-02: each projected term is cleaned by
 # simplify_projected_tensor_numerator against the integrand as its retained
 # source, without a topology order; the phase ordering is unchanged.
-digest = "91545917258f5bc2d63fba4c22addf4eb7ea350c"
+# Reviewed 2026-12-30 (pending owner confirmation): a result that keeps master integrals
+# by name is refused after the scalar evaluation; the phase ordering is unchanged.
+digest = "5055f7a0130b13a940897309e4a9c656ed1bc6bc"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -2368,7 +2370,10 @@ anchor = "pub struct Vakint {"
 # contract. Scalar-private metadata stays opaque; factorization, tensor backend
 # selection and scalar evaluation policy are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration replaces AtomPrinter/PrintOptions with render().with(RenderOptions::file_no_namespace()) and Atom::add_many with Atom::sum; output and evaluation are unchanged.
-digest = "223ccee5a0f3fbfa3a7fb8f702a898ed318f9214"
+# Reviewed 2026-12-30 (pending owner confirmation): Vakint::unexpanded_masters lists the
+# master integrals that a result keeps by name, and VakintTerm::evaluate_integral no longer
+# cuts their coefficients; topologies, backend dispatch and expanded results are unchanged.
+digest = "d4e5b3ba54785ae9238c53041e6a6b66f1bcb231"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
