@@ -279,7 +279,9 @@ impl CountertermExtractor {
             return empty();
         };
         check_lines(diagram, &selected, request)?;
-        if diagram.superficial_degree_of_divergence_of(&selected, 4)? < 0 {
+        // The degree of the graph counts its own numerators and powers. For those of a request the expansion decides.
+        let own = request.numerator().is_none() && request.edge_powers().is_empty();
+        if own && diagram.superficial_degree_of_divergence_of(&selected, 4)? < 0 {
             return empty();
         }
         let d = self.spaces.full();
@@ -294,6 +296,9 @@ impl CountertermExtractor {
             request.numerator(),
             request.edge_powers(),
         )?;
+        if expanded.is_zero() {
+            return empty();
+        }
         let expanded = decode_index_labels(&expanded);
         let expanded = self.to_full_dimension(&expanded);
         self.check_dimensions(&expanded)?;

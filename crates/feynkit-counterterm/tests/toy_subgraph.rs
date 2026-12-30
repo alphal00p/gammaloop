@@ -507,3 +507,53 @@ fn a_denominator_with_the_power_zero_is_not_looked_at() {
         );
     }
 }
+
+/// The numerator and the powers of a request decide whether it diverges, not those of the graph. The triangle of X and two
+/// lines phi converges. With the power zero for X it is the loop of two lines, and with the square of a momentum in the
+/// numerator it diverges as well. Both have the pole 1 in units of `i/(16 pi^2 eps)`.
+#[test]
+fn the_numerator_and_the_powers_of_the_request_decide_whether_it_diverges() {
+    let triangles = |line: [&str; 2]| {
+        let mut triangles = Vec::new();
+        for (diagram, lines) in graphs_with_x(2, line) {
+            let mut x = lines.iter().filter(|(_, name, _)| name == "X");
+            let (Some(first), None) = (x.next(), x.next()) else {
+                continue;
+            };
+            // three lines in one loop, no two of them between the same nodes
+            let ends = |line: &InnerLine| (line.2[0].min(line.2[1]), line.2[0].max(line.2[1]));
+            let pairs: std::collections::BTreeSet<_> = lines.iter().map(ends).collect();
+            if lines.len() == 3 && pairs.len() == 3 && pairs.iter().all(|(low, high)| low != high) {
+                let edge = first.0;
+                triangles.push((diagram, edge));
+            }
+        }
+        assert!(!triangles.is_empty());
+        triangles
+    };
+    let with_numerator = |numerator: Atom| {
+        CountertermRequest::one_loop()
+            .with_numerator(numerator)
+            .with_overall_factor(OverallFactor::Omitted)
+    };
+    let pole = |diagram: &FeynmanDiagram, request: &CountertermRequest| {
+        let laurent = extractor().extract(diagram, request).unwrap();
+        assert!(laurent.n1().unwrap().expression().is_zero());
+        laurent.n0().unwrap().expression().clone()
+    };
+    let one = with_numerator(Atom::num(1));
+    for line in [ORDINARY, DOUBLED] {
+        for (diagram, x) in triangles(line) {
+            let without_x = one.clone().with_edge_powers([(EdgeId(x), 0)].into());
+            assert_eq!(pole(&diagram, &without_x), Atom::num(1), "{line:?}");
+        }
+    }
+    for (diagram, x) in triangles(ORDINARY) {
+        assert!(extractor().extract(&diagram, &one).unwrap().is_zero());
+        let index = Atom::var(symbol!("toy::c"));
+        let full = Minkowski {}.new_rep(spaces().full()).to_symbolic([index]);
+        let momentum = symbols::momentum().call((x, full));
+        let square = with_numerator(&momentum * &momentum);
+        assert_eq!(pole(&diagram, &square), Atom::num(1));
+    }
+}
