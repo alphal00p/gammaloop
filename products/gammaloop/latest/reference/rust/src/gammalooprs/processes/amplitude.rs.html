@@ -1312,7 +1312,7 @@
 <a href=#1311 id=1311 data-nosnippet>1311</a>        <span class="kw">let </span>complex_params_vakint =
 <a href=#1312 id=1312 data-nosnippet>1312</a>            <span class="kw">if </span>config.evaluate_numerically || pysec_dec_enabled_in_vakint.is_some() {
 <a href=#1313 id=1313 data-nosnippet>1313</a>                <span class="kw">let </span><span class="kw-2">mut </span>param_builder = <span class="self">self</span>.graph.param_builder.clone(); <span class="comment">//ParamBuilder::&lt;f64&gt;::new(&amp;self.graph, model);
-<a href=#1314 id=1314 data-nosnippet>1314</a>                </span>param_builder.update_model_values(config.model)<span class="question-mark">?</span>;
+<a href=#1314 id=1314 data-nosnippet>1314</a>                </span>param_builder.initialize_model_values(config.model)<span class="question-mark">?</span>;
 <a href=#1315 id=1315 data-nosnippet>1315</a>                param_builder.m_uv_value(Complex::new_re(F(config.run_time_settings.general.m_uv)));
 <a href=#1316 id=1316 data-nosnippet>1316</a>                param_builder.renormalization_localization_scale_value(Complex::new_re(F(config
 <a href=#1317 id=1317 data-nosnippet>1317</a>                    .run_time_settings

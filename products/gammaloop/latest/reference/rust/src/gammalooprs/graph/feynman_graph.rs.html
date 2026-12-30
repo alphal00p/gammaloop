@@ -357,7 +357,7 @@
 <a href=#356 id=356 data-nosnippet>356</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>validate_real_masses(<span class="kw-2">&amp;</span><span class="self">self</span>, model: <span class="kw-2">&amp;</span>Model) -&gt; eyre::Result&lt;()&gt; {
 <a href=#357 id=357 data-nosnippet>357</a>        <span class="comment">// DOT mass expressions use evaluator slots, which may predate a model update.
 <a href=#358 id=358 data-nosnippet>358</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>parameters = <span class="self">self</span>.param_builder.clone();
-<a href=#359 id=359 data-nosnippet>359</a>        parameters.update_model_values(model)<span class="question-mark">?</span>;
+<a href=#359 id=359 data-nosnippet>359</a>        parameters.initialize_model_values(model)<span class="question-mark">?</span>;
 <a href=#360 id=360 data-nosnippet>360</a>        <span class="kw">for </span>(pair, edge_id, edge) <span class="kw">in </span><span class="self">self</span>.iter_edges() {
 <a href=#361 id=361 data-nosnippet>361</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(mass) = edge.data.mass_value::&lt;f64&gt;(model, <span class="kw-2">&amp;</span>parameters)
 <a href=#362 id=362 data-nosnippet>362</a>                &amp;&amp; !mass.im.is_zero()
@@ -1238,7 +1238,7 @@
 <a href=#1237 id=1237 data-nosnippet>1237</a>            MediumMode::ZeroTemperatureEquilibrium,
 <a href=#1238 id=1238 data-nosnippet>1238</a>        ] {
 <a href=#1239 id=1239 data-nosnippet>1239</a>            graph.set_medium_mode(mode)<span class="question-mark">?</span>;
-<a href=#1240 id=1240 data-nosnippet>1240</a>            graph.param_builder.update_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
+<a href=#1240 id=1240 data-nosnippet>1240</a>            graph.param_builder.initialize_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
 <a href=#1241 id=1241 data-nosnippet>1241</a>            <span class="kw">for </span>beta <span class="kw">in </span>[<span class="number">1.0</span>, <span class="number">0.0</span>, -<span class="number">1.0</span>, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
 <a href=#1242 id=1242 data-nosnippet>1242</a>                <span class="kw">let </span>result = graph.validate_medium_parameters(<span class="kw-2">&amp;</span>model, beta);
 <a href=#1243 id=1243 data-nosnippet>1243</a>                <span class="macro">assert_eq!</span>(result.is_ok(), !mode.is_finite_temperature() || beta == <span class="number">1.0</span>);
@@ -1251,7 +1251,7 @@
 <a href=#1250 id=1250 data-nosnippet>1250</a>                    (<span class="string">"muG"</span>, Complex::new_re(F(mu))),
 <a href=#1251 id=1251 data-nosnippet>1251</a>                    (<span class="string">"minus_muG"</span>, Complex::new_re(F(-mu))),
 <a href=#1252 id=1252 data-nosnippet>1252</a>                ])<span class="question-mark">?</span>;
-<a href=#1253 id=1253 data-nosnippet>1253</a>                graph.param_builder.update_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
+<a href=#1253 id=1253 data-nosnippet>1253</a>                graph.param_builder.initialize_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
 <a href=#1254 id=1254 data-nosnippet>1254</a>                <span class="kw">let </span>result = graph.validate_medium_parameters(<span class="kw-2">&amp;</span>model, <span class="number">1.0</span>);
 <a href=#1255 id=1255 data-nosnippet>1255</a>                <span class="macro">assert_eq!</span>(result.is_ok(), mode == MediumMode::Vacuum || mu.abs() &lt; <span class="number">2.0</span>);
 <a href=#1256 id=1256 data-nosnippet>1256</a>                <span class="kw">if let </span><span class="prelude-val">Err</span>(error) = result {
@@ -1297,7 +1297,7 @@
 <a href=#1296 id=1296 data-nosnippet>1296</a>            (Complex::new_re(F(<span class="number">2.0</span>)), Complex::new(F(<span class="number">0.0</span>), F(<span class="number">1.0</span>)), <span class="bool-val">false</span>),
 <a href=#1297 id=1297 data-nosnippet>1297</a>        ] {
 <a href=#1298 id=1298 data-nosnippet>1298</a>            model.set_fixture_values([(<span class="string">"MT"</span>, mass), (<span class="string">"muG"</span>, mu), (<span class="string">"minus_muG"</span>, -mu)])<span class="question-mark">?</span>;
-<a href=#1299 id=1299 data-nosnippet>1299</a>            graph.param_builder.update_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
+<a href=#1299 id=1299 data-nosnippet>1299</a>            graph.param_builder.initialize_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
 <a href=#1300 id=1300 data-nosnippet>1300</a>            <span class="macro">assert_eq!</span>(
 <a href=#1301 id=1301 data-nosnippet>1301</a>                graph.validate_medium_parameters(<span class="kw-2">&amp;</span>model, <span class="number">1.0</span>).is_ok(),
 <a href=#1302 id=1302 data-nosnippet>1302</a>                valid,
@@ -1366,7 +1366,7 @@
 <a href=#1365 id=1365 data-nosnippet>1365</a>                        MediumMode::ZeroTemperatureEquilibrium,
 <a href=#1366 id=1366 data-nosnippet>1366</a>                    ] {
 <a href=#1367 id=1367 data-nosnippet>1367</a>                        graph.set_medium_mode(mode)<span class="question-mark">?</span>;
-<a href=#1368 id=1368 data-nosnippet>1368</a>                        graph.param_builder.update_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
+<a href=#1368 id=1368 data-nosnippet>1368</a>                        graph.param_builder.initialize_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
 <a href=#1369 id=1369 data-nosnippet>1369</a>                        <span class="kw">let </span>result = graph.validate_medium_parameters(<span class="kw-2">&amp;</span>model, <span class="number">1.0</span>);
 <a href=#1370 id=1370 data-nosnippet>1370</a>                        <span class="macro">assert_eq!</span>(
 <a href=#1371 id=1371 data-nosnippet>1371</a>                            result.is_ok(),
@@ -1385,7 +1385,7 @@
 <a href=#1384 id=1384 data-nosnippet>1384</a>            <span class="kw">if </span>anti_parameter == <span class="prelude-val">Some</span>(<span class="string">"muB"</span>) {
 <a href=#1385 id=1385 data-nosnippet>1385</a>                <span class="comment">// The unused antiparticle label must still have a finite real value.
 <a href=#1386 id=1386 data-nosnippet>1386</a>                </span>model.set_fixture_values([(<span class="string">"muB"</span>, Complex::new(F(<span class="number">0.0</span>), F(<span class="number">0.5</span>)))])<span class="question-mark">?</span>;
-<a href=#1387 id=1387 data-nosnippet>1387</a>                graphs[<span class="number">0</span>].param_builder.update_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
+<a href=#1387 id=1387 data-nosnippet>1387</a>                graphs[<span class="number">0</span>].param_builder.initialize_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
 <a href=#1388 id=1388 data-nosnippet>1388</a>                <span class="kw">let </span>error = graphs[<span class="number">0</span>]
 <a href=#1389 id=1389 data-nosnippet>1389</a>                    .validate_medium_parameters(<span class="kw-2">&amp;</span>model, <span class="number">1.0</span>)
 <a href=#1390 id=1390 data-nosnippet>1390</a>                    .unwrap_err();
@@ -1434,7 +1434,7 @@
 <a href=#1433 id=1433 data-nosnippet>1433</a>                    MediumMode::ZeroTemperatureEquilibrium,
 <a href=#1434 id=1434 data-nosnippet>1434</a>                ] {
 <a href=#1435 id=1435 data-nosnippet>1435</a>                    graph.set_medium_mode(mode)<span class="question-mark">?</span>;
-<a href=#1436 id=1436 data-nosnippet>1436</a>                    graph.param_builder.update_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
+<a href=#1436 id=1436 data-nosnippet>1436</a>                    graph.param_builder.initialize_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
 <a href=#1437 id=1437 data-nosnippet>1437</a>                    <span class="kw">let </span>result = graph.validate_medium_parameters(<span class="kw-2">&amp;</span>model, <span class="number">1.0</span>);
 <a href=#1438 id=1438 data-nosnippet>1438</a>                    <span class="macro">assert_eq!</span>(
 <a href=#1439 id=1439 data-nosnippet>1439</a>                        result.is_ok(),
@@ -1490,7 +1490,7 @@
 <a href=#1489 id=1489 data-nosnippet>1489</a>            <span class="kw">for </span>(name, mass) <span class="kw">in </span>[<span class="string">"MT"</span>, <span class="string">"MW"</span>].into_iter().zip(masses) {
 <a href=#1490 id=1490 data-nosnippet>1490</a>                model.set_fixture_values([(name, Complex::new_re(F(mass)))])<span class="question-mark">?</span>;
 <a href=#1491 id=1491 data-nosnippet>1491</a>            }
-<a href=#1492 id=1492 data-nosnippet>1492</a>            graph.param_builder.update_model_values(model)
+<a href=#1492 id=1492 data-nosnippet>1492</a>            graph.param_builder.initialize_model_values(model)
 <a href=#1493 id=1493 data-nosnippet>1493</a>        };
 <a href=#1494 id=1494 data-nosnippet>1494</a>        <span class="kw">let </span>degenerate = |result: eyre::Result&lt;()&gt;| {
 <a href=#1495 id=1495 data-nosnippet>1495</a>            result
@@ -1617,7 +1617,7 @@
 <a href=#1616 id=1616 data-nosnippet>1616</a>                    MediumMode::ZeroTemperatureEquilibrium,
 <a href=#1617 id=1617 data-nosnippet>1617</a>                ] {
 <a href=#1618 id=1618 data-nosnippet>1618</a>                    graph.set_medium_mode(mode)<span class="question-mark">?</span>;
-<a href=#1619 id=1619 data-nosnippet>1619</a>                    graph.param_builder.update_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
+<a href=#1619 id=1619 data-nosnippet>1619</a>                    graph.param_builder.initialize_model_values(<span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
 <a href=#1620 id=1620 data-nosnippet>1620</a>                    <span class="kw">let </span>result = graph.validate_medium_parameters(<span class="kw-2">&amp;</span>model, <span class="number">1.0</span>);
 <a href=#1621 id=1621 data-nosnippet>1621</a>                    <span class="comment">// Vacuum has no thermal occupations; absent and literal-zero
 <a href=#1622 id=1622 data-nosnippet>1622</a>                    // potentials have no zero-temperature occupation step.

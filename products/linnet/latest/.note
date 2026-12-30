@@ -2,5 +2,5 @@ alphal00p documentation
 product=linnet
 channel=latest
 tag=
-commit=9255fe3122d3942d45c69af1dd66bee32cabe4a8
+commit=7d643090fd884598f9dec56cbd2f1874d4612538
 route=/products/linnet/latest/

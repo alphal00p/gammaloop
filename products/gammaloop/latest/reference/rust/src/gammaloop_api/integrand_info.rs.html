@@ -801,7 +801,7 @@
 <a href=#800 id=800 data-nosnippet>800</a>            <span class="kw">let </span>master_graph = <span class="kw-2">&amp;</span>integrand.data.graph_terms[master_graph_id];
 <a href=#801 id=801 data-nosnippet>801</a>            <span class="kw">let </span><span class="kw-2">mut </span>active_model_param_builder: ParamBuilder =
 <a href=#802 id=802 data-nosnippet>802</a>                master_graph.graph.param_builder.clone();
-<a href=#803 id=803 data-nosnippet>803</a>            active_model_param_builder.update_model_values(model)<span class="question-mark">?</span>;
+<a href=#803 id=803 data-nosnippet>803</a>            active_model_param_builder.initialize_model_values(model)<span class="question-mark">?</span>;
 <a href=#804 id=804 data-nosnippet>804</a>            <span class="kw">let </span>channel_ids = sampling_channel_ids(
 <a href=#805 id=805 data-nosnippet>805</a>                <span class="kw-2">&amp;</span>master_graph.lmbs,
 <a href=#806 id=806 data-nosnippet>806</a>                <span class="kw-2">&amp;</span>master_graph.multi_channeling_setup,
