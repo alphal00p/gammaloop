@@ -15,6 +15,7 @@ use crate::momentum::signature::LoopExtSignature;
 use crate::momentum::{Rotation, ThreeMomentum};
 use crate::settings::RuntimeSettings;
 use crate::subtraction::DamperNumber;
+use crate::subtraction::wide_float::{TaylorShape, WideSeries};
 use crate::utils::F;
 use crate::utils::FloatLike;
 use crate::utils::Length;
@@ -56,9 +57,83 @@ pub struct OverlapGroup {
     pub complement: Vec<ExistingEsurfaceId>,
     /// Centers use the preparation frame and cut-side LMB. Physical LU prepares
     /// once at canonical identity; consumption promotes the stored bits exactly
-    /// before rotating active vectors in the native precision. Other direct
+    /// before rotating active vectors in the native precision. Amplitudes store the
+    /// identity-frame center and rotate it once into the current probe frame. Other direct
     /// solver callers retain their explicitly supplied preparation frame.
     pub center: LoopMomenta<F<f64>>,
+}
+
+impl OverlapGroup {
+    /// The share of its counterterms that the center of `groups[group_index]` takes, from the
+    /// `values` of the existing surfaces at the projected point: the product of the values outside
+    /// the group, each raised to `power`, over the sum of these products of all groups. For
+    /// `power = 0`, all groups share equally.
+    ///
+    /// The values enter relative to their quadratic mean. Groups can leave out different numbers
+    /// of surfaces, and products of values in GeV would then have different dimensions: the group
+    /// with the fewest factors would win almost everywhere, and the poles which its center does
+    /// not cover would be damped only right next to them. The relative values make the weights
+    /// invariant under a common rescaling of all surfaces. The largest number of omitted surfaces
+    /// is a common power of the mean, so each product only takes the mean for every surface that
+    /// its group omits less.
+    ///
+    /// The mean vanishes only where all surfaces do. There the plain powers decide, so a group
+    /// without a complement keeps the unit product, and the weights are undefined if every group
+    /// has one.
+    ///
+    /// The products keep binary exponents of their own up to the final weight, so neither extreme
+    /// values nor high powers overflow or underflow in between.
+    pub(crate) fn multichanneling_weight<T: FloatLike, X: DamperNumber<T>>(
+        groups: &[Self],
+        group_index: usize,
+        values: &TiVec<ExistingEsurfaceId, X>,
+        power: usize,
+        one: &X,
+    ) -> X {
+        if power == 0 {
+            return one.clone() / one.from_usize(groups.len());
+        }
+        let shape = TaylorShape::new(one);
+        let unit = WideSeries::from_floats(&shape, one.coefficients());
+        let zero = WideSeries::constant(&shape, unit.value().zero());
+        let values: TiVec<ExistingEsurfaceId, _> = values
+            .iter()
+            .map(|value| WideSeries::from_floats(&shape, value.coefficients()))
+            .collect();
+        let mean_square = values
+            .iter()
+            .fold(zero.clone(), |sum, value| sum + &(value.clone() * value))
+            / &unit.value().integer(values.len().max(1));
+        let powers: TiVec<ExistingEsurfaceId, _> =
+            values.iter().map(|value| value.powi(power)).collect();
+        let most_omitted = groups
+            .iter()
+            .map(|group| group.complement.len())
+            .max()
+            .unwrap_or(0);
+        let products = groups
+            .iter()
+            .map(|group| {
+                let product = group
+                    .complement
+                    .iter()
+                    .fold(unit.clone(), |product, &id| product * &powers[id]);
+                let mean_power = power * (most_omitted - group.complement.len());
+                if mean_power == 0 || mean_square.value().is_zero() {
+                    return product;
+                }
+                let product = product * &mean_square.powi(mean_power / 2);
+                // Only an odd power needs the root of the mean.
+                if mean_power.is_multiple_of(2) {
+                    product
+                } else {
+                    product * &mean_square.sqrt()
+                }
+            })
+            .collect_vec();
+        let denominator = products.iter().fold(zero, |sum, product| sum + product);
+        (products[group_index].clone() / &denominator).to_damper(one)
+    }
 }
 
 #[derive(Debug, Clone, Encode, Decode)]
@@ -115,63 +190,6 @@ impl OverlapStructure {
                 })
                 .collect();
         }
-    }
-
-    /// The share of its counterterms that the center of the overlap group `group_index` takes, from
-    /// the `values` of the existing surfaces at the projected point: the product of the values
-    /// outside the group, each raised to `power`, over the sum of these products of all groups.
-    ///
-    /// The values enter relative to their quadratic mean. Groups can leave out different numbers
-    /// of surfaces, and products of values in GeV would then have different dimensions: the group
-    /// with the fewest factors would win almost everywhere, and the poles which its center does
-    /// not cover would be damped only right next to them. The relative values make the weights
-    /// invariant under a common rescaling of all surfaces.
-    ///
-    /// The mean vanishes only where all surfaces do. There the plain powers decide, so a group
-    /// without a complement keeps the unit product, and the weights are undefined if every group
-    /// has one.
-    pub(crate) fn multichanneling_weight<T: FloatLike, X: DamperNumber<T>>(
-        &self,
-        values: &TiVec<ExistingEsurfaceId, X>,
-        group_index: usize,
-        power: usize,
-        one: &X,
-    ) -> X {
-        let zero = one.zero();
-        let sum_of_squares = values
-            .iter()
-            .fold(zero.clone(), |sum, value| sum + value.clone() * value);
-        let mean_square = (sum_of_squares.value() != zero.value())
-            .then(|| sum_of_squares / one.from_usize(values.len()));
-        let powers: TiVec<ExistingEsurfaceId, X> = values
-            .iter()
-            .map(|value| {
-                let square = value.clone() * value;
-                let square = match &mean_square {
-                    Some(mean_square) => square / mean_square,
-                    None => square,
-                };
-                // Only an odd power needs the root of the mean, and keeps the sign of the value.
-                let remainder = match &mean_square {
-                    _ if power.is_multiple_of(2) => one.clone(),
-                    Some(mean_square) => value.clone() / mean_square.sqrt(),
-                    None => value.clone(),
-                };
-                (0..power / 2).fold(remainder, |product, _| product * &square)
-            })
-            .collect();
-        let products = self
-            .overlap_groups
-            .iter()
-            .map(|group| {
-                group
-                    .complement
-                    .iter()
-                    .fold(one.clone(), |product, &id| product * &powers[id])
-            })
-            .collect_vec();
-        let denominator = products.iter().fold(zero, |sum, product| sum + product);
-        products[group_index].clone() / denominator
     }
 
     pub fn new_empty() -> Self {

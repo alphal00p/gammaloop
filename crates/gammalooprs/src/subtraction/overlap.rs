@@ -7,17 +7,14 @@ use crate::cff::esurface::{esurface_value_is_strictly_inside, get_representative
 use crate::cff::{EsurfaceID, RaisedEsurfaceData, RaisedEsurfaceId};
 use crate::graph::GraphGroupPosition;
 use crate::graph::LoopMomentumBasis;
-use crate::integrands::process::GenericEvaluator;
 use crate::momentum::ThreeMomentum;
 use crate::momentum::sample::ExternalFourMomenta;
 use crate::momentum::sample::LoopMomenta;
 use crate::momentum::signature::LoopExtSignature;
-use crate::processes::EvaluatorSettings;
 use crate::settings::RuntimeSettings;
+use crate::subtraction::overlap_subspace::OverlapGroup;
 use crate::utils::F;
-use crate::utils::GS;
 use crate::utils::compute_shift_part;
-use crate::utils::hyperdual_utils::simple_n_deriv_shape;
 use ahash::HashMap;
 use ahash::HashMapExt;
 use ahash::HashSet;
@@ -29,26 +26,9 @@ use eyre::{Result, eyre};
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeVec;
 use spenso::algebra::algebraic_traits::IsZero;
-use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::fmt::Display;
-use symbolica::atom::Atom;
-use symbolica::atom::AtomCore;
-use symbolica::atom::Symbol;
-use symbolica::evaluate::FunctionMap;
-use symbolica::evaluate::OptimizationSettings;
-use symbolica::function;
 use typed_index_collections::TiVec;
-
-#[derive(Debug, Clone, Encode, Decode)]
-#[trait_decode(trait = GammaLoopContext)]
-pub struct OverlapGroup {
-    pub existing_esurfaces: Vec<ExistingEsurfaceId>,
-    pub complement: Vec<ExistingEsurfaceId>,
-    /// Amplitude overlap centers are stored in the identity-probe frame.
-    /// Counterterm evaluation rotates them exactly once into the current probe frame.
-    pub center: LoopMomenta<F<f64>>,
-    pub prefactor_evaluator: Option<Vec<RefCell<GenericEvaluator>>>,
-}
 
 #[derive(Debug, Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
@@ -96,92 +76,6 @@ impl OverlapStructure {
         }
     }
 
-    /// Builds the evaluators of the weights which share a counterterm between the overlap groups,
-    /// for every derivative order: the products of the surfaces outside a group, each raised to
-    /// `power`, over the sum of these products of all groups. As in
-    /// [`multichanneling_weight`], the surfaces enter relative to their quadratic mean, unless all
-    /// of them vanish.
-    ///
-    /// [`multichanneling_weight`]: crate::subtraction::overlap_subspace::OverlapStructure::multichanneling_weight
-    pub fn build_evaluators(
-        &mut self,
-        atoms: &TiVec<GroupEsurfaceId, Atom>,
-        optimization_settings: &OptimizationSettings,
-        num_loops: usize,
-        num_externals: usize,
-        model_params: Vec<Atom>,
-        power: usize,
-    ) -> Result<()> {
-        let mean_square = self
-            .existing_esurfaces
-            .iter()
-            .fold(Atom::new(), |sum, &esurface| sum + atoms[esurface].pow(2))
-            / Atom::num(self.existing_esurfaces.len().max(1));
-        let normalization = mean_square.pow(-Atom::num(power) / 2);
-        let group_square_atoms = self
-            .overlap_groups
-            .iter()
-            .map(|group| {
-                group
-                    .complement
-                    .iter()
-                    .map(|&existing_esurface_id| {
-                        let esurface = self.existing_esurfaces[existing_esurface_id];
-                        let plain_power = atoms[esurface].pow(power);
-                        Symbol::IF.call_args([
-                            mean_square.clone(),
-                            &plain_power * &normalization,
-                            plain_power,
-                        ])
-                    })
-                    .reduce(|prod, atom| prod * atom)
-                    .unwrap_or_else(|| Atom::num(1))
-            })
-            .collect_vec();
-
-        let denominator = group_square_atoms
-            .iter()
-            .fold(Atom::new(), |sum, atom| sum + atom);
-
-        let params = (0..num_loops)
-            .flat_map(|loop_index| {
-                (1..=3).map(move |spatial_index| function!(GS.loop_mom, loop_index, spatial_index))
-            })
-            .chain((0..num_externals).flat_map(|external_index| {
-                (0..=3).map(move |spatial_index| {
-                    function!(GS.external_mom, external_index, spatial_index)
-                })
-            }))
-            .chain(model_params)
-            .collect_vec();
-
-        for (group, square_atom) in self.overlap_groups.iter_mut().zip(group_square_atoms) {
-            let atom = square_atom / &denominator;
-            let num_orders = power.saturating_sub(1).max(1);
-
-            let evaluators = (0..num_orders)
-                .map(|order_index| {
-                    GenericEvaluator::new_from_raw_params(
-                        [atom.clone()],
-                        &params,
-                        &FunctionMap::new(),
-                        vec![],
-                        optimization_settings.clone(),
-                        (order_index > 0)
-                            .then(|| simple_n_deriv_shape(order_index))
-                            .map(|shape| (shape, Vec::new())),
-                        &EvaluatorSettings::default(),
-                    )
-                    .map(RefCell::new)
-                })
-                .collect::<Result<Vec<_>>>()?;
-
-            group.prefactor_evaluator = Some(evaluators);
-        }
-
-        Ok(())
-    }
-
     pub fn new_empty() -> Self {
         Self {
             overlap_groups: vec![],
@@ -189,6 +83,13 @@ impl OverlapStructure {
         }
     }
 
+    /// The overlap structure of a graph which has only the surfaces of `local_esurface_exists`.
+    ///
+    /// Groups which differ in foreign surfaces only can become equal or nested. Only the maximal
+    /// ones stay, the first of equal ones: their centers cover every surface of the others. A
+    /// nested group would keep a finite share where the surfaces that it omits coincide with
+    /// surfaces that it covers. The share of the larger group would then depend on the direction
+    /// from which these poles are approached, and their residues would not cancel.
     pub(crate) fn localized_to_existing_surfaces(
         &self,
         local_esurface_exists: &TiVec<GroupEsurfaceId, bool>,
@@ -208,31 +109,34 @@ impl OverlapStructure {
             }
         }
 
-        let mut localized_overlap_groups = Vec::with_capacity(self.overlap_groups.len());
-        for overlap_group in &self.overlap_groups {
-            let mut localized_existing_esurfaces = overlap_group
-                .existing_esurfaces
-                .iter()
-                .filter_map(|&existing_esurface_id| existing_esurface_map[existing_esurface_id])
-                .collect_vec();
-            localized_existing_esurfaces.sort_unstable();
-            localized_existing_esurfaces.dedup();
-
-            if localized_existing_esurfaces.is_empty()
-                || localized_overlap_groups.iter().any(|group: &OverlapGroup| {
-                    group.existing_esurfaces == localized_existing_esurfaces
-                })
-            {
-                continue;
-            }
-
-            localized_overlap_groups.push(OverlapGroup {
-                existing_esurfaces: localized_existing_esurfaces,
+        let localized_members = self
+            .overlap_groups
+            .iter()
+            .map(|overlap_group| {
+                overlap_group
+                    .existing_esurfaces
+                    .iter()
+                    .filter_map(|&existing_esurface_id| existing_esurface_map[existing_esurface_id])
+                    .collect::<BTreeSet<_>>()
+            })
+            .collect_vec();
+        let localized_overlap_groups = self
+            .overlap_groups
+            .iter()
+            .zip(&localized_members)
+            .enumerate()
+            .filter(|&(index, (_, members))| {
+                !members.is_empty()
+                    && !localized_members.iter().enumerate().any(|(other, others)| {
+                        members.is_subset(others) && (members != others || other < index)
+                    })
+            })
+            .map(|(_, (overlap_group, members))| OverlapGroup {
+                existing_esurfaces: members.iter().copied().collect(),
                 complement: vec![],
                 center: overlap_group.center.clone(),
-                prefactor_evaluator: None,
-            });
-        }
+            })
+            .collect();
 
         let mut localized = Self {
             overlap_groups: localized_overlap_groups,
@@ -673,7 +577,6 @@ pub(crate) fn find_maximal_overlap(
             existing_esurfaces: all_existing_esurfaces,
             center: global_center_f,
             complement: vec![],
-            prefactor_evaluator: None,
         };
         res.overlap_groups.push(single_group);
 
@@ -701,7 +604,6 @@ pub(crate) fn find_maximal_overlap(
                 existing_esurfaces: all_existing_esurfaces,
                 center: origin,
                 complement: vec![],
-                prefactor_evaluator: None,
             };
             res.overlap_groups.push(single_group);
             res.fill_in_complements();
@@ -728,7 +630,6 @@ pub(crate) fn find_maximal_overlap(
             existing_esurfaces: all_existing_esurfaces,
             center,
             complement: vec![],
-            prefactor_evaluator: None,
         };
         res.overlap_groups.push(single_group);
         res.fill_in_complements();
@@ -784,7 +685,6 @@ pub(crate) fn find_maximal_overlap(
                 existing_esurfaces: vec![existing_esurface_id],
                 center,
                 complement: vec![],
-                prefactor_evaluator: None,
             });
             num_disconnected_surfaces += 1;
         }
@@ -824,7 +724,6 @@ pub(crate) fn find_maximal_overlap(
                     existing_esurfaces: subset.clone(),
                     center,
                     complement: vec![],
-                    prefactor_evaluator: None,
                 });
             }
         }
@@ -972,8 +871,6 @@ mod tests {
         involution::EdgeIndex,
         subgraph::{SuBitGraph, SubSetLike},
     };
-    use spenso::algebra::complex::Complex;
-    use symbolica::domains::dual::HyperDual;
     use typed_index_collections::ti_vec;
 
     use crate::{
@@ -985,13 +882,10 @@ mod tests {
             },
         },
         graph::LoopMomentumBasis,
-        initialisation::test_initialise,
-        integrands::{evaluation::EvaluationMetaData, process::evaluators::evaluate_evaluator},
         momentum::FourMomentum,
+        momentum::sample::LoopIndex,
         momentum::signature::LoopExtSignature,
         settings::RuntimeSettings,
-        subtraction::overlap_subspace,
-        utils::hyperdual_utils::{DualOrNot, new_constant},
         utils::test_utils::dummy_hedge_graph,
     };
 
@@ -1012,7 +906,6 @@ mod tests {
                     ],
                     complement: vec![],
                     center: center.clone(),
-                    prefactor_evaluator: None,
                 },
                 OverlapGroup {
                     existing_esurfaces: vec![
@@ -1021,7 +914,6 @@ mod tests {
                     ],
                     complement: vec![],
                     center: center.clone(),
-                    prefactor_evaluator: None,
                 },
             ],
         };
@@ -1055,112 +947,160 @@ mod tests {
         );
     }
 
-    /// The generated evaluators agree with the numeric weights at every derivative order, also where
-    /// all surfaces vanish.
+    /// The counterterms of `1/(A B)` for the unit spheres `A = |q| - 1` and `B = |q - e_x| - 1`
+    /// around the common center `e_x/2`, at the radius `1/2` with unit dampers. Their poles meet in
+    /// the plane between the two sphere centers.
     #[test]
-    fn overlap_evaluators_match_the_numeric_multichanneling_weights() {
-        test_initialise().unwrap();
-        // One loop momentum, whose components are the values of the three surfaces.
-        let atoms: TiVec<GroupEsurfaceId, Atom> = (1..=3)
-            .map(|component| function!(GS.loop_mom, 0, component))
-            .collect();
-        let values = [120.0, -35.0, 80.0];
-        for covered in [[vec![0, 1], vec![2]], [vec![0, 1, 2], vec![1]]] {
-            let covered = covered
-                .map(|ids: Vec<usize>| ids.into_iter().map(ExistingEsurfaceId::from).collect_vec());
+    fn localized_overlaps_cancel_coalescing_poles() {
+        let covering = |groups: &[&[usize]], count: usize| {
             let mut overlap = OverlapStructure {
-                existing_esurfaces: atoms.keys().collect(),
-                overlap_groups: covered
+                existing_esurfaces: (0..count).map(GroupEsurfaceId::from).collect(),
+                overlap_groups: groups
                     .iter()
-                    .map(|existing_esurfaces| OverlapGroup {
-                        existing_esurfaces: existing_esurfaces.clone(),
+                    .map(|covered| OverlapGroup {
+                        existing_esurfaces: covered
+                            .iter()
+                            .map(|&id| ExistingEsurfaceId::from(id))
+                            .collect(),
                         complement: vec![],
-                        center: LoopMomenta::from_iter([]),
-                        prefactor_evaluator: None,
+                        center: LoopMomenta::from_iter([ThreeMomentum::new(
+                            F(0.5),
+                            F(0.0),
+                            F(0.0),
+                        )]),
                     })
                     .collect(),
             };
             overlap.fill_in_complements();
-            let numeric = overlap_subspace::OverlapStructure {
-                existing_esurfaces: (0..3).map(EsurfaceID::from).collect(),
-                overlap_groups: overlap
-                    .overlap_groups
-                    .iter()
-                    .map(|group| overlap_subspace::OverlapGroup {
-                        existing_esurfaces: group.existing_esurfaces.clone(),
-                        complement: group.complement.clone(),
-                        center: LoopMomenta::from_iter([]),
-                    })
-                    .collect(),
+            overlap
+        };
+        // The largest counterterm of a center, where the poles lie `separation` apart on the ray.
+        let largest_counterterm = |overlap: &OverlapStructure, separation: f64| {
+            let radius = 0.5;
+            // `|e_x/2 + r n| = 1` and `|r n - e_x/2| = 1` for `n_x = separation`.
+            let common = (0.75 + separation * separation / 4.0).sqrt();
+            let roots = [common - separation / 2.0, common + separation / 2.0];
+            let value = |surface: usize, r: f64| {
+                let sign = if surface == 0 { 1.0 } else { -1.0 };
+                (r * r + sign * r * separation + 0.25).sqrt() - 1.0
             };
-            for power in [2, 3, 4] {
-                overlap
-                    .build_evaluators(
-                        &atoms,
-                        &OptimizationSettings::default(),
-                        1,
-                        0,
-                        vec![],
-                        power,
-                    )
-                    .unwrap();
-                for (index, group) in overlap.overlap_groups.iter().enumerate() {
-                    let evaluators = group.prefactor_evaluator.as_ref().unwrap();
-                    assert_eq!(evaluators.len(), power - 1);
-                    for (order, evaluator) in evaluators.iter().enumerate() {
-                        let shape = HyperDual::new(simple_n_deriv_shape(order));
-                        // The surfaces of disjoint groups may not vanish together.
-                        let vanishing = numeric.overlap_groups[0].complement.is_empty();
-                        for unit in [1.0, 1.0e3].into_iter().chain(vanishing.then_some(0.0)) {
-                            let values: TiVec<ExistingEsurfaceId, _> = values
-                                .iter()
-                                .map(|value| {
-                                    let mut dual = new_constant(&shape, &F(value * unit));
-                                    for (slot, coefficient) in
-                                        dual.values.iter_mut().enumerate().skip(1)
-                                    {
-                                        *coefficient = F(0.1 * value + slot as f64);
-                                    }
-                                    dual
-                                })
+            overlap
+                .overlap_groups
+                .iter()
+                .enumerate()
+                .map(|(group_index, group)| {
+                    [0, 1]
+                        .into_iter()
+                        .filter(|&id| {
+                            group
+                                .existing_esurfaces
+                                .contains(&ExistingEsurfaceId::from(id))
+                        })
+                        .map(|surface| {
+                            let root = roots[surface];
+                            // `C` is not singular here.
+                            let values = [value(0, root), value(1, root), 0.7]
+                                .into_iter()
+                                .take(overlap.existing_esurfaces.len())
+                                .map(F)
                                 .collect();
-                            let expected = numeric.multichanneling_weight(
+                            let weight = OverlapGroup::multichanneling_weight(
+                                &overlap.overlap_groups,
+                                group_index,
                                 &values,
-                                index,
-                                power,
-                                &new_constant(&shape, &F(1.0)),
+                                2,
+                                &F(1.0),
                             );
-                            let params = values
-                                .iter()
-                                .flat_map(|value| value.values.iter().copied())
-                                .map(Complex::new_re)
-                                .collect_vec();
-                            let actual = evaluate_evaluator(
-                                &mut evaluator.borrow_mut(),
-                                &params,
-                                &mut EvaluationMetaData::new_empty(),
-                            )
-                            .pop()
-                            .unwrap();
-                            let actual = match actual {
-                                DualOrNot::Dual(dual) => dual.values,
-                                DualOrNot::NonDual(value) => vec![value],
-                            };
-                            assert_eq!(actual.len(), expected.values.len());
-                            for (actual, expected) in actual.iter().zip(&expected.values) {
-                                assert!(
-                                    (actual.re - expected).abs().0
-                                        < 1.0e-11 * (1.0 + expected.abs().0)
-                                        && actual.im.0.abs() < 1.0e-11,
-                                    "power {power}, order {order}, group {index}, unit {unit}: \
-                                     {actual} instead of {expected}"
-                                );
-                            }
-                        }
-                    }
-                }
+                            // The energies are one on the spheres.
+                            let derivative = common;
+                            let residue = 1.0 / (derivative * value(1 - surface, root));
+                            let poles = 1.0 / (radius - root) - 1.0 / (radius + root);
+                            weight.0 * residue * (root / radius).powi(2) * poles
+                        })
+                        .sum::<f64>()
+                        .abs()
+                })
+                .fold(0.0, f64::max)
+        };
+
+        let shared = covering(&[&[0, 1], &[0, 2]], 3);
+        let localized = shared.localized_to_existing_surfaces(&ti_vec![true, true, false]);
+        assert_eq!(localized.overlap_groups.len(), 1);
+        assert_eq!(
+            localized.overlap_groups[0].existing_esurfaces,
+            [0, 1].map(ExistingEsurfaceId::from)
+        );
+        assert!(localized.overlap_groups[0].complement.is_empty());
+        let nested = covering(&[&[0, 1], &[0]], 2);
+        for separation in [1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6] {
+            // Normalizing over the shared groups with the foreign surface `C`, as for cross
+            // sections and explicit variants, cancels the poles as well.
+            for overlap in [&localized, &shared] {
+                let counterterm = largest_counterterm(overlap, separation);
+                assert!(
+                    counterterm < 10.0,
+                    "separation {separation}: {counterterm} for {overlap}"
+                );
             }
+            // The nested group of a plain restriction leaves the inverse separation.
+            assert!(largest_counterterm(&nested, separation) * separation > 1.0);
         }
+    }
+
+    /// Only the maximal groups survive a restriction, in their order and with the first center of
+    /// equal ones.
+    #[test]
+    fn localized_overlaps_keep_only_maximal_groups() {
+        let ids = |ids: &[usize]| {
+            ids.iter()
+                .map(|&id| ExistingEsurfaceId::from(id))
+                .collect_vec()
+        };
+        let mut overlap = OverlapStructure {
+            existing_esurfaces: (0..6).map(GroupEsurfaceId::from).collect(),
+            overlap_groups: [
+                &[0, 4][..],
+                &[0, 1, 5],
+                &[1, 2, 4],
+                &[1, 2, 5],
+                &[3, 4],
+                &[4, 5],
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, covered)| OverlapGroup {
+                existing_esurfaces: ids(covered),
+                complement: vec![],
+                center: LoopMomenta::from_iter([ThreeMomentum::new(
+                    F(index as f64),
+                    F(0.0),
+                    F(0.0),
+                )]),
+            })
+            .collect(),
+        };
+        overlap.fill_in_complements();
+        let localized =
+            overlap.localized_to_existing_surfaces(&ti_vec![true, true, true, true, false, false]);
+        let groups = localized
+            .overlap_groups
+            .iter()
+            .map(|group| {
+                (
+                    group.center[LoopIndex(0)].px.0,
+                    group.existing_esurfaces.clone(),
+                    group.complement.clone(),
+                )
+            })
+            .collect_vec();
+        assert_eq!(
+            groups,
+            [
+                (1.0, ids(&[0, 1]), ids(&[2, 3])),
+                (2.0, ids(&[1, 2]), ids(&[0, 3])),
+                (4.0, ids(&[3]), ids(&[0, 1, 2])),
+            ]
+        );
     }
 
     struct HelperBoxStructure {
@@ -1388,7 +1328,6 @@ mod tests {
                     existing_esurfaces: group,
                     center,
                     complement: vec![],
-                    prefactor_evaluator: None,
                 })
                 .collect_vec(),
             existing_esurfaces: ti_vec![],
@@ -1476,7 +1415,6 @@ mod tests {
                     existing_esurfaces: members.into_iter().map(ExistingEsurfaceId::from).collect(),
                     complement: vec![],
                     center: center.clone(),
-                    prefactor_evaluator: None,
                 })
                 .to_vec(),
         };

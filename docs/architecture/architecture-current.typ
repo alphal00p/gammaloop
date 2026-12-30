@@ -1456,9 +1456,17 @@ center leaves out, normalized over the centers of the group. Each surface value 
 to the quadratic mean of all surfaces in the group. Centers can leave out different numbers of
 surfaces, so products of values in GeV would favor the center with the fewest factors almost
 everywhere. The relative values make the weights independent of the energy unit.
-`overlap_subspace::OverlapStructure::multichanneling_weight` evaluates them for cross sections and
-for amplitudes with explicit variants, and `overlap::OverlapStructure::build_evaluators` generates
-the same weights for the other amplitudes.
+`overlap_subspace::OverlapGroup::multichanneling_weight` evaluates them for cross sections and for
+all amplitudes. Its series coefficients keep binary exponents of their own up to the final weight,
+so neither extreme surface values nor high powers overflow or underflow in between.
+
+The groups which share a weight must be maximal: no group may cover a subset of the surfaces of
+another. The nested group would keep a finite share where the surfaces that it omits coincide with
+surfaces that it covers, and the residues of these poles would no longer cancel. The overlap search
+only returns maximal groups. `overlap::OverlapStructure::localized_to_existing_surfaces` restricts
+the groups of a graph group to the surfaces of one graph and drops those that this makes nested.
+Cross sections and amplitudes with explicit variants normalize over the unrestricted groups instead,
+including foreign surfaces.
 
 On a raised cut, the LU rescaling `t` is differentiated along rays from the center
 `C(t) = (t/t*) C`. The counterterm integrates to zero around any interior center, so the motion of
@@ -2267,7 +2275,13 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 33` currently).
+- State format is versioned with `state_manifest.toml` (`version = 34` currently).
+- Version 34 drops the evaluators of the multichannel weights from the overlap
+  groups of amplitude threshold counterterms, which evaluate these weights
+  numerically, on top of version 33. States through version 33 are incompatible
+  predecessors and are rejected before model parsing, Symbolica import or process
+  decoding; regenerate states from their run cards or source recipes. Version 34
+  keeps version 32's `integrand/format.toml` LU threshold helper layout tag.
 - Version 33 moves to Idenso tensor archive v5, which retires the
   `idenso::cooked_dimension_v1_*` encodings of representation dimensions and
   persists native composite (`Dimension::Expr`) and slice (`Dimension::Slice`)

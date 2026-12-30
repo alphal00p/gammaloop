@@ -43,10 +43,10 @@ use crate::processes::{
 };
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::subtraction::overlap::{
-    OverlapGroup, OverlapInput, OverlapStructure, SingleGraphOverlapData, find_maximal_overlap,
+    OverlapInput, OverlapStructure, SingleGraphOverlapData, find_maximal_overlap,
 };
 use crate::subtraction::overlap_subspace::{
-    OverlapInput as SubspaceOverlapInput, OverlapKinematics,
+    OverlapGroup, OverlapInput as SubspaceOverlapInput, OverlapKinematics,
     OverlapStructure as SubspaceOverlapStructure,
     find_maximal_overlap as find_maximal_subspace_overlap,
 };
@@ -649,20 +649,7 @@ impl AmplitudeCountertermData {
                     .map(AmplitudeCountertermEvaluator::generic_evaluator_count),
             )
             .sum::<usize>();
-        let overlap_count = self
-            .overlap
-            .overlap_groups
-            .iter()
-            .map(|group| {
-                group
-                    .prefactor_evaluator
-                    .as_ref()
-                    .map(|evaluators| evaluators.len())
-                    .unwrap_or(0)
-            })
-            .sum::<usize>();
         stack_count
-            + overlap_count
             + self.helper_evaluators.len()
             + self
                 .variant_helper_evaluators
@@ -931,31 +918,6 @@ impl AmplitudeCountertermData {
                 mode_stats.evaluator_compile_time += elapsed;
             }
         }
-        for (group_index, group) in self.overlap.overlap_groups.iter_mut().enumerate() {
-            if let Some(prefactor_evaluators) = group.prefactor_evaluator.as_mut() {
-                for (order_index, prefactor_evaluator) in
-                    prefactor_evaluators.iter_mut().enumerate()
-                {
-                    prefactor_evaluator.borrow_mut().compile_external(
-                        path.as_ref()
-                            .join(format!(
-                                "overlap_prefactor_{group_index}_order_{}",
-                                order_index + 1
-                            ))
-                            .with_extension("cpp"),
-                        format!("overlap_prefactor_{group_index}_order_{}", order_index + 1),
-                        path.as_ref()
-                            .join(format!(
-                                "overlap_prefactor_{group_index}_order_{}",
-                                order_index + 1
-                            ))
-                            .with_extension("so"),
-                        frozen_mode,
-                    )?;
-                }
-            }
-        }
-
         for (order_index, evaluator) in self.helper_evaluators.iter_mut().enumerate() {
             evaluator.compile_external(
                 path.as_ref()
@@ -1012,14 +974,6 @@ impl AmplitudeCountertermData {
                     evaluator_stack.for_each_generic_evaluator_mut(|evaluator| {
                         f(Some(*representation), evaluator)
                     })?;
-                }
-            }
-        }
-
-        for group in &mut self.overlap.overlap_groups {
-            if let Some(prefactor_evaluators) = group.prefactor_evaluator.as_mut() {
-                for prefactor_evaluator in prefactor_evaluators.iter_mut() {
-                    f(None, prefactor_evaluator.get_mut())?;
                 }
             }
         }
@@ -1106,7 +1060,7 @@ impl AmplitudeCountertermData {
         let split_helpers = self.metadata_registry.is_some();
 
         for (overlap_group, group) in self.overlap.overlap_groups.iter().enumerate() {
-            let overlap_builder = counter_term_builder.new_overlap_builder(group);
+            let overlap_builder = counter_term_builder.new_overlap_builder(overlap_group);
 
             for existing_esurface_id in group.existing_esurfaces.iter() {
                 let group_esurface_id = self.overlap.existing_esurfaces[*existing_esurface_id];
@@ -1845,7 +1799,6 @@ impl AmplitudeCountertermData {
                         .filter_map(|id| local_ids.get(id).copied())
                         .collect(),
                     center: group_center,
-                    prefactor_evaluator: None,
                 },
                 loop_momenta_at_esurface,
                 approach_centers_at_esurface: Some(approach_centers_at_esurface),
@@ -1901,7 +1854,7 @@ impl AmplitudeCountertermData {
         let mut radial_root_diagnostics = RadialRootDiagnostics::default();
 
         for (overlap_group, group) in self.overlap.overlap_groups.iter().enumerate() {
-            let overlap_builder = counter_term_builder.new_overlap_builder(group);
+            let overlap_builder = counter_term_builder.new_overlap_builder(overlap_group);
 
             let mut loop_momenta_at_esurface: TiVec<ExistingEsurfaceId, Option<MomentumSample<T>>> =
                 ti_vec![];
@@ -2012,62 +1965,60 @@ fn real_dual_to_complex<T: FloatLike>(dual: HyperDual<F<T>>) -> HyperDual<Comple
     HyperDual::from_values(shape, values)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn evaluate_generalized_multichanneling_prefactor<T: FloatLike>(
+/// The weight of the center of `overlap_groups[group_index]` at the projected `momentum_sample`,
+/// see [`OverlapGroup::multichanneling_weight`]. `thresholds` are the existing surfaces of the
+/// groups, each with the loop momentum basis of the sample and its masses.
+fn evaluate_multichanneling_prefactor<'a, T: FloatLike>(
     momentum_sample: &MomentumSample<T>,
-    threshold_masses: &[EdgeVec<F<T>>],
-    all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
-    thresholds: &EsurfaceCollection,
-    threshold_subspaces: &[SubspaceData],
-    overlap: &SubspaceOverlapStructure,
-    overlap_group_index: usize,
+    thresholds: impl Iterator<Item = (&'a Esurface, &'a LoopMomentumBasis, &'a EdgeVec<F<T>>)>,
+    overlap_groups: &[OverlapGroup],
+    group_index: usize,
     power: usize,
 ) -> DualOrNot<Complex<F<T>>> {
-    if overlap.overlap_groups.len() < 2 {
-        return DualOrNot::NonDual(Complex::new_re(momentum_sample.one()));
+    let one = momentum_sample.one();
+    if overlap_groups.len() < 2 {
+        return DualOrNot::NonDual(Complex::new_re(one));
     }
 
     if let Some(dual_loop_momenta) = &momentum_sample.sample.dual_loop_moms {
         let shape = &dual_loop_momenta[LoopIndex(0)].px;
         let dual_external_momenta =
             dualize_external_momenta(shape, momentum_sample.external_moms());
-        let values = overlap
-            .existing_esurfaces
-            .iter()
-            .map(|&esurface_id| {
-                thresholds[esurface_id].compute_from_dual_momenta(
-                    threshold_subspaces[esurface_id.0].get_lmb(all_lmbs),
-                    &threshold_masses[esurface_id.0],
+        let values = thresholds
+            .map(|(esurface, lmb, masses)| {
+                esurface.compute_from_dual_momenta(
+                    lmb,
+                    masses,
                     dual_loop_momenta,
                     &dual_external_momenta,
                 )
             })
             .collect();
-        return DualOrNot::Dual(real_dual_to_complex(overlap.multichanneling_weight(
+        return DualOrNot::Dual(real_dual_to_complex(OverlapGroup::multichanneling_weight(
+            overlap_groups,
+            group_index,
             &values,
-            overlap_group_index,
             power,
-            &new_constant(shape, &momentum_sample.one()),
+            &new_constant(shape, &one),
         )));
     }
 
-    let values = overlap
-        .existing_esurfaces
-        .iter()
-        .map(|&esurface_id| {
-            thresholds[esurface_id].compute_from_momenta(
-                threshold_subspaces[esurface_id.0].get_lmb(all_lmbs),
-                &threshold_masses[esurface_id.0],
+    let values = thresholds
+        .map(|(esurface, lmb, masses)| {
+            esurface.compute_from_momenta(
+                lmb,
+                masses,
                 momentum_sample.loop_moms(),
                 momentum_sample.external_moms(),
             )
         })
         .collect();
-    DualOrNot::NonDual(Complex::new_re(overlap.multichanneling_weight(
+    DualOrNot::NonDual(Complex::new_re(OverlapGroup::multichanneling_weight(
+        overlap_groups,
+        group_index,
         &values,
-        overlap_group_index,
         power,
-        &momentum_sample.one(),
+        &one,
     )))
 }
 
@@ -2208,13 +2159,16 @@ fn evaluate_generalized_rstar<T: FloatLike>(
             .expect("Amplitude variant counterterm evaluator stack failed")
             .pop()
             .unwrap();
-        let prefactor = evaluate_generalized_multichanneling_prefactor(
+        let prefactor = evaluate_multichanneling_prefactor(
             &sample_for_order_in_common_lmb,
-            threshold_masses,
-            all_lmbs,
-            thresholds,
-            threshold_subspaces,
-            overlap,
+            overlap.existing_esurfaces.iter().map(|&esurface_id| {
+                (
+                    &thresholds[esurface_id],
+                    threshold_subspaces[esurface_id.0].get_lmb(all_lmbs),
+                    &threshold_masses[esurface_id.0],
+                )
+            }),
+            &overlap.overlap_groups,
             overlap_group_index,
             prefactor_power,
         );
@@ -2283,6 +2237,8 @@ struct CounterTermBuilder<'a, T: FloatLike> {
     settings: &'a RuntimeSettings,
     esurface_collection: &'a EsurfaceCollection,
     sample: &'a MomentumSample<T>,
+    /// The power of the surfaces in the multichannel weights, which exceeds every pole order.
+    prefactor_power: usize,
 }
 
 impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
@@ -2304,8 +2260,15 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
     ) -> Self {
         let real_mass_vector = graph.get_real_mass_vector(model);
         let e_cm = F::from_f64(settings.kinematics.e_cm);
+        let max_order = raised_data
+            .raised_groups
+            .iter()
+            .map(|raised_group| raised_group.max_occurence)
+            .max()
+            .unwrap_or(0);
 
         Self {
+            prefactor_power: 2 * (max_order / 2 + 1),
             real_mass_vector,
             e_cm,
             graph,
@@ -2320,7 +2283,18 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
         }
     }
 
-    fn new_overlap_builder(&'a self, overlap_group: &'a OverlapGroup) -> OverlapBuilder<'a, T> {
+    /// The surface of this graph for the group surface `group_esurface_id`, if it has one.
+    fn own_esurface_ids(
+        &self,
+        group_esurface_id: GroupEsurfaceId,
+    ) -> Option<(RaisedEsurfaceId, EsurfaceID)> {
+        let raised_esurface_id = self.esurface_map[group_esurface_id][self.own_group_position]?;
+        let esurface_id = self.raised_data.raised_groups[raised_esurface_id].esurface_ids[0];
+        Some((raised_esurface_id, esurface_id))
+    }
+
+    fn new_overlap_builder(&'a self, overlap_group_index: usize) -> OverlapBuilder<'a, T> {
+        let overlap_group = &self.overlap_structure.overlap_groups[overlap_group_index];
         let center = &overlap_group.center;
 
         // Overlap construction stores amplitude centers in the identity frame. Rotate the center
@@ -2336,6 +2310,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
 
         OverlapBuilder {
             counterterm_builder: self,
+            overlap_group_index,
             overlap_group,
             rotated_center,
             _unrotated_center: unrotated_center,
@@ -2347,6 +2322,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
 
 struct OverlapBuilder<'a, T: FloatLike> {
     counterterm_builder: &'a CounterTermBuilder<'a, T>,
+    overlap_group_index: usize,
     overlap_group: &'a OverlapGroup,
     /// The center after its single identity-to-probe-frame rotation.
     rotated_center: LoopMomenta<F<T>>,
@@ -2366,23 +2342,16 @@ impl<'a, T: FloatLike> OverlapBuilder<'a, T> {
             .overlap_structure
             .existing_esurfaces[existing_esurface_id];
 
-        let raised_esurface_id = self.counterterm_builder.esurface_map[group_esurface_id]
-            [self.counterterm_builder.own_group_position];
-
-        raised_esurface_id.map(|raised_esurface_id| {
-            let esurface_id = self.counterterm_builder.raised_data.raised_groups
-                [raised_esurface_id]
-                .esurface_ids[0];
-
-            EsurfaceCTBuilder {
+        self.counterterm_builder
+            .own_esurface_ids(group_esurface_id)
+            .map(|(raised_esurface_id, esurface_id)| EsurfaceCTBuilder {
                 overlap_builder: self,
                 _existing_esurface_id: existing_esurface_id,
                 group_esurface_id,
                 esurface: &self.counterterm_builder.esurface_collection[esurface_id],
                 esurface_id,
                 raised_esurface_id,
-            }
-        })
+            })
     }
 }
 
@@ -2414,16 +2383,12 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
                     .overlap_structure
                     .existing_esurfaces[existing_esurface_id];
 
-                match self.overlap_builder.counterterm_builder.esurface_map[group_esurface_id]
-                    [self.overlap_builder.counterterm_builder.own_group_position]
+                match self
+                    .overlap_builder
+                    .counterterm_builder
+                    .own_esurface_ids(group_esurface_id)
                 {
-                    Some(raised_esurface_id) => {
-                        let esurface_id = self
-                            .overlap_builder
-                            .counterterm_builder
-                            .raised_data
-                            .raised_groups[raised_esurface_id]
-                            .esurface_ids[0];
+                    Some((raised_esurface_id, esurface_id)) => {
                         let esurface =
                             &self.overlap_builder.counterterm_builder.esurface_collection
                                 [esurface_id];
@@ -2644,12 +2609,6 @@ impl<'a, T: FloatLike> RstarSample<'a, T> {
         let ct_builder = esurface_ct_builder.overlap_builder.counterterm_builder;
 
         let esurface_id = esurface_ct_builder.esurface_id;
-
-        let model_params = param_builder
-            .model_values()
-            .iter()
-            .map(|c| Complex::new(F::from_ff64(c.re), F::from_ff64(c.im)))
-            .collect::<Vec<_>>();
 
         let radius = self
             .rstar_solution
@@ -2932,12 +2891,25 @@ impl<'a, T: FloatLike> RstarSample<'a, T> {
                 .pop()
                 .unwrap();
 
-            let prefactor = self.evaluate_multichanneling_prefactor(
-                &sample_for_order,
-                &model_params,
-                evaluation_metadata,
-                order_index,
-            );
+            let prefactor =
+                evaluate_multichanneling_prefactor(
+                    &sample_for_order,
+                    ct_builder.overlap_structure.existing_esurfaces.iter().map(
+                        |&group_esurface_id| {
+                            let (_, esurface_id) = ct_builder
+                                .own_esurface_ids(group_esurface_id)
+                                .expect("a localized overlap only has surfaces of its own graph");
+                            (
+                                &ct_builder.esurface_collection[esurface_id],
+                                &ct_builder.graph.loop_momentum_basis,
+                                &ct_builder.real_mass_vector,
+                            )
+                        },
+                    ),
+                    &ct_builder.overlap_structure.overlap_groups,
+                    esurface_ct_builder.overlap_builder.overlap_group_index,
+                    ct_builder.prefactor_power,
+                );
 
             let raw_pass_one_is_nonfinite = match &pass_one_result {
                 DualOrNot::Dual(dual_result) => dual_result.values.iter().any(|value| {
@@ -3123,93 +3095,6 @@ impl<'a, T: FloatLike> RstarSample<'a, T> {
         let one = self.rstar_sample.one();
         Ok(evaluation.finish(&one, &one))
     }
-
-    fn evaluate_multichanneling_prefactor(
-        &self,
-        momentum_sample: &MomentumSample<T>,
-        model_params: &[Complex<F<T>>],
-        evaluation_metadata: &mut EvaluationMetaData,
-        order_index: usize,
-    ) -> DualOrNot<Complex<F<T>>> {
-        let overlap_builder = self.rstar_solution.esurface_ct_builder.overlap_builder;
-        let overlap = overlap_builder.counterterm_builder.overlap_structure;
-
-        if overlap.overlap_groups.len() < 2 {
-            return DualOrNot::NonDual(Complex::new_re(momentum_sample.one()));
-        }
-
-        let multiplicative_offset = momentum_sample
-            .sample
-            .dual_loop_moms
-            .as_ref()
-            .map(|dual_loop_moms| dual_loop_moms.first().unwrap().px.values.len())
-            .unwrap_or(1);
-        let zero = Complex::new_re(momentum_sample.zero());
-        let mut params = if let Some(dual_loop_moms) = &momentum_sample.sample.dual_loop_moms {
-            dual_loop_moms
-                .iter()
-                .flat_map(|mom| {
-                    [
-                        mom.px.values.clone(),
-                        mom.py.values.clone(),
-                        mom.pz.values.clone(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .map(Complex::new_re)
-                    .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>()
-        } else {
-            momentum_sample
-                .loop_moms()
-                .iter()
-                .flat_map(|momentum| {
-                    [
-                        momentum.px.clone(),
-                        momentum.py.clone(),
-                        momentum.pz.clone(),
-                    ]
-                    .into_iter()
-                    .map(Complex::new_re)
-                    .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>()
-        };
-
-        params.extend(momentum_sample.external_moms().iter().flat_map(|momentum| {
-            [
-                momentum.temporal.value.clone(),
-                momentum.spatial.px.clone(),
-                momentum.spatial.py.clone(),
-                momentum.spatial.pz.clone(),
-            ]
-            .into_iter()
-            .flat_map(|value| {
-                std::iter::once(Complex::new_re(value))
-                    .chain((1..multiplicative_offset).map(|_| zero.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
-        }));
-        params.extend(model_params.iter().cloned().flat_map(|value| {
-            std::iter::once(value)
-                .chain((1..multiplicative_offset).map(|_| zero.clone()))
-                .collect::<Vec<_>>()
-        }));
-
-        let evaluator = overlap_builder
-            .overlap_group
-            .prefactor_evaluator
-            .as_ref()
-            .unwrap()
-            .get(order_index)
-            .expect("missing overlap prefactor evaluator for amplitude threshold order");
-
-        evaluate_evaluator(&mut evaluator.borrow_mut(), &params, evaluation_metadata)
-            .pop()
-            .expect("overlap prefactor evaluator should return exactly one value")
-    }
 }
 
 #[cfg(test)]
@@ -3291,7 +3176,9 @@ mod tests {
 
     #[test]
     fn grouped_amplitude_catalogue_keeps_foreign_complements_and_raised_weights() {
-        use super::{AmplitudeOverlapCatalogue, evaluate_generalized_multichanneling_prefactor};
+        use super::{
+            AmplitudeOverlapCatalogue, PreparedAmplitudeOverlap, evaluate_multichanneling_prefactor,
+        };
         use crate::cff::VertexSet;
         use crate::cff::esurface::{Esurface, EsurfaceID, RaisedEsurfaceGroup};
         use crate::graph::{FeynmanGraph, LMBext, LmbIndex};
@@ -3417,18 +3304,23 @@ mod tests {
                 .iter()
                 .all(|group| group.existing_esurfaces.len() == 2 && group.complement.len() == 1)
         );
-        let weight = |point: &MomentumSample<f64>, group| {
-            evaluate_generalized_multichanneling_prefactor(
-                point,
-                &prepared.threshold_masses,
-                &catalogue.lmbs,
-                &prepared.thresholds,
-                &prepared.threshold_subspaces,
-                &prepared.overlap,
-                group,
-                4,
-            )
-        };
+        let prepared_weight =
+            |prepared: &PreparedAmplitudeOverlap<f64>, point: &MomentumSample<f64>, group| {
+                evaluate_multichanneling_prefactor(
+                    point,
+                    prepared.overlap.existing_esurfaces.iter().map(|&id| {
+                        (
+                            &prepared.thresholds[id],
+                            prepared.threshold_subspaces[id.0].get_lmb(&prepared.lmbs),
+                            &prepared.threshold_masses[id.0],
+                        )
+                    }),
+                    &prepared.overlap.overlap_groups,
+                    group,
+                    4,
+                )
+            };
+        let weight = |point: &MomentumSample<f64>, group| prepared_weight(&prepared, point, group);
         let scalar = |point: &MomentumSample<f64>, group| match weight(point, group) {
             DualOrNot::NonDual(value) => value.re.0,
             DualOrNot::Dual(_) => unreachable!(),
@@ -3558,18 +3450,7 @@ mod tests {
             native.loop_momentum_basis.edge_signatures
         );
         let weights = (0..3)
-            .map(|group| {
-                evaluate_generalized_multichanneling_prefactor(
-                    &sample,
-                    &mixed_prepared.threshold_masses,
-                    &mixed_prepared.lmbs,
-                    &mixed_prepared.thresholds,
-                    &mixed_prepared.threshold_subspaces,
-                    &mixed_prepared.overlap,
-                    group,
-                    4,
-                )
-            })
+            .map(|group| prepared_weight(&mixed_prepared, &sample, group))
             .map(|weight| match weight {
                 DualOrNot::Dual(value) => value,
                 _ => panic!("mixed raised weight lost derivatives"),

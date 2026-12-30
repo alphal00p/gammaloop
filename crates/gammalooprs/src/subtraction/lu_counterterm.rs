@@ -2711,6 +2711,9 @@ impl LUCounterTerm {
                             .iter()
                             .filter_map(|&id| local_id(id))
                             .collect();
+                        // These groups only dispatch the counterterms of this cut and may be nested
+                        // or equal. The weights normalize over the maximal groups of the complete
+                        // solve group in `contexts`, with the surfaces of all cuts.
                         structure.overlap_groups.push(OverlapGroup {
                             existing_esurfaces: members,
                             complement,
@@ -4639,9 +4642,10 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 )
             })
             .collect();
-        Complex::new_re(group.overlap.multichanneling_weight(
-            &values,
+        Complex::new_re(OverlapGroup::multichanneling_weight(
+            &group.overlap.overlap_groups,
             builder.shared_center,
+            &values,
             group.prefactor_power,
             &rstar_sample.one(),
         ))
@@ -4693,9 +4697,10 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 )
             })
             .collect();
-        group.overlap.multichanneling_weight(
-            &values,
+        OverlapGroup::multichanneling_weight(
+            &group.overlap.overlap_groups,
             builder.shared_center,
+            &values,
             group.prefactor_power,
             &new_constant(&geometry.radius, &geometry.radius.values[0].one()),
         )

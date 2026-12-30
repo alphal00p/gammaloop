@@ -5,9 +5,9 @@ use crate::dot;
 use crate::initialisation::test_initialise;
 use crate::momentum::sample::ExternalIndex;
 use crate::momentum::{FourMomentum, Rotatable, RotationMethod};
-use crate::utils::ArbPrec;
 use crate::utils::hyperdual_utils::{mixed_derivative_shape, new_constant, simple_n_deriv_shape};
 use crate::utils::newton_solver::{RadialRootDiagnostics, RadialRootIdentity};
+use crate::utils::{ArbPrec, f128};
 use linnet::half_edge::involution::EdgeIndex;
 use symbolica::domains::dual::HyperDual;
 use typed_index_collections::ti_vec;
@@ -770,6 +770,16 @@ fn overlap_covering(count: usize, groups: &[&[usize]]) -> OverlapStructure {
     overlap
 }
 
+fn multichanneling_weight<T: FloatLike, X: DamperNumber<T>>(
+    overlap: &OverlapStructure,
+    values: &TiVec<ExistingEsurfaceId, X>,
+    group: usize,
+    power: usize,
+    one: &X,
+) -> X {
+    OverlapGroup::multichanneling_weight(&overlap.overlap_groups, group, values, power, one)
+}
+
 fn assert_close(actual: F<f64>, expected: F<f64>, tolerance: f64) {
     assert!(
         (actual - expected).abs().0 <= tolerance * (1.0 + expected.abs().0),
@@ -793,7 +803,8 @@ fn multichanneling_weights_are_independent_of_the_energy_unit() {
     for power in 0..=5 {
         for group in 0..3 {
             let scalar_weight = |unit: f64| {
-                overlap.multichanneling_weight(
+                multichanneling_weight(
+                    &overlap,
                     &values.iter().map(|&value| value * F(unit)).collect(),
                     group,
                     power,
@@ -801,7 +812,8 @@ fn multichanneling_weights_are_independent_of_the_energy_unit() {
                 )
             };
             let dual_weight = |unit: f64| {
-                overlap.multichanneling_weight(
+                multichanneling_weight(
+                    &overlap,
                     &(0..3).map(|index| dual(index, unit)).collect(),
                     group,
                     power,
@@ -826,7 +838,13 @@ fn multichanneling_weights_match_their_definition_for_every_power() {
     let values = [120.0, -35.0, 80.0];
     let root_mean_square = (values.iter().map(|value| value * value).sum::<f64>() / 3.0).sqrt();
     let weight = |values: [f64; 3], group, power| {
-        overlap.multichanneling_weight(&values.map(F).to_vec().into(), group, power, &F(1.0))
+        multichanneling_weight(
+            &overlap,
+            &values.map(F).to_vec().into(),
+            group,
+            power,
+            &F(1.0),
+        )
     };
     for power in 0..=5 {
         let [a, b, c] = values.map(|value| (value / root_mean_square).powi(power as i32));
@@ -843,8 +861,13 @@ fn multichanneling_weights_match_their_definition_for_every_power() {
                 new_constant(&shape, &F(value)) + shape.variable(0, F(0.0)) * F(velocity)
             })
             .collect();
-        let dual =
-            overlap.multichanneling_weight(&dual_values, 0, power, &new_constant(&shape, &F(1.0)));
+        let dual = multichanneling_weight(
+            &overlap,
+            &dual_values,
+            0,
+            power,
+            &new_constant(&shape, &F(1.0)),
+        );
         let step = 1.0e-3;
         let [plus, minus] = [step, -step].map(|step| {
             let displaced = [0, 1, 2].map(|index| values[index] + step * velocities[index]);
@@ -859,7 +882,7 @@ fn a_center_with_fewer_omitted_surfaces_does_not_dominate() {
     // The first center omits one surface, the second one two.
     let overlap = overlap_covering(3, &[&[0, 1], &[2]]);
     let weight = |values: [f64; 3], group| {
-        overlap.multichanneling_weight(&values.map(F).to_vec().into(), group, 2, &F(1.0))
+        multichanneling_weight(&overlap, &values.map(F).to_vec().into(), group, 2, &F(1.0))
     };
     // Powers of values in GeV would give the second center the weight 0.9999.
     for group in 0..2 {
@@ -882,25 +905,22 @@ fn degenerate_multichanneling_weights_keep_the_plain_powers() {
 
     // A single center covers everything.
     let single = overlap_covering(2, &[&[0, 1]]);
-    // A center without a complement next to one that omits a surface, as after the localization
-    // of an amplitude overlap to one graph of its group.
+    // A center without a complement next to one that omits a surface.
     let nested = overlap_covering(2, &[&[0, 1], &[0]]);
     let disjoint = overlap_covering(2, &[&[0], &[1]]);
     for power in 1..=4 {
         for overlap in [&single, &nested] {
             assert_eq!(
-                overlap.multichanneling_weight(&zeros, 0, power, &F(1.0)),
+                multichanneling_weight(overlap, &zeros, 0, power, &F(1.0)),
                 F(1.0)
             );
         }
         assert_eq!(
-            nested.multichanneling_weight(&zeros, 1, power, &F(1.0)),
+            multichanneling_weight(&nested, &zeros, 1, power, &F(1.0)),
             F(0.0)
         );
         assert_eq!(
-            single
-                .multichanneling_weight(&vanishing, 0, power, &one)
-                .values,
+            multichanneling_weight(&single, &vanishing, 0, power, &one).values,
             one.values
         );
         // The plain powers of the nested pair are 1 and (4 t)^power.
@@ -908,28 +928,174 @@ fn degenerate_multichanneling_weights_keep_the_plain_powers() {
             product * &vanishing[ExistingEsurfaceId::from(1)]
         });
         assert_eq!(
-            nested
-                .multichanneling_weight(&vanishing, 1, power, &one)
-                .values,
+            multichanneling_weight(&nested, &vanishing, 1, power, &one).values,
             (plain.clone() / (one.clone() + &plain)).values
         );
         // The weights of two disjoint surfaces that vanish together remain undefined.
-        assert!(
-            disjoint
-                .multichanneling_weight(&zeros, 0, power, &F(1.0))
-                .is_nan()
-        );
+        assert!(multichanneling_weight(&disjoint, &zeros, 0, power, &F(1.0)).is_nan());
     }
     // The zeroth power never looks at the values.
     for group in 0..2 {
         assert_eq!(
-            disjoint.multichanneling_weight(&zeros, group, 0, &F(1.0)),
+            multichanneling_weight(&disjoint, &zeros, group, 0, &F(1.0)),
             F(0.5)
         );
+        let half = new_constant(&shape, &F(0.5));
+        for values in [
+            &vanishing,
+            &(0..2).map(|_| new_constant(&shape, &F(0.0))).collect(),
+        ] {
+            assert_eq!(
+                multichanneling_weight(&disjoint, values, group, 0, &one).values,
+                half.values
+            );
+        }
     }
     let empty = overlap_covering(0, &[&[]]);
     assert_eq!(
-        empty.multichanneling_weight(&TiVec::new(), 0, 2, &F(1.0)),
+        multichanneling_weight(&empty, &TiVec::new(), 0, 2, &F(1.0)),
         F(1.0)
     );
+}
+
+/// Neither the squares and products of the values nor their mean leave the exponent range, in any
+/// precision and at any derivative order.
+#[test]
+fn multichanneling_weights_resolve_extreme_values() {
+    /// The values `coefficient · 2^exponent · (1 + rate t)`, the surfaces which each group covers,
+    /// the power and the weights of all groups at `t = 0`.
+    struct Case {
+        values: &'static [(f64, i32, f64)],
+        covered: &'static [&'static [usize]],
+        power: usize,
+        weights: &'static [f64],
+    }
+    const COMPLEMENT_1_AND_2: &[&[usize]] = &[&[0, 2], &[0, 1]];
+    let equal = |values, power| Case {
+        values,
+        covered: COMPLEMENT_1_AND_2,
+        power,
+        weights: &[0.5, 0.5],
+    };
+    let cases = [
+        // The sum of squares overflows.
+        equal(&[(0.0, 0, 0.0), (1.0, 520, 0.4), (1.0, 520, -0.3)], 2),
+        // The squares underflow.
+        equal(&[(0.0, 0, 0.0), (1.0, -540, 0.4), (1.0, -540, -0.3)], 2),
+        // The mean is subnormal, and its reciprocal overflows.
+        equal(&[(0.0, 0, 0.0), (1.0, -515, 0.4), (1.0, -515, -0.3)], 2),
+        // The fourth powers overflow.
+        equal(&[(0.0, 0, 0.0), (1.0, 300, 0.4), (1.0, 300, -0.3)], 4),
+        // The sum of squares is the smallest positive number, and the mean rounds to zero.
+        Case {
+            values: &[(0.0, 0, 0.0), (0.0, 0, 0.0), (1.0, -537, 0.4)],
+            covered: COMPLEMENT_1_AND_2,
+            power: 2,
+            weights: &[0.0, 1.0],
+        },
+        // Every product underflows relative to the mean.
+        Case {
+            values: &[
+                (0.0, 0, 0.0),
+                (1.0, 0, 0.7),
+                (1.0, -300, 0.4),
+                (1.0, -299, -0.3),
+            ],
+            covered: &[&[0, 1, 3], &[0, 1, 2]],
+            power: 4,
+            weights: &[1.0 / 17.0, 16.0 / 17.0],
+        },
+        // A high power of moderate values.
+        equal(&[(3.0, 0, 0.1), (1.0, 40, 0.4), (1.0, 40, -0.3)], 60),
+    ];
+    fn check<T: FloatLike>(case: &Case) {
+        let overlap = overlap_covering(case.values.len(), case.covered);
+        let unit = F::<T>::from_f64(1.0);
+        let float = |value: f64| F(T::from_f64_exact_binary(value));
+        let scale = |&(coefficient, exponent, _): &(f64, i32, f64)| {
+            float(coefficient * 2.0_f64.powi(exponent))
+        };
+        let scalars = case.values.iter().map(scale).collect();
+        for (group, &expected) in case.weights.iter().enumerate() {
+            let weight = multichanneling_weight(&overlap, &scalars, group, case.power, &unit);
+            assert_close(weight.into_ff64(), F(expected), 1.0e-14);
+        }
+        for shape in [simple_n_deriv_shape(3), mixed_derivative_shape(&[2, 1])] {
+            let shape = HyperDual::new(shape);
+            let one = new_constant(&shape, &unit);
+            let t = shape.variable(0, unit.zero());
+            let growth = |&(_, _, rate): &(f64, i32, f64)| one.clone() + t.clone() * &float(rate);
+            let values = case
+                .values
+                .iter()
+                .map(|value| growth(value) * &scale(value))
+                .collect();
+            // Both groups omit a single surface here, so the weights are 1/(1 + ρ^±power) for the
+            // ratio ρ of these surfaces, whose growths carry the entire derivative.
+            let [first, second] = [1, 0].map(|group: usize| {
+                let covered = case.covered[group];
+                let other = case.covered[1 - group];
+                &case.values[*covered.iter().find(|id| !other.contains(id)).unwrap()]
+            });
+            let power = |value: HyperDual<F<T>>| {
+                (0..case.power).fold(one.clone(), |product, _| product * &value)
+            };
+            let products = [
+                power(growth(first)) * &F::<T>::from_f64(case.weights[0]),
+                power(growth(second)) * &F::<T>::from_f64(case.weights[1]),
+            ];
+            let sum = products[0].clone() + &products[1];
+            for (group, product) in products.into_iter().enumerate() {
+                let weight = multichanneling_weight(&overlap, &values, group, case.power, &one);
+                let expected = product / &sum;
+                for (actual, expected) in weight.values.iter().zip(&expected.values) {
+                    assert_close(actual.into_ff64(), expected.into_ff64(), 1.0e-12);
+                }
+            }
+        }
+    }
+    for case in &cases {
+        check::<f64>(case);
+        check::<f128>(case);
+        check::<ArbPrec>(case);
+    }
+}
+
+/// Complements of different sizes also take powers of the mean, which stay in range too.
+#[test]
+fn unequal_complements_resolve_extreme_values() {
+    fn check<T: FloatLike>() {
+        // The complements hold one and two surfaces.
+        let overlap = overlap_covering(3, &[&[0, 1], &[2]]);
+        let shape = HyperDual::new(simple_n_deriv_shape(3));
+        let unit = F::<T>::from_f64(1.0);
+        let one = new_constant(&shape, &unit);
+        for power in 1..=5 {
+            for group in 0..2 {
+                let weight = |exponent: i32| {
+                    let scale = F(T::from_f64_exact_binary(2.0_f64.powi(exponent)));
+                    let values = [(1.5, 0.4), (-0.75, 0.3), (2.0, -0.2)]
+                        .map(|(value, rate)| {
+                            shape.variable(0, unit.zero()) * &F::<T>::from_f64(rate)
+                                + &F::<T>::from_f64(value)
+                        })
+                        .into_iter()
+                        .map(|value| value * &scale)
+                        .collect();
+                    multichanneling_weight(&overlap, &values, group, power, &one)
+                };
+                let reference = weight(0);
+                assert!(reference.values[0].into_ff64().0.is_finite());
+                for exponent in [-1000, -515, 300, 1000] {
+                    for (actual, expected) in weight(exponent).values.iter().zip(&reference.values)
+                    {
+                        assert_close(actual.into_ff64(), expected.into_ff64(), 1.0e-13);
+                    }
+                }
+            }
+        }
+    }
+    check::<f64>();
+    check::<f128>();
+    check::<ArbPrec>();
 }

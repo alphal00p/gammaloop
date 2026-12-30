@@ -1,5 +1,6 @@
 //! Taylor arithmetic whose coefficients each carry a binary exponent of their own, for the
-//! threshold dampers of [`ThresholdDamperProfile`](super::ThresholdDamperProfile).
+//! threshold dampers of [`ThresholdDamperProfile`](super::ThresholdDamperProfile) and the
+//! multichannel weights of [`OverlapGroup`](super::overlap_subspace::OverlapGroup).
 //!
 //! A damper keeps every representable Taylor coefficient while its intermediates leave the
 //! exponent range of the precision at hand: an exponential that underflows at the scalar sliver
@@ -441,6 +442,15 @@ impl<T: FloatLike> WideFloat<T> {
         value
     }
 
+    /// The square root, whose mantissa takes the parity of the exponent, so no value leaves the
+    /// range of its precision.
+    pub(super) fn sqrt(&self) -> Self {
+        let mut mantissa = self.mantissa.clone();
+        let parity = self.exponent.rem_euclid(2);
+        scale_pow2_in_place(&mut mantissa, parity);
+        Self::normalized(mantissa.sqrt(), (self.exponent - parity) / 2)
+    }
+
     /// `e^x = 2^k e^(x - k ln 2)` with `k = ⌈x/ln 2⌉`, so that `e^(x - k ln 2)` lies in
     /// `(1/2, 1]`, unless `k` falls below `-`[`MAX_EXPONENTIAL_POW2`].
     ///
@@ -880,6 +890,35 @@ impl<'s, T: FloatLike> WideSeries<'s, T> {
         self.coefficients
     }
 
+    /// The power `self^exponent`, which is one for a vanishing `exponent`.
+    pub(super) fn powi(&self, exponent: usize) -> Self {
+        let one = Self::constant(self.shape, self.value().one());
+        (0..exponent).fold(one, |power, _| power * self)
+    }
+
+    /// The square root of a series with a positive value, whose Taylor coefficients follow from
+    /// `s² = a`: `s_p = (a_p - Σ_{i·j=p, i≠0, j≠0} s_i s_j)/(2 s_0)`.
+    pub(super) fn sqrt(&self) -> Self {
+        let mut root = Self::constant(self.shape, self.value().sqrt());
+        let one = self.value().one();
+        let twice_value = &root.coefficients[0] + &root.coefficients[0];
+        for &p in &self.shape.by_degree {
+            if p == 0 {
+                continue;
+            }
+            let negated = self.shape.products[p]
+                .iter()
+                .filter(|&&(i, _)| i != 0)
+                .map(|&(i, j)| (-root.coefficients[i].clone(), j))
+                .collect_vec();
+            let mut remainder = vec![(&self.coefficients[p], &one)];
+            remainder.extend(negated.iter().map(|(s, j)| (s, &root.coefficients[*j])));
+            let coefficient = &WideFloat::sum_of_products(&remainder) / &twice_value;
+            root.coefficients[p] = coefficient;
+        }
+        root
+    }
+
     /// The exponential, whose Taylor coefficients follow from `D e^g = e^g D g` with the Euler
     /// operator `D`, which multiplies the coefficient of a monomial by its total degree:
     /// `e_p = Σ_{i+j=p} (|j|/|p|) g_j e_i`.
@@ -1072,7 +1111,9 @@ impl<'s, T: FloatLike> Div<&WideFloat<T>> for WideSeries<'s, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::hyperdual_utils::mixed_derivative_shape;
     use crate::utils::{ArbPrec, f128};
+    use symbolica::domains::dual::HyperDual;
 
     /// `x` in the precision `T`, without the decimal rounding of [`F::from_f64`].
     fn exact<T: FloatLike>(x: f64) -> F<T> {
@@ -1137,6 +1178,44 @@ mod tests {
         assert_eq!((&product / &huge).to_float(), F(2.0_f64.powi(1000)));
         let difference = &product - &(&product * &one);
         assert!(difference.is_zero());
+    }
+
+    /// Square roots take the parity of the exponent into the mantissa, and the root of a series
+    /// squares back to it at every order, whatever the scale of its derivatives.
+    #[test]
+    fn square_roots_keep_the_exponent_range() {
+        fn check<T: FloatLike>() {
+            let wide = |x: f64, exponent: i64| WideFloat::<T>::normalized(exact(x), exponent);
+            for exponent in [-100_000, -1075, -3, 0, 5, 2001] {
+                let root = wide(2.25, 2 * exponent).sqrt();
+                assert!((&root - &wide(1.5, exponent)).is_zero());
+                let odd = wide(4.5, 2 * exponent + 1).sqrt();
+                assert!((&odd - &wide(3.0, exponent)).is_zero());
+            }
+            assert!(wide(0.0, 0).sqrt().is_zero());
+
+            let like = HyperDual::<F<T>>::new(mixed_derivative_shape(&[2, 1]));
+            let shape = TaylorShape::new(&like);
+            let coefficients = (0..like.values.len())
+                .map(|slot| wide(2.0 + slot as f64, if slot == 0 { -3001 } else { -2990 }))
+                .collect();
+            let series = WideSeries::new(&shape, coefficients);
+            let root = series.sqrt();
+            let square = root.powi(2);
+            // The derivatives exceed the value by 2^11, which each order takes once more.
+            for ((actual, expected), degree) in square
+                .coefficients
+                .iter()
+                .zip(&series.coefficients)
+                .zip(&shape.degrees)
+            {
+                let error = &(actual - expected) / &wide(1.0, -3001 + 12 * *degree as i64);
+                assert!(error.to_float().abs() < exact::<T>(64.0) * error.mantissa.epsilon());
+            }
+        }
+        check::<f64>();
+        check::<f128>();
+        check::<ArbPrec>();
     }
 
     /// The error-free sum and product keep every bit of binary64 summands and factors whatever
