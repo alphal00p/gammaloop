@@ -143,7 +143,13 @@ anchor = "fn load_selected_at_revision("
 # Reviewed 2026-12-21 (pending owner confirmation): symbolica_state.bin is read through a 256 KiB BufReader and
 # written through a 256 KiB BufWriter that is flushed explicitly, so write errors propagate and, like open and
 # import errors, name the file; the state format, version-31 manifest checks and load order are unchanged.
-digest = "ae3c2d7af3ba91b2d7a040e15f652d5046fcede3"
+# Reviewed 2026-12-25: bumped state manifest version to 32 because graph parameter builders
+# persist which model parameters were complex at generation; version 32 keeps version 31's
+# `integrand/format.toml` LU threshold helper layout tag, and architecture-current documents
+# rejecting states through version 31.
+# Reviewed 2026-12-25: version 32 also persists `EvaluatorStack::reachable_residue_maps`, the
+# conservative residue-map support used to skip unreachable orientation channels.
+digest = "1b34ffdd2018fa7c47e66ee11e731550c01761bd"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -271,7 +277,9 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-21: rebased over the 2026-12-18 LMB multi-channeling change; native-event retention and `os_soft_carrier_edges` coexist, and warm-up and evaluation boundaries are unchanged.
 # Reviewed 2026-12-21: Guarded 256-bit canonical overlap preparation for initial `Double` evaluations and unconditional full-precision replacement before non-`Double` dispatch are documented in `architecture-current.typ`; warm-up and runtime ownership boundaries are unchanged.
 # Reviewed 2026-12-23: runtime-settings validation also rejects non-positive or non-finite UV-localisation widths and a non-finite squared width ratio; warm-up and runtime ownership boundaries are unchanged.
-digest = "cb52351b09b84f05dec922886b0419978917e179"
+# No-impact attestation 2026-12-20: LmbMultiChannelingSetup warm-up mass helper calls initialize_model_values on its scratch parameter copy; ProcessIntegrand runtime and warm-up contracts are unchanged.
+# Reviewed 2026-12-21: ProcessIntegrand::ensure_model_values owns the model-replacement value check and exempts mass-only multi-channeling graphs from the real-input guard; warm-up and runtime contracts are unchanged.
+digest = "d74b0fba161d39469511d592244edadf19c0605d"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -1241,7 +1249,8 @@ end_anchor = "    fn series_preserving_factors(\n        &self,\n        variabl
 # Reviewed 2026-10-18: UV owners retain IndexedStructure and strictly admit explicit public ports; the UV note preserves logical axes, ranked zeros, formal dimensions and existing Taylor/Vakint boundaries without changing forest or routing algorithms.
 # Reviewed 2026-11-30: Protected scalar collection collapses bounded exact rational and complex-rational polynomial zeros across nested sums without entering opaque function or power wrappers or altering surviving groupings.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; UV numerator algebra is unchanged.
-digest = "28ba34723322154f50c994b2ba3f29188ef81897"
+# Reviewed 2026-12-22: collect_compact_factors memoizes numeric-content normalization, zero-vanishing-sum detection and the Pow/Fun protection wrappers per collection scope; output is bit-identical and UV numerator algebra is unchanged.
+digest = "c69da5aa2d1b0ce5bc7c18358a0a6b6367552391"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/overlap_numerators.rs"
