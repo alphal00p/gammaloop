@@ -1732,6 +1732,9 @@ struct ThresholdSolveGroup<T: FloatLike> {
     /// instance has fixed centers, native kinematics and probe frame, so the result is shared by
     /// every member and every cut which dispatches to that center.
     center_members: Vec<OnceLock<Vec<CenterMember<T>>>>,
+    /// The centers belong to one side of one cut and are used in products only, see
+    /// [`ProductMode`].
+    products_only: bool,
 }
 
 /// One complete-group member evaluated at a center with its own solved-cut data.
@@ -1774,7 +1777,22 @@ impl<T: FloatLike> ThresholdSolveGroup<T> {
             overlap,
             prefactor_power,
             center_members,
+            products_only: false,
         }
+    }
+
+    /// The same thresholds with other overlap groups, for products only.
+    fn for_products(&self, overlap: OverlapStructure) -> Self {
+        let mut group = Self::new(
+            self.thresholds.clone(),
+            self.subspace.clone(),
+            self.kinematics.clone(),
+            self.records.clone(),
+            overlap,
+            self.prefactor_power,
+        );
+        group.products_only = true;
+        group
     }
 
     /// Validate every member with its own solved-cut data, including members
@@ -1867,6 +1885,43 @@ pub(crate) struct CanonicalGeometry {
 struct CanonicalSolveGroup {
     records: Vec<GlobalOverlapRecord>,
     overlap: OverlapStructure,
+    /// Overlap groups of the thresholds of one side of one cut alone, for the products of
+    /// counterterms, see [`ProductMode`]. Members are numbered like those of `overlap`.
+    own: Vec<(CutGroupId, ThresholdCountertermSide, Vec<OverlapGroup>)>,
+}
+
+/// How the products of the counterterms on the two sides of a cut are evaluated (`GL_PRODUCT`).
+///
+/// The centers of a side can depend on the loop momentum of the other side, through the
+/// thresholds of other cuts in the complete solve group. A counterterm integrates to zero only
+/// around a fixed center. The product of two counterterms whose centers depend on each other's
+/// loop momentum therefore has a finite integral.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProductMode {
+    /// Both factors use the centers of their complete solve groups.
+    Shared,
+    /// `L R` is replaced by `L' R + L R' - L' R'`. The centers of `L'` and `R'` belong to the
+    /// thresholds of that side of the cut alone and depend on the cut momenta only, so every term
+    /// integrates to zero.
+    Exact,
+    /// Only the difference of the two, `(L - L') (R - R')`, without any other term.
+    Bias,
+}
+
+pub(crate) fn product_mode() -> ProductMode {
+    static MODE: OnceLock<ProductMode> = OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("GL_PRODUCT").as_deref() {
+        Ok("exact") => ProductMode::Exact,
+        Ok("bias") => ProductMode::Bias,
+        _ => ProductMode::Shared,
+    })
+}
+
+/// `GL_OWN_SHIFT=x` moves the centers of `L'` and `R'` by `x` GeV in a fixed direction. The
+/// integral of [`ProductMode::Bias`] must not change.
+fn own_center_shift() -> Option<f64> {
+    static SHIFT: OnceLock<Option<f64>> = OnceLock::new();
+    *SHIFT.get_or_init(|| std::env::var("GL_OWN_SHIFT").ok()?.parse().ok())
 }
 
 /// Physical overlap decisions made once in the canonical identity frame. Native
@@ -2629,6 +2684,24 @@ impl LUCounterTerm {
             members,
             edge_masses,
         } = geometry;
+        // Cuts with existing thresholds on both sides have products of counterterms.
+        let cuts_with = |side: ThresholdCountertermSide| {
+            members
+                .values()
+                .flatten()
+                .map(|(record, _)| record)
+                .filter(|record| record.side == side)
+                .map(|record| record.cut_group_id)
+                .collect_vec()
+        };
+        let (left_cuts, right_cuts) = if product_mode() == ProductMode::Shared {
+            Default::default()
+        } else {
+            (
+                cuts_with(ThresholdCountertermSide::Left),
+                cuts_with(ThresholdCountertermSide::Right),
+            )
+        };
         let groups = members
             .into_values()
             .map(|entries| {
@@ -2657,7 +2730,61 @@ impl LUCounterTerm {
                     &first.external_momenta,
                     probe_rotation,
                 )?;
-                Ok(CanonicalSolveGroup { records, overlap })
+                let mut own = Vec::new();
+                for (cut, side) in records
+                    .iter()
+                    .map(|record| (record.cut_group_id, record.side))
+                    .dedup()
+                {
+                    let ids = (0..records.len())
+                        .filter(|&i| records[i].cut_group_id == cut && records[i].side == side)
+                        .collect_vec();
+                    if ids.len() == records.len()
+                        || !left_cuts.contains(&cut)
+                        || !right_cuts.contains(&cut)
+                        || own.iter().any(|(c, s, _)| *c == cut && *s == side)
+                    {
+                        continue;
+                    }
+                    let alone = overlap_subspace::find_maximal_overlap(
+                        &input,
+                        &ids.iter().map(|&i| EsurfaceID::from(i)).collect(),
+                        &first.loop_moms,
+                        &first.external_momenta,
+                        probe_rotation,
+                    )?;
+                    let in_complete_group = |members: &[ExistingEsurfaceId]| {
+                        members
+                            .iter()
+                            .map(|&id| ExistingEsurfaceId::from(ids[usize::from(id)]))
+                            .collect_vec()
+                    };
+                    let mut overlap_groups = Vec::with_capacity(alone.overlap_groups.len());
+                    for group in alone.overlap_groups {
+                        let mut center = group.center;
+                        if let Some(shift) = own_center_shift() {
+                            for index in self.threshold_subspace(&records[0]).iter_lmb_indices() {
+                                let p = &center[index];
+                                center[index] = ThreeMomentum::new(
+                                    p.px + F(0.6 * shift),
+                                    p.py - F(0.48 * shift),
+                                    p.pz + F(0.64 * shift),
+                                );
+                            }
+                        }
+                        overlap_groups.push(OverlapGroup {
+                            existing_esurfaces: in_complete_group(&group.existing_esurfaces),
+                            complement: in_complete_group(&group.complement),
+                            center,
+                        });
+                    }
+                    own.push((cut, side, overlap_groups));
+                }
+                Ok(CanonicalSolveGroup {
+                    records,
+                    overlap,
+                    own,
+                })
             })
             .collect::<Result<_>>()?;
         Ok(CanonicalOverlaps {
@@ -2706,6 +2833,7 @@ impl LUCounterTerm {
             .filter(|group| !group.overlap.overlap_groups.is_empty())
             .collect_vec();
         let mut groups = Vec::with_capacity(members.len());
+        let mut own_groups = Vec::new();
         for entries in members.into_values() {
             let group_id = entries[0].0.group_id;
             let subspace = self.threshold_subspace(&entries[0].0.record).clone();
@@ -2731,7 +2859,8 @@ impl LUCounterTerm {
                         graph.name, group_id, records
                     ),
                 })?;
-            let overlap = canonical_groups.remove(index).overlap.clone();
+            let canonical_group = canonical_groups.remove(index);
+            let overlap = canonical_group.overlap.clone();
             crate::debug_tags!(#integration, #subtraction, #threshold, #inspect, #center;
                 graph = %graph.name, group_id = ?group_id,
                 canonical_precision = ?canonical.precision,
@@ -2740,14 +2869,22 @@ impl LUCounterTerm {
                 centers = overlap.overlap_groups.len(),
                 "prepared complete threshold solve group"
             );
-            groups.push(Arc::new(ThresholdSolveGroup::new(
+            let group = Arc::new(ThresholdSolveGroup::new(
                 thresholds,
                 subspace,
                 kinematics,
                 records,
                 overlap,
                 prefactor_power,
-            )));
+            ));
+            for (cut, side, overlap_groups) in &canonical_group.own {
+                let own = group.for_products(OverlapStructure {
+                    overlap_groups: overlap_groups.clone(),
+                    existing_esurfaces: group.overlap.existing_esurfaces.clone(),
+                });
+                own_groups.push((*cut, *side, Arc::new(own)));
+            }
+            groups.push(group);
         }
         if !canonical_groups.is_empty() {
             return Err(SamplingEvaluationError::UncertainGeometry {
@@ -2818,11 +2955,82 @@ impl LUCounterTerm {
                     }
                 }
             }
+            Self::add_groups_for_products(cut_group_id, &mut local, &own_groups);
             // Some(empty) retains an accepted physical cut with no existing
             // thresholds; None denotes a cut excluded before overlap preparation.
             result[cut_group_id] = Some(local);
         }
         Ok(result)
+    }
+
+    /// Append the overlap groups for products behind those of the complete solve groups, if both
+    /// sides of the cut have centers which can depend on the other side.
+    fn add_groups_for_products<T: FloatLike>(
+        cut_group_id: CutGroupId,
+        local: &mut LUSharedOverlaps<T>,
+        own_groups: &[(
+            CutGroupId,
+            ThresholdCountertermSide,
+            Arc<ThresholdSolveGroup<T>>,
+        )],
+    ) {
+        let own_of = |wanted: ThresholdCountertermSide| {
+            own_groups
+                .iter()
+                .filter(|(cut, side, _)| *cut == cut_group_id && *side == wanted)
+                .map(|(_, _, group)| group)
+                .collect_vec()
+        };
+        let left = own_of(ThresholdCountertermSide::Left);
+        let right = own_of(ThresholdCountertermSide::Right);
+        if left.is_empty() || right.is_empty() {
+            return;
+        }
+        for (own, structure, contexts) in [
+            (left, &mut local.left, &mut local.left_groups),
+            (right, &mut local.right, &mut local.right_groups),
+        ] {
+            // A solve group without thresholds of other cuts keeps its centers.
+            for i in 0..contexts.len() {
+                let (group, center_index) = contexts[i].clone();
+                if own.iter().all(|own| own.records != group.records) {
+                    let same = group.for_products(group.overlap.clone());
+                    structure
+                        .overlap_groups
+                        .push(structure.overlap_groups[i].clone());
+                    contexts.push((Arc::new(same), center_index));
+                }
+            }
+            for group in own {
+                let local_ids = |ids: &[ExistingEsurfaceId]| {
+                    ids.iter()
+                        .map(|&id| {
+                            let surface = group.overlap.existing_esurfaces[id];
+                            let local_id = group.records[surface.0].local_threshold_id;
+                            structure
+                                .existing_esurfaces
+                                .iter_enumerated()
+                                .find_map(|(id, surface)| (surface.0 == local_id).then_some(id))
+                                .expect("a threshold of this side of the cut")
+                        })
+                        .collect_vec()
+                };
+                let centers = group
+                    .overlap
+                    .overlap_groups
+                    .iter()
+                    .map(|center| OverlapGroup {
+                        existing_esurfaces: local_ids(&center.existing_esurfaces),
+                        complement: local_ids(&center.complement),
+                        center: center.center.clone(),
+                    })
+                    .collect_vec();
+                for (center_index, center) in centers.into_iter().enumerate() {
+                    structure.overlap_groups.push(center);
+                    contexts.push((Arc::clone(group), center_index));
+                }
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2917,6 +3125,26 @@ impl LUCounterTerm {
                 components: record_components.then(Vec::new),
             });
         };
+        // Overlap groups for products only follow behind the others, on both sides or on none.
+        let complete = |groups: &[(Arc<ThresholdSolveGroup<T>>, usize)]| {
+            groups
+                .iter()
+                .filter(|(group, _)| !group.products_only)
+                .count()
+        };
+        let left_complete = complete(&shared.left_groups);
+        let right_complete = complete(&shared.right_groups);
+        let has_own_centers = left_complete < shared.left_groups.len();
+        let only_bias = product_mode() == ProductMode::Bias;
+        if record_components && has_own_centers {
+            return Err(eyre!("GL_PRODUCT does not work with weights of single components"));
+        }
+        if only_bias && !has_own_centers {
+            return Ok(LUCountertermEvaluation {
+                total: Complex::new_re(kinematic_point.representative_sample().zero()),
+                components: record_components.then(Vec::new),
+            });
+        }
         let left_overlap = &shared.left;
         let right_overlap = &shared.right;
         debug!("left overlap structure: {}", left_overlap);
@@ -3100,7 +3328,10 @@ impl LUCounterTerm {
             let mut pending_components = record_components.then(Vec::new);
             let mut left_evaluations = zero_dual_or_not_complex(order, &zero);
 
-            for (overlap_group_index, solutions_group) in left_overlap_solutions.iter().enumerate()
+            for (overlap_group_index, solutions_group) in left_overlap_solutions
+                .iter()
+                .enumerate()
+                .take(if only_bias { 0 } else { left_complete })
             {
                 for solution in solutions_group {
                     let left_threshold_id =
@@ -3375,7 +3606,10 @@ impl LUCounterTerm {
 
             let mut right_evaluations = zero_dual_or_not_complex(order, &zero);
 
-            for (overlap_group_index, solutions_group) in right_overlap_solutions.iter().enumerate()
+            for (overlap_group_index, solutions_group) in right_overlap_solutions
+                .iter()
+                .enumerate()
+                .take(if only_bias { 0 } else { right_complete })
             {
                 for solution in solutions_group {
                     let right_threshold_id =
@@ -3658,6 +3892,15 @@ impl LUCounterTerm {
                     for (right_overlap_group_index, right_solutions_group) in
                         right_overlap_solutions.iter().enumerate()
                     {
+                        // Signs of the products, see [`ProductMode`].
+                        let own_factors = usize::from(left_overlap_group_index >= left_complete)
+                            + usize::from(right_overlap_group_index >= right_complete);
+                        let is_negative = match own_factors {
+                            0 if has_own_centers && !only_bias => continue,
+                            0 => false,
+                            1 => only_bias,
+                            _ => !only_bias,
+                        };
                         for right_solution in right_solutions_group {
                             let iterated_index = (
                                 left_threshold_id,
@@ -4072,7 +4315,11 @@ impl LUCounterTerm {
                                             helper_evaluation.into_legacy()
                                         };
 
-                                    cartesian_product_result += helper_completed_result;
+                                    cartesian_product_result += if is_negative {
+                                        negate_dual_or_not_complex(helper_completed_result)
+                                    } else {
+                                        helper_completed_result
+                                    };
                                 }
                             }
                         }

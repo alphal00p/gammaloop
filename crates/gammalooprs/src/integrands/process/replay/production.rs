@@ -8,6 +8,7 @@ use super::machine::{Compiled, Machine};
 use super::sampler::{Sampler, V3, Work};
 use super::*;
 use crate::integrands::process::evaluators::block::LANES;
+use crate::subtraction::lu_counterterm::{ProductMode, product_mode};
 use std::collections::HashMap;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -685,6 +686,10 @@ pub fn produce(
     let ProcessIntegrand::CrossSection(cross_section) = integrand else {
         return Err(eyre!("only cross sections can be recorded"));
     };
+    // The inputs of a recorded evaluation contain the centers of complete solve groups only.
+    if product_mode() != ProductMode::Shared {
+        return Err(eyre!("GL_PRODUCT does not work with recorded evaluations"));
+    }
     let energy = cross_section.get_settings().kinematics.e_cm;
     let mut sampler = Sampler::new(&std::fs::read_to_string(&job.sampler)?, energy)?;
     if let Some(weights) = &job.weights {

@@ -58,7 +58,7 @@ use crate::subtraction::generate_rstar_t_dependence_evaluator;
 use crate::subtraction::lu_counterterm::{
     CanonicalOverlaps, CanonicalPrecision, LUCTKinematicPoint, LUCounterTerm,
     LUCounterTermEvaluators, LUCountertermEvaluation, LUThresholdHelperEvaluators,
-    LUVariantSubspaces,
+    LUVariantSubspaces, ProductMode, product_mode,
 };
 use crate::utils::hyperdual_utils::{
     DualOrNot, extract_t_derivatives, extract_t_derivatives_complex, shape_from_cut_cff_index,
@@ -3483,6 +3483,11 @@ impl GraphTerm for CrossSectionGraphTerm {
                     right_threshold_order: None,
                 };
 
+                // The bias consists of products of counterterms only.
+                if product_mode() == ProductMode::Bias {
+                    cut_results[cut_group_id].push(Complex::new_re(momentum_sample.zero()));
+                    continue;
+                }
                 let Some(evaluator) = self
                     .integrand
                     .get_mut(&context.representation)
