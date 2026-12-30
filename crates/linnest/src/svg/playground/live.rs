@@ -17,10 +17,8 @@ use super::labels::{Candidates, Obstacles};
 use super::roll::{self, Roll};
 use super::{Playground, Result};
 use crate::overlays::{self, AnnulusTransform};
-use crate::svg::overlays::{
-    collect_overlays, cut_edge_gaps, embed_laid, emit_annulus_grid, resolve_annulus, split_center,
-    AnnulusOverlay, CollectedOverlays, SplitCenters,
-};
+use crate::svg::overlays as svg_overlays;
+use crate::svg::overlays::{AnnulusOverlay, CollectedOverlays, SplitCenters};
 use crate::svg::{
     curves, Dash, Drawing, Element, Laid, Pattern, Scene, SplitGap, Stroke, Typeset, UNIT,
 };
@@ -212,10 +210,19 @@ struct Rolled<'a> {
     laid: Laid,
 }
 
-fn embed(strip: &Laid, annulus: &AnnulusOverlay, roll: &Roll<'_>) -> Result<Laid> {
-    Ok(embed_laid(strip, annulus, roll.eased(), |point| {
-        roll.point(point)
-    })?)
+fn embed(
+    strip: &Laid,
+    annulus: &AnnulusOverlay,
+    transform: &AnnulusTransform,
+    roll: &Roll<'_>,
+) -> Result<Laid> {
+    Ok(svg_overlays::embed_laid(
+        strip,
+        annulus,
+        transform.seam_xs(),
+        roll.eased(),
+        |point| roll.point(point),
+    )?)
 }
 
 impl<'a> View<'a> {
@@ -223,10 +230,10 @@ impl<'a> View<'a> {
         let mut strip = Cow::Borrowed(&playground.strip);
         let rolled = match (&playground.scene.overlays.annulus, &playground.transform) {
             (Some(annulus), Some(transform)) => {
-                let ends = roll::strip_ends(&resolve_annulus(&strip, annulus));
-                strip = Cow::Owned(roll::seat_ends(&strip, ends, roll::strip_ends(transform)));
+                let fitted = svg_overlays::resolve_annulus(&strip, annulus)?;
+                strip = Cow::Owned(roll::seat_ends(&strip, &fitted, transform));
                 let roll = Roll::new(transform, playground.roll);
-                let laid = embed(&strip, annulus, &roll)?;
+                let laid = embed(&strip, annulus, transform, &roll)?;
                 Some(Rolled {
                     annulus,
                     transform,
@@ -291,7 +298,7 @@ impl<'a> View<'a> {
             sizes.push(Vec2::new(width, height));
         }
 
-        let gaps = cut_edge_gaps(&playground.scene);
+        let gaps = svg_overlays::cut_edge_gaps(&playground.scene);
         let mut paths: Vec<EdgePath> = Vec::with_capacity(laid.edges.len());
         let mut handles = Vec::with_capacity(laid.edges.len());
         let mut labels = Vec::new();
@@ -486,21 +493,29 @@ impl<'a> View<'a> {
         // Cuts cross their edges where the drawn gaps open.
         let collect = |laid: &Laid, transform: Option<&AnnulusTransform>| -> Result<_> {
             let centers = split_centers(scene, typeset, laid)?;
-            Ok((collect_overlays(scene, laid, &centers, transform)?, centers))
+            Ok((
+                svg_overlays::collect_overlays(scene, laid, &centers, transform)?,
+                centers,
+            ))
         };
         let Some(rolled) = &self.rolled else {
             let (flat, _) = collect(strip, None)?;
             return Ok((Vec::new(), shapes(marks(flat), 1.0, include)));
         };
         let mut grid = Vec::new();
-        emit_annulus_grid(rolled.transform, rolled.annulus, &mut grid);
+        svg_overlays::emit_annulus_grid(rolled.transform, rolled.annulus, &mut grid);
         let under = shapes(grid, rolled.roll.eased().powi(2), include);
         let ring = |laid: &Laid| collect(laid, Some(rolled.transform));
         if self.playground.roll >= 1.0 {
             let (ring, _) = ring(&rolled.laid)?;
             return Ok((under, shapes(marks(ring), 1.0, include)));
         }
-        let closed = embed(strip, rolled.annulus, &rolled.roll.closed())?;
+        let closed = embed(
+            strip,
+            rolled.annulus,
+            rolled.transform,
+            &rolled.roll.closed(),
+        )?;
         let ((flat, from), (ring, to)) = (collect(strip, None)?, ring(&closed)?);
         let shown = self.crossings()?;
         let point = |[x, y]: [f64; 2]| Point::new(x, y);
@@ -521,7 +536,7 @@ impl<'a> View<'a> {
 /// Where [`Drawing::edge_paths`] splits each cut edge of `laid`: the point its
 /// cut crosses.
 fn split_centers(scene: &Scene, typeset: &Typeset, laid: &Laid) -> Result<SplitCenters> {
-    let gaps = cut_edge_gaps(scene);
+    let gaps = svg_overlays::cut_edge_gaps(scene);
     let mut centers = SplitCenters::new();
     for (edge, carrier) in laid.edges.iter().zip(&laid.carriers) {
         let Some(&gap) = gaps.get(&edge.edge) else {
@@ -529,7 +544,7 @@ fn split_centers(scene: &Scene, typeset: &Typeset, laid: &Laid) -> Result<SplitC
         };
         let anchor = edge.pos.as_ref().map_or([0.0; 2], |p| [p.x, p.y]);
         let (_, parts) = Drawing::edge_paths(scene, typeset, laid, edge, carrier, anchor, gap)?;
-        centers.extend(split_center(&parts).map(|center| (edge.edge, center)));
+        centers.extend(svg_overlays::split_center(&parts).map(|center| (edge.edge, center)));
     }
     Ok(centers)
 }

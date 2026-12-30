@@ -159,7 +159,7 @@ class ObservableAccumulator:
         Parameters
         ----------
         settings_json : str
-            Named quantities, selectors, and observables in the Rust settings schema.
+            Named quantities, selectors, and observables using the GammaLoop settings schema.
         default_clustered_pdgs : list[int], optional
             Application-resolved defaults for jet definitions with no explicit PDGs.
         """
@@ -490,7 +490,7 @@ class ObservableQuantity:
     """
     def __new__(cls, definition_json: builtins.str, default_clustered_pdgs: typing.Optional[typing.Sequence[builtins.int]] = None) -> ObservableQuantity:
         r"""
-        Use the same quantity-definition schema as the Rust settings API.
+        Construct a quantity using the GammaLoop quantity-definition schema.
 
         Examples
         --------

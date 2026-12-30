@@ -2,8 +2,8 @@
 
 use super::{
     Arc, Atom, BTreeMap, BTreeSet, DiagramError, DiagramNumerator, DiagramSourceMap, DotGraph,
-    DotGraphSet, EdgeId, FeynmanDiagram, Model, NumeratorInterface, NumeratorSource,
-    PartialStructure, SymbolicTensor, VertexId,
+    DotGraphSet, EdgeId, FeynmanDiagram, IoWrite, Model, NumeratorInterface, NumeratorSource,
+    PartialStructure, SourceNotationCache, SymbolicTensor, VertexId,
 };
 use serde::de::DeserializeOwned;
 use std::str::FromStr;
@@ -781,6 +781,95 @@ impl DotDiagram {
             DotDialect::Annotated => FeynmanDiagram::from_annotated_dot(model, parsed),
             DotDialect::Compact => FeynmanDiagram::from_compact_dot(model, parsed),
         }
+    }
+}
+
+/// Streaming writer for multi-graph DOT documents compatible with
+/// [`FeynmanDiagram::from_dot_set`] and [`DotDiagram::from_dot_set`].
+///
+/// Shares one [`SourceNotationCache`] across written diagrams and streams each graph
+/// directly to the underlying writer without buffering the full document in memory.
+pub struct DotSetWriter<W: IoWrite> {
+    writer: W,
+    cache: SourceNotationCache,
+    count: usize,
+}
+
+impl<W: IoWrite> DotSetWriter<W> {
+    /// Wrap `writer` with a fresh [`SourceNotationCache`].
+    pub fn new(writer: W) -> Self {
+        Self::with_cache(writer, SourceNotationCache::default())
+    }
+
+    /// Wrap `writer` with an existing [`SourceNotationCache`].
+    pub fn with_cache(writer: W, cache: SourceNotationCache) -> Self {
+        Self {
+            writer,
+            cache,
+            count: 0,
+        }
+    }
+
+    /// Write one pre-built [`DotGraph`] into the document, separating consecutive graphs
+    /// cleanly for [`FeynmanDiagram::from_dot_set`].
+    pub fn write_dot_graph(&mut self, dot: &DotGraph) -> Result<(), DiagramError> {
+        if self.count > 0 {
+            writeln!(self.writer)?;
+        }
+        dot.write_io(&mut self.writer)?;
+        self.count += 1;
+        Ok(())
+    }
+
+    /// Write one diagram in FeynKit's annotated DOT dialect, reusing the shared cache.
+    pub fn write_annotated(&mut self, diagram: &FeynmanDiagram) -> Result<(), DiagramError> {
+        let dot = diagram.to_dot_graph_with(&mut self.cache)?;
+        self.write_dot_graph(&dot)
+    }
+
+    /// Write one diagram in FeynKit's compact (short) DOT dialect, reusing the shared
+    /// cache.
+    pub fn write_compact(
+        &mut self,
+        diagram: &FeynmanDiagram,
+        explicit: &ExplicitFactors,
+    ) -> Result<(), DiagramError> {
+        let dot = diagram.to_compact_dot_graph_with(explicit, &mut self.cache)?;
+        self.write_dot_graph(&dot)
+    }
+
+    /// Number of graphs written so far.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Borrow the shared fragment export cache.
+    #[must_use]
+    pub fn cache(&self) -> &SourceNotationCache {
+        &self.cache
+    }
+
+    /// Mutably borrow the shared fragment export cache.
+    pub fn cache_mut(&mut self) -> &mut SourceNotationCache {
+        &mut self.cache
+    }
+
+    /// Flush the underlying writer.
+    pub fn flush(&mut self) -> Result<(), DiagramError> {
+        self.writer.flush()?;
+        Ok(())
+    }
+
+    /// Flush the underlying writer and return it.
+    pub fn finish(mut self) -> Result<W, DiagramError> {
+        self.writer.flush()?;
+        Ok(self.writer)
+    }
+
+    /// Unwrap the underlying writer without flushing.
+    pub fn into_inner(self) -> W {
+        self.writer
     }
 }
 

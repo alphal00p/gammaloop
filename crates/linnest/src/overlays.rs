@@ -18,6 +18,9 @@ pub const DEFAULT_DASHED_CUT_GAP: f64 = 0.78;
 /// dash pitch, yet visibly narrower than a dashed cut.
 pub const DEFAULT_DASHED_POLE_GAP: f64 = 0.34;
 pub const DEFAULT_EXTERNAL_STRETCH: f64 = 2.0;
+/// Least horizontal distance, in unstretched layout units, between the annulus
+/// seam and every vertex and internal edge.
+pub const SEAM_CLEARANCE: f64 = 0.5;
 /// Extra label-gap search tiers `(extra_gap, bias)` matching `physics-edge-style.typ`.
 pub const DEFAULT_GAP_TIERS: &[(f64, f64)] = &[(0.30, 0.10), (0.62, 0.35)];
 
@@ -179,10 +182,69 @@ pub struct AnnulusTransform {
 
 impl AnnulusTransform {
     /// Resolve strip bounds, orientation, and radial law from node/edge/boundary positions.
+    ///
+    /// This is [`Self::resolve_with_internal_edges`] without any samples of
+    /// the routes between internal nodes.
     #[must_use]
     pub fn resolve(
         all_points: &[[f64; 2]],
         internal_nodes: &[[f64; 2]],
+        left_seam_xs: &[f64],
+        right_seam_xs: &[f64],
+        seam_ys: &[f64],
+        options: &AnnulusOptions,
+    ) -> Self {
+        Self::resolve_with_internal_edges(
+            all_points,
+            internal_nodes,
+            &[],
+            left_seam_xs,
+            right_seam_xs,
+            seam_ys,
+            options,
+        )
+    }
+
+    /// Resolve strip bounds, orientation, and radial law from node/edge/boundary
+    /// positions and samples of the routes between internal nodes.
+    ///
+    /// `internal_edge_points` sample the routes of the edges between internal
+    /// nodes. The unstretched core covers them as well as the nodes, so that
+    /// `external_stretch` widens only what lies outside every internal edge.
+    ///
+    /// A seam stays where its tips put it as long as it lies at least
+    /// [`SEAM_CLEARANCE`] beyond every vertex and internal edge on its side,
+    /// and otherwise moves out to that clearance, continuously in where the
+    /// tips, vertices and edges lie. Seams at or inside the outermost vertex,
+    /// as layered layouts place them, thus move out too, and no vertex or
+    /// internal edge lies on or wraps across the seam ray. The seam tips may
+    /// then end inside the seam, and embeddings carry them onto
+    /// [`Self::seam_xs`].
+    ///
+    /// ```
+    /// use linnest::overlays::{AnnulusOptions, AnnulusTransform, SEAM_CLEARANCE};
+    ///
+    /// let options = AnnulusOptions::canonical_conformal(2.0, 6.0);
+    /// let strip = [[-3.0, 2.0], [-1.0, 0.0], [1.0, 0.0], [3.0, 2.0]];
+    /// let core = [[-1.0, 0.0], [1.0, 0.0]];
+    /// // An internal edge bulging out past the left seam pushes it out.
+    /// let tr = AnnulusTransform::resolve_with_internal_edges(
+    ///     &strip,
+    ///     &core,
+    ///     &[[-3.4, 0.5]],
+    ///     &[-3.0],
+    ///     &[3.0],
+    ///     &[2.0, 2.0],
+    ///     &options,
+    /// );
+    /// assert_eq!(tr.x_core_left, -3.4);
+    /// assert_eq!(tr.seam_xs(), [-3.4 - SEAM_CLEARANCE, 3.0]);
+    /// ```
+    #[must_use]
+    pub fn resolve_with_internal_edges(
+        all_points: &[[f64; 2]],
+        internal_nodes: &[[f64; 2]],
+        internal_edge_points: &[[f64; 2]],
         left_seam_xs: &[f64],
         right_seam_xs: &[f64],
         seam_ys: &[f64],
@@ -200,20 +262,9 @@ impl AnnulusTransform {
             .reduce(f64::max)
             .or_else(|| all_points.iter().map(|p| p[0]).reduce(f64::max))
             .unwrap_or(1.0);
-        if (x_right - x_left).abs() < 1e-6 {
-            x_left -= 1.0;
-            x_right += 1.0;
-        }
-        let mut y_bot = all_points
-            .iter()
-            .map(|p| p[1])
-            .reduce(f64::min)
-            .unwrap_or(-1.0);
-        let mut y_top = all_points
-            .iter()
-            .map(|p| p[1])
-            .reduce(f64::max)
-            .unwrap_or(1.0);
+        let ys = || all_points.iter().chain(internal_edge_points).map(|p| p[1]);
+        let mut y_bot = ys().reduce(f64::min).unwrap_or(-1.0);
+        let mut y_top = ys().reduce(f64::max).unwrap_or(1.0);
         if (y_top - y_bot).abs() < 1e-6 {
             y_bot -= 1.0;
             y_top += 1.0;
@@ -264,14 +315,23 @@ impl AnnulusTransform {
             RadialScale::Linear
         });
 
-        let x_core_left = internal_nodes
-            .iter()
-            .map(|p| p[0])
+        let node_xs = || internal_nodes.iter().map(|p| p[0]);
+        let edge_xs = || internal_edge_points.iter().map(|p| p[0]);
+        let (node_left, node_right) = (node_xs().reduce(f64::min), node_xs().reduce(f64::max));
+        let (edge_left, edge_right) = (edge_xs().reduce(f64::min), edge_xs().reduce(f64::max));
+        // Outward coordinates grow away from the core, to the left on the left.
+        x_left = -clear_seam(-x_left, node_left.map(|x| -x), edge_left.map(|x| -x));
+        x_right = clear_seam(x_right, node_right, edge_right);
+        // Clearing the core already separates the ends of any strip with a
+        // vertex or internal edge; only an empty core can leave them together.
+        if (x_right - x_left).abs() < 1e-6 {
+            x_left -= 1.0;
+            x_right += 1.0;
+        }
+        let x_core_left = (node_left.into_iter().chain(edge_left))
             .reduce(f64::min)
             .unwrap_or(x_left);
-        let x_core_right = internal_nodes
-            .iter()
-            .map(|p| p[0])
+        let x_core_right = (node_right.into_iter().chain(edge_right))
             .reduce(f64::max)
             .unwrap_or(x_right);
         let external_stretch = options.external_stretch;
@@ -322,6 +382,45 @@ impl AnnulusTransform {
         } else {
             x
         }
+    }
+
+    /// Invert [`Self::stretch_x`].
+    #[must_use]
+    pub fn unstretch_x(&self, x: f64) -> f64 {
+        if (self.external_stretch - 1.0).abs() <= 1e-12 {
+            x
+        } else if x < self.x_core_left {
+            self.x_core_left - (self.x_core_left - x) / self.external_stretch
+        } else if x > self.x_core_right {
+            self.x_core_right + (x - self.x_core_right) / self.external_stretch
+        } else {
+            x
+        }
+    }
+
+    /// The unstretched left and right strip ends that meet on the seam ray.
+    ///
+    /// Stretching these ends again restores the bounds.
+    ///
+    /// ```
+    /// use linnest::overlays::{AnnulusOptions, AnnulusTransform};
+    ///
+    /// let options = AnnulusOptions::canonical_conformal(2.0, 6.0);
+    /// let tr = AnnulusTransform::resolve(
+    ///     &[[-3.0, 2.0], [-1.0, 0.0], [1.0, 0.0], [3.0, 2.0]],
+    ///     &[[-1.0, 0.0], [1.0, 0.0]],
+    ///     &[-3.0],
+    ///     &[3.0],
+    ///     &[2.0, 2.0],
+    ///     &options,
+    /// );
+    /// let [left, right] = tr.seam_xs();
+    /// assert_eq!([left, right], [-3.0, 3.0]);
+    /// assert_eq!([tr.stretch_x(left), tr.stretch_x(right)], [tr.bounds.left, tr.bounds.right]);
+    /// ```
+    #[must_use]
+    pub fn seam_xs(&self) -> [f64; 2] {
+        [self.x_left, self.unstretch_x(self.bounds.right)]
     }
 
     #[must_use]
@@ -385,6 +484,19 @@ impl AnnulusTransform {
             -1
         }
     }
+}
+
+/// Where a seam at `seam` lies once it keeps clear of the core, in outward
+/// coordinates, which grow away from the core on the seam's side.
+///
+/// `node` is the outermost vertex and `edge` the outermost sample of an
+/// internal edge on that side. The seam keeps at least [`SEAM_CLEARANCE`]
+/// beyond both, and moves continuously with all three, also as it crosses
+/// the vertex: a single clearance holds on either side of it.
+fn clear_seam(seam: f64, node: Option<f64>, edge: Option<f64>) -> f64 {
+    (node.into_iter().chain(edge))
+        .reduce(f64::max)
+        .map_or(seam, |core| seam.max(core + SEAM_CLEARANCE))
 }
 
 /// Sample `n` interior points along a dangling strip leg (either horizontal-tangent
@@ -1399,6 +1511,9 @@ pub fn loops_contain(loops: &[Vec<[f64; 2]>], p: [f64; 2]) -> bool {
 struct AnnulusTransformRequest {
     all_points: Vec<[f64; 2]>,
     internal_nodes: Vec<[f64; 2]>,
+    /// Samples of the routes between internal nodes; older callers send none.
+    #[serde(default)]
+    internal_edge_points: Vec<[f64; 2]>,
     left_seam_xs: Vec<f64>,
     right_seam_xs: Vec<f64>,
     seam_ys: Vec<f64>,
@@ -1412,15 +1527,18 @@ struct AnnulusTransformRequest {
 struct AnnulusTransformResponse {
     transform: AnnulusTransform,
     mapped_points: Vec<[f64; 2]>,
+    /// The unstretched strip ends that meet on the seam ray.
+    seam_xs: [f64; 2],
 }
 
 /// Resolve an annulus transform and optionally map a batch of points (WASM/native JSON entry).
 pub fn overlays_annulus_transform_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
     let req: AnnulusTransformRequest =
         serde_json::from_slice(arg).map_err(|e| format!("overlays_annulus_transform: {e}"))?;
-    let transform = AnnulusTransform::resolve(
+    let transform = AnnulusTransform::resolve_with_internal_edges(
         &req.all_points,
         &req.internal_nodes,
+        &req.internal_edge_points,
         &req.left_seam_xs,
         &req.right_seam_xs,
         &req.seam_ys,
@@ -1432,6 +1550,7 @@ pub fn overlays_annulus_transform_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
         .map(|&p| transform.map_point(p))
         .collect();
     serde_json::to_vec(&AnnulusTransformResponse {
+        seam_xs: transform.seam_xs(),
         transform,
         mapped_points,
     })
@@ -1588,6 +1707,8 @@ pub fn overlays_rounded_hull_bytes(arg: &[u8]) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{json, Value};
+
     use super::*;
 
     #[test]
@@ -1616,6 +1737,106 @@ mod tests {
         let seam_pt = tr.map_point([-3.0, 2.0]);
         assert!(seam_pt[0].abs() < 1e-6);
         assert!((seam_pt[1] - (-2.0)).abs() < 1e-6);
+    }
+
+    const STRIP: [[f64; 2]; 4] = [[-3.0, 2.0], [-1.0, 0.0], [1.0, 0.0], [3.0, 2.0]];
+    const CORE: [[f64; 2]; 2] = [[-1.0, 0.0], [1.0, 0.0]];
+
+    fn fit(internal_edge_points: &[[f64; 2]]) -> AnnulusTransform {
+        let opts = AnnulusOptions::canonical_conformal(2.0, 6.0);
+        AnnulusTransform::resolve_with_internal_edges(
+            &STRIP,
+            &CORE,
+            internal_edge_points,
+            &[-3.0],
+            &[3.0],
+            &[2.0, 2.0],
+            &opts,
+        )
+    }
+
+    #[test]
+    fn internal_edges_between_the_vertices_leave_the_annulus_alone() {
+        let routed = fit(&[[-0.5, 0.5], [0.0, 1.8], [0.9, 0.1]]);
+        assert_eq!(routed, fit(&[]));
+        assert_eq!(routed.seam_xs(), [-3.0, 3.0]);
+    }
+
+    #[test]
+    fn bulging_internal_edges_widen_the_core_and_push_the_seam_out() {
+        // Beyond the left vertex, the left seam tip and the bottom of the strip.
+        let edges = [[-1.6, 0.5], [-3.4, -0.5], [-0.2, 0.2]];
+        let tr = fit(&edges);
+        assert_eq!(tr.x_core_left, -3.4);
+        assert_eq!(tr.x_core_right, 1.0);
+        assert_eq!(tr.seam_xs(), [-3.4 - SEAM_CLEARANCE, 3.0]);
+        assert_eq!(tr.bounds.bottom, -0.5);
+        for [x, y] in edges {
+            assert_eq!(tr.stretch_x(x), x, "the core is not stretched");
+            let u = (x - tr.bounds.left) / (tr.bounds.right - tr.bounds.left);
+            assert!(u > 0.0 && u < 1.0, "{x}, {y} wraps across the seam: {u}");
+        }
+        // An edge that only comes near the seam keeps its clearance from it.
+        let near = fit(&[[-2.8, 0.5]]);
+        assert_eq!(near.seam_xs()[0], -2.8 - SEAM_CLEARANCE);
+        let clear = fit(&[[-2.4, 0.5]]);
+        assert_eq!(clear.seam_xs()[0], -3.0);
+        assert_eq!(clear.x_core_left, -2.4);
+    }
+
+    /// Layered layouts end their legs at or inside the outermost vertices.
+    #[test]
+    fn seams_at_or_inside_the_vertices_clear_the_whole_core() {
+        let opts = AnnulusOptions::canonical_conformal(2.0, 6.0);
+        let points = [[-1.0, 2.0], [-1.0, 0.0], [1.0, 0.0], [1.0, 2.0]];
+        for bulge in [0.0, 1e-6, 0.1, 0.4, 2.0] {
+            // A vertical internal edge on the left vertex, one bulging right.
+            let edges = [[-1.0, 0.5], [-1.0, 1.5], [1.0 + bulge, 0.5]];
+            for [left, right] in [[-1.0, 1.0], [-0.5, 0.5]] {
+                let tr = AnnulusTransform::resolve_with_internal_edges(
+                    &points,
+                    &CORE,
+                    &edges,
+                    &[left],
+                    &[right],
+                    &[2.0, 2.0],
+                    &opts,
+                );
+                let [seam_left, seam_right] = tr.seam_xs();
+                assert_eq!(seam_left, -1.0 - SEAM_CLEARANCE, "{bulge}, {left}");
+                assert!((seam_right - (1.0 + bulge + SEAM_CLEARANCE)).abs() < 1e-12);
+                for [x, _] in edges.into_iter().chain(CORE) {
+                    let u = (x - tr.bounds.left) / (tr.bounds.right - tr.bounds.left);
+                    assert!(u > 0.0 && u < 1.0, "{x} lies on or across the seam: {u}");
+                }
+            }
+        }
+    }
+
+    /// A seam keeps [`SEAM_CLEARANCE`] from the core wherever it starts, and
+    /// moves continuously as its tips cross the outermost vertex or an edge
+    /// bulges toward it.
+    #[test]
+    fn seams_move_continuously_across_the_vertices() {
+        let opts = AnnulusOptions::canonical_conformal(2.0, 6.0);
+        for tip in [0.9, 1.0 - 1e-6, 1.0, 1.0 + 1e-6, 1.1, 1.4, 1.6, 3.0] {
+            for bulge in [0.0, 1e-6, 0.05, 0.4, 2.0] {
+                let points = [[-tip, 2.0], [-1.0, 0.0], [1.0, 0.0], [tip, 2.0]];
+                let tr = AnnulusTransform::resolve_with_internal_edges(
+                    &points,
+                    &CORE,
+                    &[[-1.0, 0.5], [1.0 + bulge, 0.5]],
+                    &[-tip],
+                    &[tip],
+                    &[2.0, 2.0],
+                    &opts,
+                );
+                let [left, right] = tr.seam_xs();
+                assert_eq!(left, -tip.max(1.0 + SEAM_CLEARANCE), "{tip}, {bulge}");
+                let expected = tip.max(1.0 + bulge + SEAM_CLEARANCE);
+                assert!((right - expected).abs() < 1e-12, "{tip}, {bulge}");
+            }
+        }
     }
 
     #[test]
@@ -1986,7 +2207,7 @@ mod tests {
 
     #[test]
     fn wasm_json_bridges_accept_kebab_case_payloads() {
-        let hull_req = serde_json::json!({
+        let hull_req = json!({
             "points": [[0, 0], [4, 0], [2, 3], [2, 1]],
             "radius": 0.5,
             "steps": 4
@@ -2004,7 +2225,7 @@ mod tests {
         assert_eq!(circle.len(), 40);
         assert!(overlays_rounded_hull_bytes(b"{}").is_err());
 
-        let strip_req = serde_json::json!({
+        let strip_req = json!({
             "kind": "strip",
             "edge-points": [[0, [0.0, -1.0]], [1, [0.0, 1.0]]],
             "single-edge-tangent": null,
@@ -2020,10 +2241,10 @@ mod tests {
         });
         let strip_out = overlays_cut_geometry_bytes(&serde_json::to_vec(&strip_req).unwrap())
             .expect("strip cut geometry JSON should decode");
-        let strip_val: serde_json::Value = serde_json::from_slice(&strip_out).unwrap();
+        let strip_val: Value = serde_json::from_slice(&strip_out).unwrap();
         assert_eq!(strip_val["curve-points"].as_array().unwrap().len(), 4);
 
-        let ann_req = serde_json::json!({
+        let ann_req = json!({
             "kind": "annulus",
             "ring-points": [[0.0, 2.0], [0.5, 4.0]],
             "r-out": 5.0,
@@ -2035,10 +2256,10 @@ mod tests {
         });
         let ann_out = overlays_cut_geometry_bytes(&serde_json::to_vec(&ann_req).unwrap())
             .expect("annulus cut geometry JSON should decode");
-        let ann_val: serde_json::Value = serde_json::from_slice(&ann_out).unwrap();
+        let ann_val: Value = serde_json::from_slice(&ann_out).unwrap();
         assert_eq!(ann_val["curve-points"].as_array().unwrap().len(), 4);
 
-        let tr_req = serde_json::json!({
+        let tr_req = json!({
             "all-points": [[-3.0, 0.0], [0.0, 1.0], [3.0, 0.0]],
             "internal-nodes": [[0.0, 1.0]],
             "left-seam-xs": [-3.0],
@@ -2055,7 +2276,17 @@ mod tests {
         });
         let tr_out = overlays_annulus_transform_bytes(&serde_json::to_vec(&tr_req).unwrap())
             .expect("annulus transform JSON should decode");
-        let tr_val: serde_json::Value = serde_json::from_slice(&tr_out).unwrap();
+        let tr_val: Value = serde_json::from_slice(&tr_out).unwrap();
         assert_eq!(tr_val["mapped-points"].as_array().unwrap().len(), 2);
+        assert_eq!(tr_val["seam-xs"], json!([-3.0, 3.0]));
+
+        // Routes between internal nodes are optional; one past the seam moves it.
+        let mut routed_req = tr_req;
+        routed_req["internal-edge-points"] = json!([[-3.5, 0.5]]);
+        let routed_out =
+            overlays_annulus_transform_bytes(&serde_json::to_vec(&routed_req).unwrap()).unwrap();
+        let routed: Value = serde_json::from_slice(&routed_out).unwrap();
+        assert_eq!(routed["seam-xs"][0], -3.5 - SEAM_CLEARANCE);
+        assert_eq!(routed["transform"]["x-core-left"], -3.5);
     }
 }

@@ -34,6 +34,29 @@ server = http.server.ThreadingHTTPServer(
 )
 threading.Thread(target=server.serve_forever, daemon=True).start()
 report = {"editors": [], "layout": [], "console": []}
+# The notebook-cell parts painted over a popup. Hit-test across shadow roots
+# from the document, densely enough to meet a cell header band.
+COVERING_CELLS = """popup => {
+  const rect = popup.getBoundingClientRect();
+  const covered = new Set();
+  for (let y = rect.top + 2; y < rect.bottom - 1; y += 12)
+  for (let x = rect.left + 2; x < rect.right - 1; x += 40) {
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    if (!hit || popup.contains(hit)) continue;
+    for (let node = hit; node; node = node.parentElement || node.getRootNode().host) {
+      if (node.classList?.contains('notebook-cell')) {
+        covered.add(hit.tagName + '.' + hit.getAttribute('class'));
+        break;
+      }
+    }
+  }
+  return [...covered];
+}"""
 try:
     with sync_playwright() as playwright:
         browser = (
@@ -206,6 +229,12 @@ try:
                         rect.left + rect.width / 2, rect.top + rect.height / 2);
                       return option.contains(hit);
                     }"""), "Completion documentation intercepts the suggestion"
+                    # Neither may a neighbouring cell's header, frame or
+                    # outputs paint over the documentation pane.
+                    covered = info.evaluate(COVERING_CELLS)
+                    assert not covered, (
+                        f"Notebook cells paint over the completion documentation: {covered}"
+                    )
                     page.screenshot(
                         path=str(
                             args.output
@@ -677,6 +706,139 @@ try:
         # root explicitly when checking the native view identity.
         owner = native.locator(".cm-editor")
         type_interactions(owner, content, "embedded Marimo")
+        # A focused cell must not paint over hover type information which a
+        # neighbouring cell opens across it, and hovering that neighbour must
+        # not cover the focused cell's completion. Both popups open upwards
+        # from the lower of two adjacent code cells, over the upper one.
+        print("Cross-cell popups", flush=True)
+        code_cells = page.locator(
+            ".notebook-cell:not([hidden]):has(marimo-code-editor[data-notebook-source])"
+        )
+        pair = page.evaluate("""() => {
+          const cells = [...document.querySelectorAll('.notebook-cell:not([hidden])')]
+            .filter(cell => cell.querySelector('marimo-code-editor[data-notebook-source]'));
+          return cells.findIndex((cell, index) => cell.nextElementSibling === cells[index + 1]);
+        }""")
+        assert pair >= 0, "No two adjacent notebook code cells"
+        upper, lower = code_cells.nth(pair), code_cells.nth(pair + 1)
+        for cell in (upper, lower):
+            toggle = cell.locator(".notebook-source-toggle")
+            if toggle.get_attribute("aria-expanded") != "true":
+                toggle.click()
+            expect(cell.locator(".cm-content")).to_be_visible(timeout=30000)
+        above, below = upper.locator(".cm-content"), lower.locator(".cm-content")
+        # Outputs above the pair may still be rendering: wait for the page
+        # height to hold for half a second before arranging popups.
+        page.evaluate("""async () => {
+          let height, stable = 0;
+          for (let frame = 0; frame < 1800 && stable < 30; frame++) {
+            const current = document.documentElement.scrollHeight;
+            stable = current === height ? stable + 1 : 0;
+            height = current;
+            await new Promise(requestAnimationFrame);
+          }
+        }""")
+        below_original = below.inner_text()
+
+        def open_upwards():
+            # Leave too little room beneath the lower cell's last line: scroll
+            # it near the bottom of the viewport, or shorten the viewport where
+            # the page cannot scroll that far. Outputs can still resize above
+            # it, so hold that position for a few frames.
+            for _ in range(3):
+                residual = below.evaluate("""async el => {
+                  let settled = 0, offset = 0;
+                  for (let frame = 0; frame < 240 && settled < 5; frame++) {
+                    offset = el.getBoundingClientRect().bottom - (innerHeight - 140);
+                    const before = scrollY;
+                    if (Math.abs(offset) > 1) window.scrollBy(0, offset);
+                    settled = Math.abs(offset) <= 1 || scrollY === before ? settled + 1 : 0;
+                    await new Promise(requestAnimationFrame);
+                  }
+                  return offset;
+                }""")
+                if abs(residual) <= 1:
+                    return
+                viewport = page.viewport_size
+                page.set_viewport_size(
+                    {
+                        "width": viewport["width"],
+                        "height": round(viewport["height"] + residual),
+                    }
+                )
+            raise AssertionError(f"The lower notebook cell did not settle: {residual}")
+
+        def overlaps_upper(popup):
+            return popup.evaluate(
+                """(popup, cell) => {
+                  const r = popup.getBoundingClientRect(), c = cell.getBoundingClientRect();
+                  return r.top < c.bottom && r.bottom > c.top;
+                }""",
+                upper.element_handle(),
+            )
+
+        replace_code(below, "from symbolica.community.graph import Graph\nGraph")
+        page.keyboard.press("Escape")
+        above.evaluate("el => el.focus({preventScroll: true})")
+        open_upwards()
+        hover = lower.locator(".cm-tooltip-hover")
+        below.locator(".cm-line").last.locator(".tok-variableName").hover(
+            position={"x": 15, "y": 8}
+        )
+        expect(hover).to_be_visible(timeout=60000)
+        assert upper.evaluate("cell => cell.matches(':focus-within')")
+        assert overlaps_upper(hover), "Hover information does not reach the upper cell"
+        covered = hover.evaluate(COVERING_CELLS)
+        assert not covered, (
+            f"A focused notebook cell paints over hover information: {covered}"
+        )
+        page.screenshot(path=str(args.output / "cross-cell-hover.png"))
+        page.mouse.move(1, 1)
+        expect(hover).to_have_count(0, timeout=30000)
+        replace_code(below, "from symbolica.community.graph import Graph\nGraph.")
+        page.keyboard.press("Escape")
+        below.evaluate("el => el.focus({preventScroll: true})")
+        page.keyboard.press("Control+End")
+        open_upwards()
+        page.keyboard.press("Control+Space")
+        completion = lower.locator(".cm-tooltip-autocomplete")
+        expect(completion).to_be_visible(timeout=30000)
+        assert overlaps_upper(completion), "Completion does not reach the upper cell"
+        popup, cell = completion.bounding_box(), upper.bounding_box()
+        # Over the upper cell beside the completion, then over the completion.
+        for x, y, where in (
+            (
+                min(cell["x"] + cell["width"] - 20, popup["x"] + popup["width"] + 40),
+                max(
+                    cell["y"] + 10,
+                    min(
+                        popup["y"] + popup["height"] / 2,
+                        cell["y"] + cell["height"] - 10,
+                    ),
+                ),
+                "beside",
+            ),
+            (popup["x"] + popup["width"] / 2, popup["y"] + 8, "on"),
+        ):
+            page.mouse.move(x, y)
+            page.evaluate(
+                "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+            )
+            if where == "beside":
+                assert upper.evaluate("cell => cell.matches(':hover')")
+            assert lower.evaluate("cell => cell.matches(':focus-within')")
+            covered = completion.evaluate(COVERING_CELLS)
+            assert not covered, (
+                f"A notebook cell paints over the focused completion with the pointer {where} it: {covered}"
+            )
+            page.screenshot(
+                path=str(args.output / f"cross-cell-completion-{where}.png")
+            )
+        page.keyboard.press("Escape")
+        replace_code(below, below_original)
+        page.keyboard.press("Escape")
+        page.set_viewport_size({"width": 1440, "height": 1000})
+        report["crossCellPopups"] = True
         styles = page.locator('link[rel="stylesheet"][title]').evaluate_all(
             "links=>links.map(link=>({title:link.title,loaded:!!link.sheet,disabled:link.sheet?.disabled}))"
         )

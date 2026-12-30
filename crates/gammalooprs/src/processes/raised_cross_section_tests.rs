@@ -1128,7 +1128,7 @@ fn generalized_raised_cross_section_covers_derivative_components_and_roundtrips(
             let format = fs::read_to_string(&format_path).unwrap();
             assert_eq!(
                 format.trim(),
-                r#"lu_threshold_helper_layout = "appended_raised_dampers""#
+                r#"lu_threshold_helper_layout = "divided_difference_raised_dampers""#
             );
             let mut loaded = CrossSection::load(&saved_path, context).unwrap();
             // Without the tag, as in a state from before it, the appended helpers read more
@@ -1140,6 +1140,20 @@ fn generalized_raised_cross_section_covers_derivative_components_and_roundtrips(
             assert!(
                 format!("{untagged_error:?}").contains("helper layout has"),
                 "{untagged_error:?}"
+            );
+            fs::write(&format_path, &format).unwrap();
+            // The superseded appended layout no longer parses, and asks for a regenerated state.
+            fs::write(
+                &format_path,
+                r#"lu_threshold_helper_layout = "appended_raised_dampers""#,
+            )
+            .unwrap();
+            let superseded_error = CrossSection::load(&saved_path, context)
+                .err()
+                .expect("the superseded layout no longer loads");
+            assert!(
+                format!("{superseded_error:?}").contains("regenerated"),
+                "{superseded_error:?}"
             );
             fs::write(&format_path, format).unwrap();
             let mut restored_cut_references = 0;

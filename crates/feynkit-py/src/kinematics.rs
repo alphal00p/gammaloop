@@ -365,9 +365,16 @@ impl PyKinematics {
     ///
     /// Parameters
     /// ----------
-    /// first, second, third : Expression
-    ///     Final-state on-shell momenta. Their scalar products determine the
-    ///     total invariant mass squared through this kinematic context.
+    /// first : Expression
+    ///     On-shell momentum of the first final-state particle. It enters the Dalitz
+    ///     invariants ``s12=(first+second)**2`` and, through ``P=first+second+third``,
+    ///     the total invariant mass squared ``P**2`` evaluated in this kinematic context.
+    /// second : Expression
+    ///     On-shell momentum of the second final-state particle, shared by both Dalitz
+    ///     invariants ``s12=(first+second)**2`` and ``s23=(second+third)**2``.
+    /// third : Expression
+    ///     On-shell momentum of the third final-state particle. It enters the Dalitz
+    ///     invariant ``s23=(second+third)**2`` and the total momentum ``P``.
     fn three_body_phase_space(
         &self,
         first: &PythonExpression,

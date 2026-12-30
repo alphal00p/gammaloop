@@ -1,4 +1,4 @@
-use std::{ops::Deref, sync::Arc};
+use std::{collections::HashMap, ops::Deref, sync::Arc};
 
 use color_eyre::eyre::{bail, ensure};
 use spenso::{
@@ -237,6 +237,107 @@ impl ScalarRationalSize {
     }
 }
 
+type ZeroVanishingCache<'a> = HashMap<AtomView<'a>, (Option<ProtectedScalarBound>, Option<Atom>)>;
+
+/// Distribute a product's literal number into its first sum.
+fn distribute_number_into_first_sum(view: AtomView<'_>) -> Option<Atom> {
+    let AtomView::Mul(product) = view else {
+        return None;
+    };
+    let number = product.get_coefficient()?;
+    let (position, sum) =
+        product
+            .iter()
+            .enumerate()
+            .find_map(|(position, factor)| match factor {
+                AtomView::Add(sum) => Some((position, sum)),
+                _ => None,
+            })?;
+    // Children are already visited. Distribute only this product's number
+    // into its first sum, without walking the rebuilt subtree again or
+    // opening other factors.
+    let mut factors = product
+        .iter()
+        .enumerate()
+        .filter(|(index, factor)| *index != position && !matches!(factor, AtomView::Num(_)))
+        .map(|(_, factor)| factor.to_owned())
+        .collect::<Vec<_>>();
+    factors.push(Atom::sum(sum.iter().map(|term| term * number)));
+    Some(Atom::product(factors))
+}
+
+fn sum_numeric_content(view: AtomView<'_>) -> Option<Atom> {
+    let AtomView::Add(_) = view else {
+        return None;
+    };
+    // An unchanged sum must not force its parents to be rebuilt.
+    Some(view.collect_numeric_content()).filter(|collected| collected.as_view() != view)
+}
+
+/// Bottom-up map at function level zero with nested normalization, as
+/// `replace_map_bottom_up` with a map that ignores function arguments, but
+/// memoized on equal input subtrees. Function arguments are never entered.
+fn bottom_up_level_zero<'a>(
+    view: AtomView<'a>,
+    map: &impl Fn(AtomView<'_>) -> Option<Atom>,
+    cache: &mut HashMap<AtomView<'a>, Option<Atom>>,
+) -> Option<Atom> {
+    match view {
+        AtomView::Num(_) | AtomView::Var(_) | AtomView::Fun(_) => return map(view),
+        _ => {}
+    }
+    if let Some(hit) = cache.get(&view) {
+        return hit.clone();
+    }
+    let rebuilt = match view {
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            let new_base = bottom_up_level_zero(base, map, cache);
+            let new_exponent = bottom_up_level_zero(exponent, map, cache);
+            (new_base.is_some() || new_exponent.is_some()).then(|| {
+                new_base
+                    .as_ref()
+                    .map_or(base, Atom::as_view)
+                    .pow(new_exponent.as_ref().map_or(exponent, Atom::as_view))
+            })
+        }
+        AtomView::Mul(product) => {
+            let children = product
+                .iter()
+                .map(|child| bottom_up_level_zero(child, map, cache))
+                .collect::<Vec<_>>();
+            children.iter().any(Option::is_some).then(|| {
+                Atom::product(
+                    product
+                        .iter()
+                        .zip(&children)
+                        .map(|(child, new)| new.as_ref().map_or(child, Atom::as_view)),
+                )
+            })
+        }
+        AtomView::Add(sum) => {
+            let children = sum
+                .iter()
+                .map(|child| bottom_up_level_zero(child, map, cache))
+                .collect::<Vec<_>>();
+            children.iter().any(Option::is_some).then(|| {
+                Atom::sum(
+                    sum.iter()
+                        .zip(&children)
+                        .map(|(child, new)| new.as_ref().map_or(child, Atom::as_view)),
+                )
+            })
+        }
+        AtomView::Num(_) | AtomView::Var(_) | AtomView::Fun(_) => unreachable!(),
+    };
+    let result = match rebuilt {
+        Some(normalized) => Some(map(normalized.as_view()).unwrap_or(normalized)),
+        None => map(view),
+    };
+    cache.insert(view, result.clone());
+    result
+}
+
 #[derive(Clone, Copy)]
 struct ProtectedScalarBound {
     terms: usize,
@@ -338,7 +439,30 @@ impl ProtectedScalarBound {
     /// Collapse bounded exact scalar polynomial zeros among already-protected
     /// sums without entering any opaque function/power wrapper or modifying any
     /// surviving expression.
-    fn zero_vanishing_sums(view: AtomView<'_>, tensorial: bool) -> (Option<Self>, Option<Atom>) {
+    /// Memoized on equal protected subtrees of one collection scope: the
+    /// result is a pure function of the subtree, and contracted components
+    /// repeat the same sums many times.
+    fn zero_vanishing_sums<'a>(
+        view: AtomView<'a>,
+        tensorial: bool,
+        cache: &mut ZeroVanishingCache<'a>,
+    ) -> (Option<Self>, Option<Atom>) {
+        if !matches!(view, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_)) {
+            return Self::zero_vanishing_sums_uncached(view, tensorial, cache);
+        }
+        if let Some(hit) = cache.get(&view) {
+            return hit.clone();
+        }
+        let result = Self::zero_vanishing_sums_uncached(view, tensorial, cache);
+        cache.insert(view, result.clone());
+        result
+    }
+
+    fn zero_vanishing_sums_uncached<'a>(
+        view: AtomView<'a>,
+        tensorial: bool,
+        cache: &mut ZeroVanishingCache<'a>,
+    ) -> (Option<Self>, Option<Atom>) {
         let leaf = Self {
             terms: 1,
             degree: 1,
@@ -370,7 +494,8 @@ impl ProtectedScalarBound {
             },
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
-                let (base_bound, rewritten_base) = Self::zero_vanishing_sums(base, tensorial);
+                let (base_bound, rewritten_base) =
+                    Self::zero_vanishing_sums(base, tensorial, cache);
                 if rewritten_base.as_ref().is_some_and(Atom::is_zero)
                     && i64::try_from(exponent).is_ok_and(|exp| exp > 0)
                 {
@@ -397,7 +522,8 @@ impl ProtectedScalarBound {
                 let mut bound = Some(Self::ZERO);
                 let mut changed: Option<Vec<Atom>> = None;
                 for (index, factor) in product.iter().enumerate() {
-                    let (f_bound, f_rewritten) = Self::zero_vanishing_sums(factor, tensorial);
+                    let (f_bound, f_rewritten) =
+                        Self::zero_vanishing_sums(factor, tensorial, cache);
                     if f_rewritten.as_ref().is_some_and(Atom::is_zero) {
                         return (Some(Self::ZERO), Some(Atom::Zero));
                     }
@@ -439,7 +565,7 @@ impl ProtectedScalarBound {
                 });
                 let mut changed: Option<Vec<Atom>> = None;
                 for (index, term) in sum.iter().enumerate() {
-                    let (t_bound, t_rewritten) = Self::zero_vanishing_sums(term, tensorial);
+                    let (t_bound, t_rewritten) = Self::zero_vanishing_sums(term, tensorial, cache);
                     bound = bound.zip(t_bound).and_then(|(acc, t)| {
                         let terms = acc.terms.checked_add(t.terms)?;
                         let degree = acc.degree.max(t.degree);
@@ -835,7 +961,31 @@ impl NumeratorAtomExt for AtomView<'_> {
                 });
             }
             let mut occurrence = 0usize;
+            // A wrapper that is not occurrence-local is a pure function of its
+            // Pow or Fun subtree within this scope: share it across equal copies.
+            // `None` marks an occurrence-local wrapper: it takes a fresh
+            // occurrence, but its payload need not be scanned again.
+            let mut wrapped = HashMap::<Vec<u8>, Option<Atom>>::new();
             let mut protected = atom.replace_map(|view, context, out| {
+                let shareable = matches!(view, AtomView::Pow(_) | AtomView::Fun(_));
+                match wrapped.get(view.get_data()).filter(|_| shareable) {
+                    Some(Some(hit)) => {
+                        **out = hit.clone();
+                        return;
+                    }
+                    Some(None) => {
+                        let (number, body) = split_number(&view.to_owned());
+                        occurrence += 1;
+                        **out = number * function!(opaque, body, occurrence);
+                        return;
+                    }
+                    None => {}
+                }
+                let mut remember = |out: Option<&Atom>| {
+                    if shareable {
+                        wrapped.insert(view.get_data().to_vec(), out.cloned());
+                    }
+                };
                 // Sharing a summed vector across contractions can distribute a
                 // vanishing contracted factor across separately evaluated terms.
                 // Keep these tensor sums local to their original occurrences.
@@ -854,6 +1004,7 @@ impl NumeratorAtomExt for AtomView<'_> {
                             let (number, base) = split_number(&numeric_content(power.get_base()));
                             if powered_sums.contains(&base) {
                                 **out = (number * function!(opaque, base)).pow(power.get_exp());
+                                remember(Some(&**out));
                                 return;
                             }
                         }
@@ -923,54 +1074,31 @@ impl NumeratorAtomExt for AtomView<'_> {
                         } else {
                             function!(opaque, body)
                         };
+                    remember((!branch_local).then_some(&**out));
                 }
             });
             // Original functions and powers are opaque before numeric distribution.
             // This pass can cancel k - (k-p), but cannot enter a denominator or a
             // fractional-power body. The same boundary restores canonical signs
             // after Horner collection introduces new scalar sums.
+            // Memoized on equal subtrees: contracted components repeat the
+            // same sums many times, and both maps act at function level zero.
             let normalize = |value: Atom| {
                 if guarded {
                     return value;
                 }
-                value
-                    .replace_map_bottom_up(|view, context, out| {
-                        if context.function_level != 0 {
-                            return;
-                        }
-                        let AtomView::Mul(product) = view else {
-                            return;
-                        };
-                        let Some(number) = product.get_coefficient() else {
-                            return;
-                        };
-                        let Some((position, sum)) = product.iter().enumerate().find_map(
-                            |(position, factor)| match factor {
-                                AtomView::Add(sum) => Some((position, sum)),
-                                _ => None,
-                            },
-                        ) else {
-                            return;
-                        };
-                        // Children are already visited. Distribute only this
-                        // product's number into its first sum, without walking
-                        // the rebuilt subtree again or opening other factors.
-                        let mut factors = product
-                            .iter()
-                            .enumerate()
-                            .filter(|(index, factor)| {
-                                *index != position && !matches!(factor, AtomView::Num(_))
-                            })
-                            .map(|(_, factor)| factor.to_owned())
-                            .collect::<Vec<_>>();
-                        factors.push(Atom::sum(sum.iter().map(|term| term * number)));
-                        **out = Atom::product(factors);
-                    })
-                    .replace_map_bottom_up(|view, context, out| {
-                        if context.function_level == 0 && matches!(view, AtomView::Add(_)) {
-                            **out = numeric_content(view);
-                        }
-                    })
+                let distributed = bottom_up_level_zero(
+                    value.as_view(),
+                    &distribute_number_into_first_sum,
+                    &mut HashMap::new(),
+                );
+                let distributed = distributed.unwrap_or(value);
+                bottom_up_level_zero(
+                    distributed.as_view(),
+                    &sum_numeric_content,
+                    &mut HashMap::new(),
+                )
+                .unwrap_or(distributed)
             };
             protected = normalize(protected);
             loop {
@@ -987,8 +1115,11 @@ impl NumeratorAtomExt for AtomView<'_> {
             }
             if !guarded
                 && !protected.is_zero()
-                && let (_, Some(vanished)) =
-                    ProtectedScalarBound::zero_vanishing_sums(protected.as_view(), tensorial)
+                && let (_, Some(vanished)) = ProtectedScalarBound::zero_vanishing_sums(
+                    protected.as_view(),
+                    tensorial,
+                    &mut HashMap::new(),
+                )
             {
                 protected = vanished;
             }

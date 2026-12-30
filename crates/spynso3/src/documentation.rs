@@ -29,6 +29,14 @@ True"###
     ("Representation.__call__") => {
         r###"Attach an abstract index label to this space.
 
+Examples
+--------
+>>> from symbolica import S
+>>> from symbolica.community.tensor import Representation, Slot
+>>> space = Representation.euc(3)
+>>> isinstance(space(S("i")), Slot)
+True
+
 Parameters
 ----------
 aind : int, str, or Expression
@@ -41,18 +49,19 @@ aind : int, str, or Expression
 Returns
 -------
 Slot or Expression
-    A typed index, or symbolic syntax for a compound index payload.
+    A typed index, or symbolic syntax for a compound index payload."###
+    };
+    ("TensorName.__call__") => {
+        r###"Construct a tensor with scalar arguments and ordered axes.
 
 Examples
 --------
 >>> from symbolica import S
->>> from symbolica.community.tensor import Representation, Slot
+>>> from symbolica.community.tensor import TensorName, Representation
 >>> space = Representation.euc(3)
->>> isinstance(space(S("i")), Slot)
-True"###
-    };
-    ("TensorName.__call__") => {
-        r###"Construct a tensor with scalar arguments and ordered axes.
+>>> tensor = TensorName("B")(S("x"), 7, space("i"), space)
+>>> tensor.rank
+2
 
 Parameters
 ----------
@@ -72,30 +81,10 @@ Notes
 For predefined metrics, Dirac matrices, and color tensors, prefer the
 corresponding TensorExpression factory. Fixed-structure names reject direct
 calls. Symmetries act on the full argument list; an antisymmetric name
-called twice with exactly the same representation argument is zero.
-
-Examples
---------
->>> from symbolica import S
->>> from symbolica.community.tensor import TensorName, Representation
->>> space = Representation.euc(3)
->>> tensor = TensorName("B")(S("x"), 7, space("i"), space)
->>> tensor.rank
-2"###
+called twice with exactly the same representation argument is zero."###
     };
     ("BroadcastFunction.__call__") => {
         r###"Apply this unary function to a scalar or to every tensor component.
-
-Parameters
-----------
-arg : scalar expression, TensorExpression, Tensor, or TensorNetwork
-    Value to transform independently at each component.
-
-Returns
--------
-Expression, TensorExpression, or TensorNetwork
-    Scalar inputs return Expression; symbolic tensors retain
-    TensorExpression; component-bearing inputs return TensorNetwork.
 
 Examples
 --------
@@ -107,10 +96,33 @@ Examples
 >>> from symbolica.community.tensor import BroadcastFunction
 >>> result = BroadcastFunction.conj()(tensor).to_tensor()
 >>> result.shape
-(2, 2)"###
+(2, 2)
+
+Parameters
+----------
+arg : scalar expression, TensorExpression, Tensor, or TensorNetwork
+    Value to transform independently at each component.
+
+Returns
+-------
+Expression, TensorExpression, or TensorNetwork
+    Scalar inputs return Expression; symbolic tensors retain
+    TensorExpression; component-bearing inputs return TensorNetwork."###
     };
     ("Tensor.__getitem__") => {
         r###"Read components in logical row-major order.
+
+Examples
+--------
+>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+>>> space = Representation.euc(2)
+>>> A = TensorName("M")(space, space)
+>>> from symbolica.community.tensor import Tensor
+>>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+>>> tensor[:, 1]
+[2.0, 4.0]
+>>> tensor[-1]
+4.0
 
 Parameters
 ----------
@@ -127,7 +139,10 @@ Expression, float, complex, or list
 Notes
 -----
 Coordinates follow axes, the current component view; structure.axes is a canonical signature.
-The canonical storage-axis order is not exposed by component indexing.
+The canonical storage-axis order is not exposed by component indexing."###
+    };
+    ("Tensor.__setitem__") => {
+        r###"Change one stored component in place.
 
 Examples
 --------
@@ -136,13 +151,9 @@ Examples
 >>> A = TensorName("M")(space, space)
 >>> from symbolica.community.tensor import Tensor
 >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
->>> tensor[:, 1]
-[2.0, 4.0]
->>> tensor[-1]
-4.0"###
-    };
-    ("Tensor.__setitem__") => {
-        r###"Change one stored component in place.
+>>> tensor[1, 0] = 7.0
+>>> tensor[1, 0]
+7.0
 
 Parameters
 ----------
@@ -161,18 +172,7 @@ None
 Notes
 -----
 Coordinates follow axes, the current component view; structure.axes is a canonical signature.
-The canonical storage-axis order is not exposed by component indexing.
-
-Examples
---------
->>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
->>> space = Representation.euc(2)
->>> A = TensorName("M")(space, space)
->>> from symbolica.community.tensor import Tensor
->>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
->>> tensor[1, 0] = 7.0
->>> tensor[1, 0]
-7.0"###
+The canonical storage-axis order is not exposed by component indexing."###
     };
     ("Tensor.__iter__") => {
         r###"Iterate over all components in logical row-major order.
@@ -195,6 +195,16 @@ Examples
     ("TensorExpression.__getitem__") => {
         r###"Convert between flat component positions and coordinates.
 
+Examples
+--------
+>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+>>> space = Representation.euc(2)
+>>> A = TensorName("M")(space, space)
+>>> A[2]
+[1, 0]
+>>> A[1, 0]
+2
+
 Parameters
 ----------
 item : int, sequence of int, or slice
@@ -205,20 +215,19 @@ Returns
 -------
 int, list of int, or list of lists of int
     Coordinates for a flat position, a flat position for coordinates,
-    or a coordinate list for a slice. No component values are evaluated.
-
-Examples
---------
->>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
->>> space = Representation.euc(2)
->>> A = TensorName("M")(space, space)
->>> A[2]
-[1, 0]
->>> A[1, 0]
-2"###
+    or a coordinate list for a slice. No component values are evaluated."###
     };
     ("dot") => {
         r###"Contract two rank-one tensors into a scalar product.
+
+Examples
+--------
+>>> from symbolica.community.tensor import Representation, TensorName, dot
+>>> space = Representation.euc(3)
+>>> p = TensorName.vector("dot_p")(space)
+>>> q = TensorName.vector("dot_q")(space)
+>>> dot(p, q).is_scalar
+True
 
 Parameters
 ----------
@@ -234,19 +243,20 @@ TensorExpression or TensorNetwork
 Notes
 -----
 The pairing includes the representation metric, for example Minkowski
-signs. This is a bilinear product; it does not conjugate either operand.
-
-Examples
---------
->>> from symbolica.community.tensor import Representation, TensorName, dot
->>> space = Representation.euc(3)
->>> p = TensorName.vector("dot_p")(space)
->>> q = TensorName.vector("dot_q")(space)
->>> dot(p, q).is_scalar
-True"###
+signs. This is a bilinear product; it does not conjugate either operand."###
     };
     ("chain") => {
         r###"Compose an ordered product with explicitly labeled endpoints.
+
+Examples
+--------
+>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+>>> space = Representation.euc(2)
+>>> A = TensorName("M")(space, space)
+>>> from symbolica.community.tensor import chain
+>>> product = chain(space("i"), space("j"), A, A)
+>>> product.rank
+2
 
 Parameters
 ----------
@@ -264,20 +274,19 @@ Returns
 -------
 TensorExpression or TensorNetwork
     A symbolic chain when all factors are symbolic; a lazy TensorNetwork
-    if any factor or projector contains component data.
+    if any factor or projector contains component data."###
+    };
+    ("trace") => {
+        r###"Close an ordered product along a representation channel.
 
 Examples
 --------
 >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
 >>> space = Representation.euc(2)
 >>> A = TensorName("M")(space, space)
->>> from symbolica.community.tensor import chain
->>> product = chain(space("i"), space("j"), A, A)
->>> product.rank
-2"###
-    };
-    ("trace") => {
-        r###"Close an ordered product along a representation channel.
+>>> from symbolica.community.tensor import trace
+>>> trace(space, A, A).is_scalar
+True
 
 Parameters
 ----------
@@ -300,20 +309,18 @@ Returns
 -------
 TensorExpression or TensorNetwork
     Symbolic operands produce a symbolic trace. Any component-bearing
-    factor produces a lazy TensorNetwork.
-
-Examples
---------
->>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
->>> space = Representation.euc(2)
->>> A = TensorName("M")(space, space)
->>> from symbolica.community.tensor import trace
->>> trace(space, A, A).is_scalar
-True"###
+    factor produces a lazy TensorNetwork."###
     };
     ("TensorExpression.__add__") => {
         r###"Add tensors with compatible external interfaces.
 
+Examples
+--------
+>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+>>> space = Representation.euc(2)
+>>> A = TensorName("M")(space, space)
+>>> result = A + A
+
 Parameters
 ----------
 rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -328,18 +335,18 @@ TensorExpression or TensorNetwork
 Notes
 -----
 Scalar zero acts as the additive identity. Other scalars can be added
-only to rank-zero tensors.
-
-Examples
---------
->>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
->>> space = Representation.euc(2)
->>> A = TensorName("M")(space, space)
->>> result = A + A"###
+only to rank-zero tensors."###
     };
     ("TensorExpression.__radd__") => {
         r###"Implement reflected addition.
 
+Examples
+--------
+>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+>>> space = Representation.euc(2)
+>>> A = TensorName("M")(space, space)
+>>> result = A + A
+
 Parameters
 ----------
 lhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -354,17 +361,17 @@ TensorExpression or TensorNetwork
 Notes
 -----
 Scalar zero acts as the additive identity. Other scalars can be added
-only to rank-zero tensors.
+only to rank-zero tensors."###
+    };
+    ("TensorExpression.__sub__") => {
+        r###"Subtract tensors with compatible external interfaces.
 
 Examples
 --------
 >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
 >>> space = Representation.euc(2)
 >>> A = TensorName("M")(space, space)
->>> result = A + A"###
-    };
-    ("TensorExpression.__sub__") => {
-        r###"Subtract tensors with compatible external interfaces.
+>>> result = A - A
 
 Parameters
 ----------
@@ -380,17 +387,17 @@ TensorExpression or TensorNetwork
 Notes
 -----
 Subtraction requires matching tensor axes; a nonzero scalar cannot
-be subtracted from a tensor with external axes.
+be subtracted from a tensor with external axes."###
+    };
+    ("TensorExpression.__rsub__") => {
+        r###"Implement reflected subtraction.
 
 Examples
 --------
 >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
 >>> space = Representation.euc(2)
 >>> A = TensorName("M")(space, space)
->>> result = A - A"###
-    };
-    ("TensorExpression.__rsub__") => {
-        r###"Implement reflected subtraction.
+>>> result = A - A
 
 Parameters
 ----------
@@ -406,17 +413,21 @@ TensorExpression or TensorNetwork
 Notes
 -----
 Subtraction requires matching tensor axes; a nonzero scalar cannot
-be subtracted from a tensor with external axes.
+be subtracted from a tensor with external axes."###
+    };
+    ("TensorExpression.__mul__") => {
+        r###"Multiply tensors, contracting unambiguous compatible axes.
 
 Examples
 --------
 >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
 >>> space = Representation.euc(2)
 >>> A = TensorName("M")(space, space)
->>> result = A - A"###
-    };
-    ("TensorExpression.__mul__") => {
-        r###"Multiply tensors, contracting unambiguous compatible axes.
+>>> result = A * 2
+>>> from symbolica.community.tensor import dot
+>>> p = TensorName.vector("product_p")(space)
+>>> q = TensorName.vector("product_q")(space)
+>>> assert p * q == dot(p, q)
 
 Parameters
 ----------
@@ -442,21 +453,17 @@ Automatic dot notation requires both operands to be calls to rank-one-tagged
 heads, created with TensorName.vector(). Rank alone does not select a dot:
 generic rank-one tensors and composite expressions retain their indexed
 contractions. Use contract() to pack them into Schoonschip notation, or dot()
-to request a scalar-product notation explicitly.
+to request a scalar-product notation explicitly."###
+    };
+    ("TensorExpression.__rmul__") => {
+        r###"Implement reflected multiplication.
 
 Examples
 --------
 >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
 >>> space = Representation.euc(2)
 >>> A = TensorName("M")(space, space)
->>> result = A * 2
->>> from symbolica.community.tensor import dot
->>> p = TensorName.vector("product_p")(space)
->>> q = TensorName.vector("product_q")(space)
->>> assert p * q == dot(p, q)"###
-    };
-    ("TensorExpression.__rmul__") => {
-        r###"Implement reflected multiplication.
+>>> result = 2 * A
 
 Parameters
 ----------
@@ -479,17 +486,17 @@ matrix channels retain their composition order. Use outer(), contract_ports(),
 or compose() to make the intended pairing explicit.
 
 Automatic dot notation follows __mul__(): both operands must be calls to
-rank-one-tagged heads created with TensorName.vector().
+rank-one-tagged heads created with TensorName.vector()."###
+    };
+    ("TensorExpression.__truediv__") => {
+        r###"Divide tensor components by a scalar expression.
 
 Examples
 --------
 >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
 >>> space = Representation.euc(2)
 >>> A = TensorName("M")(space, space)
->>> result = 2 * A"###
-    };
-    ("TensorExpression.__truediv__") => {
-        r###"Divide tensor components by a scalar expression.
+>>> result = A / 2
 
 Parameters
 ----------
@@ -505,17 +512,17 @@ TensorExpression or TensorNetwork
 Notes
 -----
 The denominator must be scalar. For scalar divided by tensor, the
-tensor must also have rank zero.
+tensor must also have rank zero."###
+    };
+    ("TensorExpression.__rtruediv__") => {
+        r###"Implement reflected division.
 
 Examples
 --------
 >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
 >>> space = Representation.euc(2)
 >>> A = TensorName("M")(space, space)
->>> result = A / 2"###
-    };
-    ("TensorExpression.__rtruediv__") => {
-        r###"Implement reflected division.
+>>> result = 2 / TensorExpression(3)
 
 Parameters
 ----------
@@ -531,17 +538,19 @@ TensorExpression or TensorNetwork
 Notes
 -----
 The denominator must be scalar. For scalar divided by tensor, the
-tensor must also have rank zero.
+tensor must also have rank zero."###
+    };
+    ("TensorExpression.outer") => {
+        r###"Form an outer product without implicit contractions between the operands.
 
 Examples
 --------
 >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
 >>> space = Representation.euc(2)
 >>> A = TensorName("M")(space, space)
->>> result = 2 / TensorExpression(3)"###
-    };
-    ("TensorExpression.outer") => {
-        r###"Form an outer product without implicit contractions between the operands.
+>>> product = A.outer(A)
+>>> product.rank
+4
 
 Parameters
 ----------
@@ -557,19 +566,19 @@ TensorExpression or TensorNetwork
 Notes
 -----
 Use this when compatible unresolved axes should remain independent.
-Choose explicit distinct labels if you need to refer to them separately.
+Choose explicit distinct labels if you need to refer to them separately."###
+    };
+    ("TensorExpression.contract_ports") => {
+        r###"Contract one chosen pair of axes between two tensors.
 
 Examples
 --------
 >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
 >>> space = Representation.euc(2)
 >>> A = TensorName("M")(space, space)
->>> product = A.outer(A)
->>> product.rank
-4"###
-    };
-    ("TensorExpression.contract_ports") => {
-        r###"Contract one chosen pair of axes between two tensors.
+>>> contracted = A.contract_ports(A, left=1, right=0)
+>>> contracted.rank
+2
 
 Parameters
 ----------
@@ -590,19 +599,19 @@ Notes
 Other axes remain external. Axis numbers refer to ``axes``. Dummy labels
 contracted inside either operand are private to it and are renamed apart
 when they would meet a label of the other operand; external axes keep
-their labels.
+their labels."###
+    };
+    ("TensorExpression.compose") => {
+        r###"Multiply two tensors along explicitly selected matrix channels.
 
 Examples
 --------
 >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
 >>> space = Representation.euc(2)
 >>> A = TensorName("M")(space, space)
->>> contracted = A.contract_ports(A, left=1, right=0)
->>> contracted.rank
-2"###
-    };
-    ("TensorExpression.compose") => {
-        r###"Multiply two tensors along explicitly selected matrix channels.
+>>> product = A.compose(A, left=(0, 1), right=(0, 1))
+>>> product.rank
+2
 
 Parameters
 ----------
@@ -623,16 +632,7 @@ Notes
 -----
 Dummy labels contracted inside either operand are private to it and are
 renamed apart when they would meet a label of the other operand; channel
-and spectator axes keep their labels.
-
-Examples
---------
->>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
->>> space = Representation.euc(2)
->>> A = TensorName("M")(space, space)
->>> product = A.compose(A, left=(0, 1), right=(0, 1))
->>> product.rank
-2"###
+and spectator axes keep their labels."###
     };
     ("CanonicalizationError") => {
         r###"Raised when dummy-index or tensor-factor canonicalization cannot be completed.

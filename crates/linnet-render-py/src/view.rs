@@ -42,24 +42,24 @@ struct FontResource {
     key: String,
 }
 
-/// A resolved drawing with static exports and optional browser measurements.
+/// A diagram view supporting notebook display, static exports, and browser label measurement.
 ///
-/// Clones retain the same scenes, receipt identity, and completion cells. A
-/// widget and its caller therefore observe the same completed snapshot. Each
-/// freshly constructed view has a new identity; receipts belong to that view,
-/// and a completed view rejects different measurements. SVG/HTML exports are
-/// immutable snapshots and never trigger implicit remeasurement.
+/// Copies of a view share their completed measurement state, so a notebook widget and
+/// Python code holding the same view observe the same completed snapshot. Static SVG and
+/// HTML exports never trigger remeasurement.
 ///
+/// Examples
+/// --------
 /// With the generic graph bindings installed:
 ///
 /// >>> from symbolica.community.graph import DotCodec, Graph
 /// >>> graph = Graph.from_dot("graph { a -- b }", DotCodec.topology())
 /// >>> view = graph.render()
-/// >>> static = view.snapshot()  # Complete static output with default settings.
+/// >>> static = view.snapshot()  # Static output with default settings.
 /// >>> svg = static.to_svg()
-/// >>> measured = view.measured(browser="chromium")  # Explicit Playwright capture.
-/// >>> outlined = view.outlined()  # Optional typst-py vector labels.
-/// >>> static.to_svg() == svg  # Earlier snapshots remain immutable.
+/// >>> measured = view.measured(browser="chromium")  # Headless browser measurement.
+/// >>> outlined = view.outlined()  # Vector labels via the optional typst package.
+/// >>> static.to_svg() == svg
 /// True
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
@@ -589,8 +589,7 @@ impl PyDiagramView {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyDiagramView {
-    /// Configured child views for a collection, retaining their original scenes.
-    /// See [`Self`] for an example. Returned clones share child completion state.
+    /// Child views of a multi-diagram view, sharing measurement state with the parent.
     #[getter]
     pub fn diagrams(&self) -> Vec<PyDiagramView> {
         match self.source.as_ref() {
@@ -599,15 +598,16 @@ impl PyDiagramView {
         }
     }
 
-    /// The exact ordered MathML probes, fixed font, and receipt identity.
+    /// Return the label measurement request for external browser measurement.
     ///
-    /// See [`Self`] for the measurement lifecycle. A receipt must echo this
-    /// request's `id` and contain one finite, nonnegative rectangle per label in
-    /// request order. All dimensions and the baseline are SVG user units (points).
+    /// Returns a dictionary containing the request ``"id"``, ordered MathML ``"labels"``,
+    /// font metadata, and coordinate system (SVG user units / points). Pass the matching
+    /// measurement results back to ``measured(measurements=...)``.
     ///
-    /// # Errors
-    /// Returns a Python error if bundled font loading, hashing, or request
-    /// serialization fails. No browser or notebook dependency is imported here.
+    /// Raises
+    /// ------
+    /// RuntimeError
+    ///     If loading the bundled font or serializing the measurement request fails.
     pub fn measurement_request(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
         let mut labels = Vec::new();
         self.labels(&mut labels);
@@ -642,23 +642,38 @@ impl PyDiagramView {
         Ok(request.unbind())
     }
 
-    /// Obtain a completed immutable snapshot, or explicitly measure using Chromium.
+    /// Return the completed browser-measured render, or measure labels now using Chromium.
     ///
-    /// See [`Self`] for an example. Calling without arguments reuses completion;
-    /// pending labels need either an external receipt or explicit browser mode.
-    /// The same receipt is idempotent, including through a retained clone.
-    /// Notebook widgets allow 15 seconds for font-resource transfer, followed by
-    /// a separate five-second browser layout deadline. Explicit Chromium capture
-    /// has the font inline and a five-second measurement deadline; expiry raises
-    /// Python `TimeoutError`. Widgets retain static output on either timeout.
+    /// Calling without arguments returns an already completed measurement. If labels have
+    /// not been measured yet, supply either ``measurements`` (from ``measurement_request()``)
+    /// or ``browser="chromium"`` to measure them in headless Chromium (5-second timeout,
+    /// raising ``TimeoutError`` on expiry).
     ///
-    /// # Errors
-    /// Returns `ValueError` for conflicting arguments, an unsupported browser,
-    /// stale/malformed receipts, changed measurements, or invalid label sources.
-    /// Returns `RuntimeError` while measurement is pending or native rendering
-    /// fails. Optional browser setup and execution errors propagate as Python
-    /// errors. Failed capture does not publish this view's completed snapshot;
-    /// child views already completed remain independently usable.
+    /// Parameters
+    /// ----------
+    /// measurements : dict or None, optional
+    ///     Measured label dimensions matching ``measurement_request()``: a dictionary with
+    ///     the request ``"id"`` and a ``"metrics"`` list of
+    ///     ``{"id", "width", "height", "baseline"}`` entries in SVG user units (finite,
+    ///     non-negative, with ``baseline <= height``). Pass ``None`` to reuse an earlier
+    ///     measurement or use ``browser``.
+    /// browser : {'chromium'} or None, optional
+    ///     Measure pending labels in headless Chromium. Cannot be combined with
+    ///     ``measurements``.
+    ///
+    /// Returns
+    /// -------
+    /// DiagramRender
+    ///     The measured diagram render; subsequent calls return the same render.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If arguments conflict, the browser is unsupported, or measurement data is invalid.
+    /// RuntimeError
+    ///     If measurement is still pending or rendering fails.
+    /// TimeoutError
+    ///     If headless browser measurement times out.
     #[pyo3(signature = (measurements=None, *, browser=None))]
     pub fn measured(
         &self,
@@ -702,14 +717,17 @@ impl PyDiagramView {
 
     /// Outline labels with the optional Python Typst compiler; no browser is used.
     ///
-    /// See [`Self`] for an example. The vector snapshot has its own completion
-    /// cell, shared by clones, and never changes an existing measured export.
+    /// The vector snapshot is cached independently of any browser-measured export and
+    /// never alters an existing measured snapshot.
     ///
-    /// # Errors
-    /// Returns `ValueError` if labels lack Typst sources or captured MathML has
-    /// no retained scene, `ImportError` if the optional `typst` package is absent,
-    /// or a Python error on compilation/rendering failure. Compiler exceptions
-    /// retain their Python cause via [`typst_export::compile_sources`].
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If labels lack Typst sources or captured MathML has no retained scene.
+    /// ImportError
+    ///     If the optional ``typst`` package is not installed.
+    /// RuntimeError
+    ///     If Typst compilation or rendering fails (preserving the underlying cause).
     pub fn outlined(&self, py: Python<'_>) -> PyResult<PyDiagramRender> {
         if self.vector.get().is_none() {
             let snapshot = self.capture(py, None, "")?;
@@ -722,14 +740,28 @@ impl PyDiagramView {
             .clone())
     }
 
-    /// Static export owner: completed measurement, optional Typst, then estimates.
+    /// Capture a static diagram render using completed measurements, optional Typst outlines,
+    /// or estimated label sizes.
     ///
-    /// Estimates use [`LabelSource::estimated_metrics`] at the request's fixed
-    /// 9px STIX style. They never complete measurement; a later receipt replaces
-    /// them. See [`Self::to_svg`] for an export example.
+    /// Estimated label sizes use a fixed 9px STIX metric and do not finalize browser
+    /// measurement; a subsequent measurement replaces them.
     ///
-    /// # Errors
-    /// Propagates label validation, optional compiler, and rendering errors.
+    /// Parameters
+    /// ----------
+    /// browser : {'chromium'} or None, optional
+    ///     Measure pending labels in headless Chromium, as `measured(browser=...)` does.
+    ///     `None` uses a completed measurement, then outlined Typst labels when the optional
+    ///     `typst` package is available, then estimated label sizes.
+    ///
+    /// Returns
+    /// -------
+    /// DiagramRender
+    ///     The static snapshot.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError, RuntimeError
+    ///     If label validation, optional Typst compilation, or rendering fails.
     #[pyo3(signature = (*, browser=None))]
     pub fn snapshot(&self, py: Python<'_>, browser: Option<&str>) -> PyResult<PyDiagramRender> {
         if browser.is_some() || self.completed.get().is_some() || self.label_count() == 0 {
@@ -754,17 +786,21 @@ impl PyDiagramView {
         }
     }
 
-    /// Return a static single-page SVG; see [`Self`] for an example.
+    /// Return a static single-page SVG string.
     ///
-    /// # Errors
-    /// Propagates [`Self::snapshot`] errors and rejects multipage snapshots.
+    /// Raises
+    /// ------
+    /// ValueError, RuntimeError
+    ///     If rendering fails or the snapshot contains multiple pages.
     pub fn to_svg(&self, py: Python<'_>) -> PyResult<String> {
         self.snapshot(py, None)?.to_svg()
     }
-    /// Return independent strings for all static pages; see [`Self`].
+    /// Return static SVG strings for all rendered pages.
     ///
-    /// # Errors
-    /// Propagates [`Self::snapshot`] errors.
+    /// Raises
+    /// ------
+    /// ValueError, RuntimeError
+    ///     If snapshot generation or rendering fails.
     pub fn to_svg_pages(&self, py: Python<'_>) -> PyResult<Vec<String>> {
         self.snapshot(py, None)?.to_svg_pages()
     }
@@ -802,10 +838,12 @@ impl PyDiagramView {
         self.capture_inner(py, Some(&metrics), "", true)?.to_html()
     }
 
-    /// Return static HTML with its shared font resource; see [`Self`].
+    /// Return static HTML with its embedded font resource.
     ///
-    /// # Errors
-    /// Propagates [`Self::snapshot`] errors.
+    /// Raises
+    /// ------
+    /// ValueError, RuntimeError
+    ///     If snapshot generation or rendering fails.
     pub fn to_html(&self, py: Python<'_>) -> PyResult<String> {
         self.snapshot(py, None)?.to_html()
     }
@@ -815,24 +853,43 @@ impl PyDiagramView {
     /// >>> view = Graph.from_dot("graph { a -- b }", DotCodec.topology()).render()
     /// >>> path = view.save("diagram.svg")
     ///
-    /// # Errors
-    /// Propagates [`Self::snapshot`] errors, filesystem/export errors, and
-    /// invalid format/page-count errors. PDF/PNG need an outlined snapshot.
+    /// Parameters
+    /// ----------
+    /// output : str or os.PathLike[str]
+    ///     Destination file; its suffix (`.svg`, `.html`, `.typ`, `.pdf` or `.png`) selects
+    ///     the format, as in `DiagramRender.save`.
+    ///
+    /// Returns
+    /// -------
+    /// pathlib.Path
+    ///     The written path, `output`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError, OSError, RuntimeError
+    ///     If snapshot generation fails, writing the file fails, or the format/page count is
+    ///     unsupported (PDF and PNG require an outlined snapshot).
     pub fn save(&self, py: Python<'_>, output: PathBuf) -> PyResult<PathBuf> {
         Py::new(py, self.snapshot(py, None)?)?
             .call_method1(py, "save", (output,))?
             .extract(py)
     }
 
-    /// Optional notebook dependencies are imported only when displaying a view.
-    /// The widget retains a clone of the backend owner until it is closed.
+    /// Build an interactive notebook widget for this view.
     ///
+    /// Optional notebook dependencies are imported only when displaying or constructing a
+    /// widget. The widget keeps the view alive until closed.
+    ///
+    /// Examples
+    /// --------
     /// >>> from symbolica.community.graph import DotCodec, Graph
     /// >>> view = Graph.from_dot("graph { a -- b }", DotCodec.topology()).render()
     /// >>> widget = view.widget()  # Requires anywidget in this environment.
     ///
-    /// # Errors
-    /// Propagates font/request errors and Python import or widget setup errors.
+    /// Raises
+    /// ------
+    /// ImportError, RuntimeError
+    ///     If required notebook dependencies are missing or widget setup fails.
     pub fn widget(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let (request, completed, scripts) = self.widget_inputs(py, true)?;
         Self::python(py)?
@@ -850,10 +907,12 @@ impl PyDiagramView {
     }
 
     /// Static Jupyter bundle with an optional widget, respecting MIME filters.
-    /// See [`Self::widget`] for explicit notebook construction.
+    /// Use ``widget()`` for explicit notebook widget construction.
     ///
-    /// # Errors
-    /// Propagates widget setup and Python MIME protocol errors.
+    /// Raises
+    /// ------
+    /// RuntimeError
+    ///     If widget setup or MIME bundle construction fails.
     #[pyo3(signature = (include=None, exclude=None))]
     pub fn _repr_mimebundle_(
         &self,
@@ -899,11 +958,13 @@ impl PyDiagramView {
         Ok(bundle.into_any().unbind())
     }
 
-    /// Marimo adapter: retained widget when available, otherwise isolated HTML.
-    /// See [`Self::widget`] for explicit widget construction.
+    /// Marimo display hook returning an interactive widget when available, or isolated HTML.
+    /// Use ``widget()`` for explicit widget construction.
     ///
-    /// # Errors
-    /// Propagates widget errors and missing/failed Marimo imports or adapters.
+    /// Raises
+    /// ------
+    /// ImportError, RuntimeError
+    ///     If Marimo is unavailable or widget setup fails.
     pub fn _display_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let marimo = py.import("marimo")?;
         if Self::python(py)?
@@ -945,10 +1006,12 @@ impl PyDiagramView {
                 .map(Bound::unbind)
         }
     }
-    /// Marimo MIME hook for [`Self::_display_`]; see [`Self::widget`].
+    /// Marimo MIME display hook delegating to ``_display_()`` (use ``widget()`` for explicit widget construction).
     ///
-    /// # Errors
-    /// Propagates display adapter and Python MIME protocol errors.
+    /// Raises
+    /// ------
+    /// ImportError, RuntimeError
+    ///     If Marimo display setup or MIME conversion fails.
     pub fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self._display_(py)?.call_method0(py, "_mime_")
     }
