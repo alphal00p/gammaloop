@@ -514,7 +514,8 @@ impl FeynmanDiagram {
                         }),
                     });
                 }
-                if explicit_vertex || matches != [rule] {
+                let unnamed = Self::compact_interaction_matches(&self.model, &signature, None);
+                if explicit_vertex || unnamed != [rule.index()] {
                     keys.interactions.insert(vertex_id);
                     Some(rule)
                 } else {

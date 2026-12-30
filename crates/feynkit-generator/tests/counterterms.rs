@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 use feynkit_generator::{
     Classes, CutAmplitude, Cuts, GenerationError, GenerationReport, GenerationType,
-    GraphGroupingOptions, Grouping, Loops, NumeratorOptions, OmittedCounterterms, Orders, Process,
-    Request, Restrict, Run, TopologyRules, unresolved_cut_content,
+    GraphGroupingOptions, Grouping, Loops, Naming, NumeratorOptions, OmittedCounterterms, Orders,
+    Process, Request, Restrict, Run, TopologyRules, unresolved_cut_content,
 };
-use feynkit_graph::DiagramCut;
+use feynkit_graph::{DiagramCut, DotDiagram, DotSetWriter, ExplicitFactors};
 use feynkit_model::{Model, ModelError, ModelValidationError};
 use serde_json::{Value, json};
 
@@ -408,6 +408,51 @@ fn a_cross_section_with_counterterms() {
         let bounded = with_vertex_bound(request.clone());
         assert_eq!(found, described(&version_1, &bounded, &run));
         assert_eq!(omitted(&model, &request), Vec::<String>::new());
+    }
+}
+
+/// Short DOT names the counterterms of a diagram and none of its tree rules, and gives the diagram
+/// back. `LINE` and `PHOTON` are the only rules with their legs, and `ONE` and `TWO` have the legs
+/// of a tree rule.
+#[test]
+fn short_dot_keeps_the_counterterms() {
+    let run = single_threaded();
+    let options = NumeratorOptions::default().with_naming(Naming::prefix("D"));
+    for place in [Place::First, Place::Last] {
+        let model = read(&definition(place));
+        for (request, expected) in [
+            (amplitude(0).with_orders(Orders::new().max("CT", 2)), 15),
+            (cross_section(1).with_orders(orders("CT", 1)), 8),
+        ] {
+            let prepared = request.generate(Arc::clone(&model), &run).unwrap();
+            let built = prepared.build(&options, &run).unwrap();
+            assert_eq!(built.len(), expected);
+            let rules = prepared.feynman_rules();
+            let mut text = Vec::new();
+            let mut writer = DotSetWriter::new(&mut text);
+            for diagram in built.iter() {
+                let explicit = rules.explicit_factors(diagram).unwrap();
+                assert_eq!(explicit, ExplicitFactors::default());
+                writer.write_compact(diagram, &explicit).unwrap();
+            }
+            writer.finish().unwrap();
+            let text = String::from_utf8(text).unwrap();
+            let imported = DotDiagram::from_dot_set(Arc::clone(&model), &text).unwrap();
+            assert_eq!(imported.len(), expected);
+            for (dot, diagram) in imported.iter().zip(built.iter()) {
+                let short = diagram.to_compact_dot_graph(&ExplicitFactors::default());
+                let short = short.unwrap().debug_dot();
+                let names = (diagram.vertices())
+                    .map(|(_, vertex)| {
+                        let rule = model.vertex_rule_by_id(vertex.interaction.unwrap());
+                        rule.unwrap().name.as_str()
+                    })
+                    .filter(|name| COUNTERTERMS.contains(name));
+                assert_eq!(short.matches("int_id").count(), names.count(), "{short}");
+                let read = rules.apply_feynman_rules_to_dot(dot).unwrap();
+                assert_eq!(read.to_dot().unwrap(), diagram.to_dot().unwrap(), "{short}");
+            }
+        }
     }
 }
 
