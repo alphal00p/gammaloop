@@ -677,7 +677,14 @@ anchor = "impl Request {"
 # TopologyRules::leg_insertions veto (QGRAF onshell) beside self_energies, and a test pins
 # the QGRAF 3.6.10 counts; architecture-current records the leg_insertions distinction, the
 # Option 1 Python stage names and the native names they wrap. Stage ownership is unchanged.
-digest = "63a57856befbf655fffdad4ef677a647679c40e4"
+# Reviewed 2026-12-16 (pending owner confirmation): added reusable FeynmanRules /
+# DiagramSet::feynman_rules, bounded sharded NumeratorCache, and cached generator symbols;
+# stage ownership, canonical order, and DOT decoupling are preserved.
+# Rebased 2026-12-29 (pending owner confirmation): reconciled with main through #430;
+# the scope combines main's explicit-LMB group application, map_ordered granularity and
+# leg_insertions explain with DiagramSet::feynman_rules and the sharded-cache test reads;
+# stage ownership and canonical order are unchanged.
+digest = "e0d535003bca34b40cb4b6aee0c7a1dfd7070843"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -731,7 +738,14 @@ anchor = "pub struct Model {"
 # invalidated on zeroing. Model ownership, serialization and fingerprints are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration adds display-only particle/parameter Typst and MathML labels and symbolic widths, and keeps UFO conjugation helpers with a static display; canonical model ownership is unchanged.
 # No-impact attestation 2026-12-20 (pending owner confirmation): model validation rejects trailing-underscore UFO symbolic names; canonical model ownership, serialization, and fingerprints are unchanged.
-digest = "89f3b18afba1d153494a43561ed64384a8f9f358"
+# Reviewed 2026-12-16 (pending owner confirmation): lazy OnceLock caches for
+# parameter_symbol, coupling_symbol, and vertex_rules_matching_signature plus static
+# UFO::P/UFO::idx symbols; model ownership, serialization, symbol registration order,
+# and fingerprints are unchanged.
+# Rebased 2026-12-29 (pending owner confirmation): reconciled with main through #430;
+# Particle::symbolic_parameter (masses and #426 widths) reads the cached parameter_symbol;
+# model ownership, serialization and fingerprints are unchanged.
+digest = "9aa0089c05bcaeb55193caa9f2a8900bb5c1533c"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -873,7 +887,23 @@ anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-12-25 (pending owner confirmation): rebased onto main (#466 adds the
 # routed_edge_momenta_match_route_expression unit test); the scope combines that test with
 # UnknownCut, and diagram ownership, serialization, routing and cut metadata are unchanged.
-digest = "5fb8047fd5362e673881d28c9f00bfbced8feac2"
+# Reviewed 2026-12-16 (pending owner confirmation): direct shared-inference compact DOT
+# writer (to_compact_dot_graph_with / write_compact_dot_with) avoiding derived aggregate
+# composition and text reparsing, cached annotated DOT export (to_dot_graph_with /
+# write_dot_with), streaming DotSetWriter, cached prefactor/projector export, and single-pass
+# Derived serde_view_with composition; staged graph ownership and round-trip contracts are unchanged.
+# Rebased 2026-12-29 (pending owner confirmation): reconciled with main through #430;
+# canonical_loop_momentum_basis and with_cut_aware_loop_momentum_basis share one
+# cut_aware_loop_momentum_basis selector that keeps #450's prefer_massless_loop_edges, so the
+# compact DOT writer and installed routing agree; ownership and serialization are unchanged.
+# Reviewed 2026-12-29 (pending owner confirmation): review fixes share the derived-fragment
+# checks of the annotated export (compose_scoped_fragments, source_matches_live) with the
+# compact writer, which now refuses fragments whose indices alias once read back; ownership,
+# serialization and the annotated export's behaviour are unchanged.
+# Reviewed 2026-12-30 (pending owner confirmation): the annotated export and the compact
+# writer share derived_aggregate_source, which always admits a composed aggregate that is not
+# certainly pairwise; ownership, serialization and accepted outputs are unchanged.
+digest = "e87c01eadc8874802b6b425b882b1cd7e8258d41"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -3175,7 +3205,11 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # roots add docs/api/python, whose published HEPKit stubs link to the generated stubs, for
 # the stub documentation guard test; production and runtime source-tier ownership and
 # producer boundaries are unchanged.
-digest = "c5a05237ee56259324ca6bdd11ca347dc442d81e"
+# No-impact attestation 2026-12-30 (pending owner confirmation): feynkit-graph compileTimeTest
+# roots add crates/feynkit-graph/tests/fixtures, whose standard-model DOT a compact-writer unit
+# test embeds; production and runtime source-tier ownership and producer boundaries are
+# unchanged.
+digest = "86488c6c3a083e782359fc3579e7fa8df8ba9733"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
