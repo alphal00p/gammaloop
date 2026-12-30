@@ -67,6 +67,14 @@ class BroadcastFunction:
         r"""
         Register a Symbolica function for elementwise tensor application.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import BroadcastFunction, TensorExpression
+        >>> function = BroadcastFunction("elementwise")
+        >>> applied = function(TensorExpression(2))
+        >>> applied.is_scalar
+        True
+
         Parameters
         ----------
         name : str
@@ -105,14 +113,6 @@ class BroadcastFunction:
         -------
         BroadcastFunction
             Callable wrapper with tensor-aware result types.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import BroadcastFunction, TensorExpression
-        >>> function = BroadcastFunction("elementwise")
-        >>> applied = function(TensorExpression(2))
-        >>> applied.is_scalar
-        True
         """
     @staticmethod
     def conj() -> BroadcastFunction:
@@ -174,6 +174,13 @@ class BroadcastFunction:
         r"""
         Check whether the registered function carries a tag.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import BroadcastFunction
+        >>> name = BroadcastFunction("tagged_BroadcastFunction", tags=["example::example"])
+        >>> name.has_tag("example::example")
+        True
+
         Parameters
         ----------
         tag : str
@@ -183,13 +190,6 @@ class BroadcastFunction:
         -------
         bool
             Whether the tag is present.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import BroadcastFunction
-        >>> name = BroadcastFunction("tagged_BroadcastFunction", tags=["example::example"])
-        >>> name.has_tag("example::example")
-        True
         """
     def get_tags(self) -> builtins.list[builtins.str]:
         r"""
@@ -212,17 +212,6 @@ class BroadcastFunction:
         r"""
         Apply this unary function to a scalar or to every tensor component.
 
-        Parameters
-        ----------
-        arg : scalar expression, TensorExpression, Tensor, or TensorNetwork
-            Value to transform independently at each component.
-
-        Returns
-        -------
-        Expression, TensorExpression, or TensorNetwork
-            Scalar inputs return Expression; symbolic tensors retain
-            TensorExpression; component-bearing inputs return TensorNetwork.
-
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -234,23 +223,23 @@ class BroadcastFunction:
         >>> result = BroadcastFunction.conj()(tensor).to_tensor()
         >>> result.shape
         (2, 2)
+
+        Parameters
+        ----------
+        arg : scalar expression, TensorExpression, Tensor, or TensorNetwork
+            Value to transform independently at each component.
+
+        Returns
+        -------
+        Expression, TensorExpression, or TensorNetwork
+            Scalar inputs return Expression; symbolic tensors retain
+            TensorExpression; component-bearing inputs return TensorNetwork.
         """
     @typing.overload
     def __call__(self, arg: TensorExpression) -> TensorExpression:
         r"""
         Apply this unary function to a scalar or to every tensor component.
 
-        Parameters
-        ----------
-        arg : scalar expression, TensorExpression, Tensor, or TensorNetwork
-            Value to transform independently at each component.
-
-        Returns
-        -------
-        Expression, TensorExpression, or TensorNetwork
-            Scalar inputs return Expression; symbolic tensors retain
-            TensorExpression; component-bearing inputs return TensorNetwork.
-
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -262,23 +251,23 @@ class BroadcastFunction:
         >>> result = BroadcastFunction.conj()(tensor).to_tensor()
         >>> result.shape
         (2, 2)
+
+        Parameters
+        ----------
+        arg : scalar expression, TensorExpression, Tensor, or TensorNetwork
+            Value to transform independently at each component.
+
+        Returns
+        -------
+        Expression, TensorExpression, or TensorNetwork
+            Scalar inputs return Expression; symbolic tensors retain
+            TensorExpression; component-bearing inputs return TensorNetwork.
         """
     @typing.overload
     def __call__(self, arg: _ScalarInput) -> Expression:
         r"""
         Apply this unary function to a scalar or to every tensor component.
 
-        Parameters
-        ----------
-        arg : scalar expression, TensorExpression, Tensor, or TensorNetwork
-            Value to transform independently at each component.
-
-        Returns
-        -------
-        Expression, TensorExpression, or TensorNetwork
-            Scalar inputs return Expression; symbolic tensors retain
-            TensorExpression; component-bearing inputs return TensorNetwork.
-
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -290,6 +279,17 @@ class BroadcastFunction:
         >>> result = BroadcastFunction.conj()(tensor).to_tensor()
         >>> result.shape
         (2, 2)
+
+        Parameters
+        ----------
+        arg : scalar expression, TensorExpression, Tensor, or TensorNetwork
+            Value to transform independently at each component.
+
+        Returns
+        -------
+        Expression, TensorExpression, or TensorNetwork
+            Scalar inputs return Expression; symbolic tensors retain
+            TensorExpression; component-bearing inputs return TensorNetwork.
         """
 
 class CanonicalizationError(builtins.ValueError):
@@ -580,6 +580,11 @@ class DisplaySettings:
         r"""
         Choose tensor notation, index labels, and component presentation.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import DisplaySettings
+        >>> settings = DisplaySettings(component_style="array", tensor_view="matrix")
+
         Parameters
         ----------
         tensor_layout : str, default "ports"
@@ -628,11 +633,6 @@ class DisplaySettings:
         -----
         The tensor_view option affects concrete tensor HTML, not symbolic
         TensorExpression algebra or TensorNetwork graph rendering.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import DisplaySettings
-        >>> settings = DisplaySettings(component_style="array", tensor_view="matrix")
         """
     @staticmethod
     def ports() -> DisplaySettings:
@@ -915,6 +915,15 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average all permutations with weight 1/n!.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import FactorProjector, trace
+        >>> group = FactorProjector.symmetric(A, A)
+        >>> result = trace(space, group)
+
         Parameters
         ----------
         *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -926,15 +935,6 @@ class FactorProjector(typing.Generic[_Projected]):
         FactorProjector
             Compact normalized group, retaining any supplied component data.
             Insert it with chain() or trace().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import FactorProjector, trace
-        >>> group = FactorProjector.symmetric(A, A)
-        >>> result = trace(space, group)
         """
     @typing.overload
     @staticmethod
@@ -942,6 +942,15 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average all permutations with weight 1/n!.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import FactorProjector, trace
+        >>> group = FactorProjector.symmetric(A, A)
+        >>> result = trace(space, group)
+
         Parameters
         ----------
         *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -953,15 +962,6 @@ class FactorProjector(typing.Generic[_Projected]):
         FactorProjector
             Compact normalized group, retaining any supplied component data.
             Insert it with chain() or trace().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import FactorProjector, trace
-        >>> group = FactorProjector.symmetric(A, A)
-        >>> result = trace(space, group)
         """
     @typing.overload
     @staticmethod
@@ -969,6 +969,15 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average all permutations with weight 1/n!.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import FactorProjector, trace
+        >>> group = FactorProjector.symmetric(A, A)
+        >>> result = trace(space, group)
+
         Parameters
         ----------
         *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -980,15 +989,6 @@ class FactorProjector(typing.Generic[_Projected]):
         FactorProjector
             Compact normalized group, retaining any supplied component data.
             Insert it with chain() or trace().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import FactorProjector, trace
-        >>> group = FactorProjector.symmetric(A, A)
-        >>> result = trace(space, group)
         """
     @typing.overload
     @staticmethod
@@ -996,18 +996,6 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average all permutations with weight 1/n!.
 
-        Parameters
-        ----------
-        *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
-            Individual matrix factors with compatible channels, or nested groups.
-            Their order defines the starting permutation.
-
-        Returns
-        -------
-        FactorProjector
-            Compact normalized group, retaining any supplied component data.
-            Insert it with chain() or trace().
-
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -1016,6 +1004,18 @@ class FactorProjector(typing.Generic[_Projected]):
         >>> from symbolica.community.tensor import FactorProjector, trace
         >>> group = FactorProjector.symmetric(A, A)
         >>> result = trace(space, group)
+
+        Parameters
+        ----------
+        *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
+            Individual matrix factors with compatible channels, or nested groups.
+            Their order defines the starting permutation.
+
+        Returns
+        -------
+        FactorProjector
+            Compact normalized group, retaining any supplied component data.
+            Insert it with chain() or trace().
         """
     @typing.overload
     @staticmethod
@@ -1023,6 +1023,15 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average all signed permutations with weight 1/n!.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import FactorProjector, trace
+        >>> group = FactorProjector.antisymmetric(A, A)
+        >>> result = trace(space, group)
+
         Parameters
         ----------
         *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -1034,15 +1043,6 @@ class FactorProjector(typing.Generic[_Projected]):
         FactorProjector
             Compact normalized group, retaining any supplied component data.
             Insert it with chain() or trace().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import FactorProjector, trace
-        >>> group = FactorProjector.antisymmetric(A, A)
-        >>> result = trace(space, group)
         """
     @typing.overload
     @staticmethod
@@ -1050,6 +1050,15 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average all signed permutations with weight 1/n!.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import FactorProjector, trace
+        >>> group = FactorProjector.antisymmetric(A, A)
+        >>> result = trace(space, group)
+
         Parameters
         ----------
         *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -1061,15 +1070,6 @@ class FactorProjector(typing.Generic[_Projected]):
         FactorProjector
             Compact normalized group, retaining any supplied component data.
             Insert it with chain() or trace().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import FactorProjector, trace
-        >>> group = FactorProjector.antisymmetric(A, A)
-        >>> result = trace(space, group)
         """
     @typing.overload
     @staticmethod
@@ -1077,6 +1077,15 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average all signed permutations with weight 1/n!.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import FactorProjector, trace
+        >>> group = FactorProjector.antisymmetric(A, A)
+        >>> result = trace(space, group)
+
         Parameters
         ----------
         *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -1088,15 +1097,6 @@ class FactorProjector(typing.Generic[_Projected]):
         FactorProjector
             Compact normalized group, retaining any supplied component data.
             Insert it with chain() or trace().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import FactorProjector, trace
-        >>> group = FactorProjector.antisymmetric(A, A)
-        >>> result = trace(space, group)
         """
     @typing.overload
     @staticmethod
@@ -1104,18 +1104,6 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average all signed permutations with weight 1/n!.
 
-        Parameters
-        ----------
-        *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
-            Individual matrix factors with compatible channels, or nested groups.
-            Their order defines the starting permutation.
-
-        Returns
-        -------
-        FactorProjector
-            Compact normalized group, retaining any supplied component data.
-            Insert it with chain() or trace().
-
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -1124,6 +1112,18 @@ class FactorProjector(typing.Generic[_Projected]):
         >>> from symbolica.community.tensor import FactorProjector, trace
         >>> group = FactorProjector.antisymmetric(A, A)
         >>> result = trace(space, group)
+
+        Parameters
+        ----------
+        *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
+            Individual matrix factors with compatible channels, or nested groups.
+            Their order defines the starting permutation.
+
+        Returns
+        -------
+        FactorProjector
+            Compact normalized group, retaining any supplied component data.
+            Insert it with chain() or trace().
         """
     @typing.overload
     @staticmethod
@@ -1131,6 +1131,15 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average cyclic rotations with weight 1/n.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import FactorProjector, trace
+        >>> group = FactorProjector.cyclic(A, A)
+        >>> result = trace(space, group)
+
         Parameters
         ----------
         *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -1142,15 +1151,6 @@ class FactorProjector(typing.Generic[_Projected]):
         FactorProjector
             Compact normalized group, retaining any supplied component data.
             Insert it with chain() or trace().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import FactorProjector, trace
-        >>> group = FactorProjector.cyclic(A, A)
-        >>> result = trace(space, group)
         """
     @typing.overload
     @staticmethod
@@ -1158,6 +1158,15 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average cyclic rotations with weight 1/n.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import FactorProjector, trace
+        >>> group = FactorProjector.cyclic(A, A)
+        >>> result = trace(space, group)
+
         Parameters
         ----------
         *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -1169,15 +1178,6 @@ class FactorProjector(typing.Generic[_Projected]):
         FactorProjector
             Compact normalized group, retaining any supplied component data.
             Insert it with chain() or trace().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import FactorProjector, trace
-        >>> group = FactorProjector.cyclic(A, A)
-        >>> result = trace(space, group)
         """
     @typing.overload
     @staticmethod
@@ -1185,6 +1185,15 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average cyclic rotations with weight 1/n.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import FactorProjector, trace
+        >>> group = FactorProjector.cyclic(A, A)
+        >>> result = trace(space, group)
+
         Parameters
         ----------
         *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -1196,15 +1205,6 @@ class FactorProjector(typing.Generic[_Projected]):
         FactorProjector
             Compact normalized group, retaining any supplied component data.
             Insert it with chain() or trace().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import FactorProjector, trace
-        >>> group = FactorProjector.cyclic(A, A)
-        >>> result = trace(space, group)
         """
     @typing.overload
     @staticmethod
@@ -1212,6 +1212,15 @@ class FactorProjector(typing.Generic[_Projected]):
         r"""
         Average cyclic rotations with weight 1/n.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import FactorProjector, trace
+        >>> group = FactorProjector.cyclic(A, A)
+        >>> result = trace(space, group)
+
         Parameters
         ----------
         *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -1223,15 +1232,6 @@ class FactorProjector(typing.Generic[_Projected]):
         FactorProjector
             Compact normalized group, retaining any supplied component data.
             Insert it with chain() or trace().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import FactorProjector, trace
-        >>> group = FactorProjector.cyclic(A, A)
-        >>> result = trace(space, group)
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -1327,6 +1327,13 @@ class PortPattern(Expression):
         r"""
         Match one specific representation and optionally an index.
 
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+        >>> port = PortPattern.exact(Representation.euc(3), i_)
+
         Parameters
         ----------
         rep : Representation
@@ -1341,33 +1348,11 @@ class PortPattern(Expression):
         -------
         PortPattern
             Symbolica expression for a typed port or a stripped representation.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> port = PortPattern.exact(Representation.euc(3), i_)
         """
     @staticmethod
     def any(name: builtins.str, dimension: _ScalarInput, index: typing.Optional[_ScalarInput] = None) -> PortPattern:
         r"""
         Match any registered representation head.
-
-        Parameters
-        ----------
-        name : str
-            Wildcard name ending in exactly one underscore. Reuse this name
-            to constrain multiple occurrences to the same representation.
-        dimension : scalar expression
-            Dimension value or wildcard.
-        index : scalar expression, optional
-            Index value or wildcard. Omit for representation-only syntax.
-
-        Returns
-        -------
-        PortPattern
-            Tagged Symbolica pattern, without constructing a concrete index space.
 
         Examples
         --------
@@ -1375,11 +1360,6 @@ class PortPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> port = PortPattern.any("R_", D_, i_)
-        """
-    @staticmethod
-    def self_dual(name: builtins.str, dimension: _ScalarInput, index: typing.Optional[_ScalarInput] = None) -> PortPattern:
-        r"""
-        Match a self-dual representation head.
 
         Parameters
         ----------
@@ -1395,6 +1375,11 @@ class PortPattern(Expression):
         -------
         PortPattern
             Tagged Symbolica pattern, without constructing a concrete index space.
+        """
+    @staticmethod
+    def self_dual(name: builtins.str, dimension: _ScalarInput, index: typing.Optional[_ScalarInput] = None) -> PortPattern:
+        r"""
+        Match a self-dual representation head.
 
         Examples
         --------
@@ -1402,11 +1387,33 @@ class PortPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> port = PortPattern.self_dual("SelfDual_", D_, i_)
+
+        Parameters
+        ----------
+        name : str
+            Wildcard name ending in exactly one underscore. Reuse this name
+            to constrain multiple occurrences to the same representation.
+        dimension : scalar expression
+            Dimension value or wildcard.
+        index : scalar expression, optional
+            Index value or wildcard. Omit for representation-only syntax.
+
+        Returns
+        -------
+        PortPattern
+            Tagged Symbolica pattern, without constructing a concrete index space.
         """
     @staticmethod
     def dualizable(name: builtins.str, dimension: _ScalarInput, index: typing.Optional[_ScalarInput] = None, *, dual: builtins.bool = False) -> PortPattern:
         r"""
         Match a dualizable representation head.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+        >>> port = PortPattern.dualizable("Dual_", D_, i_)
 
         Parameters
         ----------
@@ -1424,13 +1431,6 @@ class PortPattern(Expression):
         -------
         PortPattern
             Tagged Symbolica pattern, without constructing a concrete index space.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> port = PortPattern.dualizable("Dual_", D_, i_)
         """
 
 @typing.final
@@ -1525,6 +1525,14 @@ class Representation:
         r"""
         Attach an abstract index label to this space.
 
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Slot
+        >>> space = Representation.euc(3)
+        >>> isinstance(space(S("i")), Slot)
+        True
+
         Parameters
         ----------
         aind : int, str, or Expression
@@ -1538,20 +1546,20 @@ class Representation:
         -------
         Slot or Expression
             A typed index, or symbolic syntax for a compound index payload.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import Representation, Slot
-        >>> space = Representation.euc(3)
-        >>> isinstance(space(S("i")), Slot)
-        True
         """
     @typing.overload
     def __call__(self, aind: Expression) -> Expression | Slot:
         r"""
         Attach an abstract index label to this space.
 
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, Slot
+        >>> space = Representation.euc(3)
+        >>> isinstance(space(S("i")), Slot)
+        True
+
         Parameters
         ----------
         aind : int, str, or Expression
@@ -1565,14 +1573,6 @@ class Representation:
         -------
         Slot or Expression
             A typed index, or symbolic syntax for a compound index payload.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import Representation, Slot
-        >>> space = Representation.euc(3)
-        >>> isinstance(space(S("i")), Slot)
-        True
         """
     def _repr_html_(self) -> builtins.str: ...
     def to_html(self) -> builtins.str:
@@ -1595,6 +1595,13 @@ class Representation:
         r"""
         Create or reuse a named index space.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> space = Representation("Flavor", 5, is_self_dual=False)
+        >>> space.dual().dual() == space
+        True
+
         Parameters
         ----------
         name : str
@@ -1611,13 +1618,6 @@ class Representation:
         -------
         Representation
             The requested space, ready to use as an unresolved tensor axis.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> space = Representation("Flavor", 5, is_self_dual=False)
-        >>> space.dual().dual() == space
-        True
         """
     def dual(self) -> Representation:
         r"""
@@ -1639,6 +1639,20 @@ class Representation:
     def slice(self, offset: builtins.int | Expression | str, length: builtins.int | Expression | str) -> Representation:
         r"""
         The same space restricted to ``length`` coordinates starting at ``offset``.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation
+        >>> d, dh = S("slice_docs::d", "slice_docs::dh")
+        >>> full = Representation.mink(d)
+        >>> bar, hat = full.slice(0, 4), full.slice(4, dh)
+        >>> bar == Representation.mink(4)
+        False
+        >>> bar.slice(1, 3) == full.slice(1, 3)
+        True
+        >>> full.slice(0, d) == full
+        True
 
         Parameters
         ----------
@@ -1668,25 +1682,16 @@ class Representation:
         are related by the projection ``TensorExpression.proj``. Metric signs
         follow the root coordinates, so ``Representation.mink(4).slice(1, 3)``
         is the negative-definite spatial subspace.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import Representation
-        >>> d, dh = S("slice_docs::d", "slice_docs::dh")
-        >>> full = Representation.mink(d)
-        >>> bar, hat = full.slice(0, 4), full.slice(4, dh)
-        >>> bar == Representation.mink(4)
-        False
-        >>> bar.slice(1, 3) == full.slice(1, 3)
-        True
-        >>> full.slice(0, d) == full
-        True
         """
     def casimir(self, degree: _ScalarInput = 2) -> Expression:
         r"""
         Construct the degree-dependent Casimir eigenvalue.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> invariant = Representation.cof(3).casimir()
+
         Parameters
         ----------
         degree : scalar expression, default 2
@@ -1697,16 +1702,16 @@ class Representation:
         Expression
             A symbolic scalar invariant; constructing it does not evaluate a
             group-specific formula.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> invariant = Representation.cof(3).casimir()
         """
     def dynkin_index(self, degree: _ScalarInput = 2) -> Expression:
         r"""
         Construct the degree-dependent Dynkin index.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> invariant = Representation.cof(3).dynkin_index()
+
         Parameters
         ----------
         degree : scalar expression, default 2
@@ -1717,15 +1722,15 @@ class Representation:
         Expression
             A symbolic scalar invariant; constructing it does not evaluate a
             group-specific formula.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> invariant = Representation.cof(3).dynkin_index()
         """
     def gram(self, degree: _ScalarInput, other: typing.Optional[Representation] = None) -> Expression:
         r"""
         Construct a Gram invariant for two representations.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> invariant = Representation.cof(3).gram(2)
 
         Parameters
         ----------
@@ -1738,15 +1743,17 @@ class Representation:
         -------
         Expression
             A symbolic Gram invariant, without evaluating a group-specific formula.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> invariant = Representation.cof(3).gram(2)
         """
     def g(self, i: builtins.int | Expression | str, j: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Create the metric with two explicit index labels.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> tensor = Representation.euc(3).g("i", "j")
+        >>> tensor.rank
+        2
 
         Parameters
         ----------
@@ -1763,17 +1770,17 @@ class Representation:
         -----
         Both ports belong to this representation. For a pairing between a space
         and its dual, use ``id`` or ``TensorExpression.g(rep, rep.dual())``.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> tensor = Representation.euc(3).g("i", "j")
-        >>> tensor.rank
-        2
         """
     def flat(self, i: builtins.int | Expression | str, j: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Create the metric map used to lower or raise an index.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> tensor = Representation.euc(3).flat("i", "j")
+        >>> tensor.rank
+        2
 
         Parameters
         ----------
@@ -1790,17 +1797,17 @@ class Representation:
         -----
         Both ports belong to this representation. The flat map accounts for the
         metric signs when identifying vectors and covectors.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> tensor = Representation.euc(3).flat("i", "j")
-        >>> tensor.rank
-        2
         """
     def id(self, i: builtins.int | Expression | str, j: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Create the identity pairing between this space and its dual.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> tensor = Representation.euc(3).id("i", "j")
+        >>> tensor.rank
+        2
 
         Parameters
         ----------
@@ -1816,18 +1823,21 @@ class Representation:
         Notes
         -----
         The first port is in ``self.dual()`` and the second in ``self``.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> tensor = Representation.euc(3).id("i", "j")
-        >>> tensor.rank
-        2
         """
     def proj(self, i: builtins.int | Expression | str, target: Representation, j: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Create the projection or inclusion from this space onto a subspace of
         the same root space, with two explicit index labels.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> spacetime = Representation.mink(4)
+        >>> time, space = spacetime.slice(0, 1), spacetime.slice(1, 3)
+        >>> time.proj("i", space, "j").to_expression() == 0
+        True
+        >>> space.proj("i", space, "j") == space.g("i", "j")
+        True
 
         Parameters
         ----------
@@ -1855,16 +1865,6 @@ class Representation:
         Like ``id``, the first port is in ``self.dual()``, so ``target`` has
         the variance of ``self``. Use
         ``TensorExpression.proj`` to choose both ports or leave them unresolved.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> spacetime = Representation.mink(4)
-        >>> time, space = spacetime.slice(0, 1), spacetime.slice(1, 3)
-        >>> time.proj("i", space, "j").to_expression() == 0
-        True
-        >>> space.proj("i", space, "j") == space.g("i", "j")
-        True
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -1906,6 +1906,13 @@ class Representation:
         r"""
         Create the Dirac bispinor space.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> space = Representation.bis(4)
+        >>> space.dimension == 4
+        True
+
         Parameters
         ----------
         dimension : int, Expression, or str
@@ -1922,18 +1929,18 @@ class Representation:
         -----
         This is the self-dual spinor index space used by the Dirac-matrix helpers.
         Its dimension counts spinor components, not space-time coordinates.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> space = Representation.bis(4)
-        >>> space.dimension == 4
-        True
         """
     @staticmethod
     def euc(dimension: builtins.int | Expression | str) -> Representation:
         r"""
         Create the Euclidean vector space.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> space = Representation.euc(3)
+        >>> space.dimension == 3
+        True
 
         Parameters
         ----------
@@ -1950,18 +1957,18 @@ class Representation:
         Notes
         -----
         The space is self-dual, with positive metric signs on every component.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> space = Representation.euc(3)
-        >>> space.dimension == 3
-        True
         """
     @staticmethod
     def mink(dimension: builtins.int | Expression | str) -> Representation:
         r"""
         Create the Minkowski vector space.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> space = Representation.mink(4)
+        >>> space.dimension == 4
+        True
 
         Parameters
         ----------
@@ -1979,18 +1986,18 @@ class Representation:
         -----
         The space is self-dual, with metric signature (+, -, ..., -).
         Component zero is the time coordinate.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> space = Representation.mink(4)
-        >>> space.dimension == 4
-        True
         """
     @staticmethod
     def cof(dimension: builtins.int | Expression | str) -> Representation:
         r"""
         Create the fundamental color representation.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> space = Representation.cof(3)
+        >>> space.dimension == 3
+        True
 
         Parameters
         ----------
@@ -2008,18 +2015,18 @@ class Representation:
         -----
         For SU(N), the dimension is N. This space pairs with its distinct dual,
         the antifundamental representation.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> space = Representation.cof(3)
-        >>> space.dimension == 3
-        True
         """
     @staticmethod
     def coad(dimension: builtins.int | Expression | str) -> Representation:
         r"""
         Create the adjoint color representation.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> space = Representation.coad(8)
+        >>> space.dimension == 8
+        True
 
         Parameters
         ----------
@@ -2036,18 +2043,18 @@ class Representation:
         Notes
         -----
         For SU(N), pass N**2 - 1 (for example 8 for SU(3)). This space is self-dual.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> space = Representation.coad(8)
-        >>> space.dimension == 8
-        True
         """
     @staticmethod
     def cos(dimension: builtins.int | Expression | str) -> Representation:
         r"""
         Create the sextet color representation.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> space = Representation.cos(6)
+        >>> space.dimension == 6
+        True
 
         Parameters
         ----------
@@ -2064,13 +2071,6 @@ class Representation:
         Notes
         -----
         The SU(3) sextet has dimension 6 and a distinct dual representation.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> space = Representation.cos(6)
-        >>> space.dimension == 6
-        True
         """
 
 @typing.final
@@ -2142,6 +2142,13 @@ class RepresentationName:
         r"""
         Return the sign of the canonical pairing at a component coordinate.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> metric = Representation.mink(4).name
+        >>> [metric.metric_sign(i) for i in range(4)]
+        [1, -1, -1, -1]
+
         Parameters
         ----------
         index : int
@@ -2152,13 +2159,6 @@ class RepresentationName:
         -------
         int
             +1 or -1. In Minkowski space, zero gives +1 and spatial coordinates -1.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> metric = Representation.mink(4).name
-        >>> [metric.metric_sign(i) for i in range(4)]
-        [1, -1, -1, -1]
         """
     def __str__(self) -> builtins.str:
         r"""
@@ -2261,6 +2261,12 @@ class Slot:
         r"""
         Render a compact HTML view of this tensor metadata.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation
+        >>> value = Representation.euc(3)("i")
+        >>> html = value.to_html()
+
         Parameters
         ----------
         settings : DisplaySettings, optional
@@ -2270,12 +2276,6 @@ class Slot:
         -------
         str
             HTML fragment for display in a notebook or page.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation
-        >>> value = Representation.euc(3)("i")
-        >>> html = value.to_html()
         """
     def _repr_latex_(self) -> builtins.str: ...
     def __repr__(self) -> builtins.str:
@@ -2317,6 +2317,14 @@ class Slot:
         r"""
         Create a labeled index in a registered representation.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, Slot
+        >>> space = Representation.euc(3)
+        >>> slot = Slot(space.name.name, 3, "i")
+        >>> slot == space("i")
+        True
+
         Parameters
         ----------
         name : str
@@ -2337,14 +2345,6 @@ class Slot:
         Notes
         -----
         Use ``Representation.euc(3)("i")`` when working with representation objects.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, Slot
-        >>> space = Representation.euc(3)
-        >>> slot = Slot(space.name.name, 3, "i")
-        >>> slot == space("i")
-        True
         """
     def to_expression(self) -> Expression:
         r"""
@@ -2585,6 +2585,16 @@ class Tensor:
         r"""
         Apply a scalar function to component values.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> tensor.map_components(lambda value: value * 2)[1, 0]
+        6.0
+
         Parameters
         ----------
         callback : callable
@@ -2604,16 +2614,6 @@ class Tensor:
         Sparse storage remains sparse when the implicit zero maps to zero.
         If it maps to a nonzero value, the result becomes dense. The implicit
         zero is mapped once; avoid relying on callback invocation counts.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> tensor.map_components(lambda value: value * 2)[1, 0]
-        6.0
         """
     def to_numpy(self) -> numpy.typing.NDArray[numpy.float64] | numpy.typing.NDArray[numpy.complex128]:
         r"""
@@ -2650,6 +2650,16 @@ class Tensor:
         r"""
         Copy a numerical array into a named tensor.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.from_numpy(A, [[1.0, 2.0], [3.0, 4.0]])
+        >>> tensor[1, 0]
+        3.0
+
         Parameters
         ----------
         structure : TensorExpression
@@ -2661,16 +2671,6 @@ class Tensor:
         -------
         Tensor
             Dense tensor with float or complex components.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.from_numpy(A, [[1.0, 2.0], [3.0, 4.0]])
-        >>> tensor[1, 0]
-        3.0
         """
     def evaluator(self, params: typing.Sequence[Expression], functions: typing.Sequence[FunctionDefinition] = [], iterations: builtins.int = 1, cpe_iterations: typing.Optional[builtins.int] = None, n_cores: builtins.int = 4, verbose: builtins.bool = False, jit_compile: builtins.bool = True, direct_translation: builtins.bool = True, jit_direct_translation: builtins.bool = False, jit_optimization_level: builtins.int = 3, jit_options: typing.Mapping[builtins.str, builtins.str] = {}, max_horner_scheme_variables: builtins.int = 500, max_common_pair_cache_entries: builtins.int = 1000000, max_common_pair_distance: builtins.int = 100, horner_use_cpe: builtins.bool = False) -> TensorEvaluator:
         r"""
@@ -2719,17 +2719,6 @@ class Tensor:
         r"""
         Assign a data identity without rewriting the symbolic computation.
 
-        Parameters
-        ----------
-        name : TensorName, str, Expression, or TensorExpression
-            New tensor name. A rank-zero atomic TensorExpression may also supply
-            scalar key arguments, for example TensorName("B")(7).
-
-        Returns
-        -------
-        Tensor
-            A new value with the requested identity and the same axes and components.
-
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -2740,11 +2729,33 @@ class Tensor:
         >>> named = tensor.with_name("named_matrix")
         >>> named.rank
         2
+
+        Parameters
+        ----------
+        name : TensorName, str, Expression, or TensorExpression
+            New tensor name. A rank-zero atomic TensorExpression may also supply
+            scalar key arguments, for example TensorName("B")(7).
+
+        Returns
+        -------
+        Tensor
+            A new value with the requested identity and the same axes and components.
         """
     @staticmethod
     def sparse(structure: TensorExpression, type_info: type) -> Tensor:
         r"""
         Create an initially zero tensor using sparse component storage.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.sparse(A, float)
+        >>> tensor[1, 0] = 3.0
+        >>> tensor[0, 0]
+        0.0
 
         Parameters
         ----------
@@ -2759,6 +2770,11 @@ class Tensor:
         -------
         Tensor
             A zero tensor storing only explicitly populated entries.
+        """
+    @staticmethod
+    def dense(structure: TensorExpression, data: typing.Sequence[Expression | int | builtins.complex | float]) -> Tensor:
+        r"""
+        Store every component of a named tensor.
 
         Examples
         --------
@@ -2766,15 +2782,9 @@ class Tensor:
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.sparse(A, float)
-        >>> tensor[1, 0] = 3.0
-        >>> tensor[0, 0]
-        0.0
-        """
-    @staticmethod
-    def dense(structure: TensorExpression, data: typing.Sequence[Expression | int | builtins.complex | float]) -> Tensor:
-        r"""
-        Store every component of a named tensor.
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> tensor.shape
+        (2, 2)
 
         Parameters
         ----------
@@ -2792,16 +2802,6 @@ class Tensor:
         -------
         Tensor
             A dense component tensor; the input descriptor remains symbolic.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> tensor.shape
-        (2, 2)
         """
     def to_dense(self) -> Tensor:
         r"""
@@ -2877,6 +2877,15 @@ class Tensor:
         r"""
         Produce compact plain-text tensor notation.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> output = tensor.format_tensor()
+
         Parameters
         ----------
         show_dimensions : bool, optional
@@ -2898,6 +2907,10 @@ class Tensor:
         Components follow the current view's logical interface order (the order
         of axes), independently of the canonical structure signature. Large
         static displays show a bounded preview rather than every component.
+        """
+    def to_typst(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
+        r"""
+        Produce static Typst math source.
 
         Examples
         --------
@@ -2906,11 +2919,7 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> output = tensor.format_tensor()
-        """
-    def to_typst(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
-        r"""
-        Produce static Typst math source.
+        >>> output = tensor.to_typst()
 
         Parameters
         ----------
@@ -2935,15 +2944,6 @@ class Tensor:
         static displays show a bounded preview rather than every component.
 
         Static Typst output remains available independently of the HTML explorer.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> output = tensor.to_typst()
         """
     def to_typst_project(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> dict:
         r"""
@@ -2967,6 +2967,15 @@ class Tensor:
     def formatted(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> FormattedOutput:
         r"""
         Create a rich display value for a notebook.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> output = tensor.formatted()
 
         Parameters
         ----------
@@ -2993,6 +3002,10 @@ class Tensor:
 
         Returns ValueError for Typst notation or incomplete MathML. Registered Python
         printer exceptions are logged and decline the override, allowing native fallback.
+        """
+    def to_html(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Render the tensor as an HTML fragment.
 
         Examples
         --------
@@ -3001,11 +3014,7 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> output = tensor.formatted()
-        """
-    def to_html(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
-        r"""
-        Render the tensor as an HTML fragment.
+        >>> output = tensor.to_html()
 
         Parameters
         ----------
@@ -3040,6 +3049,10 @@ class Tensor:
 
         Returns ValueError for Typst notation or incomplete MathML. Registered Python
         printer exceptions are logged and decline the override, allowing native fallback.
+        """
+    def to_svg(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Render static mathematical tensor notation to SVG.
 
         Examples
         --------
@@ -3048,11 +3061,7 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> output = tensor.to_html()
-        """
-    def to_svg(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
-        r"""
-        Render static mathematical tensor notation to SVG.
+        >>> output = tensor.to_svg()
 
         Parameters
         ----------
@@ -3083,15 +3092,6 @@ class Tensor:
         Returns ImportError if optional typst-py is unavailable, or RuntimeError if
         compilation fails. Registered Python printer exceptions are logged and decline
         the override, allowing native fallback.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> output = tensor.to_svg()
         """
     def _repr_html_(self) -> typing.Optional[builtins.str]: ...
     def _repr_latex_(self) -> typing.Optional[builtins.str]: ...
@@ -3145,6 +3145,17 @@ class Tensor:
         r"""
         Assign labels to the unresolved external axes.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> indexed = tensor.index("i", "j")
+        >>> indexed.rank
+        2
+
         Parameters
         ----------
         *indices : int, str, Expression, Slot, or AUTO
@@ -3166,6 +3177,10 @@ class Tensor:
         Notes
         -----
         Existing explicit labels are left in place. Use reindex to replace them.
+        """
+    def reindex(self, *indices: _IndexInput, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorNetwork:
+        r"""
+        Assign labels to all external axes.
 
         Examples
         --------
@@ -3174,13 +3189,9 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> indexed = tensor.index("i", "j")
+        >>> indexed = tensor.reindex("i", "j")
         >>> indexed.rank
         2
-        """
-    def reindex(self, *indices: _IndexInput, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorNetwork:
-        r"""
-        Assign labels to all external axes.
 
         Parameters
         ----------
@@ -3203,6 +3214,10 @@ class Tensor:
         Notes
         -----
         Existing labels are replaced as well as unresolved axes.
+        """
+    def rename_indices(self, mapping: dict[int | str | Expression | Slot, _IndexInput], *, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> Tensor:
+        r"""
+        Rename selected external labels without changing the tensor rank.
 
         Examples
         --------
@@ -3211,13 +3226,9 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> indexed = tensor.reindex("i", "j")
-        >>> indexed.rank
+        >>> indexed = Tensor.dense(A("i", "j"), [1.0, 2.0, 3.0, 4.0])
+        >>> indexed.rename_indices({"i": "k"}).rank
         2
-        """
-    def rename_indices(self, mapping: dict[int | str | Expression | Slot, _IndexInput], *, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> Tensor:
-        r"""
-        Rename selected external labels without changing the tensor rank.
 
         Parameters
         ----------
@@ -3236,6 +3247,10 @@ class Tensor:
         -------
         Tensor
             A new value with renamed axes; the original is unchanged.
+        """
+    def permute_axes(self, axes: typing.Sequence[builtins.int]) -> Tensor:
+        r"""
+        Reorder the external axes in logical component order.
 
         Examples
         --------
@@ -3244,13 +3259,9 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> indexed = Tensor.dense(A("i", "j"), [1.0, 2.0, 3.0, 4.0])
-        >>> indexed.rename_indices({"i": "k"}).rank
-        2
-        """
-    def permute_axes(self, axes: typing.Sequence[builtins.int]) -> Tensor:
-        r"""
-        Reorder the external axes in logical component order.
+        >>> transposed = tensor.permute_axes([1, 0])
+        >>> transposed.shape
+        (2, 2)
 
         Parameters
         ----------
@@ -3267,17 +3278,6 @@ class Tensor:
         Notes
         -----
         This permutes axes; it does not conjugate component values.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> transposed = tensor.permute_axes([1, 0])
-        >>> transposed.shape
-        (2, 2)
         """
     def __copy__(self) -> Tensor:
         r"""
@@ -3302,6 +3302,17 @@ class Tensor:
         r"""
         Assign labels to the unresolved external axes.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> indexed = tensor("i", "j")
+        >>> indexed.rank
+        2
+
         Parameters
         ----------
         *indices : int, str, Expression, Slot, or AUTO
@@ -3323,17 +3334,6 @@ class Tensor:
         Notes
         -----
         Equivalent to ``index(*indices)``.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> indexed = tensor("i", "j")
-        >>> indexed.rank
-        2
         """
     def __neg__(self) -> TensorNetwork:
         r"""
@@ -3357,6 +3357,15 @@ class Tensor:
         r"""
         Add tensors with compatible external interfaces.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> result = tensor + tensor
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -3371,20 +3380,20 @@ class Tensor:
         -----
         Scalar zero acts as the additive identity. Other scalars can be added
         only to rank-zero tensors.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> result = tensor + tensor
         """
     def __radd__(self, lhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
         r"""
         Implement reflected addition.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> result = tensor + tensor
+
         Parameters
         ----------
         lhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -3399,6 +3408,10 @@ class Tensor:
         -----
         Scalar zero acts as the additive identity. Other scalars can be added
         only to rank-zero tensors.
+        """
+    def __sub__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
+        r"""
+        Subtract tensors with compatible external interfaces.
 
         Examples
         --------
@@ -3407,11 +3420,7 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> result = tensor + tensor
-        """
-    def __sub__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
-        r"""
-        Subtract tensors with compatible external interfaces.
+        >>> result = tensor - tensor
 
         Parameters
         ----------
@@ -3427,6 +3436,10 @@ class Tensor:
         -----
         Subtraction requires matching tensor axes; a nonzero scalar cannot
         be subtracted from a tensor with external axes.
+        """
+    def __rsub__(self, lhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
+        r"""
+        Implement reflected subtraction.
 
         Examples
         --------
@@ -3436,10 +3449,6 @@ class Tensor:
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> result = tensor - tensor
-        """
-    def __rsub__(self, lhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
-        r"""
-        Implement reflected subtraction.
 
         Parameters
         ----------
@@ -3455,35 +3464,10 @@ class Tensor:
         -----
         Subtraction requires matching tensor axes; a nonzero scalar cannot
         be subtracted from a tensor with external axes.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> result = tensor - tensor
         """
     def __mul__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
         r"""
         Multiply tensors, contracting unambiguous compatible axes.
-
-        Parameters
-        ----------
-        rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
-            Other operand. Component data are retained in a lazy network.
-
-        Returns
-        -------
-        TensorNetwork
-            New lazy calculation; operands are unchanged.
-
-        Notes
-        -----
-        Matching explicit labels contract. Compatible unresolved axes are
-        paired only when the choice is unambiguous. Use outer(), contract(),
-        or compose() to make the intended pairing explicit.
 
         Examples
         --------
@@ -3493,10 +3477,35 @@ class Tensor:
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> result = tensor * 2
+
+        Parameters
+        ----------
+        rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
+            Other operand. Component data are retained in a lazy network.
+
+        Returns
+        -------
+        TensorNetwork
+            New lazy calculation; operands are unchanged.
+
+        Notes
+        -----
+        Matching explicit labels contract. Compatible unresolved axes are
+        paired only when the choice is unambiguous. Use outer(), contract(),
+        or compose() to make the intended pairing explicit.
         """
     def __rmul__(self, lhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
         r"""
         Implement reflected multiplication.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> result = 2 * tensor
 
         Parameters
         ----------
@@ -3513,6 +3522,10 @@ class Tensor:
         Matching explicit labels contract. Compatible unresolved axes are
         paired only when the choice is unambiguous. Use outer(), contract(),
         or compose() to make the intended pairing explicit.
+        """
+    def __truediv__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
+        r"""
+        Divide tensor components by a scalar expression.
 
         Examples
         --------
@@ -3521,11 +3534,7 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> result = 2 * tensor
-        """
-    def __truediv__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
-        r"""
-        Divide tensor components by a scalar expression.
+        >>> result = tensor / 2
 
         Parameters
         ----------
@@ -3541,6 +3550,10 @@ class Tensor:
         -----
         The denominator must be scalar. For scalar divided by tensor, the
         tensor must also have rank zero.
+        """
+    def __rtruediv__(self, lhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
+        r"""
+        Implement reflected division.
 
         Examples
         --------
@@ -3549,11 +3562,7 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> result = tensor / 2
-        """
-    def __rtruediv__(self, lhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
-        r"""
-        Implement reflected division.
+        >>> result = 2 / TensorExpression(3).to_tensor()
 
         Parameters
         ----------
@@ -3569,6 +3578,10 @@ class Tensor:
         -----
         The denominator must be scalar. For scalar divided by tensor, the
         tensor must also have rank zero.
+        """
+    def outer(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
+        r"""
+        Form an outer product without implicit contractions between the operands.
 
         Examples
         --------
@@ -3577,11 +3590,9 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> result = 2 / TensorExpression(3).to_tensor()
-        """
-    def outer(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
-        r"""
-        Form an outer product without implicit contractions between the operands.
+        >>> product = tensor.outer(tensor)
+        >>> product.rank
+        4
 
         Parameters
         ----------
@@ -3597,6 +3608,10 @@ class Tensor:
         -----
         Use this when compatible unresolved axes should remain independent.
         Choose explicit distinct labels if you need to refer to them separately.
+        """
+    def contract_ports(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], *, left: builtins.int, right: builtins.int) -> TensorNetwork:
+        r"""
+        Contract one chosen pair of axes between two tensors.
 
         Examples
         --------
@@ -3605,13 +3620,9 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> product = tensor.outer(tensor)
-        >>> product.rank
-        4
-        """
-    def contract_ports(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], *, left: builtins.int, right: builtins.int) -> TensorNetwork:
-        r"""
-        Contract one chosen pair of axes between two tensors.
+        >>> contracted = tensor.contract_ports(tensor, left=1, right=0)
+        >>> contracted.rank
+        2
 
         Parameters
         ----------
@@ -3629,6 +3640,10 @@ class Tensor:
         Notes
         -----
         Other axes remain external. Axis numbers refer to ``axes``.
+        """
+    def compose(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], *, left: tuple[builtins.int, builtins.int], right: tuple[builtins.int, builtins.int]) -> TensorNetwork:
+        r"""
+        Multiply two tensors along explicitly selected matrix channels.
 
         Examples
         --------
@@ -3637,13 +3652,9 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> contracted = tensor.contract_ports(tensor, left=1, right=0)
-        >>> contracted.rank
+        >>> product = tensor.compose(tensor, left=(0, 1), right=(0, 1))
+        >>> product.rank
         2
-        """
-    def compose(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], *, left: tuple[builtins.int, builtins.int], right: tuple[builtins.int, builtins.int]) -> TensorNetwork:
-        r"""
-        Multiply two tensors along explicitly selected matrix channels.
 
         Parameters
         ----------
@@ -3658,21 +3669,17 @@ class Tensor:
         -------
         TensorNetwork
             A lazy ordered matrix product retaining component data.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> product = tensor.compose(tensor, left=(0, 1), right=(0, 1))
-        >>> product.rank
-        2
         """
     def dot(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
         r"""
         Contract two rank-one tensors using their representation pairing.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorName, Tensor, TensorNetwork, Representation
+        >>> vector = Tensor.dense(TensorName.vector("dot_v")(Representation.euc(2)), [1.0, 2.0])
+        >>> vector.dot(vector).to_tensor().scalar() == 5
+        True
 
         Parameters
         ----------
@@ -3683,17 +3690,20 @@ class Tensor:
         -------
         TensorNetwork
             A lazy scalar contraction, including the metric signs of the space.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorName, Tensor, TensorNetwork, Representation
-        >>> vector = Tensor.dense(TensorName.vector("dot_v")(Representation.euc(2)), [1.0, 2.0])
-        >>> vector.dot(vector).to_tensor().scalar() == 5
-        True
         """
     def trace(self, *, channel: typing.Optional[tuple[builtins.int, builtins.int]] = None) -> TensorNetwork:
         r"""
         Close a pair of matrix axes on this tensor.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> tensor.trace(channel=(0, 1)).is_scalar
+        True
 
         Parameters
         ----------
@@ -3706,16 +3716,6 @@ class Tensor:
         -------
         TensorNetwork
             The traced tensor; spectator axes remain external.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> tensor.trace(channel=(0, 1)).is_scalar
-        True
         """
     def __iter__(self) -> typing.Iterator[Expression | float | complex]:
         r"""
@@ -3741,6 +3741,18 @@ class Tensor:
         r"""
         Read components in logical row-major order.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> tensor[:, 1]
+        [2.0, 4.0]
+        >>> tensor[-1]
+        4.0
+
         Parameters
         ----------
         item : int, slice, or tuple of int or slice
@@ -3757,24 +3769,24 @@ class Tensor:
         -----
         Coordinates follow axes, the current component view; structure.axes is a canonical signature.
         The canonical storage-axis order is not exposed by component indexing.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> tensor[:, 1]
-        [2.0, 4.0]
-        >>> tensor[-1]
-        4.0
         """
     @typing.overload
     def __getitem__(self, item: typing.Sequence[builtins.int] | builtins.int) -> Expression | builtins.complex | float:
         r"""
         Read components in logical row-major order.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> tensor[:, 1]
+        [2.0, 4.0]
+        >>> tensor[-1]
+        4.0
+
         Parameters
         ----------
         item : int, slice, or tuple of int or slice
@@ -3791,24 +3803,24 @@ class Tensor:
         -----
         Coordinates follow axes, the current component view; structure.axes is a canonical signature.
         The canonical storage-axis order is not exposed by component indexing.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> tensor[:, 1]
-        [2.0, 4.0]
-        >>> tensor[-1]
-        4.0
         """
     @typing.overload
     def __getitem__(self, item: tuple[int | slice, ...]) -> _Components:
         r"""
         Read components in logical row-major order.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> tensor[:, 1]
+        [2.0, 4.0]
+        >>> tensor[-1]
+        4.0
+
         Parameters
         ----------
         item : int, slice, or tuple of int or slice
@@ -3825,6 +3837,10 @@ class Tensor:
         -----
         Coordinates follow axes, the current component view; structure.axes is a canonical signature.
         The canonical storage-axis order is not exposed by component indexing.
+        """
+    def __setitem__(self, item: builtins.int | typing.Sequence[builtins.int], value: Expression | int | builtins.complex | float) -> None:
+        r"""
+        Change one stored component in place.
 
         Examples
         --------
@@ -3833,14 +3849,9 @@ class Tensor:
         >>> A = TensorName("M")(space, space)
         >>> from symbolica.community.tensor import Tensor
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> tensor[:, 1]
-        [2.0, 4.0]
-        >>> tensor[-1]
-        4.0
-        """
-    def __setitem__(self, item: builtins.int | typing.Sequence[builtins.int], value: Expression | int | builtins.complex | float) -> None:
-        r"""
-        Change one stored component in place.
+        >>> tensor[1, 0] = 7.0
+        >>> tensor[1, 0]
+        7.0
 
         Parameters
         ----------
@@ -3860,17 +3871,6 @@ class Tensor:
         -----
         Coordinates follow axes, the current component view; structure.axes is a canonical signature.
         The canonical storage-axis order is not exposed by component indexing.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> tensor[1, 0] = 7.0
-        >>> tensor[1, 0]
-        7.0
         """
 
 @typing.final
@@ -4149,6 +4149,20 @@ class TensorExpression(Expression):
         r"""
         Wrap symbolic algebra as a tensor and check its external axes.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, TensorStructure, Representation
+        >>> zero = TensorExpression(0, structure=TensorStructure([Representation.euc(3)]))
+        >>> zero.rank
+        1
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorName
+        >>> vector = TensorName.vector("v")(Representation.euc(3))
+        >>> label, payload = S("i"), S("edge")(7, 2)
+        >>> raw = vector(label).to_expression().replace(label, payload)
+        >>> TensorExpression(raw, intern="indices").rank
+        1
+
         Parameters
         ----------
         expression : TensorExpression or scalar expression
@@ -4169,25 +4183,26 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             A checked tensor expression, preserving existing metadata where possible.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, TensorStructure, Representation
-        >>> zero = TensorExpression(0, structure=TensorStructure([Representation.euc(3)]))
-        >>> zero.rank
-        1
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorName
-        >>> vector = TensorName.vector("v")(Representation.euc(3))
-        >>> label, payload = S("i"), S("edge")(7, 2)
-        >>> raw = vector(label).to_expression().replace(label, payload)
-        >>> TensorExpression(raw, intern="indices").rank
-        1
         """
     @staticmethod
     def g(rep: Representation | Slot, other: Representation | Slot | None = None) -> TensorExpression:
         r"""
         Construct the metric pairing, optionally with explicit indices.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> r = Representation.mink(4)
+        >>> metric = TensorExpression.g(r("mu"), r("nu"))
+        >>> metric == TensorExpression.g(r)("mu", "nu")
+        True
+        >>> partly_indexed = TensorExpression.g(r("mu"), r)
+        >>> partly_indexed("nu") == metric
+        True
+        >>> f = Representation.cof(3)
+        >>> identity = TensorExpression.g(f("i"), f.dual()("j"))
+        >>> identity.rank
+        2
 
         Parameters
         ----------
@@ -4212,26 +4227,26 @@ class TensorExpression(Expression):
             when their dimensions differ.
         TypeError
             If an argument is not a Representation or Slot.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> r = Representation.mink(4)
-        >>> metric = TensorExpression.g(r("mu"), r("nu"))
-        >>> metric == TensorExpression.g(r)("mu", "nu")
-        True
-        >>> partly_indexed = TensorExpression.g(r("mu"), r)
-        >>> partly_indexed("nu") == metric
-        True
-        >>> f = Representation.cof(3)
-        >>> identity = TensorExpression.g(f("i"), f.dual()("j"))
-        >>> identity.rank
-        2
         """
     @staticmethod
     def proj(rep: Representation | Slot, other: Representation | Slot) -> TensorExpression:
         r"""
         Construct the projection or inclusion between two subspaces of one space.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> d, dh = S("proj_docs::d", "proj_docs::dh")
+        >>> full = Representation.mink(d)
+        >>> bar, hat = full.slice(0, 4), full.slice(4, dh)
+        >>> embedding = TensorExpression.proj(full("mu"), bar("x"))
+        >>> embedding.rank
+        2
+        >>> TensorExpression.proj(bar("x"), hat("y")).to_expression() == 0
+        True
+        >>> TensorExpression.proj(bar("x"), bar("y")) == TensorExpression.g(bar("x"), bar("y"))
+        True
 
         Parameters
         ----------
@@ -4269,26 +4284,18 @@ class TensorExpression(Expression):
         BMHV scheme of ``simplify_algebra`` it embeds the barred
         ``mink(d).slice(0, 4)`` and hatted ``mink(d).slice(4, dh)`` subspaces into
         the full ``mink(d)``.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> d, dh = S("proj_docs::d", "proj_docs::dh")
-        >>> full = Representation.mink(d)
-        >>> bar, hat = full.slice(0, 4), full.slice(4, dh)
-        >>> embedding = TensorExpression.proj(full("mu"), bar("x"))
-        >>> embedding.rank
-        2
-        >>> TensorExpression.proj(bar("x"), hat("y")).to_expression() == 0
-        True
-        >>> TensorExpression.proj(bar("x"), bar("y")) == TensorExpression.g(bar("x"), bar("y"))
-        True
         """
     @staticmethod
     def flat(rep: Representation) -> TensorExpression:
         r"""
         Construct the metric map for raising or lowering an index.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> tensor = TensorExpression.flat(Representation.mink(4))
+        >>> tensor.rank
+        2
 
         Parameters
         ----------
@@ -4304,18 +4311,18 @@ class TensorExpression(Expression):
         Notes
         -----
         This map accounts for the signs in the representation metric.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> tensor = TensorExpression.flat(Representation.mink(4))
-        >>> tensor.rank
-        2
         """
     @staticmethod
     def dirac_gamma(minkowski_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct the Dirac gamma matrices for Clifford algebra.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> tensor = TensorExpression.dirac_gamma(4)
+        >>> tensor.rank
+        3
 
         Parameters
         ----------
@@ -4334,18 +4341,18 @@ class TensorExpression(Expression):
         components on each spinor axis. The anticommutator obeys
         {gamma^mu, gamma^nu} = 2 g^{mu,nu} I. This helper is unrelated to
         the scalar gamma special function. Explicit library matrices are four-dimensional.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> tensor = TensorExpression.dirac_gamma(4)
-        >>> tensor.rank
-        3
         """
     @staticmethod
     def gamma0(spinor_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct the time-component Dirac matrix gamma^0.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> tensor = TensorExpression.gamma0(4)
+        >>> tensor.rank
+        2
 
         Parameters
         ----------
@@ -4362,18 +4369,18 @@ class TensorExpression(Expression):
         -----
         The two axes are spinor row and column. The HEP libraries provide
         four-component matrices in the Weyl basis.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> tensor = TensorExpression.gamma0(4)
-        >>> tensor.rank
-        2
         """
     @staticmethod
     def charge_conjugation(spinor_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct the Dirac charge-conjugation matrix.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> tensor = TensorExpression.charge_conjugation(4)
+        >>> tensor.rank
+        2
 
         Parameters
         ----------
@@ -4390,18 +4397,18 @@ class TensorExpression(Expression):
         -----
         The axes are spinor row and column. The head is antisymmetric.
         The HEP libraries provide the four-component Weyl-basis convention.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> tensor = TensorExpression.charge_conjugation(4)
-        >>> tensor.rank
-        2
         """
     @staticmethod
     def levi_civita(rep: Representation, rank: builtins.int = 4) -> TensorExpression:
         r"""
         Construct the totally antisymmetric Levi-Civita tensor.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> tensor = TensorExpression.levi_civita(Representation.euc(3), rank=3)
+        >>> tensor.rank
+        3
 
         Parameters
         ----------
@@ -4419,13 +4426,6 @@ class TensorExpression(Expression):
         -----
         This constructs symbolic epsilon syntax. It does not populate a component
         library; rank and space dimension need not be equal for symbolic work.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> tensor = TensorExpression.levi_civita(Representation.euc(3), rank=3)
-        >>> tensor.rank
-        3
         """
     def expand_projectors(self) -> TensorExpression:
         r"""
@@ -4452,6 +4452,13 @@ class TensorExpression(Expression):
         r"""
         Construct the Dirac chirality matrix gamma^5.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> tensor = TensorExpression.gamma5(4)
+        >>> tensor.rank
+        2
+
         Parameters
         ----------
         spinor_dimension : int, Expression, or str
@@ -4467,18 +4474,18 @@ class TensorExpression(Expression):
         -----
         The axes are spinor row and column. The HEP libraries provide the
         four-component Weyl-basis chirality matrix.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> tensor = TensorExpression.gamma5(4)
-        >>> tensor.rank
-        2
         """
     @staticmethod
     def larin_axial_current(minkowski_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct a bare Larin axial-current insertion.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> TensorExpression.larin_axial_current(S("D")).rank
+        3
 
         Parameters
         ----------
@@ -4492,18 +4499,18 @@ class TensorExpression(Expression):
             Use ``gamma_scheme="larin"`` to reduce expressions containing the current;
             the lowered Levi-Civita weight follows ``epsilon_convention``.
             Finite axial-current renormalization belongs to the calling calculation.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorExpression
-        >>> TensorExpression.larin_axial_current(S("D")).rank
-        3
         """
     @staticmethod
     def larin_pseudoscalar(minkowski_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct a bare Larin gamma-five insertion with two spinor axes.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> TensorExpression.larin_pseudoscalar(S("D")).rank
+        2
 
         Parameters
         ----------
@@ -4516,34 +4523,11 @@ class TensorExpression(Expression):
             The pseudoscalar insertion, with four components per spinor axis.
             Under ``gamma_scheme="larin"``, the lowered Levi-Civita weight follows
             ``epsilon_convention``.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorExpression
-        >>> TensorExpression.larin_pseudoscalar(S("D")).rank
-        2
         """
     @staticmethod
     def projm(spinor_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct the left-chiral Dirac projector (I - gamma^5)/2.
-
-        Parameters
-        ----------
-        spinor_dimension : int, Expression, or str
-            Number of spinor components.
-
-        Returns
-        -------
-        TensorExpression
-            A rank-2 symbolic tensor with distinct unresolved axes. Call the
-            result with index labels to fill those axes in the order described below.
-
-        Notes
-        -----
-        The two axes are spinor row and column. This is a projector on spinors,
-        not a FactorProjector for permuting tensor factors.
 
         Examples
         --------
@@ -4551,11 +4535,6 @@ class TensorExpression(Expression):
         >>> tensor = TensorExpression.projm(4)
         >>> tensor.rank
         2
-        """
-    @staticmethod
-    def projp(spinor_dimension: builtins.int | Expression | str) -> TensorExpression:
-        r"""
-        Construct the right-chiral Dirac projector (I + gamma^5)/2.
 
         Parameters
         ----------
@@ -4572,6 +4551,11 @@ class TensorExpression(Expression):
         -----
         The two axes are spinor row and column. This is a projector on spinors,
         not a FactorProjector for permuting tensor factors.
+        """
+    @staticmethod
+    def projp(spinor_dimension: builtins.int | Expression | str) -> TensorExpression:
+        r"""
+        Construct the right-chiral Dirac projector (I + gamma^5)/2.
 
         Examples
         --------
@@ -4579,11 +4563,34 @@ class TensorExpression(Expression):
         >>> tensor = TensorExpression.projp(4)
         >>> tensor.rank
         2
+
+        Parameters
+        ----------
+        spinor_dimension : int, Expression, or str
+            Number of spinor components.
+
+        Returns
+        -------
+        TensorExpression
+            A rank-2 symbolic tensor with distinct unresolved axes. Call the
+            result with index labels to fill those axes in the order described below.
+
+        Notes
+        -----
+        The two axes are spinor row and column. This is a projector on spinors,
+        not a FactorProjector for permuting tensor factors.
         """
     @staticmethod
     def sigma(minkowski_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct the antisymmetric Dirac sigma tensor.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> tensor = TensorExpression.sigma(4)
+        >>> tensor.rank
+        4
 
         Parameters
         ----------
@@ -4600,18 +4607,18 @@ class TensorExpression(Expression):
         -----
         The logical axes are (mu, nu, spinor row, spinor column). Both spinor
         axes have dimension four.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> tensor = TensorExpression.sigma(4)
-        >>> tensor.rank
-        4
         """
     @staticmethod
     def color_f(adjoint_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct the antisymmetric color structure constants f^{abc}.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> tensor = TensorExpression.color_f(8)
+        >>> tensor.rank
+        3
 
         Parameters
         ----------
@@ -4628,18 +4635,18 @@ class TensorExpression(Expression):
         -----
         The axes are three adjoint indices (a, b, c). This dimension is the
         number of generators, not the dimension of the fundamental representation.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> tensor = TensorExpression.color_f(8)
-        >>> tensor.rank
-        3
         """
     @staticmethod
     def color_t(adjoint_dimension: builtins.int | Expression | str, fundamental_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct the fundamental color generators T^a.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression, Representation
+        >>> tensor = TensorExpression.color_t(8, 3)
+        >>> tensor.rank
+        3
 
         Parameters
         ----------
@@ -4659,17 +4666,19 @@ class TensorExpression(Expression):
         The axes are (adjoint, fundamental, antifundamental). The HEP libraries
         provide SU(3) generators; symbolic color identities retain representation
         invariants unless their substitution is requested.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression, Representation
-        >>> tensor = TensorExpression.color_t(8, 3)
-        >>> tensor.rank
-        3
         """
     def with_name(self, name: TensorName | builtins.str | Expression | TensorExpression) -> TensorExpression:
         r"""
         Assign a data identity without rewriting the symbolic computation.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> named = A.with_name("named_matrix")
+        >>> named.rank
+        2
 
         Parameters
         ----------
@@ -4681,15 +4690,6 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             A new value with the requested identity and the same axes.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> named = A.with_name("named_matrix")
-        >>> named.rank
-        2
         """
     def __len__(self) -> builtins.int:
         r"""
@@ -4768,6 +4768,15 @@ class TensorExpression(Expression):
         Test whether products and powers are expanded, optionally with respect to var.
         The expression and its tensor interface are unchanged.
 
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> x = S("x")
+        >>> value = TensorExpression((x + 1)**2)
+        >>> assert not value.is_expanded()
+        >>> assert value.expand().is_expanded(x)
+
         Parameters
         ----------
         var : Expression, optional
@@ -4777,15 +4786,6 @@ class TensorExpression(Expression):
         -------
         bool
             True if no further arithmetic distribution is needed for the requested scope.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorExpression
-        >>> x = S("x")
-        >>> value = TensorExpression((x + 1)**2)
-        >>> assert not value.is_expanded()
-        >>> assert value.expand().is_expanded(x)
         """
     def nterms(self) -> builtins.int:
         r"""
@@ -4809,6 +4809,15 @@ class TensorExpression(Expression):
     def replace(self, pattern: TensorRule | list[TensorRule] | _ScalarInput, rhs: typing.Optional[_ReplacementInput] = None, cond: typing.Optional[PatternRestriction | Condition] = None, non_greedy_wildcards: typing.Optional[typing.Sequence[Expression]] = None, min_level: builtins.int = 0, max_level: typing.Optional[builtins.int] = None, level_is_tree_depth: builtins.bool = False, partial: builtins.bool = True, allow_new_wildcards_on_rhs: builtins.bool = False, rhs_cache_size: typing.Optional[builtins.int] = None, repeat: builtins.bool = False, once: builtins.bool = False, bottom_up: builtins.bool = False, nested: builtins.bool = False) -> TensorExpression:
         r"""
         Replace symbolic patterns or apply whole-tensor replacement rules.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorRule
+        >>> A = TensorName("M")(Representation.euc(2))("i")
+        >>> x, y = S("x", "y")
+        >>> assert (x * A).replace(x, y) == y * A
+        >>> assert A.replace(TensorRule(A, 2 * A)) == 2 * A
 
         Parameters
         ----------
@@ -4840,19 +4849,18 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Rewritten value retaining its checked tensor interface and metadata.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorRule
-        >>> A = TensorName("M")(Representation.euc(2))("i")
-        >>> x, y = S("x", "y")
-        >>> assert (x * A).replace(x, y) == y * A
-        >>> assert A.replace(TensorRule(A, 2 * A)) == 2 * A
         """
     def replace_multiple(self, replacements: typing.Sequence[Replacement], repeat: builtins.bool = False, once: builtins.bool = False, bottom_up: builtins.bool = False, nested: builtins.bool = False) -> TensorExpression:
         r"""
         Apply simultaneous Symbolica replacements and validate the resulting tensor.
+
+        Examples
+        --------
+        >>> from symbolica import S, Replacement
+        >>> from symbolica.community.tensor import Representation, TensorName
+        >>> x, y = S("x", "y")
+        >>> A = TensorName("A")(Representation.euc(3))("i")
+        >>> assert (x*A).replace_multiple([Replacement(x, y)]) == y*A
 
         Parameters
         ----------
@@ -4865,18 +4873,19 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Rewritten value preserving ordered ports, metadata, and typed zeros.
-
-        Examples
-        --------
-        >>> from symbolica import S, Replacement
-        >>> from symbolica.community.tensor import Representation, TensorName
-        >>> x, y = S("x", "y")
-        >>> A = TensorName("A")(Representation.euc(3))("i")
-        >>> assert (x*A).replace_multiple([Replacement(x, y)]) == y*A
         """
     def map(self, op: Transformer, n_cores: typing.Optional[builtins.int] = None, stats_to_file: typing.Optional[builtins.str] = None) -> TensorExpression:
         r"""
         Apply a Symbolica Transformer and retain the validated tensor interface.
+
+        Examples
+        --------
+        >>> from symbolica import S, T
+        >>> from symbolica.community.tensor import Representation, TensorName
+        >>> x = S("x")
+        >>> A = TensorName("A")(Representation.euc(3))("i")
+        >>> result = ((x + 1)**2 * A).map(T().expand())
+        >>> assert result == ((x + 1)**2 * A).expand()
 
         Parameters
         ----------
@@ -4891,15 +4900,6 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Transformed expression with its original ordered tensor interface.
-
-        Examples
-        --------
-        >>> from symbolica import S, T
-        >>> from symbolica.community.tensor import Representation, TensorName
-        >>> x = S("x")
-        >>> A = TensorName("A")(Representation.euc(3))("i")
-        >>> result = ((x + 1)**2 * A).map(T().expand())
-        >>> assert result == ((x + 1)**2 * A).expand()
         """
     def derivative(self, x: _ScalarInput) -> TensorExpression:
         r"""
@@ -4907,6 +4907,15 @@ class TensorExpression(Expression):
         Formal derivatives of unknown tensor functions are not supported by the
         network executor. Differentiate their component expressions with
         Tensor.map_components() instead, or supply a TensorName derivative callback.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import Representation, TensorName
+        >>> x = S("x")
+        >>> A = TensorName("A")(Representation.euc(3))("i")
+        >>> assert (x**2 * A).derivative(x) == 2*x*A
+        >>> assert A.derivative(x).rank == A.rank
 
         Parameters
         ----------
@@ -4917,19 +4926,21 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Derivative with the same ordered external ports, even when zero.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import Representation, TensorName
-        >>> x = S("x")
-        >>> A = TensorName("A")(Representation.euc(3))("i")
-        >>> assert (x**2 * A).derivative(x) == 2*x*A
-        >>> assert A.derivative(x).rank == A.rank
         """
     def expand(self, var: typing.Optional[_ScalarInput] = None, via_poly: typing.Optional[builtins.bool] = None) -> TensorExpression:
         r"""
         Distribute scalar products and powers over sums.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica import S
+        >>> x = S("x")
+        >>> expanded = ((x + 1)**2 * A("i", "j")).expand()
+        >>> expanded.rank
+        2
 
         Parameters
         ----------
@@ -4952,22 +4963,20 @@ class TensorExpression(Expression):
         Label unresolved axes before expansion when their identities cannot be
         tracked through a rewritten sum. Expansion can enlarge expressions. Tensor simplifiers
         do not generally require expanding the whole expression first.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica import S
-        >>> x = S("x")
-        >>> expanded = ((x + 1)**2 * A("i", "j")).expand()
-        >>> expanded.rank
-        2
         """
     def factor(self, complex: builtins.bool = False, extension: typing.Optional[typing.Sequence[_ScalarInput]] = None) -> TensorExpression:
         r"""
         Factor scalar algebra while retaining ordered tensor ports and data metadata.
         Tensor leaves are treated as symbolic indeterminates; no tensor identity is applied.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorName, Representation
+        >>> x = S("x")
+        >>> A = TensorName("A")(Representation.euc(3))("i")
+        >>> factored = ((x**2 + 2*x + 1) * A).factor()
+        >>> assert factored == (x + 1)**2 * A
 
         Parameters
         ----------
@@ -4980,15 +4989,6 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Factored expression with the original tensor interface, including typed zeros.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorName, Representation
-        >>> x = S("x")
-        >>> A = TensorName("A")(Representation.euc(3))("i")
-        >>> factored = ((x**2 + 2*x + 1) * A).factor()
-        >>> assert factored == (x + 1)**2 * A
         """
     def expand_num(self) -> TensorExpression:
         r"""
@@ -5013,6 +5013,15 @@ class TensorExpression(Expression):
         r"""
         Collect terms in variables or functions, retaining the tensor interface.
 
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorName, Representation
+        >>> x, y = S("x", "y")
+        >>> A = TensorName("A")(Representation.euc(3))("i")
+        >>> result = (x*A + x*y*A).collect(x)
+        >>> assert result.expand() == (x*(1+y)*A).expand()
+
         Parameters
         ----------
         *x : Expression
@@ -5026,15 +5035,6 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Collected expression with the original interface and metadata.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorName, Representation
-        >>> x, y = S("x", "y")
-        >>> A = TensorName("A")(Representation.euc(3))("i")
-        >>> result = (x*A + x*y*A).collect(x)
-        >>> assert result.expand() == (x*(1+y)*A).expand()
         """
     def collect_num(self) -> TensorExpression:
         r"""
@@ -5094,6 +5094,15 @@ class TensorExpression(Expression):
         r"""
         Collect terms by powers of a variable or calls with the same function head.
 
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorName, Representation
+        >>> x, f = S("x", "f")
+        >>> A = TensorName("A")(Representation.euc(3))("i")
+        >>> result = (f(x)*A + 2*f(x)*A).collect_symbol(f)
+        >>> assert result.expand() == (3*f(x)*A).expand()
+
         Parameters
         ----------
         x : Expression
@@ -5106,19 +5115,18 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Collected expression with the original interface and metadata.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorName, Representation
-        >>> x, f = S("x", "f")
-        >>> A = TensorName("A")(Representation.euc(3))("i")
-        >>> result = (f(x)*A + 2*f(x)*A).collect_symbol(f)
-        >>> assert result.expand() == (3*f(x)*A).expand()
         """
     def collect_horner(self, vars: typing.Optional[typing.Sequence[Expression]] = None) -> TensorExpression:
         r"""
         Rewrite polynomial algebra in Horner form, retaining ordered ports and metadata.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> x, y = S("x", "y")
+        >>> result = TensorExpression(x**2 + x*y).collect_horner([x, y])
+        >>> assert result.to_expression() == x*(x + y)
 
         Parameters
         ----------
@@ -5129,14 +5137,6 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Horner-form expression with the original tensor interface.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorExpression
-        >>> x, y = S("x", "y")
-        >>> result = TensorExpression(x**2 + x*y).collect_horner([x, y])
-        >>> assert result.to_expression() == x*(x + y)
         """
     def together(self) -> TensorExpression:
         r"""
@@ -5177,6 +5177,14 @@ class TensorExpression(Expression):
         r"""
         Decompose scalar denominators into partial fractions, retaining the tensor interface.
 
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorName, Representation
+        >>> x = S("x")
+        >>> A = TensorName("A")(Representation.euc(3))("i")
+        >>> assert (A/(x*(x + 1))).apart(x) == A/x - A/(x + 1)
+
         Parameters
         ----------
         *variables : Expression
@@ -5187,14 +5195,6 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Partial fractions with the original ordered ports and metadata.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorName, Representation
-        >>> x = S("x")
-        >>> A = TensorName("A")(Representation.euc(3))("i")
-        >>> assert (A/(x*(x + 1))).apart(x) == A/x - A/(x + 1)
         """
     def __copy__(self) -> TensorExpression:
         r"""
@@ -5218,6 +5218,14 @@ class TensorExpression(Expression):
         r"""
         Copy the tensor's immutable expression, ordered axes, and data metadata.
 
+        Examples
+        --------
+        >>> import copy
+        >>> from symbolica.community.tensor import Representation, TensorName
+        >>> A = TensorName("A")(Representation.euc(3))
+        >>> zero = 0 * A
+        >>> assert copy.deepcopy(zero).structure == zero.structure
+
         Parameters
         ----------
         memo : dict
@@ -5227,14 +5235,6 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Independent Python wrapper sharing the immutable tensor value.
-
-        Examples
-        --------
-        >>> import copy
-        >>> from symbolica.community.tensor import Representation, TensorName
-        >>> A = TensorName("A")(Representation.euc(3))
-        >>> zero = 0 * A
-        >>> assert copy.deepcopy(zero).structure == zero.structure
         """
     def __reduce__(self) -> typing.NoReturn:
         r"""
@@ -5249,6 +5249,14 @@ class TensorExpression(Expression):
     def with_lorentz_dimension(self, dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Replace four-dimensional Minkowski index spaces by a supplied dimension.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> gamma = TensorExpression.dirac_gamma(4).with_lorentz_dimension(S("D"))
+        >>> gamma.shape[:2]
+        (4, 4)
 
         Parameters
         ----------
@@ -5266,22 +5274,114 @@ class TensorExpression(Expression):
         Spinor and color dimensions, scalar coefficients, and Minkowski spaces
         with dimensions other than four are unchanged. Apply this before performing
         contractions that have already replaced four-dimensional traces by numbers.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorExpression
-        >>> gamma = TensorExpression.dirac_gamma(4).with_lorentz_dimension(S("D"))
-        >>> gamma.shape[:2]
-        (4, 4)
         """
-    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, gamma_scheme: typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']] = None, bmhv_dimension: typing.Optional[Expression] = None, bmhv_hat_dimension: typing.Optional[Expression] = None, bmhv_four_dimensional: typing.Optional[typing.Sequence[Expression]] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, epsilon_convention: typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
+    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, collect_factors: builtins.bool = False, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, gamma_scheme: typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']] = None, bmhv_dimension: typing.Optional[Expression] = None, bmhv_hat_dimension: typing.Optional[Expression] = None, bmhv_four_dimensional: typing.Optional[typing.Sequence[Expression]] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, epsilon_convention: typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
         r"""
         Reduce enabled tensor identities and their required index contractions.
 
         Gamma and color identities are enabled by default; epsilon identities are
         opt-in. The default also completes supported structural contractions, so
         a second contract() call is normally unnecessary. The input is unchanged.
+
+        Examples
+        --------
+        A closed Dirac word evaluates to 4*D even with no additional structural
+        pass. The spinor dimension remains four while the Lorentz dimension is D.
+
+        >>> from symbolica import E, S
+        >>> from symbolica.community import tensor as sp
+        >>> D = S("algebra_docs::D")
+        >>> gamma = sp.TensorExpression.dirac_gamma(4).with_lorentz_dimension(D)
+        >>> word = gamma("a", "b", "mu") * gamma("b", "a", "mu")
+        >>> result = word.simplify_algebra(color=False, contract="none")
+        >>> assert result.to_expression() == 4 * D
+        >>> assert result.reduction_status == sp.ReductionStatus.Complete
+
+        Retain nested identity output when that form is preferable. Both requests
+        represent the same tensor and leave unrelated scalar prefactors factored.
+
+        >>> nested = word.simplify_algebra(color=False, collect_coefficients=False)
+        >>> assert (nested - result).expand().to_expression() == 0
+
+        Color-only reduction with explicit SU(3) invariants gives T^a T^a = 4/3 I.
+        Omit the invariant-substitution option to retain symbolic Casimirs.
+
+        >>> fundamental = sp.Representation.cof(3)
+        >>> identity = sp.TensorExpression.g(fundamental, fundamental.dual())
+        >>> T = sp.TensorExpression.color_t(8, 3)
+        >>> pair = T("a", "i", "j") * T("a", "j", "k")
+        >>> color_only = dict(gamma=False, color=True, contract="none",
+        ...                   color_substitute_cof_dimension_invariants=True)
+        >>> assert pair.simplify_algebra(**color_only) == E("4/3") * identity("i", "k")
+
+        Structural color-delta contraction is independent of color identities.
+        With both identity families disabled, "none" preserves this product;
+        "fully" and a matching "selected" filter produce its dimension.
+
+        >>> cycle = identity("i", "j") * identity("j", "i")
+        >>> structural = dict(gamma=False, color=False)
+        >>> assert cycle.simplify_algebra(**structural, contract="none") == cycle
+        >>> assert cycle.simplify_algebra(**structural).to_expression() == 3
+        >>> selected = cycle.simplify_algebra(**structural, contract="selected",
+        ...                                    representations=[fundamental.name])
+        >>> assert selected.to_expression() == 3
+        >>> assert cycle.simplify_algebra(**structural, contract="selected",
+        ...                               representations=[]) == cycle
+
+        "dots" includes scalar-product notation conversion. Epsilon reduction is
+        separately enabled; here the Euclidean identity epsilon_ijk epsilon_ijk = 6
+        is evaluated without gamma or color identities.
+
+        >>> lorentz = sp.Representation.mink(4)
+        >>> p = sp.TensorName.vector("algebra_docs::p")(lorentz)
+        >>> q = sp.TensorName.vector("algebra_docs::q")(lorentz)
+        >>> dotted = (p("mu") * q("mu")).simplify_algebra(**structural, contract="dots")
+        >>> assert dotted == sp.dot(p, q)
+        >>> epsilon = sp.TensorExpression.levi_civita(sp.Representation.euc(3), rank=3)
+        >>> product = epsilon("i", "j", "k") * epsilon("i", "j", "k")
+        >>> assert product.simplify_algebra(**structural, epsilon=True).to_expression() == 6
+
+        collect_factors=True groups the reduced terms by their common factors.
+
+        >>> x, y = S("algebra_docs::x"), S("algebra_docs::y")
+        >>> summed = (x * p("mu") + y * p("mu")) * q("mu")
+        >>> dots = dict(structural, contract="dots")
+        >>> grouped = summed.simplify_algebra(**dots, collect_factors=True)
+        >>> assert grouped == (x + y) * sp.dot(p, q)
+        >>> assert (grouped - summed.simplify_algebra(**dots)).expand().to_expression() == 0
+
+        Minimal contraction leaves a product of tensor sums exact and factorized.
+        It can report Complete even though full contraction would do more work.
+        The equivalent structural-only request is contract(expand=False).
+
+        >>> metric = sp.TensorExpression.g(lorentz)
+        >>> A = sp.TensorName("algebra_docs::A")(lorentz, lorentz)
+        >>> factored = (metric("mu", "nu") + A("mu", "nu")) * (p("mu") + q("mu"))
+        >>> minimal = factored.simplify_algebra(**structural, contract="minimal")
+        >>> assert minimal == factored
+        >>> assert minimal.reduction_status == sp.ReductionStatus.Complete
+        >>> assert minimal == factored.contract(expand=False)
+        >>> assert minimal != factored.contract()
+
+        An explicit limit preserves the exact remaining expression. Continue by
+        calling the same operation without a limit; no manual expansion is needed.
+
+        >>> pending = cycle.simplify_algebra(**structural, max_steps_per_domain=0)
+        >>> assert pending.reduction_status == sp.ReductionStatus.Capped
+        >>> assert pending == cycle
+        >>> assert pending.simplify_algebra(**structural).to_expression() == 3
+
+        In the BMHV scheme the hatted subspace is the slice
+        mink(d).slice(4, dh), and gamma5 commutes with hatted gammas, so
+        tr(gamma5 ghat^mu gamma5 ghat^nu) = +4 ghat^(mu nu).
+
+        >>> d, dh = S("algebra_docs::d"), S("algebra_docs::dh")
+        >>> hat = sp.Representation.mink(d).slice(4, dh)
+        >>> ghat = sp.TensorExpression.dirac_gamma(hat.dimension)
+        >>> g5 = sp.TensorExpression.gamma5(4)
+        >>> word = g5("a", "b") * ghat("b", "c", "mu") * g5("c", "e") * ghat("e", "a", "nu")
+        >>> bmhv = dict(color=False, gamma_scheme="bmhv", bmhv_dimension=d, bmhv_hat_dimension=dh)
+        >>> assert word.simplify_algebra(**bmhv) == 4 * sp.TensorExpression.g(hat)("mu", "nu")
 
         Parameters
         ----------
@@ -5331,6 +5431,17 @@ class TensorExpression(Expression):
             existing coefficient normalization. This is not global expansion:
             unrelated input sums and scalar prefactors remain factorized. It neither
             expands free Dirac traces nor reverses simplification already performed.
+        collect_factors : bool, default False
+            Pull common factors out of the sums of the reduced result, as
+            collect_factors() does, retaining the tensor interface and
+            reduction_status. Identity and contraction passes still work on the
+            uncollected intermediate expressions: this changes the form of the
+            result, not the reduction. A pair which an enclosing factor also
+            writes takes a fresh dummy, and tensor-bearing powers stay whole.
+            Rerunning the same request on a collected result which reported
+            Complete reports Complete without expanding it again. A Capped or
+            Deferred result is not complete: a rerun under the same budget may
+            still report Capped.
         gamma_output : {"reduced", "chains"}, optional
             Defaults to "reduced": apply supported Clifford and trace identities.
             "chains" collects Dirac chains/traces without Clifford reduction or
@@ -5489,97 +5600,6 @@ class TensorExpression(Expression):
         to_dots : Change surviving scalar-product notation without contracting indices.
         expand : Explicit arithmetic distribution.
         undo_trace : Unfold an existing trace without evaluating it.
-
-        Examples
-        --------
-        A closed Dirac word evaluates to 4*D even with no additional structural
-        pass. The spinor dimension remains four while the Lorentz dimension is D.
-
-        >>> from symbolica import E, S
-        >>> from symbolica.community import tensor as sp
-        >>> D = S("algebra_docs::D")
-        >>> gamma = sp.TensorExpression.dirac_gamma(4).with_lorentz_dimension(D)
-        >>> word = gamma("a", "b", "mu") * gamma("b", "a", "mu")
-        >>> result = word.simplify_algebra(color=False, contract="none")
-        >>> assert result.to_expression() == 4 * D
-        >>> assert result.reduction_status == sp.ReductionStatus.Complete
-
-        Retain nested identity output when that form is preferable. Both requests
-        represent the same tensor and leave unrelated scalar prefactors factored.
-
-        >>> nested = word.simplify_algebra(color=False, collect_coefficients=False)
-        >>> assert (nested - result).expand().to_expression() == 0
-
-        Color-only reduction with explicit SU(3) invariants gives T^a T^a = 4/3 I.
-        Omit the invariant-substitution option to retain symbolic Casimirs.
-
-        >>> fundamental = sp.Representation.cof(3)
-        >>> identity = sp.TensorExpression.g(fundamental, fundamental.dual())
-        >>> T = sp.TensorExpression.color_t(8, 3)
-        >>> pair = T("a", "i", "j") * T("a", "j", "k")
-        >>> color_only = dict(gamma=False, color=True, contract="none",
-        ...                   color_substitute_cof_dimension_invariants=True)
-        >>> assert pair.simplify_algebra(**color_only) == E("4/3") * identity("i", "k")
-
-        Structural color-delta contraction is independent of color identities.
-        With both identity families disabled, "none" preserves this product;
-        "fully" and a matching "selected" filter produce its dimension.
-
-        >>> cycle = identity("i", "j") * identity("j", "i")
-        >>> structural = dict(gamma=False, color=False)
-        >>> assert cycle.simplify_algebra(**structural, contract="none") == cycle
-        >>> assert cycle.simplify_algebra(**structural).to_expression() == 3
-        >>> selected = cycle.simplify_algebra(**structural, contract="selected",
-        ...                                    representations=[fundamental.name])
-        >>> assert selected.to_expression() == 3
-        >>> assert cycle.simplify_algebra(**structural, contract="selected",
-        ...                               representations=[]) == cycle
-
-        "dots" includes scalar-product notation conversion. Epsilon reduction is
-        separately enabled; here the Euclidean identity epsilon_ijk epsilon_ijk = 6
-        is evaluated without gamma or color identities.
-
-        >>> lorentz = sp.Representation.mink(4)
-        >>> p = sp.TensorName.vector("algebra_docs::p")(lorentz)
-        >>> q = sp.TensorName.vector("algebra_docs::q")(lorentz)
-        >>> dotted = (p("mu") * q("mu")).simplify_algebra(**structural, contract="dots")
-        >>> assert dotted == sp.dot(p, q)
-        >>> epsilon = sp.TensorExpression.levi_civita(sp.Representation.euc(3), rank=3)
-        >>> product = epsilon("i", "j", "k") * epsilon("i", "j", "k")
-        >>> assert product.simplify_algebra(**structural, epsilon=True).to_expression() == 6
-
-        Minimal contraction leaves a product of tensor sums exact and factorized.
-        It can report Complete even though full contraction would do more work.
-        The equivalent structural-only request is contract(expand=False).
-
-        >>> metric = sp.TensorExpression.g(lorentz)
-        >>> A = sp.TensorName("algebra_docs::A")(lorentz, lorentz)
-        >>> factored = (metric("mu", "nu") + A("mu", "nu")) * (p("mu") + q("mu"))
-        >>> minimal = factored.simplify_algebra(**structural, contract="minimal")
-        >>> assert minimal == factored
-        >>> assert minimal.reduction_status == sp.ReductionStatus.Complete
-        >>> assert minimal == factored.contract(expand=False)
-        >>> assert minimal != factored.contract()
-
-        An explicit limit preserves the exact remaining expression. Continue by
-        calling the same operation without a limit; no manual expansion is needed.
-
-        >>> pending = cycle.simplify_algebra(**structural, max_steps_per_domain=0)
-        >>> assert pending.reduction_status == sp.ReductionStatus.Capped
-        >>> assert pending == cycle
-        >>> assert pending.simplify_algebra(**structural).to_expression() == 3
-
-        In the BMHV scheme the hatted subspace is the slice
-        mink(d).slice(4, dh), and gamma5 commutes with hatted gammas, so
-        tr(gamma5 ghat^mu gamma5 ghat^nu) = +4 ghat^(mu nu).
-
-        >>> d, dh = S("algebra_docs::d"), S("algebra_docs::dh")
-        >>> hat = sp.Representation.mink(d).slice(4, dh)
-        >>> ghat = sp.TensorExpression.dirac_gamma(hat.dimension)
-        >>> g5 = sp.TensorExpression.gamma5(4)
-        >>> word = g5("a", "b") * ghat("b", "c", "mu") * g5("c", "e") * ghat("e", "a", "nu")
-        >>> bmhv = dict(color=False, gamma_scheme="bmhv", bmhv_dimension=d, bmhv_hat_dimension=dh)
-        >>> assert word.simplify_algebra(**bmhv) == 4 * sp.TensorExpression.g(hat)("mu", "nu")
         """
     def bmhv_physical_projection(self, dimension: Expression, hat_dimension: Expression) -> TensorExpression:
         r"""
@@ -5593,6 +5613,17 @@ class TensorExpression(Expression):
         becomes the native mink(4): the result no longer refers to the full
         space. The scalars d and dh are kept: dh from closed hatted cycles (the
         evanescent tag) survives the projection.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community import tensor as sp
+        >>> d, dh = S("projection_docs::d"), S("projection_docs::dh")
+        >>> full = sp.Representation.mink(d)
+        >>> four = sp.TensorExpression.g(sp.Representation.mink(4))("mu", "nu")
+        >>> for space in (full, full.slice(0, 4)):
+        ...     metric = sp.TensorExpression.g(space)("mu", "nu")
+        ...     assert (dh * metric).bmhv_physical_projection(d, dh) == dh * four
 
         Parameters
         ----------
@@ -5611,21 +5642,20 @@ class TensorExpression(Expression):
             A full or hatted index is still summed: the projection does not commute
             with contractions, so reduce the expression first. Also raised for
             dimensions that are not two different single symbols.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community import tensor as sp
-        >>> d, dh = S("projection_docs::d"), S("projection_docs::dh")
-        >>> full = sp.Representation.mink(d)
-        >>> four = sp.TensorExpression.g(sp.Representation.mink(4))("mu", "nu")
-        >>> for space in (full, full.slice(0, 4)):
-        ...     metric = sp.TensorExpression.g(space)("mu", "nu")
-        ...     assert (dh * metric).bmhv_physical_projection(d, dh) == dh * four
         """
     def wrap_indices(self, header: Expression, *, dummies_only: builtins.bool = False) -> TensorExpression:
         r"""
         Give explicit indices a scope that separates them from other copies.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica import S
+        >>> scoped = A("i", "j").wrap_indices(S("bra"))
+        >>> scoped.rank
+        2
 
         Parameters
         ----------
@@ -5644,16 +5674,6 @@ class TensorExpression(Expression):
         Applying the same outer scope twice is idempotent; different scopes nest.
         Alphabet display uses primed labels for scoped copies. This is useful when
         multiplying independently summed expressions or an amplitude and its adjoint.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica import S
-        >>> scoped = A("i", "j").wrap_indices(S("bra"))
-        >>> scoped.rank
-        2
         """
     def list_dangling(self) -> builtins.list[Expression]:
         r"""
@@ -5752,6 +5772,13 @@ class TensorExpression(Expression):
         r"""
         Construct the Dirac adjoint of a spinor tensor expression.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorName, Representation
+        >>> spinor = TensorName("psi")(Representation.bis(4)("a"))
+        >>> spinor.dirac_adjoint().rank
+        1
+
         Parameters
         ----------
         preserve_indices : bool, default False
@@ -5774,13 +5801,6 @@ class TensorExpression(Expression):
         The expression must use the registered Dirac representation and tensor
         forms. This operation is specialized to Dirac spinors; it is not an ordinary
         transpose of arbitrary tensor components.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorName, Representation
-        >>> spinor = TensorName("psi")(Representation.bis(4)("a"))
-        >>> spinor.dirac_adjoint().rank
-        1
         """
     def to_dots(self) -> TensorExpression:
         r"""
@@ -5872,6 +5892,15 @@ class TensorExpression(Expression):
         r"""
         Build an executable network for this symbolic tensor.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> network = A.to_network()
+        >>> network.rank
+        2
+
         Parameters
         ----------
         library : TensorLibrary, optional
@@ -5883,19 +5912,18 @@ class TensorExpression(Expression):
         TensorNetwork
             A new network with the same external axes. Construction does not
             execute its contractions.
+        """
+    def to_tensor(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None) -> Tensor:
+        r"""
+        Evaluate this expression and return its components.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> network = A.to_network()
-        >>> network.rank
-        2
-        """
-    def to_tensor(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None) -> Tensor:
-        r"""
-        Evaluate this expression and return its components.
+        >>> A.to_tensor().shape
+        (2, 2)
 
         Parameters
         ----------
@@ -5914,18 +5942,18 @@ class TensorExpression(Expression):
         Notes
         -----
         The original expression and the supplied libraries are unchanged.
+        """
+    def components(self, library: typing.Optional[TensorLibrary] = None) -> builtins.list[Expression | builtins.complex | builtins.float]:
+        r"""
+        Evaluate this tensor and return its flat component list.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> A.to_tensor().shape
-        (2, 2)
-        """
-    def components(self, library: typing.Optional[TensorLibrary] = None) -> builtins.list[Expression | builtins.complex | builtins.float]:
-        r"""
-        Evaluate this tensor and return its flat component list.
+        >>> len(A.components())
+        4
 
         Parameters
         ----------
@@ -5943,18 +5971,19 @@ class TensorExpression(Expression):
         -----
         Unregistered tensors receive symbolic components. Relabeling abstract
         indices does not change those component identities.
+        """
+    def index(self, *indices: _IndexInput, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorExpression:
+        r"""
+        Assign labels to the unresolved external axes.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> len(A.components())
-        4
-        """
-    def index(self, *indices: _IndexInput, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorExpression:
-        r"""
-        Assign labels to the unresolved external axes.
+        >>> indexed = A.index("i", "j")
+        >>> indexed.rank
+        2
 
         Parameters
         ----------
@@ -5977,19 +6006,19 @@ class TensorExpression(Expression):
         Notes
         -----
         Existing explicit labels are left in place. Use reindex to replace them.
+        """
+    def reindex(self, *indices: _IndexInput, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorExpression:
+        r"""
+        Assign labels to all external axes.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> indexed = A.index("i", "j")
+        >>> indexed = A.reindex("i", "j")
         >>> indexed.rank
         2
-        """
-    def reindex(self, *indices: _IndexInput, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorExpression:
-        r"""
-        Assign labels to all external axes.
 
         Parameters
         ----------
@@ -6012,19 +6041,20 @@ class TensorExpression(Expression):
         Notes
         -----
         Existing labels are replaced as well as unresolved axes.
+        """
+    def rename_indices(self, mapping: dict[int | str | Expression | Slot, _IndexInput], *, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorExpression:
+        r"""
+        Rename selected external labels without changing the tensor rank.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> indexed = A.reindex("i", "j")
-        >>> indexed.rank
+        >>> indexed = A.index("i", "j")
+        >>> renamed = indexed.rename_indices({"i": "k"})
+        >>> renamed.rank
         2
-        """
-    def rename_indices(self, mapping: dict[int | str | Expression | Slot, _IndexInput], *, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorExpression:
-        r"""
-        Rename selected external labels without changing the tensor rank.
 
         Parameters
         ----------
@@ -6043,20 +6073,19 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             A new value with renamed axes; the original is unchanged.
+        """
+    def permute_axes(self, axes: typing.Sequence[builtins.int]) -> TensorExpression:
+        r"""
+        Reorder the external axes in logical component order.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> indexed = A.index("i", "j")
-        >>> renamed = indexed.rename_indices({"i": "k"})
-        >>> renamed.rank
-        2
-        """
-    def permute_axes(self, axes: typing.Sequence[builtins.int]) -> TensorExpression:
-        r"""
-        Reorder the external axes in logical component order.
+        >>> transposed = A.permute_axes([1, 0])
+        >>> transposed.shape
+        (2, 2)
 
         Parameters
         ----------
@@ -6072,19 +6101,19 @@ class TensorExpression(Expression):
         Notes
         -----
         This permutes axes; it does not conjugate component values.
+        """
+    def __call__(self, *indices: _IndexInput, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorExpression:  # type: ignore[override]  # ty: ignore[invalid-method-override]
+        r"""
+        Assign labels to the unresolved external axes.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> transposed = A.permute_axes([1, 0])
-        >>> transposed.shape
-        (2, 2)
-        """
-    def __call__(self, *indices: _IndexInput, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorExpression:  # type: ignore[override]  # ty: ignore[invalid-method-override]
-        r"""
-        Assign labels to the unresolved external axes.
+        >>> indexed = A("i", "j")
+        >>> indexed.rank
+        2
 
         Parameters
         ----------
@@ -6107,15 +6136,6 @@ class TensorExpression(Expression):
         Notes
         -----
         Equivalent to ``index(*indices)``.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> indexed = A("i", "j")
-        >>> indexed.rank
-        2
         """
     def __neg__(self) -> TensorExpression:
         r"""
@@ -6137,6 +6157,13 @@ class TensorExpression(Expression):
         r"""
         Raise tensor algebra to a scalar power.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> squared = TensorExpression(3)**2
+        >>> squared.to_expression() == 9
+        True
+
         Parameters
         ----------
         exponent : TensorExpression or scalar expression
@@ -6150,17 +6177,17 @@ class TensorExpression(Expression):
             Powered tensor expression. A non-scalar base requires a nonnegative
             integer exponent and uses repeated tensor multiplication, including
             its contraction and ambiguity rules. This is not an elementwise power.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression
-        >>> squared = TensorExpression(3)**2
-        >>> squared.to_expression() == 9
-        True
         """
     def __rpow__(self, base: TensorExpression | _ScalarInput, modulo: typing.Optional[typing.Any] = None) -> TensorExpression:
         r"""
         Use a scalar tensor expression as an exponent.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> result = 2**TensorExpression(3)
+        >>> result.to_expression() == 8
+        True
 
         Parameters
         ----------
@@ -6173,13 +6200,6 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             Scalar power with a checked tensor interface.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression
-        >>> result = 2**TensorExpression(3)
-        >>> result.to_expression() == 8
-        True
         """
     def __eq__(self, other: typing.Any) -> builtins.bool:
         r"""
@@ -6246,6 +6266,79 @@ class TensorExpression(Expression):
         substitute vectors into compatible ports; form scalar products; and collect
         ordered matrix chains and unevaluated traces. Matrix order and orientation
         are preserved. The input is unchanged.
+
+        Examples
+        --------
+        A metric relabels a vector. A Lorentz-only filter also permits a metric to
+        enter a gamma matrix without touching its two spinor ports.
+
+        >>> from symbolica import S
+        >>> from symbolica.community import tensor as sp
+        >>> lorentz = sp.Representation.mink(4)
+        >>> metric = sp.TensorExpression.g(lorentz)
+        >>> p = sp.TensorName.vector("contract_docs::p")(lorentz)
+        >>> source = metric("mu", "nu") * p("nu")
+        >>> assert source.contract() == p("mu")
+        >>> gamma = sp.TensorExpression.dirac_gamma(4)
+        >>> mixed = gamma("a", "b", "nu") * metric("mu", "nu")
+        >>> assert mixed.contract(representations=[lorentz]) == gamma("a", "b", "mu")
+
+        Trace collection and trace evaluation are separate operations. The collected
+        trace represents the same tensor as 4*g(mu,nu), but contract() leaves it
+        unevaluated. Unfolding and contracting it recovers the collected notation.
+
+        >>> word = gamma("a", "b", "mu") * gamma("b", "a", "nu")
+        >>> collected = word.contract()
+        >>> assert collected.simplify_algebra(color=False) == 4 * metric("mu", "nu")
+        >>> assert collected.undo_trace().undo_chain().contract() == collected
+        >>> uncollected = word.contract(collect_traces=False)
+        >>> assert uncollected.contract() == collected
+
+        A supplied spinor remains attached when collecting an open gamma word.
+        Only the unresolved spinor slot remains an external axis.
+
+        >>> spinor = sp.Representation.bis(4)
+        >>> psi = sp.TensorName.vector("contract_docs::psi")(spinor)
+        >>> word = psi("a") * gamma("a", "b", "mu") * p("mu") * gamma("b", sp.AUTO, "nu") * p("nu")
+        >>> collected = word.contract()
+        >>> assert collected.rank == 1
+        >>> assert collected.contract() == collected
+
+        A closed color delta gives N_c without any color-algebra identity. An empty
+        filter retains this product, and an unrelated scalar power remains factored.
+
+        >>> Nc = S("contract_docs::Nc")
+        >>> fundamental = sp.Representation.cof(Nc)
+        >>> delta = sp.TensorExpression.g(fundamental, fundamental.dual())
+        >>> cycle = delta("i", "j") * delta("j", "i")
+        >>> assert cycle.contract().to_expression() == Nc
+        >>> assert cycle.contract(representations=[]) == cycle
+        >>> x, y = S("contract_docs::x", "contract_docs::y")
+        >>> assert ((x + y)**8 * cycle).contract().to_expression() == (x + y)**8 * Nc
+
+        Minimal contraction still relabels ports through a sum. It leaves products
+        of independent tensor sums factorized instead of enumerating their pairings.
+
+        >>> q = sp.TensorName.vector("contract_docs::q")(lorentz)
+        >>> A = sp.TensorName("contract_docs::A")(lorentz, lorentz)
+        >>> relabel = metric("mu", "nu") * (p("nu") + q("nu"))
+        >>> assert relabel != p("mu") + q("mu")
+        >>> assert relabel.contract(expand=False) == p("mu") + q("mu")
+        >>> product = (metric("mu", "nu") + A("mu", "nu")) * (p("mu") + q("mu"))
+        >>> minimal = product.contract(expand=False)
+        >>> assert minimal == product
+        >>> assert minimal.reduction_status == sp.ReductionStatus.Complete
+        >>> full = product.contract()
+        >>> assert minimal != full
+        >>> assert minimal.contract() == full
+
+        An explicit zero limit retains eligible work exactly. Continuing without
+        that limit completes it, while the original input remains available.
+
+        >>> pending = cycle.contract(max_steps_per_domain=0)
+        >>> assert pending.reduction_status == sp.ReductionStatus.Capped
+        >>> assert pending == cycle
+        >>> assert pending.contract().to_expression() == Nc
 
         Parameters
         ----------
@@ -6354,83 +6447,18 @@ class TensorExpression(Expression):
         to_dots : Scalar-product notation conversion without index contraction.
         undo_trace : Turn trace notation into a closed indexed chain.
         expand : Explicit arithmetic distribution.
-
-        Examples
-        --------
-        A metric relabels a vector. A Lorentz-only filter also permits a metric to
-        enter a gamma matrix without touching its two spinor ports.
-
-        >>> from symbolica import S
-        >>> from symbolica.community import tensor as sp
-        >>> lorentz = sp.Representation.mink(4)
-        >>> metric = sp.TensorExpression.g(lorentz)
-        >>> p = sp.TensorName.vector("contract_docs::p")(lorentz)
-        >>> source = metric("mu", "nu") * p("nu")
-        >>> assert source.contract() == p("mu")
-        >>> gamma = sp.TensorExpression.dirac_gamma(4)
-        >>> mixed = gamma("a", "b", "nu") * metric("mu", "nu")
-        >>> assert mixed.contract(representations=[lorentz]) == gamma("a", "b", "mu")
-
-        Trace collection and trace evaluation are separate operations. The collected
-        trace represents the same tensor as 4*g(mu,nu), but contract() leaves it
-        unevaluated. Unfolding and contracting it recovers the collected notation.
-
-        >>> word = gamma("a", "b", "mu") * gamma("b", "a", "nu")
-        >>> collected = word.contract()
-        >>> assert collected.simplify_algebra(color=False) == 4 * metric("mu", "nu")
-        >>> assert collected.undo_trace().undo_chain().contract() == collected
-        >>> uncollected = word.contract(collect_traces=False)
-        >>> assert uncollected.contract() == collected
-
-        A supplied spinor remains attached when collecting an open gamma word.
-        Only the unresolved spinor slot remains an external axis.
-
-        >>> spinor = sp.Representation.bis(4)
-        >>> psi = sp.TensorName.vector("contract_docs::psi")(spinor)
-        >>> word = psi("a") * gamma("a", "b", "mu") * p("mu") * gamma("b", sp.AUTO, "nu") * p("nu")
-        >>> collected = word.contract()
-        >>> assert collected.rank == 1
-        >>> assert collected.contract() == collected
-
-        A closed color delta gives N_c without any color-algebra identity. An empty
-        filter retains this product, and an unrelated scalar power remains factored.
-
-        >>> Nc = S("contract_docs::Nc")
-        >>> fundamental = sp.Representation.cof(Nc)
-        >>> delta = sp.TensorExpression.g(fundamental, fundamental.dual())
-        >>> cycle = delta("i", "j") * delta("j", "i")
-        >>> assert cycle.contract().to_expression() == Nc
-        >>> assert cycle.contract(representations=[]) == cycle
-        >>> x, y = S("contract_docs::x", "contract_docs::y")
-        >>> assert ((x + y)**8 * cycle).contract().to_expression() == (x + y)**8 * Nc
-
-        Minimal contraction still relabels ports through a sum. It leaves products
-        of independent tensor sums factorized instead of enumerating their pairings.
-
-        >>> q = sp.TensorName.vector("contract_docs::q")(lorentz)
-        >>> A = sp.TensorName("contract_docs::A")(lorentz, lorentz)
-        >>> relabel = metric("mu", "nu") * (p("nu") + q("nu"))
-        >>> assert relabel != p("mu") + q("mu")
-        >>> assert relabel.contract(expand=False) == p("mu") + q("mu")
-        >>> product = (metric("mu", "nu") + A("mu", "nu")) * (p("mu") + q("mu"))
-        >>> minimal = product.contract(expand=False)
-        >>> assert minimal == product
-        >>> assert minimal.reduction_status == sp.ReductionStatus.Complete
-        >>> full = product.contract()
-        >>> assert minimal != full
-        >>> assert minimal.contract() == full
-
-        An explicit zero limit retains eligible work exactly. Continuing without
-        that limit completes it, while the original input remains available.
-
-        >>> pending = cycle.contract(max_steps_per_domain=0)
-        >>> assert pending.reduction_status == sp.ReductionStatus.Capped
-        >>> assert pending == cycle
-        >>> assert pending.contract().to_expression() == Nc
         """
     def trace(self, *, channel: typing.Optional[tuple[builtins.int, builtins.int]] = None, cyclic: typing.Optional[builtins.bool] = None, reading_point: typing.Optional[builtins.int] = None) -> TensorExpression:
         r"""
         Close a pair of matrix axes on this tensor.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> A.trace(channel=(0, 1)).is_scalar
+        True
 
         Parameters
         ----------
@@ -6451,18 +6479,17 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             The traced tensor; spectator axes remain external.
+        """
+    def format_tensor(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
+        r"""
+        Produce compact plain-text tensor notation.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> A.trace(channel=(0, 1)).is_scalar
-        True
-        """
-    def format_tensor(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
-        r"""
-        Produce compact plain-text tensor notation.
+        >>> output = A.format_tensor()
 
         Parameters
         ----------
@@ -6481,17 +6508,17 @@ class TensorExpression(Expression):
         -----
         Only ports layout and default spacing are supported in this source
         format. Use to_html() or to_svg() for other layouts and custom gaps.
+        """
+    def to_latex(self, max_line_length: typing.Optional[builtins.int] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
+        r"""
+        Produce LaTeX for the symbolic tensor expression.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> output = A.format_tensor()
-        """
-    def to_latex(self, max_line_length: typing.Optional[builtins.int] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
-        r"""
-        Produce LaTeX for the symbolic tensor expression.
+        >>> source = A.to_latex()
 
         Parameters
         ----------
@@ -6505,17 +6532,17 @@ class TensorExpression(Expression):
         -------
         str
             LaTeX tensor notation, including the enclosing math delimiters.
+        """
+    def to_typst(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:  # type: ignore[override]  # ty: ignore[invalid-method-override]
+        r"""
+        Produce static Typst math source.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> source = A.to_latex()
-        """
-    def to_typst(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:  # type: ignore[override]  # ty: ignore[invalid-method-override]
-        r"""
-        Produce static Typst math source.
+        >>> output = A.to_typst()
 
         Parameters
         ----------
@@ -6536,17 +6563,15 @@ class TensorExpression(Expression):
         format. Use to_html() or to_svg() for other layouts and custom gaps.
 
         Static Typst output remains available independently of the HTML explorer.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> output = A.to_typst()
         """
     def to_typst_project(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> dict:
         r"""
         Export a customizable Typst project without running a compiler.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> project = TensorExpression(1).to_typst_project()
 
         Parameters
         ----------
@@ -6574,15 +6599,17 @@ class TensorExpression(Expression):
 
         Returns a Python exception if payload export fails. Registered Python printer
         exceptions are logged and decline the override, allowing native fallback.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression
-        >>> project = TensorExpression(1).to_typst_project()
         """
     def formatted(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> FormattedOutput:  # type: ignore[override]  # ty: ignore[invalid-method-override]
         r"""
         Create a lazy rich display value for a notebook.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> output = A.formatted()
 
         Parameters
         ----------
@@ -6611,13 +6638,6 @@ class TensorExpression(Expression):
 
         Returns ValueError for Typst notation or incomplete MathML. Registered Python
         printer exceptions are logged and decline the override, allowing native fallback.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> output = A.formatted()
         """
     def paged(self, page_size: typing.Optional[builtins.int] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> typing.Any:
         r"""
@@ -6626,6 +6646,11 @@ class TensorExpression(Expression):
         Only the current page is rendered. Nested expressions retain their
         factorization, and omitted subexpressions can be opened independently.
         Requires the optional notebook-display dependencies for live navigation.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> viewer = TensorExpression(1).paged()
 
         Parameters
         ----------
@@ -6650,11 +6675,6 @@ class TensorExpression(Expression):
         Returns ValueError for Typst notation or an invalid page size; viewer failures
         propagate. Registered Python printer exceptions are logged and decline the
         override, allowing native fallback.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorExpression
-        >>> viewer = TensorExpression(1).paged()
         """
     def _display_(self) -> typing.Any:
         r"""
@@ -6683,6 +6703,13 @@ class TensorExpression(Expression):
         r"""
         Render the tensor as an HTML fragment.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> output = A.to_html()
+
         Parameters
         ----------
         show_dimensions : bool, optional
@@ -6709,17 +6736,17 @@ class TensorExpression(Expression):
 
         Returns ValueError for Typst notation or incomplete MathML. Registered Python
         printer exceptions are logged and decline the override, allowing native fallback.
+        """
+    def to_svg(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Render static mathematical tensor notation to SVG.
 
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
         >>> space = Representation.euc(2)
         >>> A = TensorName("M")(space, space)
-        >>> output = A.to_html()
-        """
-    def to_svg(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
-        r"""
-        Render static mathematical tensor notation to SVG.
+        >>> output = A.to_svg()
 
         Parameters
         ----------
@@ -6747,13 +6774,6 @@ class TensorExpression(Expression):
         Returns ImportError if optional typst-py is unavailable, or RuntimeError if
         compilation fails. Registered Python printer exceptions are logged and decline
         the override, allowing native fallback.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> output = A.to_svg()
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -6785,6 +6805,13 @@ class TensorExpression(Expression):
         r"""
         Add tensors with compatible external interfaces.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A + A
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -6800,19 +6827,19 @@ class TensorExpression(Expression):
         -----
         Scalar zero acts as the additive identity. Other scalars can be added
         only to rank-zero tensors.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A + A
         """
     @typing.overload
     def __add__(self, rhs: typing.Union[Tensor, TensorNetwork]) -> TensorNetwork:
         r"""
         Add tensors with compatible external interfaces.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A + A
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -6828,19 +6855,19 @@ class TensorExpression(Expression):
         -----
         Scalar zero acts as the additive identity. Other scalars can be added
         only to rank-zero tensors.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A + A
         """
     @typing.overload
     def __radd__(self, lhs: TensorExpression | _ScalarInput) -> TensorExpression:
         r"""
         Implement reflected addition.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A + A
+
         Parameters
         ----------
         lhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -6856,19 +6883,19 @@ class TensorExpression(Expression):
         -----
         Scalar zero acts as the additive identity. Other scalars can be added
         only to rank-zero tensors.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A + A
         """
     @typing.overload
     def __radd__(self, lhs: typing.Union[Tensor, TensorNetwork]) -> TensorNetwork:
         r"""
         Implement reflected addition.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A + A
+
         Parameters
         ----------
         lhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -6884,19 +6911,19 @@ class TensorExpression(Expression):
         -----
         Scalar zero acts as the additive identity. Other scalars can be added
         only to rank-zero tensors.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A + A
         """
     @typing.overload
     def __sub__(self, rhs: TensorExpression | _ScalarInput) -> TensorExpression:
         r"""
         Subtract tensors with compatible external interfaces.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A - A
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -6912,19 +6939,19 @@ class TensorExpression(Expression):
         -----
         Subtraction requires matching tensor axes; a nonzero scalar cannot
         be subtracted from a tensor with external axes.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A - A
         """
     @typing.overload
     def __sub__(self, rhs: typing.Union[Tensor, TensorNetwork]) -> TensorNetwork:
         r"""
         Subtract tensors with compatible external interfaces.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A - A
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -6940,19 +6967,19 @@ class TensorExpression(Expression):
         -----
         Subtraction requires matching tensor axes; a nonzero scalar cannot
         be subtracted from a tensor with external axes.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A - A
         """
     @typing.overload
     def __rsub__(self, lhs: TensorExpression | _ScalarInput) -> TensorExpression:
         r"""
         Implement reflected subtraction.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A - A
+
         Parameters
         ----------
         lhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -6968,19 +6995,19 @@ class TensorExpression(Expression):
         -----
         Subtraction requires matching tensor axes; a nonzero scalar cannot
         be subtracted from a tensor with external axes.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A - A
         """
     @typing.overload
     def __rsub__(self, lhs: typing.Union[Tensor, TensorNetwork]) -> TensorNetwork:
         r"""
         Implement reflected subtraction.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A - A
+
         Parameters
         ----------
         lhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -6996,19 +7023,23 @@ class TensorExpression(Expression):
         -----
         Subtraction requires matching tensor axes; a nonzero scalar cannot
         be subtracted from a tensor with external axes.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A - A
         """
     @typing.overload
     def __mul__(self, rhs: TensorExpression | _ScalarInput) -> TensorExpression:
         r"""
         Multiply tensors, contracting unambiguous compatible axes.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A * 2
+        >>> from symbolica.community.tensor import dot
+        >>> p = TensorName.vector("product_p")(space)
+        >>> q = TensorName.vector("product_q")(space)
+        >>> assert p * q == dot(p, q)
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -7034,23 +7065,23 @@ class TensorExpression(Expression):
         generic rank-one tensors and composite expressions retain their indexed
         contractions. Use contract() to pack them into Schoonschip notation, or dot()
         to request a scalar-product notation explicitly.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A * 2
-        >>> from symbolica.community.tensor import dot
-        >>> p = TensorName.vector("product_p")(space)
-        >>> q = TensorName.vector("product_q")(space)
-        >>> assert p * q == dot(p, q)
         """
     @typing.overload
     def __mul__(self, rhs: typing.Union[Tensor, TensorNetwork]) -> TensorNetwork:
         r"""
         Multiply tensors, contracting unambiguous compatible axes.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A * 2
+        >>> from symbolica.community.tensor import dot
+        >>> p = TensorName.vector("product_p")(space)
+        >>> q = TensorName.vector("product_q")(space)
+        >>> assert p * q == dot(p, q)
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -7076,23 +7107,19 @@ class TensorExpression(Expression):
         generic rank-one tensors and composite expressions retain their indexed
         contractions. Use contract() to pack them into Schoonschip notation, or dot()
         to request a scalar-product notation explicitly.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A * 2
-        >>> from symbolica.community.tensor import dot
-        >>> p = TensorName.vector("product_p")(space)
-        >>> q = TensorName.vector("product_q")(space)
-        >>> assert p * q == dot(p, q)
         """
     @typing.overload
     def __rmul__(self, lhs: TensorExpression | _ScalarInput) -> TensorExpression:
         r"""
         Implement reflected multiplication.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = 2 * A
+
         Parameters
         ----------
         lhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -7115,19 +7142,19 @@ class TensorExpression(Expression):
 
         Automatic dot notation follows __mul__(): both operands must be calls to
         rank-one-tagged heads created with TensorName.vector().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = 2 * A
         """
     @typing.overload
     def __rmul__(self, lhs: typing.Union[Tensor, TensorNetwork]) -> TensorNetwork:
         r"""
         Implement reflected multiplication.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = 2 * A
+
         Parameters
         ----------
         lhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -7150,19 +7177,19 @@ class TensorExpression(Expression):
 
         Automatic dot notation follows __mul__(): both operands must be calls to
         rank-one-tagged heads created with TensorName.vector().
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = 2 * A
         """
     @typing.overload
     def __truediv__(self, rhs: TensorExpression | _ScalarInput) -> TensorExpression:
         r"""
         Divide tensor components by a scalar expression.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A / 2
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -7178,19 +7205,19 @@ class TensorExpression(Expression):
         -----
         The denominator must be scalar. For scalar divided by tensor, the
         tensor must also have rank zero.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A / 2
         """
     @typing.overload
     def __truediv__(self, rhs: typing.Union[Tensor, TensorNetwork]) -> TensorNetwork:
         r"""
         Divide tensor components by a scalar expression.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = A / 2
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -7206,19 +7233,19 @@ class TensorExpression(Expression):
         -----
         The denominator must be scalar. For scalar divided by tensor, the
         tensor must also have rank zero.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = A / 2
         """
     @typing.overload
     def __rtruediv__(self, lhs: TensorExpression | _ScalarInput) -> TensorExpression:
         r"""
         Implement reflected division.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = 2 / TensorExpression(3)
+
         Parameters
         ----------
         lhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -7234,19 +7261,19 @@ class TensorExpression(Expression):
         -----
         The denominator must be scalar. For scalar divided by tensor, the
         tensor must also have rank zero.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = 2 / TensorExpression(3)
         """
     @typing.overload
     def __rtruediv__(self, lhs: typing.Union[Tensor, TensorNetwork]) -> TensorNetwork:
         r"""
         Implement reflected division.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> result = 2 / TensorExpression(3)
+
         Parameters
         ----------
         lhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -7262,19 +7289,21 @@ class TensorExpression(Expression):
         -----
         The denominator must be scalar. For scalar divided by tensor, the
         tensor must also have rank zero.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> result = 2 / TensorExpression(3)
         """
     @typing.overload
     def outer(self, rhs: TensorExpression | Expression) -> TensorExpression:
         r"""
         Form an outer product without implicit contractions between the operands.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> product = A.outer(A)
+        >>> product.rank
+        4
+
         Parameters
         ----------
         rhs : TensorExpression, Tensor, or TensorNetwork
@@ -7290,21 +7319,21 @@ class TensorExpression(Expression):
         -----
         Use this when compatible unresolved axes should remain independent.
         Choose explicit distinct labels if you need to refer to them separately.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> product = A.outer(A)
-        >>> product.rank
-        4
         """
     @typing.overload
     def outer(self, rhs: typing.Union[Tensor, TensorNetwork]) -> TensorNetwork:
         r"""
         Form an outer product without implicit contractions between the operands.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> product = A.outer(A)
+        >>> product.rank
+        4
+
         Parameters
         ----------
         rhs : TensorExpression, Tensor, or TensorNetwork
@@ -7320,21 +7349,21 @@ class TensorExpression(Expression):
         -----
         Use this when compatible unresolved axes should remain independent.
         Choose explicit distinct labels if you need to refer to them separately.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> product = A.outer(A)
-        >>> product.rank
-        4
         """
     @typing.overload
     def contract_ports(self, rhs: TensorExpression | Expression, *, left: builtins.int, right: builtins.int) -> TensorExpression:
         r"""
         Contract one chosen pair of axes between two tensors.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> contracted = A.contract_ports(A, left=1, right=0)
+        >>> contracted.rank
+        2
+
         Parameters
         ----------
         rhs : TensorExpression, Tensor, or TensorNetwork
@@ -7355,21 +7384,21 @@ class TensorExpression(Expression):
         contracted inside either operand are private to it and are renamed apart
         when they would meet a label of the other operand; external axes keep
         their labels.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> contracted = A.contract_ports(A, left=1, right=0)
-        >>> contracted.rank
-        2
         """
     @typing.overload
     def contract_ports(self, rhs: typing.Union[Tensor, TensorNetwork], *, left: int, right: int) -> TensorNetwork:
         r"""
         Contract one chosen pair of axes between two tensors.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> contracted = A.contract_ports(A, left=1, right=0)
+        >>> contracted.rank
+        2
+
         Parameters
         ----------
         rhs : TensorExpression, Tensor, or TensorNetwork
@@ -7390,21 +7419,21 @@ class TensorExpression(Expression):
         contracted inside either operand are private to it and are renamed apart
         when they would meet a label of the other operand; external axes keep
         their labels.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> contracted = A.contract_ports(A, left=1, right=0)
-        >>> contracted.rank
-        2
         """
     @typing.overload
     def compose(self, rhs: TensorExpression | Expression, *, left: tuple[builtins.int, builtins.int], right: tuple[builtins.int, builtins.int]) -> TensorExpression:
         r"""
         Multiply two tensors along explicitly selected matrix channels.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> product = A.compose(A, left=(0, 1), right=(0, 1))
+        >>> product.rank
+        2
+
         Parameters
         ----------
         rhs : TensorExpression, Tensor, or TensorNetwork
@@ -7425,21 +7454,21 @@ class TensorExpression(Expression):
         Dummy labels contracted inside either operand are private to it and are
         renamed apart when they would meet a label of the other operand; channel
         and spectator axes keep their labels.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> product = A.compose(A, left=(0, 1), right=(0, 1))
-        >>> product.rank
-        2
         """
     @typing.overload
     def compose(self, rhs: typing.Union[Tensor, TensorNetwork], *, left: tuple[int, int], right: tuple[int, int]) -> TensorNetwork:
         r"""
         Multiply two tensors along explicitly selected matrix channels.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> product = A.compose(A, left=(0, 1), right=(0, 1))
+        >>> product.rank
+        2
+
         Parameters
         ----------
         rhs : TensorExpression, Tensor, or TensorNetwork
@@ -7460,21 +7489,22 @@ class TensorExpression(Expression):
         Dummy labels contracted inside either operand are private to it and are
         renamed apart when they would meet a label of the other operand; channel
         and spectator axes keep their labels.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> product = A.compose(A, left=(0, 1), right=(0, 1))
-        >>> product.rank
-        2
         """
     @typing.overload
     def __getitem__(self, item: builtins.int) -> builtins.list[builtins.int]:  # type: ignore[override]
         r"""
         Convert between flat component positions and coordinates.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> A[2]
+        [1, 0]
+        >>> A[1, 0]
+        2
+
         Parameters
         ----------
         item : int, sequence of int, or slice
@@ -7486,22 +7516,22 @@ class TensorExpression(Expression):
         int, list of int, or list of lists of int
             Coordinates for a flat position, a flat position for coordinates,
             or a coordinate list for a slice. No component values are evaluated.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> A[2]
-        [1, 0]
-        >>> A[1, 0]
-        2
         """
     @typing.overload
     def __getitem__(self, item: typing.Sequence[builtins.int]) -> builtins.int:  # type: ignore[override]
         r"""
         Convert between flat component positions and coordinates.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> A[2]
+        [1, 0]
+        >>> A[1, 0]
+        2
+
         Parameters
         ----------
         item : int, sequence of int, or slice
@@ -7513,22 +7543,22 @@ class TensorExpression(Expression):
         int, list of int, or list of lists of int
             Coordinates for a flat position, a flat position for coordinates,
             or a coordinate list for a slice. No component values are evaluated.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> A[2]
-        [1, 0]
-        >>> A[1, 0]
-        2
         """
     @typing.overload
     def __getitem__(self, item: builtins.slice) -> builtins.list[builtins.list[builtins.int]]:  # type: ignore[override]  # ty: ignore[invalid-method-override]
         r"""
         Convert between flat component positions and coordinates.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> A[2]
+        [1, 0]
+        >>> A[1, 0]
+        2
+
         Parameters
         ----------
         item : int, sequence of int, or slice
@@ -7540,16 +7570,6 @@ class TensorExpression(Expression):
         int, list of int, or list of lists of int
             Coordinates for a flat position, a flat position for coordinates,
             or a coordinate list for a slice. No component values are evaluated.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> A[2]
-        [1, 0]
-        >>> A[1, 0]
-        2
         """
 
 @typing.final
@@ -7595,19 +7615,6 @@ class TensorFunctionLibrary:
         r"""
         Register a numerical implementation for an elementwise function.
 
-        Parameters
-        ----------
-        function : BroadcastFunction
-            Function to implement; an existing implementation is replaced.
-        callback : callable
-            Receives one float or complex value and returns a float or complex
-            value. Results determine the numerical output type.
-
-        Returns
-        -------
-        None
-            Updates this function library.
-
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -7621,6 +7628,19 @@ class TensorFunctionLibrary:
         >>> functions.register(square, lambda value: value * value)
         >>> square(tensor).to_tensor(function_library=functions)[0, 1]
         4.0
+
+        Parameters
+        ----------
+        function : BroadcastFunction
+            Function to implement; an existing implementation is replaced.
+        callback : callable
+            Receives one float or complex value and returns a float or complex
+            value. Results determine the numerical output type.
+
+        Returns
+        -------
+        None
+            Updates this function library.
         """
 
 @typing.final
@@ -7666,6 +7686,19 @@ class TensorLibrary:
         r"""
         Display stored tensors with on-demand component and construction details.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorLibrary
+        >>> library = TensorLibrary()
+        >>> library.register(tensor)
+        >>> value = library
+        >>> html = value.to_html()
+
         Parameters
         ----------
         settings : DisplaySettings, optional
@@ -7680,19 +7713,6 @@ class TensorLibrary:
         -----
         Stored entries can be selected to inspect the same component explorer
         as a standalone Tensor. On-demand factories are listed separately.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorLibrary
-        >>> library = TensorLibrary()
-        >>> library.register(tensor)
-        >>> value = library
-        >>> html = value.to_html()
         """
     def _repr_html_(self) -> typing.Optional[builtins.str]: ...
     def __new__(cls) -> TensorLibrary:
@@ -7751,6 +7771,8 @@ class TensorLibrary:
         >>> library = sp.TensorLibrary()
         >>> library.register(tensor)
         >>> stored = library[A]
+        >>> len(library)
+        1
 
         Parameters
         ----------
@@ -7768,6 +7790,10 @@ class TensorLibrary:
         -----
         Changing the original tensor afterward does not change this library.
         Register a modified tensor again to update its stored definition.
+        """
+    def __getitem__(self, key: TensorExpression | TensorName | Expression | builtins.str) -> Tensor:
+        r"""
+        Retrieve a tensor by exact signature or unambiguous name.
 
         Examples
         --------
@@ -7779,12 +7805,9 @@ class TensorLibrary:
         >>> from symbolica.community.tensor import TensorLibrary
         >>> library = TensorLibrary()
         >>> library.register(tensor)
-        >>> len(library)
-        1
-        """
-    def __getitem__(self, key: TensorExpression | TensorName | Expression | builtins.str) -> Tensor:
-        r"""
-        Retrieve a tensor by exact signature or unambiguous name.
+        >>> stored = library[A]
+        >>> stored[0, 1]
+        2.0
 
         Parameters
         ----------
@@ -7805,6 +7828,10 @@ class TensorLibrary:
         ------
         KeyError
             The key is missing or the name matches more than one stored signature.
+        """
+    def __contains__(self, key: TensorExpression | TensorName | Expression | builtins.str) -> builtins.bool:
+        r"""
+        Check whether a stored signature or factory can resolve a key.
 
         Examples
         --------
@@ -7816,13 +7843,8 @@ class TensorLibrary:
         >>> from symbolica.community.tensor import TensorLibrary
         >>> library = TensorLibrary()
         >>> library.register(tensor)
-        >>> stored = library[A]
-        >>> stored[0, 1]
-        2.0
-        """
-    def __contains__(self, key: TensorExpression | TensorName | Expression | builtins.str) -> builtins.bool:
-        r"""
-        Check whether a stored signature or factory can resolve a key.
+        >>> A in library
+        True
 
         Parameters
         ----------
@@ -7842,25 +7864,25 @@ class TensorLibrary:
         Notes
         -----
         An ambiguous name or invalid key raises the same error as lookup.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorLibrary
-        >>> library = TensorLibrary()
-        >>> library.register(tensor)
-        >>> A in library
-        True
         """
     @typing.overload
     def get(self, key: TensorExpression | TensorName | Expression | builtins.str, default: None = None) -> Tensor | None:
         r"""
         Retrieve a tensor, returning a default when its signature is absent.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorLibrary
+        >>> library = TensorLibrary()
+        >>> library.register(tensor)
+        >>> library.get("missing_tensor") is None
+        True
+
         Parameters
         ----------
         key : TensorExpression, TensorName, Expression, or str
@@ -7880,25 +7902,25 @@ class TensorLibrary:
         Notes
         -----
         Ambiguous names and invalid keys still raise; they do not select the default.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorLibrary
-        >>> library = TensorLibrary()
-        >>> library.register(tensor)
-        >>> library.get("missing_tensor") is None
-        True
         """
     @typing.overload
     def get(self, key: TensorExpression | TensorName | Expression | builtins.str, default: _LibraryDefault) -> Tensor | _LibraryDefault:
         r"""
         Retrieve a tensor, returning a default when its signature is absent.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorLibrary
+        >>> library = TensorLibrary()
+        >>> library.register(tensor)
+        >>> library.get("missing_tensor") is None
+        True
+
         Parameters
         ----------
         key : TensorExpression, TensorName, Expression, or str
@@ -7918,19 +7940,6 @@ class TensorLibrary:
         Notes
         -----
         Ambiguous names and invalid keys still raise; they do not select the default.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorLibrary
-        >>> library = TensorLibrary()
-        >>> library.register(tensor)
-        >>> library.get("missing_tensor") is None
-        True
         """
     def __len__(self) -> builtins.int:
         r"""
@@ -8131,6 +8140,14 @@ class TensorName:
         r"""
         Register a tensor function name.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorName, Representation
+        >>> J = TensorName("Jbar", print={"typst": "overline(J)"})
+        >>> vector = J(Representation.euc(3))
+        >>> vector.rank
+        1
+
         Parameters
         ----------
         name : str
@@ -8190,19 +8207,22 @@ class TensorName:
         -------
         TensorName
             A callable name for constructing symbolic tensors.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorName, Representation
-        >>> J = TensorName("Jbar", print={"typst": "overline(J)"})
-        >>> vector = J(Representation.euc(3))
-        >>> vector.rank
-        1
         """
     @staticmethod
     def vector(name: builtins.str, *, is_symmetric: typing.Optional[builtins.bool] = None, is_antisymmetric: typing.Optional[builtins.bool] = None, is_cyclesymmetric: typing.Optional[builtins.bool] = None, is_linear: typing.Optional[builtins.bool] = None, is_flat: typing.Optional[builtins.bool] = None, is_scalar: typing.Optional[builtins.bool] = None, is_real: typing.Optional[builtins.bool] = None, is_integer: typing.Optional[builtins.bool] = None, is_positive: typing.Optional[builtins.bool] = None, tags: typing.Optional[typing.Sequence[builtins.str]] = None, aliases: typing.Optional[typing.Sequence[builtins.str]] = None, normalization: typing.Optional[symbolica.core.Transformer | typing.Callable[[symbolica.core.Expression], symbolica.core.Expression]] = None, print: typing.Optional[dict[str, str] | symbolica.core.Print | typing.Callable[..., symbolica.core.Print | str | None]] = None, derivative: typing.Optional[typing.Any] = None, series: typing.Optional[typing.Any] = None, eval: typing.Optional[typing.Any] = None, data: typing.Optional[_ScalarInput | str | dict | list | bytes] = None) -> TensorName:
         r"""
         Register a tensor function with exactly one axis.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorName, Representation
+        >>> J = TensorName.vector("Jbar_vector", print={"typst": "overline(J)"})
+        >>> vector = J(Representation.euc(3))
+        >>> vector.rank
+        1
+        >>> i = Representation.euc(3)("i")
+        >>> (J(i) * J(i)).contract().to_dots().rank
+        0
 
         Parameters
         ----------
@@ -8262,17 +8282,6 @@ class TensorName:
             A callable name for constructing symbolic tensors. Call it with typed slots to
             build a TensorExpression. Calling to_expression() on the name gives a raw
             Symbolica expression.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorName, Representation
-        >>> J = TensorName.vector("Jbar_vector", print={"typst": "overline(J)"})
-        >>> vector = J(Representation.euc(3))
-        >>> vector.rank
-        1
-        >>> i = Representation.euc(3)("i")
-        >>> (J(i) * J(i)).contract().to_dots().rank
-        0
         """
     def __repr__(self) -> builtins.str:
         r"""
@@ -8319,6 +8328,13 @@ class TensorName:
         r"""
         Check whether the registered function carries a tag.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorName
+        >>> name = TensorName("tagged_TensorName", tags=["example::example"])
+        >>> name.has_tag("example::example")
+        True
+
         Parameters
         ----------
         tag : str
@@ -8328,13 +8344,6 @@ class TensorName:
         -------
         bool
             Whether the tag is present.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorName
-        >>> name = TensorName("tagged_TensorName", tags=["example::example"])
-        >>> name.has_tag("example::example")
-        True
         """
     def get_tags(self) -> builtins.list[builtins.str]:
         r"""
@@ -8631,6 +8640,15 @@ class TensorName:
         r"""
         Construct a tensor with scalar arguments and ordered axes.
 
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorName, Representation
+        >>> space = Representation.euc(3)
+        >>> tensor = TensorName("B")(S("x"), 7, space("i"), space)
+        >>> tensor.rank
+        2
+
         Parameters
         ----------
         *args : scalar expression, Slot, or Representation
@@ -8650,15 +8668,6 @@ class TensorName:
         corresponding TensorExpression factory. Fixed-structure names reject direct
         calls. Symmetries act on the full argument list; an antisymmetric name
         called twice with exactly the same representation argument is zero.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorName, Representation
-        >>> space = Representation.euc(3)
-        >>> tensor = TensorName("B")(S("x"), 7, space("i"), space)
-        >>> tensor.rank
-        2
         """
 
 @typing.final
@@ -8822,6 +8831,18 @@ class TensorNetwork:
         r"""
         Create a network from tensor components or symbolic algebra.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> network.shape
+        (2, 2)
+
         Parameters
         ----------
         expr : Tensor, TensorNetwork, TensorExpression, or scalar expression
@@ -8835,18 +8856,6 @@ class TensorNetwork:
         -------
         TensorNetwork
             A new network with the corresponding external tensor interface.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> network.shape
-        (2, 2)
         """
     @staticmethod
     def one() -> TensorNetwork:
@@ -8897,6 +8906,12 @@ class TensorNetwork:
         r"""
         Register a raw Symbolica function for elementwise tensor application.
 
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> applied = TensorNetwork.broadcast("raw_function")(S("x"))
+
         Parameters
         ----------
         str : str
@@ -8911,12 +8926,6 @@ class TensorNetwork:
         -----
         Prefer BroadcastFunction when applying the function to TensorExpression,
         Tensor, or TensorNetwork objects so the return type follows the operand.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> applied = TensorNetwork.broadcast("raw_function")(S("x"))
         """
     @staticmethod
     def zero() -> TensorNetwork:
@@ -8952,6 +8961,12 @@ class TensorNetwork:
         >>> network = sp.TensorNetwork(sp.TensorExpression(x + 1))
         >>> replaced = network.replace(x, E("2"))
 
+        Replacing a symbol inside a dense component tensor:
+
+        >>> values = sp.Tensor.dense(sp.TensorName.vector("eval_v")(sp.Representation.euc(2)), [x, x**2])
+        >>> sp.TensorNetwork(values).replace(x, 2).to_tensor()[0] == 2
+        True
+
         Parameters
         ----------
         pattern : scalar expression
@@ -8980,36 +8995,10 @@ class TensorNetwork:
         TensorNetwork
             A copy with updated scalar/component expressions. Its external axes
             and symbolic source descriptor are unchanged.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import Tensor, TensorName, Representation
-        >>> x = S("x")
-        >>> values = Tensor.dense(TensorName.vector("eval_v")(Representation.euc(2)), [x, x**2])
-        >>> evaluator = values.evaluator([x], iterations=1, n_cores=1)
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(values).replace(x, 2)
-        >>> network.to_tensor()[0] == 2
-        True
         """
     def evaluate(self, constants: typing.Mapping[Expression, builtins.float], functions: typing.Mapping[Expression, typing.Any]) -> TensorNetwork:
         r"""
         Numerically evaluate symbolic component values in a network copy.
-
-        Parameters
-        ----------
-        constants : mapping of Expression to float
-            Real values for symbolic parameters.
-        functions : mapping of Expression to callable
-            Symbolica function heads and real-valued Python implementations.
-            A callback receives one list of evaluated argument values and
-            returns a float; for example, lambda args: args[0] ** 2.
-
-        Returns
-        -------
-        TensorNetwork
-            Network with evaluated component values; contractions are not executed.
 
         Examples
         --------
@@ -9027,10 +9016,37 @@ class TensorNetwork:
         >>> network = TensorNetwork(data).evaluate({x: 2.0}, {f: lambda args: args[0] + 1})
         >>> network.to_tensor()[0]
         3.0
+
+        Parameters
+        ----------
+        constants : mapping of Expression to float
+            Real values for symbolic parameters.
+        functions : mapping of Expression to callable
+            Symbolica function heads and real-valued Python implementations.
+            A callback receives one list of evaluated argument values and
+            returns a float; for example, lambda args: args[0] ** 2.
+
+        Returns
+        -------
+        TensorNetwork
+            Network with evaluated component values; contractions are not executed.
         """
     def execute(self, library: typing.Optional[TensorLibrary] = None, function_library: typing.Optional[TensorFunctionLibrary] = None, n_steps: typing.Optional[builtins.int] = None, mode: ExecutionMode = ExecutionMode.All) -> None:
         r"""
         Advance this network's computation in place.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> network.execute()
+        >>> network.result_tensor()[1, 0]
+        3.0
 
         Parameters
         ----------
@@ -9058,6 +9074,10 @@ class TensorNetwork:
         -----
         Use ``to_tensor()`` to evaluate a copy, or ``step()`` for an intermediate
         copy. ``result_tensor()`` extracts the result after execution.
+        """
+    def result_tensor(self, library: typing.Optional[TensorLibrary] = None) -> Tensor:
+        r"""
+        Read the component tensor from a completed network.
 
         Examples
         --------
@@ -9069,12 +9089,8 @@ class TensorNetwork:
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
         >>> network.execute()
-        >>> network.result_tensor()[1, 0]
-        3.0
-        """
-    def result_tensor(self, library: typing.Optional[TensorLibrary] = None) -> Tensor:
-        r"""
-        Read the component tensor from a completed network.
+        >>> network.result_tensor().shape
+        (2, 2)
 
         Parameters
         ----------
@@ -9098,19 +9114,6 @@ class TensorNetwork:
         to_tensor() to execute a copy and extract the result in one operation.
         Existing component storage is preserved: exact Symbolica expressions
         are not converted to floating-point values.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> network.execute()
-        >>> network.result_tensor().shape
-        (2, 2)
         """
     def result_scalar(self) -> Expression:
         r"""
@@ -9186,6 +9189,17 @@ class TensorNetwork:
         r"""
         Export a self-contained Typst document embedding the native SVG graph.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> output = network.to_linnest()
+
         Parameters
         ----------
         config : RenderSettings, optional
@@ -9202,6 +9216,10 @@ class TensorNetwork:
         symbolic computation in tensor notation, use formatted() or to_svg().
         Graph geometry is drawn in Rust. Static exports reuse completed measurements,
         otherwise use optional Typst or estimated MathML label sizes.
+        """
+    def render(self, *, config: typing.Optional[RenderSettings] = None) -> DiagramView:
+        r"""
+        Render a displayable snapshot of the current network graph.
 
         Examples
         --------
@@ -9212,11 +9230,7 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> output = network.to_linnest()
-        """
-    def render(self, *, config: typing.Optional[RenderSettings] = None) -> DiagramView:
-        r"""
-        Render a displayable snapshot of the current network graph.
+        >>> output = network.render()
 
         Parameters
         ----------
@@ -9234,6 +9248,10 @@ class TensorNetwork:
         symbolic computation in tensor notation, use formatted() or to_svg().
         Graph geometry is drawn in Rust. Static exports reuse completed measurements,
         otherwise use optional Typst or estimated MathML label sizes.
+        """
+    def format_tensor(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
+        r"""
+        Produce compact plain-text tensor notation.
 
         Examples
         --------
@@ -9244,11 +9262,7 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> output = network.render()
-        """
-    def format_tensor(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
-        r"""
-        Produce compact plain-text tensor notation.
+        >>> output = network.format_tensor()
 
         Parameters
         ----------
@@ -9270,6 +9284,10 @@ class TensorNetwork:
 
         This formats the symbolic source expression, independent of execution
         progress. Use render() or to_html() for the network graph.
+        """
+    def to_typst(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
+        r"""
+        Produce static Typst math source.
 
         Examples
         --------
@@ -9280,11 +9298,7 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> output = network.format_tensor()
-        """
-    def to_typst(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
-        r"""
-        Produce static Typst math source.
+        >>> output = network.to_typst()
 
         Parameters
         ----------
@@ -9308,6 +9322,10 @@ class TensorNetwork:
         progress. Use render() or to_html() for the network graph.
 
         Static Typst output remains available independently of the HTML explorer.
+        """
+    def formatted(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> FormattedOutput:
+        r"""
+        Create a lazy rich display value for a notebook.
 
         Examples
         --------
@@ -9318,11 +9336,7 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> output = network.to_typst()
-        """
-    def formatted(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> FormattedOutput:
-        r"""
-        Create a lazy rich display value for a notebook.
+        >>> output = network.formatted()
 
         Parameters
         ----------
@@ -9346,6 +9360,10 @@ class TensorNetwork:
         This formats the symbolic source expression, independent of execution
         progress, retaining a snapshot of that source. Use render() or to_html()
         for the network graph.
+        """
+    def to_html(self, *, config: typing.Optional[RenderSettings] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Display the current network graph and execution status.
 
         Examples
         --------
@@ -9356,11 +9374,7 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> output = network.formatted()
-        """
-    def to_html(self, *, config: typing.Optional[RenderSettings] = None, browser: typing.Optional[builtins.str] = None) -> builtins.str:
-        r"""
-        Display the current network graph and execution status.
+        >>> output = network.to_html()
 
         Parameters
         ----------
@@ -9378,6 +9392,12 @@ class TensorNetwork:
         symbolic computation in tensor notation, use formatted() or to_svg().
         Graph geometry is drawn in Rust. Static exports reuse completed measurements,
         otherwise use optional Typst or estimated MathML label sizes.
+        """
+    def to_svg(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
+        r"""
+        Render static mathematical tensor notation to SVG.
+        Requires the optional `typst` Python package. For the network diagram
+        without that compiler, use `network.render().to_svg()` instead.
 
         Examples
         --------
@@ -9388,13 +9408,7 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> output = network.to_html()
-        """
-    def to_svg(self, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
-        r"""
-        Render static mathematical tensor notation to SVG.
-        Requires the optional `typst` Python package. For the network diagram
-        without that compiler, use `network.render().to_svg()` instead.
+        >>> output = network.to_svg()
 
         Parameters
         ----------
@@ -9421,17 +9435,6 @@ class TensorNetwork:
 
         This formats the symbolic source expression, independent of execution
         progress. Use render() or to_html() for the network graph.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> output = network.to_svg()
         """
     def _mime_(self) -> typing.Any: ...
     def _repr_mimebundle_(self, include: typing.Optional[typing.Sequence[builtins.str]] = None, exclude: typing.Optional[typing.Sequence[builtins.str]] = None) -> typing.Any: ...
@@ -9465,6 +9468,19 @@ class TensorNetwork:
         r"""
         Assign labels to the unresolved external axes.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> indexed = network.index("i", "j")
+        >>> indexed.rank
+        2
+
         Parameters
         ----------
         *indices : int, str, Expression, Slot, or AUTO
@@ -9486,6 +9502,10 @@ class TensorNetwork:
         Notes
         -----
         Existing explicit labels are left in place. Use reindex to replace them.
+        """
+    def reindex(self, *indices: _IndexInput, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorNetwork:
+        r"""
+        Assign labels to all external axes.
 
         Examples
         --------
@@ -9496,13 +9516,9 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> indexed = network.index("i", "j")
+        >>> indexed = network.reindex("i", "j")
         >>> indexed.rank
         2
-        """
-    def reindex(self, *indices: _IndexInput, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorNetwork:
-        r"""
-        Assign labels to all external axes.
 
         Parameters
         ----------
@@ -9525,6 +9541,10 @@ class TensorNetwork:
         Notes
         -----
         Existing labels are replaced as well as unresolved axes.
+        """
+    def rename_indices(self, mapping: dict[int | str | Expression | Slot, _IndexInput], *, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorNetwork:
+        r"""
+        Rename selected external labels without changing the tensor rank.
 
         Examples
         --------
@@ -9535,13 +9555,10 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> indexed = network.reindex("i", "j")
-        >>> indexed.rank
+        >>> indexed = network.index("i", "j")
+        >>> renamed = indexed.rename_indices({"i": "k"})
+        >>> renamed.rank
         2
-        """
-    def rename_indices(self, mapping: dict[int | str | Expression | Slot, _IndexInput], *, intern: typing.Optional[typing.Literal['indices', 'flattened']] = None) -> TensorNetwork:
-        r"""
-        Rename selected external labels without changing the tensor rank.
 
         Parameters
         ----------
@@ -9560,6 +9577,10 @@ class TensorNetwork:
         -------
         TensorNetwork
             A new value with renamed axes; the original is unchanged.
+        """
+    def permute_axes(self, axes: typing.Sequence[builtins.int]) -> TensorNetwork:
+        r"""
+        Reorder the external axes in logical component order.
 
         Examples
         --------
@@ -9570,14 +9591,9 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> indexed = network.index("i", "j")
-        >>> renamed = indexed.rename_indices({"i": "k"})
-        >>> renamed.rank
-        2
-        """
-    def permute_axes(self, axes: typing.Sequence[builtins.int]) -> TensorNetwork:
-        r"""
-        Reorder the external axes in logical component order.
+        >>> transposed = network.permute_axes([1, 0])
+        >>> transposed.shape
+        (2, 2)
 
         Parameters
         ----------
@@ -9594,19 +9610,6 @@ class TensorNetwork:
         Notes
         -----
         This permutes axes; it does not conjugate component values.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> transposed = network.permute_axes([1, 0])
-        >>> transposed.shape
-        (2, 2)
         """
     def __copy__(self) -> TensorNetwork:
         r"""
@@ -9633,6 +9636,19 @@ class TensorNetwork:
         r"""
         Assign labels to the unresolved external axes.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> indexed = network("i", "j")
+        >>> indexed.rank
+        2
+
         Parameters
         ----------
         *indices : int, str, Expression, Slot, or AUTO
@@ -9654,19 +9670,6 @@ class TensorNetwork:
         Notes
         -----
         Equivalent to ``index(*indices)``.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> indexed = network("i", "j")
-        >>> indexed.rank
-        2
         """
     def __neg__(self) -> TensorNetwork:
         r"""
@@ -9692,6 +9695,17 @@ class TensorNetwork:
         r"""
         Add tensors with compatible external interfaces.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> result = network + network
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -9706,22 +9720,22 @@ class TensorNetwork:
         -----
         Scalar zero acts as the additive identity. Other scalars can be added
         only to rank-zero tensors.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> result = network + network
         """
     def __radd__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
         r"""
         Implement reflected addition.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> result = network + network
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -9736,22 +9750,22 @@ class TensorNetwork:
         -----
         Scalar zero acts as the additive identity. Other scalars can be added
         only to rank-zero tensors.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> result = network + network
         """
     def __sub__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
         r"""
         Subtract tensors with compatible external interfaces.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> result = network - network
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -9766,22 +9780,22 @@ class TensorNetwork:
         -----
         Subtraction requires matching tensor axes; a nonzero scalar cannot
         be subtracted from a tensor with external axes.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> result = network - network
         """
     def __rsub__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
         r"""
         Implement reflected subtraction.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> result = network - network
+
         Parameters
         ----------
         rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -9796,37 +9810,10 @@ class TensorNetwork:
         -----
         Subtraction requires matching tensor axes; a nonzero scalar cannot
         be subtracted from a tensor with external axes.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> result = network - network
         """
     def __mul__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
         r"""
         Multiply tensors, contracting unambiguous compatible axes.
-
-        Parameters
-        ----------
-        rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
-            Other operand. Component data are retained in a lazy network.
-
-        Returns
-        -------
-        TensorNetwork
-            New lazy calculation; operands are unchanged.
-
-        Notes
-        -----
-        Matching explicit labels contract. Compatible unresolved axes are
-        paired only when the choice is unambiguous. Use outer(), contract_ports(),
-        or compose() to make the intended pairing explicit.
 
         Examples
         --------
@@ -9838,10 +9825,6 @@ class TensorNetwork:
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
         >>> result = network * 2
-        """
-    def __rmul__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
-        r"""
-        Implement reflected multiplication.
 
         Parameters
         ----------
@@ -9858,6 +9841,10 @@ class TensorNetwork:
         Matching explicit labels contract. Compatible unresolved axes are
         paired only when the choice is unambiguous. Use outer(), contract_ports(),
         or compose() to make the intended pairing explicit.
+        """
+    def __rmul__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
+        r"""
+        Implement reflected multiplication.
 
         Examples
         --------
@@ -9869,10 +9856,37 @@ class TensorNetwork:
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
         >>> result = 2 * network
+
+        Parameters
+        ----------
+        rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
+            Other operand. Component data are retained in a lazy network.
+
+        Returns
+        -------
+        TensorNetwork
+            New lazy calculation; operands are unchanged.
+
+        Notes
+        -----
+        Matching explicit labels contract. Compatible unresolved axes are
+        paired only when the choice is unambiguous. Use outer(), contract_ports(),
+        or compose() to make the intended pairing explicit.
         """
     def __truediv__(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
         r"""
         Divide tensor components by a scalar expression.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> result = network / 2
 
         Parameters
         ----------
@@ -9888,6 +9902,10 @@ class TensorNetwork:
         -----
         The denominator must be scalar. For scalar divided by tensor, the
         tensor must also have rank zero.
+        """
+    def __rtruediv__(self, lhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
+        r"""
+        Implement reflected division.
 
         Examples
         --------
@@ -9898,11 +9916,7 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> result = network / 2
-        """
-    def __rtruediv__(self, lhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
-        r"""
-        Implement reflected division.
+        >>> result = 2 / TensorNetwork(3)
 
         Parameters
         ----------
@@ -9918,6 +9932,10 @@ class TensorNetwork:
         -----
         The denominator must be scalar. For scalar divided by tensor, the
         tensor must also have rank zero.
+        """
+    def outer(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
+        r"""
+        Form an outer product without implicit contractions between the operands.
 
         Examples
         --------
@@ -9928,11 +9946,9 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> result = 2 / TensorNetwork(3)
-        """
-    def outer(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
-        r"""
-        Form an outer product without implicit contractions between the operands.
+        >>> product = network.outer(network)
+        >>> product.rank
+        4
 
         Parameters
         ----------
@@ -9948,6 +9964,10 @@ class TensorNetwork:
         -----
         Use this when compatible unresolved axes should remain independent.
         Choose explicit distinct labels if you need to refer to them separately.
+        """
+    def contract_ports(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], *, left: builtins.int, right: builtins.int) -> TensorNetwork:
+        r"""
+        Contract one chosen pair of axes between two tensors.
 
         Examples
         --------
@@ -9958,13 +9978,9 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> product = network.outer(network)
-        >>> product.rank
-        4
-        """
-    def contract_ports(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], *, left: builtins.int, right: builtins.int) -> TensorNetwork:
-        r"""
-        Contract one chosen pair of axes between two tensors.
+        >>> contracted = network.contract_ports(network, left=1, right=0)
+        >>> contracted.rank
+        2
 
         Parameters
         ----------
@@ -9982,6 +9998,10 @@ class TensorNetwork:
         Notes
         -----
         Other axes remain external. Axis numbers refer to ``axes``.
+        """
+    def compose(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], *, left: tuple[builtins.int, builtins.int], right: tuple[builtins.int, builtins.int]) -> TensorNetwork:
+        r"""
+        Multiply two tensors along explicitly selected matrix channels.
 
         Examples
         --------
@@ -9992,13 +10012,9 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> contracted = network.contract_ports(network, left=1, right=0)
-        >>> contracted.rank
+        >>> product = network.compose(network, left=(0, 1), right=(0, 1))
+        >>> product.rank
         2
-        """
-    def compose(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], *, left: tuple[builtins.int, builtins.int], right: tuple[builtins.int, builtins.int]) -> TensorNetwork:
-        r"""
-        Multiply two tensors along explicitly selected matrix channels.
 
         Parameters
         ----------
@@ -10013,23 +10029,17 @@ class TensorNetwork:
         -------
         TensorNetwork
             A lazy ordered matrix product retaining component data.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> product = network.compose(network, left=(0, 1), right=(0, 1))
-        >>> product.rank
-        2
         """
     def dot(self, rhs: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
         r"""
         Contract two rank-one tensors using their representation pairing.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import TensorName, Tensor, TensorNetwork, Representation
+        >>> vector = Tensor.dense(TensorName.vector("dot_v")(Representation.euc(2)), [1.0, 2.0])
+        >>> TensorNetwork(vector).dot(vector).to_tensor().scalar() == 5
+        True
 
         Parameters
         ----------
@@ -10040,29 +10050,10 @@ class TensorNetwork:
         -------
         TensorNetwork
             A lazy scalar contraction, including the metric signs of the space.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import TensorName, Tensor, TensorNetwork, Representation
-        >>> vector = Tensor.dense(TensorName.vector("dot_v")(Representation.euc(2)), [1.0, 2.0])
-        >>> TensorNetwork(vector).dot(vector).to_tensor().scalar() == 5
-        True
         """
     def trace(self, *, channel: typing.Optional[tuple[builtins.int, builtins.int]] = None) -> TensorNetwork:
         r"""
         Close a pair of matrix axes on this tensor.
-
-        Parameters
-        ----------
-        channel : tuple of int and int, optional
-            (input_axis, output_axis) to contract. If omitted, the matrix channel
-            must be uniquely determined by the representations. Specify it when
-            more than one pairing is possible.
-
-        Returns
-        -------
-        TensorNetwork
-            The traced tensor; spectator axes remain external.
 
         Examples
         --------
@@ -10075,6 +10066,18 @@ class TensorNetwork:
         >>> network = TensorNetwork(tensor)
         >>> network.trace(channel=(0, 1)).is_scalar
         True
+
+        Parameters
+        ----------
+        channel : tuple of int and int, optional
+            (input_axis, output_axis) to contract. If omitted, the matrix channel
+            must be uniquely determined by the representations. Specify it when
+            more than one pairing is possible.
+
+        Returns
+        -------
+        TensorNetwork
+            The traced tensor; spectator axes remain external.
         """
     def copy(self) -> TensorNetwork:
         r"""
@@ -10102,6 +10105,19 @@ class TensorNetwork:
         r"""
         Run one execution round on a copy of this network.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import Tensor
+        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+        >>> from symbolica.community.tensor import TensorNetwork
+        >>> network = TensorNetwork(tensor)
+        >>> intermediate = network.step()
+        >>> intermediate.shape
+        (2, 2)
+
         Parameters
         ----------
         library : TensorLibrary, optional
@@ -10120,6 +10136,10 @@ class TensorNetwork:
         -----
         The round uses ExecutionMode.Single and includes the usual preprocessing;
         it is not a promise to remove exactly one graph node.
+        """
+    def to_tensor(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None) -> Tensor:
+        r"""
+        Evaluate an independent copy of this network and return its components.
 
         Examples
         --------
@@ -10130,13 +10150,8 @@ class TensorNetwork:
         >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
         >>> from symbolica.community.tensor import TensorNetwork
         >>> network = TensorNetwork(tensor)
-        >>> intermediate = network.step()
-        >>> intermediate.shape
+        >>> network.to_tensor().shape
         (2, 2)
-        """
-    def to_tensor(self, library: typing.Optional[TensorLibrary] = None, *, function_library: typing.Optional[TensorFunctionLibrary] = None) -> Tensor:
-        r"""
-        Evaluate an independent copy of this network and return its components.
 
         Parameters
         ----------
@@ -10155,18 +10170,6 @@ class TensorNetwork:
         Notes
         -----
         The original network and its execution progress and the supplied libraries are unchanged.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import Tensor
-        >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-        >>> from symbolica.community.tensor import TensorNetwork
-        >>> network = TensorNetwork(tensor)
-        >>> network.to_tensor().shape
-        (2, 2)
         """
 
 @typing.final
@@ -10191,6 +10194,13 @@ class TensorPattern(Expression):
         r"""
         Match a fixed tensor function with separately specified arguments and ports.
 
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+        >>> pattern = TensorPattern(TensorName("B"), ports=[PortPattern.exact(Representation.euc(3), i_)])
+
         Parameters
         ----------
         head : TensorName
@@ -10205,34 +10215,11 @@ class TensorPattern(Expression):
         -------
         TensorPattern
             Pattern expression with args before ports.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> pattern = TensorPattern(TensorName("B"), ports=[PortPattern.exact(Representation.euc(3), i_)])
         """
     @staticmethod
     def any(name: builtins.str, *, args: typing.Sequence[_ScalarInput] = [], ports: typing.Sequence[Slot | Representation | _ScalarInput] = []) -> TensorPattern:
         r"""
         Match any tensor-tagged function.
-
-        Parameters
-        ----------
-        name : str
-            Wildcard function name ending in exactly one underscore.
-        args : sequence of scalar expressions, default []
-            Non-index tensor arguments, including ordinary or sequence wildcards.
-        ports : sequence of Slot, Representation, or Expression, default []
-            Structural port patterns, placed after args. PortPattern and sequence
-            wildcards can describe representations, indices, or variable arity.
-
-        Returns
-        -------
-        TensorPattern
-            Tagged pattern. Concrete arity is not imposed, so sequence wildcards
-            can match the argument and port lists.
 
         Examples
         --------
@@ -10241,11 +10228,6 @@ class TensorPattern(Expression):
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> rest = S("ports___")
         >>> pattern = TensorPattern.any("T_", ports=[rest])
-        """
-    @staticmethod
-    def vector(name: builtins.str, *, args: typing.Sequence[_ScalarInput] = [], ports: typing.Sequence[Slot | Representation | _ScalarInput] = []) -> TensorPattern:
-        r"""
-        Match a function tagged as a rank-one tensor.
 
         Parameters
         ----------
@@ -10262,6 +10244,11 @@ class TensorPattern(Expression):
         TensorPattern
             Tagged pattern. Concrete arity is not imposed, so sequence wildcards
             can match the argument and port lists.
+        """
+    @staticmethod
+    def vector(name: builtins.str, *, args: typing.Sequence[_ScalarInput] = [], ports: typing.Sequence[Slot | Representation | _ScalarInput] = []) -> TensorPattern:
+        r"""
+        Match a function tagged as a rank-one tensor.
 
         Examples
         --------
@@ -10270,11 +10257,34 @@ class TensorPattern(Expression):
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> rest = S("ports___")
         >>> pattern = TensorPattern.vector("V_", ports=[rest])
+
+        Parameters
+        ----------
+        name : str
+            Wildcard function name ending in exactly one underscore.
+        args : sequence of scalar expressions, default []
+            Non-index tensor arguments, including ordinary or sequence wildcards.
+        ports : sequence of Slot, Representation, or Expression, default []
+            Structural port patterns, placed after args. PortPattern and sequence
+            wildcards can describe representations, indices, or variable arity.
+
+        Returns
+        -------
+        TensorPattern
+            Tagged pattern. Concrete arity is not imposed, so sequence wildcards
+            can match the argument and port lists.
         """
     @staticmethod
     def dot(left: _ScalarInput, right: _ScalarInput) -> TensorPattern:
         r"""
         Match a compact tensor dot product.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+        >>> pattern = TensorPattern.dot(S("left_"), S("right_"))
 
         Parameters
         ----------
@@ -10285,18 +10295,18 @@ class TensorPattern(Expression):
         -------
         TensorPattern
             Pattern for the compact dot notation, not explicit indexed products.
+        """
+    @staticmethod
+    def chain(start: Slot | Representation | _ScalarInput, end: Slot | Representation | _ScalarInput, *factors: _ScalarInput) -> TensorPattern:
+        r"""
+        Match an ordered tensor chain with endpoints and factor patterns.
 
         Examples
         --------
         >>> from symbolica import S
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> pattern = TensorPattern.dot(S("left_"), S("right_"))
-        """
-    @staticmethod
-    def chain(start: Slot | Representation | _ScalarInput, end: Slot | Representation | _ScalarInput, *factors: _ScalarInput) -> TensorPattern:
-        r"""
-        Match an ordered tensor chain with endpoints and factor patterns.
+        >>> pattern = TensorPattern.chain(i_, j_, S("factors___"))
 
         Parameters
         ----------
@@ -10311,18 +10321,18 @@ class TensorPattern(Expression):
         -------
         TensorPattern
             A chain pattern that does not infer a concrete matrix interface.
+        """
+    @staticmethod
+    def trace(representation: Representation | Expression, *factors: _ScalarInput) -> TensorPattern:
+        r"""
+        Match a compact cyclic trace.
 
         Examples
         --------
         >>> from symbolica import S
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> pattern = TensorPattern.chain(i_, j_, S("factors___"))
-        """
-    @staticmethod
-    def trace(representation: Representation | Expression, *factors: _ScalarInput) -> TensorPattern:
-        r"""
-        Match a compact cyclic trace.
+        >>> pattern = TensorPattern.trace(Representation.euc(3), S("factors___"))
 
         Parameters
         ----------
@@ -10335,30 +10345,11 @@ class TensorPattern(Expression):
         -------
         TensorPattern
             Trace pattern with the cyclic factor wrapper used by tensor notation.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> pattern = TensorPattern.trace(Representation.euc(3), S("factors___"))
         """
     @staticmethod
     def casimir(degree: _ScalarInput, representation: Representation | Expression) -> TensorPattern:
         r"""
         Match a symbolic Casimir invariant.
-
-        Parameters
-        ----------
-        degree : scalar expression
-            Invariant degree or wildcard.
-        representation : Representation or Expression
-            Exact representation, representation pattern, or wildcard.
-
-        Returns
-        -------
-        TensorPattern
-            Pattern for a scalar representation invariant.
 
         Examples
         --------
@@ -10366,11 +10357,6 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.casimir(S("degree_"), S("rep_"))
-        """
-    @staticmethod
-    def dynkin_index(degree: _ScalarInput, representation: Representation | Expression) -> TensorPattern:
-        r"""
-        Match a symbolic Dynkin index.
 
         Parameters
         ----------
@@ -10383,6 +10369,11 @@ class TensorPattern(Expression):
         -------
         TensorPattern
             Pattern for a scalar representation invariant.
+        """
+    @staticmethod
+    def dynkin_index(degree: _ScalarInput, representation: Representation | Expression) -> TensorPattern:
+        r"""
+        Match a symbolic Dynkin index.
 
         Examples
         --------
@@ -10390,21 +10381,23 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.dynkin_index(S("degree_"), S("rep_"))
+
+        Parameters
+        ----------
+        degree : scalar expression
+            Invariant degree or wildcard.
+        representation : Representation or Expression
+            Exact representation, representation pattern, or wildcard.
+
+        Returns
+        -------
+        TensorPattern
+            Pattern for a scalar representation invariant.
         """
     @staticmethod
     def symmetric(*factors: _ScalarInput) -> TensorPattern:
         r"""
         Match a normalized symmetric group of matrix factors.
-
-        Parameters
-        ----------
-        *factors : scalar expression
-            Patterns for the grouped factors, including sequence wildcards.
-
-        Returns
-        -------
-        TensorPattern
-            Pattern for the compact FactorProjector syntax inside a chain or trace.
 
         Examples
         --------
@@ -10412,11 +10405,6 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.symmetric(S("factors___"))
-        """
-    @staticmethod
-    def antisymmetric(*factors: _ScalarInput) -> TensorPattern:
-        r"""
-        Match a normalized antisymmetric group of matrix factors.
 
         Parameters
         ----------
@@ -10427,6 +10415,11 @@ class TensorPattern(Expression):
         -------
         TensorPattern
             Pattern for the compact FactorProjector syntax inside a chain or trace.
+        """
+    @staticmethod
+    def antisymmetric(*factors: _ScalarInput) -> TensorPattern:
+        r"""
+        Match a normalized antisymmetric group of matrix factors.
 
         Examples
         --------
@@ -10434,11 +10427,6 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.antisymmetric(S("factors___"))
-        """
-    @staticmethod
-    def cyclic(*factors: _ScalarInput) -> TensorPattern:
-        r"""
-        Match a normalized cyclic group of matrix factors.
 
         Parameters
         ----------
@@ -10449,6 +10437,11 @@ class TensorPattern(Expression):
         -------
         TensorPattern
             Pattern for the compact FactorProjector syntax inside a chain or trace.
+        """
+    @staticmethod
+    def cyclic(*factors: _ScalarInput) -> TensorPattern:
+        r"""
+        Match a normalized cyclic group of matrix factors.
 
         Examples
         --------
@@ -10456,24 +10449,21 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.cyclic(S("factors___"))
+
+        Parameters
+        ----------
+        *factors : scalar expression
+            Patterns for the grouped factors, including sequence wildcards.
+
+        Returns
+        -------
+        TensorPattern
+            Pattern for the compact FactorProjector syntax inside a chain or trace.
         """
     @staticmethod
     def gamma0(spinor_dimension: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
         r"""
         Match the time-component Dirac matrix gamma^0.
-
-        Parameters
-        ----------
-        spinor_dimension : scalar expression
-            Spinor dimension or wildcard.
-        i, j : scalar expression
-            Spinor-index patterns or contextual chain endpoints.
-
-        Returns
-        -------
-        TensorPattern
-            Registered tensor syntax with representation-aware port patterns.
-            Wildcards are retained rather than checked as a concrete tensor.
 
         Examples
         --------
@@ -10481,11 +10471,6 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.gamma0(D_, i_, j_)
-        """
-    @staticmethod
-    def charge_conjugation(spinor_dimension: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
-        r"""
-        Match the Dirac charge-conjugation matrix.
 
         Parameters
         ----------
@@ -10499,6 +10484,11 @@ class TensorPattern(Expression):
         TensorPattern
             Registered tensor syntax with representation-aware port patterns.
             Wildcards are retained rather than checked as a concrete tensor.
+        """
+    @staticmethod
+    def charge_conjugation(spinor_dimension: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
+        r"""
+        Match the Dirac charge-conjugation matrix.
 
         Examples
         --------
@@ -10506,11 +10496,31 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.charge_conjugation(D_, i_, j_)
+
+        Parameters
+        ----------
+        spinor_dimension : scalar expression
+            Spinor dimension or wildcard.
+        i, j : scalar expression
+            Spinor-index patterns or contextual chain endpoints.
+
+        Returns
+        -------
+        TensorPattern
+            Registered tensor syntax with representation-aware port patterns.
+            Wildcards are retained rather than checked as a concrete tensor.
         """
     @staticmethod
     def levi_civita(rep_pattern: Representation | Expression, *indices: _ScalarInput) -> TensorPattern:
         r"""
         Match the totally antisymmetric Levi-Civita tensor.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+        >>> pattern = TensorPattern.levi_civita(Representation.euc(D_), i_, j_, a_)
 
         Parameters
         ----------
@@ -10529,31 +10539,11 @@ class TensorPattern(Expression):
         -----
         For an unrestricted number of epsilon axes, use
         TensorPattern(TensorName.levi_civita(), ports=[ports___]).
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> pattern = TensorPattern.levi_civita(Representation.euc(D_), i_, j_, a_)
         """
     @staticmethod
     def g(rep_pattern: Representation | Expression, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
         r"""
         Match the metric pairing.
-
-        Parameters
-        ----------
-        rep_pattern : Representation or Expression
-            Exact space or a representation-only PortPattern.
-        i, j : scalar expression
-            Index values, wildcards, or contextual chain endpoints.
-
-        Returns
-        -------
-        TensorPattern
-            Registered tensor syntax with representation-aware port patterns.
-            Wildcards are retained rather than checked as a concrete tensor.
 
         Examples
         --------
@@ -10561,11 +10551,6 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.g(Representation.euc(D_), i_, j_)
-        """
-    @staticmethod
-    def flat(rep_pattern: Representation | Expression, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
-        r"""
-        Match the metric map for raising or lowering an index.
 
         Parameters
         ----------
@@ -10579,6 +10564,11 @@ class TensorPattern(Expression):
         TensorPattern
             Registered tensor syntax with representation-aware port patterns.
             Wildcards are retained rather than checked as a concrete tensor.
+        """
+    @staticmethod
+    def flat(rep_pattern: Representation | Expression, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
+        r"""
+        Match the metric map for raising or lowering an index.
 
         Examples
         --------
@@ -10586,11 +10576,32 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.flat(Representation.euc(D_), i_, j_)
+
+        Parameters
+        ----------
+        rep_pattern : Representation or Expression
+            Exact space or a representation-only PortPattern.
+        i, j : scalar expression
+            Index values, wildcards, or contextual chain endpoints.
+
+        Returns
+        -------
+        TensorPattern
+            Registered tensor syntax with representation-aware port patterns.
+            Wildcards are retained rather than checked as a concrete tensor.
         """
     @staticmethod
     def proj(rep_pattern: Representation | Expression, i: _ScalarInput, target_pattern: Representation | Expression, j: _ScalarInput) -> TensorPattern:
         r"""
         Match the projection between two subspaces of one space.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorPattern, Representation
+        >>> d, i_, j_ = S("proj_pattern_docs::d", "i_", "j_")
+        >>> full = Representation.mink(d)
+        >>> pattern = TensorPattern.proj(full, i_, full.slice(0, 4), j_)
 
         Parameters
         ----------
@@ -10615,19 +10626,18 @@ class TensorPattern(Expression):
         ``spenso::Π`` is symmetric, so a pattern also matches its ports in the
         other order. Fully literal ports of equal or disjoint spaces normalize to
         the metric or zero, as ``TensorExpression.proj`` does.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorPattern, Representation
-        >>> d, i_, j_ = S("proj_pattern_docs::d", "i_", "j_")
-        >>> full = Representation.mink(d)
-        >>> pattern = TensorPattern.proj(full, i_, full.slice(0, 4), j_)
         """
     @staticmethod
     def dirac_gamma(minkowski_dimension: _ScalarInput, i: _ScalarInput, j: _ScalarInput, mu: _ScalarInput) -> TensorPattern:
         r"""
         Match the Dirac gamma matrices for Clifford algebra.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+        >>> pattern = TensorPattern.dirac_gamma(D_, i_, j_, mu_)
 
         Parameters
         ----------
@@ -10643,31 +10653,11 @@ class TensorPattern(Expression):
         TensorPattern
             Registered tensor syntax with representation-aware port patterns.
             Wildcards are retained rather than checked as a concrete tensor.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> pattern = TensorPattern.dirac_gamma(D_, i_, j_, mu_)
         """
     @staticmethod
     def gamma5(spinor_dimension: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
         r"""
         Match the Dirac chirality matrix gamma^5.
-
-        Parameters
-        ----------
-        spinor_dimension : scalar expression
-            Spinor dimension or wildcard.
-        i, j : scalar expression
-            Spinor-index patterns or contextual chain endpoints.
-
-        Returns
-        -------
-        TensorPattern
-            Registered tensor syntax with representation-aware port patterns.
-            Wildcards are retained rather than checked as a concrete tensor.
 
         Examples
         --------
@@ -10675,11 +10665,6 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.gamma5(D_, i_, j_)
-        """
-    @staticmethod
-    def projm(spinor_dimension: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
-        r"""
-        Match the left-chiral Dirac projector (I - gamma^5)/2.
 
         Parameters
         ----------
@@ -10693,6 +10678,11 @@ class TensorPattern(Expression):
         TensorPattern
             Registered tensor syntax with representation-aware port patterns.
             Wildcards are retained rather than checked as a concrete tensor.
+        """
+    @staticmethod
+    def projm(spinor_dimension: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
+        r"""
+        Match the left-chiral Dirac projector (I - gamma^5)/2.
 
         Examples
         --------
@@ -10700,11 +10690,6 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.projm(D_, i_, j_)
-        """
-    @staticmethod
-    def projp(spinor_dimension: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
-        r"""
-        Match the right-chiral Dirac projector (I + gamma^5)/2.
 
         Parameters
         ----------
@@ -10718,6 +10703,11 @@ class TensorPattern(Expression):
         TensorPattern
             Registered tensor syntax with representation-aware port patterns.
             Wildcards are retained rather than checked as a concrete tensor.
+        """
+    @staticmethod
+    def projp(spinor_dimension: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
+        r"""
+        Match the right-chiral Dirac projector (I + gamma^5)/2.
 
         Examples
         --------
@@ -10725,11 +10715,31 @@ class TensorPattern(Expression):
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
         >>> pattern = TensorPattern.projp(D_, i_, j_)
+
+        Parameters
+        ----------
+        spinor_dimension : scalar expression
+            Spinor dimension or wildcard.
+        i, j : scalar expression
+            Spinor-index patterns or contextual chain endpoints.
+
+        Returns
+        -------
+        TensorPattern
+            Registered tensor syntax with representation-aware port patterns.
+            Wildcards are retained rather than checked as a concrete tensor.
         """
     @staticmethod
     def sigma(minkowski_dimension: _ScalarInput, mu: _ScalarInput, nu: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
         r"""
         Match the antisymmetric Dirac sigma tensor.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
+        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
+        >>> pattern = TensorPattern.sigma(D_, mu_, nu_, i_, j_)
 
         Parameters
         ----------
@@ -10745,18 +10755,18 @@ class TensorPattern(Expression):
         TensorPattern
             Registered tensor syntax with representation-aware port patterns.
             Wildcards are retained rather than checked as a concrete tensor.
+        """
+    @staticmethod
+    def color_f(adjoint_dimension: _ScalarInput, a: _ScalarInput, b: _ScalarInput, c: _ScalarInput) -> TensorPattern:
+        r"""
+        Match the antisymmetric color structure constants f^{abc}.
 
         Examples
         --------
         >>> from symbolica import S
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> pattern = TensorPattern.sigma(D_, mu_, nu_, i_, j_)
-        """
-    @staticmethod
-    def color_f(adjoint_dimension: _ScalarInput, a: _ScalarInput, b: _ScalarInput, c: _ScalarInput) -> TensorPattern:
-        r"""
-        Match the antisymmetric color structure constants f^{abc}.
+        >>> pattern = TensorPattern.color_f(D_, a_, b_, c_)
 
         Parameters
         ----------
@@ -10770,18 +10780,18 @@ class TensorPattern(Expression):
         TensorPattern
             Registered tensor syntax with representation-aware port patterns.
             Wildcards are retained rather than checked as a concrete tensor.
+        """
+    @staticmethod
+    def color_t(adjoint_dimension: _ScalarInput, fundamental_dimension: _ScalarInput, a: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
+        r"""
+        Match the fundamental color generators T^a.
 
         Examples
         --------
         >>> from symbolica import S
         >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
         >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> pattern = TensorPattern.color_f(D_, a_, b_, c_)
-        """
-    @staticmethod
-    def color_t(adjoint_dimension: _ScalarInput, fundamental_dimension: _ScalarInput, a: _ScalarInput, i: _ScalarInput, j: _ScalarInput) -> TensorPattern:
-        r"""
-        Match the fundamental color generators T^a.
+        >>> pattern = TensorPattern.color_t(D_, S("N_"), a_, i_, j_)
 
         Parameters
         ----------
@@ -10799,13 +10809,6 @@ class TensorPattern(Expression):
         TensorPattern
             Registered tensor syntax with representation-aware port patterns.
             Wildcards are retained rather than checked as a concrete tensor.
-
-        Examples
-        --------
-        >>> from symbolica import S
-        >>> from symbolica.community.tensor import TensorPattern, PortPattern, Representation, TensorName
-        >>> D_, i_, j_, mu_, nu_, a_, b_, c_ = S("D_", "i_", "j_", "mu_", "nu_", "a_", "b_", "c_")
-        >>> pattern = TensorPattern.color_t(D_, S("N_"), a_, i_, j_)
         """
 
 @typing.final
@@ -10845,6 +10848,16 @@ class TensorRule:
         r"""
         Construct a checked whole-tensor replacement rule.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> from symbolica.community.tensor import TensorRule
+        >>> indexed = A("i", "j")
+        >>> rule = TensorRule(indexed, 2 * indexed)
+        >>> result = indexed.replace(rule)
+
         Parameters
         ----------
         pattern : TensorExpression, scalar expression, or HeldExpression
@@ -10868,16 +10881,6 @@ class TensorRule:
         -----
         Right-hand-side wildcards must be bound by the pattern. Index multiplicity
         and external representations must remain valid after substitution.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> from symbolica.community.tensor import TensorRule
-        >>> indexed = A("i", "j")
-        >>> rule = TensorRule(indexed, 2 * indexed)
-        >>> result = indexed.replace(rule)
         """
 
 @typing.final
@@ -10987,6 +10990,13 @@ class TensorStructure:
         r"""
         Describe an opaque tensor by its canonical free axes.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorStructure
+        >>> metadata = TensorStructure([Representation.euc(2), Representation.euc(3)])
+        >>> metadata.shape
+        (2, 3)
+
         Parameters
         ----------
         slots : sequence of Slot or Representation
@@ -10997,13 +11007,6 @@ class TensorStructure:
         -------
         TensorStructure
             Canonical signature, independent of the supplied sequence order.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorStructure
-        >>> metadata = TensorStructure([Representation.euc(2), Representation.euc(3)])
-        >>> metadata.shape
-        (2, 3)
         """
     def slots(self) -> builtins.list[Slot]:
         r"""
@@ -11067,6 +11070,14 @@ class TensorStructure:
         r"""
         Render a compact HTML view of this tensor metadata.
 
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+        >>> space = Representation.euc(2)
+        >>> A = TensorName("M")(space, space)
+        >>> value = A.structure
+        >>> html = value.to_html()
+
         Parameters
         ----------
         settings : DisplaySettings, optional
@@ -11076,14 +11087,6 @@ class TensorStructure:
         -------
         str
             HTML fragment for display in a notebook or page.
-
-        Examples
-        --------
-        >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-        >>> space = Representation.euc(2)
-        >>> A = TensorName("M")(space, space)
-        >>> value = A.structure
-        >>> html = value.to_html()
         """
     def _repr_html_(self) -> builtins.str: ...
 
@@ -11131,6 +11134,12 @@ def as_tensor(expression: typing.Any) -> TensorExpression:
     r"""
     Convert a symbolic expression to a TensorExpression.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import as_tensor
+    >>> as_tensor(2).is_scalar
+    True
+
     Parameters
     ----------
     expression : TensorExpression or scalar expression
@@ -11146,12 +11155,6 @@ def as_tensor(expression: typing.Any) -> TensorExpression:
     -----
     Equivalent to ``TensorExpression(expression)`` without its optional
     structure and index-cooking settings.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import as_tensor
-    >>> as_tensor(2).is_scalar
-    True
     """
 
 @typing.overload
@@ -11159,6 +11162,16 @@ def chain(start_slot: Slot, end_slot: Slot, *factors: TensorExpression | Express
     r"""
     Compose an ordered product with explicitly labeled endpoints.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    >>> space = Representation.euc(2)
+    >>> A = TensorName("M")(space, space)
+    >>> from symbolica.community.tensor import chain
+    >>> product = chain(space("i"), space("j"), A, A)
+    >>> product.rank
+    2
+
     Parameters
     ----------
     start_slot, end_slot : Slot
@@ -11176,16 +11189,6 @@ def chain(start_slot: Slot, end_slot: Slot, *factors: TensorExpression | Express
     TensorExpression or TensorNetwork
         A symbolic chain when all factors are symbolic; a lazy TensorNetwork
         if any factor or projector contains component data.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    >>> space = Representation.euc(2)
-    >>> A = TensorName("M")(space, space)
-    >>> from symbolica.community.tensor import chain
-    >>> product = chain(space("i"), space("j"), A, A)
-    >>> product.rank
-    2
     """
 
 @typing.overload
@@ -11193,6 +11196,16 @@ def chain(start_slot: Slot, end_slot: Slot, factor: Tensor | TensorNetwork | Fac
     r"""
     Compose an ordered product with explicitly labeled endpoints.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    >>> space = Representation.euc(2)
+    >>> A = TensorName("M")(space, space)
+    >>> from symbolica.community.tensor import chain
+    >>> product = chain(space("i"), space("j"), A, A)
+    >>> product.rank
+    2
+
     Parameters
     ----------
     start_slot, end_slot : Slot
@@ -11210,16 +11223,6 @@ def chain(start_slot: Slot, end_slot: Slot, factor: Tensor | TensorNetwork | Fac
     TensorExpression or TensorNetwork
         A symbolic chain when all factors are symbolic; a lazy TensorNetwork
         if any factor or projector contains component data.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    >>> space = Representation.euc(2)
-    >>> A = TensorName("M")(space, space)
-    >>> from symbolica.community.tensor import chain
-    >>> product = chain(space("i"), space("j"), A, A)
-    >>> product.rank
-    2
     """
 
 @typing.overload
@@ -11227,6 +11230,16 @@ def chain(start_slot: Slot, end_slot: Slot, first: _ScalarInput | TensorExpressi
     r"""
     Compose an ordered product with explicitly labeled endpoints.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    >>> space = Representation.euc(2)
+    >>> A = TensorName("M")(space, space)
+    >>> from symbolica.community.tensor import chain
+    >>> product = chain(space("i"), space("j"), A, A)
+    >>> product.rank
+    2
+
     Parameters
     ----------
     start_slot, end_slot : Slot
@@ -11244,16 +11257,6 @@ def chain(start_slot: Slot, end_slot: Slot, first: _ScalarInput | TensorExpressi
     TensorExpression or TensorNetwork
         A symbolic chain when all factors are symbolic; a lazy TensorNetwork
         if any factor or projector contains component data.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    >>> space = Representation.euc(2)
-    >>> A = TensorName("M")(space, space)
-    >>> from symbolica.community.tensor import chain
-    >>> product = chain(space("i"), space("j"), A, A)
-    >>> product.rank
-    2
     """
 
 @typing.overload
@@ -11261,6 +11264,16 @@ def chain(start_slot: Slot, end_slot: Slot, *factors: TensorExpression | _Scalar
     r"""
     Compose an ordered product with explicitly labeled endpoints.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    >>> space = Representation.euc(2)
+    >>> A = TensorName("M")(space, space)
+    >>> from symbolica.community.tensor import chain
+    >>> product = chain(space("i"), space("j"), A, A)
+    >>> product.rank
+    2
+
     Parameters
     ----------
     start_slot, end_slot : Slot
@@ -11278,16 +11291,6 @@ def chain(start_slot: Slot, end_slot: Slot, *factors: TensorExpression | _Scalar
     TensorExpression or TensorNetwork
         A symbolic chain when all factors are symbolic; a lazy TensorNetwork
         if any factor or projector contains component data.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    >>> space = Representation.euc(2)
-    >>> A = TensorName("M")(space, space)
-    >>> from symbolica.community.tensor import chain
-    >>> product = chain(space("i"), space("j"), A, A)
-    >>> product.rank
-    2
     """
 
 @typing.overload
@@ -11295,6 +11298,15 @@ def dot(left: TensorExpression | Expression, right: TensorExpression | Expressio
     r"""
     Contract two rank-one tensors into a scalar product.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, dot
+    >>> space = Representation.euc(3)
+    >>> p = TensorName.vector("dot_p")(space)
+    >>> q = TensorName.vector("dot_q")(space)
+    >>> dot(p, q).is_scalar
+    True
+
     Parameters
     ----------
     left, right : TensorExpression, Tensor, or TensorNetwork
@@ -11310,15 +11322,6 @@ def dot(left: TensorExpression | Expression, right: TensorExpression | Expressio
     -----
     The pairing includes the representation metric, for example Minkowski
     signs. This is a bilinear product; it does not conjugate either operand.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, dot
-    >>> space = Representation.euc(3)
-    >>> p = TensorName.vector("dot_p")(space)
-    >>> q = TensorName.vector("dot_q")(space)
-    >>> dot(p, q).is_scalar
-    True
     """
 
 @typing.overload
@@ -11326,6 +11329,15 @@ def dot(left: typing.Union[Tensor, TensorNetwork], right: _ScalarInput | TensorE
     r"""
     Contract two rank-one tensors into a scalar product.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, dot
+    >>> space = Representation.euc(3)
+    >>> p = TensorName.vector("dot_p")(space)
+    >>> q = TensorName.vector("dot_q")(space)
+    >>> dot(p, q).is_scalar
+    True
+
     Parameters
     ----------
     left, right : TensorExpression, Tensor, or TensorNetwork
@@ -11341,15 +11353,6 @@ def dot(left: typing.Union[Tensor, TensorNetwork], right: _ScalarInput | TensorE
     -----
     The pairing includes the representation metric, for example Minkowski
     signs. This is a bilinear product; it does not conjugate either operand.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, dot
-    >>> space = Representation.euc(3)
-    >>> p = TensorName.vector("dot_p")(space)
-    >>> q = TensorName.vector("dot_q")(space)
-    >>> dot(p, q).is_scalar
-    True
     """
 
 @typing.overload
@@ -11357,6 +11360,15 @@ def dot(left: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorP
     r"""
     Contract two rank-one tensors into a scalar product.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, dot
+    >>> space = Representation.euc(3)
+    >>> p = TensorName.vector("dot_p")(space)
+    >>> q = TensorName.vector("dot_q")(space)
+    >>> dot(p, q).is_scalar
+    True
+
     Parameters
     ----------
     left, right : TensorExpression, Tensor, or TensorNetwork
@@ -11372,20 +11384,18 @@ def dot(left: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorP
     -----
     The pairing includes the representation metric, for example Minkowski
     signs. This is a bilinear product; it does not conjugate either operand.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, dot
-    >>> space = Representation.euc(3)
-    >>> p = TensorName.vector("dot_p")(space)
-    >>> q = TensorName.vector("dot_q")(space)
-    >>> dot(p, q).is_scalar
-    True
     """
 
 def format_tensor(expression: Expression, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
     r"""
     Produce compact plain-text tensor notation.
+
+    Examples
+    --------
+    >>> from symbolica import S
+    >>> expression = S("x") + 1
+    >>> from symbolica.community.tensor import format_tensor
+    >>> output = format_tensor(expression)
 
     Parameters
     ----------
@@ -11407,18 +11417,18 @@ def format_tensor(expression: Expression, show_dimensions: typing.Optional[built
     -----
     Only ports layout and default spacing are supported in this source
     format. Use to_html() or to_svg() for other layouts and custom gaps.
-
-    Examples
-    --------
-    >>> from symbolica import S
-    >>> expression = S("x") + 1
-    >>> from symbolica.community.tensor import format_tensor
-    >>> output = format_tensor(expression)
     """
 
 def formatted(expression: Expression, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> FormattedOutput:
     r"""
     Create a lazy rich display value for a notebook.
+
+    Examples
+    --------
+    >>> from symbolica import S
+    >>> expression = S("x") + 1
+    >>> from symbolica.community.tensor import formatted
+    >>> output = formatted(expression)
 
     Parameters
     ----------
@@ -11448,13 +11458,6 @@ def formatted(expression: Expression, show_dimensions: typing.Optional[builtins.
 
     Returns ValueError for Typst notation or incomplete MathML. Registered Python
     printer exceptions are logged and decline the override, allowing native fallback.
-
-    Examples
-    --------
-    >>> from symbolica import S
-    >>> expression = S("x") + 1
-    >>> from symbolica.community.tensor import formatted
-    >>> output = formatted(expression)
     """
 
 def load_math_font() -> builtins.str:
@@ -11485,6 +11488,11 @@ def set_symbolica_rayon_enabled(policy: SymbolicParallelism) -> builtins.bool:
     r"""
     Set the threading policy for Spenso's Symbolica operations.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import SymbolicParallelism, set_symbolica_rayon_enabled
+    >>> allowed = set_symbolica_rayon_enabled(SymbolicParallelism.Auto)
+
     Parameters
     ----------
     policy : SymbolicParallelism
@@ -11500,16 +11508,18 @@ def set_symbolica_rayon_enabled(policy: SymbolicParallelism) -> builtins.bool:
     Notes
     -----
     This changes the process-wide policy, not just one tensor or network.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import SymbolicParallelism, set_symbolica_rayon_enabled
-    >>> allowed = set_symbolica_rayon_enabled(SymbolicParallelism.Auto)
     """
 
 def to_html(expression: Expression, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
     r"""
     Render the tensor as an HTML fragment.
+
+    Examples
+    --------
+    >>> from symbolica import S
+    >>> expression = S("x") + 1
+    >>> from symbolica.community.tensor import to_html
+    >>> output = to_html(expression)
 
     Parameters
     ----------
@@ -11540,18 +11550,18 @@ def to_html(expression: Expression, show_dimensions: typing.Optional[builtins.bo
 
     Returns ValueError for Typst notation or incomplete MathML. Registered Python
     printer exceptions are logged and decline the override, allowing native fallback.
-
-    Examples
-    --------
-    >>> from symbolica import S
-    >>> expression = S("x") + 1
-    >>> from symbolica.community.tensor import to_html
-    >>> output = to_html(expression)
     """
 
 def to_svg(expression: Expression, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> builtins.str:
     r"""
     Render static mathematical tensor notation to SVG.
+
+    Examples
+    --------
+    >>> from symbolica import S
+    >>> expression = S("x") + 1
+    >>> from symbolica.community.tensor import to_svg
+    >>> output = to_svg(expression)
 
     Parameters
     ----------
@@ -11582,18 +11592,18 @@ def to_svg(expression: Expression, show_dimensions: typing.Optional[builtins.boo
     Returns ImportError if optional typst-py is unavailable, or RuntimeError if
     compilation fails. Registered Python printer exceptions are logged and decline
     the override, allowing native fallback.
-
-    Examples
-    --------
-    >>> from symbolica import S
-    >>> expression = S("x") + 1
-    >>> from symbolica.community.tensor import to_svg
-    >>> output = to_svg(expression)
     """
 
 def to_typst(expression: Expression, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None) -> builtins.str:
     r"""
     Produce static Typst math source.
+
+    Examples
+    --------
+    >>> from symbolica import S
+    >>> expression = S("x") + 1
+    >>> from symbolica.community.tensor import to_typst
+    >>> output = to_typst(expression)
 
     Parameters
     ----------
@@ -11617,18 +11627,17 @@ def to_typst(expression: Expression, show_dimensions: typing.Optional[builtins.b
     format. Use to_html() or to_svg() for other layouts and custom gaps.
 
     Static Typst output remains available independently of the HTML explorer.
-
-    Examples
-    --------
-    >>> from symbolica import S
-    >>> expression = S("x") + 1
-    >>> from symbolica.community.tensor import to_typst
-    >>> output = to_typst(expression)
     """
 
 def to_typst_project(expression: Expression, show_dimensions: typing.Optional[builtins.bool] = None, *, settings: typing.Optional[DisplaySettings] = None, notation_source: typing.Optional[builtins.str] = None) -> dict:
     r"""
     Export a customizable Typst project without running a compiler.
+
+    Examples
+    --------
+    >>> from symbolica import S
+    >>> from symbolica.community.tensor import to_typst_project
+    >>> project = to_typst_project(S("x") + 1)
 
     Parameters
     ----------
@@ -11658,12 +11667,6 @@ def to_typst_project(expression: Expression, show_dimensions: typing.Optional[bu
 
     Returns a Python exception if payload export fails. Registered Python printer
     exceptions are logged and decline the override, allowing native fallback.
-
-    Examples
-    --------
-    >>> from symbolica import S
-    >>> from symbolica.community.tensor import to_typst_project
-    >>> project = to_typst_project(S("x") + 1)
     """
 
 @typing.overload
@@ -11671,6 +11674,15 @@ def trace(representation: Representation, *factors: TensorExpression | Expressio
     r"""
     Close an ordered product along a representation channel.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    >>> space = Representation.euc(2)
+    >>> A = TensorName("M")(space, space)
+    >>> from symbolica.community.tensor import trace
+    >>> trace(space, A, A).is_scalar
+    True
+
     Parameters
     ----------
     representation : Representation
@@ -11693,15 +11705,6 @@ def trace(representation: Representation, *factors: TensorExpression | Expressio
     TensorExpression or TensorNetwork
         Symbolic operands produce a symbolic trace. Any component-bearing
         factor produces a lazy TensorNetwork.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    >>> space = Representation.euc(2)
-    >>> A = TensorName("M")(space, space)
-    >>> from symbolica.community.tensor import trace
-    >>> trace(space, A, A).is_scalar
-    True
     """
 
 @typing.overload
@@ -11709,6 +11712,15 @@ def trace(representation: Representation, factor: Tensor | TensorNetwork | Facto
     r"""
     Close an ordered product along a representation channel.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    >>> space = Representation.euc(2)
+    >>> A = TensorName("M")(space, space)
+    >>> from symbolica.community.tensor import trace
+    >>> trace(space, A, A).is_scalar
+    True
+
     Parameters
     ----------
     representation : Representation
@@ -11731,15 +11743,6 @@ def trace(representation: Representation, factor: Tensor | TensorNetwork | Facto
     TensorExpression or TensorNetwork
         Symbolic operands produce a symbolic trace. Any component-bearing
         factor produces a lazy TensorNetwork.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    >>> space = Representation.euc(2)
-    >>> A = TensorName("M")(space, space)
-    >>> from symbolica.community.tensor import trace
-    >>> trace(space, A, A).is_scalar
-    True
     """
 
 @typing.overload
@@ -11747,6 +11750,15 @@ def trace(representation: Representation, first: _ScalarInput | TensorExpression
     r"""
     Close an ordered product along a representation channel.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    >>> space = Representation.euc(2)
+    >>> A = TensorName("M")(space, space)
+    >>> from symbolica.community.tensor import trace
+    >>> trace(space, A, A).is_scalar
+    True
+
     Parameters
     ----------
     representation : Representation
@@ -11769,15 +11781,6 @@ def trace(representation: Representation, first: _ScalarInput | TensorExpression
     TensorExpression or TensorNetwork
         Symbolic operands produce a symbolic trace. Any component-bearing
         factor produces a lazy TensorNetwork.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    >>> space = Representation.euc(2)
-    >>> A = TensorName("M")(space, space)
-    >>> from symbolica.community.tensor import trace
-    >>> trace(space, A, A).is_scalar
-    True
     """
 
 @typing.overload
@@ -11785,6 +11788,15 @@ def trace(representation: Representation, *factors: TensorExpression | _ScalarIn
     r"""
     Close an ordered product along a representation channel.
 
+    Examples
+    --------
+    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    >>> space = Representation.euc(2)
+    >>> A = TensorName("M")(space, space)
+    >>> from symbolica.community.tensor import trace
+    >>> trace(space, A, A).is_scalar
+    True
+
     Parameters
     ----------
     representation : Representation
@@ -11807,13 +11819,4 @@ def trace(representation: Representation, *factors: TensorExpression | _ScalarIn
     TensorExpression or TensorNetwork
         Symbolic operands produce a symbolic trace. Any component-bearing
         factor produces a lazy TensorNetwork.
-
-    Examples
-    --------
-    >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    >>> space = Representation.euc(2)
-    >>> A = TensorName("M")(space, space)
-    >>> from symbolica.community.tensor import trace
-    >>> trace(space, A, A).is_scalar
-    True
     """

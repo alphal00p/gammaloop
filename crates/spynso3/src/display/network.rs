@@ -752,14 +752,15 @@ mod tests {
         };
         let rep = LibraryRep::from(Minkowski {});
         let tensor = FunctionBuilder::new(SPENSO_TAG.tensor_symbol("network_mathml_tests::T"))
+            .add_arg(rep.to_symbolic([Atom::num(4), index(0)]))
             .add_arg(rep.to_symbolic([Atom::num(4), index(1)]))
-            .add_arg(rep.to_symbolic([Atom::num(4), index(2)]))
             .finish();
         let original = tensor.to_canonical_string();
         let aliases = IndexAliases::for_atom(&tensor, "alphabet");
         assert_eq!(aliases.entries.len(), 2);
         let mut label = NetworkLabel::new("tensor", "Tensor", "");
         label.atom(&tensor, &DisplaySettings::default(), &aliases);
+        // hedge(0, 1) and hedge(1, 1) take the first two letters, without subscripts.
         for name in ["𝜇", "𝜈"] {
             assert!(
                 label.source.mathml.contains(&format!(">{name}</mi>")),
@@ -767,6 +768,11 @@ mod tests {
                 label.source.mathml
             );
         }
+        assert!(
+            !label.source.mathml.contains("<msub>"),
+            "{}",
+            label.source.mathml
+        );
         assert!(!label.source.mathml.contains("hedge"));
         assert_eq!(tensor.to_canonical_string(), original);
 

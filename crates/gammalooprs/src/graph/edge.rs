@@ -284,10 +284,11 @@ impl Edge {
         edge: EdgeIndex,
         numerator: &SymbolicTensor<IndexedStructure>,
     ) -> Result<i32> {
-        Ok(numerator
+        numerator
             .expression()
             .edge_dod(GS.emr_mom, usize::from(edge))?
-            - 2)
+            .checked_sub(2)
+            .ok_or_else(|| eyre!("edge {edge} degree of divergence underflowed i32"))
     }
 
     pub(crate) fn scoped_num(&self, edge: EdgeIndex) -> Result<SymbolicTensor<IndexedStructure>> {

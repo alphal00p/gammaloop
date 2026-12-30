@@ -4,7 +4,7 @@ use super::{BmhvError, BmhvSpaces, LorentzSpace};
 use crate::dirac::AGS;
 use crate::epsilon::EPSILON_SYMBOL;
 use crate::tensor::SymbolicTensor;
-use crate::tensor::composition;
+use crate::tensor::composition::{self, SeparatedDummies};
 use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::ParseState;
 use spenso::network::tags::SPENSO_TAG;
@@ -12,6 +12,7 @@ use spenso::shadowing;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::PartialStructure;
 use spenso::structure::slot::ParseableAind;
+use std::cell::RefCell;
 use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 
@@ -44,20 +45,29 @@ pub(super) struct MomentumEmbedding<'a> {
     vectors: Vec<Atom>,
     full_rep: Atom,
     dummies: ParseState<AbstractIndex>,
+    /// The fresh dummies with which a raised rewritten base keeps the pairs of
+    /// its copies apart, transported onto the published result.
+    separated: RefCell<SeparatedDummies<'a>>,
 }
 
 impl<'a> MomentumEmbedding<'a> {
     pub(super) fn new(
         spaces: &'a BmhvSpaces,
         vectors: impl IntoIterator<Item = Atom>,
-        tensor: &SymbolicTensor<PartialStructure>,
+        tensor: &'a SymbolicTensor<PartialStructure>,
     ) -> Self {
         Self {
             spaces,
             vectors: vectors.into_iter().collect(),
             full_rep: spaces.full_rep().to_symbolic([]),
             dummies: SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]),
+            separated: RefCell::new(SeparatedDummies::of(tensor)),
         }
+    }
+
+    /// The record of the fresh dummies which [`Self::rewrite`] allocated.
+    pub(super) fn into_separated(self) -> SeparatedDummies<'a> {
+        self.separated.into_inner()
     }
 
     fn selected(&self, node: AtomView<'_>) -> bool {
@@ -137,6 +147,7 @@ impl<'a> MomentumEmbedding<'a> {
                         base,
                         rewritten,
                         exponent.as_view(),
+                        &mut self.separated.borrow_mut(),
                         &mut || self.dummies.fresh_index(),
                     )?)
                 } else {

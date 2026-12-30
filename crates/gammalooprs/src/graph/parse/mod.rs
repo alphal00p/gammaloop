@@ -51,6 +51,7 @@ type NumGraph = HedgeGraph<ParseEdge, ParseVertex, HedgeData>;
 type UnderlyingGraph = HedgeGraph<Edge, Vertex, HedgeData>;
 
 pub(crate) use feynkit_graph::NumeratorInterface;
+pub(crate) use serialization::GraphDotExportCache;
 
 pub mod string_utils;
 pub use string_utils::{FromStripedStr, StripParse, ToQuoted};
@@ -163,13 +164,14 @@ impl Graph {
         Ok(out)
     }
 
-    pub(crate) fn dot_serialize_io(
+    pub(crate) fn dot_serialize_io_with_cache(
         &self,
         writer: &mut impl std::io::Write,
         settings: &DotExportSettings,
+        cache: &mut serialization::GraphDotExportCache,
     ) -> Result<(), std::io::Error> {
         let g = self
-            .to_dot_graph_with_settings(settings)
+            .to_dot_graph_with_settings_and_cache(settings, cache)
             .map_err(std::io::Error::other)?;
         g.write_io(writer)
     }
@@ -183,7 +185,17 @@ impl Graph {
         writer: &mut impl std::fmt::Write,
         settings: &DotExportSettings,
     ) -> Result<()> {
-        self.to_dot_graph_with_settings(settings)?
+        let mut cache = serialization::GraphDotExportCache::default();
+        self.dot_serialize_fmt_with_cache(writer, settings, &mut cache)
+    }
+
+    pub(crate) fn dot_serialize_fmt_with_cache(
+        &self,
+        writer: &mut impl std::fmt::Write,
+        settings: &DotExportSettings,
+        cache: &mut serialization::GraphDotExportCache,
+    ) -> Result<()> {
+        self.to_dot_graph_with_settings_and_cache(settings, cache)?
             .write_fmt(writer)
             .context("while writing DOT text")
     }

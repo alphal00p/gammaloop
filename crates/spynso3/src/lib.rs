@@ -207,6 +207,11 @@ impl From<SymbolicParallelism> for spenso::symbolic_parallelism::SymbolicParalle
 
 /// Set the threading policy for Spenso's Symbolica operations.
 ///
+/// Examples
+/// --------
+/// >>> from symbolica.community.tensor import SymbolicParallelism, set_symbolica_rayon_enabled
+/// >>> allowed = set_symbolica_rayon_enabled(SymbolicParallelism.Auto)
+///
 /// Parameters
 /// ----------
 /// policy : SymbolicParallelism
@@ -222,11 +227,6 @@ impl From<SymbolicParallelism> for spenso::symbolic_parallelism::SymbolicParalle
 /// Notes
 /// -----
 /// This changes the process-wide policy, not just one tensor or network.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community.tensor import SymbolicParallelism, set_symbolica_rayon_enabled
-/// >>> allowed = set_symbolica_rayon_enabled(SymbolicParallelism.Auto)
 #[cfg_attr(
     feature = "python-stubs",
     gen_stub_pyfunction(module = "symbolica.community.tensor")
@@ -721,17 +721,6 @@ impl Spensor {
 
     /// Assign a data identity without rewriting the symbolic computation.
     ///
-    /// Parameters
-    /// ----------
-    /// name : TensorName, str, Expression, or TensorExpression
-    ///     New tensor name. A rank-zero atomic TensorExpression may also supply
-    ///     scalar key arguments, for example TensorName("B")(7).
-    ///
-    /// Returns
-    /// -------
-    /// Tensor
-    ///     A new value with the requested identity and the same axes and components.
-    ///
     /// Examples
     /// --------
     /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -742,6 +731,17 @@ impl Spensor {
     /// >>> named = tensor.with_name("named_matrix")
     /// >>> named.rank
     /// 2
+    ///
+    /// Parameters
+    /// ----------
+    /// name : TensorName, str, Expression, or TensorExpression
+    ///     New tensor name. A rank-zero atomic TensorExpression may also supply
+    ///     scalar key arguments, for example TensorName("B")(7).
+    ///
+    /// Returns
+    /// -------
+    /// Tensor
+    ///     A new value with the requested identity and the same axes and components.
     fn with_name(&self, name: ConvertibleToSpensoName) -> Self {
         let ConvertibleToSpensoName(name, args) = name;
         let name = name.name;
@@ -758,6 +758,17 @@ impl Spensor {
 
     /// Create an initially zero tensor using sparse component storage.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.sparse(A, float)
+    /// >>> tensor[1, 0] = 3.0
+    /// >>> tensor[0, 0]
+    /// 0.0
+    ///
     /// Parameters
     /// ----------
     /// structure : TensorExpression
@@ -771,17 +782,6 @@ impl Spensor {
     /// -------
     /// Tensor
     ///     A zero tensor storing only explicitly populated entries.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.sparse(A, float)
-    /// >>> tensor[1, 0] = 3.0
-    /// >>> tensor[0, 0]
-    /// 0.0
     #[staticmethod]
     pub fn sparse(
         structure: TensorDataDescriptor,
@@ -812,6 +812,16 @@ impl Spensor {
 
     /// Store every component of a named tensor.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> tensor.shape
+    /// (2, 2)
+    ///
     /// Parameters
     /// ----------
     /// structure : TensorExpression
@@ -828,16 +838,6 @@ impl Spensor {
     /// -------
     /// Tensor
     ///     A dense component tensor; the input descriptor remains symbolic.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> tensor.shape
-    /// (2, 2)
     #[staticmethod]
     pub fn dense(structure: TensorDataDescriptor, data: AtomsOrFloats) -> PyResult<Spensor> {
         let TensorDataDescriptor {
@@ -968,6 +968,15 @@ impl Spensor {
 
     /// Produce compact plain-text tensor notation.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> output = tensor.format_tensor()
+    ///
     /// Parameters
     /// ----------
     /// show_dimensions : bool, optional
@@ -989,15 +998,6 @@ impl Spensor {
     /// Components follow the current view's logical interface order (the order
     /// of axes), independently of the canonical structure signature. Large
     /// static displays show a bounded preview rather than every component.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> output = tensor.format_tensor()
     #[pyo3(signature = (show_dimensions = None, *, settings = None))]
     fn format_tensor(
         &self,
@@ -1012,6 +1012,15 @@ impl Spensor {
     }
 
     /// Produce static Typst math source.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> output = tensor.to_typst()
     ///
     /// Parameters
     /// ----------
@@ -1036,15 +1045,6 @@ impl Spensor {
     /// static displays show a bounded preview rather than every component.
     ///
     /// Static Typst output remains available independently of the HTML explorer.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> output = tensor.to_typst()
     #[pyo3(signature = (show_dimensions = None, *, settings = None))]
     fn to_typst(
         &self,
@@ -1086,6 +1086,15 @@ impl Spensor {
 
     /// Create a rich display value for a notebook.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> output = tensor.formatted()
+    ///
     /// Parameters
     /// ----------
     /// show_dimensions : bool, optional
@@ -1111,15 +1120,6 @@ impl Spensor {
     ///
     /// Returns ValueError for Typst notation or incomplete MathML. Registered Python
     /// printer exceptions are logged and decline the override, allowing native fallback.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> output = tensor.formatted()
     #[pyo3(signature = (show_dimensions = None, *, settings = None, notation_source = None))]
     fn formatted(
         &self,
@@ -1132,6 +1132,15 @@ impl Spensor {
     }
 
     /// Render the tensor as an HTML fragment.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> output = tensor.to_html()
     ///
     /// Parameters
     /// ----------
@@ -1166,15 +1175,6 @@ impl Spensor {
     ///
     /// Returns ValueError for Typst notation or incomplete MathML. Registered Python
     /// printer exceptions are logged and decline the override, allowing native fallback.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> output = tensor.to_html()
     #[pyo3(signature = (show_dimensions = None, *, settings = None, notation_source = None))]
     fn to_html(
         &self,
@@ -1188,6 +1188,15 @@ impl Spensor {
     }
 
     /// Render static mathematical tensor notation to SVG.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> output = tensor.to_svg()
     ///
     /// Parameters
     /// ----------
@@ -1218,15 +1227,6 @@ impl Spensor {
     /// Returns ImportError if optional typst-py is unavailable, or RuntimeError if
     /// compilation fails. Registered Python printer exceptions are logged and decline
     /// the override, allowing native fallback.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> output = tensor.to_svg()
     #[pyo3(signature = (show_dimensions = None, *, settings = None, notation_source = None))]
     fn to_svg(
         &self,
@@ -1446,6 +1446,17 @@ impl Spensor {
 
     /// Assign labels to the unresolved external axes.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> indexed = tensor.index("i", "j")
+    /// >>> indexed.rank
+    /// 2
+    ///
     /// Parameters
     /// ----------
     /// *indices : int, str, Expression, Slot, or AUTO
@@ -1467,17 +1478,6 @@ impl Spensor {
     /// Notes
     /// -----
     /// Existing explicit labels are left in place. Use reindex to replace them.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> indexed = tensor.index("i", "j")
-    /// >>> indexed.rank
-    /// 2
     #[pyo3(signature = (*indices, intern = None))]
     fn index(
         &self,
@@ -1488,6 +1488,17 @@ impl Spensor {
     }
 
     /// Assign labels to all external axes.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> indexed = tensor.reindex("i", "j")
+    /// >>> indexed.rank
+    /// 2
     ///
     /// Parameters
     /// ----------
@@ -1510,17 +1521,6 @@ impl Spensor {
     /// Notes
     /// -----
     /// Existing labels are replaced as well as unresolved axes.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> indexed = tensor.reindex("i", "j")
-    /// >>> indexed.rank
-    /// 2
     #[pyo3(signature = (*indices, intern=None))]
     fn reindex(
         &self,
@@ -1531,6 +1531,17 @@ impl Spensor {
     }
 
     /// Rename selected external labels without changing the tensor rank.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> indexed = Tensor.dense(A("i", "j"), [1.0, 2.0, 3.0, 4.0])
+    /// >>> indexed.rename_indices({"i": "k"}).rank
+    /// 2
     ///
     /// Parameters
     /// ----------
@@ -1549,17 +1560,6 @@ impl Spensor {
     /// -------
     /// Tensor
     ///     A new value with renamed axes; the original is unchanged.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> indexed = Tensor.dense(A("i", "j"), [1.0, 2.0, 3.0, 4.0])
-    /// >>> indexed.rename_indices({"i": "k"}).rank
-    /// 2
     #[pyo3(signature = (mapping, *, intern=None))]
     fn rename_indices(
         &self,
@@ -1572,6 +1572,17 @@ impl Spensor {
     }
 
     /// Reorder the external axes in logical component order.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> transposed = tensor.permute_axes([1, 0])
+    /// >>> transposed.shape
+    /// (2, 2)
     ///
     /// Parameters
     /// ----------
@@ -1588,17 +1599,6 @@ impl Spensor {
     /// Notes
     /// -----
     /// This permutes axes; it does not conjugate component values.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> transposed = tensor.permute_axes([1, 0])
-    /// >>> transposed.shape
-    /// (2, 2)
     fn permute_axes(&self, axes: Vec<usize>) -> PyResult<Self> {
         SpensoNet::from_tensor_reference(self.clone())?
             .permute_axes(axes)?
@@ -1627,6 +1627,17 @@ impl Spensor {
 
     /// Assign labels to the unresolved external axes.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> indexed = tensor("i", "j")
+    /// >>> indexed.rank
+    /// 2
+    ///
     /// Parameters
     /// ----------
     /// *indices : int, str, Expression, Slot, or AUTO
@@ -1648,17 +1659,6 @@ impl Spensor {
     /// Notes
     /// -----
     /// Equivalent to ``index(*indices)``.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> indexed = tensor("i", "j")
-    /// >>> indexed.rank
-    /// 2
     #[pyo3(signature = (*indices, intern = None))]
     fn __call__(
         &self,
@@ -1689,6 +1689,15 @@ impl Spensor {
 
     /// Add tensors with compatible external interfaces.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> result = tensor + tensor
+    ///
     /// Parameters
     /// ----------
     /// rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -1703,6 +1712,11 @@ impl Spensor {
     /// -----
     /// Scalar zero acts as the additive identity. Other scalars can be added
     /// only to rank-zero tensors.
+    fn __add__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
+        SpensoNet::from_tensor(self.clone())?.add_network(rhs.to_net(), false)
+    }
+
+    /// Implement reflected addition.
     ///
     /// Examples
     /// --------
@@ -1712,11 +1726,6 @@ impl Spensor {
     /// >>> from symbolica.community.tensor import Tensor
     /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
     /// >>> result = tensor + tensor
-    fn __add__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
-        SpensoNet::from_tensor(self.clone())?.add_network(rhs.to_net(), false)
-    }
-
-    /// Implement reflected addition.
     ///
     /// Parameters
     /// ----------
@@ -1732,15 +1741,6 @@ impl Spensor {
     /// -----
     /// Scalar zero acts as the additive identity. Other scalars can be added
     /// only to rank-zero tensors.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> result = tensor + tensor
     fn __radd__(&self, lhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
         lhs.to_net()
             .add_network(SpensoNet::from_tensor(self.clone())?, false)
@@ -1748,6 +1748,15 @@ impl Spensor {
 
     /// Subtract tensors with compatible external interfaces.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> result = tensor - tensor
+    ///
     /// Parameters
     /// ----------
     /// rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -1762,6 +1771,11 @@ impl Spensor {
     /// -----
     /// Subtraction requires matching tensor axes; a nonzero scalar cannot
     /// be subtracted from a tensor with external axes.
+    fn __sub__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
+        SpensoNet::from_tensor(self.clone())?.add_network(rhs.to_net(), true)
+    }
+
+    /// Implement reflected subtraction.
     ///
     /// Examples
     /// --------
@@ -1771,11 +1785,6 @@ impl Spensor {
     /// >>> from symbolica.community.tensor import Tensor
     /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
     /// >>> result = tensor - tensor
-    fn __sub__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
-        SpensoNet::from_tensor(self.clone())?.add_network(rhs.to_net(), true)
-    }
-
-    /// Implement reflected subtraction.
     ///
     /// Parameters
     /// ----------
@@ -1791,37 +1800,12 @@ impl Spensor {
     /// -----
     /// Subtraction requires matching tensor axes; a nonzero scalar cannot
     /// be subtracted from a tensor with external axes.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> result = tensor - tensor
     fn __rsub__(&self, lhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
         lhs.to_net()
             .add_network(SpensoNet::from_tensor(self.clone())?, true)
     }
 
     /// Multiply tensors, contracting unambiguous compatible axes.
-    ///
-    /// Parameters
-    /// ----------
-    /// rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
-    ///     Other operand. Component data are retained in a lazy network.
-    ///
-    /// Returns
-    /// -------
-    /// TensorNetwork
-    ///     New lazy calculation; operands are unchanged.
-    ///
-    /// Notes
-    /// -----
-    /// Matching explicit labels contract. Compatible unresolved axes are
-    /// paired only when the choice is unambiguous. Use outer(), contract(),
-    /// or compose() to make the intended pairing explicit.
     ///
     /// Examples
     /// --------
@@ -1831,11 +1815,36 @@ impl Spensor {
     /// >>> from symbolica.community.tensor import Tensor
     /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
     /// >>> result = tensor * 2
+    ///
+    /// Parameters
+    /// ----------
+    /// rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
+    ///     Other operand. Component data are retained in a lazy network.
+    ///
+    /// Returns
+    /// -------
+    /// TensorNetwork
+    ///     New lazy calculation; operands are unchanged.
+    ///
+    /// Notes
+    /// -----
+    /// Matching explicit labels contract. Compatible unresolved axes are
+    /// paired only when the choice is unambiguous. Use outer(), contract(),
+    /// or compose() to make the intended pairing explicit.
     fn __mul__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
         SpensoNet::from_tensor(self.clone())?.multiply_network(rhs.to_net())
     }
 
     /// Implement reflected multiplication.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> result = 2 * tensor
     ///
     /// Parameters
     /// ----------
@@ -1852,6 +1861,12 @@ impl Spensor {
     /// Matching explicit labels contract. Compatible unresolved axes are
     /// paired only when the choice is unambiguous. Use outer(), contract(),
     /// or compose() to make the intended pairing explicit.
+    fn __rmul__(&self, lhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
+        lhs.to_net()
+            .multiply_network(SpensoNet::from_tensor(self.clone())?)
+    }
+
+    /// Divide tensor components by a scalar expression.
     ///
     /// Examples
     /// --------
@@ -1860,13 +1875,7 @@ impl Spensor {
     /// >>> A = TensorName("M")(space, space)
     /// >>> from symbolica.community.tensor import Tensor
     /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> result = 2 * tensor
-    fn __rmul__(&self, lhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
-        lhs.to_net()
-            .multiply_network(SpensoNet::from_tensor(self.clone())?)
-    }
-
-    /// Divide tensor components by a scalar expression.
+    /// >>> result = tensor / 2
     ///
     /// Parameters
     /// ----------
@@ -1882,6 +1891,11 @@ impl Spensor {
     /// -----
     /// The denominator must be scalar. For scalar divided by tensor, the
     /// tensor must also have rank zero.
+    fn __truediv__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
+        SpensoNet::from_tensor(self.clone())?.__truediv__(rhs)
+    }
+
+    /// Implement reflected division.
     ///
     /// Examples
     /// --------
@@ -1890,12 +1904,7 @@ impl Spensor {
     /// >>> A = TensorName("M")(space, space)
     /// >>> from symbolica.community.tensor import Tensor
     /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> result = tensor / 2
-    fn __truediv__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
-        SpensoNet::from_tensor(self.clone())?.__truediv__(rhs)
-    }
-
-    /// Implement reflected division.
+    /// >>> result = 2 / TensorExpression(3).to_tensor()
     ///
     /// Parameters
     /// ----------
@@ -1911,6 +1920,11 @@ impl Spensor {
     /// -----
     /// The denominator must be scalar. For scalar divided by tensor, the
     /// tensor must also have rank zero.
+    fn __rtruediv__(&self, lhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
+        SpensoNet::from_tensor(self.clone())?.__rtruediv__(lhs)
+    }
+
+    /// Form an outer product without implicit contractions between the operands.
     ///
     /// Examples
     /// --------
@@ -1919,12 +1933,9 @@ impl Spensor {
     /// >>> A = TensorName("M")(space, space)
     /// >>> from symbolica.community.tensor import Tensor
     /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> result = 2 / TensorExpression(3).to_tensor()
-    fn __rtruediv__(&self, lhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
-        SpensoNet::from_tensor(self.clone())?.__rtruediv__(lhs)
-    }
-
-    /// Form an outer product without implicit contractions between the operands.
+    /// >>> product = tensor.outer(tensor)
+    /// >>> product.rank
+    /// 4
     ///
     /// Parameters
     /// ----------
@@ -1940,6 +1951,11 @@ impl Spensor {
     /// -----
     /// Use this when compatible unresolved axes should remain independent.
     /// Choose explicit distinct labels if you need to refer to them separately.
+    fn outer(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
+        SpensoNet::from_tensor(self.clone())?.outer(rhs)
+    }
+
+    /// Contract one chosen pair of axes between two tensors.
     ///
     /// Examples
     /// --------
@@ -1948,14 +1964,9 @@ impl Spensor {
     /// >>> A = TensorName("M")(space, space)
     /// >>> from symbolica.community.tensor import Tensor
     /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> product = tensor.outer(tensor)
-    /// >>> product.rank
-    /// 4
-    fn outer(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
-        SpensoNet::from_tensor(self.clone())?.outer(rhs)
-    }
-
-    /// Contract one chosen pair of axes between two tensors.
+    /// >>> contracted = tensor.contract_ports(tensor, left=1, right=0)
+    /// >>> contracted.rank
+    /// 2
     ///
     /// Parameters
     /// ----------
@@ -1973,17 +1984,6 @@ impl Spensor {
     /// Notes
     /// -----
     /// Other axes remain external. Axis numbers refer to ``axes``.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> contracted = tensor.contract_ports(tensor, left=1, right=0)
-    /// >>> contracted.rank
-    /// 2
     #[pyo3(signature = (rhs, *, left, right))]
     fn contract_ports(
         &self,
@@ -1995,6 +1995,17 @@ impl Spensor {
     }
 
     /// Multiply two tensors along explicitly selected matrix channels.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> product = tensor.compose(tensor, left=(0, 1), right=(0, 1))
+    /// >>> product.rank
+    /// 2
     ///
     /// Parameters
     /// ----------
@@ -2009,17 +2020,6 @@ impl Spensor {
     /// -------
     /// TensorNetwork
     ///     A lazy ordered matrix product retaining component data.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> product = tensor.compose(tensor, left=(0, 1), right=(0, 1))
-    /// >>> product.rank
-    /// 2
     #[pyo3(signature = (rhs, *, left, right))]
     fn compose(
         &self,
@@ -2032,6 +2032,13 @@ impl Spensor {
 
     /// Contract two rank-one tensors using their representation pairing.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import TensorName, Tensor, TensorNetwork, Representation
+    /// >>> vector = Tensor.dense(TensorName.vector("dot_v")(Representation.euc(2)), [1.0, 2.0])
+    /// >>> vector.dot(vector).to_tensor().scalar() == 5
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// rhs : TensorExpression, Tensor, or TensorNetwork
@@ -2041,18 +2048,21 @@ impl Spensor {
     /// -------
     /// TensorNetwork
     ///     A lazy scalar contraction, including the metric signs of the space.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import TensorName, Tensor, TensorNetwork, Representation
-    /// >>> vector = Tensor.dense(TensorName.vector("dot_v")(Representation.euc(2)), [1.0, 2.0])
-    /// >>> vector.dot(vector).to_tensor().scalar() == 5
-    /// True
     fn dot(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
         SpensoNet::from_tensor(self.clone())?.dot(rhs)
     }
 
     /// Close a pair of matrix axes on this tensor.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> tensor.trace(channel=(0, 1)).is_scalar
+    /// True
     ///
     /// Parameters
     /// ----------
@@ -2065,16 +2075,6 @@ impl Spensor {
     /// -------
     /// TensorNetwork
     ///     The traced tensor; spectator axes remain external.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> tensor.trace(channel=(0, 1)).is_scalar
-    /// True
     #[pyo3(signature = (*, channel = None))]
     fn trace(&self, channel: Option<(usize, usize)>) -> PyResult<SpensoNet> {
         SpensoNet::from_tensor(self.clone())?.trace(channel)

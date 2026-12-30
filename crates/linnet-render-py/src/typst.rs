@@ -6,6 +6,8 @@
 
 mod native;
 
+#[cfg(feature = "python-stubs")]
+use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -16,9 +18,13 @@ use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyAny, PyBool, PyDict, PyFloat, PyInt, PyList, PyModule, PyString, PyTuple};
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::StubInfo;
 use serde::{Deserialize, Serialize};
 
 use crate::drawing::{DrawingKind, PyEdgeDrawing, PyHalfEdgeDrawing, PyNodeDrawing};
+#[cfg(feature = "python-stubs")]
+use crate::stub_docs;
 
 const MAX_NATIVE_DEPTH: usize = 64;
 static AUTO_SINGLETON: PyOnceLock<Py<PyAuto>> = PyOnceLock::new();
@@ -1107,6 +1113,20 @@ struct PyLength {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyLength {
+    /// Create a length from a magnitude and a Typst unit.
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Magnitude of the length in `unit`. It must be finite and may be negative.
+    /// unit : {'pt', 'mm', 'cm', 'in', 'em'}
+    ///     Typst unit: points, millimetres, centimetres, inches, or `em` (relative to the
+    ///     current font size).
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is not finite or `unit` is not one of the listed units.
     #[new]
     fn new(
         value: f64,
@@ -1119,36 +1139,118 @@ impl PyLength {
         })
     }
 
+    /// Create a length of `value` points (Typst unit `pt`).
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Magnitude in points. It must be finite.
+    ///
+    /// Returns
+    /// -------
+    /// Length
+    ///     The length `value` in unit `pt`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is not finite.
     #[staticmethod]
     fn pt(value: f64) -> PyResult<Self> {
         Self::new(value, "pt")
     }
 
+    /// Create a length of `value` millimetres (Typst unit `mm`).
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Magnitude in millimetres. It must be finite.
+    ///
+    /// Returns
+    /// -------
+    /// Length
+    ///     The length `value` in unit `mm`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is not finite.
     #[staticmethod]
     fn mm(value: f64) -> PyResult<Self> {
         Self::new(value, "mm")
     }
 
+    /// Create a length of `value` centimetres (Typst unit `cm`).
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Magnitude in centimetres. It must be finite.
+    ///
+    /// Returns
+    /// -------
+    /// Length
+    ///     The length `value` in unit `cm`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is not finite.
     #[staticmethod]
     fn cm(value: f64) -> PyResult<Self> {
         Self::new(value, "cm")
     }
 
+    /// Create a length of `value` inches (Typst unit `in`).
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Magnitude in inches. It must be finite.
+    ///
+    /// Returns
+    /// -------
+    /// Length
+    ///     The length `value` in unit `in`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is not finite.
     #[staticmethod]
     fn inches(value: f64) -> PyResult<Self> {
         Self::new(value, "in")
     }
 
+    /// Create a length of `value` `em`, relative to the current font size (Typst unit `em`).
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Magnitude in `em`, relative to the current font size. It must be finite.
+    ///
+    /// Returns
+    /// -------
+    /// Length
+    ///     The length `value` in unit `em`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is not finite.
     #[staticmethod]
     fn em(value: f64) -> PyResult<Self> {
         Self::new(value, "em")
     }
 
+    /// Magnitude of the length, expressed in `unit`.
     #[getter]
     fn value(&self) -> f64 {
         self.value
     }
 
+    /// Typst unit of the length: `'pt'`, `'mm'`, `'cm'`, `'in'` or `'em'`.
     #[getter]
     fn unit(&self) -> &'static str {
         self.unit.name()
@@ -1176,6 +1278,17 @@ struct PyRatio {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyRatio {
+    /// Create a ratio from a percentage, such as `50` for Typst `50%`.
+    ///
+    /// Parameters
+    /// ----------
+    /// percent : float
+    ///     Ratio in percent. It must be finite and may be negative or exceed 100.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `percent` is not finite.
     #[new]
     fn new(percent: f64) -> PyResult<Self> {
         Ok(Self {
@@ -1183,11 +1296,29 @@ impl PyRatio {
         })
     }
 
+    /// Create a ratio from a fraction, where `1.0` is `100%`.
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Fraction of the whole; it is multiplied by 100 to give the percentage. It must be
+    ///     finite.
+    ///
+    /// Returns
+    /// -------
+    /// Ratio
+    ///     The ratio `value * 100` percent.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is not finite.
     #[staticmethod]
     fn from_fraction(value: f64) -> PyResult<Self> {
         Self::new(finite(value, "ratio fraction")? * 100.0)
     }
 
+    /// Ratio in percent, so `50.0` means Typst `50%`.
     #[getter]
     fn percent(&self) -> f64 {
         self.percent
@@ -1216,6 +1347,19 @@ struct PyRelativeLength {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyRelativeLength {
+    /// Create the Typst relative length `ratio + length`.
+    ///
+    /// Parameters
+    /// ----------
+    /// ratio : Ratio or None, optional
+    ///     Part relative to the containing size; `None` omits it.
+    /// length : Length or None, optional
+    ///     Absolute part; `None` omits it.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If both `ratio` and `length` are `None`.
     #[new]
     #[pyo3(signature = (ratio=None, length=None))]
     fn new(ratio: Option<&PyRatio>, length: Option<&PyLength>) -> PyResult<Self> {
@@ -1259,6 +1403,19 @@ struct PyAngle {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyAngle {
+    /// Create an angle from a magnitude and a unit.
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Magnitude of the angle in `unit`. It must be finite.
+    /// unit : {'deg', 'rad'}
+    ///     Typst angle unit: degrees or radians.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is not finite or `unit` is neither `'deg'` nor `'rad'`.
     #[new]
     fn new(
         value: f64,
@@ -1274,11 +1431,43 @@ impl PyAngle {
         })
     }
 
+    /// Create an angle of `value` degrees (Typst unit `deg`).
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Magnitude in degrees. It must be finite.
+    ///
+    /// Returns
+    /// -------
+    /// Angle
+    ///     The angle `value` in unit `deg`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is not finite.
     #[staticmethod]
     fn degrees(value: f64) -> PyResult<Self> {
         Self::new(value, "deg")
     }
 
+    /// Create an angle of `value` radians (Typst unit `rad`).
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Magnitude in radians. It must be finite.
+    ///
+    /// Returns
+    /// -------
+    /// Angle
+    ///     The angle `value` in unit `rad`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is not finite.
     #[staticmethod]
     fn radians(value: f64) -> PyResult<Self> {
         Self::new(value, "rad")
@@ -1306,6 +1495,17 @@ struct PyFraction {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyFraction {
+    /// Create the Typst fraction `value fr`.
+    ///
+    /// Parameters
+    /// ----------
+    /// value : float
+    ///     Number of fractional units. It must be finite and non-negative.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is negative or not finite.
     #[new]
     fn new(value: f64) -> PyResult<Self> {
         Ok(Self {
@@ -1313,6 +1513,7 @@ impl PyFraction {
         })
     }
 
+    /// Number of fractional units, so `1.0` means Typst `1fr`.
     #[getter]
     fn value(&self) -> f64 {
         self.value
@@ -1340,6 +1541,20 @@ struct PyColor {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyColor {
+    /// Create a color from a hexadecimal code or a Typst color name.
+    ///
+    /// Parameters
+    /// ----------
+    /// value : str
+    ///     Either `#` followed by 3, 4, 6 or 8 hexadecimal digits (RGB or RGBA; stored in
+    ///     lower case), or one of the Typst color names `black`, `gray`, `silver`, `white`,
+    ///     `navy`, `blue`, `aqua`, `teal`, `eastern`, `purple`, `fuchsia`, `maroon`, `red`,
+    ///     `orange`, `yellow`, `olive` and `green`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `value` is neither a valid hexadecimal code nor a supported color name.
     #[new]
     fn new(value: &str) -> PyResult<Self> {
         const NAMED: &[&str] = &[
@@ -1365,6 +1580,28 @@ impl PyColor {
         Ok(Self { value })
     }
 
+    /// Create a color from 8-bit RGB components and an optional alpha.
+    ///
+    /// Parameters
+    /// ----------
+    /// red : int
+    ///     Red component from 0 to 255.
+    /// green : int
+    ///     Green component from 0 to 255.
+    /// blue : int
+    ///     Blue component from 0 to 255.
+    /// alpha : int or None, optional
+    ///     Opacity from 0 (transparent) to 255 (opaque); `None` gives an opaque color.
+    ///
+    /// Returns
+    /// -------
+    /// Color
+    ///     The Typst color `rgb(red, green, blue)` or `rgb(red, green, blue, alpha)`.
+    ///
+    /// Raises
+    /// ------
+    /// OverflowError
+    ///     If a component is outside 0 to 255.
     #[staticmethod]
     #[pyo3(signature = (red, green, blue, alpha=None))]
     fn rgb(red: u8, green: u8, blue: u8, alpha: Option<u8>) -> Self {
@@ -1786,6 +2023,7 @@ const STROKE_FIELDS: &[FieldSpec] = &[
 ];
 
 /// A typed Typst stroke dictionary.
+#[doc = concat!("\n", stroke_new_doc!())]
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",
@@ -1802,6 +2040,7 @@ struct PyStroke {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyStroke {
+    #[doc = stroke_new_doc!()]
     #[new]
     #[pyo3(
         signature = (**kwargs),
@@ -1836,6 +2075,12 @@ struct PyDash {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyDash {
+    /// Create a dash from one of Typst's named dash patterns.
+    ///
+    /// Parameters
+    /// ----------
+    /// pattern : DashPattern
+    ///     Named pattern, such as `DashPattern.Dashed` or `DashPattern.Dotted`.
     #[new]
     fn new(pattern: PyDashPattern) -> Self {
         Self {
@@ -1843,6 +2088,28 @@ impl PyDash {
         }
     }
 
+    /// Create an explicit dash pattern of alternating dash and gap lengths.
+    ///
+    /// Parameters
+    /// ----------
+    /// values : list or tuple of float, Length, Ratio, RelativeLength or Typst value
+    ///     Lengths of alternating dashes and gaps, starting with a dash. It must contain at
+    ///     least one entry.
+    /// phase : float, Length, Ratio, RelativeLength, Typst value or None, optional
+    ///     Distance into the pattern at which the stroke starts; `None` omits it.
+    ///
+    /// Returns
+    /// -------
+    /// Dash
+    ///     The Typst dash dictionary `(array: values, phase: phase)`.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If `values` is not a list or tuple, or an entry or `phase` is not a number or
+    ///     length.
+    /// ValueError
+    ///     If `values` is empty.
     #[staticmethod]
     #[pyo3(signature = (values, *, phase=None))]
     fn pattern(
@@ -1902,6 +2169,7 @@ const INSET_FIELDS: &[FieldSpec] = &[
 ];
 
 /// Typed CeTZ/Typst inset values.
+#[doc = concat!("\n", insets_new_doc!())]
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",
@@ -1918,6 +2186,7 @@ struct PyInsets {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyInsets {
+    #[doc = insets_new_doc!()]
     #[new]
     #[pyo3(
         signature = (**kwargs),
@@ -1961,6 +2230,7 @@ const MARK_FIELDS: &[FieldSpec] = &[
 ];
 
 /// Typed CeTZ mark configuration.
+#[doc = concat!("\n", mark_new_doc!())]
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",
@@ -1977,6 +2247,7 @@ struct PyMark {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyMark {
+    #[doc = mark_new_doc!()]
     #[new]
     #[pyo3(
         signature = (**kwargs),
@@ -1994,6 +2265,12 @@ impl PyMark {
         Ok(Self { values })
     }
 
+    /// Create a mark with a barbed arrowhead at the path end.
+    ///
+    /// Returns
+    /// -------
+    /// Mark
+    ///     A mark whose only option is `end=MarkSymbol.Barbed`.
     #[staticmethod]
     fn barbed() -> Self {
         Self {
@@ -2004,6 +2281,12 @@ impl PyMark {
         }
     }
 
+    /// Create a mark with a straight arrowhead at the path end.
+    ///
+    /// Returns
+    /// -------
+    /// Mark
+    ///     A mark whose only option is `end=MarkSymbol.Straight`.
     #[staticmethod]
     fn straight() -> Self {
         Self {
@@ -2027,6 +2310,7 @@ const TEXT_FIELDS: &[FieldSpec] = &[
 ];
 
 /// Literal text content with optional typed text styling.
+#[doc = concat!("\n", text_label_new_doc!())]
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",
@@ -2043,6 +2327,7 @@ struct PyTextLabel {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyTextLabel {
+    #[doc = text_label_new_doc!()]
     #[new]
     #[pyo3(signature = (text, **kwargs))]
     #[gen_stub(skip)]
@@ -2055,6 +2340,7 @@ impl PyTextLabel {
         })
     }
 
+    /// Literal text shown by the label.
     #[getter]
     fn text(&self) -> &str {
         &self.value.text
@@ -2108,6 +2394,24 @@ struct PyMathSymbol {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyMathSymbol {
+    /// Create the math content `symbol`, optionally with a subscript and a superscript.
+    ///
+    /// Parameters
+    /// ----------
+    /// symbol : str
+    ///     Non-empty token of letters, digits, `_` and `-`, such as `p` or `alpha`.
+    /// subscript : str, int or None, optional
+    ///     Subscript: an integer or a token of the same form as `symbol`; `None` omits it.
+    /// superscript : str, int or None, optional
+    ///     Superscript: an integer or a token of the same form as `symbol`; `None` omits
+    ///     it.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `symbol` or a string script is empty or contains other characters.
+    /// TypeError
+    ///     If a script is neither a string nor an integer (`bool` is rejected).
     #[new]
     #[pyo3(signature = (symbol, *, subscript=None, superscript=None))]
     fn new(
@@ -2155,6 +2459,21 @@ struct PyTypstModule {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyTypstModule {
+    /// Reference a local Typst file as a module.
+    ///
+    /// The path is stored as given and is not checked here. The native SVG renderer used by
+    /// `render()` does not import modules: rendering settings that reference one raises
+    /// `ValueError`.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike[str]
+    ///     Path of the Typst source file.
+    ///
+    /// Returns
+    /// -------
+    /// TypstModule
+    ///     The module, whose exports can be referenced with `value`, `content` and `function`.
     #[staticmethod]
     fn file(
         #[gen_stub(override_type(type_repr="builtins.str | os.PathLike[builtins.str]", imports=("builtins", "os")))]
@@ -2165,6 +2484,26 @@ impl PyTypstModule {
         }
     }
 
+    /// Reference a Typst package as a module.
+    ///
+    /// The native SVG renderer used by `render()` does not import modules: rendering settings
+    /// that reference one raises `ValueError`.
+    ///
+    /// Parameters
+    /// ----------
+    /// specification : str
+    ///     Package specification `'@namespace/name:version'`; each component is non-empty
+    ///     and uses only ASCII letters, digits, `_`, `-`, `.` and `+`.
+    ///
+    /// Returns
+    /// -------
+    /// TypstModule
+    ///     The module, whose exports can be referenced with `value`, `content` and `function`.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `specification` does not have that form.
     #[staticmethod]
     fn package(specification: String) -> PyResult<Self> {
         package_specification(&specification)?;
@@ -2174,16 +2513,73 @@ impl PyTypstModule {
     }
 
     #[gen_stub(override_return_type(type_repr = "_TypstValueRef"))]
+    /// Reference an export of this module as a Typst value.
+    ///
+    /// Use it where a setting accepts a module value.
+    ///
+    /// Parameters
+    /// ----------
+    /// export : str
+    ///     Name of the export; a dotted path such as `styles.edge` reaches nested names. Each
+    ///     part starts with a letter or `_` and continues with letters, digits, `_` or `-`.
+    ///
+    /// Returns
+    /// -------
+    /// TypstRef
+    ///     A value reference to the export.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If a part of `export` is empty or not a valid Typst identifier.
     fn value(&self, export: &str) -> PyResult<PyTypstRef> {
         self.reference(export, SymbolKind::Value)
     }
 
     #[gen_stub(override_return_type(type_repr = "_TypstContentRef"))]
+    /// Reference an export of this module as a Typst content.
+    ///
+    /// Use it where a setting accepts content, such as a label.
+    ///
+    /// Parameters
+    /// ----------
+    /// export : str
+    ///     Name of the export; a dotted path such as `styles.edge` reaches nested names. Each
+    ///     part starts with a letter or `_` and continues with letters, digits, `_` or `-`.
+    ///
+    /// Returns
+    /// -------
+    /// TypstRef
+    ///     A content reference to the export.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If a part of `export` is empty or not a valid Typst identifier.
     fn content(&self, export: &str) -> PyResult<PyTypstRef> {
         self.reference(export, SymbolKind::Content)
     }
 
     #[gen_stub(override_return_type(type_repr = "_TypstFunctionRef"))]
+    /// Reference an export of this module as a Typst function.
+    ///
+    /// Call it with `call`, or partially apply it with `bind`.
+    ///
+    /// Parameters
+    /// ----------
+    /// export : str
+    ///     Name of the export; a dotted path such as `styles.edge` reaches nested names. Each
+    ///     part starts with a letter or `_` and continues with letters, digits, `_` or `-`.
+    ///
+    /// Returns
+    /// -------
+    /// TypstRef
+    ///     A function reference to the export.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If a part of `export` is empty or not a valid Typst identifier.
     fn function(&self, export: &str) -> PyResult<PyTypstRef> {
         self.reference(export, SymbolKind::Function)
     }
@@ -2260,6 +2656,29 @@ struct PyTypstRef {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyTypstRef {
+    /// Call this function reference with the given arguments.
+    ///
+    /// Parameters
+    /// ----------
+    /// args : object
+    ///     Positional arguments, each a value accepted by the Typst bridge. `INHERIT` is not
+    ///     allowed.
+    /// kwargs : object
+    ///     Named arguments; each name must be a Typst identifier. Arguments whose value is
+    ///     `INHERIT` are dropped.
+    ///
+    /// Returns
+    /// -------
+    /// TypstCall
+    ///     The call expression, usable where a setting accepts a module value or content.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If this reference is not a function, a positional argument is `INHERIT`, or an
+    ///     argument is not a supported value.
+    /// ValueError
+    ///     If a named argument is not a valid Typst identifier.
     #[pyo3(signature = (*args, **kwargs))]
     fn call(
         &self,
@@ -2283,6 +2702,29 @@ impl PyTypstRef {
         })
     }
 
+    /// Partially apply this function reference through Typst's `.with`.
+    ///
+    /// Parameters
+    /// ----------
+    /// args : object
+    ///     Positional arguments, each a value accepted by the Typst bridge. `INHERIT` is not
+    ///     allowed.
+    /// kwargs : object
+    ///     Named arguments; each name must be a Typst identifier. Arguments whose value is
+    ///     `INHERIT` are dropped.
+    ///
+    /// Returns
+    /// -------
+    /// TypstBind
+    ///     The bound function, usable where a setting accepts a module function.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If this reference is not a function, a positional argument is `INHERIT`, or an
+    ///     argument is not a supported value.
+    /// ValueError
+    ///     If a named argument is not a valid Typst identifier.
     #[pyo3(signature = (*args, **kwargs))]
     fn bind(
         &self,
@@ -2340,7 +2782,7 @@ impl PyTypstCall {
     }
 }
 
-/// A Typst function partially applied through its native `.with` method.
+/// A Typst function with some arguments pre-applied.
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",
@@ -2357,6 +2799,30 @@ struct PyTypstBind {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyTypstBind {
+    /// Call the bound function with further arguments.
+    ///
+    /// Arguments given here follow those already bound.
+    ///
+    /// Parameters
+    /// ----------
+    /// args : object
+    ///     Positional arguments, each a value accepted by the Typst bridge. `INHERIT` is not
+    ///     allowed.
+    /// kwargs : object
+    ///     Named arguments; each name must be a Typst identifier. Arguments whose value is
+    ///     `INHERIT` are dropped.
+    ///
+    /// Returns
+    /// -------
+    /// TypstCall
+    ///     The call expression, usable where a setting accepts a module value or content.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If a positional argument is `INHERIT` or an argument is not a supported value.
+    /// ValueError
+    ///     If a named argument is not a valid Typst identifier.
     #[pyo3(signature = (*args, **kwargs))]
     fn call(
         &self,
@@ -2645,6 +3111,7 @@ pub struct SelectorCallbacks {
 }
 
 /// Per-render Python callbacks returning typed drawing patches.
+#[doc = concat!("\n", drawing_selectors_new_doc!())]
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",
@@ -2660,6 +3127,7 @@ struct PyDrawingSelectors {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyDrawingSelectors {
+    #[doc = drawing_selectors_new_doc!()]
     #[new]
     #[pyo3(
         signature = (**kwargs),
@@ -2704,6 +3172,7 @@ impl PyDrawingSelectors {
 }
 
 /// Options applied by `linnest.graph.style` before layout measurement.
+#[doc = concat!("\n", graph_style_options_new_doc!())]
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",
@@ -2720,6 +3189,7 @@ struct PyGraphStyleOptions {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyGraphStyleOptions {
+    #[doc = graph_style_options_new_doc!()]
     #[new]
     #[pyo3(
         signature = (**kwargs),
@@ -2954,6 +3424,7 @@ const LAYOUT_FIELDS: &[FieldSpec] = &[
 /// `external_pull_balance` is a finite nonnegative exponent on topology weights:
 /// 0 gives uniform pull, 1 (the default) balances topology, and values above 1
 /// strengthen balancing. It does not change radial pull.
+#[doc = concat!("\n", layout_settings_new_doc!())]
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",
@@ -2970,6 +3441,7 @@ struct PyLayoutSettings {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyLayoutSettings {
+    #[doc = layout_settings_new_doc!()]
     #[new]
     #[pyo3(
         signature = (**kwargs),
@@ -2982,6 +3454,22 @@ impl PyLayoutSettings {
         })
     }
 
+    /// Concatenate layout settings into one ordered sequence of passes.
+    ///
+    /// Parameters
+    /// ----------
+    /// passes : list of LayoutSettings
+    ///     Settings whose passes run in list order; every pass of each item is kept.
+    ///
+    /// Returns
+    /// -------
+    /// LayoutSettings
+    ///     The concatenated passes.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `passes` is empty.
     #[staticmethod]
     fn sequence(passes: Vec<PyLayoutSettings>) -> PyResult<Self> {
         if passes.is_empty() {
@@ -2997,6 +3485,7 @@ impl PyLayoutSettings {
         })
     }
 
+    #[doc = layout_settings_then_doc!()]
     #[pyo3(
         signature = (**kwargs),
         text_signature = "($self, *, impred_spacing=..., impred_repulsion=..., impred_attraction=..., impred_parallel_balance=..., impred_pull=..., impred_pull_balance=..., impred_pull_attachment=..., impred_external_length=..., impred_external_max_points=..., impred_split_length_ratio=..., impred_contract_chord_ratio=..., impred_edge_clearance=..., impred_node_edge_strength=..., impred_edge_repulsion=..., impred_steps=..., impred_step_scale=..., impred_level=..., impred_labels=..., subgraph=..., viewport_width=..., viewport_height=..., tree_dx=..., tree_dy=..., steps=..., seed=..., step=..., cool=..., early_tolerance=..., temperature=..., delta=..., beta=..., spring_strength=..., spring_length_scale=..., initial_repulsion=..., repulsion_growth=..., centering_strength=..., epochs=..., crossing_penalty=..., dangling_repulsion=..., dangling_centroid_repulsion=..., external_pull=..., external_pull_balance=..., external_pull_attachment=..., edge_edge_repulsion=..., directional_force=..., internal_label_length_scale=..., external_label_length_scale=..., label_spring=..., label_charge=..., label_steps=..., label_layout=..., label_step=..., label_early_tolerance=..., label_max_delta_scale=..., edge_vertex_repulsion=..., epsilon=..., algorithm=..., nodes=..., direction=..., rank_align=..., roots=..., rank_same=..., route_edge_weight=..., route_exit_weight=..., route_label_width_scale=..., route_label_width_cap=..., z_spring=..., z_spring_growth=..., length_scale=...)"
@@ -3008,6 +3497,7 @@ impl PyLayoutSettings {
         Ok(Self { passes })
     }
 
+    /// Number of layout passes, run in order.
     #[getter]
     fn pass_count(&self) -> usize {
         self.passes.len()
@@ -3190,6 +3680,7 @@ const DRAW_FIELDS: &[FieldSpec] = &[
 ];
 
 /// Full typed option surface for `linnest.draw`.
+#[doc = concat!("\n", draw_options_new_doc!())]
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",
@@ -3206,6 +3697,7 @@ struct PyDrawOptions {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyDrawOptions {
+    #[doc = draw_options_new_doc!()]
     #[new]
     #[pyo3(
         signature = (**kwargs),
@@ -3245,6 +3737,7 @@ fn deep_overlay(
 }
 
 /// Complete typed rendering configuration.
+#[doc = concat!("\n", render_settings_new_doc!())]
 #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
 #[pyclass(
     module = "symbolica.community.graph",
@@ -3261,6 +3754,7 @@ pub struct PyRenderSettings {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyRenderSettings {
+    #[doc = render_settings_new_doc!()]
     #[new]
     #[pyo3(
         signature = (**kwargs),
@@ -3279,16 +3773,36 @@ impl PyRenderSettings {
         Ok(config)
     }
 
+    /// Return a copy of these settings with `overlay` applied on top.
+    ///
+    /// Settings that are `INHERIT` in `overlay` keep their value from `self`. Otherwise the
+    /// overlay value replaces this one, except that when both `style` or both `drawing` hold
+    /// options, the options merge field by field. `layouts` is replaced as a whole, and each
+    /// of the four selectors is overlaid separately.
+    ///
+    /// Parameters
+    /// ----------
+    /// overlay : RenderSettings
+    ///     Settings applied on top of `self`.
+    ///
+    /// Returns
+    /// -------
+    /// RenderSettings
+    ///     The merged settings; neither input is modified.
     fn overlay(&self, overlay: &PyRenderSettings) -> Self {
         self.merged(overlay)
     }
 
     #[getter]
     #[gen_stub(override_return_type(type_repr = "_AutoOptionalStaticContent"))]
+    /// Title drawn above the diagram: static content, `None` (no title) or `AUTO`.
+    /// Reads `INHERIT` while unset.
     fn title(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.native_setting(py, "title")
     }
 
+    /// Set the diagram title: text, a `TextLabel`, a `MathSymbol`, Typst content, `None` or
+    /// `AUTO`. `INHERIT` unsets it. Raises `TypeError` for any other value.
     #[setter]
     fn set_title(
         &mut self,
@@ -3302,6 +3816,8 @@ impl PyRenderSettings {
 
     #[getter]
     #[gen_stub(override_return_type(type_repr = "_RenderStyle"))]
+    /// Graph style options as a `GraphStyleOptions` copy, `None`, or `INHERIT` while
+    /// unset.
     fn style(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         match self.values.get("style") {
             None => Ok(inherit(py)),
@@ -3319,6 +3835,9 @@ impl PyRenderSettings {
         }
     }
 
+    /// Set the graph style options: a `GraphStyleOptions`, a dictionary of its keyword
+    /// arguments, or `None`. `INHERIT` unsets them. Raises `TypeError` for any other value
+    /// or for an invalid option, and `ValueError` for an option value outside its range.
     #[setter]
     fn set_style(
         &mut self,
@@ -3329,6 +3848,7 @@ impl PyRenderSettings {
 
     #[getter]
     #[gen_stub(override_return_type(type_repr = "_RenderLayouts"))]
+    /// Layout passes as a `LayoutSettings` copy, `None`, or `INHERIT` while unset.
     fn layouts(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         match self.values.get("layouts") {
             None => Ok(inherit(py)),
@@ -3351,6 +3871,11 @@ impl PyRenderSettings {
         }
     }
 
+    /// Set the layout passes: a `LayoutSettings`, a dictionary of its keyword arguments
+    /// (one pass), or `None`. `INHERIT` unsets them. In Typst output `None` runs no layout
+    /// pass; the native SVG renderer used by `render()` then runs its default ImPrEd pass, as
+    /// when unset. Raises `TypeError` for any other value or for an invalid option, and
+    /// `ValueError` for an option value outside its range.
     #[setter]
     fn set_layouts(
         &mut self,
@@ -3361,6 +3886,7 @@ impl PyRenderSettings {
 
     #[getter]
     #[gen_stub(override_return_type(type_repr = "_RenderDrawing"))]
+    /// Drawing options as a `DrawOptions` copy, `None`, or `INHERIT` while unset.
     fn drawing(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         match self.values.get("draw") {
             None => Ok(inherit(py)),
@@ -3378,6 +3904,9 @@ impl PyRenderSettings {
         }
     }
 
+    /// Set the drawing options: a `DrawOptions`, a dictionary of its keyword arguments, or
+    /// `None`. `INHERIT` unsets them. Raises `TypeError` for any other value or for an
+    /// invalid option, and `ValueError` for an option value outside its range.
     #[setter]
     fn set_drawing(
         &mut self,
@@ -3388,6 +3917,8 @@ impl PyRenderSettings {
 
     #[getter]
     #[gen_stub(override_return_type(type_repr = "_RenderSelectors"))]
+    /// Drawing selectors as a `DrawingSelectors` copy, `None` when all four selectors
+    /// are `None`, or `INHERIT` while all four are unset.
     fn selectors(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         if self.selectors.is_inherit() {
             Ok(inherit(py))
@@ -3404,6 +3935,8 @@ impl PyRenderSettings {
         }
     }
 
+    /// Set the drawing selectors: a `DrawingSelectors`, or `None` to set all four to
+    /// `None`. `INHERIT` unsets all four. Raises `TypeError` for any other value.
     #[setter]
     fn set_selectors(
         &mut self,
@@ -3431,7 +3964,8 @@ impl PyRenderSettings {
 pyo3_stub_gen::inventory::submit! {
     pyo3_stub_gen::derive::gen_methods_from_python! { r#"
         class PyStroke:
-            def __new__(cls, *, paint: _OptionalPaint = ..., thickness: _OptionalLengthValue = ..., cap: _OptionalStrokeCap = ..., join: _OptionalStrokeJoin = ..., dash: _OptionalDashValue = ..., miter_limit: _Number = ...) -> Stroke: ...
+            def __new__(cls, *, paint: _OptionalPaint = ..., thickness: _OptionalLengthValue = ..., cap: _OptionalStrokeCap = ..., join: _OptionalStrokeJoin = ..., dash: _OptionalDashValue = ..., miter_limit: _Number = ...) -> Stroke:
+                ...
     "# }
 }
 
@@ -3439,7 +3973,8 @@ pyo3_stub_gen::inventory::submit! {
 pyo3_stub_gen::inventory::submit! {
     pyo3_stub_gen::derive::gen_methods_from_python! { r#"
         class PyInsets:
-            def __new__(cls, *, all: _LengthValue = ..., x: _LengthValue = ..., y: _LengthValue = ..., left: _LengthValue = ..., right: _LengthValue = ..., top: _LengthValue = ..., bottom: _LengthValue = ...) -> Insets: ...
+            def __new__(cls, *, all: _LengthValue = ..., x: _LengthValue = ..., y: _LengthValue = ..., left: _LengthValue = ..., right: _LengthValue = ..., top: _LengthValue = ..., bottom: _LengthValue = ...) -> Insets:
+                ...
     "# }
 }
 
@@ -3447,7 +3982,8 @@ pyo3_stub_gen::inventory::submit! {
 pyo3_stub_gen::inventory::submit! {
     pyo3_stub_gen::derive::gen_methods_from_python! { r#"
         class PyMark:
-            def __new__(cls, *, start: _NativeValue = ..., end: _NativeValue = ..., fill: _OptionalPaint = ..., stroke: _OptionalStrokeValue = ..., scale: _Number = ..., anchor: _MarkAnchor = ..., shorten_to: _MarkShorten = ...) -> Mark: ...
+            def __new__(cls, *, start: _NativeValue = ..., end: _NativeValue = ..., fill: _OptionalPaint = ..., stroke: _OptionalStrokeValue = ..., scale: _Number = ..., anchor: _MarkAnchor = ..., shorten_to: _MarkShorten = ...) -> Mark:
+                ...
     "# }
 }
 
@@ -3455,7 +3991,8 @@ pyo3_stub_gen::inventory::submit! {
 pyo3_stub_gen::inventory::submit! {
     pyo3_stub_gen::derive::gen_methods_from_python! { r#"
         class PyTextLabel:
-            def __new__(cls, text: str, *, fill: _Paint = ..., size: _LengthValue = ..., weight: _NativeValue = ..., style: _TextStyleValue = ...) -> TextLabel: ...
+            def __new__(cls, text: str, *, fill: _Paint = ..., size: _LengthValue = ..., weight: _NativeValue = ..., style: _TextStyleValue = ...) -> TextLabel:
+                ...
     "# }
 }
 
@@ -3465,7 +4002,8 @@ pyo3_stub_gen::inventory::submit! {
         import typing
 
         class PyGraphStyleOptions:
-            def __new__(cls, *, scope: _Dictionary = ..., unit: _LengthValue = ..., node_label: _AutoOptionalContent = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., edge_label: _OptionalContent = ..., edge_label_style: _Style = ...) -> GraphStyleOptions: ...
+            def __new__(cls, *, scope: _Dictionary = ..., unit: _LengthValue = ..., node_label: _AutoOptionalContent = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., edge_label: _OptionalContent = ..., edge_label_style: _Style = ...) -> GraphStyleOptions:
+                ...
     "# }
 }
 
@@ -3473,7 +4011,8 @@ pyo3_stub_gen::inventory::submit! {
 pyo3_stub_gen::inventory::submit! {
     pyo3_stub_gen::derive::gen_methods_from_python! { r#"
         class PyDrawingSelectors:
-            def __new__(cls, *, node: _NodeDrawingSelector = ..., edge: _EdgeDrawingSelector = ..., source: _HalfEdgeDrawingSelector = ..., sink: _HalfEdgeDrawingSelector = ...) -> DrawingSelectors: ...
+            def __new__(cls, *, node: _NodeDrawingSelector = ..., edge: _EdgeDrawingSelector = ..., source: _HalfEdgeDrawingSelector = ..., sink: _HalfEdgeDrawingSelector = ...) -> DrawingSelectors:
+                ...
     "# }
 }
 
@@ -3483,8 +4022,10 @@ pyo3_stub_gen::inventory::submit! {
         import typing
 
         class PyLayoutSettings:
-            def __new__(cls, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings: ...
-            def then(self, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings: ...
+            def __new__(cls, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings:
+                ...
+            def then(self, *, impred_spacing: _Number = ..., impred_repulsion: _Number = ..., impred_attraction: _Number = ..., impred_parallel_balance: _Number = ..., impred_pull: _Number = ..., impred_pull_balance: _Number = ..., impred_pull_attachment: _Number = ..., impred_external_length: _Number = ..., impred_external_max_points: _Integer = ..., impred_split_length_ratio: _Number = ..., impred_contract_chord_ratio: _Number = ..., impred_edge_clearance: _Number = ..., impred_node_edge_strength: _Number = ..., impred_edge_repulsion: _Number = ..., impred_steps: _Integer = ..., impred_step_scale: _Integer = ..., impred_level: _Boolean = ..., impred_labels: _Boolean = ..., subgraph: _OptionalHedgeSelection = ..., viewport_width: _Number = ..., viewport_height: _Number = ..., tree_dx: _Number = ..., tree_dy: _Number = ..., steps: _Integer = ..., seed: _Integer = ..., step: _Number = ..., cool: _Number = ..., early_tolerance: _Number = ..., temperature: _Number = ..., delta: _Number = ..., beta: _Number = ..., spring_strength: _Number = ..., spring_length_scale: _Number = ..., initial_repulsion: _Number = ..., repulsion_growth: _Number = ..., centering_strength: _Number = ..., epochs: _Integer = ..., crossing_penalty: _Number = ..., dangling_repulsion: _Number = ..., dangling_centroid_repulsion: _Number = ..., external_pull: _Number = ..., external_pull_balance: _Number = ..., external_pull_attachment: _Number = ..., edge_edge_repulsion: _Number = ..., directional_force: _Number = ..., internal_label_length_scale: _Number = ..., external_label_length_scale: _Number = ..., label_spring: _Number = ..., label_charge: _Number = ..., label_steps: _Integer = ..., label_layout: _LabelLayoutValue = ..., label_step: _Number = ..., label_early_tolerance: _Number = ..., label_max_delta_scale: _Number = ..., edge_vertex_repulsion: _Number = ..., epsilon: _Number = ..., algorithm: _LayoutAlgorithmValue = ..., nodes: _LayoutNodesValue = ..., direction: _LayoutDirectionValue = ..., rank_align: _RankAlignmentValue = ..., roots: _NodeIndices = ..., rank_same: _NodeGroups = ..., route_edge_weight: _Number = ..., route_exit_weight: _Number = ..., route_label_width_scale: _Number = ..., route_label_width_cap: _Number = ..., z_spring: _Number = ..., z_spring_growth: _Number = ..., length_scale: _Number = ...) -> LayoutSettings:
+                ...
     "# }
 }
 
@@ -3494,7 +4035,8 @@ pyo3_stub_gen::inventory::submit! {
         import typing
 
         class PyDrawOptions:
-            def __new__(cls, *, scope: _Dictionary = ..., unit: _AutoLengthValue = ..., title: _AutoOptionalStaticContent = ..., subgraph: _DrawSubgraphs = ..., debug: _DebugValue = ..., debug_label_collisions: _Boolean = ..., label_collision_padding: _Number = ..., show_half_edge_ids: _Boolean = ..., node_radius: _AutoRadius = ..., node_min_radius: _Number = ..., node_label_padding: _Number = ..., node_fill: _Paint = ..., node_stroke: _StrokeValue = ..., node_outset: _AutoNumber = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., node_label: _AutoOptionalContent = ..., draw_node: _AutoFunction = ..., edge_stroke: _StrokeValue = ..., edge_offset: _Number = ..., edge_length: _OptionalNumber = ..., edge_ratio: _OptionalNumber = ..., edge_resolve_length: _EdgeLengthResolver = ..., edge_accuracy: _Number = ..., edge_optimize: _Boolean = ..., edge_split_gap: _Number = ..., edge_dangling_tangent: _DanglingTangentValue = ..., source_style: _OptionalStyleLayers = ..., sink_style: _OptionalStyleLayers = ..., edge_label: _OptionalContent = ..., edge_label_style: _OptionalStyle = ..., external_label_gap: _Number = ..., edge_omega: _Number = ..., edge_trim_accuracy: _Number = ..., padding: _OptionalPadding = ..., debug_edge_radius: _Number = ..., debug_edge_fill: _Paint = ..., debug_edge_stroke: _StrokeValue = ..., debug_edge_label_fill: _Paint = ..., subgraph_edge_style: _Style = ..., subgraph_edge_underlay: _Boolean = ...) -> DrawOptions: ...
+            def __new__(cls, *, scope: _Dictionary = ..., unit: _AutoLengthValue = ..., title: _AutoOptionalStaticContent = ..., subgraph: _DrawSubgraphs = ..., debug: _DebugValue = ..., debug_label_collisions: _Boolean = ..., label_collision_padding: _Number = ..., show_half_edge_ids: _Boolean = ..., node_radius: _AutoRadius = ..., node_min_radius: _Number = ..., node_label_padding: _Number = ..., node_fill: _Paint = ..., node_stroke: _StrokeValue = ..., node_outset: _AutoNumber = ..., node_label_style: _Style = ..., node_style: _OptionalStyle = ..., node_label: _AutoOptionalContent = ..., draw_node: _AutoFunction = ..., edge_stroke: _StrokeValue = ..., edge_offset: _Number = ..., edge_length: _OptionalNumber = ..., edge_ratio: _OptionalNumber = ..., edge_resolve_length: _EdgeLengthResolver = ..., edge_accuracy: _Number = ..., edge_optimize: _Boolean = ..., edge_split_gap: _Number = ..., edge_dangling_tangent: _DanglingTangentValue = ..., source_style: _OptionalStyleLayers = ..., sink_style: _OptionalStyleLayers = ..., edge_label: _OptionalContent = ..., edge_label_style: _OptionalStyle = ..., external_label_gap: _Number = ..., edge_omega: _Number = ..., edge_trim_accuracy: _Number = ..., padding: _OptionalPadding = ..., debug_edge_radius: _Number = ..., debug_edge_fill: _Paint = ..., debug_edge_stroke: _StrokeValue = ..., debug_edge_label_fill: _Paint = ..., subgraph_edge_style: _Style = ..., subgraph_edge_underlay: _Boolean = ...) -> DrawOptions:
+                ...
     "# }
 }
 
@@ -3502,8 +4044,59 @@ pyo3_stub_gen::inventory::submit! {
 pyo3_stub_gen::inventory::submit! {
     pyo3_stub_gen::derive::gen_methods_from_python! { r#"
         class PyRenderSettings:
-            def __new__(cls, *, title: _AutoOptionalStaticContent = ..., style: _RenderStyle = ..., layouts: _RenderLayouts = ..., drawing: _RenderDrawing = ..., selectors: _RenderSelectors = ...) -> RenderSettings: ...
+            def __new__(cls, *, title: _AutoOptionalStaticContent = ..., style: _RenderStyle = ..., layouts: _RenderLayouts = ..., drawing: _RenderDrawing = ..., selectors: _RenderSelectors = ...) -> RenderSettings:
+                ...
     "# }
+}
+
+/// Give the hand-written Typst option stubs their shared docstrings.
+#[cfg(feature = "python-stubs")]
+pub(crate) fn document_manual_stubs(info: &mut StubInfo) {
+    stub_docs::document_method(info, TypeId::of::<PyStroke>(), "__new__", stroke_new_doc!());
+    stub_docs::document_method(info, TypeId::of::<PyInsets>(), "__new__", insets_new_doc!());
+    stub_docs::document_method(info, TypeId::of::<PyMark>(), "__new__", mark_new_doc!());
+    stub_docs::document_method(
+        info,
+        TypeId::of::<PyTextLabel>(),
+        "__new__",
+        text_label_new_doc!(),
+    );
+    stub_docs::document_method(
+        info,
+        TypeId::of::<PyGraphStyleOptions>(),
+        "__new__",
+        graph_style_options_new_doc!(),
+    );
+    stub_docs::document_method(
+        info,
+        TypeId::of::<PyDrawingSelectors>(),
+        "__new__",
+        drawing_selectors_new_doc!(),
+    );
+    stub_docs::document_method(
+        info,
+        TypeId::of::<PyLayoutSettings>(),
+        "__new__",
+        layout_settings_new_doc!(),
+    );
+    stub_docs::document_method(
+        info,
+        TypeId::of::<PyDrawOptions>(),
+        "__new__",
+        draw_options_new_doc!(),
+    );
+    stub_docs::document_method(
+        info,
+        TypeId::of::<PyRenderSettings>(),
+        "__new__",
+        render_settings_new_doc!(),
+    );
+    stub_docs::document_method(
+        info,
+        TypeId::of::<PyLayoutSettings>(),
+        "then",
+        layout_settings_then_doc!(),
+    );
 }
 
 impl PyRenderSettings {

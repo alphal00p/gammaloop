@@ -538,8 +538,10 @@ fn scope_symbolica_floats(mut stub_info: StubInfo) -> StubInfo {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "gammaloop")]
+    #[cfg(any(feature = "gammaloop", feature = "linnet"))]
     use std::ffi::CString;
+    use std::fs;
+    use std::path::PathBuf;
 
     #[cfg(feature = "feynkit")]
     use pyo3_stub_gen::TypeInfo;
@@ -967,6 +969,319 @@ def validate(runtime_module, stub_source):
         assert_eq!(canonical.matches("def anchor(self)").count(), 1);
     }
 
+    /// Python validator for the NumPy docstring contract of a rendered stub.
+    ///
+    /// `problems(source)` returns one message per public class or member without a
+    /// docstring, per signature parameter missing from its own `Parameters` entry, per
+    /// docstring with more than one `Parameters` section, and per grouped (`a, b : ...`) or
+    /// cross-reference (`see ...`, `Further ...`) entry. Only the implicit first parameter is
+    /// exempt: `self` of instance methods and `cls` of class methods and `__new__`; module
+    /// functions and static methods document every parameter. Properties and setters need a
+    /// docstring but no `Parameters` section.
+    #[cfg(feature = "linnet")]
+    const NUMPY_DOCSTRING_VALIDATOR: &str = r#"
+import ast
+import re
+
+_SECTION = re.compile(r"^([A-Z][A-Za-z ]*)\n-+$", re.M)
+_ENTRY = re.compile(r"^(?P<names>\*{0,2}\w+(?:\s*,\s*\*{0,2}\w+)*)\s*:\s*(?P<type>.*)$")
+_SHORTCUT = re.compile(r"^(see|further)\b", re.I)
+_CONSTRUCTORS = {"__init__", "__new__"}
+
+
+def _parameters_sections(doc):
+    marks = list(_SECTION.finditer(doc))
+    sections = []
+    for index, mark in enumerate(marks):
+        if mark.group(1) == "Parameters":
+            end = marks[index + 1].start() if index + 1 < len(marks) else len(doc)
+            sections.append(doc[mark.end() : end])
+    return sections
+
+
+def _checked_parameters_sections(where, doc, problems):
+    marks = list(_SECTION.finditer(doc))
+    sections = []
+    first_params = None
+    example_positions = []
+    for index, mark in enumerate(marks):
+        heading = mark.group(1)
+        if heading == "Parameters":
+            if first_params is None:
+                first_params = mark.start()
+            end = marks[index + 1].start() if index + 1 < len(marks) else len(doc)
+            sections.append(doc[mark.end() : end])
+        elif heading in ("Examples", "Example"):
+            example_positions.append(mark.start())
+    if len(sections) > 1:
+        problems.append(f"{where}: {len(sections)} Parameters sections")
+    if first_params is not None and any(pos > first_params for pos in example_positions):
+        problems.append(f"{where}: Parameters section appears before Examples section")
+    return sections
+
+
+def _implicit_parameter(function):
+    decorators = {
+        decorator.id for decorator in function.decorator_list if isinstance(decorator, ast.Name)
+    }
+    if "staticmethod" in decorators:
+        return None
+    if "classmethod" in decorators or function.name == "__new__":
+        return "cls"
+    return "self"
+
+
+def _entries(where, section, problems):
+    entries = []
+    for line in section.strip("\n").splitlines():
+        if not line.strip():
+            continue
+        if line.startswith(" "):
+            if not entries:
+                problems.append(f"{where}: description before the first parameter")
+            else:
+                entries[-1][2].append(line.strip())
+            continue
+        entry = _ENTRY.match(line)
+        if entry is None:
+            problems.append(f"{where}: unparsable parameter line {line!r}")
+            continue
+        entries.append((entry.group("names"), entry.group("type").strip(), []))
+    return entries
+
+
+def _check_function(where, function, problems, implicit=None):
+    setter = any(
+        isinstance(decorator, ast.Attribute) and decorator.attr == "setter"
+        for decorator in function.decorator_list
+    )
+    is_property = setter or any(
+        isinstance(decorator, ast.Name) and decorator.id == "property"
+        for decorator in function.decorator_list
+    )
+    where = f"{where}{' setter' if setter else ''}"
+    doc = ast.get_docstring(function)
+    if not doc:
+        problems.append(f"{where}: missing docstring")
+        return
+    sections = _checked_parameters_sections(where, doc, problems)
+    if is_property:
+        return
+    arguments = function.args
+    positional = arguments.posonlyargs + arguments.args
+    if implicit is not None and positional and positional[0].arg == implicit:
+        positional = positional[1:]
+    expected = [argument.arg for argument in positional + arguments.kwonlyargs]
+    expected += [argument.arg for argument in (arguments.vararg, arguments.kwarg) if argument]
+    documented = []
+    for section in sections:
+        for names, annotation, description in _entries(where, section, problems):
+            if "," in names:
+                problems.append(f"{where}: grouped parameter entry {names!r}")
+            if _SHORTCUT.match(annotation) or (description and _SHORTCUT.match(description[0])):
+                problems.append(f"{where}: parameter {names!r} defers to another entry")
+            if not annotation or not description:
+                problems.append(f"{where}: parameter {names!r} needs a type and description")
+            documented += [name.strip().lstrip("*") for name in names.split(",")]
+    for name in expected:
+        if name not in documented:
+            problems.append(f"{where}: parameter {name!r} is not documented")
+    for name in documented:
+        if name not in expected:
+            problems.append(f"{where}: documents unknown parameter {name!r}")
+    if len(set(documented)) != len(documented):
+        problems.append(f"{where}: duplicate parameter entries")
+
+
+def problems(source):
+    problems = []
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+            _check_function(node.name, node, problems)
+        if not isinstance(node, ast.ClassDef) or node.name.startswith("_"):
+            continue
+        doc = ast.get_docstring(node)
+        if not doc:
+            problems.append(f"{node.name}: missing class docstring")
+        else:
+            _checked_parameters_sections(node.name, doc, problems)
+        for member in node.body:
+            if isinstance(member, ast.FunctionDef) and (
+                not member.name.startswith("_") or member.name in _CONSTRUCTORS
+            ):
+                _check_function(
+                    f"{node.name}.{member.name}", member, problems, _implicit_parameter(member)
+                )
+    return problems
+"#;
+
+    #[cfg(feature = "linnet")]
+    fn numpy_docstring_problems(source: &str) -> pyo3::PyResult<Vec<String>> {
+        use pyo3::{prelude::*, types::PyModule};
+
+        Python::attach(|py| {
+            PyModule::from_code(
+                py,
+                CString::new(NUMPY_DOCSTRING_VALIDATOR)
+                    .expect("validator has no NUL bytes")
+                    .as_c_str(),
+                c"numpy_docstring_validator.py",
+                c"numpy_docstring_validator",
+            )?
+            .getattr("problems")?
+            .call1((source,))?
+            .extract()
+        })
+    }
+
+    #[cfg(feature = "linnet")]
+    #[test]
+    fn linnet_docs_stub_documents_every_public_member() -> pyo3::PyResult<()> {
+        let problems =
+            numpy_docstring_problems(include_str!("../../../docs/api/python/linnet-graph.pyi"))?;
+        assert!(
+            problems.is_empty(),
+            "linnet-graph.pyi violates the NumPy docstring contract:\n{}",
+            problems.join("\n")
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "linnet")]
+    #[test]
+    fn numpy_docstring_validator_reports_each_contract_violation() -> pyo3::PyResult<()> {
+        let source = r#"
+class Undocumented:
+    def method(self) -> None: ...
+
+class Documented:
+    """A documented class."""
+    @property
+    def value(self) -> int:
+        """A documented property."""
+    @value.setter
+    def value(self, value: int) -> None: ...
+    def __new__(cls, first: int, *, second: int = 0) -> Documented:
+        """
+        Create a value.
+
+        Parameters
+        ----------
+        first, second : int
+            Grouped values.
+        """
+    def scale(self, factor: float, **options: int) -> None:
+        """
+        Scale a value.
+
+        Parameters
+        ----------
+        factor : see `Documented.__new__`
+            Scale factor.
+        stale : int
+            A parameter that is not in the signature.
+        """
+    def shift(self, offset: int) -> None:
+        """
+        Shift a value.
+
+        Parameters
+        ----------
+        offset : int
+            Shift amount.
+
+        Parameters
+        ----------
+        other : int
+            A second section is checked as well.
+        """
+    @classmethod
+    def create(cls) -> Documented:
+        """Create a value; `cls` is implicit."""
+    @staticmethod
+    def make(self, cls: int) -> Documented:
+        """Make a value; a static method has no implicit parameter."""
+
+class Repeated:
+    """
+    A class whose constructor documentation repeats its section.
+
+    Parameters
+    ----------
+    first : int
+        First value.
+
+    Parameters
+    ----------
+    first : int
+        Repeated value.
+    """
+    @property
+    def value(self) -> int:
+        """
+        A property with repeated sections.
+
+        Parameters
+        ----------
+        value : int
+            Value.
+
+        Parameters
+        ----------
+        value : int
+            Repeated value.
+        """
+    @value.setter
+    def value(self, value: int) -> None:
+        """
+        A setter with repeated sections.
+
+        Parameters
+        ----------
+        value : int
+            Value.
+
+        Parameters
+        ----------
+        value : int
+            Repeated value.
+        """
+
+def build(*items: int) -> None:
+    """Build without a Parameters section."""
+
+def standalone(self: int, cls: int) -> None:
+    """A module function has no implicit parameter."""
+"#;
+        let problems = numpy_docstring_problems(source)?;
+        for expected in [
+            "Undocumented: missing class docstring",
+            "Undocumented.method: missing docstring",
+            "Documented.value setter: missing docstring",
+            "Documented.__new__: grouped parameter entry 'first, second'",
+            "Documented.scale: parameter 'factor' defers to another entry",
+            "Documented.scale: parameter 'options' is not documented",
+            "Documented.scale: documents unknown parameter 'stale'",
+            "Documented.shift: 2 Parameters sections",
+            "Documented.shift: documents unknown parameter 'other'",
+            "Documented.make: parameter 'self' is not documented",
+            "Documented.make: parameter 'cls' is not documented",
+            "Repeated: 2 Parameters sections",
+            "Repeated.value: 2 Parameters sections",
+            "Repeated.value setter: 2 Parameters sections",
+            "build: parameter 'items' is not documented",
+            "standalone: parameter 'self' is not documented",
+            "standalone: parameter 'cls' is not documented",
+        ] {
+            assert!(
+                problems.iter().any(|problem| problem == expected),
+                "missing `{expected}` in {problems:#?}"
+            );
+        }
+        assert_eq!(problems.len(), 17, "{problems:#?}");
+        Ok(())
+    }
+
     #[cfg(feature = "linnet")]
     #[test]
     fn linnet_stub_keeps_aliases_before_import_like_docstrings() {
@@ -1177,5 +1492,178 @@ def validate(runtime_module, stub_source):
             "Single: typing.ClassVar[ExecutionMode]\n    r\"\"\"\n    Select one smallest-degree rewrite per step; without `n_steps`, continue until no work remains\n    \"\"\""
         ));
         assert!(!rendered.contains("Execute one contraction at a time"));
+    }
+
+    fn extract_python_triple_quoted_strings(source: &str) -> Vec<(usize, String)> {
+        let bytes = source.as_bytes();
+        let mut results = Vec::new();
+        let mut i = 0usize;
+        let mut line = 1usize;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => {
+                    line += 1;
+                    i += 1;
+                }
+                b'#' => {
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                b'"' | b'\'' => {
+                    let quote = bytes[i];
+                    let triple =
+                        i + 2 < bytes.len() && bytes[i + 1] == quote && bytes[i + 2] == quote;
+                    let start_line = line;
+                    i += if triple { 3 } else { 1 };
+                    let content_start = i;
+                    while i < bytes.len() {
+                        // In Python, a backslash escapes the following character even inside raw strings.
+                        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                            if bytes[i + 1] == b'\n' {
+                                line += 1;
+                            }
+                            i += 2;
+                            continue;
+                        }
+                        if bytes[i] == b'\n' {
+                            line += 1;
+                            i += 1;
+                            continue;
+                        }
+                        if triple
+                            && i + 2 < bytes.len()
+                            && bytes[i] == quote
+                            && bytes[i + 1] == quote
+                            && bytes[i + 2] == quote
+                        {
+                            results.push((start_line, source[content_start..i].to_owned()));
+                            i += 3;
+                            break;
+                        }
+                        if !triple && bytes[i] == quote {
+                            i += 1;
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        results
+    }
+
+    fn find_examples_after_parameters(label: &str, source: &str) -> Vec<String> {
+        let mut violations = Vec::new();
+        for (line_no, doc) in extract_python_triple_quoted_strings(source) {
+            let lines: Vec<&str> = doc.lines().collect();
+            let mut first_params = None;
+            let mut example_indices = Vec::new();
+            for idx in 0..lines.len().saturating_sub(1) {
+                let heading = lines[idx].trim();
+                let rule = lines[idx + 1].trim();
+                if rule.len() < 3 || !rule.chars().all(|c| c == '-') {
+                    continue;
+                }
+                if matches!(
+                    heading,
+                    "Parameters" | "Arguments" | "Other Parameters" | "Keyword Arguments"
+                ) && first_params.is_none()
+                {
+                    first_params = Some(idx);
+                } else if matches!(heading, "Examples" | "Example") {
+                    example_indices.push(idx);
+                }
+            }
+            if let Some(params_idx) = first_params
+                && example_indices.iter().any(|&ex_idx| ex_idx > params_idx)
+            {
+                violations.push(format!(
+                    "{label}:{line_no}: Examples appears after Parameters"
+                ));
+            }
+        }
+        violations
+    }
+
+    #[test]
+    fn examples_after_parameters_scanner_handles_second_examples_and_quotes() {
+        let bad = r#"
+def foo():
+    '''Summary.
+
+    Examples
+    --------
+    >>> foo()
+
+    Parameters
+    ----------
+    x : int
+        Value.
+
+    Examples
+    --------
+    >>> foo(1)
+    '''
+    ...
+
+def bar():
+    "\"\"\"not a docstring"
+    """Summary with escaped \"\"\" quote.
+
+    Parameters
+    ----------
+    x : int
+        Value.
+
+    Examples
+    --------
+    >>> bar(1)
+    """
+    ...
+def baz():
+    r"""Summary with escaped raw \"\"\" quote.
+
+    Parameters
+    ----------
+    x : int
+        Value.
+
+    Examples
+    --------
+    >>> baz(1)
+    """
+    ...
+"#;
+        let found = find_examples_after_parameters("sample.pyi", bad);
+        assert_eq!(found.len(), 3, "expected 3 violations, got {found:?}");
+    }
+
+    #[test]
+    fn all_published_python_stubs_place_examples_before_parameters() {
+        let stubs_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/api/python");
+        let mut checked = 0usize;
+        let mut violations = Vec::new();
+        for entry in fs::read_dir(&stubs_dir).expect("read docs/api/python") {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("pyi") {
+                continue;
+            }
+            checked += 1;
+            let source = fs::read_to_string(&path).expect("read stub");
+            let label = path.file_name().unwrap().to_string_lossy().into_owned();
+            violations.extend(find_examples_after_parameters(&label, &source));
+        }
+        assert!(
+            checked > 0,
+            "expected .pyi stubs in {}",
+            stubs_dir.display()
+        );
+        assert!(
+            violations.is_empty(),
+            "Python stubs must place Examples before Parameters:\n{}",
+            violations.join("\n")
+        );
     }
 }

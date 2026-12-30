@@ -241,6 +241,34 @@ impl<'a> FlatGraph<'a> {
     }
 }
 
+/// The source text of each graph in `src`, verbatim from its `strict`,
+/// `graph` or `digraph` keyword to its closing `}`, with the comments inside
+/// it. Text between the graphs is left out.
+///
+/// # Errors
+/// Fails where [`DotGraphSet::from_string`](super::set::DotGraphSet::from_string)
+/// fails on a syntax error.
+///
+/// ```
+/// use linnet::parser;
+///
+/// let src = "digraph a { x -> y; // y\n } /* between */ graph { \"}\" -- z; }";
+/// let sources = parser::graph_sources(src).unwrap();
+/// assert_eq!(sources, ["digraph a { x -> y; // y\n }", "graph { \"}\" -- z; }"]);
+/// ```
+pub fn graph_sources(src: &str) -> Result<Vec<&str>, DotSyntaxError> {
+    let mut parser = Parser::new(src)?;
+    let mut sources = Vec::new();
+    loop {
+        let start = parser.start;
+        parser.graph()?;
+        sources.push(&src[start..parser.previous_end]);
+        if parser.token == Token::End {
+            return Ok(sources);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IdKind {
     Bare,
@@ -340,6 +368,8 @@ struct Parser<'a> {
     /// Byte span of `token`; lexing resumes at `end`.
     start: usize,
     end: usize,
+    /// End of the token before `token`.
+    previous_end: usize,
     directed: bool,
     depth: usize,
     /// Positive while `token` is, or directly follows, a bare identifier glued
@@ -354,6 +384,7 @@ impl<'a> Parser<'a> {
             token: Token::End,
             start: 0,
             end: 0,
+            previous_end: 0,
             directed: true,
             depth: 0,
             glued_number: 0,
@@ -521,6 +552,7 @@ impl<'a> Parser<'a> {
             self.glued_number.saturating_sub(1)
         };
         (self.token, self.start, self.end) = (token, start, end);
+        self.previous_end = previous_end;
         Ok(())
     }
 
@@ -781,6 +813,24 @@ mod tests {
 
     fn error(src: &str) -> DotSyntaxError {
         FlatGraph::parse_all(src).expect_err(src)
+    }
+
+    /// Braces in comments, strings and HTML labels do not end a graph.
+    #[test]
+    fn graph_sources_are_verbatim() {
+        let first = "strict digraph first {\n  // a } brace\n  a -> b [label=\"}\\\" \\\\\"];\n  /* } */ b -> c;\n}";
+        let second = "graph { x [label=<<B>{</B>>]; # }\n x -- y; }";
+        let src = format!("/* before */ {first}\n# between }}\n{second} // after");
+        assert_eq!(graph_sources(&src).unwrap(), [first, second]);
+        assert_eq!(graph_sources(first).unwrap(), [first]);
+        for broken in [
+            "",
+            "// none",
+            "digraph { a -> ; }",
+            "digraph { a; } digraph {",
+        ] {
+            assert_eq!(graph_sources(broken), Err(error(broken)), "{broken}");
+        }
     }
 
     fn attrs<'a>(pairs: &[(&'a str, &'a str)]) -> Vec<Attr<'a>> {
