@@ -920,7 +920,9 @@ the check does not cover UV-counterterm expressions or coincidences introduced o
 Cutkosky localization, including the existing CFF coincident-cut limitation.
 Amplitude warm-up also calls `Graph::validate_squared_masses`, which refuses a mass whose square
 has a negative real part. It evaluates the masses in double precision with the model, the scales
-and the graph parameters of the run, on copies, so the stored graph does not change. A generation
+and the graph parameters of the run, on copies, so the stored graph does not change. It runs before
+the model values are stored, so its error precedes the one of `ParamBuilder::update_model_values`,
+which refuses a real evaluator input that became complex. A generation
 checks only where it takes numbers itself: the external lines of the first graph, and all lines
 if `enable_thresholds` and `check_esurface_at_generation` are both true. The information about an
 amplitude checks all lines. These checks take a mass that is a parameter of the model from the

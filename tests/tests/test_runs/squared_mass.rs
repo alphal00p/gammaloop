@@ -198,44 +198,44 @@ fn numbers_for_a_vacuum_integral_need_a_squared_mass_on_the_right_side_of_the_cu
     Ok(())
 }
 
+/// The generation is symbolic. The value of the run decides, not that of the session.
 #[test]
 fn a_three_dimensional_run_refuses_a_negative_squared_mass() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
-    let mut cli = vacuum_bubble("squared_mass_run", &internal_mass(2.0)?)?;
+    let mut cli = vacuum_bubble("squared_mass_run", &internal_mass(-1.0)?)?;
     let generate = "generate existing -p bubble -i i";
-    cli.run_command(generate)?;
-    let value = inspect(&mut cli, "bubble", K)?;
-    assert_close(value, energy_integral(2.0), "m^2 = 2");
-
-    // The generation is symbolic. The value of the run decides, not that of the session.
-    // The interactive session reads the information about each integrand after a command.
-    let process = ProcessRef::Unqualified("bubble".to_owned());
-    let info =
-        |cli: &CLIState| (cli.state).get_integrand_info(Some(&process), Some(&"i".to_owned()));
-    info(&cli)?;
-    cli.run_command("set model m2=-1")?;
-    for refused in [
-        info(&cli).unwrap_err(),
-        inspect(&mut cli, "bubble", K).unwrap_err(),
+    let line = "edge [particle=phi num=1";
+    let root = BUBBLE.replace(line, &format!(r#"{line} mass="UFO::m2^(1/2)""#));
+    let mut value = None;
+    for (graph, mass, session, run) in [
+        (BUBBLE, "'mass'", -1.0, None),
+        (BUBBLE, "'mass'", 2.0, None),
+        (BUBBLE, "'mass'", -1.0, Some(2.0)),
+        (BUBBLE, "'mass'", 2.0, Some(-1.0)),
+        // The check needs the value of the run for an expression too.
+        (&root, "m2^(1/2)'", 2.0, Some(-1.0)),
     ] {
-        assert_negative_square_is_refused(&refused, "'bubble'", "'mass'");
-    }
-    for (session, run) in [(-1.0, 2.0), (2.0, -1.0)] {
+        // `set model` looks at the values that are set for a process, too.
+        cli.run_command("remove processes")?;
         cli.run_command(&format!("set model m2={session:?}"))?;
-        cli.run_command(BUBBLE)?;
+        cli.run_command(graph)?;
         cli.run_command(generate)?;
-        cli.run_command(&format!("set process -p bubble -i i kv model.m2={run:?}"))?;
+        if let Some(run) = run {
+            cli.run_command(&format!("set process -p bubble -i i kv model.m2={run:?}"))?;
+        }
         let found = inspect(&mut cli, "bubble", K);
-        if run > 0.0 {
-            assert_eq!(found?, value);
+        if run.unwrap_or(session) > 0.0 {
+            let found = found?;
+            assert_close(found, energy_integral(2.0), "m^2 = 2");
+            assert_eq!(found, *value.get_or_insert(found));
         } else {
-            assert_negative_square_is_refused(&found.unwrap_err(), "'bubble'", "'mass'");
+            assert_negative_square_is_refused(&found.unwrap_err(), "'bubble'", mass);
         }
     }
 
     // A mass with the UV scale has its value at the scale of the run, which is 3.
+    cli.run_command("remove processes")?;
     cli.run_command("set model m2=2")?;
-    let line = "edge [particle=phi num=1";
     for (mass, squared) in [
         ("2+𝑖*(gammalooprs::mUV-3)", Some(4.0)),
         ("1+𝑖*gammalooprs::mUV", None),
@@ -254,6 +254,27 @@ fn a_three_dimensional_run_refuses_a_negative_squared_mass() -> Result<()> {
                 assert!(error.contains("+3i) on edge e0"), "{error}");
             }
         }
+    }
+    clean_test(&cli.cli_settings.state.folder);
+    Ok(())
+}
+
+/// The interactive session reads the information about each integrand after a command.
+#[test]
+fn the_information_about_an_amplitude_refuses_a_negative_squared_mass() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    let mut cli = vacuum_bubble("squared_mass_information", &internal_mass(2.0)?)?;
+    cli.run_command("generate existing -p bubble -i i")?;
+    let process = ProcessRef::Unqualified("bubble".to_owned());
+    let info =
+        |cli: &CLIState| (cli.state).get_integrand_info(Some(&process), Some(&"i".to_owned()));
+    info(&cli)?;
+    cli.run_command("set process -p bubble -i i kv model.m2=-1.0")?;
+    for refused in [
+        info(&cli).unwrap_err(),
+        inspect(&mut cli, "bubble", K).unwrap_err(),
+    ] {
+        assert_negative_square_is_refused(&refused, "'bubble'", "'mass'");
     }
     clean_test(&cli.cli_settings.state.folder);
     Ok(())

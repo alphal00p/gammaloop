@@ -1389,23 +1389,28 @@ impl GraphTerm for AmplitudeGraphTerm {
                 }
             }
         }
-        self.graph.param_builder.update_model_values(model)?;
-        self.graph
-            .validate_medium_parameters(model, settings.general.inverse_temperature)?;
         {
+            // Before the update, whose evaluator guard would advise to generate again with the
+            // complex value: for a negative square that ends here too.
             // The evaluators take the parameters of the graph from the settings at each point.
-            // The stored parameters have no values for them, so an expression needs a copy.
+            // The stored parameters have no values for them, and still the earlier values of the
+            // model, so an expression needs a copy.
             let mut parameters = Cow::Borrowed(&self.graph.param_builder);
             if (self.graph.iter_edges())
                 .any(|(_, _, edge)| matches!(edge.data.mass, EdgeMass::Evaluator(_)))
             {
-                (parameters.to_mut())
+                let parameters = parameters.to_mut();
+                parameters.initialize_model_values(model)?;
+                parameters
                     .additional_params_value(&settings.additional_params())
                     .wrap_err_with(|| format!("in graph '{}'", self.graph.name))?;
             }
             self.graph
                 .validate_squared_masses(model, &parameters, |_| true)?;
         }
+        self.graph.param_builder.update_model_values(model)?;
+        self.graph
+            .validate_medium_parameters(model, settings.general.inverse_temperature)?;
         let generated_representations = self
             .denominator_hsurfaces
             .iter()
