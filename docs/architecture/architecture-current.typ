@@ -1468,13 +1468,16 @@ the groups of a graph group to the surfaces of one graph and drops those that th
 Cross sections and amplitudes with explicit variants normalize over the unrestricted groups instead,
 including foreign surfaces.
 
-On a raised cut, the LU rescaling `t` is differentiated along rays from the center
-`C(t) = (t/t*) C`. The counterterm integrates to zero around any interior center, so the motion of
-the center does not change the integral. A fixed center would add a term `~ 1/r^d` near `r = 0` to
-the derivative of `(r*/r)^(d-1)`, which is not absolutely integrable. The solve of the projection
-`alpha(t)` and the evaluation of the counterterm take the center from the same `comoving_center`.
-In a parent basis whose active lines carry an external momentum `s`, the displacement from this
-center still contains `(1 - t/t*) s`, which does not scale with the loop momenta.
+On a raised cut, the LU rescaling `t` is differentiated along rays through the active momenta
+`K(t) = t k + s` of the parent basis, where `s` is the external momentum in the routing of its
+defining edges. Their center is `C(t) = s + (t/t*)(C - s)`, so the displacement
+`K(t) - C(t) = (t/t*)(K(t*) - C)` keeps its direction and only scales its radius. The counterterm
+integrates to zero around any interior center, so the motion of the center does not change the
+integral and adds no Jacobian. Any other motion, such as that of a fixed center or of `(t/t*) C` for
+`s != 0`, would add a term `~ 1/r^d` near `r = 0` to the derivative of `(r*/r)^(d-1)`, which is not
+absolutely integrable. The solve of the projection `alpha(t)` and the evaluation of the counterterm
+take the ray from the same `comoving_ray` with the same `s`. Momenta outside the active subspace
+have no center and keep their own dependence on `t`.
 
 Only a strictly interior physical center proves an overlap. The origin, forced centers and
 solver results all pass the same test. Its margin follows the summed magnitude of the routed

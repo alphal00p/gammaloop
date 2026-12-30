@@ -72,7 +72,7 @@ use crate::{
     },
     subtraction::{
         DamperNumber, RstarTDependenceEvaluator, RstarTDependenceInput, ThresholdDamperProfile,
-        comoving_center, evaluate_integrated_ct_normalisation,
+        comoving_ray, evaluate_integrated_ct_normalisation,
         evaluate_integrated_ct_normalisation_dual,
         overlap_subspace::{self, OverlapGroup, OverlapInput, OverlapKinematics, OverlapStructure},
     },
@@ -4131,10 +4131,17 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
         let radius = shifted_loop_momenta
             .hyper_radius_squared(subspace.as_subspace_simple())
             .sqrt();
+        let external_shift = transformed_kinematic_point
+            .unrescaled_sample()
+            .external_shift(
+                &self.graph.loop_momentum_basis,
+                subspace.get_lmb(self.all_lmbs),
+            );
         OverlapBuilder {
             counterterm_builder: self,
             subspace,
             center,
+            external_shift,
             shifted_loop_momenta,
             radius,
             transformed_kinematic_point,
@@ -4150,6 +4157,9 @@ struct OverlapBuilder<'a, T: FloatLike> {
     /// Canonical identity-frame centers are promoted exactly and rotated natively
     /// once; only active coordinates move to this threshold's native parent LMB.
     center: LoopMomenta<F<T>>,
+    /// The external momentum of the defining edges of the native parent LMB, see
+    /// [`comoving_ray`].
+    external_shift: LoopMomenta<F<T>>,
     shifted_loop_momenta: LoopMomenta<F<T>>,
     radius: F<T>,
     transformed_kinematic_point: &'a LUCTKinematicPoint<T>,
@@ -4351,6 +4361,7 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
                         t_star,
                         alpha: &alpha,
                         overlap_center: &self.overlap_builder.center,
+                        external_shift: &self.overlap_builder.external_shift,
                         subspace,
                         unrescaled_momentum_sample: self
                             .overlap_builder
@@ -4555,21 +4566,19 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             momentum.pz.values[0] = base.pz.clone();
         }
         // The same ray as in the solve of `alpha(t)`.
-        let center = match t_variable {
-            Some(t_variable) => comoving_center(
-                &overlap_builder.center,
-                overlap_builder.transformed_kinematic_point.t_star(),
-                &alpha,
-                t_variable,
-            ),
-            None => dualize_loop_momenta(&alpha, &overlap_builder.center),
-        };
+        let [shifted_momenta, center] = comoving_ray(
+            &dual_loop_momenta,
+            &overlap_builder.center,
+            &overlap_builder.external_shift,
+            t_variable.map(|t_variable| {
+                (
+                    t_variable,
+                    overlap_builder.transformed_kinematic_point.t_star(),
+                )
+            }),
+            self.subspace(),
+        );
         let external_moms = dualize_external_momenta(&alpha, source_externals);
-        let shifted_momenta = dual_loop_momenta
-            .iter()
-            .zip(center.iter())
-            .map(|(momentum, center)| momentum.clone() - center.clone())
-            .collect::<LoopMomenta<_>>();
         let radius = dual_shifted_radius(&shifted_momenta, self.subspace());
         let mut radius_star = alpha.clone() * &radius;
         // Threshold derivatives remain derivatives in physical r*, not alpha.

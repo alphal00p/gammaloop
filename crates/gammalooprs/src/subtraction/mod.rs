@@ -29,8 +29,8 @@ use crate::{
         process::{GenericEvaluator, evaluators::evaluate_evaluator},
     },
     momentum::{
-        Energy, FourMomentum,
-        sample::{LoopMomenta, MomentumSample, SubspaceData},
+        Energy, FourMomentum, ThreeMomentum,
+        sample::{LoopIndex, LoopMomenta, MomentumSample, SubspaceData},
     },
     processes::EvaluatorSettings,
     settings::runtime::{
@@ -862,33 +862,53 @@ fn evaluate_integrated_ct_normalisation_dual<T: FloatLike>(
     }
 }
 
-/// The center `C(t) = (t/t*) C` of the counterterm rays of a raised cut, in the dual `shape` whose
-/// variable `t_variable` is the LU rescaling `t`. Its value is exactly `center`.
+/// The displacement `D(t)` from the center and the center `C(t)` of the counterterm ray through the
+/// loop momenta `K(t) = t k + s` on a raised cut, as duals in the LU rescaling `t`. `rescaling` is
+/// the index of its variable and its value `t*`. Without that variable, both are constant.
+///
+/// The external momentum `s` which the defining edges of the parent basis carry, `external_shift`,
+/// does not scale with `t`, so the center is `C(t) = s + (t/t*)(C - s)`, with the value `C` of
+/// `center` at `t*`. Then `D(t) = K(t) - C(t) = (t/t*)(K(t*) - C)` keeps the direction of the ray
+/// and scales its radius by `t/t*`.
 ///
 /// The subtracted counterterm integrates to zero at every `t` for any center inside the threshold,
-/// so the integral does not depend on how the center moves. A fixed center `C` gives the
-/// displacement `t k - C` the derivative `C/t*`, which does not vanish at the center itself. The
+/// so the integral does not depend on how the center moves, and its motion adds no Jacobian. Any
+/// other motion leaves a derivative of `D(t)` which does not vanish at the center itself. The
 /// derivative of the counterterm `(r*/r)^(d-1)` then has a dipole term `~ 1/r^d`, which is not
-/// absolutely integrable. The displacement from the center `C(t)` is `(t/t*)(K - C)` with
-/// `K = t* k`, which keeps the power `d-1`. This holds if the active lines of the parent basis carry
-/// no external momentum: a constant external part `s` of `K` does not scale with `t` and leaves
-/// `(1 - t/t*) s` in the displacement.
+/// absolutely integrable.
 ///
 /// Every `t`-derivative of a ray has to use this center: `α(t)` solves for the threshold on the same
-/// ray on which the counterterm is evaluated.
-fn comoving_center<T: FloatLike>(
+/// ray on which the counterterm is evaluated. Only the coordinates of `subspace` have a center. The
+/// others keep their momentum `K(t)` as the displacement.
+fn comoving_ray<T: FloatLike>(
+    momenta: &LoopMomenta<HyperDual<F<T>>>,
     center: &LoopMomenta<F<T>>,
-    t_star: &F<T>,
-    shape: &HyperDual<F<T>>,
-    t_variable: usize,
-) -> LoopMomenta<HyperDual<F<T>>> {
-    let offset = shape.variable(t_variable, t_star.zero());
-    center
-        .iter()
-        .map(|momentum| {
-            momentum.map_ref(&|component| offset.clone() * &(component / t_star) + component)
-        })
-        .collect()
+    external_shift: &LoopMomenta<F<T>>,
+    rescaling: Option<(usize, &F<T>)>,
+    subspace: &SubspaceData,
+) -> [LoopMomenta<HyperDual<F<T>>>; 2] {
+    let shape = &momenta[LoopIndex(0)].px;
+    let constant = |momentum: &ThreeMomentum<F<T>>| {
+        momentum.map_ref(&|component| new_constant(shape, component))
+    };
+    // `at_t_star + (t/t* - 1) growing`.
+    let moving = |at_t_star: &ThreeMomentum<F<T>>, growing: &ThreeMomentum<F<T>>| match rescaling {
+        Some((t_variable, t_star)) => {
+            let offset = shape.variable(t_variable, t_star.zero());
+            constant(at_t_star)
+                + growing.map_ref(&|component| offset.clone() * &(component / t_star))
+        }
+        None => constant(at_t_star),
+    };
+    let mut displacement = momenta.clone();
+    let mut moving_center = center.iter().map(constant).collect::<LoopMomenta<_>>();
+    for index in subspace.iter_lmb_indices() {
+        let displacement_at_t_star =
+            &momenta[index].map_ref(&|component| component.values[0].clone()) - &center[index];
+        displacement[index] = moving(&displacement_at_t_star, &displacement_at_t_star);
+        moving_center[index] = moving(&center[index], &(&center[index] - &external_shift[index]));
+    }
+    [displacement, moving_center]
 }
 
 #[derive(Clone, Encode, Decode)]
@@ -912,6 +932,7 @@ impl RstarTDependenceEvaluator {
             t_star,
             alpha,
             overlap_center,
+            external_shift,
             subspace,
             unrescaled_momentum_sample,
             representative_sample,
@@ -956,13 +977,13 @@ impl RstarTDependenceEvaluator {
             momentum.pz.values[0] = base.pz.clone();
         }
 
-        let dualized_overlap_center = comoving_center(overlap_center, t_star, &dual, 1);
-
-        let shifted_t_dependent_momenta = lmb_transform
-            .iter()
-            .zip(dualized_overlap_center.iter())
-            .map(|(momentum, center)| momentum.clone() - center.clone())
-            .collect::<LoopMomenta<_>>();
+        let [shifted_t_dependent_momenta, dualized_overlap_center] = comoving_ray(
+            &lmb_transform,
+            overlap_center,
+            external_shift,
+            Some((1, t_star)),
+            subspace,
+        );
 
         let dualized_external_fourmomenta = dualized_externals_three_momenta
             .into_iter()
@@ -1039,6 +1060,8 @@ pub(crate) struct RstarTDependenceInput<'a, T: FloatLike> {
     pub t_star: &'a F<T>,
     pub alpha: &'a F<T>,
     pub overlap_center: &'a LoopMomenta<F<T>>,
+    /// The external momentum of the defining edges of the parent basis, see [`comoving_ray`].
+    pub external_shift: &'a LoopMomenta<F<T>>,
     pub subspace: &'a SubspaceData,
     pub unrescaled_momentum_sample: &'a MomentumSample<T>,
     pub representative_sample: &'a MomentumSample<T>,
