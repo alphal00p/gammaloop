@@ -174,6 +174,16 @@ impl CofDimensionInvariantRewriter {
         })
     }
 
+    /// Whether [`Self::run`] rewrites an invariant of `expression`.
+    pub(crate) fn rewrites_any(&self, expression: AtomView<'_>) -> bool {
+        let mut found = false;
+        expression.visitor(&mut |node| {
+            found |= self.rewrite_node(node).is_some();
+            !found
+        });
+        found
+    }
+
     fn rewrite_node(&self, arg: AtomView<'_>) -> Option<Atom> {
         let AtomView::Fun(f) = arg else {
             return None;

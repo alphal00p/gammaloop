@@ -46,7 +46,7 @@ from .tensor import TensorReducer as TensorReducer
 
 class FeynkitError(builtins.Exception):
     r"""
-    Base exception for native HEP operations.
+    Base exception for errors raised by hepkit operations.
 
     Examples
     --------

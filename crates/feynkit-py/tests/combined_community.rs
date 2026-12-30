@@ -900,7 +900,7 @@ assert "Momentum" not in html
 # Native MathML uses logical mi text; the math font supplies the italic glyph.
 indexed_math = ET.fromstring(re.search(r"<math\b[^>]*>.*?</math>", html, re.DOTALL).group())
 # Labels follow from the provenance: half-edges 7 and 8, edge 7 and vertex 7.
-expected_ports = {1: ["μ", "176"], 2: ["μ", "226"], 3: ["ν", "177"], 4: ["ρ", "178"]}
+expected_ports = {1: ["μ", "177"], 2: ["μ", "227"], 3: ["ν", "178"], 4: ["ρ", "179"]}
 for math_root, math_html in ((indexed_math, html), (fraction_math, fraction_html)):
     q_labels = [
         node for node in math_root.findall(".//{*}mmultiscripts")

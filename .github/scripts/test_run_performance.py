@@ -137,19 +137,54 @@ class ProducerTests(unittest.TestCase):
 
     IDENSO_CASE = "bmhv-settled-summands"
 
+    # The operations which each registered `idenso_sample.rs` case times.
+    IDENSO_OPERATIONS = {
+        "bmhv-settled-summands": ("simplify", "projection"),
+        "colour-first-scheduling": ("colour_zero", "fierz_trace", "bmhv_spectator"),
+    }
+
     IDENSO_SLOTS = ("PRIVATE-SLOT-mu", "PRIVATE-SLOT-nu")
 
     def synthetic_idenso_producer(
-        self, name, commit, digest="canonical", seconds=0.05, slots=IDENSO_SLOTS
+        self,
+        name,
+        commit,
+        digest="canonical",
+        seconds=0.05,
+        slots=IDENSO_SLOTS,
+        case=IDENSO_CASE,
     ):
-        """An executable with the report contract of idenso_sample.rs."""
+        """An executable with the report contract of idenso_sample.rs.
+
+        It answers every registered case and returns the report of `case`.
+        """
+        reports = {
+            registered: self.synthetic_idenso_report(
+                registered, commit, digest, seconds, slots
+            )
+            for registered in self.IDENSO_OPERATIONS
+        }
+        iterations = self.suite["idenso"]["iterations"]
+        path = self.directory / name
+        path.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            f"reports = json.loads({json.dumps(reports)!r})\n"
+            f"assert sys.argv[2] == {str(iterations)!r}\n"
+            "Path(sys.argv[3]).write_text(json.dumps(reports[sys.argv[1]]))\n"
+        )
+        path.chmod(0o755)
+        return path, reports[case]
+
+    def synthetic_idenso_report(self, case, commit, digest, seconds, slots):
         iterations = self.suite["idenso"]["iterations"]
         encoded = b"".join(
             len(slot).to_bytes(8, "big") + slot.encode() for slot in slots
         )
         slots_digest = producer.hashlib.sha256(encoded).hexdigest()
         operations = []
-        for operation in ("simplify", "projection"):
+        for operation in self.IDENSO_OPERATIONS[case]:
             sha256 = producer.hashlib.sha256(f"{operation}:{digest}".encode())
             words = [int(sha256.hexdigest()[i : i + 8], 16) for i in range(0, 64, 8)]
             operations.append(
@@ -169,26 +204,15 @@ class ProducerTests(unittest.TestCase):
                     "canonical_slots": list(slots),
                 }
             )
-        report = {
+        return {
             "commit": commit,
-            "case": self.IDENSO_CASE,
+            "case": case,
             "warmup_iterations": 1,
             "timed_iterations": iterations,
             "operations": operations,
         }
-        path = self.directory / name
-        path.write_text(
-            f"#!{sys.executable}\n"
-            "import sys\n"
-            "from pathlib import Path\n"
-            f"assert sys.argv[1] == {self.IDENSO_CASE!r}\n"
-            f"assert sys.argv[2] == {str(iterations)!r}\n"
-            f"Path(sys.argv[3]).write_text({json.dumps(report)!r})\n"
-        )
-        path.chmod(0o755)
-        return path, report
 
-    def run_idenso_case(self, name, baseline, candidate, build=None):
+    def run_idenso_case(self, name, baseline, candidate, build=None, case=IDENSO_CASE):
         args = Namespace(
             baseline_commit="a" * 40,
             candidate_commit="b" * 40,
@@ -201,7 +225,7 @@ class ProducerTests(unittest.TestCase):
             output_dir=self.directory / f"{name}-public",
             build=build or {},
         )
-        return producer.run_case(args, self.suite, self.IDENSO_CASE), args.output_dir
+        return producer.run_case(args, self.suite, case), args.output_dir
 
     def read_result(self, value):
         path = self.directory / "bench.json"
@@ -678,10 +702,15 @@ class ProducerTests(unittest.TestCase):
                 "gl16-evaluator-aliases",
                 "gl1-evaluator-guards",
                 "gl1-thermal",
+                "gl1-thermal-tensors",
                 "gamma-star-ddbar-top-bubble",
                 "gl638-overlap-subspace",
+                "sm-gl1-state-io",
+                "ghg-3l-uv",
+                "gl297-nnlo-thresholds",
                 "paper-massless-soft-cff4d-arb",
                 "bmhv-settled-summands",
+                "colour-first-scheduling",
                 "gl04-q1-squared-ltd-vs-cff-4d",
                 "ew-diagram-grouping",
             },
@@ -800,6 +829,24 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(fixture.methods, ["SingleParametric", "SummedFunctionMap"])
         self.assertEqual(fixture.config["reference_method"], "SingleParametric")
 
+    def test_thermal_tensor_probe_only_leaves_the_tensor_algebra_to_generation(self):
+        thermal = producer.Fixture.from_suite(
+            self.suite, "gl1-thermal", self.repository
+        )
+        fixture = producer.Fixture.from_suite(
+            self.suite, "gl1-thermal-tensors", self.repository
+        )
+        self.assertEqual(fixture.methods, ["SingleParametric"])
+        self.assertEqual(fixture.corpus, thermal.corpus)
+        expected = producer.tomllib.loads(thermal.card)
+        generation = expected["cli_settings"]["global"]["generation"]
+        self.assertIs(generation["evaluator"]["do_algebra"], True)
+        generation["evaluator"] |= {"do_algebra": False, "summed_function_map": False}
+        generation["orientation_pattern"] = {"pat": "(0,0,+,x_,y_,z_,w_)"}
+        # The baseline of the pull request adding this case lacks this setting.
+        self.assertNotIn("numerator_family_split", generation["evaluator"])
+        self.assertEqual(producer.tomllib.loads(fixture.card), expected)
+
     def test_tensor_reduction_probe_keeps_nested_integrated_uv(self):
         fixture = producer.Fixture.from_suite(
             self.suite, "gamma-star-ddbar-top-bubble", self.repository
@@ -868,6 +915,61 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(fixture.corpus["discrete_dim"], [0, 1])
         self.assertEqual(len(fixture.corpus["points"]), 4)
         self.assertEqual(fixture.methods, ["SingleParametric"])
+
+    def test_three_loop_probe_builds_qcd_uv_forests_from_hashed_graphs(self):
+        name = "ghg-3l-uv"
+        fixture = producer.Fixture.from_suite(self.suite, name, self.repository)
+        self.assertFalse(fixture.precise)
+        self.assertEqual(fixture.corpus["continuous_dimension"], 9)
+        self.assertEqual(fixture.corpus["discrete_dim"], [])
+        self.assertEqual(len(fixture.corpus["points"]), 2)
+        self.assertEqual(
+            fixture.metrics,
+            [
+                "generation_seconds",
+                "warm_runtime_seconds_per_sample.SingleParametric",
+                "generation_peak_ram_bytes",
+            ],
+        )
+        card = producer.tomllib.loads(fixture.card)
+        # Disabling subtraction would skip the forests and every power count;
+        # integrated counterterms stay off so local UV generation stays within budget.
+        uv = card["cli_settings"]["global"]["generation"]["uv"]
+        self.assertIs(uv["subtract_uv"], True)
+        self.assertIs(uv["generate_integrated"], False)
+        sampling = card["default_runtime_settings"]["sampling"]
+        self.assertEqual(sampling["graphs"], "summed")
+        self.assertEqual(sampling["orientations"], "summed")
+        self.assertIs(sampling["lmb_multichanneling"], False)
+        imports = [
+            command
+            for command in card["commands"]
+            if command.startswith("import graphs ")
+        ]
+        self.assertEqual(len(imports), 1)
+        self.assertEqual(shlex.split(imports[0])[2], "corpus-graphs.dot")
+        read_bytes = Path.read_bytes
+        for graph in ("d2", "d9"):
+            with self.subTest(graph=graph):
+                self.assertIn(f"digraph {graph} ", fixture.combined_dot)
+                graph_input = f"benchmarks/performance/ghost-self-energy-3l-{graph}.dot"
+                self.assertIn(graph_input, fixture.corpus["inputs"])
+                graph_path = self.repository / graph_input
+                graph_text = graph_path.read_text()
+                for lmb_id in (0, 1, 2):
+                    self.assertIn(f"[lmb_id={lmb_id} ", graph_text)
+
+                def changed_graph(path, graph_path=graph_path):
+                    contents = read_bytes(path)
+                    return contents + b"\n" if path == graph_path else contents
+
+                with patch.object(Path, "read_bytes", changed_graph):
+                    changed = producer.Fixture.from_suite(
+                        self.suite, name, self.repository
+                    )
+                self.assertNotEqual(
+                    fixture.hashes["fixture_sha256"], changed.hashes["fixture_sha256"]
+                )
 
     @staticmethod
     def write_groups(directory, groups):
@@ -1242,6 +1344,338 @@ class ProducerTests(unittest.TestCase):
                     },
                 )
 
+    def state_io_run(self, name, change=lambda process, export, state: None):
+        """Measure the state I/O case with a fake CLI and genuine export parsing."""
+        fixture = producer.Fixture.from_suite(
+            self.suite, "sm-gl1-state-io", self.repository
+        )
+        directory = self.directory / name / "trial"
+        calls = []
+
+        def save(target):
+            target.mkdir()
+            (target / "state_manifest.toml").write_text("version = 1")
+            (target / "symbolica_state.bin").write_bytes(b"archive")
+
+        def run(command, repository, log, deadline, **_kwargs):
+            timed = "--export-json" in command
+            process = log.stem
+            target = shlex.split(command[-1]) if timed else command
+            state = Path(target[target.index("-s") + 1])
+            commands = producer.tomllib.loads(Path(target[-1]).read_text())["commands"]
+            calls.append((process, state.name, target, commands))
+            if process == "generation":
+                save(state)
+                summary = copy.deepcopy(self.generation_summary)
+                summary["reports"][0]["graph_name"] = "GL1"
+                producer.write_json(state / "generation_summary.json", summary)
+            elif process == "state_save":
+                for text in commands[:-1]:
+                    tokens = shlex.split(text)
+                    self.assertEqual(tokens[:3], ["save", "state", "-p"])
+                    save(Path(tokens[3]))
+            elif process == "benchmark":
+                for index, point in enumerate(fixture.corpus["points"]):
+                    producer.write_json(
+                        directory / f"bench-SingleParametric-{index}.json",
+                        self.value
+                        | {
+                            "integrand_name": "2L",
+                            "point": point,
+                            "discrete_dim": [0, 0],
+                            "target_seconds": fixture.config["bench_duration_seconds"],
+                        },
+                    )
+            if timed:
+                seconds = {"generation": 6.0, "state_save": 2.0, "state_load": 1.0}
+                export = {
+                    "schema_version": 2,
+                    "metadata": {"hyperfine_version": "2.0.0"},
+                    "primary_metric": "time_wall_clock",
+                    "results": [
+                        {
+                            "command": command[-1],
+                            "measurements": [
+                                {
+                                    "time_wall_clock": {
+                                        "value": seconds[process],
+                                        "unit": "second",
+                                    },
+                                    "exit_code": 0,
+                                }
+                            ],
+                        }
+                    ],
+                }
+                change(process, export["results"][0], directory / "state")
+                producer.write_json(
+                    Path(command[command.index("--export-json") + 1]), export
+                )
+
+        self.hyperfine_read.stop()
+        try:
+            with patch.object(producer, "run_cli", side_effect=run):
+                result = producer.measure(
+                    sys.executable,
+                    self.repository,
+                    directory,
+                    fixture,
+                    time.monotonic() + 10,
+                )
+        finally:
+            self.hyperfine_read.start()
+        return directory, calls, result
+
+    def test_state_io_times_a_save_and_a_load_then_evaluates_the_resaved_state(self):
+        directory, calls, (metrics, outputs, metadata) = self.state_io_run("good")
+        self.assertEqual(
+            metrics,
+            {
+                "generation_seconds": 6.0,
+                "state_save_seconds": 2.0,
+                "state_load_seconds": 1.0,
+                "warm_runtime_seconds_per_sample.SingleParametric": 0.001,
+                "generation_peak_ram_bytes": 200 * 1024**2,
+            },
+        )
+        self.assertEqual(outputs, {"SingleParametric": [1.0, 0.5] * 2})
+        self.assertEqual(metadata["symbolica_state_bytes"], 7)
+        self.assertEqual(metadata["resaved_symbolica_state_bytes"], [7] * 20)
+        self.assertEqual(
+            [(process, state) for process, state, _, _ in calls],
+            [
+                ("generation", "state"),
+                ("state_save", "state"),
+                ("state_load", "state"),
+                ("benchmark", "resaved-state-19"),
+            ],
+        )
+        for _, _, target, commands in calls[1:]:
+            # These options exist on every supported baseline CLI.
+            self.assertEqual(target[1:4], ["--read-only-state", "-n", "-s"])
+            self.assertEqual(commands[-1], "quit --no-save-state")
+        self.assertEqual(len(calls[1][3]), 21)
+        self.assertEqual(calls[2][3], ["quit --no-save-state"])
+
+        # Gammabench must be able to match every export to its registered target.
+        args = SimpleNamespace(
+            baseline_commit="a" * 40,
+            candidate_commit="b" * 40,
+            baseline_binary=Path(sys.executable),
+            candidate_binary=Path(sys.executable),
+            input_root=self.repository,
+            work_dir=self.directory / "private",
+            output_dir=self.directory / "public",
+        )
+        with patch("gammabench.gate.run", return_value=0) as gate:
+            producer.run_case(args, self.suite, "sm-gl1-state-io")
+        definition = json.loads(gate.call_args.args[0].read_text())
+        policy = json.loads(gate.call_args.kwargs["policy_path"].read_text())
+        self.assertEqual(policy["thresholds"].keys(), metrics.keys())
+        for metric in producer.STATE_PROCESSES:
+            self.assertEqual(
+                policy["thresholds"][metric], list(producer.THRESHOLDS[metric])
+            )
+            self.assertEqual(definition["metrics"][metric]["unit"], "s")
+        targets = {process: target for process, _, target, _ in calls}
+        for task in definition["tasks"]:
+            measurements = task["process_measurements"]
+            self.assertEqual(
+                {name: value["metric"] for name, value in measurements.items()},
+                {
+                    "generation": "generation_seconds",
+                    "state_save": "state_save_seconds",
+                    "state_load": "state_load_seconds",
+                },
+            )
+            for name, value in measurements.items():
+                expanded = [
+                    argument.replace(
+                        "{tool:" + task["variant"] + "}", sys.executable
+                    ).replace("{workdir}", str(directory.parent))
+                    for argument in value["argv"]
+                ]
+                self.assertEqual(expanded, targets[name])
+                self.assertTrue(
+                    (directory.parent / value["path"]).is_file(), value["path"]
+                )
+
+    def test_state_io_rejects_failed_mismatched_or_blank_state_processes(self):
+        def failed(process):
+            def change(actual, export, _state):
+                if actual == process:
+                    export["measurements"][0]["exit_code"] = 1
+
+            return change
+
+        def mismatched(process):
+            def change(actual, export, _state):
+                if actual == process:
+                    export["command"] += " --other"
+
+            return change
+
+        def unpublished(actual, _export, state):
+            if actual == "generation":
+                (state / "state_manifest.toml").unlink()
+
+        def empty_archive(actual, _export, state):
+            if actual == "generation":
+                (state / "symbolica_state.bin").write_bytes(b"")
+
+        def missing_copy(actual, _export, state):
+            if actual == "state_save":
+                shutil.rmtree(state.parent / "resaved-state-7")
+
+        for index, (change, message) in enumerate(
+            (
+                (failed("state_save"), "Timed CLI failed"),
+                (failed("state_load"), "Timed CLI failed"),
+                (mismatched("state_save"), "does not match the scheduled target"),
+                (mismatched("state_load"), "does not match the scheduled target"),
+                (unpublished, "completely saved state"),
+                (empty_archive, "empty Symbolica archive"),
+                (missing_copy, "completely saved state"),
+            )
+        ):
+            with (
+                self.subTest(index=index),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                self.state_io_run(f"bad-{index}", change)
+
+    def test_only_the_state_io_case_times_state_processes(self):
+        for name, (workload, _) in producer.Fixture.cases(self.suite).items():
+            fixture = producer.Fixture.from_suite(self.suite, name, self.repository)
+            self.assertEqual(fixture.state_processes, workload["family"] == "state-io")
+        fixture = producer.Fixture.from_suite(
+            self.suite, "sm-gl1-state-io", self.repository
+        )
+        for change in (
+            {"state_saves_per_process": 0},
+            {"state_saves_per_process": True},
+            {"state_saves_per_process": None},
+            {
+                "required_metrics": [
+                    metric
+                    for metric in fixture.config["required_metrics"]
+                    if metric != "state_load_seconds"
+                ]
+            },
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                producer.Fixture(
+                    fixture.card,
+                    fixture.corpus,
+                    fixture.config | change,
+                    self.repository,
+                )
+        with self.assertRaises(ValueError):
+            producer.Fixture(
+                self.fixture.card,
+                self.fixture.corpus,
+                self.fixture.config | {"state_saves_per_process": 20},
+                self.repository,
+            )
+
+    def test_nnlo_probe_keeps_threshold_and_uv_counterterms(self):
+        name = "gl297-nnlo-thresholds"
+        fixture = producer.Fixture.from_suite(self.suite, name, self.repository)
+        self.assertEqual(fixture.timeout, 360)
+        self.assertEqual(fixture.corpus["continuous_dimension"], 12)
+        self.assertEqual(fixture.corpus["discrete_dim"], [0, 0])
+        self.assertEqual(len(fixture.corpus["points"]), 2)
+        self.assertEqual(
+            fixture.config["correctness_tolerance"],
+            {"absolute": 0.0, "relative": 1e-9},
+        )
+        self.assertEqual(
+            set(fixture.metrics),
+            {
+                "generation_seconds",
+                "generation_peak_ram_bytes",
+                "evaluator_build_seconds.SingleParametric",
+                "warm_runtime_seconds_per_sample.SingleParametric",
+            },
+        )
+        card = producer.tomllib.loads(fixture.card)
+        commands = [shlex.split(command) for command in card["commands"]]
+        # Each revision loads its own embedded model. Threshold existence is
+        # decided at generation, so the masses must be set before it.
+        self.assertEqual(commands[0], ["import", "model", "sm-default"])
+        self.assertEqual(commands[1][:2], ["set", "model"])
+        self.assertNotIn("generate", [command[0] for command in commands[:2]])
+        generation = card["cli_settings"]["global"]["generation"]
+        uv = {"subtract_uv": True, "generate_integrated": True, "softct": False}
+        self.assertEqual({key: generation["uv"][key] for key in uv}, uv)
+        thresholds = generation["threshold_subtraction"]
+        self.assertIs(thresholds["enable_thresholds"], True)
+        self.assertIs(thresholds["check_esurface_at_generation"], True)
+        runtime = card["default_runtime_settings"]
+        self.assertIs(runtime["subtraction"]["disable_threshold_subtraction"], False)
+        self.assertEqual(runtime["sampling"]["orientations"], "summed")
+        # The baseline of the pull request adding this case lacks this setting.
+        self.assertNotIn("numerator_family_split", generation["evaluator"])
+        graph_input = "benchmarks/performance/epem-tth-gl297.dot"
+        self.assertEqual(fixture.corpus["inputs"], [graph_input])
+        self.assertTrue(
+            any(
+                command[:3] == ["import", "graphs", graph_input] for command in commands
+            )
+        )
+        graph_path = self.repository / graph_input
+        self.assertIn("threshold_counterterms", graph_path.read_text())
+        read_bytes = Path.read_bytes
+
+        def changed_graph(path):
+            contents = read_bytes(path)
+            return contents + b"\n" if path == graph_path else contents
+
+        with patch.object(Path, "read_bytes", changed_graph):
+            changed = producer.Fixture.from_suite(self.suite, name, self.repository)
+        self.assertNotEqual(
+            fixture.hashes["fixture_sha256"], changed.hashes["fixture_sha256"]
+        )
+
+    def test_nnlo_probe_extends_only_its_budget(self):
+        from gammabench.gate import validate_policy
+
+        args = SimpleNamespace(
+            baseline_commit="a" * 40,
+            candidate_commit="b" * 40,
+            baseline_binary=Path(sys.executable),
+            candidate_binary=Path(sys.executable),
+            input_root=self.repository,
+            work_dir=self.directory / "private",
+            output_dir=self.directory / "public",
+        )
+        with patch("gammabench.gate.run", return_value=0) as gate:
+            self.assertEqual(
+                producer.run_case(args, self.suite, "gl297-nnlo-thresholds"), 0
+            )
+        definition = json.loads(gate.call_args.args[0].read_text())
+        policy = json.loads(gate.call_args.kwargs["policy_path"].read_text())
+        # gammabench rejects budgets above 240 seconds outside this class.
+        self.assertEqual(validate_policy(policy, definition), policy)
+        self.assertEqual(
+            (policy["budget_class"], policy["budget_seconds"]), ("slow", 360)
+        )
+        self.assertNotIn("confirm_on_correctness_failure", policy)
+        nnlo = producer.Fixture.from_suite(
+            self.suite, "gl297-nnlo-thresholds", self.repository
+        )
+        for fixture, seconds in ((self.fixture, 241), (nnlo, 361)):
+            with (
+                self.subTest(family=fixture.config["family"]),
+                self.assertRaisesRegex(ValueError, "family's budget"),
+            ):
+                producer.Fixture(
+                    fixture.card,
+                    fixture.corpus,
+                    fixture.config | {"fixture_timeout_seconds": seconds},
+                    self.repository,
+                )
+
     @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
     def test_all_revision_cases_run_through_real_hyperfine_and_seal(self):
         from gammabench.snapshot import load, verify
@@ -1262,6 +1696,10 @@ args = sys.argv[1:]
 fixture = json.loads((Path.cwd().parent / 'fixture.json').read_text())
 state = Path(args[args.index('-s') + 1])
 print('PRIVATE-SYNTHETIC-CLI-OUTPUT')
+def save(target):
+    target.mkdir()
+    (target / 'state_manifest.toml').write_text('version = 1')
+    (target / 'symbolica_state.bin').write_bytes(b'synthetic')
 if fixture['config']['family'] == 'grouping':
     if '--clean-state' in args:
         state.mkdir()
@@ -1274,7 +1712,7 @@ if fixture['config']['family'] == 'grouping':
             (graphs / 'GL0.dot').write_text(
                 'digraph GL0 {\n    is_group_master = "true";\n    overall_factor = "AutG(1)";\n    overall_factor_evaluated = "-1/2";\n}\n')
 elif '--clean-state' in args:
-    state.mkdir()
+    save(state)
     graph_names = fixture['corpus'].get('graph_names') or [fixture['corpus']['graph_name']]
     if len(graph_names) > 1:
         combined = state.parent / 'corpus-graphs.dot'
@@ -1296,10 +1734,12 @@ elif '--clean-state' in args:
         events += [{'stage': 'evaluator_stack_new_done', 'orientation_count': 3}]
         (logs / 'gammalog-test.jsonl').write_text(''.join(json.dumps(event) + '\n' for event in events))
 else:
+    assert (state / 'state_manifest.toml').is_file(), 'loading an unpublished state'
     card = tomllib.loads(Path(args[-1]).read_text())
     index = 0
     for command in card['commands']:
         tokens = shlex.split(command)
+        if tokens[:2] == ['save', 'state']: save(Path(tokens[tokens.index('-p') + 1]))
         if tokens[0] != 'bench': continue
         corpus, config = fixture['corpus'], fixture['config']
         value = {'process_id': corpus['process_id'], 'integrand_name': corpus['integrand'],
@@ -1342,7 +1782,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 20)
+        self.assertEqual(len(main_cases), 25)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -1358,7 +1798,24 @@ else:
                 self.assertEqual(generations, [])
                 continue
             self.assertEqual(len(generations), 10)
+            processes = {
+                metric: process
+                for metric, process in producer.STATE_PROCESSES.items()
+                if case == "sm-gl1-state-io"
+            }
             for record in records:
+                self.assertEqual(
+                    record["raw"].keys(), {"record", "generation", *processes.values()}
+                )
+                for metric, process in processes.items():
+                    export = json.loads((snapshot / record["raw"][process]).read_text())
+                    measured = export["results"][0]["measurements"][0]
+                    self.assertEqual(measured["exit_code"], 0)
+                    self.assertAlmostEqual(
+                        record["metrics"][metric],
+                        measured["time_wall_clock"]["value"],
+                        places=8,
+                    )
                 hyperfine_peak = producer.read_hyperfine_peak_ram_bytes(
                     snapshot / record["raw"]["generation"]
                 )
@@ -1382,7 +1839,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 21)
+        self.assertEqual(len(names), 26)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -2309,7 +2766,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 21), ("slow", 1), ("all", 22)):
+        for lane, count in (("fast", 26), ("slow", 1), ("all", 27)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
@@ -2341,6 +2798,7 @@ disable_threshold_subtraction = false
                 "paper-massless-soft-cff4d-arb" in selected, lane != "fast"
             )
             self.assertEqual(self.IDENSO_CASE in selected, lane != "slow")
+            self.assertEqual("ghg-3l-uv" in selected, lane != "slow")
             self.assertTrue(set(selected) <= cases.keys())
 
     def test_idenso_suite_declares_a_fast_exact_gate_on_both_producers(self):
@@ -2615,6 +3073,34 @@ disable_threshold_subtraction = false
         original = producer.Fixture.from_suite(suite, self.IDENSO_CASE, self.repository)
         self.assertEqual(original.operations, ["simplify", "projection"])
         self.assertEqual(original.iterations, self.suite["idenso"]["iterations"])
+
+    def test_colour_first_case_gates_each_exact_operation(self):
+        from gammabench.snapshot import load, verify
+
+        case = "colour-first-scheduling"
+        operations = self.IDENSO_OPERATIONS[case]
+        fixture = producer.Fixture.from_suite(self.suite, case, self.repository)
+        self.assertEqual(fixture.corpus["case"], case)
+        self.assertEqual(fixture.operations, list(operations))
+        self.assertEqual(fixture.iterations, self.suite["idenso"]["iterations"])
+        self.assertEqual(fixture.timeout, 120)
+        baseline, _ = self.synthetic_idenso_producer("baseline", "a" * 40, case=case)
+        candidate, _ = self.synthetic_idenso_producer("candidate", "b" * 40, case=case)
+        status, output = self.run_idenso_case(
+            "colour-first", baseline, candidate, case=case
+        )
+        self.assertEqual(status, 0)
+        verify(output / "discovery")
+        records = load(output / "discovery")["records"]
+        self.assertEqual(len(records), 10)
+        for record in records:
+            result = record["result"]
+            self.assertEqual(
+                set(result["metrics"]),
+                {f"{operation}_seconds_per_sample" for operation in operations},
+            )
+            # Sixteen digest words, the term and the slot count per operation.
+            self.assertEqual(len(result["outputs"]["canonical"]), 18 * len(operations))
 
     def test_multigraph_scalar_fixture_hashes_all_inputs_and_combines_dot(self):
         for route in ("orientation-3d", "explicit-3d", "projected-4d"):

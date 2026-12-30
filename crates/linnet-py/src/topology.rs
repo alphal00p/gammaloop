@@ -27,7 +27,7 @@ use crate::{render, PyDiagramView};
 #[pyo3(module = "symbolica.community.graph")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PyDirectionBasis {
-    /// Follow the source/sink roles stored by the half-edge involution.
+    /// Follow each edge's intrinsic source-to-sink direction.
     #[default]
     Underlying,
     /// Apply each edge's superficial orientation and ignore undirected edges.
@@ -171,12 +171,20 @@ fn isolated_node_indices(graph: &PyHedgeGraph) -> BTreeSet<usize> {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PySubgraph {
+    /// The graph that owns this selection.
+    ///
+    /// Raises `ReferenceError` if the graph was cleared or its topology changed after the
+    /// selection was created.
     #[getter]
     fn graph(&self, py: Python<'_>) -> PyResult<Py<PyGraph>> {
         self.owner(py)?;
         Ok(self.graph.as_ref().expect("checked").clone_ref(py))
     }
 
+    /// The owner graph's topology revision at which this selection was created.
+    ///
+    /// Every topology mutation of the graph starts a new revision and invalidates selections
+    /// from older revisions.
     #[getter]
     fn revision(&self, py: Python<'_>) -> PyResult<u64> {
         self.owner(py)?;
@@ -193,6 +201,10 @@ impl PySubgraph {
         Ok(!self.subgraph.is_empty() || !self.isolated_nodes.is_empty())
     }
 
+    /// Total number of selectable elements in the graph: all half-edges plus isolated nodes.
+    ///
+    /// This is the universe `complement()` is taken in; `len(subgraph)` counts the selected
+    /// atoms instead.
     #[getter]
     fn size(&self, py: Python<'_>) -> PyResult<usize> {
         let graph = self.owner(py)?.borrow();
@@ -201,18 +213,38 @@ impl PySubgraph {
             + isolated_node_indices(&state.as_ref().expect("checked").graph).len())
     }
 
+    /// Number of selected half-edges.
     #[getter]
     fn n_half_edges(&self, py: Python<'_>) -> PyResult<usize> {
         self.owner(py)?;
         Ok(self.subgraph.n_included())
     }
 
+    /// Number of explicitly selected nodes that have no incident half-edges.
     #[getter]
     fn n_isolated_nodes(&self, py: Python<'_>) -> PyResult<usize> {
         self.owner(py)?;
         Ok(self.isolated_nodes.len())
     }
 
+    /// Whether a half-edge is selected; `half_edge in subgraph` is equivalent.
+    ///
+    /// Parameters
+    /// ----------
+    /// half_edge : int
+    ///     Half-edge index in the owner graph, from 0 to `graph.n_half_edges - 1`.
+    ///
+    /// Returns
+    /// -------
+    /// bool
+    ///
+    /// Raises
+    /// ------
+    /// IndexError
+    ///     If `half_edge` is out of range.
+    /// ReferenceError
+    ///     If the owner graph was cleared or its topology changed after this selection was
+    ///     created.
     fn includes(&self, py: Python<'_>, half_edge: usize) -> PyResult<bool> {
         self.owner(py)?;
         if half_edge >= self.subgraph.size() {
@@ -227,12 +259,33 @@ impl PySubgraph {
         Ok(self.subgraph.included_iter().map(|hedge| hedge.0).collect())
     }
 
-    /// Return the explicitly selected zero-crown node indices.
+    /// Return the indices of explicitly selected isolated nodes.
     fn isolated_node_indices(&self, py: Python<'_>) -> PyResult<Vec<usize>> {
         self.owner(py)?;
         Ok(self.isolated_nodes.iter().copied().collect())
     }
 
+    /// Whether a node is touched by the selection.
+    ///
+    /// A node is touched when it is an explicitly selected isolated node or when at least one
+    /// of its incident half-edges is selected.
+    ///
+    /// Parameters
+    /// ----------
+    /// node : int
+    ///     Node index in the owner graph.
+    ///
+    /// Returns
+    /// -------
+    /// bool
+    ///
+    /// Raises
+    /// ------
+    /// IndexError
+    ///     If `node` is out of range.
+    /// ReferenceError
+    ///     If the owner graph was cleared or its topology changed after this selection was
+    ///     created.
     fn includes_node(&self, py: Python<'_>, node: usize) -> PyResult<bool> {
         let graph = self.owner(py)?.borrow();
         let state = graph.state.borrow();
@@ -246,6 +299,9 @@ impl PySubgraph {
                 .any(|hedge| self.subgraph.includes(&hedge)))
     }
 
+    /// Return live `HalfEdge` views of the selected half-edges in ascending index order.
+    ///
+    /// Explicitly selected isolated nodes have no half-edges and contribute nothing.
     fn to_half_edges(&self, py: Python<'_>) -> PyResult<Vec<Py<PyHalfEdge>>> {
         let graph = self.owner(py)?;
         self.subgraph
@@ -263,24 +319,104 @@ impl PySubgraph {
             .collect()
     }
 
+    /// Whether every selected half-edge and isolated node is also selected by `other`.
+    ///
+    /// The `<=` operator is equivalent; `<` additionally requires the selections to differ.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Subgraph
+    ///     A selection of the same graph at the same topology revision.
+    ///
+    /// Returns
+    /// -------
+    /// bool
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `other` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If this selection or `other` is stale because its graph was cleared or its topology
+    ///     changed (for example by a mutation or `set_orientation`) after it was created.
     fn is_subset(&self, py: Python<'_>, other: &Self) -> PyResult<bool> {
         self.ensure_compatible(py, other)?;
         Ok(other.subgraph.includes(&self.subgraph)
             && self.isolated_nodes.is_subset(&other.isolated_nodes))
     }
 
+    /// Whether this selection contains every half-edge and isolated node selected by `other`.
+    ///
+    /// The `>=` operator is equivalent; `>` additionally requires the selections to differ.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Subgraph
+    ///     A selection of the same graph at the same topology revision.
+    ///
+    /// Returns
+    /// -------
+    /// bool
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `other` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If this selection or `other` is stale because its graph was cleared or its topology
+    ///     changed (for example by a mutation or `set_orientation`) after it was created.
     fn is_superset(&self, py: Python<'_>, other: &Self) -> PyResult<bool> {
         self.ensure_compatible(py, other)?;
         Ok(self.subgraph.includes(&other.subgraph)
             && other.isolated_nodes.is_subset(&self.isolated_nodes))
     }
 
+    /// Whether this selection and `other` share no half-edge and no isolated node.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Subgraph
+    ///     A selection of the same graph at the same topology revision.
+    ///
+    /// Returns
+    /// -------
+    /// bool
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `other` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If this selection or `other` is stale because its graph was cleared or its topology
+    ///     changed (for example by a mutation or `set_orientation`) after it was created.
     fn is_disjoint(&self, py: Python<'_>, other: &Self) -> PyResult<bool> {
         self.ensure_compatible(py, other)?;
         Ok(!self.subgraph.intersects(&other.subgraph)
             && self.isolated_nodes.is_disjoint(&other.isolated_nodes))
     }
 
+    /// Return everything selected by this selection or by `other`.
+    ///
+    /// Both the selected half-edges and the explicitly selected isolated nodes are combined.
+    /// The `|` operator is equivalent.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Subgraph
+    ///     A selection of the same graph at the same topology revision.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
+    ///     A new selection of the same graph revision.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `other` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If this selection or `other` is stale because its graph was cleared or its topology
+    ///     changed (for example by a mutation or `set_orientation`) after it was created.
     fn union(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
         self.ensure_compatible(py, other)?;
         self.with_selection(
@@ -293,6 +429,28 @@ impl PySubgraph {
         )
     }
 
+    /// Return everything selected by both this selection and `other`.
+    ///
+    /// Both the selected half-edges and the explicitly selected isolated nodes are combined.
+    /// The `&` operator is equivalent.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Subgraph
+    ///     A selection of the same graph at the same topology revision.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
+    ///     A new selection of the same graph revision.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `other` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If this selection or `other` is stale because its graph was cleared or its topology
+    ///     changed (for example by a mutation or `set_orientation`) after it was created.
     fn intersection(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
         self.ensure_compatible(py, other)?;
         self.with_selection(
@@ -305,6 +463,28 @@ impl PySubgraph {
         )
     }
 
+    /// Return everything selected by exactly one of this selection and `other`.
+    ///
+    /// Both the selected half-edges and the explicitly selected isolated nodes are combined.
+    /// The `^` operator is equivalent.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Subgraph
+    ///     A selection of the same graph at the same topology revision.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
+    ///     A new selection of the same graph revision.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `other` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If this selection or `other` is stale because its graph was cleared or its topology
+    ///     changed (for example by a mutation or `set_orientation`) after it was created.
     fn symmetric_difference(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
         self.ensure_compatible(py, other)?;
         self.with_selection(
@@ -317,6 +497,28 @@ impl PySubgraph {
         )
     }
 
+    /// Return everything selected by this selection but not by `other`.
+    ///
+    /// Both the selected half-edges and the explicitly selected isolated nodes are combined.
+    /// The `-` operator is equivalent.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Subgraph
+    ///     A selection of the same graph at the same topology revision.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
+    ///     A new selection of the same graph revision.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `other` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If this selection or `other` is stale because its graph was cleared or its topology
+    ///     changed (for example by a mutation or `set_orientation`) after it was created.
     fn difference(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
         self.ensure_compatible(py, other)?;
         self.with_selection(
@@ -329,6 +531,10 @@ impl PySubgraph {
         )
     }
 
+    /// Return the complementary selection within the owner graph.
+    ///
+    /// The result selects every half-edge not selected here and every node without incident
+    /// half-edges that is not explicitly selected here. The `~` operator is equivalent.
     fn complement(&self, py: Python<'_>) -> PyResult<Self> {
         let graph = self.owner(py)?.borrow();
         let state = graph.state.borrow();
@@ -401,6 +607,13 @@ impl PySubgraph {
 
     /// Prepare the full owner graph with this selection highlighted and its complement dotted.
     /// The owner's layout, drawing configuration, and topology remain unchanged.
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Settings layered over the owner graph's `render_config` for this drawing only;
+    ///     fields left unset inherit the stored configuration. `None` (the default) draws
+    ///     with the stored configuration unchanged.
     #[pyo3(signature = (*, config=None))]
     fn render(
         &self,
@@ -413,6 +626,24 @@ impl PySubgraph {
     }
 
     /// Render this selection in the context of the full graph, including isolated nodes.
+    ///
+    /// Equivalent to `render(config=config).snapshot(browser=browser).to_svg()`.
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Settings layered over the owner graph's `render_config` for this drawing only;
+    ///     fields left unset inherit the stored configuration. `None` (the default) draws
+    ///     with the stored configuration unchanged.
+    /// browser : str or None, optional
+    ///     `"chromium"` measures labels in headless Chromium through Playwright. `None`
+    ///     (the default) reuses a completed measurement, otherwise uses Typst outlines when
+    ///     the optional `typst` package is installed and estimated label metrics if not.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///     A static single-page SVG document.
     #[pyo3(signature = (*, config=None, browser=None))]
     fn to_svg(
         &self,
@@ -498,6 +729,7 @@ impl PyCycle {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyCycle {
+    /// The cycle's half-edges as a `Subgraph` of the same graph revision.
     #[getter]
     fn filter(&self, py: Python<'_>) -> PyResult<PySubgraph> {
         self.owner(py)?;
@@ -508,6 +740,11 @@ impl PyCycle {
         ))
     }
 
+    /// How many times the cycle runs around its edges, when known.
+    ///
+    /// Cycles from `Graph.cycle_basis()`, `Graph.all_cycles()` and
+    /// `TraversalTree.fundamental_cycle()` are simple circuits with a count of 1; `None`
+    /// marks a half-edge set that is not known to form a single circuit.
     #[getter]
     fn loop_count(&self, py: Python<'_>) -> PyResult<Option<usize>> {
         self.filter(py)?;
@@ -530,6 +767,13 @@ impl PyCycle {
     /// >>> cycle = triangle.cycle_basis()[0][0]
     /// >>> view = cycle.render(config=g.RenderSettings(title="Triangle"))
     /// >>> assert "DiagramView" in repr(view)
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Settings layered over the owner graph's `render_config` for this drawing only;
+    ///     fields left unset inherit the stored configuration. `None` (the default) draws
+    ///     with the stored configuration unchanged.
     #[pyo3(signature = (*, config=None))]
     fn render(
         &self,
@@ -724,6 +968,10 @@ const CUT_EDGE_PAINT: &str = "#dc2626";
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyCutPartition {
+    /// Every half-edge of the source-side nodes, including their dangling half-edges.
+    ///
+    /// The side is a union of whole node crowns containing all source terminals, and each of
+    /// its connected components contains a source terminal.
     #[getter]
     fn source_side(&self, py: Python<'_>) -> PyResult<PySubgraph> {
         self.owner(py)?;
@@ -734,6 +982,10 @@ impl PyCutPartition {
         ))
     }
 
+    /// The oriented cutset between the two sides.
+    ///
+    /// Its `left` side holds the source-side half-edges of the crossing edges and its `right`
+    /// side their target-side partners. Dangling half-edges never cross the boundary.
     #[getter]
     fn boundary(&self, py: Python<'_>) -> PyResult<PyOrientedCut> {
         self.owner(py)?;
@@ -744,6 +996,7 @@ impl PyCutPartition {
         })
     }
 
+    /// Every half-edge of the target-side nodes: the complement of `source_side`.
     #[getter]
     fn target_side(&self, py: Python<'_>) -> PyResult<PySubgraph> {
         self.owner(py)?;
@@ -754,6 +1007,7 @@ impl PyCutPartition {
         ))
     }
 
+    /// Live views of the edges that cross from the source side to the target side.
     #[getter]
     fn edges(&self, py: Python<'_>) -> PyResult<Vec<Py<PyEdge>>> {
         let graph = self.owner(py)?;
@@ -803,6 +1057,13 @@ impl PyCutPartition {
     /// >>> cut = path.all_cuts(["s"], ["t"])[0]
     /// >>> view = cut.render(config=g.RenderSettings(title="First cut"))
     /// >>> assert "DiagramView" in repr(view)
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Settings layered over the owner graph's `render_config` for this drawing only;
+    ///     fields left unset inherit the stored configuration. `None` (the default) draws
+    ///     with the stored configuration unchanged.
     #[pyo3(signature = (*, config=None))]
     fn render(
         &self,
@@ -885,6 +1146,19 @@ impl PyCutPartition {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyOrientedCut {
+    /// Return one side of the cut as a `Subgraph`.
+    ///
+    /// For a `CutPartition.boundary`, the left side holds the crossing edges' half-edges on the
+    /// source side and the right side their partners on the target side.
+    ///
+    /// Parameters
+    /// ----------
+    /// left : bool
+    ///     `True` returns the `left` half-edges, `False` the `right` half-edges.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
     fn side(&self, py: Python<'_>, left: bool) -> PyResult<PySubgraph> {
         self.owner(py)?;
         Ok(PySubgraph::new(
@@ -898,11 +1172,15 @@ impl PyOrientedCut {
         ))
     }
 
+    /// The cut's left half-edges; for a `CutPartition.boundary`, the source-side halves of the
+    /// crossing edges. Equivalent to `side(True)`.
     #[getter]
     fn left(&self, py: Python<'_>) -> PyResult<PySubgraph> {
         self.side(py, true)
     }
 
+    /// The opposite half-edges paired with the left half-edges; for a `CutPartition.boundary`, the
+    /// target-side halves of the crossing edges. Equivalent to `side(False)`.
     #[getter]
     fn right(&self, py: Python<'_>) -> PyResult<PySubgraph> {
         self.side(py, false)
@@ -931,6 +1209,32 @@ impl PyOrientedCut {
     }
 
     /// Return one edge's orientation relative to this cut.
+    ///
+    /// Parameters
+    /// ----------
+    /// edge : Edge or int or str
+    ///     A live `Edge` view, an edge index or an edge name of the owner graph. The edge
+    ///     must cross this cut.
+    ///
+    /// Returns
+    /// -------
+    /// Orientation
+    ///     `Orientation.Default` when the edge's source half-edge lies on the left side,
+    ///     so the edge points from the left side to the right side, and
+    ///     `Orientation.Reversed` when its sink half-edge lies on the left side.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the edge is not part of this cut, or a live `Edge` view belongs to another graph.
+    /// IndexError
+    ///     If an edge index is out of range.
+    /// KeyError
+    ///     If no edge has the given name.
+    /// ReferenceError
+    ///     If this cut is stale because its graph was cleared or its topology changed after it
+    ///     was computed, or if an `Edge` view is stale after a topology transformation of its
+    ///     graph.
     #[pyo3(signature = (edge))]
     fn orientation(
         &self,
@@ -954,6 +1258,26 @@ impl PyOrientedCut {
     }
 
     /// Return the signed intersection count with a cycle from the same graph revision.
+    ///
+    /// Each half-edge of the cycle contributes +1 when it lies on the cut's left side and
+    /// -1 when it lies on the right side.
+    ///
+    /// Parameters
+    /// ----------
+    /// cycle : Cycle
+    ///     A cycle of the same graph at the same topology revision.
+    ///
+    /// Returns
+    /// -------
+    /// int
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `cycle` is a live cycle of a different graph.
+    /// ReferenceError
+    ///     If this cut or `cycle` is stale because its graph was cleared or its topology
+    ///     changed (for example by a mutation or `set_orientation`) after it was created.
     fn winding_number(&self, py: Python<'_>, cycle: &PyCycle) -> PyResult<i32> {
         let graph = self
             .graph
@@ -1039,6 +1363,10 @@ impl PyTraversalTree {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyTraversalTree {
+    /// The tree as a `Subgraph`: both half-edges of every tree edge.
+    ///
+    /// A traversal rooted at a node without incident half-edges selects that root as an
+    /// isolated node instead.
     #[getter]
     fn subgraph(&self, py: Python<'_>) -> PyResult<PySubgraph> {
         self.owner(py)?;
@@ -1050,6 +1378,7 @@ impl PyTraversalTree {
         ))
     }
 
+    /// Live views of the reached nodes in traversal discovery order, starting with the root.
     #[getter]
     fn nodes(&self, py: Python<'_>) -> PyResult<Vec<Py<PyNode>>> {
         let graph = self.owner(py)?;
@@ -1079,6 +1408,27 @@ impl PyTraversalTree {
             .collect()
     }
 
+    /// Restrict a selection to the half-edges whose node is reached by this traversal.
+    ///
+    /// An isolated root is kept when `subgraph` selects it.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph
+    ///     A selection of the same graph at the same topology revision.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If this traversal tree or `subgraph` is stale because its graph was cleared or its
+    ///     topology changed (for example by a mutation or `set_orientation`) after it was
+    ///     created.
     fn covers(&self, py: Python<'_>, subgraph: &PySubgraph) -> PyResult<PySubgraph> {
         let graph = self.owner(py)?;
         subgraph.ensure_owner(py, graph.as_unbound(), self.revision)?;
@@ -1093,6 +1443,8 @@ impl PyTraversalTree {
         ))
     }
 
+    /// Live views of the tree's half-edges, both halves of every tree edge, in ascending index
+    /// order.
     #[getter]
     fn half_edges(&self, py: Python<'_>) -> PyResult<Vec<Py<PyHalfEdge>>> {
         let graph = self.owner(py)?;
@@ -1113,6 +1465,30 @@ impl PyTraversalTree {
     }
 
     /// Return the immediate parent, or `None` for the traversal root.
+    ///
+    /// Parameters
+    /// ----------
+    /// node : Node or int or str
+    ///     A live `Node` view, a node index or a node name of the owner graph. The node must
+    ///     be reached by this traversal.
+    ///
+    /// Returns
+    /// -------
+    /// Node or None
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the node is not part of this traversal tree, or a live `Node` view belongs to
+    ///     another graph.
+    /// IndexError
+    ///     If a node index is out of range.
+    /// KeyError
+    ///     If no node has the given name.
+    /// ReferenceError
+    ///     If this tree is stale because its graph was cleared or its topology changed after it
+    ///     was built, or if a `Node` view is stale after a topology transformation of its
+    ///     graph.
     fn parent(
         &self,
         py: Python<'_>,
@@ -1132,6 +1508,30 @@ impl PyTraversalTree {
     }
 
     /// Return the immediate children in traversal discovery order.
+    ///
+    /// Parameters
+    /// ----------
+    /// node : Node or int or str
+    ///     A live `Node` view, a node index or a node name of the owner graph. The node must
+    ///     be reached by this traversal.
+    ///
+    /// Returns
+    /// -------
+    /// list[Node]
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the node is not part of this traversal tree, or a live `Node` view belongs to
+    ///     another graph.
+    /// IndexError
+    ///     If a node index is out of range.
+    /// KeyError
+    ///     If no node has the given name.
+    /// ReferenceError
+    ///     If this tree is stale because its graph was cleared or its topology changed after it
+    ///     was built, or if a `Node` view is stale after a topology transformation of its
+    ///     graph.
     fn children(
         &self,
         py: Python<'_>,
@@ -1161,6 +1561,31 @@ impl PyTraversalTree {
     }
 
     /// Return strict ancestors from the immediate parent through the root.
+    ///
+    /// Parameters
+    /// ----------
+    /// node : Node or int or str
+    ///     A live `Node` view, a node index or a node name of the owner graph. The node must
+    ///     be reached by this traversal.
+    ///
+    /// Returns
+    /// -------
+    /// list[Node]
+    ///     Empty for the root.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the node is not part of this traversal tree, or a live `Node` view belongs to
+    ///     another graph.
+    /// IndexError
+    ///     If a node index is out of range.
+    /// KeyError
+    ///     If no node has the given name.
+    /// ReferenceError
+    ///     If this tree is stale because its graph was cleared or its topology changed after it
+    ///     was built, or if a `Node` view is stale after a topology transformation of its
+    ///     graph.
     fn ancestors(
         &self,
         py: Python<'_>,
@@ -1187,6 +1612,31 @@ impl PyTraversalTree {
     }
 
     /// Return the fundamental cycle closed by an internal edge, or `None` for a tree edge.
+    ///
+    /// The cycle consists of the edge and the tree paths from its two endpoints to their
+    /// common ancestor.
+    ///
+    /// Parameters
+    /// ----------
+    /// half_edge : HalfEdge or int
+    ///     A live `HalfEdge` view or half-edge index of either half of an internal edge
+    ///     whose two endpoints are reached by this traversal.
+    ///
+    /// Returns
+    /// -------
+    /// Cycle or None
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the half-edge is dangling (external), an endpoint is not part of this tree, or a
+    ///     live `HalfEdge` view belongs to another graph.
+    /// IndexError
+    ///     If a half-edge index is out of range.
+    /// ReferenceError
+    ///     If this tree is stale because its graph was cleared or its topology changed after it
+    ///     was built, or if a `HalfEdge` view is stale after a topology transformation of its
+    ///     graph.
     fn fundamental_cycle(
         &self,
         py: Python<'_>,
@@ -1700,7 +2150,7 @@ impl PyGraph {
 
     /// Return a deterministic topological order for the selected directed graph.
     ///
-    /// Explicitly selected zero-crown nodes appear first in ascending graph order.
+    /// Explicitly selected isolated nodes appear first in ascending graph order.
     pub(crate) fn topological_order(
         slf: Py<PyGraph>,
         py: Python<'_>,
@@ -1896,7 +2346,7 @@ impl PyGraph {
             .collect())
     }
 
-    /// Find one native inclusion-minimal cutset within an inclusive size range.
+    /// Find one inclusion-minimal cutset within an inclusive size range.
     pub(crate) fn find_bond(
         slf: Py<PyGraph>,
         py: Python<'_>,
@@ -2014,7 +2464,7 @@ impl PyGraph {
             .collect())
     }
 
-    /// Enumerate all native separating partitions between two disjoint, non-empty node groups.
+    /// Enumerate all separating partitions between two disjoint, non-empty node groups.
     pub(crate) fn all_cuts(
         slf: Py<PyGraph>,
         py: Python<'_>,

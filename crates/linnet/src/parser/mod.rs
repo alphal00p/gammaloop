@@ -118,7 +118,7 @@ use crate::permutation::Permutation;
 
 mod syntax;
 use syntax::FlatGraph;
-pub use syntax::{CompassPt, DotSyntaxError, UnknownCompassPt};
+pub use syntax::{graph_sources, CompassPt, DotSyntaxError, UnknownCompassPt};
 
 /// Writes an identifier bare when DOT allows it, and quoted otherwise.
 pub(crate) fn dot_id(value: &str) -> String {
@@ -304,6 +304,27 @@ impl<S: Topology> DotGraph<S> {
     /// Why every edge endpoint has a node statement.
     const LIVE_ENDPOINT: &str = "half-edges belong to live nodes";
 
+    /// The prefix of the invisible nodes that the DOT writers name
+    /// `{prefix}{edge}` for the missing endpoints of dangling edges: `ext`,
+    /// lengthened with underscores until no node of the graph is named that
+    /// way, so that reading the output back keeps every node apart.
+    fn external_prefix(&self) -> String {
+        let mut prefix = "ext".to_owned();
+        let taken = |prefix: &str| {
+            (self.iter_nodes()).any(|(_, _, data)| {
+                (data.name.as_deref())
+                    .and_then(|name| name.strip_prefix(prefix))
+                    .is_some_and(|edge| {
+                        !edge.is_empty() && edge.bytes().all(|b| b.is_ascii_digit())
+                    })
+            })
+        };
+        while taken(&prefix) {
+            prefix.push('_');
+        }
+        prefix
+    }
+
     /// The statement of every live node, by node slot; absorbed nodes have none.
     ///
     /// Live nodes are written at their rank in [`HedgeGraph::iter_nodes`], which is
@@ -328,6 +349,7 @@ impl<S: Topology> DotGraph<S> {
         writeln!(writer, "{:4}", self.global_data)?;
 
         let nodes = self.dot_node_statements();
+        let external = self.external_prefix();
         for DotNodeStatement {
             identifier,
             attributes,
@@ -354,6 +376,7 @@ impl<S: Topology> DotGraph<S> {
                 writer,
                 self,
                 eid,
+                &external,
                 |h| h.statement.clone(),
                 |h| h.compasspt,
                 |node| {
@@ -380,6 +403,7 @@ impl<S: Topology> DotGraph<S> {
 
         write!(writer, "{}", self.global_data)?;
         let nodes = self.dot_node_statements();
+        let external = self.external_prefix();
         for DotNodeStatement {
             identifier,
             attributes,
@@ -406,6 +430,7 @@ impl<S: Topology> DotGraph<S> {
                 &mut writer,
                 self,
                 eid,
+                &external,
                 |h| h.statement.clone(),
                 |h| h.compasspt,
                 |node| {
@@ -1356,6 +1381,29 @@ pub mod test {
 
         let reparsed: DotGraph = DotGraph::from_string(serialized).unwrap();
         assert_eq!(reparsed.global_data.statements["embedded"], embedded);
+    }
+
+    /// Nodes named like the writers' external endpoints stay internal nodes.
+    #[test]
+    fn dot_writers_keep_externals_apart_from_nodes_named_like_them() {
+        let src = "digraph { ext [style=invis]; ext -> ext0; ext0 -> \"ext_1\"; ext_1 -> ext; }";
+        let graph: DotGraph = DotGraph::from_string(src).unwrap();
+        let mut io = Vec::new();
+        graph.write_io(&mut io).unwrap();
+        for written in [graph.debug_dot(), String::from_utf8(io).unwrap()] {
+            assert!(written.contains("ext__"), "{written}");
+            let reparsed: DotGraph = DotGraph::from_string(&written).unwrap();
+            assert_eq!(reparsed.graph.n_live(), 2, "{written}");
+            assert_eq!(reparsed.graph.n_edges(), 3, "{written}");
+            assert_eq!(reparsed.graph.n_externals(), 2, "{written}");
+        }
+        let plain: DotGraph =
+            DotGraph::from_string("digraph { ext [style=invis]; ext -> a; }").unwrap();
+        assert!(
+            plain.debug_dot().contains("ext0\t-> a"),
+            "{}",
+            plain.debug_dot()
+        );
     }
 
     #[test]

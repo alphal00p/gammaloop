@@ -423,6 +423,14 @@ impl SpensoName {
 
     /// Register a tensor function name.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import TensorName, Representation
+    /// >>> J = TensorName("Jbar", print={"typst": "overline(J)"})
+    /// >>> vector = J(Representation.euc(3))
+    /// >>> vector.rank
+    /// 1
+    ///
     /// Parameters
     /// ----------
     /// name : str
@@ -482,14 +490,6 @@ impl SpensoName {
     /// -------
     /// TensorName
     ///     A callable name for constructing symbolic tensors.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import TensorName, Representation
-    /// >>> J = TensorName("Jbar", print={"typst": "overline(J)"})
-    /// >>> vector = J(Representation.euc(3))
-    /// >>> vector.rank
-    /// 1
     #[new]
     #[pyo3(signature = (name, *, rank=None, is_symmetric=None, is_antisymmetric=None, is_cyclesymmetric=None, is_linear=None, is_flat=None, is_scalar=None, is_real=None, is_integer=None, is_positive=None, tags=None, aliases=None, normalization=None, print=None, derivative=None, series=None, eval=None, data=None))]
     #[allow(clippy::too_many_arguments)]
@@ -648,6 +648,17 @@ impl SpensoName {
 
     /// Register a tensor function with exactly one axis.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import TensorName, Representation
+    /// >>> J = TensorName.vector("Jbar_vector", print={"typst": "overline(J)"})
+    /// >>> vector = J(Representation.euc(3))
+    /// >>> vector.rank
+    /// 1
+    /// >>> i = Representation.euc(3)("i")
+    /// >>> (J(i) * J(i)).contract().to_dots().rank
+    /// 0
+    ///
     /// Parameters
     /// ----------
     /// name : str
@@ -706,17 +717,6 @@ impl SpensoName {
     ///     A callable name for constructing symbolic tensors. Call it with typed slots to
     ///     build a TensorExpression. Calling to_expression() on the name gives a raw
     ///     Symbolica expression.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import TensorName, Representation
-    /// >>> J = TensorName.vector("Jbar_vector", print={"typst": "overline(J)"})
-    /// >>> vector = J(Representation.euc(3))
-    /// >>> vector.rank
-    /// 1
-    /// >>> i = Representation.euc(3)("i")
-    /// >>> (J(i) * J(i)).contract().to_dots().rank
-    /// 0
     #[staticmethod]
     #[pyo3(signature = (name, *, is_symmetric=None, is_antisymmetric=None, is_cyclesymmetric=None, is_linear=None, is_flat=None, is_scalar=None, is_real=None, is_integer=None, is_positive=None, tags=None, aliases=None, normalization=None, print=None, derivative=None, series=None, eval=None, data=None))]
     #[allow(clippy::too_many_arguments)]
@@ -909,6 +909,13 @@ impl SpensoName {
 
     /// Check whether the registered function carries a tag.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import TensorName
+    /// >>> name = TensorName("tagged_TensorName", tags=["example::example"])
+    /// >>> name.has_tag("example::example")
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// tag : str
@@ -918,13 +925,6 @@ impl SpensoName {
     /// -------
     /// bool
     ///     Whether the tag is present.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import TensorName
-    /// >>> name = TensorName("tagged_TensorName", tags=["example::example"])
-    /// >>> name.has_tag("example::example")
-    /// True
     fn has_tag(&self, tag: &str) -> bool {
         self.name.has_tag(tag)
             || (!tag.contains("::")
@@ -1499,6 +1499,13 @@ impl SpensoRepresentation {
 
     /// Create or reuse a named index space.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> space = Representation("Flavor", 5, is_self_dual=False)
+    /// >>> space.dual().dual() == space
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// name : str
@@ -1515,13 +1522,6 @@ impl SpensoRepresentation {
     /// -------
     /// Representation
     ///     The requested space, ready to use as an unresolved tensor axis.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> space = Representation("Flavor", 5, is_self_dual=False)
-    /// >>> space.dual().dual() == space
-    /// True
     #[new]
     #[pyo3(signature =(name,dimension,is_self_dual=true))]
     pub fn register_new(
@@ -1581,6 +1581,20 @@ impl SpensoRepresentation {
 
     /// The same space restricted to ``length`` coordinates starting at ``offset``.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> d, dh = S("slice_docs::d", "slice_docs::dh")
+    /// >>> full = Representation.mink(d)
+    /// >>> bar, hat = full.slice(0, 4), full.slice(4, dh)
+    /// >>> bar == Representation.mink(4)
+    /// False
+    /// >>> bar.slice(1, 3) == full.slice(1, 3)
+    /// True
+    /// >>> full.slice(0, d) == full
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// offset : int, Expression, or str
@@ -1609,20 +1623,6 @@ impl SpensoRepresentation {
     /// are related by the projection ``TensorExpression.proj``. Metric signs
     /// follow the root coordinates, so ``Representation.mink(4).slice(1, 3)``
     /// is the negative-definite spatial subspace.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> d, dh = S("slice_docs::d", "slice_docs::dh")
-    /// >>> full = Representation.mink(d)
-    /// >>> bar, hat = full.slice(0, 4), full.slice(4, dh)
-    /// >>> bar == Representation.mink(4)
-    /// False
-    /// >>> bar.slice(1, 3) == full.slice(1, 3)
-    /// True
-    /// >>> full.slice(0, d) == full
-    /// True
     fn slice(
         &self,
         offset: ConvertibleToDimension,
@@ -1638,6 +1638,11 @@ impl SpensoRepresentation {
 
     /// Construct the degree-dependent Casimir eigenvalue.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> invariant = Representation.cof(3).casimir()
+    ///
     /// Parameters
     /// ----------
     /// degree : scalar expression, default 2
@@ -1648,11 +1653,6 @@ impl SpensoRepresentation {
     /// Expression
     ///     A symbolic scalar invariant; constructing it does not evaluate a
     ///     group-specific formula.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> invariant = Representation.cof(3).casimir()
     #[pyo3(
         signature = (degree = ConvertibleToInvariantDegree::quadratic()),
         text_signature = "($self, degree=2)"
@@ -1663,6 +1663,11 @@ impl SpensoRepresentation {
 
     /// Construct the degree-dependent Dynkin index.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> invariant = Representation.cof(3).dynkin_index()
+    ///
     /// Parameters
     /// ----------
     /// degree : scalar expression, default 2
@@ -1673,11 +1678,6 @@ impl SpensoRepresentation {
     /// Expression
     ///     A symbolic scalar invariant; constructing it does not evaluate a
     ///     group-specific formula.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> invariant = Representation.cof(3).dynkin_index()
     #[pyo3(
         signature = (degree = ConvertibleToInvariantDegree::quadratic()),
         text_signature = "($self, degree=2)"
@@ -1687,6 +1687,11 @@ impl SpensoRepresentation {
     }
 
     /// Construct a Gram invariant for two representations.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> invariant = Representation.cof(3).gram(2)
     ///
     /// Parameters
     /// ----------
@@ -1699,11 +1704,6 @@ impl SpensoRepresentation {
     /// -------
     /// Expression
     ///     A symbolic Gram invariant, without evaluating a group-specific formula.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> invariant = Representation.cof(3).gram(2)
     #[pyo3(signature = (degree, other = None))]
     fn gram(
         &self,
@@ -1742,6 +1742,13 @@ impl SpensoRepresentation {
 
     /// Create the metric with two explicit index labels.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> tensor = Representation.euc(3).g("i", "j")
+    /// >>> tensor.rank
+    /// 2
+    ///
     /// Parameters
     /// ----------
     /// i, j : int, str, or Expression
@@ -1757,13 +1764,6 @@ impl SpensoRepresentation {
     /// -----
     /// Both ports belong to this representation. For a pairing between a space
     /// and its dual, use ``id`` or ``TensorExpression.g(rep, rep.dual())``.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> tensor = Representation.euc(3).g("i", "j")
-    /// >>> tensor.rank
-    /// 2
     fn g(
         &self,
         py: Python<'_>,
@@ -1782,6 +1782,13 @@ impl SpensoRepresentation {
 
     /// Create the metric map used to lower or raise an index.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> tensor = Representation.euc(3).flat("i", "j")
+    /// >>> tensor.rank
+    /// 2
+    ///
     /// Parameters
     /// ----------
     /// i, j : int, str, or Expression
@@ -1797,13 +1804,6 @@ impl SpensoRepresentation {
     /// -----
     /// Both ports belong to this representation. The flat map accounts for the
     /// metric signs when identifying vectors and covectors.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> tensor = Representation.euc(3).flat("i", "j")
-    /// >>> tensor.rank
-    /// 2
     fn flat(
         &self,
         py: Python<'_>,
@@ -1822,6 +1822,13 @@ impl SpensoRepresentation {
 
     /// Create the identity pairing between this space and its dual.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> tensor = Representation.euc(3).id("i", "j")
+    /// >>> tensor.rank
+    /// 2
+    ///
     /// Parameters
     /// ----------
     /// i, j : int, str, or Expression
@@ -1836,13 +1843,6 @@ impl SpensoRepresentation {
     /// Notes
     /// -----
     /// The first port is in ``self.dual()`` and the second in ``self``.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> tensor = Representation.euc(3).id("i", "j")
-    /// >>> tensor.rank
-    /// 2
     fn id(
         &self,
         py: Python<'_>,
@@ -1864,6 +1864,16 @@ impl SpensoRepresentation {
 
     /// Create the projection or inclusion from this space onto a subspace of
     /// the same root space, with two explicit index labels.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> spacetime = Representation.mink(4)
+    /// >>> time, space = spacetime.slice(0, 1), spacetime.slice(1, 3)
+    /// >>> time.proj("i", space, "j").to_expression() == 0
+    /// True
+    /// >>> space.proj("i", space, "j") == space.g("i", "j")
+    /// True
     ///
     /// Parameters
     /// ----------
@@ -1891,16 +1901,6 @@ impl SpensoRepresentation {
     /// Like ``id``, the first port is in ``self.dual()``, so ``target`` has
     /// the variance of ``self``. Use
     /// ``TensorExpression.proj`` to choose both ports or leave them unresolved.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> spacetime = Representation.mink(4)
-    /// >>> time, space = spacetime.slice(0, 1), spacetime.slice(1, 3)
-    /// >>> time.proj("i", space, "j").to_expression() == 0
-    /// True
-    /// >>> space.proj("i", space, "j") == space.g("i", "j")
-    /// True
     fn proj(
         &self,
         py: Python<'_>,
@@ -1957,6 +1957,13 @@ impl SpensoRepresentation {
 
     /// Create the Dirac bispinor space.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> space = Representation.bis(4)
+    /// >>> space.dimension == 4
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// dimension : int, Expression, or str
@@ -1973,13 +1980,6 @@ impl SpensoRepresentation {
     /// -----
     /// This is the self-dual spinor index space used by the Dirac-matrix helpers.
     /// Its dimension counts spinor components, not space-time coordinates.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> space = Representation.bis(4)
-    /// >>> space.dimension == 4
-    /// True
     #[staticmethod]
     fn bis(dimension: ConvertibleToDimension) -> Self {
         let dim = dimension.0;
@@ -1990,6 +1990,13 @@ impl SpensoRepresentation {
     }
 
     /// Create the Euclidean vector space.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> space = Representation.euc(3)
+    /// >>> space.dimension == 3
+    /// True
     ///
     /// Parameters
     /// ----------
@@ -2006,13 +2013,6 @@ impl SpensoRepresentation {
     /// Notes
     /// -----
     /// The space is self-dual, with positive metric signs on every component.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> space = Representation.euc(3)
-    /// >>> space.dimension == 3
-    /// True
     #[staticmethod]
     fn euc(dimension: ConvertibleToDimension) -> Self {
         let dim = dimension.0;
@@ -2023,6 +2023,13 @@ impl SpensoRepresentation {
     }
 
     /// Create the Minkowski vector space.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> space = Representation.mink(4)
+    /// >>> space.dimension == 4
+    /// True
     ///
     /// Parameters
     /// ----------
@@ -2040,13 +2047,6 @@ impl SpensoRepresentation {
     /// -----
     /// The space is self-dual, with metric signature (+, -, ..., -).
     /// Component zero is the time coordinate.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> space = Representation.mink(4)
-    /// >>> space.dimension == 4
-    /// True
     #[staticmethod]
     fn mink(dimension: ConvertibleToDimension) -> Self {
         let dim = dimension.0;
@@ -2057,6 +2057,13 @@ impl SpensoRepresentation {
     }
 
     /// Create the fundamental color representation.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> space = Representation.cof(3)
+    /// >>> space.dimension == 3
+    /// True
     ///
     /// Parameters
     /// ----------
@@ -2074,13 +2081,6 @@ impl SpensoRepresentation {
     /// -----
     /// For SU(N), the dimension is N. This space pairs with its distinct dual,
     /// the antifundamental representation.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> space = Representation.cof(3)
-    /// >>> space.dimension == 3
-    /// True
     #[staticmethod]
     fn cof(dimension: ConvertibleToDimension) -> Self {
         let dim = dimension.0;
@@ -2091,6 +2091,13 @@ impl SpensoRepresentation {
     }
 
     /// Create the adjoint color representation.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> space = Representation.coad(8)
+    /// >>> space.dimension == 8
+    /// True
     ///
     /// Parameters
     /// ----------
@@ -2107,13 +2114,6 @@ impl SpensoRepresentation {
     /// Notes
     /// -----
     /// For SU(N), pass N**2 - 1 (for example 8 for SU(3)). This space is self-dual.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> space = Representation.coad(8)
-    /// >>> space.dimension == 8
-    /// True
     #[staticmethod]
     fn coad(dimension: ConvertibleToDimension) -> Self {
         let dim = dimension.0;
@@ -2124,6 +2124,13 @@ impl SpensoRepresentation {
     }
 
     /// Create the sextet color representation.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> space = Representation.cos(6)
+    /// >>> space.dimension == 6
+    /// True
     ///
     /// Parameters
     /// ----------
@@ -2140,13 +2147,6 @@ impl SpensoRepresentation {
     /// Notes
     /// -----
     /// The SU(3) sextet has dimension 6 and a distinct dual representation.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> space = Representation.cos(6)
-    /// >>> space.dimension == 6
-    /// True
     #[staticmethod]
     fn cos(dimension: ConvertibleToDimension) -> Self {
         let dim = dimension.0;
@@ -2207,6 +2207,12 @@ impl SpensoSlot {
 
     /// Render a compact HTML view of this tensor metadata.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> value = Representation.euc(3)("i")
+    /// >>> html = value.to_html()
+    ///
     /// Parameters
     /// ----------
     /// settings : DisplaySettings, optional
@@ -2216,12 +2222,6 @@ impl SpensoSlot {
     /// -------
     /// str
     ///     HTML fragment for display in a notebook or page.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation
-    /// >>> value = Representation.euc(3)("i")
-    /// >>> html = value.to_html()
     #[pyo3(signature = (*, settings=None))]
     fn to_html(
         &self,
@@ -2313,6 +2313,14 @@ impl SpensoSlot {
 
     /// Create a labeled index in a registered representation.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, Slot
+    /// >>> space = Representation.euc(3)
+    /// >>> slot = Slot(space.name.name, 3, "i")
+    /// >>> slot == space("i")
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// name : str
@@ -2333,14 +2341,6 @@ impl SpensoSlot {
     /// Notes
     /// -----
     /// Use ``Representation.euc(3)("i")`` when working with representation objects.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, Slot
-    /// >>> space = Representation.euc(3)
-    /// >>> slot = Slot(space.name.name, 3, "i")
-    /// >>> slot == space("i")
-    /// True
     #[new]
     #[pyo3(signature =(name,dimension,aind,dual=false))]
     pub fn register_new(

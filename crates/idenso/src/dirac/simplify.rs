@@ -1,6 +1,6 @@
 #[cfg(test)]
 use crate::shorthands::schoonschip::Schoonschip;
-use crate::tensor::composition::{self, ExplicitIndexCounts};
+use crate::tensor::composition::{self, ExplicitIndexCounts, SeparatedDummies};
 use crate::tensor::{CollectedOutput, CollectionMode};
 #[cfg(test)]
 use spenso::g;
@@ -377,12 +377,20 @@ impl GammaSimplifySettings {
             epsilon_convention: EpsilonConvention::default(),
             output,
         }
-        .rewrite_expression(expr.as_view(), &dummies)
+        .rewrite_expression(expr.as_view(), &dummies, &mut SeparatedDummies::default())
     }
 }
 
 impl DiracSimplifier<'_> {
-    fn rewrite_expression(self, expr: AtomView<'_>, dummies: &ParseState<AbstractIndex>) -> Atom {
+    /// Rewrite every chain and trace of `expr`. The fresh dummies which keep
+    /// the copies of a raised rewritten base apart are recorded in `separated`,
+    /// which the caller transports onto its result.
+    fn rewrite_expression(
+        self,
+        expr: AtomView<'_>,
+        dummies: &ParseState<AbstractIndex>,
+        separated: &mut SeparatedDummies<'_>,
+    ) -> Atom {
         // The shared scheduler or the full raw pass already observed an
         // eligible domain. Do not repeat its head scan on the unchanged input.
         let mut slots = SlotMatcher::default();
@@ -402,14 +410,18 @@ impl DiracSimplifier<'_> {
                 // The epsilon and its gamma word share fresh indices. They
                 // remain bound within each copy when the source word is raised.
                 let (base, exponent) = power.get_base_exp();
-                let rewritten = self.rewrite_expression(base, dummies);
-                let exponent = self.rewrite_expression(exponent, dummies);
+                let rewritten = self.rewrite_expression(base, dummies, separated);
+                let exponent = self.rewrite_expression(exponent, dummies, separated);
                 **out = if rewritten.as_view() == base {
                     rewritten.pow(exponent)
                 } else {
-                    composition::rewritten_power(base, rewritten, exponent.as_view(), &mut || {
-                        dummies.fresh_index()
-                    })
+                    composition::rewritten_power(
+                        base,
+                        rewritten,
+                        exponent.as_view(),
+                        separated,
+                        &mut || dummies.fresh_index(),
+                    )
                     .unwrap_or_else(|_| node.to_owned())
                 };
                 return;
@@ -800,6 +812,9 @@ impl SymbolicTensor<PartialStructure> {
                 let normalized = BracketNormalizer::normalize(prepared.as_view());
                 let (expression, prepared_proofs) =
                     selected.join_prepared_chains(normalized.as_view(), representation)?;
+                // The raised words which a Larin rewrite copies rename the leaves
+                // that the prepared payload carries; one record serves every round.
+                let mut separated = SeparatedDummies::of_proofs(&prepared_proofs);
                 let expression = BracketNormalizer::normalize(expression.as_view());
                 // Finish joining the selected spinor factors before Clifford
                 // reduction can turn an open prefix into a sum of chains. Such
@@ -822,7 +837,11 @@ impl SymbolicTensor<PartialStructure> {
                             epsilon_convention,
                             output,
                         }
-                        .rewrite_expression(current.as_view(), &dummies);
+                        .rewrite_expression(
+                            current.as_view(),
+                            &dummies,
+                            &mut separated,
+                        );
                         if next == current {
                             break current;
                         }
@@ -888,14 +907,19 @@ impl SymbolicTensor<PartialStructure> {
                             }
                             expression
                         }
-                        None => simplifier.rewrite_expression(expression.as_view(), &dummies),
+                        None => simplifier.rewrite_expression(
+                            expression.as_view(),
+                            &dummies,
+                            &mut separated,
+                        ),
                     }
                 };
                 if expression != selected.expression {
-                    selected.proofs.admitted_interfaces = prepared_proofs.admitted_interfaces;
-                    selected.proofs.leaf_interfaces = prepared_proofs.leaf_interfaces;
+                    selected.proofs.admitted_interfaces =
+                        prepared_proofs.admitted_interfaces.clone();
+                    selected.proofs.leaf_interfaces = prepared_proofs.leaf_interfaces.clone();
                 }
-                let rewritten = selected.with_identity_result(expression, observations)?;
+                let rewritten = separated.identity_result(&selected, expression, observations)?;
                 if settings.output != GammaOutput::Reduced || rewritten == selected {
                     return Ok(rewritten);
                 }
