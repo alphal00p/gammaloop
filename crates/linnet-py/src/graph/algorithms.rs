@@ -433,6 +433,39 @@ impl PyGraph {
     /// the same for equal keys and differ for distinct ones; the default repr is rejected.
     /// The group counts permutations of identical dangling half-edges at a node, and swaps
     /// the ends of an undirected edge only when they have equal half-edge keys.
+    ///
+    /// The canonical graph is a reordered copy in which every edge is stored in a normal
+    /// direction, so `Orientation.Reversed` edges become `Orientation.Default` with swapped
+    /// roles. This graph is unchanged.
+    ///
+    /// Parameters
+    /// ----------
+    /// node_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each node payload; the result is the node's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each edge payload; the result is the edge's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each half-edge payload; the result is the half-edge's key. Defaults
+    ///     to None, which uses the payload itself as the key.
+    ///
+    /// Returns
+    /// -------
+    /// tuple[Graph, list[int], int, list[int]]
+    ///     The canonical graph, the canonical index of each original node, the automorphism
+    ///     group order, and the orbit representative of each canonical node.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If a key is unhashable, or keys outside the built-in kinds lack a canonical order
+    ///     (default repr, or type and repr that do not identify equality).
+    /// ValueError
+    ///     If a key is NaN.
+    /// OverflowError
+    ///     If the automorphism group order is `2**128` or more, beyond the largest
+    ///     representable order `2**128 - 1`.
     #[pyo3(signature=(*, node_key=None, edge_key=None, half_edge_key=None))]
     #[gen_stub(override_return_type(type_repr = "tuple[Graph, list[int], int, list[int]]"))]
     fn canonize(
@@ -482,6 +515,36 @@ impl PyGraph {
         };
         Ok((Self::from_state(result), vertex_map, size, orbit))
     }
+    /// Return whether two graphs are isomorphic when elements must have equal keys.
+    ///
+    /// Keys are compared for equality only, so they need not be orderable. Names and drawing
+    /// metadata do not affect the result.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Graph
+    ///     Graph to compare with.
+    /// node_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each node payload; the result is the node's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each edge payload; the result is the edge's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each half-edge payload; the result is the half-edge's key. Defaults
+    ///     to None, which uses the payload itself as the key.
+    ///
+    /// Returns
+    /// -------
+    /// bool
+    ///     Whether a key-preserving isomorphism exists.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If a key is unhashable.
+    /// ValueError
+    ///     If a key is NaN.
     #[pyo3(signature=(other, *, node_key=None, edge_key=None, half_edge_key=None))]
     fn is_isomorphic(
         &self,
@@ -505,6 +568,26 @@ impl PyGraph {
     }
     /// Sort edges by their endpoints and keys, ordered as in `canonize`, while fixing every
     /// vertex.
+    ///
+    /// The graph is reordered in place, so existing element views and topology results become
+    /// stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each edge payload; the result is the edge's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each half-edge payload; the result is the half-edge's key. Defaults
+    ///     to None, which uses the payload itself as the key.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If a key is unhashable, or keys outside the built-in kinds lack a canonical order
+    ///     (default repr, or type and repr that do not identify equality).
+    /// ValueError
+    ///     If a key is NaN.
     #[pyo3(signature=(*, edge_key=None, half_edge_key=None))]
     fn canonize_edges(
         &self,
@@ -523,6 +606,32 @@ impl PyGraph {
     ///
     /// Equal for isomorphic graphs under the same key functions, without constructing a
     /// reordered graph. Key ordering follows the same rules as `canonize`.
+    ///
+    /// Parameters
+    /// ----------
+    /// node_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each node payload; the result is the node's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each edge payload; the result is the edge's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each half-edge payload; the result is the half-edge's key. Defaults
+    ///     to None, which uses the payload itself as the key.
+    ///
+    /// Returns
+    /// -------
+    /// tuple
+    ///     `(words, node_keys, edge_keys, half_edge_keys)`: the canonical integer words and
+    ///     the distinct node, edge and half-edge keys they refer to.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If a key is unhashable, or keys outside the built-in kinds lack a canonical order
+    ///     (default repr, or type and repr that do not identify equality).
+    /// ValueError
+    ///     If a key is NaN.
     #[pyo3(signature=(*, node_key=None, edge_key=None, half_edge_key=None))]
     #[gen_stub(override_return_type(
         type_repr = "tuple[tuple[builtins.int, ...], tuple[_Key, ...], tuple[_Key, ...], tuple[_Key, ...]]"
@@ -568,6 +677,34 @@ impl PyGraph {
     }
     /// Return an `Isomorphism` mapping `self`'s nodes, edges, and half-edges to `other`'s,
     /// or `None` if the graphs are not isomorphic under the given keys.
+    ///
+    /// Keys are compared for equality only, as in `is_isomorphic()`.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Graph
+    ///     Target graph of the isomorphism.
+    /// node_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each node payload; the result is the node's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each edge payload; the result is the edge's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each half-edge payload; the result is the half-edge's key. Defaults
+    ///     to None, which uses the payload itself as the key.
+    ///
+    /// Returns
+    /// -------
+    /// Isomorphism or None
+    ///     Index maps from this graph's elements to `other`'s, or None.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If a key is unhashable.
+    /// ValueError
+    ///     If a key is NaN.
     #[pyo3(signature=(other, *, node_key=None, edge_key=None, half_edge_key=None))]
     fn isomorphism_to(
         &self,
@@ -597,6 +734,32 @@ impl PyGraph {
     ///
     /// Each `Automorphism` gives the node and half-edge permutations indexed by `self`'s
     /// element indices. The generated subgroup has order `canonize(...)[2]`.
+    ///
+    /// Keys are compared for equality only, as in `is_isomorphic()`.
+    ///
+    /// Parameters
+    /// ----------
+    /// node_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each node payload; the result is the node's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each edge payload; the result is the edge's key. Defaults to None,
+    ///     which uses the payload itself as the key.
+    /// half_edge_key : typing.Callable[[typing.Any], typing.Hashable] or None, optional
+    ///     Called with each half-edge payload; the result is the half-edge's key. Defaults
+    ///     to None, which uses the payload itself as the key.
+    ///
+    /// Returns
+    /// -------
+    /// list[Automorphism]
+    ///     Generators of the key-preserving automorphism group.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If a key is unhashable.
+    /// ValueError
+    ///     If a key is NaN.
     #[pyo3(signature=(*, node_key=None, edge_key=None, half_edge_key=None))]
     fn automorphism_generators(
         &self,

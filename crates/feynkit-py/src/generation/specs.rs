@@ -624,7 +624,7 @@ impl PyRange {
         self.inner.contains(value)
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the allowed range of counts.
     ///
     /// Examples
     /// --------
@@ -713,7 +713,7 @@ impl PyLoops {
         *self.inner.range().end()
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the loop order and whether it counts total or forward-graph loops.
     ///
     /// Examples
     /// --------
@@ -763,13 +763,63 @@ impl PyStubType for LoopsInput {
     }
 }
 
-/// Immutable coupling-order constraints. Plain and squared bounds intersect; contradictory intervals remain empty.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> orders = hep.diagram.Orders().min("QED", 3).max("QED", 2)
-/// >>> assert orders.is_empty()
+// The constructor sections of `Orders`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! orders_constructor_doc {
+    () => {
+        r#"Parameters
+----------
+plain : Mapping[str, Range | int | tuple[int, int | None]] | None
+    Bounds on coupling powers of each amplitude or generated diagram. An int is an
+    exact power and a pair matches Range.between, or Range.at_least for a None maximum.
+squared : Mapping[str, Range | int | tuple[int, int | None]] | None
+    Bounds on the summed coupling powers of each interfering pair of an amplitude
+    and a conjugate amplitude, that is on the orders of the squared matrix element,
+    keyed by coupling-order name. An int is an exact power and a pair an inclusive
+    ``(minimum, maximum)`` range, with None for no maximum.
+perturbative : Mapping[str, int] | None
+    Cross sections only: perturbative powers, keyed by coupling-order name, of the
+    unresolved radiation a physical cut may carry beyond the requested final state.
+    A cut matches when its extra particles number at most the sum of the powers and
+    are all massless particles of vertex rules carrying one of the named orders, so
+    ``{"QCD": 1}`` admits one extra gluon or massless quark, as in a real-emission
+    correction."#
+    };
+}
+
+macro_rules! orders_class_doc {
+    () => {
+        concat!(
+            r#"Immutable coupling-order constraints. Plain and squared bounds intersect; contradictory intervals remain empty.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> orders = hep.diagram.Orders().min("QED", 3).max("QED", 2)
+>>> assert orders.is_empty()"#,
+            "\n\n",
+            orders_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! orders_new_doc {
+    () => {
+        concat!(
+            r#"Construct coupling-order bounds for diagram generation and resolved interference.
+
+Examples
+--------
+>>> orders = hep.diagram.Orders(plain={"QED": hep.diagram.Range.exact(2), "QCD": (0, 2)})
+>>> assert not orders.is_empty()
+>>> assert repr(hep.diagram.Orders(plain={"QED": 2})) == repr(hep.diagram.Orders().exact("QED", 2))"#,
+            "\n\n",
+            orders_constructor_doc!()
+        )
+    };
+}
+
+#[doc = orders_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Orders",
@@ -786,24 +836,7 @@ pub struct PyOrders {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyOrders {
-    /// Construct coupling-order bounds for diagram generation and resolved interference.
-    ///
-    /// Examples
-    /// --------
-    /// >>> orders = hep.diagram.Orders(plain={"QED": hep.diagram.Range.exact(2), "QCD": (0, 2)})
-    /// >>> assert not orders.is_empty()
-    /// >>> assert repr(hep.diagram.Orders(plain={"QED": 2})) == repr(hep.diagram.Orders().exact("QED", 2))
-    ///
-    /// Parameters
-    /// ----------
-    /// plain : Mapping[str, Range | int | tuple[int, int | None]] | None
-    ///     Bounds on coupling powers of each amplitude or generated diagram. An int is an
-    ///     exact power and a pair matches Range.between, or Range.at_least for a None maximum.
-    /// squared : Mapping[str, Range | int | tuple[int, int | None]] | None
-    ///     Bounds on summed coupling powers of interfering amplitude pairs, with the same
-    ///     shorthands as plain.
-    /// perturbative : Mapping[str, int] | None
-    ///     Perturbative expansion powers for cross-section cut-content resolution.
+    #[doc = orders_new_doc!()]
     #[new]
     #[pyo3(signature = (*, plain=None, squared=None, perturbative=None))]
     fn new(
@@ -1004,7 +1037,7 @@ impl PyOrders {
         self.inner.is_empty()
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the coupling-order constraints.
     ///
     /// Examples
     /// --------
@@ -1050,24 +1083,81 @@ impl PyStubType for OrdersInput {
     }
 }
 
-/// Restrict which particles and vertices may appear inside generated diagrams.
-///
-/// Construct a restriction from keyword clauses, such as
-/// ``hep.diagram.Restrict(exclude_particles=["H"])``, and pass it as ``restrict=`` to a
-/// ``Process`` generation method such as ``Process.generate_diagrams`` or
-/// ``Process.amplitude_request``; they also accept the same clauses directly as keywords, and
-/// requests extend theirs with ``restrict()`` or ``exclude_particles()``. Names are checked against the request's model. The ``only_*`` and
-/// ``exclude_*`` methods return extended restrictions: several allow lists intersect,
-/// exclusions accumulate, and an explicit empty allow list selects nothing.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> model = hep.Model.standard_model()
-/// >>> restriction = hep.diagram.Restrict(only_particles=[11, 22])
-/// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=restriction)
-/// >>> inline = model.process([11, -11], [22, 22]).amplitude_request(loops=0, only_particles=[11, 22])
-/// >>> assert repr(inline.restrict()) == repr(request.restrict())
+// The constructor sections of `Restrict`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! restrict_constructor_doc {
+    () => {
+        r#"Parameters
+----------
+only_particles : sequence[Particle | ParticleSelector | str | int] | None
+    The only particle species the diagrams may contain, given as particles, selectors,
+    names or PDG codes; antiparticles are included. Only vertex rules whose particles
+    all belong to this set are used, so the external particles must be listed too. An
+    empty list allows no particle. None, the default, allows every particle.
+exclude_particles : sequence[Particle | ParticleSelector | str | int] | None
+    Particle species, with their antiparticles, that no diagram may contain: every
+    vertex rule involving one is dropped, and excluding an external particle leaves
+    no diagram. None, the default, excludes nothing.
+only_vertices : sequence[VertexRule | str] | None
+    The only vertex rules the diagrams may use, given as ``VertexRule`` records or
+    model rule names. An empty list allows no vertex. None, the default, allows every
+    vertex rule.
+exclude_vertices : sequence[VertexRule | str] | None
+    Vertex rules, given as ``VertexRule`` records or model rule names, that no diagram
+    may use. None, the default, excludes nothing."#
+    };
+}
+
+macro_rules! restrict_class_doc {
+    () => {
+        concat!(
+            r#"Restrict which particles and vertices may appear inside generated diagrams.
+
+Create a restriction such as ``hep.diagram.Restrict(exclude_particles=["H"])`` and pass
+it as ``restrict=`` to a ``Process`` generation method such as
+``Process.generate_diagrams`` or ``Process.amplitude_request``. Those methods also accept
+``only_particles=``, ``exclude_particles=``, ``only_vertices=`` and ``exclude_vertices=``
+directly, so a ``Restrict`` object is mainly useful for reusing one restriction across
+several requests; requests can be narrowed further with ``restrict()`` or
+``exclude_particles()``. Names are checked against the request's model. The ``only_*``
+and ``exclude_*`` methods return extended restrictions: several allow lists intersect,
+exclusions accumulate, and an explicit empty allow list selects nothing.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> model = hep.Model.standard_model()
+>>> restriction = hep.diagram.Restrict(only_particles=[11, 22])
+>>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=restriction)
+>>> direct = model.process([11, -11], [22, 22]).amplitude_request(loops=0, only_particles=[11, 22])
+>>> assert repr(direct.restrict()) == repr(request.restrict())"#,
+            "\n\n",
+            restrict_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! restrict_new_doc {
+    () => {
+        concat!(
+            r#"Restrict the particles and vertices allowed inside generated diagrams.
+
+Each keyword adds one restriction; omitted keywords leave particles and vertices
+unrestricted, so ``Restrict()`` allows everything.
+
+Examples
+--------
+>>> restriction = hep.diagram.Restrict(exclude_particles=["Z"], only_vertices=[])
+>>> chained = hep.diagram.Restrict().exclude_particles(["Z"]).only_vertices([])
+>>> assert repr(restriction) == repr(chained)
+>>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=hep.diagram.Restrict())"#,
+            "\n\n",
+            restrict_constructor_doc!()
+        )
+    };
+}
+
+#[doc = restrict_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Restrict",
@@ -1143,28 +1233,7 @@ impl PyRestrict {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyRestrict {
-    /// Restrict the particles and vertices allowed inside generated diagrams.
-    ///
-    /// Each keyword adds one clause; omitted or None clauses leave particles and vertices
-    /// unrestricted, so ``Restrict()`` allows everything.
-    ///
-    /// Examples
-    /// --------
-    /// >>> restriction = hep.diagram.Restrict(exclude_particles=["Z"], only_vertices=[])
-    /// >>> chained = hep.diagram.Restrict().exclude_particles(["Z"]).only_vertices([])
-    /// >>> assert repr(restriction) == repr(chained)
-    /// >>> request = model.process([11, -11], [22, 22]).amplitude_request(loops=0, restrict=hep.diagram.Restrict())
-    ///
-    /// Parameters
-    /// ----------
-    /// only_particles : sequence[Particle | ParticleSelector | str | int] | None
-    ///     Allowed internal particle species; an empty list allows none.
-    /// exclude_particles : sequence[Particle | ParticleSelector | str | int] | None
-    ///     Excluded internal particle species.
-    /// only_vertices : sequence[VertexRule | str] | None
-    ///     Allowed vertex rules; an empty list allows none.
-    /// exclude_vertices : sequence[VertexRule | str] | None
-    ///     Excluded vertex rules.
+    #[doc = restrict_new_doc!()]
     #[new]
     #[pyo3(signature = (*, only_particles=None, exclude_particles=None, only_vertices=None, exclude_vertices=None))]
     fn new(
@@ -1184,7 +1253,7 @@ impl PyRestrict {
         }
     }
 
-    /// Intersect the allowed particle species with this clause. Return a new restriction.
+    /// Narrow the allowed particle species by intersecting with ``particles``. Return a new restriction.
     ///
     /// Examples
     /// --------
@@ -1194,7 +1263,9 @@ impl PyRestrict {
     /// Parameters
     /// ----------
     /// particles : sequence[Particle | ParticleSelector | str | int]
-    ///     Model-bound records or selectors to resolve in the request model.
+    ///     Particle species, with their antiparticles, that the diagrams may contain. Only
+    ///     vertex rules whose particles all belong to the set are used, so the external
+    ///     particles must be listed too. They resolve in the request model.
     fn only_particles(&self, particles: Vec<SelectorInput>) -> Self {
         Self {
             inner: self.inner.clone().only_particles(particles),
@@ -1211,14 +1282,16 @@ impl PyRestrict {
     /// Parameters
     /// ----------
     /// particles : sequence[Particle | ParticleSelector | str | int]
-    ///     Model-bound records or selectors to resolve in the request model.
+    ///     Particle species, with their antiparticles, that no diagram may contain: every
+    ///     vertex rule involving one is dropped, and excluding an external particle leaves
+    ///     no diagram. They resolve in the request model.
     fn exclude_particles(&self, particles: Vec<SelectorInput>) -> Self {
         Self {
             inner: self.inner.clone().exclude_particles(particles),
         }
     }
 
-    /// Intersect the allowed vertex rules with this clause. Return a new restriction.
+    /// Narrow the allowed vertex rules by intersecting with ``vertices``. Return a new restriction.
     ///
     /// Examples
     /// --------
@@ -1228,7 +1301,8 @@ impl PyRestrict {
     /// Parameters
     /// ----------
     /// vertices : sequence[VertexRule | str]
-    ///     Model-bound records or selectors to resolve in the request model.
+    ///     Vertex rules, given as records or model rule names, that the diagrams may use.
+    ///     They resolve in the request model.
     fn only_vertices(&self, vertices: Vec<VertexInput>) -> Self {
         Self {
             inner: self.inner.clone().only_vertices(vertices),
@@ -1245,7 +1319,8 @@ impl PyRestrict {
     /// Parameters
     /// ----------
     /// vertices : sequence[VertexRule | str]
-    ///     Model-bound records or selectors to resolve in the request model.
+    ///     Vertex rules, given as records or model rule names, that no diagram may use.
+    ///     They resolve in the request model.
     fn exclude_vertices(&self, vertices: Vec<VertexInput>) -> Self {
         Self {
             inner: self.inner.clone().exclude_vertices(vertices),
@@ -1269,7 +1344,7 @@ impl PyRestrict {
         }
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the particle and vertex restrictions.
     ///
     /// Examples
     /// --------
@@ -1366,7 +1441,7 @@ impl PyVeto {
         self.inner.enabled()
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show which masses are vetoed.
     ///
     /// Examples
     /// --------
@@ -1376,79 +1451,180 @@ impl PyVeto {
     }
 }
 
-/// Topology constraints for diagram generation.
-///
-/// ``TopologyRules()`` is unrestricted. Two presets cover the common cases:
-///
-/// - ``TopologyRules.one_pi()`` keeps only one-particle irreducible (1PI) diagrams: no
-///   internal propagator may disconnect the diagram when cut. External legs never count, so
-///   self-energy insertions on external legs and tadpoles hanging off a propagator are
-///   removed as well.
-/// - ``TopologyRules.amputated()`` keeps one-particle reducible diagrams but vetoes
-///   self-energy insertions on external legs, tadpoles and snails, as GammaLoop's
-///   ``--filter-selfenergies --filter-tadpoles --filter-snails`` do.
-///
-/// Strict 1PI also removes tree-level exchanges. For amplitude loop ranges that include tree
-/// level, pass ``one_pi="loops"`` (``Bridges.one_pi_in_loops()``) instead. Forward
-/// cross-section graphs for a two-particle final state already contain a loop at tree level,
-/// so any 1PI restriction can remove their physical s-channel bridges; keep
-/// ``hep.diagram.Bridges.any()`` (the default) or an explicit ``Bridges.at_most(...)`` for
-/// cross sections.
-///
-/// Strings abbreviate the common field values. ``bridges`` accepts ``"any"``, ``"one_pi"``
-/// and ``"one_pi_in_loops"``, or a count ``n`` for ``Bridges.at_most(n)``. The
-/// ``self_energies``, ``leg_insertions``, ``tadpoles`` and ``snails`` vetoes accept
-/// ``"all"``, ``"massless"``, ``"massive"`` and ``"none"`` for ``Veto.all()``,
-/// ``Veto.massless()``, ``Veto.massive()`` and ``Veto()``; a bool does not say which masses
-/// to veto and is rejected.
-///
-/// Two vetoes remove insertions on external legs: an internal propagator that cuts off one
-/// external leg together with a loop. ``self_energies`` follows GammaLoop's
-/// ``--filter-selfenergies`` and vetoes only the insertions whose loop carries the leg
-/// momentum. ``leg_insertions`` follows QGRAF's ``onshell`` and vetoes every such
-/// insertion, including snails and tadpoles cut off with the leg; a snail at a vertex
-/// holding two legs, or a tadpole on a propagator between legs, is not one.
-///
-/// Both keep a counterterm with two legs on an external leg, because it has no loop; the
-/// propagator next to it carries the momentum of the leg, so it diverges on shell if the
-/// masses agree. To leave out such a rule, name it in ``exclude_vertices``, which removes
-/// it from internal lines as well, or drop only these diagrams with a ``select`` hook.
-///
-/// ``TopologyRules.qgraf(...)`` translates QGRAF ``options`` keywords:
-///
-/// - ``"onepi"``: ``bridges=Bridges.one_pi()``.
-/// - ``"onshell"``: ``leg_insertions=Veto.all()``, no insertions on external legs.
-/// - ``"notadpole"``: ``tadpoles=Veto.all()``.
-/// - ``"nosnail"``: ``snails=Veto.all()`` and ``tadpoles=Veto.all()``, since QGRAF counts
-///   a tadpole as a snail at the end of its stem.
-///
-/// QGRAF keeps the zero-momentum stems of tadpoles, so compare its counts with
-/// ``zero_flow_edges=True``. In one-point functions the external momentum flows through
-/// every propagator, so FeynKit finds no tadpoles there and classifies snails differently
-/// from QGRAF; ``"onshell"`` and ``"onepi"`` still agree.
-///
-/// Other QGRAF options raise ValueError naming an alternative. In particular ``"nosigma"``
-/// also vetoes self-energy insertions on internal propagators, which no veto covers;
-/// express it with a custom ``prune_skeletons``, ``prune_dressings`` or ``select`` hook.
-/// QGRAF's ``"floop"`` vetoes fermion loops with an odd number of vertices (Furry's
-/// theorem), which a bound on the total ``fermion_loops`` cannot express; use a custom
-/// ``prune_dressings`` or ``select`` hook, or ``fermion_loops=0`` to forbid every fermion
-/// loop.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> process = hep.Model.phi4().process(["phi", "phi"], ["phi", "phi"])
-/// >>> one_loop = process.amplitude_request(loops=1, topology=hep.diagram.TopologyRules.one_pi())
-/// >>> mixed = hep.diagram.TopologyRules(one_pi="loops")
-/// >>> assert repr(mixed.bridges) == repr(hep.diagram.Bridges.one_pi_in_loops())
-/// >>> rules = hep.diagram.TopologyRules(self_loops=False, tadpoles="all")
-/// >>> assert not rules.self_loops and rules.tadpoles.enabled()
-/// >>> qgraf = hep.diagram.TopologyRules.qgraf(["onshell", "nosnail"])
-/// >>> assert repr(qgraf) == repr(hep.diagram.TopologyRules(leg_insertions="all", tadpoles="all", snails="all"))
-/// >>> legs = hep.Model.phi4().process(["phi"], ["phi"] * 3)
-/// >>> assert len(legs.generate_diagrams(loops=1, numerators=False)) == 7
-/// >>> assert len(legs.generate_diagrams(loops=1, qgraf="onshell", numerators=False)) == 3
+// The constructor sections of `TopologyRules`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! topology_rules_constructor_doc {
+    () => {
+        r#"Parameters
+----------
+one_pi : bool | 'loops' | None
+    Require one-particle-irreducible (1PI) diagrams — diagrams that cannot be
+    disconnected by cutting any single internal propagator. Pass ``True`` to require 1PI
+    at all loop orders, ``"loops"`` to keep tree diagrams while requiring 1PI from one
+    loop onward, or ``False`` for no 1PI restriction. Defaults to ``None`` (no 1PI
+    restriction). Cannot be combined with ``bridges``.
+bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int | None
+    Maximum number of bridges (internal propagators whose removal disconnects the
+    diagram; external legs never count). Pass ``"any"`` for no limit, ``"one_pi"`` for
+    zero bridges (1PI), ``"one_pi_in_loops"`` for zero bridges from one loop onward, a
+    non-negative integer ``n`` for at most ``n`` bridges, or a ``Bridges`` value.
+    Defaults to ``None`` (any number of bridges). Cannot be combined with ``one_pi``.
+self_loops : bool
+    Allow propagators that start and end at the same vertex, one-edge loops such as
+    the snail of a quartic vertex. Default True.
+zero_flow_edges : bool
+    Allow bridges with no external leg beyond them, which carry identically zero
+    momentum, such as tadpole stems and the bridges of vacuum diagrams; QGRAF keeps
+    them. Default False, which also removes the tadpoles hanging from such bridges.
+max_vertices : int | None
+    Largest number of internal interaction vertices, None for no bound. Models with
+    one- or two-point vertex rules need a bound to keep the search finite.
+self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+    Veto of self-energy insertions on external legs, as GammaLoop's
+    ``--filter-selfenergies``: loops cut off with exactly one leg by an internal bridge
+    and carrying that leg's momentum, by the mass of the leg. ``"massless"`` vetoes
+    those on massless legs, ``"massive"`` those on massive legs, ``"all"`` both and
+    ``"none"`` neither. None disables it.
+leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+    Veto of every loop insertion on an external leg, as QGRAF's ``onshell``:
+    self-energy insertions and the snails and tadpoles cut off with the leg, by the
+    mass of the leg. ``"massless"`` vetoes those on massless legs, ``"massive"`` those
+    on massive legs, ``"all"`` both and ``"none"`` neither. None disables it.
+tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+    Veto of tadpoles, loops without external momentum that hang from the rest of the
+    diagram through bridges, by the mass of the lines they hang from (massive if any
+    is massive): ``"massless"`` vetoes those on massless lines, ``"massive"`` those
+    on massive lines, ``"all"`` both and ``"none"`` neither. None disables it.
+snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
+    Veto of snails, loops without external momentum that touch the rest of the
+    diagram at a single vertex, such as a self-loop at a quartic vertex, by the mass
+    of the lines at that vertex (massive if any is massive): ``"massless"`` vetoes
+    those on massless lines, ``"massive"`` those on massive lines, ``"all"`` both
+    and ``"none"`` neither. None disables it.
+fermion_loops : Range | int | tuple[int, int | None] | None
+    Allowed number of closed fermion loops, fermion lines that close on themselves
+    and each contribute a factor of -1 and a spinor trace; ghost loops do not count.
+    An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+    matching Range.between (Range.at_least for a None maximum). None is
+    unrestricted.
+factorized_loops : Range | int | tuple[int, int | None] | None
+    Allowed number of factorized loops, the loop blocks (biconnected components
+    containing a cycle) through which the momentum of at most one external leg
+    flows: vacuum bubbles, snails, tadpoles and self-energy insertions on external
+    legs. An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+    matching Range.between (Range.at_least for a None maximum). None is
+    unrestricted.
+
+Raises
+------
+TypeError
+    If one_pi and bridges are both given, or a veto is a bool."#
+    };
+}
+
+macro_rules! topology_rules_class_doc {
+    () => {
+        concat!(
+            r#"Topology constraints for diagram generation.
+
+``TopologyRules()`` imposes no bridge, loop or insertion vetoes, except
+``zero_flow_edges=False``, which drops zero-momentum-flow stems such as tadpole stems
+unless enabled. Two presets cover the common cases:
+
+- ``TopologyRules.one_pi()`` keeps only one-particle irreducible (1PI) diagrams: no
+  internal propagator may disconnect the diagram when cut. External legs never count, so
+  self-energy insertions on external legs and tadpoles hanging off a propagator are
+  removed as well.
+- ``TopologyRules.amputated()`` keeps one-particle reducible diagrams but vetoes
+  self-energy insertions on external legs, tadpoles and snails, as GammaLoop's
+  ``--filter-selfenergies --filter-tadpoles --filter-snails`` do.
+
+Strict 1PI also removes tree-level exchanges. For amplitude loop ranges that include tree
+level, pass ``one_pi="loops"`` (``Bridges.one_pi_in_loops()``) instead. Forward
+cross-section graphs for a two-particle final state already contain a loop at tree level,
+so any 1PI restriction can remove their physical s-channel bridges; keep
+``hep.diagram.Bridges.any()`` (the default) or an explicit ``Bridges.at_most(...)`` for
+cross sections.
+
+Strings abbreviate the common field values. ``bridges`` accepts ``"any"``, ``"one_pi"``
+and ``"one_pi_in_loops"``, or a count ``n`` for ``Bridges.at_most(n)``. The
+``self_energies``, ``leg_insertions``, ``tadpoles`` and ``snails`` vetoes accept
+``"all"``, ``"massless"``, ``"massive"`` and ``"none"`` for ``Veto.all()``,
+``Veto.massless()``, ``Veto.massive()`` and ``Veto()``; a bool does not say which masses
+to veto and is rejected.
+
+Two vetoes remove insertions on external legs: an internal propagator that cuts off one
+external leg together with a loop. ``self_energies`` follows GammaLoop's
+``--filter-selfenergies`` and vetoes only the insertions whose loop carries the leg
+momentum. ``leg_insertions`` follows QGRAF's ``onshell`` and vetoes every such
+insertion, including snails and tadpoles cut off with the leg; a snail at a vertex
+holding two legs, or a tadpole on a propagator between legs, is not one.
+
+Both keep a counterterm with two legs on an external leg, because it has no loop; the
+propagator next to it carries the momentum of the leg, so it diverges on shell if the
+masses agree. To leave out such a rule, name it in ``exclude_vertices``, which removes
+it from internal lines as well, or drop only these diagrams with a ``select`` hook.
+
+``TopologyRules.qgraf(...)`` translates QGRAF ``options`` keywords:
+
+- ``"onepi"``: ``bridges=Bridges.one_pi()``.
+- ``"onshell"``: ``leg_insertions=Veto.all()``, no insertions on external legs.
+- ``"notadpole"``: ``tadpoles=Veto.all()``.
+- ``"nosnail"``: ``snails=Veto.all()`` and ``tadpoles=Veto.all()``, since QGRAF counts
+  a tadpole as a snail at the end of its stem.
+
+QGRAF keeps the zero-momentum stems of tadpoles, so compare its counts with
+``zero_flow_edges=True``. In one-point functions the external momentum flows through
+every propagator, so FeynKit finds no tadpoles there and classifies snails differently
+from QGRAF; ``"onshell"`` and ``"onepi"`` still agree.
+
+Other QGRAF options raise ValueError naming an alternative. In particular ``"nosigma"``
+also vetoes self-energy insertions on internal propagators, which no veto covers;
+express it with a custom ``prune_skeletons``, ``prune_dressings`` or ``select`` hook.
+QGRAF's ``"floop"`` vetoes fermion loops with an odd number of vertices (Furry's
+theorem), which a bound on the total ``fermion_loops`` cannot express; use a custom
+``prune_dressings`` or ``select`` hook, or ``fermion_loops=0`` to forbid every fermion
+loop.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> process = hep.Model.phi4().process(["phi", "phi"], ["phi", "phi"])
+>>> one_loop = process.amplitude_request(loops=1, topology=hep.diagram.TopologyRules.one_pi())
+>>> mixed = hep.diagram.TopologyRules(one_pi="loops")
+>>> assert repr(mixed.bridges) == repr(hep.diagram.Bridges.one_pi_in_loops())
+>>> rules = hep.diagram.TopologyRules(self_loops=False, tadpoles="all")
+>>> assert not rules.self_loops and rules.tadpoles.enabled()
+>>> qgraf = hep.diagram.TopologyRules.qgraf(["onshell", "nosnail"])
+>>> assert repr(qgraf) == repr(hep.diagram.TopologyRules(leg_insertions="all", tadpoles="all", snails="all"))
+>>> legs = hep.Model.phi4().process(["phi"], ["phi"] * 3)
+>>> assert len(legs.generate_diagrams(loops=1, numerators=False)) == 7
+>>> assert len(legs.generate_diagrams(loops=1, qgraf="onshell", numerators=False)) == 3"#,
+            "\n\n",
+            topology_rules_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! topology_rules_new_doc {
+    () => {
+        concat!(
+            r#"Set independent topology constraints for diagram generation.
+
+Examples
+--------
+>>> rules = hep.diagram.TopologyRules(max_vertices=4, fermion_loops=0, factorized_loops=(0, 1))
+>>> assert rules.max_vertices == 4 and 1 not in rules.fermion_loops
+>>> assert 1 in rules.factorized_loops and 2 not in rules.factorized_loops
+>>> strict = hep.diagram.TopologyRules(one_pi=True, snails="massless")
+>>> assert repr(strict) == repr(hep.diagram.TopologyRules.one_pi(snails=hep.diagram.Veto.massless()))"#,
+            "\n\n",
+            topology_rules_constructor_doc!()
+        )
+    };
+}
+
+#[doc = topology_rules_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "TopologyRules",
@@ -1607,53 +1783,7 @@ impl PyTopologyRules {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyTopologyRules {
-    /// Set independent topology constraints for diagram generation.
-    ///
-    /// Examples
-    /// --------
-    /// >>> rules = hep.diagram.TopologyRules(max_vertices=4, fermion_loops=0, factorized_loops=(0, 1))
-    /// >>> assert rules.max_vertices == 4 and 1 not in rules.fermion_loops
-    /// >>> assert 1 in rules.factorized_loops and 2 not in rules.factorized_loops
-    /// >>> strict = hep.diagram.TopologyRules(one_pi=True, snails="massless")
-    /// >>> assert repr(strict) == repr(hep.diagram.TopologyRules.one_pi(snails=hep.diagram.Veto.massless()))
-    ///
-    /// Parameters
-    /// ----------
-    /// one_pi : bool | 'loops' | None
-    ///     One-particle irreducibility (1PI) shorthand: True means ``Bridges.one_pi()``,
-    ///     ``"loops"`` means ``Bridges.one_pi_in_loops()``, and False or None allows any
-    ///     number of bridges. Mutually exclusive with bridges.
-    /// bridges : Bridges | 'any' | 'one_pi' | 'one_pi_in_loops' | int | None
-    ///     One-particle irreducibility (1PI) policy, such as ``Bridges.one_pi()`` or its
-    ///     string name; an int ``n`` means ``Bridges.at_most(n)``, and None allows any number
-    ///     of bridges.
-    /// self_loops : bool
-    ///     Allow graph edges joining a vertex to itself.
-    /// zero_flow_edges : bool
-    ///     Allow edges carrying identically zero momentum.
-    /// max_vertices : int | None
-    ///     Optional upper bound on the number of internal vertices.
-    /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified veto of bridge-attached self-energy insertions on external legs
-    ///     whose loop carries the leg momentum, as GammaLoop's ``--filter-selfenergies``;
-    ///     None disables it.
-    /// leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified veto of every loop insertion on an external leg, snails and tadpoles
-    ///     cut off with the leg included, as QGRAF's ``onshell``; None disables it.
-    /// tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified tadpole veto; None disables it.
-    /// snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified snail veto; None disables it.
-    /// fermion_loops : Range | int | tuple[int, int | None] | None
-    ///     Allowed number of closed fermion loops; an int is exact, a pair matches
-    ///     Range.between (Range.at_least for a None maximum), and None is unrestricted.
-    /// factorized_loops : Range | int | tuple[int, int | None] | None
-    ///     Allowed number of factorized loops, with the same shorthands; None is unrestricted.
-    ///
-    /// Raises
-    /// ------
-    /// TypeError
-    ///     If one_pi and bridges are both given, or a veto is a bool.
+    #[doc = topology_rules_new_doc!()]
     #[new]
     #[pyo3(signature = (*, one_pi=None, bridges=None, self_loops=true, zero_flow_edges=false, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None))]
     #[allow(
@@ -1690,17 +1820,17 @@ impl PyTopologyRules {
         Ok(Self { inner })
     }
 
-    /// Amputated-amplitude preset shared with Rust's ``TopologyRules::amputated()``.
+    /// Topology rules for amputated Green's functions.
     ///
-    /// Enables the self_energies, tadpoles and snails vetoes for both massive and massless
-    /// insertions (``Veto.all()``) while keeping one-particle reducible diagrams such as
-    /// tree-level exchanges. All other fields retain their ``TopologyRules()`` defaults; use
-    /// ``TopologyRules.one_pi()`` for one-particle irreducible (1PI) diagrams instead.
+    /// Removes self-energy insertions on external legs, tadpoles and snails on both massive
+    /// and massless lines, while keeping one-particle-reducible diagrams such as tree-level
+    /// exchanges, as GammaLoop's ``--filter-selfenergies --filter-tadpoles --filter-snails``
+    /// do. Every other rule has the same default as in ``TopologyRules()``; use
+    /// ``TopologyRules.one_pi()`` for one-particle-irreducible (1PI) diagrams instead.
     ///
-    /// The keywords match the constructor. Omitted or None self_energies, tadpoles and snails
-    /// keep the preset's ``Veto.all()``; an explicit veto, such as ``"none"``, ``Veto()`` or
-    /// ``"massless"``, replaces it. The preset leaves ``leg_insertions``, QGRAF's ``onshell``,
-    /// disabled.
+    /// The keywords match the constructor. Here self_energies, tadpoles and snails default
+    /// to ``"all"``; pass another value, such as ``"none"`` or ``"massless"``, to relax one
+    /// of them. ``leg_insertions``, QGRAF's ``onshell``, stays off unless given.
     ///
     /// Examples
     /// --------
@@ -1716,24 +1846,50 @@ impl PyTopologyRules {
     ///     string name; an int ``n`` means ``Bridges.at_most(n)``, and None allows any number
     ///     of bridges.
     /// self_loops : bool
-    ///     Allow graph edges joining a vertex to itself.
+    ///     Allow propagators that start and end at the same vertex, one-edge loops such as
+    ///     the snail of a quartic vertex.
     /// zero_flow_edges : bool
-    ///     Allow edges carrying identically zero momentum.
+    ///     Allow bridges with no external leg beyond them, which carry identically zero
+    ///     momentum, such as tadpole stems and the bridges of vacuum diagrams; QGRAF keeps
+    ///     them.
     /// max_vertices : int | None
-    ///     Optional upper bound on the number of internal vertices.
+    ///     Largest number of internal interaction vertices, None for no bound. Models with
+    ///     one- or two-point vertex rules need a bound to keep the search finite.
     /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified self-energy veto; None keeps Veto.all().
+    ///     Veto of self-energy insertions on external legs, cut off with exactly one leg by
+    ///     an internal bridge and with a loop carrying that leg's momentum, by the mass of
+    ///     the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+    ///     massive legs, ``"all"`` both and ``"none"`` neither. None, the default, means
+    ///     ``"all"``.
     /// leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified veto of every loop insertion on an external leg; None disables it.
+    ///     Veto of every loop insertion on an external leg, as QGRAF's ``onshell``: self-
+    ///     energy insertions and the snails and tadpoles cut off with the leg, by the mass
+    ///     of the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+    ///     massive legs, ``"all"`` both and ``"none"`` neither. None disables it.
     /// tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified tadpole veto; None keeps Veto.all().
+    ///     Veto of tadpoles, loops without external momentum that hang from the rest of the
+    ///     diagram through bridges, by the mass of the lines they hang from (massive if any
+    ///     is massive): ``"massless"`` vetoes those on massless lines, ``"massive"`` those
+    ///     on massive lines, ``"all"`` both and ``"none"`` neither. None, the default,
+    ///     means ``"all"``.
     /// snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified snail veto; None keeps Veto.all().
+    ///     Veto of snails, loops without external momentum that touch the rest of the
+    ///     diagram at a single vertex, such as a self-loop at a quartic vertex, by the mass
+    ///     of the lines at that vertex (massive if any is massive): ``"massless"`` vetoes
+    ///     those on massless lines, ``"massive"`` those on massive lines, ``"all"`` both
+    ///     and ``"none"`` neither. None, the default, means ``"all"``.
     /// fermion_loops : Range | int | tuple[int, int | None] | None
-    ///     Allowed number of closed fermion loops, with the constructor's shorthands; None is
+    ///     Allowed number of closed fermion loops, fermion lines that close on themselves
+    ///     and each contribute a factor of -1 and a spinor trace; ghost loops do not count.
+    ///     An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+    ///     matching Range.between (Range.at_least for a None maximum). None is
     ///     unrestricted.
     /// factorized_loops : Range | int | tuple[int, int | None] | None
-    ///     Allowed number of factorized loops, with the constructor's shorthands; None is
+    ///     Allowed number of factorized loops, the loop blocks (biconnected components
+    ///     containing a cycle) through which the momentum of at most one external leg
+    ///     flows: vacuum bubbles, snails, tadpoles and self-energy insertions on external
+    ///     legs. An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+    ///     matching Range.between (Range.at_least for a None maximum). None is
     ///     unrestricted.
     #[staticmethod]
     #[pyo3(signature = (*, bridges=None, self_loops=true, zero_flow_edges=false, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None))]
@@ -1770,13 +1926,14 @@ impl PyTopologyRules {
         Ok(Self { inner })
     }
 
-    /// One-particle irreducible (1PI) preset shared with Rust's ``TopologyRules::one_pi()``.
+    /// Topology rules that keep only one-particle-irreducible (1PI) diagrams, equivalent to
+    /// ``TopologyRules(one_pi=True)``.
     ///
     /// Forbids every bridge with ``Bridges.one_pi()``: no internal propagator may disconnect
     /// the diagram when cut, at any loop order. External legs never count as bridges, so
     /// bridge-attached tadpoles and self-energy insertions on external legs are already
-    /// excluded. Snails and self-loops create no bridge and remain configurable. All other
-    /// fields keep their ``TopologyRules()`` defaults.
+    /// excluded. Snails and self-loops create no bridge and remain configurable. Every other
+    /// rule has the same default as in ``TopologyRules()``.
     ///
     /// Strict 1PI also removes tree-level exchanges and the forward s-channel bridges of
     /// cross-section graphs. Use ``TopologyRules(one_pi="loops")`` to keep tree diagrams in
@@ -1795,25 +1952,51 @@ impl PyTopologyRules {
     /// Parameters
     /// ----------
     /// self_loops : bool
-    ///     Allow graph edges joining a vertex to itself.
+    ///     Allow propagators that start and end at the same vertex, one-edge loops such as
+    ///     the snail of a quartic vertex.
     /// zero_flow_edges : bool
-    ///     Allow edges carrying identically zero momentum.
+    ///     Allow bridges with no external leg beyond them, which carry identically zero
+    ///     momentum, such as tadpole stems and the bridges of vacuum diagrams; QGRAF keeps
+    ///     them.
     /// max_vertices : int | None
-    ///     Optional upper bound on the number of internal vertices.
+    ///     Largest number of internal interaction vertices, None for no bound. Models with
+    ///     one- or two-point vertex rules need a bound to keep the search finite.
     /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified self-energy veto; strict 1PI already excludes these insertions.
+    ///     Veto of self-energy insertions on external legs, cut off with exactly one leg by
+    ///     an internal bridge and with a loop carrying that leg's momentum, by the mass of
+    ///     the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+    ///     massive legs, ``"all"`` both and ``"none"`` neither. Strict 1PI already excludes
+    ///     these insertions.
     /// leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified veto of every loop insertion on an external leg; strict 1PI already
-    ///     excludes these insertions.
+    ///     Veto of every loop insertion on an external leg, as QGRAF's ``onshell``: self-
+    ///     energy insertions and the snails and tadpoles cut off with the leg, by the mass
+    ///     of the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+    ///     massive legs, ``"all"`` both and ``"none"`` neither. Strict 1PI already excludes
+    ///     these insertions.
     /// tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified tadpole veto; strict 1PI already excludes bridge-attached tadpoles.
+    ///     Veto of tadpoles, loops without external momentum that hang from the rest of the
+    ///     diagram through bridges, by the mass of the lines they hang from (massive if any
+    ///     is massive): ``"massless"`` vetoes those on massless lines, ``"massive"`` those
+    ///     on massive lines, ``"all"`` both and ``"none"`` neither. Strict 1PI already
+    ///     excludes the tadpoles hanging from a bridge.
     /// snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified snail veto; None keeps snails.
+    ///     Veto of snails, loops without external momentum that touch the rest of the
+    ///     diagram at a single vertex, such as a self-loop at a quartic vertex, by the mass
+    ///     of the lines at that vertex (massive if any is massive): ``"massless"`` vetoes
+    ///     those on massless lines, ``"massive"`` those on massive lines, ``"all"`` both
+    ///     and ``"none"`` neither. None keeps snails.
     /// fermion_loops : Range | int | tuple[int, int | None] | None
-    ///     Allowed number of closed fermion loops, with the constructor's shorthands; None is
+    ///     Allowed number of closed fermion loops, fermion lines that close on themselves
+    ///     and each contribute a factor of -1 and a spinor trace; ghost loops do not count.
+    ///     An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+    ///     matching Range.between (Range.at_least for a None maximum). None is
     ///     unrestricted.
     /// factorized_loops : Range | int | tuple[int, int | None] | None
-    ///     Allowed number of factorized loops, with the constructor's shorthands; None is
+    ///     Allowed number of factorized loops, the loop blocks (biconnected components
+    ///     containing a cycle) through which the momentum of at most one external leg
+    ///     flows: vacuum bubbles, snails, tadpoles and self-energy insertions on external
+    ///     legs. An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+    ///     matching Range.between (Range.at_least for a None maximum). None is
     ///     unrestricted.
     #[staticmethod]
     #[pyo3(signature = (*, self_loops=true, zero_flow_edges=false, max_vertices=None, self_energies=None, leg_insertions=None, tadpoles=None, snails=None, fermion_loops=None, factorized_loops=None))]
@@ -1849,14 +2032,14 @@ impl PyTopologyRules {
         Ok(Self { inner })
     }
 
-    /// Translate QGRAF ``options`` keywords, shared with Rust's ``TopologyRules::from_qgraf``.
+    /// Topology rules matching QGRAF ``options`` keywords.
     ///
     /// ``"onepi"`` forbids bridges; ``"onshell"`` vetoes every loop insertion on an external
     /// leg (``leg_insertions``), snails and tadpoles cut off with the leg included;
     /// ``"notadpole"`` vetoes tadpoles; and ``"nosnail"`` vetoes snails and tadpoles, which
-    /// QGRAF counts as snails at the end of a stem. Each veto applies to every mass. Keywords
-    /// commute and repeats have no further effect. The keyword fields then override the
-    /// translated rules; None keeps the field the options set.
+    /// QGRAF counts as snails at the end of a stem. Each veto applies to every mass. Options
+    /// can be given in any order and repeats have no further effect. The other keywords then
+    /// adjust the result; a keyword left at None keeps what the options set.
     ///
     /// ``"onshell"`` differs from ``self_energies``, GammaLoop's veto, which keeps the snails
     /// and tadpoles on external legs. Compare QGRAF's counts with ``zero_flow_edges=True``,
@@ -1881,26 +2064,51 @@ impl PyTopologyRules {
     ///     One QGRAF option keyword or a sequence of them: ``"onepi"``, ``"onshell"``,
     ///     ``"notadpole"`` or ``"nosnail"``.
     /// self_loops : bool
-    ///     Allow graph edges joining a vertex to itself.
+    ///     Allow propagators that start and end at the same vertex, one-edge loops such as
+    ///     the snail of a quartic vertex.
     /// zero_flow_edges : bool
-    ///     Allow edges carrying identically zero momentum.
+    ///     Allow bridges with no external leg beyond them, which carry identically zero
+    ///     momentum, such as tadpole stems and the bridges of vacuum diagrams; QGRAF keeps
+    ///     them.
     /// max_vertices : int | None
-    ///     Optional upper bound on the number of internal vertices.
+    ///     Largest number of internal interaction vertices, None for no bound. Models with
+    ///     one- or two-point vertex rules need a bound to keep the search finite.
     /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified self-energy veto, which no QGRAF option sets; None disables it.
+    ///     Veto of self-energy insertions on external legs, cut off with exactly one leg by
+    ///     an internal bridge and with a loop carrying that leg's momentum, by the mass of
+    ///     the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+    ///     massive legs, ``"all"`` both and ``"none"`` neither. No QGRAF option sets it;
+    ///     None disables it.
     /// leg_insertions : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified veto of every loop insertion on an external leg; None keeps the veto
+    ///     Veto of every loop insertion on an external leg, as QGRAF's ``onshell``: self-
+    ///     energy insertions and the snails and tadpoles cut off with the leg, by the mass
+    ///     of the leg: ``"massless"`` vetoes those on massless legs, ``"massive"`` those on
+    ///     massive legs, ``"all"`` both and ``"none"`` neither. None keeps the veto that
     ///     ``"onshell"`` sets.
     /// tadpoles : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified tadpole veto; None keeps the veto ``"notadpole"`` or ``"nosnail"``
-    ///     sets.
+    ///     Veto of tadpoles, loops without external momentum that hang from the rest of the
+    ///     diagram through bridges, by the mass of the lines they hang from (massive if any
+    ///     is massive): ``"massless"`` vetoes those on massless lines, ``"massive"`` those
+    ///     on massive lines, ``"all"`` both and ``"none"`` neither. None keeps the veto
+    ///     that ``"notadpole"`` or ``"nosnail"`` sets.
     /// snails : Veto | 'all' | 'massless' | 'massive' | 'none' | None
-    ///     Mass-qualified snail veto; None keeps the veto ``"nosnail"`` sets.
+    ///     Veto of snails, loops without external momentum that touch the rest of the
+    ///     diagram at a single vertex, such as a self-loop at a quartic vertex, by the mass
+    ///     of the lines at that vertex (massive if any is massive): ``"massless"`` vetoes
+    ///     those on massless lines, ``"massive"`` those on massive lines, ``"all"`` both
+    ///     and ``"none"`` neither. None keeps the veto that ``"nosnail"`` sets.
     /// fermion_loops : Range | int | tuple[int, int | None] | None
-    ///     Allowed number of closed fermion loops, with the constructor's shorthands; None is
+    ///     Allowed number of closed fermion loops, fermion lines that close on themselves
+    ///     and each contribute a factor of -1 and a spinor trace; ghost loops do not count.
+    ///     An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+    ///     matching Range.between (Range.at_least for a None maximum). None is
     ///     unrestricted.
     /// factorized_loops : Range | int | tuple[int, int | None] | None
-    ///     Allowed number of factorized loops, with the constructor's shorthands; None is
+    ///     Allowed number of factorized loops, the loop blocks (biconnected components
+    ///     containing a cycle) through which the momentum of at most one external leg
+    ///     flows: vacuum bubbles, snails, tadpoles and self-energy insertions on external
+    ///     legs. An int is an exact count, a pair an inclusive ``(minimum, maximum)`` range
+    ///     matching Range.between (Range.at_least for a None maximum). None is
     ///     unrestricted.
     ///
     /// Raises
@@ -1960,7 +2168,8 @@ impl PyTopologyRules {
         self.inner.bridges.into()
     }
 
-    /// Allow graph edges joining a vertex to itself.
+    /// Allow propagators that start and end at the same vertex, one-edge loops such as the
+    /// snail of a quartic vertex.
     ///
     /// Examples
     /// --------
@@ -1970,7 +2179,8 @@ impl PyTopologyRules {
         self.inner.self_loops
     }
 
-    /// Allow edges carrying identically zero momentum.
+    /// Allow bridges with no external leg beyond them, which carry identically zero momentum,
+    /// such as tadpole stems and the bridges of vacuum diagrams.
     ///
     /// Examples
     /// --------
@@ -1980,7 +2190,7 @@ impl PyTopologyRules {
         self.inner.zero_flow_edges
     }
 
-    /// Optional upper bound on the number of internal vertices.
+    /// Largest number of internal interaction vertices, or None for no bound.
     ///
     /// Examples
     /// --------
@@ -1990,7 +2200,7 @@ impl PyTopologyRules {
         self.inner.max_vertices
     }
 
-    /// Mass-qualified veto of self-energy insertions on external legs, as GammaLoop's
+    /// Veto of self-energy insertions on external legs, by leg mass, as GammaLoop's
     /// ``--filter-selfenergies``.
     ///
     /// Only bridge-attached insertions count: a loop correction joined to one external leg by
@@ -2010,7 +2220,7 @@ impl PyTopologyRules {
         }
     }
 
-    /// Mass-qualified veto of every loop insertion on an external leg, as QGRAF's ``onshell``.
+    /// Veto of every loop insertion on an external leg, by leg mass, as QGRAF's ``onshell``.
     ///
     /// An insertion is an internal propagator that cuts off one external leg together with a
     /// loop of any kind: the self-energy insertions of ``self_energies`` and also the snails
@@ -2031,7 +2241,8 @@ impl PyTopologyRules {
         }
     }
 
-    /// Mass-qualified tadpole veto; None disables it.
+    /// Veto of tadpoles, loops without external momentum hanging from the rest of the diagram
+    /// through bridges, by the mass of the lines they hang from (massive if any is massive).
     ///
     /// Examples
     /// --------
@@ -2043,7 +2254,8 @@ impl PyTopologyRules {
         }
     }
 
-    /// Mass-qualified snail veto; None disables it.
+    /// Veto of snails, loops without external momentum touching the rest of the diagram at a
+    /// single vertex, by the mass of the lines at that vertex (massive if any is massive).
     ///
     /// Examples
     /// --------
@@ -2055,7 +2267,7 @@ impl PyTopologyRules {
         }
     }
 
-    /// Allowed number of closed fermion loops; None is unrestricted.
+    /// Allowed number of closed fermion loops; ghost loops do not count.
     ///
     /// Examples
     /// --------
@@ -2067,7 +2279,8 @@ impl PyTopologyRules {
         }
     }
 
-    /// Allowed number of factorized loops; None is unrestricted.
+    /// Allowed number of factorized loops, loop blocks through which the momentum of at most
+    /// one external leg flows.
     ///
     /// Examples
     /// --------
@@ -2079,7 +2292,7 @@ impl PyTopologyRules {
         }
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show every topology rule with its current value.
     ///
     /// Examples
     /// --------
@@ -2089,13 +2302,61 @@ impl PyTopologyRules {
     }
 }
 
-/// Order and loop constraints applied to each amplitude on a physical cut.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> side = hep.diagram.CutAmplitude(loops=hep.diagram.Range.exact(0))
-/// >>> assert 0 in side.loops and 1 not in side.loops
+// The constructor sections of `CutAmplitude`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! cut_amplitude_constructor_doc {
+    () => {
+        r#"Parameters
+----------
+orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None
+    Coupling-order constraints on each of the two amplitudes a physical cut
+    separates, the amplitude and its complex conjugate, keyed by coupling-order
+    name. Only plain bounds apply: a mapping constrains plain orders exactly as
+    ``Orders(plain=...)``, and an ``Orders`` with squared or perturbative orders
+    raises GenerationError when the request is validated. The order that counts the
+    loops of counterterms is 0 unless it is named here or in the orders of the request.
+loops : Range | int | tuple[int, int | None] | None
+    Allowed loop count of each of the two amplitudes a physical cut separates, so
+    ``0`` keeps only cuts between tree amplitudes. An int is an exact count, a pair
+    an inclusive ``(minimum, maximum)`` range matching Range.between (Range.at_least
+    for a None maximum), and None is unrestricted."#
+    };
+}
+
+macro_rules! cut_amplitude_class_doc {
+    () => {
+        concat!(
+            r#"Order and loop constraints applied to each amplitude on a physical cut.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> side = hep.diagram.CutAmplitude(loops=hep.diagram.Range.exact(0))
+>>> assert 0 in side.loops and 1 not in side.loops"#,
+            "\n\n",
+            cut_amplitude_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! cut_amplitude_new_doc {
+    () => {
+        concat!(
+            r#"Constrain each amplitude separated by a physical cut.
+
+Examples
+--------
+>>> side = hep.diagram.CutAmplitude(orders=hep.diagram.Orders().max("QED", 2), loops=hep.diagram.Range.exact(0))
+>>> assert not side.orders.is_empty()
+>>> short = hep.diagram.CutAmplitude(orders={"QED": (0, 2)}, loops=0)
+>>> assert repr(short) == repr(side)"#,
+            "\n\n",
+            cut_amplitude_constructor_doc!()
+        )
+    };
+}
+
+#[doc = cut_amplitude_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "CutAmplitude",
@@ -2112,24 +2373,7 @@ pub struct PyCutAmplitude {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyCutAmplitude {
-    /// Constrain each amplitude separated by a physical cut.
-    ///
-    /// Examples
-    /// --------
-    /// >>> side = hep.diagram.CutAmplitude(orders=hep.diagram.Orders().max("QED", 2), loops=hep.diagram.Range.exact(0))
-    /// >>> assert not side.orders.is_empty()
-    /// >>> short = hep.diagram.CutAmplitude(orders={"QED": (0, 2)}, loops=0)
-    /// >>> assert repr(short) == repr(side)
-    ///
-    /// Parameters
-    /// ----------
-    /// orders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None
-    ///     Coupling-order constraints for each cut amplitude; a mapping gives plain orders,
-    ///     exactly as Orders(plain=...). The order that counts the loops of counterterms is 0
-    ///     unless it is named here or in the orders of the request.
-    /// loops : Range | int | tuple[int, int | None] | None
-    ///     Loop interval for each cut amplitude; an int is exact, a pair matches Range.between
-    ///     (Range.at_least for a None maximum), and None is unrestricted.
+    #[doc = cut_amplitude_new_doc!()]
     #[new]
     #[pyo3(signature = (*, orders=None, loops=None))]
     fn new(orders: Option<OrdersInput>, loops: Option<RangeInput>) -> Self {
@@ -2166,7 +2410,7 @@ impl PyCutAmplitude {
         }
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the loop and coupling-order constraints on each cut amplitude.
     ///
     /// Examples
     /// --------
@@ -2176,13 +2420,73 @@ impl PyCutAmplitude {
     }
 }
 
-/// Physical cut constraints. Use Selection for forced-cut selection after building.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> cuts = hep.diagram.Cuts(amplitude=hep.diagram.CutAmplitude(loops=hep.diagram.Range.exact(0)))
-/// >>> assert 1 not in cuts.amplitude.loops
+// The constructor sections of `Cuts`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! cuts_constructor_doc {
+    () => {
+        r#"Parameters
+----------
+amplitude : CutAmplitude | None
+    Loop and coupling-order constraints on each of the two amplitudes a physical cut
+    separates, the amplitude and its complex conjugate; None keeps every cut.
+blobs : Range | int | tuple[int, int | None] | None
+    Allowed number of blobs on each side of a cut: connected pieces of the amplitude
+    into which the side splits, so ``1`` keeps only cuts whose amplitudes are
+    connected. An int is an exact count, a pair an inclusive ``(minimum, maximum)``
+    range matching Range.between (Range.at_least for a None maximum), and None is
+    unrestricted.
+spectators : Range | int | tuple[int, int | None] | None
+    Allowed number of spectators on each side of a cut: initial-state legs crossing
+    the cut without interacting. Cuts with spectators only select a graph and are
+    never physical cuts. They are enumerated only for a range with a finite positive
+    maximum, such as ``(0, 1)``; a range without a maximum enumerates none, so
+    ``(1, None)`` selects no graph. An int is an exact count and a pair an inclusive
+    ``(minimum, maximum)`` range matching Range.between (Range.at_least for a None
+    maximum). None, the default, enumerates no spectator cuts.
+sewn_tadpoles : bool
+    Veto graphs in which sewing each incoming leg to its outgoing partner
+    creates a tadpole; False keeps them.
+symmetrize_left_right : bool
+    Identify each forward-scattering graph with its mirror image, in which the
+    amplitude and conjugate-amplitude sides of the cut are exchanged, incoming legs
+    with outgoing ones and particles with antiparticles, so that mirror pairs count
+    as one graph. False keeps both orientations."#
+    };
+}
+
+macro_rules! cuts_class_doc {
+    () => {
+        concat!(
+            r#"Physical cut constraints. Use Selection for forced-cut selection after building.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> cuts = hep.diagram.Cuts(amplitude=hep.diagram.CutAmplitude(loops=hep.diagram.Range.exact(0)))
+>>> assert 1 not in cuts.amplitude.loops"#,
+            "\n\n",
+            cuts_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! cuts_new_doc {
+    () => {
+        concat!(
+            r#"Configure the enumeration of physical cuts.
+
+Examples
+--------
+>>> cuts = hep.diagram.Cuts(blobs=1, spectators=hep.diagram.Range.exact(0), symmetrize_left_right=True)
+>>> assert 1 not in cuts.spectators and cuts.symmetrize_left_right
+>>> assert 2 not in cuts.blobs and 5 in hep.diagram.Cuts(blobs=(1, None)).blobs"#,
+            "\n\n",
+            cuts_constructor_doc!()
+        )
+    };
+}
+
+#[doc = cuts_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Cuts",
@@ -2199,28 +2503,7 @@ pub struct PyCuts {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyCuts {
-    /// Configure the enumeration of physical cuts.
-    ///
-    /// Examples
-    /// --------
-    /// >>> cuts = hep.diagram.Cuts(blobs=1, spectators=hep.diagram.Range.exact(0), symmetrize_left_right=True)
-    /// >>> assert 1 not in cuts.spectators and cuts.symmetrize_left_right
-    /// >>> assert 2 not in cuts.blobs and 5 in hep.diagram.Cuts(blobs=(1, None)).blobs
-    ///
-    /// Parameters
-    /// ----------
-    /// amplitude : CutAmplitude | None
-    ///     Constraints on each amplitude separated by the cut.
-    /// blobs : Range | int | tuple[int, int | None] | None
-    ///     Allowed number of cut blobs; an int is exact, a pair matches Range.between
-    ///     (Range.at_least for a None maximum), and None is unrestricted.
-    /// spectators : Range | int | tuple[int, int | None] | None
-    ///     Allowed spectator count, with the same shorthands; None is unrestricted.
-    /// sewn_tadpoles : bool
-    ///     Veto graphs in which sewing each incoming leg to its outgoing partner
-    ///     creates a tadpole; False keeps them.
-    /// symmetrize_left_right : bool
-    ///     Identify equivalent left-right cut assignments.
+    #[doc = cuts_new_doc!()]
     #[new]
     #[pyo3(signature = (*, amplitude=None, blobs=None, spectators=None, sewn_tadpoles=false, symmetrize_left_right=false))]
     fn new(
@@ -2241,7 +2524,8 @@ impl PyCuts {
         }
     }
 
-    /// Constraints on each amplitude separated by the cut.
+    /// Loop and coupling-order constraints on each of the two amplitudes a physical cut
+    /// separates.
     ///
     /// Examples
     /// --------
@@ -2253,7 +2537,7 @@ impl PyCuts {
         }
     }
 
-    /// Allowed number of cut blobs; None is unrestricted.
+    /// Allowed number of blobs, connected pieces of the amplitude, on each side of a cut.
     ///
     /// Examples
     /// --------
@@ -2265,7 +2549,7 @@ impl PyCuts {
         }
     }
 
-    /// Allowed spectator count; None is unrestricted.
+    /// Allowed number of spectators, initial-state legs crossing a cut without interacting.
     ///
     /// Examples
     /// --------
@@ -2287,7 +2571,8 @@ impl PyCuts {
         self.inner.sewn_tadpoles
     }
 
-    /// Identify equivalent left-right cut assignments.
+    /// Whether each forward-scattering graph is identified with its mirror image, with the
+    /// amplitude and conjugate-amplitude sides of the cut exchanged.
     ///
     /// Examples
     /// --------
@@ -2297,7 +2582,7 @@ impl PyCuts {
         self.inner.symmetrize_left_right
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the physical-cut constraints.
     ///
     /// Examples
     /// --------
@@ -2307,13 +2592,60 @@ impl PyCuts {
     }
 }
 
-/// Independent external-state symmetrizations, combined with the | operator.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> symmetry = hep.diagram.Symmetrize.INITIAL | hep.diagram.Symmetrize.FINAL
-/// >>> assert symmetry.initial and symmetry.final_state
+// The constructor sections of `Symmetrize`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! symmetrize_constructor_doc {
+    () => {
+        r#"Parameters
+----------
+initial : bool
+    Make incoming external legs of the same species interchangeable, so diagrams
+    that differ only by permuting them are generated once.
+final_state : bool
+    Make outgoing external legs of the same species interchangeable, so diagrams
+    that differ only by permuting them are generated once.
+external_fermions : bool
+    Amplitudes only: include fermion and ghost legs, the anticommuting ones, in the
+    symmetrized states; without it they stay distinguishable. Cross sections do not
+    use it.
+left_right : bool
+    For amplitudes, also permute the symmetrized legs across the two states, an outgoing
+    leg counting as its incoming antiparticle. Generation requires both states."#
+    };
+}
+
+macro_rules! symmetrize_class_doc {
+    () => {
+        concat!(
+            r#"Independent external-state symmetrizations, combined with the | operator.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> symmetry = hep.diagram.Symmetrize.INITIAL | hep.diagram.Symmetrize.FINAL
+>>> assert symmetry.initial and symmetry.final_state"#,
+            "\n\n",
+            symmetrize_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! symmetrize_new_doc {
+    () => {
+        concat!(
+            r#"Choose independent external-state symmetries.
+
+Examples
+--------
+>>> symmetry = hep.diagram.Symmetrize(initial=True)
+>>> assert symmetry.initial and not symmetry.final_state"#,
+            "\n\n",
+            symmetrize_constructor_doc!()
+        )
+    };
+}
+
+#[doc = symmetrize_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Symmetrize",
@@ -2330,24 +2662,7 @@ pub struct PySymmetrize {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PySymmetrize {
-    /// Choose independent external-state symmetries.
-    ///
-    /// Examples
-    /// --------
-    /// >>> symmetry = hep.diagram.Symmetrize(initial=True)
-    /// >>> assert symmetry.initial and not symmetry.final_state
-    ///
-    /// Parameters
-    /// ----------
-    /// initial : bool
-    ///     Symmetrize incoming external states.
-    /// final_state : bool
-    ///     Symmetrize outgoing external states.
-    /// external_fermions : bool
-    ///     Apply external-fermion symmetrization.
-    /// left_right : bool
-    ///     For amplitudes, also permute the symmetrized legs across the two states, an outgoing
-    ///     leg counting as its incoming antiparticle. Generation requires both states.
+    #[doc = symmetrize_new_doc!()]
     #[new]
     #[pyo3(signature = (*, initial=false, final_state=false, external_fermions=false, left_right=false))]
     fn new(initial: bool, final_state: bool, external_fermions: bool, left_right: bool) -> Self {
@@ -2471,7 +2786,7 @@ impl PySymmetrize {
         }
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the enabled symmetrization flags.
     ///
     /// Examples
     /// --------
@@ -2533,7 +2848,7 @@ impl PyNaming {
         }
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the naming scheme as the call that creates it, such as ``Naming.named("D")``.
     ///
     /// Examples
     /// --------
@@ -2582,17 +2897,60 @@ impl PyStubType for NamingInput {
     }
 }
 
-/// Options for applying Feynman rules: numerator prefactor and projector, diagram names,
-/// zero-color filtering and loop-momentum bases. Generation alone does not use them.
-///
-/// Every method that applies Feynman rules, such as ``Process.generate_diagrams`` or
-/// ``DiagramSet.apply_feynman_rules``, also accepts these fields directly as keywords.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> options = hep.diagram.NumeratorOptions(name_prefix="sample")
-/// >>> assert options.prefactor == 1 and "sample" in repr(options.name_prefix)
+// The constructor sections of `NumeratorOptions`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! numerator_options_constructor_doc {
+    () => {
+        concat!(
+            "Parameters\n----------\n",
+            numerator_option_parameters_doc!("")
+        )
+    };
+}
+
+macro_rules! numerator_options_class_doc {
+    () => {
+        concat!(
+            r#"Options for applying Feynman rules: numerator prefactor and projector, diagram names,
+zero-color filtering and loop-momentum bases. Generation alone does not use them.
+
+Methods that construct or route diagrams with Feynman rules — such as
+``Process.generate_diagrams``, ``Process.amplitude``, ``Process.cross_section``,
+``DiagramSet.route``, and ``DiagramSet.apply_feynman_rules`` — also accept these settings
+directly as keyword arguments (``RoutedSet.apply_feynman_rules`` reuses the options already
+supplied to ``route()``). A ``NumeratorOptions`` object is mainly useful for reusing one
+set of settings across calls.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> options = hep.diagram.NumeratorOptions(name_prefix="sample")
+>>> assert options.prefactor == 1 and "sample" in repr(options.name_prefix)"#,
+            "\n\n",
+            numerator_options_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! numerator_options_new_doc {
+    () => {
+        concat!(
+            r#"Set numerator, diagram-name, color filtering, and loop-momentum-basis demands.
+
+Examples
+--------
+>>> from symbolica import S
+>>> factor = S("factor")
+>>> options = hep.diagram.NumeratorOptions(prefactor=factor)
+>>> assert options.prefactor == factor
+>>> assert repr(hep.diagram.NumeratorOptions(name_prefix="D").name_prefix) == repr(hep.diagram.Naming.named("D"))"#,
+            "\n\n",
+            numerator_options_constructor_doc!()
+        )
+    };
+}
+
+#[doc = numerator_options_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "NumeratorOptions",
@@ -2690,29 +3048,7 @@ impl PyNumeratorOptions {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyNumeratorOptions {
-    /// Set numerator, diagram-name, color filtering, and loop-momentum-basis demands.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> factor = S("factor")
-    /// >>> options = hep.diagram.NumeratorOptions(prefactor=factor)
-    /// >>> assert options.prefactor == factor
-    /// >>> assert repr(hep.diagram.NumeratorOptions(name_prefix="D").name_prefix) == repr(hep.diagram.Naming.named("D"))
-    ///
-    /// Parameters
-    /// ----------
-    /// prefactor : Expression | None
-    ///     Global numerator prefactor; None uses one.
-    /// projector : Expression | None
-    ///     Optional numerator projector.
-    /// name_prefix : Naming | str | None
-    ///     Diagram names: a prefix such as ``"D"`` names them ``D0``, ``D1``, ... exactly as
-    ///     ``Naming.named("D")``, and None requests no names.
-    /// filter_zero_color : bool
-    ///     Remove diagrams whose constructed color numerator vanishes.
-    /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    ///     Loop-momentum edge indices keyed by a diagram, stable ID string, or explicit name.
+    #[doc = numerator_options_new_doc!()]
     #[new]
     #[pyo3(signature = (*, prefactor=None, projector=None, name_prefix=None, filter_zero_color=false, loop_momentum_bases=None))]
     fn new(
@@ -2843,13 +3179,55 @@ impl PyNumeratorOptions {
     }
 }
 
-/// Selection after numerator construction. None leaves selection unrestricted; an explicit empty selection keeps no diagrams. Mixed stable-ID and name selectors form a union.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> selection = hep.diagram.Selection(select=[])
-/// >>> assert "Selection" in repr(selection)
+// The constructor sections of `Selection`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! selection_constructor_doc {
+    () => {
+        r#"Parameters
+----------
+select : sequence[FeynmanDiagram | str] | None
+    Diagrams, stable IDs, or explicit names to retain; None retains all and [] retains none.
+veto : sequence[FeynmanDiagram | str] | None
+    Diagrams, given as diagrams, stable ID strings or explicit names, to remove
+    after select is applied; None removes none.
+forced_cuts : sequence[sequence[int]] | None
+    Cross sections: the physical cuts to accept, each given as the indices of the
+    edges it crosses; None accepts every physical cut."#
+    };
+}
+
+macro_rules! selection_class_doc {
+    () => {
+        concat!(
+            r#"Selection after numerator construction. None leaves selection unrestricted; an explicit empty selection keeps no diagrams. Mixed stable-ID and name selectors form a union.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> selection = hep.diagram.Selection(select=[])
+>>> assert "Selection" in repr(selection)"#,
+            "\n\n",
+            selection_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! selection_new_doc {
+    () => {
+        concat!(
+            r#"Specify diagram inclusion, vetoes, and optional forced cuts.
+
+Examples
+--------
+>>> selection = hep.diagram.Selection(select=["sample_0"], veto=["sample_1"])
+>>> assert "sample_0" in repr(selection)"#,
+            "\n\n",
+            selection_constructor_doc!()
+        )
+    };
+}
+
+#[doc = selection_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Selection",
@@ -2866,21 +3244,7 @@ pub struct PySelection {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PySelection {
-    /// Specify diagram inclusion, vetoes, and optional forced cuts.
-    ///
-    /// Examples
-    /// --------
-    /// >>> selection = hep.diagram.Selection(select=["sample_0"], veto=["sample_1"])
-    /// >>> assert "sample_0" in repr(selection)
-    ///
-    /// Parameters
-    /// ----------
-    /// select : sequence[FeynmanDiagram | str] | None
-    ///     Diagrams, stable IDs, or explicit names to retain; None retains all and [] retains none.
-    /// veto : sequence[FeynmanDiagram | str] | None
-    ///     Diagrams, stable IDs, or names to exclude.
-    /// forced_cuts : sequence[sequence[int]] | None
-    ///     Accepted cuts represented by edge indices.
+    #[doc = selection_new_doc!()]
     #[new]
     #[pyo3(signature = (*, select=None, veto=None, forced_cuts=None))]
     fn new(
@@ -2915,7 +3279,7 @@ impl PySelection {
         Ok(Self { inner })
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the selection criteria.
     ///
     /// Examples
     /// --------
@@ -3058,16 +3422,89 @@ impl PyStubType for GroupingInput {
     }
 }
 
-/// Compare completed numerators exactly, up to a sign, or up to a scalar.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> grouping = hep.diagram.Grouping("up_to_sign", number_of_numerical_samples=7)
-/// >>> assert "UpToSign" in repr(grouping)
-///
-/// ``FeynmanDiagramSet.group`` also accepts the mode string alone, as in
-/// ``diagrams.group("identical")``, for the default comparison settings.
+// The constructor sections of `Grouping`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! grouping_constructor_doc {
+    () => {
+        r#"Parameters
+----------
+mode : 'none' | 'identical' | 'up_to_sign' | 'up_to_scalar'
+    Numerator equivalence relation; ``"none"`` (the default) keeps every diagram in
+    its own group.
+numerical_sample_seed : int
+    Seed of the random kinematic points at which numerators are compared, so a
+    grouping is reproducible.
+number_of_numerical_samples : int
+    Number of comparison samples. ``0`` groups by canonicalized numerators alone and
+    requires ``check_canonical_numerator=True``. With numerical sampling
+    (``number_of_numerical_samples > 0``), up_to_scalar needs at least two,
+    since one sample makes any two nonzero numerators look proportional; identical
+    and up_to_sign accept one with a warning.
+differentiate_particle_masses_only : bool
+    Class internal lines by mass and spin only, so lines of different species with
+    the same mass and statistics, such as massless quarks of different flavours, can
+    be mapped onto each other. False requires the exact particle on every line.
+fully_numerical_substitution : bool
+    Substitute integer-valued complex numbers for the model parameters, and 3 for the
+    number of colours, as well as for the kinematics at each sample, so the samples
+    compare as exact numbers. False keeps the model parameters symbolic and compares
+    the samples exactly as expressions in them. Neither compares floating-point
+    values.
+check_canonical_numerator : bool
+    Also compare canonicalized numerators; pairs they do not match are still compared
+    at the numerical samples, if any.
+symmetric_polarizations : bool
+    Reuse the external wavefunction samples of a sewn state for both of its sides,
+    so the amplitude and conjugate-amplitude legs of one particle see the same
+    polarization.
+identify_equal_denominators : bool
+    Let lines of uncut diagrams with equal propagator denominators share a class
+    whatever their species. Turn it off when line weights depend on more than the
+    denominator, as in a thermal medium.
+
+Raises
+------
+TypeError
+    If mode is not a string.
+ValueError
+    If mode is not one of the four grouping modes."#
+    };
+}
+
+macro_rules! grouping_class_doc {
+    () => {
+        concat!(
+            r#"Compare completed numerators exactly, up to a sign, or up to a scalar.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> grouping = hep.diagram.Grouping("up_to_sign", number_of_numerical_samples=7)
+>>> assert "UpToSign" in repr(grouping)
+
+``FeynmanDiagramSet.group`` also accepts the mode string alone, as in
+``diagrams.group("identical")``, for the default comparison settings."#,
+            "\n\n",
+            grouping_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! grouping_new_doc {
+    () => {
+        concat!(
+            r#"Select the numerator equivalence relation and comparison settings.
+
+Examples
+--------
+>>> assert "Identical" in repr(hep.diagram.Grouping("identical"))"#,
+            "\n\n",
+            grouping_constructor_doc!()
+        )
+    };
+}
+
+#[doc = grouping_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "Grouping",
@@ -3084,43 +3521,7 @@ pub struct PyGrouping {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyGrouping {
-    /// Select the numerator equivalence relation and comparison settings.
-    ///
-    /// Examples
-    /// --------
-    /// >>> assert "Identical" in repr(hep.diagram.Grouping("identical"))
-    ///
-    /// Parameters
-    /// ----------
-    /// mode : 'none' | 'identical' | 'up_to_sign' | 'up_to_scalar'
-    ///     Numerator equivalence relation; ``"none"`` (the default) keeps every diagram in
-    ///     its own group.
-    /// numerical_sample_seed : int
-    ///     Seed for deterministic numerical comparison samples.
-    /// number_of_numerical_samples : int
-    ///     Number of comparison samples. up_to_scalar needs at least two, since one sample
-    ///     makes any two nonzero numerators look proportional; identical and up_to_sign
-    ///     accept one with a warning.
-    /// differentiate_particle_masses_only : bool
-    ///     Distinguish particle masses while sharing other substitutions.
-    /// fully_numerical_substitution : bool
-    ///     Substitute all supported numerator variables numerically.
-    /// check_canonical_numerator : bool
-    ///     Also compare canonicalized numerators; pairs they do not match are still compared
-    ///     at the numerical samples.
-    /// symmetric_polarizations : bool
-    ///     Use symmetric external polarization treatment during comparison.
-    /// identify_equal_denominators : bool
-    ///     Let lines of uncut diagrams with equal propagator denominators share a class
-    ///     whatever their species. Turn it off when line weights depend on more than the
-    ///     denominator, as in a thermal medium.
-    ///
-    /// Raises
-    /// ------
-    /// TypeError
-    ///     If mode is not a string.
-    /// ValueError
-    ///     If mode is not one of the four grouping modes.
+    #[doc = grouping_new_doc!()]
     #[new]
     #[pyo3(
         signature = (mode=GroupingMode::None, *, numerical_sample_seed=3, number_of_numerical_samples=5, differentiate_particle_masses_only=true, fully_numerical_substitution=false, check_canonical_numerator=false, symmetric_polarizations=false, identify_equal_denominators=true),
@@ -3151,7 +3552,7 @@ impl PyGrouping {
         })
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the grouping mode and comparison settings.
     ///
     /// Examples
     /// --------
@@ -3161,15 +3562,53 @@ impl PyGrouping {
     }
 }
 
-/// Lorentz dimension and additional reality assumptions for amplitude construction.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import hepkit as hep
-/// >>> from symbolica import S
-/// >>> mass = S("mass")
-/// >>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])
-/// >>> assert options.real == [mass]
+// The constructor sections of `AmplitudeOptions`, shared by its class docstring, which `help()` shows,
+// and by its `__new__` docstring; see `ConstructorDoc`.
+macro_rules! amplitude_options_constructor_doc {
+    () => {
+        concat!(
+            "Parameters\n----------\n",
+            amplitude_option_parameters_doc!("")
+        )
+    };
+}
+
+macro_rules! amplitude_options_class_doc {
+    () => {
+        concat!(
+            r#"Lorentz dimension and additional reality assumptions for amplitude construction.
+
+Examples
+--------
+>>> from symbolica.community import hepkit as hep
+>>> from symbolica import S
+>>> mass = S("mass")
+>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])
+>>> assert options.real == [mass]"#,
+            "\n\n",
+            amplitude_options_constructor_doc!()
+        )
+    };
+}
+
+macro_rules! amplitude_options_new_doc {
+    () => {
+        concat!(
+            r#"Set amplitude dimension and symbols treated as real.
+
+Examples
+--------
+>>> from symbolica import S
+>>> mass = S("mass")
+>>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])
+>>> assert options.real == [mass]"#,
+            "\n\n",
+            amplitude_options_constructor_doc!()
+        )
+    };
+}
+
+#[doc = amplitude_options_class_doc!()]
 #[cfg_attr(feature = "python-stubs", gen_stub_pyclass)]
 #[pyclass(
     name = "AmplitudeOptions",
@@ -3210,21 +3649,7 @@ impl PyAmplitudeOptions {
 #[track_usage(crate::record_usage)]
 #[pymethods]
 impl PyAmplitudeOptions {
-    /// Set amplitude dimension and symbols treated as real.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> mass = S("mass")
-    /// >>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])
-    /// >>> assert options.real == [mass]
-    ///
-    /// Parameters
-    /// ----------
-    /// dimension : int | Expression | None
-    ///     Positive integer or symbol used as the Lorentz dimension; None uses the native default.
-    /// real : sequence[Expression] | None
-    ///     Additional expressions treated as real under conjugation.
+    #[doc = amplitude_options_new_doc!()]
     #[new]
     #[pyo3(signature = (*, dimension=None, real=None))]
     fn new(
@@ -3269,7 +3694,7 @@ impl PyAmplitudeOptions {
             .collect()
     }
 
-    /// Return a compact representation of the configured options.
+    /// Show the spacetime dimension and the expressions treated as real.
     ///
     /// Examples
     /// --------

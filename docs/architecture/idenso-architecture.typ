@@ -544,6 +544,23 @@ still authorize their own prerequisites. `Minimal` and `ContractSettings.expand 
 retain independent sum alternatives while allowing existing-branch substitutions;
 they do not suppress distribution required by an enabled identity. Exact generated
 coefficients are collected by default, independently of expanding unrelated input sums.
+Opt-in `collect_factors` applies Symbolica's `collect_factors` once to the finished
+result of the outer reduction. Collection moves a factor common to every term of a
+sum into the enclosing product, so a closed pair of that sum which an enclosing
+factor also writes first takes a fresh dummy, the same in every term, and
+tensor-bearing powers stay whole rather than raising each base factor. They are
+held by placeholder functions whose head has no registered callback, and function
+arguments stay opaque, as in Symbolica's collector, so no placeholder reruns a
+normalization callback. The result is validated and published as expansion
+publishes its separated scopes.
+Intermediate passes, isolated BMHV words and typed scalar power payloads keep the
+uncollected form, so the scheduler's identity and contraction work is unchanged;
+the completion record is attached to the collected result. On every twentieth
+graph of the four-loop gluon propagator showcase (249 graphs, `contract="dots"`,
+measured 2026-12-26 on a loaded host), final collection added about 6% to the
+summed reduction time and removed 8% of the printed output. Collecting after
+every intermediate pass instead added about 21%, and its forms differed from
+collecting the finished result.
 Both settings types have an optional `max_passes`; `None` is unlimited. Completion
 is relative to the requested policy.
 
@@ -571,7 +588,15 @@ Each family retains its internal kernel:
   generic contraction can consume a full Dirac word. Each change consumes the same pass budget
   as other reductions. The rules evaluate pure-full traces in `4 + dh` via `split_full_word`
   and `full_cycles` when trace evaluation is enabled, contract embeddings, and project the
-  Levi-Civita tensor when epsilon identities are enabled. `BmhvSpaces::physical_projection`,
+  Levi-Civita tensor when epsilon identities are enabled. When an embedding and a partner that
+  exports its full slot meet across a nested sum, only the factors of such pairs are
+  distributed. Each distributed sum keeps its private pairs apart under fresh dummies, from the
+  other distributed sums and from every slot of the spectators, and each fresh dummy keeps the
+  producer owner of the pair it renames and the raw ports of the leaf it rebuilds. The two
+  copies of a raised rewritten base rename their pairs into the same record, so the square of
+  a distributed sum keeps both. A pair that a summand closes under the name of the slot, or a
+  bare scalar slot, is no partner; other factors, such as a scalar color sum, stay spectators.
+  `BmhvSpaces::physical_projection`,
   `BmhvSpaces::declare_four_dimensional`, and `BmhvSpaces::embed_in_full_space` are separate
   explicit operations;
 - `ColorSimplifier` collects fundamental color lines, closes traces, applies generator,
@@ -751,9 +776,22 @@ same summed-index guards without distributing sums.
 
 Settings objects are part of the semantics. Gamma ordering and trace evaluation, color Fierz and
 invariant substitutions, contraction budgets, and cooking source/tag filters can all
-change the result form. Reproducible callers record the exact settings; the
-planner chooses eligible work using candidate counts, prerequisites and estimated
-growth. The expression receives one initial candidate scan. Regional replacements
+change the result form. Reproducible callers record the exact settings. Color
+indices are disjoint from the Dirac, Lorentz and epsilon ones, and a closed color
+contraction typically leaves only scalar invariants or zero, so the planner runs
+eligible color work first: a color-zero product vanishes before its Dirac words
+are evaluated. Open color lines, traces retained by the color policy and words
+left unexpanded with Fierz expansion disabled remain color tensors instead. The
+planner chooses other eligible work using candidate counts, prerequisites and
+estimated growth. Scalar `gram`, `cas` and `idx` invariants are color work only
+when the color policy evaluates them for their dimension, and so is a line of
+opaque adjoint or sextet matrices beside them, which no color rule reaches,
+unless the line lies in the base of an integer power of a sum: the color power
+rule distributes that power into products of its terms, which settle again. A
+color trace, a color chain whose word is empty or holds an identity line, a
+fundamental line, which the color kernel's line collection can join or close, a
+literal color metric, and any other color tensor beside them is still color
+work. The expression receives one initial candidate scan. Regional replacements
 update occurrence counts; unchanged regions are not rescanned. Per-family settled
 regions and explicit change flags drive local fixed points.
 Completed identical scope observations share immutable storage even during the
@@ -888,7 +926,16 @@ crossing a callback boundary invalidates unsupported facts. Exact syntax
 observations are shared across regional updates, and changed representations
 conservatively identify identity families that must run again. A certified color
 fixed point survives another intrinsic or notation-only rewrite only when the
-retained head counts prove that it introduces no color work. Each settled-region cache
+retained head counts prove that it introduces no color work. Traces and chains
+are counted by the algebra of their representation, so evaluating a Dirac trace,
+even beside color slots, keeps a color fixed point. Only a bispinor trace or a
+bispinor chain whose word is empty or holds an identity line is gamma work
+without a gamma matrix, so a color or Lorentz trace beside an open bispinor port
+is none. Such a bispinor chain counts only when the gamma collector reads it,
+through an endpoint or word factor that carries a bispinor representation: a
+line between two supplied rank-one vectors reaches no gamma rule while its word
+writes only other representations. The color kernel rewrites
+the lines of its rows whatever their endpoints. Each settled-region cache
 limits retained entries to 64 MiB; that bounds memoization, not reduction or frontier work.
 
 Epsilon simplification uses the same selected collector. It exposes epsilon

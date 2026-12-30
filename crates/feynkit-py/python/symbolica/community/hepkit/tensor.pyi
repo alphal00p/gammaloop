@@ -100,7 +100,7 @@ class TensorReducer:
         Construct a reducer that selects every ``gammalooprs::Q`` tensor.
 
         This is the convenient constructor for vacuum numerators produced by
-        HEP native Feynman-rule generator. It selects the entire
+        the hepkit Feynman-rule generator. It selects the entire
         ``gammalooprs::Q`` head and is therefore intended for pure vacuum
         numerators, where every such momentum is integrated. If a graph still
         contains external ``gammalooprs::Q`` tensors, construct a reducer
@@ -169,7 +169,7 @@ class TensorReducer:
         Parameters
         ----------
         limit : int
-            Maximum compact contraction classes to materialize.
+            Maximum number of contraction classes to build.
         """
     def reduce(self, expression: symbolica.Expression | symbolica.community.tensor.TensorExpression) -> TensorExpression:
         r"""

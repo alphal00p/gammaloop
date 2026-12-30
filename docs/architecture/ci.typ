@@ -613,15 +613,16 @@ a read-only secondary cache. The temporary credential file has mode 0600 and
 is removed on success or failure. Compiler products are cached; measurements
 always run afresh.
 
-The single manifest in `benchmarks/performance/suite.toml` defines twenty
-revision comparisons. Eighteen build CFF integrands: the physical workload,
+The single manifest in `benchmarks/performance/suite.toml` defines twenty-five
+revision comparisons. Twenty-two build CFF integrands: the physical workload,
 twelve scalar route cases (three single-graph probes and one combined
 three-graph scalar corpus across all three routes), two evaluator-layout cases,
-one thermal case, one tensor-reduction case and one threshold-subtracted cross
-section with overlapping E-surfaces. The nineteenth generates and groups
-diagrams only, and the twentieth times `idenso` operations that no CLI card
-reaches. A twenty-first fast comparison runs LTD and CFF on the same
-candidate; the slow Arb comparison requires explicit selection. Scalar route
+two thermal cases, one tensor-reduction case, one threshold-subtracted cross
+section with overlapping E-surfaces, one NNLO threshold case, one saved-state
+case and one three-loop UV-forest case. The twenty-third generates and groups
+diagrams only, and the twenty-fourth and twenty-fifth time `idenso` operations
+that no CLI card reaches. A twenty-sixth fast comparison runs LTD and CFF on the
+same candidate; the slow Arb comparison requires explicit selection. Scalar route
 cases share their point corpus and settings. The runner renders `scalar.toml`
 with each workload's graph (or combined multi-graph corpus DOT) and route
 settings; the other cases use fixed cards. The exact rendered card and declared inputs,
@@ -640,10 +641,15 @@ revisions receive those same bytes.
   [Scalar GL16 evaluator probe], [Reachable aliases and selected function maps], [All four evaluator methods],
   [Two-loop gluon self-energy GL1], [Weighted local-UV guards and runtime arithmetic], [All four evaluator methods],
   [Thermal gluon self-energy GL1], [QCD numerators with thermal weights and nested local UV forests], [SingleParametric and SummedFunctionMap],
+  [Thermal GL1 with tensor numerators], [Joint preparation of many color and Lorentz tensor families without prior algebra], [SingleParametric],
   [Two-loop γ\* → d d̄ top bubble], [Dirac, colour and Lorentz reduction in nested local and integrated UV terms], [SingleParametric],
   [NNLO e⁺e⁻ → tt̄h GL638], [Threshold-subtracted cross section with overlapping E-surfaces], [SingleParametric],
+  [NNLO e⁺e⁻ → tt̄h GL297], [One large SM numerator shared by local and integrated UV terms and threshold counterterms], [SingleParametric],
+  [Saved-state gluon self-energy GL1 (`sm-gl1-state-io`)], [Symbolica state export and import, CLI startup], [SingleParametric],
+  [Three-loop ghost self-energy d2 and d9], [Generation of nested, overlapping three-loop QCD UV forests, including spinney power counting], [SingleParametric],
   [Electroweak diagram grouping], [Exact numerator grouping with symbolic electroweak parameters], [Diagrams only; no evaluator],
   [BMHV sums of settled summands], [Repeated tensor passes in `simplify_algebra` and `physical_projection`], [Native `idenso` producer],
+  [Colour factors beside Dirac traces], [Colour-first scheduling of colour-zero and Fierz words beside four-dimensional traces; colour-invariant spectators of BMHV embedding distribution], [Native `idenso` producer],
 )
 
 The scalar routes are orientation-local 3D with the summed evaluator,
@@ -722,6 +728,14 @@ all orientations summed and stability rotations disabled. Three-loop QCD
 vacuum graphs keep nested forests with vacuum subtraction, but each takes
 minutes and over 1 GB to generate on one worker.
 
+The second thermal probe repeats this case with `do_algebra = false`. Color and
+Lorentz tensors then reach evaluator construction, which decides whether to
+close or factor the shared numerator families. All families of this graph close
+in joint bodies. The other GL1 cases simplify the algebra first, and
+each GL15 or GL297 stack has a single family, so none of them measures this. The
+GL1 orientation pattern keeps half of the orientations and only SingleParametric
+is built, which holds five comparison pairs to about a minute.
+
 The overlap-subspace threshold probe `gl638-overlap-subspace` evaluates the
 four-loop forward-scattering graph GL638 of e⁺e⁻ → tt̄h at NNLO and 1 TeV. Its explicit
 threshold directives assign one- and two-loop subspaces, which collect
@@ -738,6 +752,19 @@ cross section. Every search finds a common center in its first solve. The
 gate therefore does not time the pair table, answer reuse or separation certificates,
 which the captured fixtures in `tests/resources/graphs/ir_safe_thresholds`
 cover in unit tests.
+
+The NNLO probe `gl297-nnlo-thresholds` generates the four-loop
+forward-scattering graph GL297 for e⁺e⁻ → tt̄h with the graph's explicit
+threshold metadata, local and integrated UV counterterms and threshold
+subtraction. Every Cutkosky cut and threshold counterterm builds its own
+evaluator stack around the same large SM numerator, so this case measures whether those stacks reuse its contraction. The masses
+are set before generation because generation decides which thresholds exist.
+The orientation pattern keeps four orientations and sixteen stacks; the full
+sum would exceed the case budget. Threshold counterterms contribute at both
+fixed points. Only SingleParametric is built: the other evaluator methods are
+covered by the smaller probes. This case has a six-minute budget,
+so that a confirmation, which raises it to ten pairs, still fits on a noisy
+hosted runner.
 
 The `ew-diagram-grouping` case generates diagrams and groups them by exact
 numerator comparison, without building integrands. Its first process is
@@ -774,7 +801,30 @@ graphs in a file and a diagram that belongs to two groups are rejected, and so
 is a factor or ratio that is not an explicit rational number. The workload is
 small enough for a confirmation run to fit the four-minute budget.
 
-Generation uses Hyperfine 2.0.0 to measure the complete import, generation and state-save CLI process. Its raw export is retained and verified against the numeric metric; this scope supersedes the earlier Python-controller clock.
+The `sm-gl1-state-io` case generates GL1 with the builtin `sm-default` model,
+one evaluator and no UV counterterms, then starts two more CLI processes on the
+generated state, both with `--read-only-state -n`. The first runs
+`save state -p` into twenty new folders; the second loads the state and quits
+without saving. `state_save_seconds` and `state_load_seconds` are the Hyperfine
+wall times of these complete processes. Both include CLI startup, and the save
+metric includes the one load that must precede it. The commands exist on every
+baseline CLI, and each revision reads only states it wrote itself.
+
+The Symbolica archive in this state is about 44 kB, but an unbuffered export
+writes it in over ten thousand calls of a few bytes. Twenty saves make that cost
+a visible part of the process, so losing the export buffer blocks the gate. The
+import happens once per process and its ten thousand unbuffered reads take only
+about five milliseconds. The load metric therefore detects larger load or
+startup regressions, not the loss of the import buffer alone. The state is also
+too small to measure the effect of transparent huge pages on large runs; the
+peak RAM limit only guards against a gross increase.
+
+A state without a manifest or with an empty Symbolica archive is rejected,
+because the CLI would otherwise start from a blank state and exit successfully.
+The warmed runtime is measured on the last saved copy, so its correctness check
+covers a complete export, import, export and import.
+
+Generation uses Hyperfine 2.0.0 to measure the complete import, generation and state-save CLI process. Its raw export is retained and verified against the numeric metric, as are the save and load exports of the saved-state case; this scope supersedes the earlier Python-controller clock.
 Except for `ew-diagram-grouping`, graph enumeration is outside this timing
 because every workload imports a fixed DOT input. GL15 retains the original
 top-pentagon topology, projector, loop basis and numerical corpus independently
@@ -785,23 +835,24 @@ separate local topology-generation comparison. It enumerates the complete
 ungrouped gg → hhh process with the same explicit projector. Compare fresh CLI
 processes in five alternating baseline/candidate pairs, and verify the exported
 particle/vertex topology multiset with fixed external labels and overall factors
-outside the timed process. This diagnostic is separate from the twenty-one-case
-CI gate (eighteen CFF revision comparisons plus the grouping, `idenso` and
+outside the timed process. This diagnostic is separate from the twenty-six-case
+CI gate (twenty-two CFF revision comparisons plus the grouping, two `idenso` and
 LTD/CFF comparisons) and does not certify symbolic numerator equivalence by
 topology alone.
 Numeric metadata retains the native per-graph total and the Spenso, Symbolica
 and compilation durations from `generation_summary.json`. The native total
-excludes CLI initialization, import and state saving. Evaluator-layout and
-thermal probe cases also gate each evaluator's construction duration from the
-existing structured milestones, summed across the graph's complete evaluator
-stacks. Missing, duplicate or unfinished stages invalidate the measurement.
+excludes CLI initialization, import and state saving. Evaluator-layout,
+thermal and NNLO probe cases also gate each evaluator's construction duration
+from the existing structured milestones, summed across the graph's complete
+evaluator stacks. Missing, duplicate or unfinished stages invalidate the
+measurement.
 Whole-generation peak RAM is
 gated separately from Hyperfine's exact kernel `memory_peak_resident` export;
 it is not attributed to individual evaluator modes, while the CLI's polled
 `generation_summary.json` sample is retained only as auxiliary metadata.
 Runtime measures the existing `bench` command at four distinct fixed points
 for the original cases and the overlap-subspace threshold probe, and two points
-for each evaluator, thermal or tensor probe,
+for each evaluator, thermal, tensor, NNLO, saved-state or UV-forest probe,
 with caching disabled and evaluator compilation disabled. Each point is
 repeated within its own warmed benchmark. GL15 fixes one helicity/external
 configuration and selects one orientation and LMB channel, with stability
@@ -812,14 +863,16 @@ observables are absent. It resolves the model and warms up the integrand once
 before its warmup samples, so neither the calibration nor any timed batch
 includes that preparation. This measures fixed-point integrand evaluation rather
 than a batch of changing integration points. Large scalar numerators,
-compiled evaluators and isolated cold-load cost remain outside this fast gate.
+compiled evaluators and loads from a cold page cache remain outside this fast gate.
 The extended scalar correctness suite supplies timing telemetry for the
 long Lorentz-quartic cases, including GL16 q₇⁴, on main.
 The requested benchmark duration per point is five seconds for GL15, two
 seconds for the scalar route cases, 0.75 seconds per evaluator for GL16,
-thermal GL1 and GL638, and one second per evaluator for GL1 and the top bubble. Shorter runs let runner
+thermal GL1, GL638, saved-state GL1 and the three-loop ghost UV case
+(`ghg-3l-uv`, two points), and one second per evaluator for GL1, the top bubble
+and GL297. Shorter runs let runner
 timing noise alone make unchanged warm runtimes inconclusive, while a
-comparison with confirmation must still fit its four-minute budget. Every point uses ten warmup samples and ten timed batches. The CLI
+comparison with confirmation must still fit its case budget. Every point uses ten warmup samples and ten timed batches. The CLI
 calibrates sample counts from its warmup, so the actual warmed loop can be
 shorter than that target. Each revision generates its state once per trial,
 regardless of the number of methods.
@@ -835,7 +888,8 @@ averaged across evaluator methods.
 Five baseline/candidate pairs alternate execution order. A suspected regression
 requires another five pairs starting in the opposite order. Generation must
 increase by more than 20% and 0.5 seconds; each evaluator's construction by
-more than 20% and 0.1 seconds; each warmed runtime by more than 15% and one
+more than 20% and 0.1 seconds; the state save process by more than 15%
+and the state load process by more than 20%, both with a 0.1-second floor; each warmed runtime by more than 15% and one
 microsecond per sample; peak RAM by more than 20% and 64 MiB. At least four
 pairs must be slower, and the effect must exceed three times the robust paired noise estimate.
 Noise can make a comparison inconclusive only when the paired absolute delta
@@ -847,7 +901,7 @@ revisions or representations.
 Scalar results use relative tolerance 10⁻⁹ with no absolute allowance, because
 an absolute floor suitable for GL15 could mask changes to their smaller values.
 Each topology/route comparison, including any confirmation run, has a
-four-minute budget. The collection can take longer than four minutes.
+four-minute budget, except the NNLO probe with six minutes. The collection can take longer than four minutes.
 Building the two CLI binaries is outside that budget. Exceeding it yields
 an inconclusive failure rather than a claimed performance regression.
 
@@ -916,7 +970,7 @@ one stable Arb attempt with the original two probes. The gate checks both native
 `evaluator_evaluation_time` and the complete warmed physical call, so moving work
 outside the evaluator timer cannot hide a regression. State loading and model
 warmup are recorded separately. Generation is a single preparation observation,
-not a paired generation verdict. The eighteen CFF revision cases' generation policy is
+not a paired generation verdict. The twenty-two CFF revision cases' generation policy is
 unchanged. A declared two-hour budget includes preparation and any independent
 timing confirmation. The same 15% plus one-microsecond runtime policy applies.
 
@@ -941,8 +995,10 @@ dimensioned bounds; the framework verifies certificate identity and applies
 only the declared component allowances. It retains raw values and strict
 mismatch diagnostics alongside the qualified result. The slow case selects
 `correctness_format = "decimal"` so this comparison never rounds through
-binary64, and `budget_class = "slow"` for its 7200-second deadline. Ordinary
-cases retain the 240-second default. Each role prepares its state once inside
+binary64, and `budget_class = "slow"` for its 7200-second deadline. The NNLO
+probe also selects this class, because gammabench limits the default class to
+240 seconds, but keeps its 360-second budget and the fast confirmation behavior.
+Other fast CLI cases retain the 240-second default. Each precise role prepares its state once inside
 its first trial, sharing that deadline with all paired samples and any
 confirmation. This preparation is not a paired generation metric.
 
@@ -977,7 +1033,7 @@ Both producers receive identical source and fixture bytes. The manifest hashes
 the physical certificate, graph, model, prescriptions and producer source;
 measurement metadata also records the actual executable hashes. Run with the
 usual licensed environment and memory watchdog. `--lane all` includes this
-slow case together with the twenty-one fast comparisons.
+slow case together with the twenty-six fast comparisons.
 
 The comparator exits zero for a clean comparison, one for a confirmed
 regression or changed result, and two for invalid, incomplete or inconclusive
@@ -1009,7 +1065,7 @@ do not trigger this workflow. Manual benchmark dispatch remains available.
 A relevant new commit while `final-review` remains set must rerun the gate.
 Returning to development means removing that label; PR-number concurrency
 cancels superseded work. Compiled CLI packages are reused from Nix caches. When a comparison runs,
-the benchmark measures fresh states. All twenty-one fast cases run sequentially on
+the benchmark measures fresh states. All twenty-six fast cases run sequentially on
 one worker in a single runner invocation and pinned runtime shell, to avoid timing
 interference and reuse the two CLI packages and two `idenso` producers built once
 before measurement.
@@ -1026,12 +1082,13 @@ only numeric evidence and revision/workload metadata.
 
 Each case retains discovery and any confirmation as separate immutable snapshots.
 The five-pair confirmation begins in the opposite order and shares the original
-case budget: 240 seconds for the fast CLI cases and 120 seconds for the native
-`idenso` case. Numeric evidence includes the complete source commits, fixture
-hashes, output vectors and native metrics. CLI cases also retain their Nix
-package identities and Hyperfine exports. The `idenso` case has neither: its
-producers report native JSON, from which only the validated numbers are kept.
-Private states and logs are never part of the upload.
+case budget: 360 seconds for the NNLO probe, 240 seconds for the other fast CLI
+cases and 120 seconds for each native `idenso` case. Numeric evidence includes
+the complete source commits, fixture hashes, output vectors and native metrics.
+CLI cases also retain their Nix package identities and Hyperfine exports. The
+`idenso` cases have neither: their producers report native JSON, from which only
+the validated numbers are kept. Private states and logs are never part of the
+upload.
 
 `Publish performance results` runs from the default branch after the measurement
 workflow completes. It verifies the source run, PR identity and artifact before

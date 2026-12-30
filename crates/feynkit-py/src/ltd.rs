@@ -196,7 +196,7 @@ impl PyLtdRepresentation {
             })
             .collect()
     }
-    /// Originating diagram, retaining the ordered momentum routing and owner.
+    /// The diagram this LTD representation was built from, with its momentum routing.
     ///
     /// Examples
     /// --------
@@ -283,7 +283,7 @@ impl PyLtdRepresentation {
         self.inner.expression.orientations.len()
     }
 
-    /// Summarize the native LTD result.
+    /// Summarize the LTD representation: its numbers of residues, terms and linear surfaces.
     ///
     /// Examples
     /// --------
@@ -326,7 +326,7 @@ impl PyLtdRepresentation {
 
     /// Build a static gallery of residues, sectioned by their cut edges.
     ///
-    /// Each card draws one residue natively: the first inspected tree edge's
+    /// Each card draws one residue: the first inspected tree edge's
     /// spanning-tree partition as a vector region, split cut and surface-pole
     /// markers pointing out of (positive) or into (negative) that region, and
     /// momentum arrows. Cards are tagged with the residue and its cut edges.
@@ -372,7 +372,7 @@ impl PyLtdRepresentation {
 
     /// Export a self-contained HTML gallery of residues.
     ///
-    /// Shorthand for ``gallery(...).to_html()``.
+    /// Equivalent to ``gallery(...).to_html()``, taking the same arguments.
     ///
     /// Examples
     /// --------
@@ -413,7 +413,7 @@ impl PyLtdRepresentation {
             .render())
     }
 
-    /// Explore native residues, surface pairs, and region-relative pole signs.
+    /// Explore residues, surface pairs, and region-relative pole signs.
     ///
     /// Click cuts to navigate residues, tree edges to switch their pair, and
     /// hover cuts to trace the cycle fixing their signs in the ordered routing.
@@ -725,7 +725,7 @@ impl PyLtdResidue {
         self.parent.explorer_view(py, Some(self.id), style, config)
     }
 
-    /// Export this residue as a static native SVG, for papers and slides.
+    /// Export this residue as a static SVG image, for papers and slides.
     ///
     /// The drawing shows the first inspected tree edge's spanning-tree
     /// partition as a vector region, each cut and that tree edge split by a
@@ -855,7 +855,7 @@ impl PySurfacePair {
         )
     }
 
-    /// Render the minus/plus factors evaluated at the owning residue.
+    /// Render the minus/plus factors evaluated at this residue.
     ///
     /// Examples
     /// --------

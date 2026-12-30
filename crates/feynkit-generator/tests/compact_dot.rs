@@ -1,10 +1,13 @@
 //! Short (compact) DOT keeps every value: `full(import(short(d))) == full(d)`.
 
 use feynkit_generator::{
-    Cuts, FeynmanDiagramRulesExt, Loops, Naming, NumeratorOptions, Process, Request, Restrict, Run,
-    TopologyRules,
+    Cuts, FeynmanDiagramRulesExt, Loops, Naming, NumeratorOptions, Orders, Process, Request,
+    Restrict, Run, TopologyRules,
 };
-use feynkit_graph::{DotDiagram, DotDialect, DotKeys, FeynmanDiagram, NumeratorSource};
+use feynkit_graph::{
+    DotDiagram, DotDialect, DotKeys, DotSetWriter, FeynmanDiagram, NumeratorSource,
+    SourceNotationCache,
+};
 use feynkit_model::Model;
 use std::fmt::Write;
 use std::fs;
@@ -126,6 +129,22 @@ fn short_dot_round_trips_selection_only_and_explicit_numerators() {
 }
 
 #[test]
+fn short_dot_round_trips_quark_and_gluon_amplitudes() {
+    // Quark propagators write their spinor ports in each of their terms and hold a
+    // private Lorentz pair, and three-gluon vertices are sums of six terms.
+    let sm = model("sm.json");
+    for diagram in generate(
+        &sm,
+        Process::new(["d", "d~"], ["g", "g"])
+            .amplitude(Loops::total(1..=1))
+            .with_topology(TopologyRules::new().with_self_loops(false))
+            .with_restrict(Restrict::new().only_particles(["d", "d~", "g"])),
+    ) {
+        assert_short_round_trip(&diagram);
+    }
+}
+
+#[test]
 fn short_dot_round_trips_twelve_vertices() {
     let scalars = model("scalars_2p_3p.json");
     // A one-loop twelve-gon: its node names sort unlike its vertex indices.
@@ -142,4 +161,40 @@ fn short_dot_round_trips_twelve_vertices() {
         .unwrap();
     assert_eq!(polygon.vertices().count(), 12);
     assert_short_round_trip(&polygon);
+}
+
+#[test]
+fn feynman_rules_and_dot_set_writer_round_trip_sm_qcd_higgs() {
+    let sm = Arc::new(Model::standard_model());
+    let run = Run::default().threads(2);
+    let request = Process::new(["g", "g"], ["H", "g"])
+        .amplitude(Loops::total(1..=1))
+        .with_orders(Orders::new().exact("QCD", 3))
+        .with_topology(TopologyRules::amputated());
+    let prepared = request.generate(Arc::clone(&sm), &run).unwrap();
+    let options = NumeratorOptions::default().with_naming(Naming::prefix("D"));
+    let expected = prepared.build(&options, &run).unwrap();
+    assert!(!expected.is_empty());
+
+    let rules = prepared.feynman_rules();
+    let mut compact_bytes = Vec::new();
+    let mut dot_writer = DotSetWriter::new(&mut compact_bytes);
+    for diagram in expected.iter() {
+        let explicit = rules.explicit_factors(diagram).unwrap();
+        dot_writer.write_compact(diagram, &explicit).unwrap();
+    }
+    dot_writer.finish().unwrap();
+
+    let text = String::from_utf8(compact_bytes).unwrap();
+    let imported = DotDiagram::from_dot_set(Arc::clone(&sm), &text).unwrap();
+    assert_eq!(imported.len(), expected.len());
+    let mut cache = SourceNotationCache::default();
+    for (dot, want) in imported.iter().zip(expected.iter()) {
+        assert_eq!(dot.dialect, DotDialect::Compact);
+        let restored = rules.apply_feynman_rules_to_dot(dot).unwrap();
+        assert_eq!(
+            restored.to_dot_with(&mut cache).unwrap(),
+            want.to_dot_with(&mut cache).unwrap()
+        );
+    }
 }

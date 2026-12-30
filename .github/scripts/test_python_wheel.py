@@ -689,8 +689,12 @@ class PythonPackageTests(WheelFixture):
                 )
 
     def test_host_rejects_unsupported_default_profile_before_build(self):
-        with self.assertRaisesRegex(ValueError, "no dev-optim profile"):
-            wheel.main(["--backend", "nix", "community", "--profile", "dev-optim"])
+        for profile in ("dev-optim", "perf"):
+            with (
+                self.subTest(profile=profile),
+                self.assertRaisesRegex(ValueError, f"no {profile} profile"),
+            ):
+                wheel.main(["--backend", "nix", "community", "--profile", profile])
         self.process.assert_not_called()
 
     def test_non_native_distributions_are_rejected_before_build(self):
