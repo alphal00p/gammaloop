@@ -74,7 +74,7 @@ def main():
                 return
             try:
                 line = produce(graph, plan[graph], arguments.out, arguments.threads)
-            except Exception:
+            except Exception:  # noqa: BLE001 -- the other graphs go on
                 line = f"{graph} FAILED {traceback.format_exc()[-1500:]}"
             with lock:
                 print(line, flush=True)

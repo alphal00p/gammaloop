@@ -2,10 +2,14 @@
 
 combine.py RUN ... [-o RESULT.json] [--compare reference.json]
 
-RUN is an output folder of produce.py or the name of a stored run (run1, run2, ...). Runs with the
-same sampler and seed continue the same sequences of points and are merged. Runs with different
-sequences are independent; they are combined with weights from the errors of their channels, which
-have more degrees of freedom than the eight scramblings.
+RUN is an output folder of produce.py or the name of a stored run (run1, run2, ...). With
+run4:GL286,GL302 only these graphs of a run are taken. Runs with the same sampler and seed continue
+the same sequences of points and are merged. Runs with different sequences are independent; they are
+combined with weights from the errors of their channels, which have more degrees of freedom than the
+eight scramblings.
+
+The bias of the products of counterterms, see product_bias.py, is subtracted from the sum. The
+values of the single graphs in the output are those of the runs.
 """
 
 import argparse
@@ -16,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from common import read_runs
+from product_bias import correction
 
 
 def combine(estimates):
@@ -88,9 +93,16 @@ def main():
     def quadratic(name):
         return sum(item[name] ** 2 for item in graphs.values()) ** 0.5
 
+    bias = correction(graphs)
+    total, error = sum(item["value"] for item in graphs.values()), quadratic("error")
+    shift = sum(value for value, _ in bias.values())
+    shift_error = sum(item[1] ** 2 for item in bias.values()) ** 0.5
     result = {
-        "sum": sum(item["value"] for item in graphs.values()),
-        "error": quadratic("error"),
+        "sum": total - shift,
+        "error": (error**2 + shift_error**2) ** 0.5,
+        "sum_of_the_runs": total,
+        "error_of_the_runs": error,
+        "product_bias": bias,
         "error_from_channels": quadratic("error_from_channels"),
         "error_random_points": quadratic("error_random_points"),
         "core_hours": sum(item.seconds for item in estimates) / 3600,
@@ -102,8 +114,8 @@ def main():
     print(
         f"{len(graphs)} graphs, {result['points']:.2e} points, {result['core_hours']:.1f} core-hours"
     )
-    print(f"sum {result['sum']:+.6e} pb")
-    print(f"error {result['error']:.2e} pb from the scramblings", end=", ")
+    print(f"sum of the runs {total:+.6e} pb")
+    print(f"error {error:.2e} pb from the scramblings", end=", ")
     print(f"{result['error_from_channels']:.2e} from the channels", end=", ")
     print(f"{result['error_random_points']:.2e} if the points were random")
     pulls = [
@@ -115,6 +127,8 @@ def main():
         print(
             f"{len(pulls)} pairs of independent runs, chi2/n {np.mean(np.square(pulls)):.2f}"
         )
+    print(f"bias of the products of counterterms {shift:+.2e} +- {shift_error:.1e} pb")
+    print(f"corrected sum {result['sum']:+.4e} +- {result['error']:.1e} pb")
     if arguments.output:
         arguments.output.write_text(json.dumps(result, indent=1) + "\n")
 

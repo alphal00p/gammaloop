@@ -136,7 +136,7 @@ def main():
                 return
             try:
                 line = fit(graph, arguments.source, out, arguments)
-            except Exception:
+            except Exception:  # noqa: BLE001 -- the other graphs go on
                 line = f"{graph} FAILED {traceback.format_exc()[-1500:]}"
             with lock:
                 print(line, flush=True)

@@ -52,7 +52,11 @@ def main():
     folder = unpack("runs.tar.xz", WORK / "stored_runs") / arguments.run
     paths = sorted(folder.glob("GL*.json"))
     if arguments.graphs:
-        paths = [folder / f"{graph}.json" for graph in arguments.graphs.split(",")]
+        wanted = arguments.graphs.split(",")
+        missing = set(wanted) - {path.stem for path in paths}
+        if missing:
+            print("not in this run:", *sorted(missing))
+        paths = [path for path in paths if path.stem in wanted]
     for path in paths:
         check(path, arguments.draws, arguments.threads)
 

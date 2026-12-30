@@ -140,7 +140,9 @@ def call(version, graph, commands, environment, damper="default", read_only=True
     inherited = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith(("GL_BATCH", "GL55_", "GL66_", "GL_LU"))
+        if not key.startswith(
+            ("GL_BATCH", "GL55_", "GL66_", "GL_LU", "GL_PRODUCT", "GL_OWN")
+        )
     }
     result = subprocess.run(
         argv,
@@ -201,12 +203,36 @@ def run(graph, sampler, version, tasks, seed, threads, top=100, **options):
         if not output.exists():
             raise RuntimeError(f"{graph}: exit status {code}\n{log[-2500:]}")
         result = json.loads(output.read_text())
+    # The largest samples are repeated in arbitrary precision, in batches of `top`, until a batch
+    # needs no correction. If the list ends before that, the sums still contain false values.
+    checked, points = result["checked"], sum(sums[0] for sums in result["sums"])
+    if checked < points and any(
+        index >= checked - top for index, _, _ in result["corrected"]
+    ):
+        raise RuntimeError(
+            f"{graph}: false values up to the end of the {checked} largest samples; "
+            "probably one channel got far too many draws"
+        )
     result.update(sampler=str(sampler), program=version, seed=seed)
     return result
 
 
-def evaluate(graph, sampler, version, points, threads, arbitrary=False, rest=None):
-    """GammaLoop's ordinary evaluation of loop momenta given in the basis of the sampler."""
+def evaluate(
+    graph,
+    sampler,
+    version,
+    points,
+    threads,
+    arbitrary=False,
+    rest=None,
+    factors=None,
+    environment=None,
+):
+    """GammaLoop's ordinary evaluation of loop momenta given in the basis of the sampler.
+
+    With `factors`, the rotated copy that tests the precision is evaluated only where the value times
+    its factor exceeds 0.1.
+    """
     data = json.loads(sampler_file(sampler, graph).read_text())
     points = np.asarray(points, float).reshape(len(points), 4, 3)
     if data["routing"] is not None:
@@ -215,7 +241,18 @@ def evaluate(graph, sampler, version, points, threads, arbitrary=False, rest=Non
     with scratch() as folder:
         source, output = Path(folder, "in.bin"), Path(folder, "out.bin")
         source.write_bytes(struct.pack("<4Q", *points.shape, 0, 1) + points.tobytes())
+        if factors is not None:
+            Path(folder, "factors.bin").write_bytes(
+                np.asarray(factors, "<f8").tobytes()
+            )
+            environment = {
+                "GL_BATCH_WGT": str(Path(folder, "factors.bin")),
+                "GL55_ROT": "0.1",
+                "GL55_ROT_REF": "1.0",
+                **(environment or {}),
+            }
         environment = {
+            **(environment or {}),
             "GL_BATCH_IN": str(source),
             "GL_BATCH_OUT": str(output),
             "GL_BATCH_THREADS": str(threads),
@@ -313,15 +350,21 @@ class Estimate:
 
 
 def read_runs(sources):
-    """{graph: {(sampler, seed): Estimate}} of run folders or stored runs (`run1`, ...)."""
+    """{graph: {(sampler, seed): Estimate}} of run folders or stored runs (`run1`, ...).
+
+    `run4:GL286,GL302` takes only these graphs of a run.
+    """
     collected = {}
     for source in sources:
-        folder = Path(source)
-        if not folder.exists() and re.fullmatch(r"run\d+", str(source)):
-            folder = unpack("runs.tar.xz", WORK / "stored_runs") / source
+        name, _, graphs = str(source).partition(":")
+        folder = Path(name)
+        if not folder.exists() and re.fullmatch(r"run\d+", name):
+            folder = unpack("runs.tar.xz", WORK / "stored_runs") / name
         if not folder.exists():
-            raise SystemExit(f"no runs in {source}")
+            raise SystemExit(f"no runs in {name}")
         for path in sorted(folder.glob("GL*.json")):
+            if graphs and path.stem not in graphs.split(","):
+                continue
             item = json.loads(path.read_text())
             key = (item["sampler"], item["seed"])
             collected.setdefault(path.stem, {}).setdefault(key, []).append(item)
