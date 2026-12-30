@@ -126,6 +126,15 @@ impl PyFactorProjector {
 
     /// Average all permutations with weight 1/n!.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import FactorProjector, trace
+    /// >>> group = FactorProjector.symmetric(A, A)
+    /// >>> result = trace(space, group)
+    ///
     /// Parameters
     /// ----------
     /// *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -137,15 +146,6 @@ impl PyFactorProjector {
     /// FactorProjector
     ///     Compact normalized group, retaining any supplied component data.
     ///     Insert it with chain() or trace().
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import FactorProjector, trace
-    /// >>> group = FactorProjector.symmetric(A, A)
-    /// >>> result = trace(space, group)
     #[staticmethod]
     #[pyo3(signature = (*factors))]
     fn symmetric(
@@ -160,6 +160,15 @@ impl PyFactorProjector {
 
     /// Average all signed permutations with weight 1/n!.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import FactorProjector, trace
+    /// >>> group = FactorProjector.antisymmetric(A, A)
+    /// >>> result = trace(space, group)
+    ///
     /// Parameters
     /// ----------
     /// *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -171,15 +180,6 @@ impl PyFactorProjector {
     /// FactorProjector
     ///     Compact normalized group, retaining any supplied component data.
     ///     Insert it with chain() or trace().
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import FactorProjector, trace
-    /// >>> group = FactorProjector.antisymmetric(A, A)
-    /// >>> result = trace(space, group)
     #[staticmethod]
     #[pyo3(signature = (*factors))]
     fn antisymmetric(
@@ -194,6 +194,15 @@ impl PyFactorProjector {
 
     /// Average cyclic rotations with weight 1/n.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import FactorProjector, trace
+    /// >>> group = FactorProjector.cyclic(A, A)
+    /// >>> result = trace(space, group)
+    ///
     /// Parameters
     /// ----------
     /// *factors : TensorExpression, Tensor, TensorNetwork, or FactorProjector
@@ -205,15 +214,6 @@ impl PyFactorProjector {
     /// FactorProjector
     ///     Compact normalized group, retaining any supplied component data.
     ///     Insert it with chain() or trace().
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import FactorProjector, trace
-    /// >>> group = FactorProjector.cyclic(A, A)
-    /// >>> result = trace(space, group)
     #[staticmethod]
     #[pyo3(signature = (*factors))]
     fn cyclic(

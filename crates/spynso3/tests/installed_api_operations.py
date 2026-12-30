@@ -912,6 +912,88 @@ class TensorOperationsTests(unittest.TestCase):
                 untouched,
             )
 
+    def test_factor_collection_groups_the_reduced_result(self):
+        lorentz = sp.Representation.mink(4)
+        gamma = sp.TensorExpression.dirac_gamma(4)
+        p = sp.TensorName.vector("api_operations::factor_p")(lorentz)
+        q = sp.TensorName.vector("api_operations::factor_q")(lorentz)
+        pair = gamma("a", "b", "mu") * gamma("b", "a", "nu")
+        x, y = self.x, self.y
+        # Tr(γ^μ γ^ν) (x + y) p_ν q_μ = 4 (x + y) p·q. Coefficient collection
+        # groups equal tensor structures; across the open structures of
+        # Tr(γ^μ γ^ν) x (p_ν + q_ν) = 4 x (p^μ + q^μ) only factor collection
+        # extracts x.
+        cases = (
+            (
+                pair * (x * p("nu") + y * p("nu")) * q("mu"),
+                "dots",
+                4 * (x + y) * sp.dot(p, q),
+            ),
+            (pair * (x * p("nu") + x * q("nu")), "fully", 4 * x * (p("mu") + q("mu"))),
+        )
+        for source, contract, expected in cases:
+            options = {"color": False, "contract": contract}
+            spread = source.simplify_algebra(**options)
+            grouped = source.simplify_algebra(**options, collect_factors=True)
+            self.assertEqual(
+                spread, source.simplify_algebra(**options, collect_factors=False)
+            )
+            self.assertIsInstance(grouped, sp.TensorExpression)
+            self.assertEqual(grouped.structure, source.structure)
+            self.assertEqual(grouped.reduction_status, sp.ReductionStatus.Complete)
+            self.assertNotEqual(grouped, spread)
+            self.assertEqual(grouped, spread.collect_factors())
+            self.assertEqual(grouped, expected)
+            self.assertEqual((grouped - spread).expand().to_expression(), E("0"))
+            rerun = grouped.simplify_algebra(**options, collect_factors=True)
+            self.assertEqual(rerun, grouped)
+            self.assertEqual(rerun.reduction_status, sp.ReductionStatus.Complete)
+        vanishing = (self.x + self.y) * gamma("a", "a", "mu")
+        zero = vanishing.simplify_algebra(color=False, collect_factors=True)
+        self.assertEqual(zero.to_expression(), E("0"))
+        self.assertEqual(zero.structure, vanishing.structure)
+        self.assertEqual(zero.reduction_status, sp.ReductionStatus.Complete)
+        # Collection presents a bounded result without completing it: the
+        # reducible trace stays Capped on a rerun under the same budget.
+        source, contract, expected = cases[0]
+        bounded = {
+            "color": False,
+            "contract": contract,
+            "collect_factors": True,
+            "max_steps_per_domain": 0,
+        }
+        capped = source.simplify_algebra(**bounded)
+        self.assertEqual(capped.reduction_status, sp.ReductionStatus.Capped)
+        rerun = capped.simplify_algebra(**bounded)
+        self.assertEqual(rerun, capped)
+        self.assertEqual(rerun.reduction_status, sp.ReductionStatus.Capped)
+        bounded["max_steps_per_domain"] = None
+        self.assertEqual(rerun.simplify_algebra(**bounded), expected)
+
+    def test_factor_collection_keeps_private_dummies_scoped(self):
+        lorentz = sp.Representation.mink(4)
+        v, a, b = (
+            sp.TensorName.vector(f"api_operations::scoped_{name}")(lorentz)
+            for name in "vab"
+        )
+        x, y = self.x, self.y
+        # Each summand binds i privately beside the free port V_i: collecting
+        # A_i B_i out of the sum renames the pair, giving (x + y) V_i A_j B_j.
+        source = v("i") * (x * a("i") * b("i") + y * a("i") * b("i"))
+        options = {"gamma": False, "color": False, "contract": "none"}
+        grouped = source.simplify_algebra(**options, collect_factors=True)
+        self.assertEqual(grouped.structure, source.structure)
+        self.assertEqual(
+            sp.TensorExpression(grouped.to_expression()).structure, source.structure
+        )
+        self.assertEqual(grouped.reduction_status, sp.ReductionStatus.Complete)
+        self.assertNotEqual(grouped, source)
+        self.assertTrue((grouped - source).expand().collect_dummies().is_zero())
+        dots = dict(options, contract="dots")
+        expected = (x + y) * v("i") * sp.dot(a, b)
+        self.assertEqual(grouped.simplify_algebra(**dots), expected)
+        self.assertTrue((source.simplify_algebra(**dots) - expected).expand().is_zero())
+
     def test_interpreted_and_compiled_batch_contract(self):
         for values in (
             [self.x, self.y, self.x * self.y, E("0")],

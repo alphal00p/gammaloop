@@ -108,7 +108,7 @@ impl PyGroupMember {
     fn ratio(&self) -> String {
         self.inner.ratio.to_plain_string()
     }
-    /// Parse the numerator ratio as a native Symbolica expression.
+    /// Parse the numerator ratio as a Symbolica ``Expression``.
     ///
     /// Examples
     /// --------

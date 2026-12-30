@@ -136,7 +136,20 @@ anchor = "fn load_selected_at_revision("
 # manifest to version 31; architecture-current documents regenerating states through
 # version 30, and version 31 keeps version 30's `integrand/format.toml` LU threshold helper
 # layout tag. Persistence ownership and load order are unchanged.
-digest = "27573e3049aa5a1d9a86a5b1f08d176c1a4e7962"
+# Reviewed 2026-12-24: the `divided_difference_raised_dampers` layout supersedes
+# `appended_raised_dampers`; architecture-current records that the new tag takes its place
+# in `integrand/format.toml` and that states with the superseded tag no longer parse and
+# must be regenerated. state.rs, State::load and the version-31 manifest are unchanged.
+# Reviewed 2026-12-21 (pending owner confirmation): symbolica_state.bin is read through a 256 KiB BufReader and
+# written through a 256 KiB BufWriter that is flushed explicitly, so write errors propagate and, like open and
+# import errors, name the file; the state format, version-31 manifest checks and load order are unchanged.
+# Reviewed 2026-12-25: bumped state manifest version to 32 because graph parameter builders
+# persist which model parameters were complex at generation; version 32 keeps version 31's
+# `integrand/format.toml` LU threshold helper layout tag, and architecture-current documents
+# rejecting states through version 31.
+# Reviewed 2026-12-25: version 32 also persists `EvaluatorStack::reachable_residue_maps`, the
+# conservative residue-map support used to skip unreachable orientation channels.
+digest = "1b34ffdd2018fa7c47e66ee11e731550c01761bd"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -264,7 +277,9 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-21: rebased over the 2026-12-18 LMB multi-channeling change; native-event retention and `os_soft_carrier_edges` coexist, and warm-up and evaluation boundaries are unchanged.
 # Reviewed 2026-12-21: Guarded 256-bit canonical overlap preparation for initial `Double` evaluations and unconditional full-precision replacement before non-`Double` dispatch are documented in `architecture-current.typ`; warm-up and runtime ownership boundaries are unchanged.
 # Reviewed 2026-12-23: runtime-settings validation also rejects non-positive or non-finite UV-localisation widths and a non-finite squared width ratio; warm-up and runtime ownership boundaries are unchanged.
-digest = "cb52351b09b84f05dec922886b0419978917e179"
+# No-impact attestation 2026-12-20: LmbMultiChannelingSetup warm-up mass helper calls initialize_model_values on its scratch parameter copy; ProcessIntegrand runtime and warm-up contracts are unchanged.
+# Reviewed 2026-12-21: ProcessIntegrand::ensure_model_values owns the model-replacement value check and exempts mass-only multi-channeling graphs from the real-input guard; warm-up and runtime contracts are unchanged.
+digest = "d74b0fba161d39469511d592244edadf19c0605d"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -437,7 +452,9 @@ anchor = "pub struct PyObservableSnapshot {"
 # symbolica.community.hepkit.observables, moves doctest and reference-example paths to
 # hep.observables and registers the whole package in the unit test; bindings, errors and
 # reference-example prerequisites are unchanged.
-digest = "5bd48937e071ea07f49467a97f9a9f8ca66d4e2e"
+# Reviewed 2026-12-28: docstring wording only (replaced Rust settings schema phrasing with
+# GammaLoop settings schema); bindings, errors and reference-example prerequisites are unchanged.
+digest = "eccb19b290aa1035155814d1f37547c988273fdb"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/observables.rs"
@@ -552,7 +569,8 @@ anchor = "struct GammaLoopAPI {"
 # Reviewed 2026-12-09: HistogramAccumulator.continuous accepts include_upper_edge and HistogramSnapshot exposes it; the API boundary is otherwise unchanged.
 # Reviewed 2026-12-16: add_sample and prepare_sample use the native events of the evaluation; signatures are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renders dotted Python names through RenderOptions::file().hide_namespace; the Python bindings are otherwise unchanged.
-digest = "704eb8c3f4f80aa0e9d9495e0b6cd4fdd3b40748"
+# Reviewed 2026-12-28: docstring section order only (moved Examples sections before Parameters); Python bindings and runtime behavior are unchanged.
+digest = "db2f720a67b4444cd948cc0294f121469f41a82a"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/evaluate_samples.rs"
@@ -659,13 +677,20 @@ anchor = "impl Request {"
 # TopologyRules::leg_insertions veto (QGRAF onshell) beside self_energies, and a test pins
 # the QGRAF 3.6.10 counts; architecture-current records the leg_insertions distinction, the
 # Option 1 Python stage names and the native names they wrap. Stage ownership is unchanged.
+# Reviewed 2026-12-16 (pending owner confirmation): added reusable FeynmanRules /
+# DiagramSet::feynman_rules, bounded sharded NumeratorCache, and cached generator symbols;
+# stage ownership, canonical order, and DOT decoupling are preserved.
+# Rebased 2026-12-29 (pending owner confirmation): reconciled with main through #430;
+# the scope combines main's explicit-LMB group application, map_ordered granularity and
+# leg_insertions explain with DiagramSet::feynman_rules and the sharded-cache test reads;
+# stage ownership and canonical order are unchanged.
 # Reviewed 2026-12-27: the counter without preparation takes the generator, whose vertex-rule cache
 # holds the contacts, and reads its signs from the same function as preparation. The architecture
 # records the function; stage ownership is unchanged.
 # Reviewed 2026-12-29 (pending owner confirmation): for a version 2 model, Request::explain names
 # the condition for the use of a mirror image, which the architecture records. The plan of a
 # version 1 model and stage ownership are unchanged.
-digest = "7adb02c9a798ad45e16242ca2621984af6017ea7"
+digest = "03eeaa4d86bea3208c3a1ee4fb52c0c5a226730b"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -719,6 +744,13 @@ anchor = "pub struct Model {"
 # invalidated on zeroing. Model ownership, serialization and fingerprints are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration adds display-only particle/parameter Typst and MathML labels and symbolic widths, and keeps UFO conjugation helpers with a static display; canonical model ownership is unchanged.
 # No-impact attestation 2026-12-20 (pending owner confirmation): model validation rejects trailing-underscore UFO symbolic names; canonical model ownership, serialization, and fingerprints are unchanged.
+# Reviewed 2026-12-16 (pending owner confirmation): lazy OnceLock caches for
+# parameter_symbol, coupling_symbol, and vertex_rules_matching_signature plus static
+# UFO::P/UFO::idx symbols; model ownership, serialization, symbol registration order,
+# and fingerprints are unchanged.
+# Rebased 2026-12-29 (pending owner confirmation): reconciled with main through #430;
+# Particle::symbolic_parameter (masses and #426 widths) reads the cached parameter_symbol;
+# model ownership, serialization and fingerprints are unchanged.
 # Reviewed 2026-12-27: the reader refuses an unknown schema_version and unknown or repeated keys, and
 # check_json_keys makes the same check on text for the UFO adapter. The architecture records the rule;
 # model ownership, serialization and fingerprints are unchanged.
@@ -729,7 +761,7 @@ anchor = "pub struct Model {"
 # Reviewed 2026-12-27: VertexRule::reference_order is the order of the anticommuting legs that
 # coupling_sign and the sign of a graph share, and has_graph_sign admits more version 2 rules. The
 # architecture records both; ownership, serialization and fingerprints are unchanged.
-digest = "024ad22d999dab61024c9ed1ae27c86082af98ce"
+digest = "8369964506b4517e476fc44ff5054656bae564ea"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -871,7 +903,23 @@ anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-12-25 (pending owner confirmation): rebased onto main (#466 adds the
 # routed_edge_momenta_match_route_expression unit test); the scope combines that test with
 # UnknownCut, and diagram ownership, serialization, routing and cut metadata are unchanged.
-digest = "5fb8047fd5362e673881d28c9f00bfbced8feac2"
+# Reviewed 2026-12-16 (pending owner confirmation): direct shared-inference compact DOT
+# writer (to_compact_dot_graph_with / write_compact_dot_with) avoiding derived aggregate
+# composition and text reparsing, cached annotated DOT export (to_dot_graph_with /
+# write_dot_with), streaming DotSetWriter, cached prefactor/projector export, and single-pass
+# Derived serde_view_with composition; staged graph ownership and round-trip contracts are unchanged.
+# Rebased 2026-12-29 (pending owner confirmation): reconciled with main through #430;
+# canonical_loop_momentum_basis and with_cut_aware_loop_momentum_basis share one
+# cut_aware_loop_momentum_basis selector that keeps #450's prefer_massless_loop_edges, so the
+# compact DOT writer and installed routing agree; ownership and serialization are unchanged.
+# Reviewed 2026-12-29 (pending owner confirmation): review fixes share the derived-fragment
+# checks of the annotated export (compose_scoped_fragments, source_matches_live) with the
+# compact writer, which now refuses fragments whose indices alias once read back; ownership,
+# serialization and the annotated export's behaviour are unchanged.
+# Reviewed 2026-12-30 (pending owner confirmation): the annotated export and the compact
+# writer share derived_aggregate_source, which always admits a composed aggregate that is not
+# certainly pairwise; ownership, serialization and accepted outputs are unchanged.
+digest = "e87c01eadc8874802b6b425b882b1cd7e8258d41"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -1247,7 +1295,8 @@ end_anchor = "    fn series_preserving_factors(\n        &self,\n        variabl
 # Reviewed 2026-10-18: UV owners retain IndexedStructure and strictly admit explicit public ports; the UV note preserves logical axes, ranked zeros, formal dimensions and existing Taylor/Vakint boundaries without changing forest or routing algorithms.
 # Reviewed 2026-11-30: Protected scalar collection collapses bounded exact rational and complex-rational polynomial zeros across nested sums without entering opaque function or power wrappers or altering surviving groupings.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; UV numerator algebra is unchanged.
-digest = "28ba34723322154f50c994b2ba3f29188ef81897"
+# Reviewed 2026-12-22: collect_compact_factors memoizes numeric-content normalization, zero-vanishing-sum detection and the Pow/Fun protection wrappers per collection scope; output is bit-identical and UV numerator algebra is unchanged.
+digest = "c69da5aa2d1b0ce5bc7c18358a0a6b6367552391"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/overlap_numerators.rs"
@@ -1949,7 +1998,35 @@ anchor = "pub struct AlgebraSettings {"
 # No-impact attestation 2026-12-21: DomainPlan owns the bounded BMHV SettledSummands
 # cache, which discards its entries when the BMHV spaces, rules or word-memo use change;
 # AlgebraSettings, scheduling, budgets, and ReductionPolicy are unchanged.
-digest = "023f0dea23f3f58ec2b6a745be37b83b2cb219fe"
+# No-impact attestation 2026-12-27: test imports move to module scope and a test
+# covers a scalar color sum kept as a spectator by BMHV embedding distribution;
+# AlgebraSettings and the planner are unchanged.
+# Reviewed 2026-12-27: the planner runs eligible color work before the Dirac,
+# BMHV, Larin and epsilon families, and scalar gram/cas/idx invariants are color
+# work only under a policy that evaluates them; the Idenso note records both.
+# Reviewed 2026-12-27: tests cover reducible colour lines (an identity line beside
+# an opaque matrix, joinable fundamental lines) with and without settled
+# invariants under `AlgebraContraction::None`, a settled adjoint line beside
+# invariants without a colour round, a colour or Lorentz trace beside an open
+# bispinor metric and an empty bispinor chain beside a colour trace with colour
+# disabled, and a bracketed Larin reciprocal with colour-zero and Fierz colour
+# factors; the planner is unchanged.
+# Reviewed 2026-12-27: tests cover an open adjoint-line sum squared beside a settled
+# invariant, which the colour power rule distributes in one round to a settled
+# result, and an empty bispinor line between supplied vectors, which schedules no
+# gamma round while its colour counterpart still closes; the planner is unchanged.
+# Reviewed 2026-12-27: a test covers a bispinor line between supplied vectors
+# whose reducible word writes only a Minkowski slot, which schedules no gamma
+# round under `AlgebraContraction::None` with or without a pass cap; the planner
+# is unchanged.
+# Reviewed 2026-12-26: AlgebraSettings gains opt-in collect_factors. The outer
+# reduction collects the factors of its finished result once through
+# with_collected_factors, which gives a sum's closed pairs that an enclosing factor
+# also writes fresh dummies and keeps tensor-bearing powers whole, and records
+# completion on the collected result; intermediate passes, isolated BMHV words and
+# typed scalar power payloads stay uncollected, as the Idenso note describes.
+# Scheduling, budgets, and the other ReductionPolicy semantics are unchanged.
+digest = "0918ea3e15829eb40e70bfbff96802ea77e10ab6"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1976,7 +2053,29 @@ anchor = "pub(crate) struct DomainObservations {"
 # Reviewed 2026-12-18: observation recognizes trace/chain factor containers via
 # `shadowing::is_factor_container`; observation sharing and validation are unchanged.
 # Reviewed 2026-12-20: updated test fixtures for retired persisted `ExplicitIndexOccurrences`; observation sharing and validation are unchanged.
-digest = "32d2b8d8f0a4e047a012e9f7489eb2048b507280"
+# Reviewed 2026-12-27: observations count traces over color representations apart
+# from Dirac traces for color candidacy and fixed-point invalidation, and report a
+# result whose only color candidates are scalar gram/cas/idx invariants; the Idenso
+# note records the trace split.
+# Reviewed 2026-12-27: traces and chains count by the algebra of their
+# representation. Colour traces, colour chains whose word is empty or holds an
+# identity line, and fundamental lines are colour work under every policy;
+# settled invariants beside a line of opaque adjoint or sextet matrices need no
+# colour round, while another colour slot keeps colour scheduled. Only bispinor
+# traces and bispinor chains whose word is empty or holds an identity line are
+# gamma work without a gamma matrix; the Idenso note records both.
+# Reviewed 2026-12-27: an integer power of a sum leaves the adjoint and sextet
+# lines of its base unsettled, since the colour power rule distributes it, so
+# invariants beside it keep colour scheduled; the distributed products settle
+# again. A bispinor chain is gamma work only when the gamma collector reads it
+# through an explicit or compact endpoint or a written word slot, so a line
+# between supplied rank-one vectors is none; colour lines keep compact endpoints,
+# which the colour kernel closes. The Idenso note records both.
+# Reviewed 2026-12-27: the bispinor-chain test reuses the gamma collector's
+# `TensorCollectFilter::Reps` over the bispinor representation, so a word slot of
+# another representation, such as a Minkowski slot of an opaque matrix, makes no
+# gamma work; the Idenso note records the bispinor-only read.
+digest = "815a1c66f7f108e346dc8e131009e7b0f7993a23"
 
 
 [[section.note.scope]]
@@ -2177,7 +2276,11 @@ anchor = "pub struct Involution<E = EdgeIndex> {"
 # compass point through `dot_fmt_with_compass`/`dot_io_with_compass` and writes it after
 # the port (`a:3:w`), so a parse restores it; linnet-architecture records it in the round trip.
 # Involution storage, half-edge order and graph invariants are unchanged.
-digest = "188ec3f1698b7313d03701a8303001529fac6ac9"
+# Reviewed 2026-12-27 (pending owner confirmation): the dangling-edge writers take the
+# prefix of their invisible endpoints, which the DOT writers choose collision-free
+# (`ext<edge>`, `ext_<edge>`, ...) as linnet-architecture records; `dot_fmt`/`dot_io` keep
+# `ext<edge>`. Involution storage, half-edge order and graph invariants are unchanged.
+digest = "ce267972c05ead3588aab740b08232243f972e23"
 
 [[section.note.scope]]
 path = "crates/linnet/src/half_edge/subgraph.rs"
@@ -2222,7 +2325,12 @@ anchor = "pub struct DotGraph<N: Topology = NodeForest> {"
 # Reviewed 2026-12-22 (pending owner confirmation): `write_fmt`/`write_io` pass each
 # half-edge's compass point to the endpoint writer, completing the round trip that
 # linnet-architecture records; parsing, ordering and the other wire formats are unchanged.
-digest = "a1793298a0d837878f792e6eb5c4c736b1515f3f"
+# Reviewed 2026-12-27 (pending owner confirmation): `parser::graph_sources` slices the
+# verbatim source of each graph in a multi-graph input with Linnet's lexer, and the DOT
+# writers name dangling-edge endpoints with a prefix no node name collides with
+# (`ext<edge>`, `ext_<edge>`, ...); linnet-architecture records both. Parsing, ordering and
+# the other wire formats are unchanged.
+digest = "be27994ecdda9efcdabf3ec311b94dbe6c2d452c"
 
 [[section.note]]
 id = "vakint-architecture"
@@ -3109,7 +3217,15 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Reviewed 2026-12-26 (pending owner confirmation): alphal00p-docs-builder runtimeTest roots
 # add crates/linnest/typst/examples/map-style.typ, imported by the upgraded Linnest manual;
 # production and runtime source-tier ownership and producer boundaries are unchanged.
-digest = "398adff1cefacefac0c5d86a2002388f0e73f454"
+# No-impact attestation 2026-12-27 (pending owner confirmation): feynkit-py runtimeTest
+# roots add docs/api/python, whose published HEPKit stubs link to the generated stubs, for
+# the stub documentation guard test; production and runtime source-tier ownership and
+# producer boundaries are unchanged.
+# No-impact attestation 2026-12-30 (pending owner confirmation): feynkit-graph compileTimeTest
+# roots add crates/feynkit-graph/tests/fixtures, whose standard-model DOT a compact-writer unit
+# test embeds; production and runtime source-tier ownership and producer boundaries are
+# unchanged.
+digest = "86488c6c3a083e782359fc3579e7fa8df8ba9733"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

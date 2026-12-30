@@ -209,7 +209,7 @@ pub struct PySkeleton {
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[pymethods]
 impl PySkeleton {
-    /// Hashable native canonical key, including model identity and complete key tables. This is a skeleton key, not a built Feynman-diagram identifier.
+    /// Hashable key uniquely identifying this skeleton topology within its model (distinct from a ``FeynmanDiagram`` ID).
     ///
     /// Examples
     /// --------
@@ -259,7 +259,7 @@ impl PySkeleton {
     fn loops(&self) -> usize {
         self.inner.view().loops()
     }
-    /// Exact skeleton automorphism-group order. Raises OverflowError if the native order exceeds u128.
+    /// Exact skeleton automorphism-group order. Raises OverflowError if the order exceeds 2**128 - 1.
     ///
     /// Examples
     /// --------
@@ -272,7 +272,7 @@ impl PySkeleton {
             .automorphisms()
             .ok_or_else(|| PyOverflowError::new_err("skeleton automorphism order exceeds u128"))
     }
-    /// Materialize an independent graph. Nodes carry optional engine signature ranks; assigned edges carry Particle objects and external labels retain state and index.
+    /// Build an independent ``Graph`` from this skeleton, with ``Particle`` objects on assigned edges and state/index labels on external legs.
     ///
     /// Examples
     /// --------
@@ -355,7 +355,7 @@ impl PySkeleton {
         ];
         explorer::object_view(py, scene, config, "Skeleton", "untyped wireframe", &facts)
     }
-    /// Display the native drawing and its summary in the requested MIME types.
+    /// Display the drawing and its summary in the requested MIME types.
     ///
     /// Examples
     /// --------
@@ -384,7 +384,7 @@ impl PySkeleton {
         self.render(py, None, None)?
             ._repr_mimebundle_(py, filter.include, filter.exclude)
     }
-    /// Return Marimo MIME data for the native drawing.
+    /// Return Marimo MIME data for the drawing.
     ///
     /// Examples
     /// --------
@@ -472,7 +472,7 @@ impl PyPreparedDiagram {
     fn aut(&self) -> u128 {
         self.inner().aut()
     }
-    /// Assigned model vertex rules in native vertex order.
+    /// Assigned model vertex rules, in vertex order.
     ///
     /// Examples
     /// --------
@@ -486,7 +486,7 @@ impl PyPreparedDiagram {
             .map(|id| PyVertexRule::new(id, self.model.clone()))
             .collect()
     }
-    /// Compact edge records in native edge order.
+    /// Compact edge records, in edge order.
     ///
     /// Examples
     /// --------
@@ -503,26 +503,27 @@ impl PyPreparedDiagram {
             })
             .collect()
     }
-    /// Attachment vertex, physical external-state record, and edge index tuples in native order.
+    /// External legs as ``(edge, leg, vertex)`` tuples in edge order, where ``edge`` is the
+    /// edge index, ``leg`` is the external-state record, and ``vertex`` is the attachment vertex index.
     ///
     /// Examples
     /// --------
     /// Using the setup in this class example:
     ///
     /// >>> assert len(diagram.legs) == 4
-    /// >>> assert all(0 <= edge < len(diagram.edges) for vertex, leg, edge in diagram.legs)
+    /// >>> assert all(0 <= edge < len(diagram.edges) for edge, leg, vertex in diagram.legs)
     #[getter]
     fn legs(&self) -> Vec<(usize, PyPreparedLeg, usize)> {
         self.inner()
             .legs()
-            .map(|(vertex, inner, edge)| {
+            .map(|(edge, inner, vertex)| {
                 (
-                    vertex,
+                    edge,
                     PyPreparedLeg {
                         inner,
                         model: self.model.clone(),
                     },
-                    edge,
+                    vertex,
                 )
             })
             .collect()
@@ -538,7 +539,7 @@ impl PyPreparedDiagram {
     fn orders(&self) -> std::collections::BTreeMap<String, usize> {
         self.inner().orders().clone()
     }
-    /// Shared skeleton snapshot backing this assignment.
+    /// Skeleton topology for this particle assignment.
     ///
     /// Examples
     /// --------
@@ -552,7 +553,7 @@ impl PyPreparedDiagram {
             model: self.model.clone(),
         }
     }
-    /// Materialize an independent Graph with actual model rules and particles. Mutating that graph cannot alter this compact result.
+    /// Convert this diagram into an independent ``Graph`` with the model's vertex rules and particles. Modifying the returned graph does not change this set.
     ///
     /// Examples
     /// --------
@@ -644,7 +645,7 @@ impl PyPreparedDiagram {
             &facts,
         )
     }
-    /// Display the native drawing and its summary in the requested MIME types.
+    /// Display the drawing and its summary in the requested MIME types.
     ///
     /// Examples
     /// --------
@@ -673,7 +674,7 @@ impl PyPreparedDiagram {
         self.render(py, None, None)?
             ._repr_mimebundle_(py, filter.include, filter.exclude)
     }
-    /// Return Marimo MIME data for the native drawing.
+    /// Return Marimo MIME data for the drawing.
     ///
     /// Examples
     /// --------
@@ -762,7 +763,7 @@ impl PyDiagramSet {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyDiagramSet {
-    /// Number of retained items in this shared sequence.
+    /// Number of items in this collection.
     ///
     /// Examples
     /// --------
@@ -772,7 +773,7 @@ impl PyDiagramSet {
     fn __len__(&self) -> usize {
         self.inner.len()
     }
-    /// Access one retained item by index. Negative indices count from the end; invalid indices raise IndexError.
+    /// Return the item at ``index`` (supports negative indexing; raises ``IndexError`` if out of range).
     ///
     /// Examples
     /// --------
@@ -787,7 +788,7 @@ impl PyDiagramSet {
     fn __getitem__(&self, index: isize) -> PyResult<PyPreparedDiagram> {
         Ok(self.at(Self::index(index, self.inner.len())?))
     }
-    /// Iterate the retained sequence without an eager Python list.
+    /// Iterate over the items in this collection.
     ///
     /// Examples
     /// --------
@@ -801,7 +802,7 @@ impl PyDiagramSet {
             index: 0,
         }
     }
-    /// Owned generation report, including completion and retained counts.
+    /// Summary report of the generation run, including diagram counts and completion status.
     ///
     /// Examples
     /// --------
@@ -814,7 +815,7 @@ impl PyDiagramSet {
             inner: self.inner.report().clone(),
         }
     }
-    /// Shared sequence of retained skeleton snapshots.
+    /// All generated diagram skeletons.
     ///
     /// Examples
     /// --------
@@ -842,29 +843,48 @@ impl PyDiagramSet {
     /// Parameters
     /// ----------
     /// options : NumeratorOptions | None
-    ///     Naming and momentum bases are applied now; numerator settings are retained.
-    ///     Mutually exclusive with any non-None keyword field below.
+    ///     Pre-built routing and numerator settings (names and loop-momentum bases apply
+    ///     during routing; numerator settings are retained for ``apply_feynman_rules()``).
+    ///     Defaults to ``None``. Cannot be combined with ``prefactor``, ``projector``,
+    ///     ``name_prefix``, ``filter_zero_color``, or ``loop_momentum_bases``.
     /// prefactor : Expression | None
-    ///     Inline NumeratorOptions field: global numerator prefactor, retained for construction.
+    ///     Overall factor multiplied into every diagram's numerator (retained for
+    ///     ``apply_feynman_rules()``). Defaults to ``None`` (factor of 1). Cannot be
+    ///     combined with ``options``.
     /// projector : Expression | None
-    ///     Inline NumeratorOptions field: optional numerator projector, retained for construction.
+    ///     Expression replacing the automatically generated external-state wavefunctions in
+    ///     every numerator (retained for ``apply_feynman_rules()``); pass ``E("1")`` to omit
+    ///     external wavefunctions altogether. Defaults to ``None`` (use physical external
+    ///     wavefunctions). Cannot be combined with ``options``.
     /// name_prefix : Naming | str | None
-    ///     Inline NumeratorOptions field: diagram-name prefix or naming policy; None requests
-    ///     no names.
+    ///     Naming scheme for the diagrams. Pass a string prefix such as ``"D"`` to name
+    ///     them ``D0``, ``D1``, ... (zero-padded to equal width), or a ``Naming`` policy.
+    ///     Defaults to ``None`` (leave diagrams unnamed). Cannot be combined with
+    ///     ``options``.
     /// filter_zero_color : bool | None
-    ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+    ///     If ``True``, discard diagrams whose color factor vanishes identically (applied
+    ///     during ``apply_feynman_rules()``). Defaults to ``None`` (keep all diagrams).
+    ///     Cannot be combined with ``options``.
     /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+    ///     Explicit loop-momentum bases for selected diagrams, given as
+    ///     ``(diagram, edge_indices)`` pairs identifying each diagram (by
+    ///     ``FeynmanDiagram``, stable ID string, or name) and the edge indices to use as
+    ///     independent loop momenta (one edge per loop). Unlisted diagrams use an
+    ///     automatically chosen basis. Defaults to ``None``. Cannot be combined with
+    ///     ``options``.
     /// run : Run | None
-    ///     Scheduling, cancellation and progress for routing. Mutually exclusive with threads.
+    ///     Execution settings for routing (worker threads, cancellation, and progress
+    ///     reporting). Defaults to ``None``. Cannot be combined with ``threads``.
     /// threads : int | None
-    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///     Maximum number of worker threads to use; pass ``1`` to run serially. Defaults to
+    ///     ``None`` (uses the default thread pool size, honoring ``RAYON_NUM_THREADS``). Cannot
+    ///     be combined with ``run``.
     ///
     /// Raises
     /// ------
     /// TypeError
-    ///     If options is combined with any non-None inline NumeratorOptions field (including
-    ///     filter_zero_color=False), or run with threads.
+    ///     If options is combined with any of the numerator keywords (even
+    ///     ``filter_zero_color=False``), or run with threads.
     #[pyo3(signature=(options=None, *, prefactor=None, projector=None, name_prefix=None, filter_zero_color=None, loop_momentum_bases=None, run=None, threads=None))]
     #[allow(
         clippy::too_many_arguments,
@@ -923,30 +943,47 @@ impl PyDiagramSet {
     /// Parameters
     /// ----------
     /// options : NumeratorOptions | None
-    ///     Numerator, name-prefix, zero-color filtering, and loop-momentum-basis settings.
-    ///     Mutually exclusive with any non-None keyword field below.
+    ///     Pre-built numerator, naming, color-filtering, and loop-momentum-basis settings.
+    ///     Defaults to ``None``. Cannot be combined with ``prefactor``, ``projector``,
+    ///     ``name_prefix``, ``filter_zero_color``, or ``loop_momentum_bases``.
     /// prefactor : Expression | None
-    ///     Inline NumeratorOptions field: global numerator prefactor.
+    ///     Overall factor multiplied into every diagram's numerator (for example, a coupling
+    ///     or normalization convention). Defaults to ``None`` (factor of 1). Cannot be
+    ///     combined with ``options``.
     /// projector : Expression | None
-    ///     Inline NumeratorOptions field: optional numerator projector.
+    ///     Expression replacing the automatically generated external-state wavefunctions
+    ///     (spinors and polarization vectors) in every numerator; pass ``E("1")`` to omit
+    ///     external wavefunctions altogether. Defaults to ``None`` (use physical external
+    ///     wavefunctions). Cannot be combined with ``options``.
     /// name_prefix : Naming | str | None
-    ///     Inline NumeratorOptions field: diagram-name prefix or naming policy; None requests
-    ///     no names.
+    ///     Naming scheme for the diagrams. Pass a string prefix such as ``"D"`` to name
+    ///     them ``D0``, ``D1``, ... (zero-padded to equal width), or a ``Naming`` policy.
+    ///     Defaults to ``None`` (leave diagrams unnamed). Cannot be combined with
+    ///     ``options``.
     /// filter_zero_color : bool | None
-    ///     Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.
+    ///     If ``True``, discard diagrams whose color factor vanishes identically (such as a
+    ///     single gluon attached to a closed quark loop). Defaults to ``None`` (keep all
+    ///     diagrams). Cannot be combined with ``options``.
     /// loop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None
-    ///     Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.
+    ///     Explicit loop-momentum bases for selected diagrams, given as
+    ///     ``(diagram, edge_indices)`` pairs identifying each diagram (by
+    ///     ``FeynmanDiagram``, stable ID string, or name) and the edge indices to use as
+    ///     independent loop momenta (one edge per loop). Unlisted diagrams use an
+    ///     automatically chosen basis. Defaults to ``None``. Cannot be combined with
+    ///     ``options``.
     /// run : Run | None
-    ///     Execution settings, cancellation, and progress callback for this build. Mutually
-    ///     exclusive with threads.
+    ///     Execution settings for construction (worker threads, cancellation, and progress
+    ///     reporting). Defaults to ``None``. Cannot be combined with ``threads``.
     /// threads : int | None
-    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///     Maximum number of worker threads to use; pass ``1`` to run serially. Defaults to
+    ///     ``None`` (uses the default thread pool size, honoring ``RAYON_NUM_THREADS``). Cannot
+    ///     be combined with ``run``.
     ///
     /// Raises
     /// ------
     /// TypeError
-    ///     If options is combined with any non-None inline NumeratorOptions field (including
-    ///     filter_zero_color=False), or run with threads.
+    ///     If options is combined with any of the numerator keywords (even
+    ///     ``filter_zero_color=False``), or run with threads.
     #[pyo3(signature=(options=None, *, prefactor=None, projector=None, name_prefix=None, filter_zero_color=None, loop_momentum_bases=None, run=None, threads=None))]
     #[allow(
         clippy::too_many_arguments,
@@ -1117,7 +1154,7 @@ impl PyDiagramSet {
         )
     }
 }
-/// An owning iterator returned by iter(generated); its backing result remains alive while the iterator is retained.
+/// Iterator over the compact diagrams in a ``DiagramSet``.
 ///
 /// Examples
 /// --------
@@ -1151,7 +1188,7 @@ impl PyDiagramIterator {
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
         slf
     }
-    /// Return the next retained item, or raise StopIteration at exhaustion.
+    /// Return the next item, or raise ``StopIteration`` when finished.
     ///
     /// Examples
     /// --------
@@ -1197,7 +1234,7 @@ pub struct PySkeletons {
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
 #[pymethods]
 impl PySkeletons {
-    /// Number of retained items in this shared sequence.
+    /// Number of items in this collection.
     ///
     /// Examples
     /// --------
@@ -1207,7 +1244,7 @@ impl PySkeletons {
     fn __len__(&self) -> usize {
         self.set.skeletons().len()
     }
-    /// Access one retained item by index. Negative indices count from the end; invalid indices raise IndexError.
+    /// Return the item at ``index`` (supports negative indexing; raises ``IndexError`` if out of range).
     ///
     /// Examples
     /// --------
@@ -1226,7 +1263,7 @@ impl PySkeletons {
             model: self.model.clone(),
         })
     }
-    /// Iterate the retained sequence without an eager Python list.
+    /// Iterate over the items in this collection.
     ///
     /// Examples
     /// --------
@@ -1241,7 +1278,7 @@ impl PySkeletons {
         }
     }
 }
-/// An owning iterator returned by iter(skeletons); its backing result remains alive while the iterator is retained.
+/// Iterator over the skeletons in a ``SkeletonSet``.
 ///
 /// Examples
 /// --------
@@ -1276,7 +1313,7 @@ impl PySkeletonIterator {
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
         slf
     }
-    /// Return the next retained item, or raise StopIteration at exhaustion.
+    /// Return the next item, or raise ``StopIteration`` when finished.
     ///
     /// Examples
     /// --------
@@ -1328,7 +1365,7 @@ pub struct PyFeynmanDiagramSet {
 #[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyFeynmanDiagramSet {
-    /// Number of retained items in this shared sequence.
+    /// Number of items in this collection.
     ///
     /// Examples
     /// --------
@@ -1338,7 +1375,7 @@ impl PyFeynmanDiagramSet {
     fn __len__(&self) -> usize {
         self.inner.len()
     }
-    /// Access one retained item by index. Negative indices count from the end; invalid indices raise IndexError.
+    /// Return the item at ``index`` (supports negative indexing; raises ``IndexError`` if out of range).
     ///
     /// Examples
     /// --------
@@ -1356,7 +1393,7 @@ impl PyFeynmanDiagramSet {
         let i = PyDiagramSet::index(index, self.inner.len())?;
         Ok(self.inner.diagrams()[i].clone().into())
     }
-    /// Iterate the retained sequence without an eager Python list.
+    /// Iterate over the items in this collection.
     ///
     /// Examples
     /// --------
@@ -1369,7 +1406,7 @@ impl PyFeynmanDiagramSet {
             index: 0,
         }
     }
-    /// Shared sequence view of constructed diagrams, without an eager Python list.
+    /// All constructed diagrams in this set.
     ///
     /// Examples
     /// --------
@@ -1429,10 +1466,12 @@ impl PyFeynmanDiagramSet {
     /// selection : Selection
     ///     Selection policy; explicit empty inclusion retains no diagrams.
     /// run : Run | None
-    ///     Execution settings, cancellation, and progress callback for selection. Mutually
-    ///     exclusive with threads.
+    ///     Execution settings for the selection as one ``Run(...)`` object: worker threads,
+    ///     cancellation and progress display. None, the default, uses ``Run()``, or a ``Run``
+    ///     with the given thread limit when threads is passed. Cannot be combined with threads.
     /// threads : int | None
-    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///     Maximum number of worker threads, a positive integer; ``1`` runs serially. None, the
+    ///     default, uses one worker per available CPU core. Cannot be combined with run.
     ///
     /// Raises
     /// ------
@@ -1482,10 +1521,12 @@ impl PyFeynmanDiagramSet {
     ///     Numerator equivalence relation and comparison settings; a mode string means
     ///     ``Grouping(mode)`` with the default comparison settings.
     /// run : Run | None
-    ///     Execution settings, cancellation, and progress callback for grouping. Mutually
-    ///     exclusive with threads.
+    ///     Execution settings for the grouping as one ``Run(...)`` object: worker threads,
+    ///     cancellation and progress display. None, the default, uses ``Run()``, or a ``Run``
+    ///     with the given thread limit when threads is passed. Cannot be combined with threads.
     /// threads : int | None
-    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///     Maximum number of worker threads, a positive integer; ``1`` runs serially. None, the
+    ///     default, uses one worker per available CPU core. Cannot be combined with run.
     ///
     /// Raises
     /// ------
@@ -1521,7 +1562,7 @@ impl PyFeynmanDiagramSet {
             model: self.model.clone(),
         })
     }
-    /// Check that group masters, members, and weights obey native invariants; raise on inconsistency.
+    /// Check that the group masters, members and weights are consistent; raise on inconsistency.
     ///
     /// Examples
     /// --------
@@ -1551,13 +1592,18 @@ impl PyFeynmanDiagramSet {
     /// Parameters
     /// ----------
     /// options : AmplitudeOptions | None
-    ///     Lorentz dimension and additional real expressions. Mutually exclusive with
-    ///     dimension and real.
+    ///     Pre-built spacetime dimension and reality assumptions. Defaults to ``None``.
+    ///     Cannot be combined with ``dimension`` or ``real``.
     /// dimension : Expression | int | None
-    ///     Inline AmplitudeOptions field: Lorentz dimension; None keeps the default.
+    ///     Spacetime dimension for Lorentz indices: a non-negative integer such as ``4``, a
+    ///     symbol such as ``D`` for dimensional regularization, or an expression such as
+    ///     ``4 - 2*ep``. Defaults to ``None`` (uses ``4``). Cannot be combined with
+    ///     ``options``.
     /// real : sequence[Expression] | None
-    ///     Inline AmplitudeOptions field: additional expressions treated as real under
-    ///     complex conjugation.
+    ///     Additional expressions (such as masses or couplings) treated as real under
+    ///     complex conjugation, for example in ``Amplitude.squared()``. Physical momenta
+    ///     and parameters declared real in the model are always real. Defaults to ``None``.
+    ///     Cannot be combined with ``options``.
     ///
     /// Raises
     /// ------
@@ -1641,7 +1687,7 @@ impl PyFeynmanDiagramSet {
         )
     }
 
-    /// Display the constructed collection through its native notebook preview.
+    /// Display the constructed collection as a notebook preview.
     ///
     /// Examples
     /// --------
@@ -1739,7 +1785,7 @@ pub(super) fn amplitude_of(
         })
 }
 
-/// An owning iterator returned by iter(built); its backing result remains alive while the iterator is retained.
+/// Iterator over the Feynman diagrams in a ``FeynmanDiagramSet``.
 ///
 /// Examples
 /// --------
@@ -1771,7 +1817,7 @@ impl PyFeynmanDiagramIterator {
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
         slf
     }
-    /// Return the next retained item, or raise StopIteration at exhaustion.
+    /// Return the next item, or raise ``StopIteration`` when finished.
     ///
     /// Examples
     /// --------
@@ -1890,9 +1936,12 @@ impl PyRoutedSet {
     /// selection : Selection
     ///     Stable IDs, names, pins, vetoes and cuts to retain.
     /// run : Run | None
-    ///     Scheduling, cancellation and progress for selection. Mutually exclusive with threads.
+    ///     Execution settings for the selection as one ``Run(...)`` object: worker threads,
+    ///     cancellation and progress display. None, the default, uses ``Run()``, or a ``Run``
+    ///     with the given thread limit when threads is passed. Cannot be combined with threads.
     /// threads : int | None
-    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///     Maximum number of worker threads, a positive integer; ``1`` runs serially. None, the
+    ///     default, uses one worker per available CPU core. Cannot be combined with run.
     ///
     /// Raises
     /// ------
@@ -1922,8 +1971,8 @@ impl PyRoutedSet {
             model: Arc::clone(&self.model),
         })
     }
-    /// Apply the model's Feynman rules to the retained geometries: construct each Feynman
-    /// diagram with its numerator, using the settings passed to route(). The routed set remains
+    /// Apply the model's Feynman rules to each routed diagram to compute its numerator,
+    /// using the settings passed to ``route()``. The routed set remains
     /// reusable; the construction consumes an independent copy.
     ///
     /// Examples
@@ -1936,10 +1985,12 @@ impl PyRoutedSet {
     /// Parameters
     /// ----------
     /// run : Run | None
-    ///     Scheduling, cancellation and progress for numerator construction. Mutually
-    ///     exclusive with threads.
+    ///     Execution settings for the numerator construction as one ``Run(...)`` object: worker threads,
+    ///     cancellation and progress display. None, the default, uses ``Run()``, or a ``Run``
+    ///     with the given thread limit when threads is passed. Cannot be combined with threads.
     /// threads : int | None
-    ///     Shorthand for ``run=Run(threads=threads)``: positive native worker limit.
+    ///     Maximum number of worker threads, a positive integer; ``1`` runs serially. None, the
+    ///     default, uses one worker per available CPU core. Cannot be combined with run.
     ///
     /// Raises
     /// ------
@@ -2263,7 +2314,7 @@ impl PySignedRoutedDiagram {
             &facts,
         )
     }
-    /// Display the native drawing and its summary in the requested MIME types.
+    /// Display the drawing and its summary in the requested MIME types.
     ///
     /// Examples
     /// --------
@@ -2292,7 +2343,7 @@ impl PySignedRoutedDiagram {
         self.render(py, None, None)?
             ._repr_mimebundle_(py, filter.include, filter.exclude)
     }
-    /// Return Marimo MIME data for the native drawing.
+    /// Return Marimo MIME data for the drawing.
     ///
     /// Examples
     /// --------

@@ -66,8 +66,31 @@ impl PyFeynmanDiagram {
     ///
     /// Parameters
     /// ----------
-    /// kwargs : keyword arguments
-    ///     Arguments of ``sector_decomposition.sector_decompose`` after its input.
+    /// regulator : Expression
+    ///     Dimensional regulator symbol.
+    /// kinematics : Kinematics or None, optional
+    ///     Numerical external point retaining its symbolic tensor dimension.
+    /// dimension : Expression or None, optional
+    ///     Integration dimension; defaults to ``4 - 2*regulator``.
+    /// powers : mapping[int, int] or None, optional
+    ///     Positive propagator powers keyed by stable diagram edge ID.
+    /// numerator : None, optional
+    ///     Uses the diagram's numerator; explicit overrides are rejected.
+    /// scalar_values : mapping[Expression, Expression] or None, optional
+    ///     Explicit mass, coupling, and invariant substitutions.
+    /// auxiliary_momenta : sequence[Expression] or None, optional
+    ///     Additional external vector heads, such as polarizations.
+    /// measure_multiplier : Expression or None, optional
+    ///     Explicit multiplicative measure convention, applied once.
+    /// max_order : int, optional
+    ///     Largest signed epsilon power retained. Defaults to ``0``.
+    /// coefficient_expansion : str, optional
+    ///     Coefficient expansion convention (``"physical"`` or package convention).
+    /// observer : callable or None, optional
+    ///     Callback receiving generation events; returning ``False`` cancels at an event boundary.
+    /// progress : "auto", callable or None, optional
+    ///     Automatic marimo display unless ``observer`` is supplied; ``None`` disables it.
+    ///     A callable receives every generation event after ``observer`` and may return ``False`` to cancel.
     #[pyo3(signature = (**kwargs), text_signature = "($self, *, regulator, kinematics=None, dimension=None, powers=None, numerator=None, scalar_values=None, auxiliary_momenta=None, measure_multiplier=None, max_order=0, coefficient_expansion='physical', observer=None, progress='auto')")]
     fn sector_decompose(
         slf: PyRef<'_, Self>,
@@ -83,10 +106,8 @@ impl PyFeynmanDiagram {
 impl PyIntegralFamily {
     /// Generate Laurent integrands for an explicitly specified member of this family.
     ///
-    /// Forward to the host's registered ``hepkit.sector_decompose`` backend without changing
-    /// any Python values. Supply signed powers in native denominator order and an
-    /// already weighted scalar numerator. A completed family's auxiliary slots do
-    /// not implicitly acquire power one. The backend owns validation and algebra.
+    /// Supply signed propagator powers in denominator order and an already weighted scalar
+    /// numerator. Auxiliary slots in a completed family do not implicitly acquire power one.
     ///
     /// Examples
     /// --------
@@ -102,8 +123,31 @@ impl PyIntegralFamily {
     ///
     /// Parameters
     /// ----------
-    /// kwargs : keyword arguments
-    ///     Arguments of ``sector_decomposition.sector_decompose`` after its input.
+    /// regulator : Expression
+    ///     Dimensional regulator symbol.
+    /// kinematics : Kinematics or None, optional
+    ///     Explicit kinematic point; ``None`` uses the family's kinematics.
+    /// dimension : Expression or None, optional
+    ///     Integration dimension; defaults to ``4 - 2*regulator``.
+    /// powers : sequence[int] or None, optional
+    ///     Signed propagator powers in denominator order; zero omits a slot and negative values move it to the numerator.
+    /// numerator : Expression or None, optional
+    ///     Scalar numerator including explicit physical weights once.
+    /// scalar_values : mapping[Expression, Expression] or None, optional
+    ///     Explicit scalar substitutions applied consistently to the family.
+    /// auxiliary_momenta : sequence[Expression] or None, optional
+    ///     Additional external vector heads, such as polarizations.
+    /// measure_multiplier : Expression or None, optional
+    ///     Explicit multiplicative measure convention, applied once.
+    /// max_order : int, optional
+    ///     Largest signed epsilon power retained. Defaults to ``0``.
+    /// coefficient_expansion : str, optional
+    ///     Coefficient expansion convention (``"physical"`` or package convention).
+    /// observer : callable or None, optional
+    ///     Callback receiving generation events; returning ``False`` cancels at an event boundary.
+    /// progress : "auto", callable or None, optional
+    ///     Automatic marimo display unless ``observer`` is supplied; ``None`` disables it.
+    ///     A callable receives every generation event after ``observer`` and may return ``False`` to cancel.
     #[pyo3(signature = (**kwargs), text_signature = "($self, *, regulator, kinematics=None, dimension=None, powers=None, numerator=None, scalar_values=None, auxiliary_momenta=None, measure_multiplier=None, max_order=0, coefficient_expansion='physical', observer=None, progress='auto')")]
     fn sector_decompose(
         slf: PyRef<'_, Self>,
@@ -137,7 +181,7 @@ pyo3_stub_gen::inventory::submit! {
                 observer: typing.Optional[typing.Callable[[symbolica.community.hepkit.sector_decomposition.GenerationSnapshot], typing.Optional[bool]]] = None,
                 progress: typing.Union[typing.Literal["auto"], typing.Callable[[symbolica.community.hepkit.sector_decomposition.GenerationSnapshot], typing.Optional[bool]], None] = "auto",
             ) -> symbolica.community.hepkit.sector_decomposition.GeneratedIntegral:
-                """Generate Laurent integrands using the complete native diagram.
+                """Generate Laurent integrands using the complete diagram.
 
                 Examples
                 --------
@@ -177,12 +221,12 @@ pyo3_stub_gen::inventory::submit! {
                 max_order : int
                     Largest signed epsilon power retained.
                 coefficient_expansion : str
-                    Native physical or package coefficient convention.
+                    Coefficient expansion convention (``"physical"`` or package convention).
                 observer : callable or None
-                    Native generation events; False cancels at an event boundary.
+                    Callback receiving generation events; returning ``False`` cancels at an event boundary.
                 progress : "auto", callable or None
-                    Automatic marimo display unless observer is supplied; None disables it.
-                    A callable receives every native event after observer and may cancel.
+                    Automatic marimo display unless ``observer`` is supplied; ``None`` disables it.
+                    A callable receives every generation event after ``observer`` and may cancel.
                 """
 
         "#
@@ -214,7 +258,7 @@ pyo3_stub_gen::inventory::submit! {
 
                 Examples
                 --------
-                For a numerical family, with powers in native denominator order:
+                For a numerical family, with powers in denominator order:
 
                 >>> from symbolica import E, S
                 >>> from symbolica.community import hepkit as hep
@@ -245,12 +289,12 @@ pyo3_stub_gen::inventory::submit! {
                 max_order : int
                     Largest signed epsilon power retained.
                 coefficient_expansion : str
-                    Native physical or package coefficient convention.
+                    Coefficient expansion convention (``"physical"`` or package convention).
                 observer : callable or None
-                    Native generation events; False cancels at an event boundary.
+                    Callback receiving generation events; returning ``False`` cancels at an event boundary.
                 progress : "auto", callable or None
-                    Automatic marimo display unless observer is supplied; None disables it.
-                    A callable receives every native event after observer and may cancel.
+                    Automatic marimo display unless ``observer`` is supplied; ``None`` disables it.
+                    A callable receives every generation event after ``observer`` and may cancel.
                 """
         "#
     }
