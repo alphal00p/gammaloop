@@ -2491,7 +2491,8 @@ impl Model {
     }
 
     /// Vertex rules whose sorted incident particle signature equals `sorted_signature`,
-    /// in ascending rule-index order.
+    /// in ascending rule-index order. The list has the rules of every [`VertexRole`]; a caller
+    /// that means only tree rules has to leave the others out.
     #[must_use]
     pub fn vertex_rules_matching_signature(
         &self,
