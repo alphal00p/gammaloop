@@ -40,7 +40,7 @@ use idenso::tensor::{ContractSettings, SymbolicTensor};
 use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 use spenso::network::{library::symbolic::ETS, tags::SPENSO_TAG};
 use spenso::structure::CanonicalLayout;
-use spenso::structure::dimension::Dimension;
+use spenso::structure::dimension::{DIMENSION_SYMBOLS, Dimension};
 use spenso::{
     shadowing::TensorCollectFilter,
     structure::{
@@ -49,6 +49,7 @@ use spenso::{
         slot::IsAbstractSlot,
     },
 };
+use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use thiserror::Error;
 
@@ -405,16 +406,19 @@ pub struct TensorReducer {
 impl TensorReducer {
     /// Construct a reducer in `dimension` with no integrated vectors selected.
     ///
-    /// `dimension` must exactly match the dimension of every input
-    /// `spenso::mink(dimension,index)` slot, including native composite
-    /// dimensions such as `4 - 2*eps`. Thus generated four-dimensional
-    /// FeynKit rules use `4`, while a symbolic R-operation numerator whose
-    /// slots carry `D` uses `D`. Mixed high-rank projectors should retain a
-    /// symbolic dimension until after reduction: a fixed positive integer
-    /// dimension below half the tensor rank makes the universal metric basis
-    /// singular. The all-equal isotropic fast path remains available there.
-    /// A slice dimension such as `spenso::slice(D, 4, D - 4)` identifies its
-    /// slots exactly, while projector coefficients use its length `D - 4`.
+    /// `dimension` must exactly match the dimension of every indexed vector and
+    /// every scalar product, including native composite dimensions such as
+    /// `4 - 2*eps`; metrics and other tensors may have slots in other spaces.
+    /// Thus generated four-dimensional FeynKit rules use `4`, while a symbolic
+    /// R-operation numerator whose slots carry `D` uses `D`. Mixed high-rank
+    /// projectors should retain a symbolic dimension until after reduction: a
+    /// fixed positive integer dimension below half the tensor rank makes the
+    /// universal metric basis singular. The all-equal isotropic fast path
+    /// remains available there. A slice dimension such as
+    /// `spenso::slice(D, 4, D - 4)` identifies its slots exactly, while projector
+    /// coefficients use its length `D - 4`. If a fixed dimension or length is not
+    /// positive, an average over an even number of integrated vectors not
+    /// contracted with each other is refused.
     ///
     /// Fully contracted vacuum monomials with one repeated integrated vector
     /// additionally support even ranks through 32. General and external-basis
@@ -462,8 +466,12 @@ impl TensorReducer {
     /// Shared source admission normalizes index labels and keeps a composite
     /// dimension such as `4 - 2*eps` as its native slot dimension, so the
     /// vector is selected exactly where admitted tensors carry it.
+    /// A compact vector of another Minkowski dimension than the reducer's is refused.
+    /// A vector with an index selects nothing.
     pub fn with_integrated_vector(mut self, vector: Atom) -> Result<Self, TensorReductionError> {
         let vector = feynkit_graph::NumeratorInterface::admit(vector, None)?.into_expression();
+        // A vector of another space would select nothing. `reduce` checks the external ones.
+        self.compact_vector(vector.as_view())?;
         self.integrated_vectors.insert(vector);
         Ok(self)
     }
@@ -477,7 +485,8 @@ impl TensorReducer {
     /// auxiliary vector for a degenerate basis, such as one lightlike momentum.
     /// The resulting scalar products are left for integral-family reduction.
     /// External vectors take precedence over integrated-head selectors and are
-    /// admitted as for [`Self::with_integrated_vector`].
+    /// admitted as for [`Self::with_integrated_vector`]. [`Self::reduce`] checks
+    /// their labels for integrated vectors as it does the arguments of a function.
     pub fn with_external_vector(mut self, vector: Atom) -> Result<Self, TensorReductionError> {
         let vector = feynkit_graph::NumeratorInterface::admit(vector, None)?.into_expression();
         self.external_vectors.insert(vector);
@@ -555,6 +564,20 @@ impl TensorReducer {
     /// with more than two occurrences of one Minkowski index are rejected as
     /// ambiguous rather than silently dropping a contraction.
     ///
+    /// An integrated vector without an index inside another tensor, and any inside a function, an
+    /// exponent or a negative or fractional power, counts as a constant. So does one in a `dot`
+    /// whose operands are not both vectors without an index, and a fixed component such as
+    /// `K(1,spenso::cind(0))`. If its dimension or this reducer's is
+    /// a slice, it is refused there: with [`TensorReductionError::DimensionMismatch`] if the two
+    /// differ, else with [`TensorReductionError::UnaveragedIntegratedVector`]. In a function, an
+    /// exponent or such a power, only its `dot` with an integrated or a declared external vector
+    /// may stand then, which the average leaves unchanged. Without a slice there is no such check.
+    /// Give the vector an index first, for example with `SymbolicTensor::undo_shorthands`;
+    /// `BmhvSpaces::embed_in_full_space` of Idenso writes barred and hatted vectors through full
+    /// ones. Neither helps inside a function. If the source has a
+    /// sum with a Lorentz slot, even inside a function, every scalar product inside a function must
+    /// have this reducer's dimension too.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -597,6 +620,7 @@ impl TensorReducer {
         let normalized = normalized
             .to_dots()
             .map_err(|error| TensorReductionError::TensorAlgebra(error.to_string()))?;
+        self.refuse_split_momenta(normalized.expression().as_view())?;
         if Self::has_tensor_sum(normalized.expression().as_view()) {
             return self.reduce_blocks(&normalized, external.as_ref());
         }
@@ -670,6 +694,183 @@ impl TensorReducer {
         })
     }
 
+    /// Refuse an integrated vector that the average would miss, if its space or this reducer's is
+    /// a slice: one of another space, and one of the same space inside another factor, where it
+    /// would count as a constant.
+    fn refuse_split_momenta(&self, expression: AtomView<'_>) -> Result<(), TensorReductionError> {
+        if !self.may_split_momenta(expression) {
+            return Ok(());
+        }
+        self.refuse_unaveraged_momenta(expression, None)
+    }
+
+    /// [`Self::refuse_split_momenta`] for the labels of an external basis vector. The projector
+    /// multiplies the numerator by the basis after the check of the numerator itself.
+    fn refuse_split_labels(&self, vector: &Atom) -> Result<(), TensorReductionError> {
+        let vector = vector.as_view();
+        let AtomView::Fun(function) = vector else {
+            return Ok(());
+        };
+        if !self.may_split_momenta(vector) {
+            return Ok(());
+        }
+        function
+            .iter()
+            .try_for_each(|argument| self.refuse_unaveraged_momenta(argument, Some(vector)))
+    }
+
+    /// Whether this reducer's space is a slice, or `expression` has one.
+    fn may_split_momenta(&self, expression: AtomView<'_>) -> bool {
+        is_slice(self.dimension.as_view()) || expression.contains_symbol(DIMENSION_SYMBOLS.slice)
+    }
+
+    /// The recursion of [`Self::refuse_split_momenta`]. `factor` is the outermost function or
+    /// power with `expression` inside an argument, the exponent or the base of a power that is not
+    /// natural, or `None` if there is none.
+    fn refuse_unaveraged_momenta(
+        &self,
+        expression: AtomView<'_>,
+        factor: Option<AtomView<'_>>,
+    ) -> Result<(), TensorReductionError> {
+        let refuse = |vector: AtomView<'_>, factor: AtomView<'_>| {
+            Err(TensorReductionError::UnaveragedIntegratedVector {
+                vector: vector.to_owned(),
+                factor: factor.to_owned(),
+            })
+        };
+        match expression {
+            AtomView::Num(_) | AtomView::Var(_) => Ok(()),
+            AtomView::Add(_) | AtomView::Mul(_) => expression
+                .children()
+                .try_for_each(|child| self.refuse_unaveraged_momenta(child, factor)),
+            AtomView::Pow(power) => {
+                let inside = factor.or(Some(expression));
+                // The collector expands only natural powers and keeps others whole.
+                let is_natural = i64::try_from(power.get_exp()).is_ok_and(|exponent| exponent >= 0);
+                let base_factor = if is_natural { factor } else { inside };
+                self.refuse_unaveraged_momenta(power.get_base(), base_factor)?;
+                self.refuse_unaveraged_momenta(power.get_exp(), inside)
+            }
+            AtomView::Fun(function)
+                if function.get_symbol() == SPENSO_TAG.dot && function.get_nargs() == 2 =>
+            {
+                let [left, right] = [function.get(0), function.get(1)];
+                let ends = [
+                    (left, self.is_integrated_in_slice(left)?),
+                    (right, self.is_integrated_in_slice(right)?),
+                ];
+                let inside = factor.or(Some(expression));
+                for (end, is_integrated) in ends {
+                    match end {
+                        // The product below settles the vector itself, but not its labels.
+                        AtomView::Fun(vector) if is_integrated => vector
+                            .iter()
+                            .try_for_each(|label| self.refuse_unaveraged_momenta(label, inside))?,
+                        // A vector inside a sum, for example, is no end of this product.
+                        _ => self.refuse_unaveraged_momenta(end, inside)?,
+                    }
+                }
+                let Some((vector, _)) = ends.into_iter().find(|(_, is_integrated)| *is_integrated)
+                else {
+                    return Ok(());
+                };
+                let (Some(left), Some(right)) =
+                    (self.compact_vector(left)?, self.compact_vector(right)?)
+                else {
+                    // `parse_monomial` takes such a product for a constant.
+                    return refuse(vector, factor.unwrap_or(expression));
+                };
+                // The average rotates all integrated vectors together and keeps external ones.
+                let is_invariant = [left, right]
+                    .iter()
+                    .all(|end| self.is_integrated(end) || self.is_external(&end.compact));
+                match factor {
+                    Some(factor) if !is_invariant => refuse(vector, factor),
+                    _ => Ok(()),
+                }
+            }
+            AtomView::Fun(function) => {
+                // `parse_monomial` averages only what `indexed_vector` reads.
+                if self.is_integrated_in_slice(expression)?
+                    && (factor.is_some() || self.indexed_vector(expression)?.is_none())
+                {
+                    return refuse(expression, factor.unwrap_or(expression));
+                }
+                function.iter().try_for_each(|argument| {
+                    self.refuse_unaveraged_momenta(argument, factor.or(Some(expression)))
+                })
+            }
+        }
+    }
+
+    /// Whether `value` is an integrated vector in the slice that this reducer averages over. One
+    /// of another space is an error if either space is a slice. A fixed component such as
+    /// `K(1,cind(0))` counts as its vector, and so does any other call to an integrated head that
+    /// is no vector with one trailing slot.
+    fn is_integrated_in_slice(&self, value: AtomView<'_>) -> Result<bool, TensorReductionError> {
+        let AtomView::Fun(function) = value else {
+            return Ok(false);
+        };
+        let own_dimension = self.dimension.as_view();
+        let found = vector_dimension(value);
+        if !is_slice(own_dimension) && !found.is_some_and(is_slice) {
+            return Ok(false);
+        }
+        // Compare the arguments with the selectors. Rebuilding `value` with another slot would run
+        // the normalization of its head, which may return an integrated vector for a function
+        // that is none.
+        let is_named_in = |selectors: &BTreeSet<Atom>| {
+            selectors
+                .iter()
+                .any(|selector| self.has_labels_of(function, selector))
+        };
+        let has_integrated_head = self
+            .integrated_heads
+            .contains(function.get_symbol().get_name());
+        let arguments = function.iter().collect::<Vec<_>>();
+        let is_integrated = match arguments.split_last() {
+            Some((AtomView::Fun(_), labels)) if !labels.iter().any(contains_representation) => {
+                (has_integrated_head || is_named_in(&self.integrated_vectors))
+                    && !is_named_in(&self.external_vectors)
+            }
+            // Only a head selects a call that is no vector.
+            _ => has_integrated_head,
+        };
+        match found {
+            Some(found) if is_integrated && found != own_dimension => {
+                Err(TensorReductionError::DimensionMismatch {
+                    expected: self.dimension.clone(),
+                    found: found.to_owned(),
+                })
+            }
+            _ => Ok(is_integrated),
+        }
+    }
+
+    /// Whether `function` has the head and the labels of `selector`, a compact vector of this
+    /// reducer's space such as `K(1,mink(D))`. The last argument of `function` may differ.
+    fn has_labels_of(&self, function: FunView<'_>, selector: &Atom) -> bool {
+        let AtomView::Fun(selector) = selector.as_view() else {
+            return false;
+        };
+        if selector.get_symbol() != function.get_symbol()
+            || selector.get_nargs() != function.get_nargs()
+        {
+            return false;
+        }
+        let arguments = selector.iter().collect::<Vec<_>>();
+        // A selector with an index, `K(1,mink(D,mu))`, names no vector.
+        let Some((AtomView::Fun(representation), labels)) = arguments.split_last() else {
+            return false;
+        };
+        representation.get_nargs() == 1
+            && minkowski_dimension(representation.as_view()) == Some(self.dimension.as_view())
+            && function
+                .iter()
+                .zip(labels)
+                .all(|(argument, label)| argument == *label)
+    }
+
     fn parse_monomial(&self, term: AtomView<'_>) -> Result<TensorMonomial, TensorReductionError> {
         let factors = match term {
             AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
@@ -691,16 +892,11 @@ impl TensorReducer {
                 && function.get_symbol() == SPENSO_TAG.dot
                 && function.get_nargs() == 2
             {
-                // Reuse the indexed-vector parser solely to validate compact
-                // slots and classify the two endpoints. No dummy index enters
-                // the numerator: the contraction is already explicit in dot.
+                // Classify the two endpoints. No dummy index enters the
+                // numerator: the contraction is already explicit in dot.
                 let vectors = function
                     .iter()
-                    .map(|argument| {
-                        let compact = argument.to_owned();
-                        let indexed = indexed_vector(&compact, &Atom::Zero);
-                        self.indexed_vector(indexed.as_view())
-                    })
+                    .map(|argument| self.compact_vector(argument))
                     .collect::<Result<Vec<_>, _>>()?;
                 if let [Some(left), Some(right)] = vectors.as_slice() {
                     let pair = match (self.is_integrated(left), self.is_integrated(right)) {
@@ -732,7 +928,7 @@ impl TensorReducer {
                 }
             }
             if let AtomView::Pow(power) = factor
-                && let Some(vector) = self.indexed_vector(power.get_base())?
+                && let Some(indexed) = self.indexed_vector(power.get_base())?
             {
                 let exponent = i64::try_from(power.get_exp()).map_err(|_| {
                     TensorReductionError::InvalidVectorPower(power.get_exp().to_owned())
@@ -740,7 +936,7 @@ impl TensorReducer {
                 let exponent = usize::try_from(exponent).map_err(|_| {
                     TensorReductionError::InvalidVectorPower(power.get_exp().to_owned())
                 })?;
-                let integrated = self.is_integrated(&vector);
+                let integrated = self.is_integrated(&indexed.vector);
                 if exponent > MAX_ISOTROPIC_RANK {
                     return Err(TensorReductionError::UnsupportedRank {
                         rank: exponent,
@@ -761,11 +957,11 @@ impl TensorReducer {
                         });
                     }
                 }
-                indexed_vectors.extend(std::iter::repeat_n(vector, exponent));
+                indexed_vectors.extend(std::iter::repeat_n(indexed, exponent));
                 continue;
             }
-            if let Some(vector) = self.indexed_vector(factor)? {
-                if self.is_integrated(&vector) {
+            if let Some(indexed) = self.indexed_vector(factor)? {
+                if self.is_integrated(&indexed.vector) {
                     integrated_rank += 1;
                     if integrated_rank > MAX_ISOTROPIC_RANK {
                         return Err(TensorReductionError::UnsupportedRank {
@@ -774,7 +970,7 @@ impl TensorReducer {
                         });
                     }
                 }
-                indexed_vectors.push(vector);
+                indexed_vectors.push(indexed);
             } else {
                 let factor = factor.to_owned();
                 opaque_factors.push(factor.clone());
@@ -783,15 +979,18 @@ impl TensorReducer {
         }
 
         let mut by_slot: BTreeMap<Atom, IndexOccupants> = BTreeMap::new();
-        for vector in indexed_vectors {
+        for indexed in indexed_vectors {
+            let IndexedVector {
+                vector,
+                index,
+                slot,
+            } = indexed;
             let integrated = self.is_integrated(&vector);
-            let occupants = by_slot
-                .entry(vector.slot.clone())
-                .or_insert_with(|| IndexOccupants {
-                    index: vector.index.clone(),
-                    integrated: Vec::new(),
-                    outside: Vec::new(),
-                });
+            let occupants = by_slot.entry(slot).or_insert_with(|| IndexOccupants {
+                index,
+                integrated: Vec::new(),
+                outside: Vec::new(),
+            });
             if integrated {
                 occupants.integrated.push(vector.compact);
             } else {
@@ -857,7 +1056,7 @@ impl TensorReducer {
         Ok(monomial)
     }
 
-    fn is_integrated(&self, vector: &IndexedVector) -> bool {
+    fn is_integrated(&self, vector: &CompactVector) -> bool {
         !self.is_external(&vector.compact)
             && (self.integrated_heads.contains(vector.head.get_name())
                 || self.integrated_vectors.contains(&vector.compact))
@@ -867,6 +1066,23 @@ impl TensorReducer {
         self.external_vectors.contains(compact)
     }
 
+    /// Parse a vector without an index, such as an operand of `dot`. One with an index is `None`.
+    ///
+    /// This builds no function: normalization may rewrite the same vector once it has an index.
+    fn compact_vector(
+        &self,
+        vector: AtomView<'_>,
+    ) -> Result<Option<CompactVector>, TensorReductionError> {
+        let AtomView::Fun(function) = vector else {
+            return Ok(None);
+        };
+        let representation = self.vector_representation(function, 1)?;
+        Ok(representation.map(|_| CompactVector {
+            head: function.get_symbol(),
+            compact: vector.to_owned(),
+        }))
+    }
+
     fn indexed_vector(
         &self,
         factor: AtomView<'_>,
@@ -874,47 +1090,58 @@ impl TensorReducer {
         let AtomView::Fun(function) = factor else {
             return Ok(None);
         };
-        let arguments = function.iter().collect::<Vec<_>>();
-        let Some(AtomView::Fun(representation)) = arguments.last() else {
+        let Some(representation) = self.vector_representation(function, 2)? else {
             return Ok(None);
         };
-        if representation.get_symbol().get_namespace() != "spenso"
-            || representation.get_symbol().get_stripped_name() != "mink"
-            || representation.get_nargs() != 2
-        {
-            return Ok(None);
-        }
-        if arguments[..arguments.len() - 1]
-            .iter()
-            .any(|argument| contains_representation(argument))
-        {
-            return Ok(None);
-        }
-        let representation_arguments = representation.iter().collect::<Vec<_>>();
-        if representation_arguments[0] != self.dimension.as_view() {
-            return Err(TensorReductionError::DimensionMismatch {
-                expected: self.dimension.clone(),
-                found: representation_arguments[0].to_owned(),
-            });
-        }
-
         let compact_representation = FunctionBuilder::new(representation.get_symbol())
-            .add_arg(representation_arguments[0])
+            .add_arg(representation.get(0))
             .finish();
-        let compact = arguments[..arguments.len() - 1]
+        let compact = function
             .iter()
+            .take(function.get_nargs() - 1)
             .fold(
                 FunctionBuilder::new(function.get_symbol()),
-                |builder, argument| builder.add_arg(*argument),
+                |builder, argument| builder.add_arg(argument),
             )
             .add_arg(compact_representation)
             .finish();
         Ok(Some(IndexedVector {
-            head: function.get_symbol(),
-            compact,
-            index: representation_arguments[1].to_owned(),
+            vector: CompactVector {
+                head: function.get_symbol(),
+                compact,
+            },
+            index: representation.get(1).to_owned(),
             slot: representation.as_view().to_owned(),
         }))
+    }
+
+    /// The trailing `mink` of `function`, if it has `argument_count` arguments and no other
+    /// argument is a representation. One argument is the dimension in `K(1,mink(D))`, and the
+    /// second is the index in `K(1,mink(D,index))`. Another dimension than this reducer's is an
+    /// error.
+    fn vector_representation<'a>(
+        &self,
+        function: FunView<'a>,
+        argument_count: usize,
+    ) -> Result<Option<FunView<'a>>, TensorReductionError> {
+        let arguments = function.iter().collect::<Vec<_>>();
+        let Some((AtomView::Fun(representation), labels)) = arguments.split_last() else {
+            return Ok(None);
+        };
+        if representation.get_symbol() != Minkowski::selfless_symbol()
+            || representation.get_nargs() != argument_count
+            || labels.iter().any(contains_representation)
+        {
+            return Ok(None);
+        }
+        let dimension = representation.get(0);
+        if dimension != self.dimension.as_view() {
+            return Err(TensorReductionError::DimensionMismatch {
+                expected: self.dimension.clone(),
+                found: dimension.to_owned(),
+            });
+        }
+        Ok(Some(*representation))
     }
 
     fn reduce_monomial(
@@ -1362,6 +1589,12 @@ pub enum TensorReductionError {
     /// A selected vector used a Lorentz dimension different from the reducer.
     #[error("Minkowski slot has dimension {found}, expected {expected}")]
     DimensionMismatch { expected: Atom, found: Atom },
+    /// A selected vector in a slice stands inside another factor, without an index or as a fixed
+    /// component, where the average would take it for a constant.
+    #[error(
+        "the integrated vector {vector} is not averaged in {factor}; write it as a factor with an index"
+    )]
+    UnaveragedIntegratedVector { vector: Atom, factor: Atom },
     /// Tensor factors carrying Minkowski indices must have a non-negative
     /// integer exponent.
     #[error("tensor factor has unsupported exponent {0}")]
@@ -1454,9 +1687,14 @@ impl From<OrbitProjectorError> for TensorReductionError {
 }
 
 #[derive(Clone, Debug)]
-struct IndexedVector {
+struct CompactVector {
     head: Symbol,
     compact: Atom,
+}
+
+#[derive(Clone, Debug)]
+struct IndexedVector {
+    vector: CompactVector,
     index: Atom,
     slot: Atom,
 }
@@ -1494,42 +1732,43 @@ fn contains_representation(argument: &AtomView<'_>) -> bool {
     matches!(argument, AtomView::Fun(function) if function.get_symbol().has_tag(&SPENSO_TAG.representation))
 }
 
-fn compact_minkowski_dimension(compact: &Atom) -> Option<Atom> {
-    let AtomView::Fun(function) = compact.as_view() else {
+fn is_slice(dimension: AtomView<'_>) -> bool {
+    matches!(Dimension::try_from(dimension), Ok(Dimension::Slice(_)))
+}
+
+/// The dimension in `mink(D)` or `mink(D,index)`.
+fn minkowski_dimension(representation: AtomView<'_>) -> Option<AtomView<'_>> {
+    let AtomView::Fun(function) = representation else {
         return None;
     };
-    let Some(AtomView::Fun(representation)) = function.iter().last() else {
-        return None;
-    };
-    (representation.get_symbol() == Minkowski::selfless_symbol() && representation.get_nargs() == 1)
-        .then(|| representation.iter().next().map(|arg| arg.to_owned()))
+    (function.get_symbol() == Minkowski::selfless_symbol())
+        .then(|| function.iter().next())
         .flatten()
 }
 
-fn slot_minkowski_dimension(slot: &Atom) -> Option<Atom> {
-    let AtomView::Fun(representation) = slot.as_view() else {
+/// The dimension of a vector such as `K(1,mink(D))`, whose last argument is its representation.
+fn vector_dimension(vector: AtomView<'_>) -> Option<AtomView<'_>> {
+    let AtomView::Fun(function) = vector else {
         return None;
     };
-    (representation.get_symbol() == Minkowski::selfless_symbol() && representation.get_nargs() == 2)
-        .then(|| representation.iter().next().map(|arg| arg.to_owned()))
-        .flatten()
+    function.iter().last().and_then(minkowski_dimension)
 }
 
 fn ensure_uniform_minkowski_representation(
     monomial: &TensorMonomial,
 ) -> Result<(), TensorReductionError> {
-    let mut expected: Option<Atom> = None;
+    let mut expected: Option<AtomView<'_>> = None;
     for dimension in monomial
         .integrated
         .iter()
-        .filter_map(compact_minkowski_dimension)
+        .filter_map(|vector| vector_dimension(vector.as_view()))
         .chain(monomial.outside.iter().filter_map(|outside| match outside {
-            Outside::Vector(vector) => compact_minkowski_dimension(vector),
-            Outside::Index { slot } => slot_minkowski_dimension(slot),
+            Outside::Vector(vector) => vector_dimension(vector.as_view()),
+            Outside::Index { slot } => minkowski_dimension(slot.as_view()),
         }))
     {
-        if let Some(expected) = &expected {
-            if *expected != dimension {
+        if let Some(expected) = expected {
+            if expected != dimension {
                 return Err(TensorReductionError::TensorAlgebra(format!(
                     "projected Minkowski sector mixes incompatible dimension representations `{expected}` and `{dimension}`"
                 )));
@@ -1634,6 +1873,7 @@ fn contains_metric_pair(
         .any(|child| contains_metric_pair(child, dimension, left, right))
 }
 
+#[cfg(test)]
 fn indexed_vector(compact: &Atom, index: &Atom) -> Atom {
     let AtomView::Fun(function) = compact.as_view() else {
         return compact.clone();
@@ -2026,13 +2266,16 @@ mod tests {
     use crate::CosetType;
     use feynkit_graph::{DiagramEdge, DiagramVertex, FeynmanDiagramBuilder, NumeratorInterface};
     use feynkit_model::Model;
+    use idenso::dirac::{AGS, BmhvSpaces};
+    use idenso::epsilon;
     use idenso::representations::Bispinor;
     use idenso::shorthands::UndoShorthands;
-    use spenso::structure::abstract_index::AbstractIndex;
+    use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
     use spenso::structure::dimension::Dimension;
     use spenso::structure::representation::RepName;
     use spenso::{tensor_symbol, vector_symbol};
-    use symbolica::symbol;
+    use std::sync::{Arc, Mutex};
+    use symbolica::{function, symbol};
 
     fn vectors() -> (Symbol, Symbol, Symbol, Symbol) {
         (
@@ -2041,6 +2284,12 @@ mod tests {
             vector_symbol!("feynkit_tensor_test::p"),
             vector_symbol!("feynkit_tensor_test::r"),
         )
+    }
+
+    /// The barred and hatted subspaces of the Lorentz dimension.
+    fn lorentz_spaces() -> BmhvSpaces {
+        let hat_dimension = symbol!("feynkit_tensor_test::dim_hat");
+        BmhvSpaces::new(symbols::dimension(), hat_dimension).unwrap()
     }
 
     fn compact(head: Symbol, label: i64, dimension: &Atom) -> Atom {
@@ -3309,6 +3558,858 @@ mod tests {
             reducer.parse_monomial(wrong_dimension.as_view()),
             Err(TensorReductionError::DimensionMismatch { .. })
         ));
+    }
+
+    /// A momentum in a barred or hatted slot needs an explicit embedding first.
+    #[test]
+    fn momenta_with_split_indices_are_refused() {
+        let (symbol, _, _, _) = vectors();
+        let spaces = lorentz_spaces();
+        let dimension = Atom::var(spaces.full());
+        let reducer = TensorReducer::new(dimension.clone()).with_integrated_head(symbol);
+        for space in [spaces.bar_rep(), spaces.hat_rep()] {
+            let split = |index: i64| space.to_symbolic([Atom::num(index)]);
+            let vector = |index| symbol.call((1, split(index)));
+            let k = compact(symbol, 1, &space.dim.to_symbolic());
+            for input in [vector(1) * vector(2), dot(&k, &k)] {
+                let source = reducer.admit(input).unwrap();
+                assert!(matches!(
+                    reducer.reduce(&source),
+                    Err(TensorReductionError::DimensionMismatch { .. })
+                ));
+            }
+            let embedded = |full: i64, index| {
+                let full = Atom::num(full);
+                let slot = minkowski_slot(&dimension, &full);
+                indexed(symbol, 1, &dimension, &full) * function!(ETS.proj, slot, split(index))
+            };
+            let source = reducer.admit(embedded(3, 1) * embedded(4, 2)).unwrap();
+            let reduced = reducer.reduce(&source).unwrap().expression().unwrap();
+            let reduced = reduced.contract(ContractSettings::default()).unwrap();
+            // k^mu k^nu -> k^2 g^(mu nu) / d, with both indices in the subspace.
+            let k = compact(symbol, 1, &dimension);
+            let expected = dot(&k, &k) * function!(ETS.metric, split(1), split(2)) / &dimension;
+            let difference = (reduced.expression() - &expected).together();
+            assert!(difference.is_zero(), "{difference}");
+
+            // A reducer in the subspace itself divides by the number of its dimensions.
+            let subspace = space.dim.to_symbolic();
+            let reducer = TensorReducer::new(subspace.clone()).with_integrated_head(symbol);
+            let source = reducer.admit(vector(1) * vector(2)).unwrap();
+            let reduced = reducer.reduce(&source).unwrap().expression().unwrap();
+            let k = compact(symbol, 1, &subspace);
+            let size = space.dim.size().to_symbolic();
+            let expected = dot(&k, &k) * function!(ETS.metric, split(1), split(2)) / size;
+            let difference = (reduced.expression() - &expected).together();
+            assert!(difference.is_zero(), "{difference}");
+        }
+    }
+
+    /// A metric does not depend on the loop momentum. Only one of the reducer's own space takes
+    /// part in the average.
+    #[test]
+    fn metrics_of_another_space_stay_outside_the_average() {
+        let (symbol, _, _, _) = vectors();
+        let spaces = lorentz_spaces();
+        let full = Atom::var(spaces.full());
+        let metric = |space: &Atom, i, j| metric(space, &Atom::num(i), &Atom::num(j));
+        let square = |space: &Atom| {
+            let k = compact(symbol, 1, space);
+            dot(&k, &k)
+        };
+        let assert_reduces = |space: &Atom, input: Atom, expected: &Atom| {
+            let reducer = TensorReducer::new(space.clone()).with_integrated_head(symbol);
+            let source = reducer.admit(input).unwrap();
+            let result = reducer.reduce(&source).unwrap().expression().unwrap();
+            let difference = (result.expression() - expected).together();
+            assert!(difference.is_zero(), "{difference}");
+        };
+        let sum = square(&full) + 1;
+        let own = metric(&full, 1, 2) * &sum;
+        assert_reduces(&full, own.clone(), &own);
+        for space in [spaces.bar_dim(), spaces.hat_dim(), Dimension::Concrete(4)] {
+            let space = space.to_symbolic();
+            let other = metric(&space, 1, 2);
+            // The other way round, the reducer works in the smaller space.
+            let reverse = metric(&full, 1, 2) * (square(&space) + 1);
+            for (space, input) in [
+                (&full, &other * &sum),
+                (&full, &other * metric(&space, 3, 4) * &sum),
+                (&space, reverse),
+            ] {
+                assert_reduces(space, input.clone(), &input);
+            }
+            // Beside two open loop momenta: k^mu k^nu -> k^2 g^(mu nu) / d.
+            let vector = |index: i64| indexed(symbol, 1, &full, &Atom::num(index));
+            let input = &other * vector(3) * vector(4) * &sum;
+            let expected = &other * metric(&full, 3, 4) * square(&full) * &sum / &full;
+            assert_reduces(&full, input, &expected);
+            // The same inputs multiplied out, where each term has the metric as its own factor.
+            let open = &other * vector(3) * vector(4);
+            for (input, expected) in [
+                (&other + &other * square(&full), &other * &sum),
+                (&open + &open * square(&full), expected),
+            ] {
+                let source = TensorReducer::new(full.clone()).admit(input.clone());
+                assert!(matches!(
+                    source.unwrap().expression().as_view(),
+                    AtomView::Add(_)
+                ));
+                assert_reduces(&full, input, &expected);
+            }
+        }
+    }
+
+    /// The barred or hatted part of a vacuum polarization, `Π(μ,a) Π(ν,b) k(a) k(b) + g(μ,ν) (m² - k²)`.
+    /// In a sum the contraction absorbs the embeddings before the average, and the reducer refuses
+    /// the split momenta. Its terms are therefore reduced one by one.
+    #[test]
+    fn a_split_vacuum_polarization_is_reduced_term_by_term() {
+        let (symbol, _, _, _) = vectors();
+        let spaces = lorentz_spaces();
+        let full = Atom::var(spaces.full());
+        let mass = Atom::var(symbol!("feynkit_tensor_test::m")).pow(2);
+        let k = compact(symbol, 1, &full);
+        let square = dot(&k, &k);
+        let reducer = TensorReducer::new(full.clone()).with_integrated_head(symbol);
+        let reduce = |input: Atom| {
+            let source = reducer.admit(input).unwrap();
+            let reduced = reducer.reduce(&source)?.expression()?;
+            let closed = reduced.contract(ContractSettings::default())?;
+            Ok::<_, TensorReductionError>(closed.into_expression())
+        };
+        for space in [spaces.bar_rep(), spaces.hat_rep()] {
+            let slot = |index: i64| space.to_symbolic([Atom::num(index)]);
+            let embedded = |open: i64, summed: i64| {
+                let summed = Atom::num(summed);
+                let embedding = function!(ETS.proj, slot(open), minkowski_slot(&full, &summed));
+                embedding * indexed(symbol, 1, &full, &summed)
+            };
+            let metric = function!(ETS.metric, slot(1), slot(2));
+            let first = embedded(1, 5) * embedded(2, 6);
+            let second = &metric * (&mass - &square);
+            let whole = &first + &second;
+            assert!(matches!(
+                reduce(whole.clone()),
+                Err(TensorReductionError::DimensionMismatch { .. })
+            ));
+            let expanded = whole.expand();
+            let AtomView::Add(sum) = expanded.as_view() else {
+                panic!("three terms");
+            };
+            let expected = metric * (&square / &full + &mass - &square);
+            for terms in [
+                vec![first, second],
+                sum.iter().map(|term| term.to_owned()).collect(),
+            ] {
+                let result = terms.into_iter().map(|term| reduce(term).unwrap());
+                let difference = (result.sum::<Atom>() - &expected).expand();
+                assert!(difference.is_zero(), "{difference}");
+            }
+        }
+    }
+
+    /// A space without components has no average. In one with few components, equal loop momenta
+    /// have.
+    #[test]
+    fn a_space_without_components_is_refused() {
+        let (k, q, p, _) = vectors();
+        let subspace = |length: usize| Dimension::Concrete(8).slice(4, length).unwrap();
+        let reduce = |space: &Atom, input: Atom| {
+            let reducer = TensorReducer::new(space.clone())
+                .with_integrated_head(k)
+                .with_integrated_head(q);
+            let source = reducer.admit(input).unwrap();
+            Ok::<_, TensorReductionError>(reducer.reduce(&source)?.expression()?.into_expression())
+        };
+        let vectors = |space: &Atom, count: i64| {
+            Atom::product((1..=count).map(|index| indexed(k, 1, space, &Atom::num(index))))
+        };
+        for space in [subspace(0).to_symbolic(), Atom::Zero] {
+            let [kc, qc, pc] = [k, q, p].map(|head| compact(head, 1, &space));
+            for input in [vectors(&space, 2), dot(&kc, &pc) * dot(&qc, &pc)] {
+                assert!(matches!(
+                    reduce(&space, input),
+                    Err(TensorReductionError::Weingarten(
+                        WeingartenError::NonPositiveDimension { rank: 2, .. }
+                    ))
+                ));
+            }
+        }
+        // Four equal momenta: each of the three pairings by 1 / (n (n + 2)).
+        for (length, denominator) in [(1, 3), (2, 8)] {
+            let space = subspace(length).to_symbolic();
+            let kc = compact(k, 1, &space);
+            let metric = |i, j| metric(&space, &Atom::num(i), &Atom::num(j));
+            let pairings = metric(1, 2) * metric(3, 4)
+                + metric(1, 3) * metric(2, 4)
+                + metric(1, 4) * metric(2, 3);
+            let expected = dot(&kc, &kc).pow(2) * pairings / denominator;
+            let result = reduce(&space, vectors(&space, 4)).unwrap();
+            assert!((result - expected).together().is_zero());
+        }
+    }
+
+    /// A loop momentum inside another tensor or a function counts as a constant. One of another space
+    /// is refused there if either space is a slice.
+    #[test]
+    fn split_momenta_inside_other_factors_are_refused() {
+        let (symbol, _, external, _) = vectors();
+        let spaces = lorentz_spaces();
+        let full = Atom::var(spaces.full());
+        let scalar = symbol!("feynkit_tensor_test::form_factor"; Scalar);
+        let plain = symbol!("feynkit_tensor_test::plain_factor");
+        let slot = |space: &Atom, index: i64| minkowski_slot(space, &Atom::num(index));
+        let vector = |space: &Atom, index: i64| indexed(symbol, 1, space, &Atom::num(index));
+        let slash = |momentum: Atom| {
+            let [i, j] = [11, 12].map(|i| Bispinor {}.to_symbolic([Atom::num(4), Atom::num(i)]));
+            function!(AGS.gamma, i, j, momentum)
+        };
+        let reduce = |space: &Atom, basis: Option<&Atom>, input: Atom| {
+            let mut reducer = TensorReducer::new(space.clone()).with_integrated_head(symbol);
+            if let Some(vector) = basis {
+                reducer = reducer.with_external_vector(vector.clone()).unwrap();
+            }
+            let source = reducer.admit(input).unwrap();
+            Ok::<_, TensorReductionError>(reducer.reduce(&source)?.expression()?.into_expression())
+        };
+        let bar = spaces.bar_dim().to_symbolic();
+        let axes = [1, 2, 3].map(|index| slot(&bar, index));
+        let epsilon = epsilon::epsilon(axes.iter().chain([&compact(symbol, 1, &bar)]));
+        let mut refused = vec![(&full, epsilon * vector(&full, 4))];
+        let k = compact(symbol, 1, &full);
+        let sum = dot(&k, &k) + 1;
+        let split = [bar.clone(), spaces.hat_dim().to_symbolic()];
+        for space in &split {
+            let k = compact(symbol, 1, space);
+            let embedding = function!(ETS.proj, slot(&full, 1), &k);
+            let pair = vector(&full, 1) * vector(&full, 2);
+            refused.extend([
+                (&full, embedding * vector(&full, 2)),
+                (&full, slash(k.clone())),
+                (&full, slash(k.clone()) * vector(&full, 2)),
+                (&full, slash(k.clone()) * vector(&full, 2) * &sum),
+                (&full, scalar.call((dot(&k, &k),)) * &pair),
+                (&full, plain.call((dot(&k, &k),)) * pair),
+                // The full momentum, where the reducer works in the subspace.
+                (space, slash(compact(symbol, 1, &full)) * vector(space, 1)),
+                // And one of `mink(4)`.
+                (
+                    space,
+                    slash(compact(symbol, 1, &Atom::num(4))) * vector(space, 1),
+                ),
+            ]);
+        }
+        for (space, input) in refused {
+            let outcome = reduce(space, None, input.clone());
+            let mismatch = matches!(outcome, Err(TensorReductionError::DimensionMismatch { .. }));
+            assert!(mismatch, "{input}: {outcome:?}");
+        }
+        // Momenta that are not averaged may stand there, and so may, without a subspace, any other.
+        let four = compact(symbol, 1, &Atom::num(4));
+        let average = dot(&k, &k) * metric(&full, &Atom::num(1), &Atom::num(2)) / &full;
+        let mut spectators = vec![scalar.call((dot(&four, &four),))];
+        for space in &split {
+            spectators.push(slash(compact(external, 1, space)));
+            // An external vector stays one under a selected head.
+            let p = compact(symbol, 5, &full);
+            let embedding = function!(ETS.proj, slot(&full, 1), compact(symbol, 5, space));
+            let along = indexed(symbol, 5, &full, &Atom::num(2)) * dot(&k, &p) / dot(&p, &p);
+            let result = reduce(&full, Some(&p), &embedding * vector(&full, 2)).unwrap();
+            assert!((result - embedding * along).together().is_zero());
+        }
+        for spectator in spectators {
+            let input = &spectator * vector(&full, 1) * vector(&full, 2);
+            let result = reduce(&full, None, input).unwrap();
+            assert!((result - spectator * &average).together().is_zero());
+        }
+    }
+
+    /// A reducer in a slice averages its own loop momentum only as a factor with an index or in a
+    /// scalar product. Elsewhere the momentum would count as a constant: a slash `γ(k)` times
+    /// `k(μ)` would have odd rank and vanish, instead of giving `k² γ(μ) / 4`.
+    #[test]
+    fn momenta_of_a_slice_inside_other_factors_are_refused() {
+        let (k, q, p, r) = vectors();
+        let space = Dimension::from(symbols::dimension()).slice(0, 4).unwrap();
+        let space = space.to_symbolic();
+        let scalar = symbol!("feynkit_tensor_test::form_factor"; Scalar);
+        let plain = symbol!("feynkit_tensor_test::plain_factor");
+        let base = Atom::var(symbol!("feynkit_tensor_test::base"));
+        let reducer = TensorReducer::new(space.clone())
+            .with_integrated_head(k)
+            .with_integrated_head(q);
+        let reduce = |input: Atom| {
+            let source = reducer.admit(input).unwrap();
+            let reduced = reducer.reduce(&source)?.expression()?;
+            let closed = reduced.contract(ContractSettings::default())?;
+            Ok::<_, TensorReductionError>(closed.into_expression())
+        };
+        let slot = |index: i64| minkowski_slot(&space, &Atom::num(index));
+        let vector = |index: i64| indexed(k, 1, &space, &Atom::num(index));
+        let slash = |momentum: Atom| {
+            let [i, j] = [11, 12].map(|i| Bispinor {}.to_symbolic([Atom::num(4), Atom::num(i)]));
+            function!(AGS.gamma, i, j, momentum)
+        };
+        let [kc, qc, pc, rc] = [k, q, p, r].map(|head| compact(head, 1, &space));
+        let square = dot(&kc, &kc);
+        let axes = [1, 2, 3].map(slot);
+        let full = minkowski_slot(&Atom::var(symbols::dimension()), &Atom::num(5));
+        let pair = vector(1) * vector(2);
+        for input in [
+            slash(kc.clone()),
+            slash(kc.clone()) * vector(1),
+            slash(kc.clone()) * vector(1) * (&square + 1),
+            epsilon::epsilon(axes.iter().chain([&kc])) * vector(4),
+            function!(ETS.proj, full, &kc) * vector(1),
+            scalar.call((dot(&kc, &pc),)) * &pair,
+            plain.call((dot(&kc, &pc),)) * &pair,
+            scalar.call((scalar.call((dot(&kc, &pc),)) + &square,)) * &pair,
+            base.pow(dot(&kc, &pc)) * &pair,
+            (dot(&kc, &pc) + 1).pow(-1) * &pair,
+            (dot(&kc, &pc) + 1).pow(Atom::num((1, 2))) * &pair,
+            (dot(&kc, &pc) * dot(&kc, &rc)).pow(Atom::num((1, 2))),
+            (dot(&kc, &pc) * dot(&kc, &rc)).pow(Atom::num((1, 2))) * &pair,
+            (dot(&kc, &pc) * &square).pow(&base) * &pair,
+            dot(&kc, &pc).pow(-1) * &pair,
+        ] {
+            let outcome = reduce(input.clone());
+            assert!(
+                matches!(
+                    &outcome,
+                    Err(TensorReductionError::UnaveragedIntegratedVector { vector, .. })
+                        if *vector == kc
+                ),
+                "{input}: {outcome:?}"
+            );
+        }
+        // With an index the slash is averaged.
+        let gamma = |index: i64| slash(slot(index));
+        let result = reduce(gamma(3) * vector(3) * vector(1)).unwrap();
+        assert!((result - gamma(1) * &square / 4).together().is_zero());
+        // Rotations keep products of integrated momenta, and move no other momentum.
+        let average = &square * metric(&space, &Atom::num(1), &Atom::num(2)) / 4;
+        for spectator in [
+            scalar.call((square.clone(),)),
+            scalar.call((dot(&kc, &qc),)),
+            (&square + 1).pow(-1),
+            square.pow(-1),
+            square.pow(Atom::num((1, 2))),
+            (&square * dot(&kc, &qc)).pow(Atom::num((1, 2))),
+            scalar.call((dot(&pc, &pc),)),
+            slash(pc),
+        ] {
+            let result = reduce(&spectator * &pair).unwrap();
+            assert!((result - spectator * &average).together().is_zero());
+        }
+    }
+
+    /// The average keeps the components along declared external vectors, so a scalar product with
+    /// one may stand in a function or in any power.
+    #[test]
+    fn products_with_external_vectors_may_stand_inside_other_factors() {
+        let (k, _, p, r) = vectors();
+        let space = Dimension::from(symbols::dimension()).slice(0, 4).unwrap();
+        let space = space.to_symbolic();
+        let scalar = symbol!("feynkit_tensor_test::form_factor"; Scalar);
+        let mass = Atom::var(symbol!("feynkit_tensor_test::m")).pow(2);
+        let [kc, pc, rc] = [k, p, r].map(|head| compact(head, 1, &space));
+        let reduce = |basis: &[&Atom], input: Atom| {
+            let reducer = TensorReducer::new(space.clone()).with_integrated_head(k);
+            let reducer = basis.iter().try_fold(reducer, |reducer, vector| {
+                reducer.with_external_vector((*vector).clone())
+            })?;
+            let reduced = reducer.reduce(&reducer.admit(input)?)?.expression()?;
+            Ok::<_, TensorReductionError>(reduced.into_expression())
+        };
+        let vector = |head, index: i64| indexed(head, 1, &space, &Atom::num(index));
+        let pair = vector(k, 1) * vector(k, 2);
+        let (square, along, norm) = (dot(&kc, &kc), dot(&kc, &pc), dot(&pc, &pc));
+        // One external direction leaves three transverse coordinates.
+        let pp = vector(p, 1) * vector(p, 2);
+        let transverse = metric(&space, &Atom::num(1), &Atom::num(2)) - &pp / &norm;
+        let average =
+            (&square - along.pow(2) / &norm) * transverse / 3 + along.pow(2) * pp / norm.pow(2);
+        let root = (&along * dot(&kc, &rc)).pow(Atom::num((1, 2)));
+        let both = reduce(&[&pc, &rc], pair.clone()).unwrap();
+        let one: &[&Atom] = &[&pc];
+        for (basis, spectator, average) in [
+            (one, scalar.call((along.clone(),)), &average),
+            (one, (&along - &mass).pow(-1), &average),
+            (one, along.pow(-1), &average),
+            (&[&pc, &rc], root.clone(), &both),
+        ] {
+            assert_eq!(reduce(basis, spectator.clone()).unwrap(), spectator);
+            let result = reduce(basis, &spectator * &pair).unwrap();
+            let difference = (result - &spectator * average).together();
+            assert!(difference.is_zero(), "{spectator}: {difference}");
+            // Each vector must be declared.
+            for input in [spectator.clone(), &spectator * &pair] {
+                let outcome = reduce(&basis[1..], input.clone());
+                assert!(
+                    matches!(
+                        &outcome,
+                        Err(TensorReductionError::UnaveragedIntegratedVector { vector, .. })
+                            if *vector == kc
+                    ),
+                    "{input}: {outcome:?}"
+                );
+            }
+        }
+    }
+
+    /// The average reads a scalar product of two vectors without an index. Any other would count
+    /// as a constant, and `dot(k(i), p(i)) k(j)` would vanish instead of giving `k² p(j) / 4`.
+    #[test]
+    fn scalar_products_of_other_operands_are_refused() {
+        let (k, q, p, _) = vectors();
+        let space = Dimension::from(symbols::dimension()).slice(0, 4).unwrap();
+        let space = space.to_symbolic();
+        let reducer = TensorReducer::new(space.clone())
+            .with_integrated_head(k)
+            .with_integrated_head(q);
+        let reduce = |input: Atom| {
+            let reduced = reducer.reduce(&reducer.admit(input)?)?.expression()?;
+            Ok::<_, TensorReductionError>(reduced.into_expression())
+        };
+        let vector = |head, index: i64| indexed(head, 1, &space, &Atom::num(index));
+        let [kc, qc, pc] = [k, q, p].map(|head| compact(head, 1, &space));
+        let sum = dot(&kc, &kc) + 1;
+        for (product, refused) in [
+            (dot(&vector(k, 1), &vector(p, 1)), vector(k, 1)),
+            (dot(&vector(p, 1), &vector(k, 1)), vector(k, 1)),
+            (dot(&vector(k, 1), &vector(q, 1)), vector(k, 1)),
+            (dot(&kc, &vector(p, 1)), kc.clone()),
+            (dot(&vector(k, 1), &pc), vector(k, 1)),
+        ] {
+            for input in [&product * vector(k, 2), &product * vector(k, 2) * &sum] {
+                let outcome = reduce(input.clone());
+                assert!(
+                    matches!(
+                        &outcome,
+                        Err(TensorReductionError::UnaveragedIntegratedVector { vector, .. })
+                            if *vector == refused
+                    ),
+                    "{input}: {outcome:?}"
+                );
+            }
+        }
+        // Without the indices the product is averaged, and one of two loop momenta is kept.
+        let average = |other: &Atom| dot(&kc, &kc) * other / 4;
+        let result = reduce(dot(&kc, &pc) * vector(k, 2)).unwrap();
+        assert!((result - average(&vector(p, 2))).together().is_zero());
+        assert!(reduce(dot(&kc, &qc) * vector(k, 2)).unwrap().is_zero());
+        // Spenso writes the product with a sum as a sum of products.
+        let result = reduce(dot(&kc, &(&pc + compact(p, 2, &space))) * vector(k, 2)).unwrap();
+        let other = vector(p, 2) + indexed(p, 2, &space, &Atom::num(2));
+        assert!((result - average(&other)).expand().is_zero());
+        // An operand that is no vector is none of the reducer's either.
+        let scalar = Atom::var(symbol!("feynkit_tensor_test::base"));
+        assert!(matches!(
+            reducer.refuse_split_momenta(dot(&kc, &scalar).as_view()),
+            Err(TensorReductionError::UnaveragedIntegratedVector { vector, .. }) if vector == kc
+        ));
+        // A vector of another space is still a mismatch.
+        let other = compact(k, 1, &Atom::num(4));
+        for product in [dot(&vector(p, 1), &other), dot(&other, &vector(k, 1))] {
+            assert!(matches!(
+                reducer.refuse_split_momenta(product.as_view()),
+                Err(TensorReductionError::DimensionMismatch { .. })
+            ));
+        }
+    }
+
+    /// A fixed component `k(1,cind(0))` has no slot to average, and neither has any other call to
+    /// an integrated head without one trailing slot. As a constant it would leave `k(j)` with odd
+    /// rank, and the product would vanish.
+    #[test]
+    fn calls_to_an_integrated_head_without_one_trailing_slot_are_refused() {
+        let (k, q, p, _) = vectors();
+        let space = Dimension::from(symbols::dimension()).slice(0, 4).unwrap();
+        let space = space.to_symbolic();
+        let scalar = symbol!("feynkit_tensor_test::form_factor"; Scalar);
+        let component = |head, label: i64| function!(head, label, function!(AIND_SYMBOLS.cind, 0));
+        let vector = |head, index: i64| indexed(head, 1, &space, &Atom::num(index));
+        let slot = |index: i64| minkowski_slot(&space, &Atom::num(index));
+        let [kc, pc, other] = [(k, 1), (p, 1), (k, 5)].map(|(k, i)| compact(k, i, &space));
+        let by_head = TensorReducer::new(space.clone()).with_integrated_head(k);
+        let by_vector = TensorReducer::new(space.clone())
+            .with_integrated_vector(kc.clone())
+            .unwrap();
+        let reduce = |reducer: &TensorReducer, input: Atom| {
+            let reduced = reducer.reduce(&reducer.admit(input)?)?.expression()?;
+            Ok::<_, TensorReductionError>(reduced.into_expression())
+        };
+        let fixed = component(k, 1);
+        for reducer in [&by_head, &by_vector] {
+            for input in [
+                fixed.clone(),
+                &fixed * vector(k, 1),
+                &fixed * dot(&kc, &pc),
+                fixed.pow(2),
+                &fixed + dot(&kc, &kc),
+                (&fixed + 1) * vector(k, 1),
+                scalar.call((fixed.clone(),)) * vector(k, 1) * vector(k, 2),
+            ] {
+                let outcome = reduce(reducer, input.clone());
+                assert!(
+                    matches!(
+                        &outcome,
+                        Err(TensorReductionError::UnaveragedIntegratedVector { vector, .. })
+                            if *vector == fixed
+                    ),
+                    "{input}: {outcome:?}"
+                );
+            }
+        }
+        let cind = function!(AIND_SYMBOLS.cind, 0);
+        for call in [
+            function!(k, 1),
+            function!(k, 1, function!(AIND_SYMBOLS.cind, 0, 1)),
+            function!(k, slot(1), &cind),
+            function!(k, &cind, slot(1)) * vector(k, 2) * function!(k, slot(3), slot(4)),
+            function!(k, slot(1), slot(2)),
+            dot(&fixed, &pc),
+            dot(&pc, &function!(k, slot(1), slot(2))),
+        ] {
+            let outcome = by_head.refuse_split_momenta(call.as_view());
+            let refused = matches!(
+                outcome,
+                Err(TensorReductionError::UnaveragedIntegratedVector { .. })
+            );
+            assert!(refused, "{call}: {outcome:?}");
+        }
+        // Another space is still a mismatch.
+        let four = Atom::num(4);
+        for call in [
+            indexed(k, 1, &four, &Atom::num(1)),
+            function!(k, slot(1), minkowski_slot(&four, &Atom::num(2))),
+        ] {
+            assert!(matches!(
+                by_head.refuse_split_momenta(call.as_view()),
+                Err(TensorReductionError::DimensionMismatch { .. })
+            ));
+        }
+        // Components of other vectors are constants, and so are those of a declared external one.
+        let with_external = by_head.clone().with_external_vector(other).unwrap();
+        for (reducer, spectator) in [
+            (&by_head, component(p, 1)),
+            (&by_head, component(q, 1)),
+            (&by_vector, component(k, 5)),
+            (&with_external, component(k, 5)),
+        ] {
+            assert_eq!(reduce(reducer, spectator.clone()).unwrap(), spectator);
+        }
+    }
+
+    /// The labels of a vector in a scalar product are arguments of a function like any other.
+    #[test]
+    fn labels_of_vectors_in_scalar_products_are_checked() {
+        let (k, q, p, r) = vectors();
+        let space = Dimension::from(symbols::dimension()).slice(0, 4).unwrap();
+        let space = space.to_symbolic();
+        let scalar = symbol!("feynkit_tensor_test::form_factor"; Scalar);
+        let reducer = TensorReducer::new(space.clone())
+            .with_integrated_head(k)
+            .with_integrated_head(q);
+        let [kc, pc, rc] = [k, p, r].map(|head| compact(head, 1, &space));
+        let mink = function!(Minkowski::selfless_symbol(), &space);
+        let labeled = |head, label: &Atom| function!(head, label, &mink);
+        let product = dot(&kc, &pc);
+        for vector in [
+            labeled(q, &product),
+            labeled(q, &(&product + 1)),
+            labeled(p, &product),
+            labeled(p, &dot(&kc, &rc)),
+        ] {
+            let nested = dot(&kc, &vector);
+            for input in [nested.clone(), scalar.call((nested,))] {
+                let outcome = reducer
+                    .admit(input.clone())
+                    .and_then(|source| reducer.reduce(&source));
+                assert!(
+                    matches!(
+                        &outcome,
+                        Err(TensorReductionError::UnaveragedIntegratedVector { vector, .. })
+                            if *vector == kc
+                    ),
+                    "{input}: {outcome:?}"
+                );
+            }
+        }
+        // Admission refuses a tensor as a label, and the guard does too.
+        let nested = dot(&kc, &labeled(q, &kc));
+        assert!(matches!(
+            reducer.refuse_split_momenta(nested.as_view()),
+            Err(TensorReductionError::UnaveragedIntegratedVector { vector, .. }) if vector == kc
+        ));
+        // An invariant label stays one.
+        let nested = scalar.call((dot(&kc, &labeled(q, &dot(&kc, &kc))),));
+        let reduced = reducer
+            .reduce(&reducer.admit(nested.clone()).unwrap())
+            .unwrap();
+        assert_eq!(reduced.expression().unwrap().expression(), &nested);
+    }
+
+    /// The projector multiplies the numerator by the external basis, and so by its labels.
+    #[test]
+    fn labels_of_external_vectors_are_checked() {
+        let (k, q, p, r) = vectors();
+        let spaces = lorentz_spaces();
+        let full = Atom::var(spaces.full());
+        let own = spaces.bar_dim().to_symbolic();
+        let product =
+            |left, right, space: &Atom| dot(&compact(left, 1, space), &compact(right, 1, space));
+        let reduce = |space: &Atom, basis: &Atom| {
+            let reducer = TensorReducer::new(space.clone())
+                .with_integrated_head(k)
+                .with_external_vector(basis.clone())?;
+            let source = reducer.admit(indexed(k, 1, space, &Atom::num(1)))?;
+            let reduced = reducer.reduce(&source)?.expression()?;
+            Ok::<_, TensorReductionError>(reduced.into_expression())
+        };
+        let labeled = |label: &Atom, space: &Atom| {
+            function!(q, label, function!(Minkowski::selfless_symbol(), space))
+        };
+        let along = product(k, p, &own);
+        for label in [along.clone(), &along + 1, along.pow(-1)] {
+            let basis = labeled(&label, &own);
+            let outcome = reduce(&own, &basis);
+            assert!(
+                matches!(
+                    &outcome,
+                    Err(TensorReductionError::UnaveragedIntegratedVector { vector, factor })
+                        if *vector == compact(k, 1, &own) && *factor == basis
+                ),
+                "{basis}: {outcome:?}"
+            );
+        }
+        // A loop momentum of another space, for a reducer in the slice and in the full space.
+        for (space, other) in [(&own, &full), (&full, &own)] {
+            let basis = labeled(&product(k, k, other), space);
+            let outcome = reduce(space, &basis);
+            assert!(
+                matches!(&outcome, Err(TensorReductionError::DimensionMismatch { expected, found })
+                    if expected == space && found == other),
+                "{basis}: {outcome:?}"
+            );
+        }
+        // Without a slice there is no check. Rotations keep the other labels.
+        for (space, label) in [
+            (&full, product(k, p, &full)),
+            (&own, Atom::num(1)),
+            (&own, product(p, r, &own)),
+            (&own, product(k, k, &own)),
+        ] {
+            let basis = labeled(&label, space);
+            let kc = compact(k, 1, space);
+            let expected =
+                dot(&kc, &basis) * indexed_vector(&basis, &Atom::num(1)) / dot(&basis, &basis);
+            let result = reduce(space, &basis).unwrap();
+            assert!((result - expected).together().is_zero(), "{basis}");
+        }
+        // The label is invariant once its spectator belongs to the basis.
+        let reducer = TensorReducer::new(own.clone()).with_integrated_head(k);
+        let basis = labeled(&along, &own);
+        assert!(reducer.refuse_split_labels(&basis).is_err());
+        let reducer = reducer.with_external_vector(compact(p, 1, &own)).unwrap();
+        reducer.refuse_split_labels(&basis).unwrap();
+    }
+
+    /// The guard compares arguments and builds no function, whose normalization could return an
+    /// integrated vector.
+    #[test]
+    fn unselected_functions_are_not_rebuilt_with_a_slot() {
+        let (k, _, p, _) = vectors();
+        let space = Dimension::from(symbols::dimension()).slice(0, 4).unwrap();
+        let space = space.to_symbolic();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        let rewriting = symbol!("feynkit_tensor_test::rewriting_factor"; Scalar;
+            norm = move |value, out| {
+                recorded.lock().unwrap().push(value.to_owned());
+                if let AtomView::Fun(function) = value
+                    && let Some(slot) = function.iter().last()
+                    && minkowski_dimension(slot).is_some()
+                {
+                    **out = function!(k, 1, slot);
+                }
+            }
+        );
+        let vector = |index: i64| indexed(k, 1, &space, &Atom::num(index));
+        assert_eq!(
+            function!(rewriting, minkowski_slot(&space, &Atom::num(1))),
+            vector(1)
+        );
+        let scalar = symbol!("feynkit_tensor_test::form_factor"; Scalar);
+        let spectator = function!(rewriting, scalar.call((1,)));
+        let kc = compact(k, 1, &space);
+        let average = dot(&kc, &kc) * metric(&space, &Atom::num(1), &Atom::num(2)) / 4;
+        let by_vector = TensorReducer::new(space.clone())
+            .with_integrated_vector(kc)
+            .unwrap();
+        for reducer in [
+            TensorReducer::new(space.clone()).with_integrated_head(k),
+            by_vector,
+        ] {
+            let source = reducer.admit(&spectator * vector(1) * vector(2)).unwrap();
+            calls.lock().unwrap().clear();
+            let result = reducer.reduce(&source).unwrap().expression().unwrap();
+            // Products may normalize the factor itself again, but never with a slot.
+            assert!(calls.lock().unwrap().iter().all(|call| *call == spectator));
+            let difference = (result.expression() - &spectator * &average).together();
+            assert!(difference.is_zero(), "{difference}");
+            calls.lock().unwrap().clear();
+            reducer.refuse_split_momenta(spectator.as_view()).unwrap();
+            assert!(calls.lock().unwrap().is_empty());
+        }
+
+        // Neither is a selected head, for any last argument.
+        let recorded = Arc::clone(&calls);
+        let selected = vector_symbol!(
+            "feynkit_tensor_test::recorded_vector",
+            norm = move |value, _| recorded.lock().unwrap().push(value.to_owned())
+        );
+        let cind = function!(AIND_SYMBOLS.cind, 0);
+        let by_head = TensorReducer::new(space.clone())
+            .with_integrated_head(selected)
+            .with_external_vector(compact(selected, 5, &space))
+            .unwrap();
+        let by_vector = TensorReducer::new(space.clone())
+            .with_integrated_vector(compact(selected, 1, &space))
+            .unwrap();
+        for (reducer, call, expected) in [
+            (&by_head, function!(selected, 1, &cind), true),
+            (&by_head, function!(selected, 1), true),
+            (&by_head, compact(selected, 1, &space), true),
+            (&by_head, function!(selected, 5, &cind), false),
+            (&by_head, function!(p, 1, &cind), false),
+            (&by_vector, function!(selected, 1, &cind), true),
+            (&by_vector, compact(selected, 1, &space), true),
+            (&by_vector, function!(selected, 1), false),
+            (&by_vector, function!(selected, 5, &cind), false),
+        ] {
+            calls.lock().unwrap().clear();
+            let is_integrated = reducer.is_integrated_in_slice(call.as_view()).unwrap();
+            assert_eq!(is_integrated, expected, "{call}");
+            assert!(calls.lock().unwrap().is_empty(), "{call}");
+        }
+        let other = compact(selected, 1, &Atom::num(4));
+        for reducer in [&by_head, &by_vector] {
+            calls.lock().unwrap().clear();
+            assert!(matches!(
+                reducer.is_integrated_in_slice(other.as_view()),
+                Err(TensorReductionError::DimensionMismatch { .. })
+            ));
+            assert!(calls.lock().unwrap().is_empty());
+        }
+    }
+
+    /// A vector without an index is read as it is, although its head rewrites the one with an index.
+    #[test]
+    fn compact_vectors_are_not_rebuilt_with_an_index() {
+        let (_, q, p, _) = vectors();
+        let space = Dimension::from(symbols::dimension()).slice(0, 4).unwrap();
+        let space = space.to_symbolic();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        let k = vector_symbol!(
+            "feynkit_tensor_test::relabeled_vector",
+            norm = move |value, out| {
+                recorded.lock().unwrap().push(value.to_owned());
+                if let AtomView::Fun(function) = value
+                    && let [label, AtomView::Fun(slot)] =
+                        function.iter().collect::<Vec<_>>().as_slice()
+                    && *label == Atom::one().as_view()
+                    && slot.get_nargs() == 2
+                {
+                    **out = -function!(function.get_symbol(), 2, slot.as_view());
+                }
+            }
+        );
+        let one = Atom::num(1);
+        assert_eq!(indexed(k, 1, &space, &one), -indexed(k, 2, &space, &one));
+        let [kc, pc] = [k, p].map(|head| compact(head, 1, &space));
+        assert_ne!(kc, -compact(k, 2, &space));
+        let invariant = dot(&kc, &kc);
+        let scalar = symbol!("feynkit_tensor_test::form_factor"; Scalar);
+        let form_factor = scalar.call((&invariant,));
+        let basis = function!(
+            q,
+            &invariant,
+            function!(Minkowski::selfless_symbol(), &space)
+        );
+        let vacuum = TensorReducer::new(space.clone())
+            .with_integrated_head(k)
+            .with_integrated_head(p);
+        let external = vacuum.clone().with_external_vector(basis.clone()).unwrap();
+
+        calls.lock().unwrap().clear();
+        external.refuse_split_labels(&basis).unwrap();
+        external
+            .refuse_split_momenta(form_factor.as_view())
+            .unwrap();
+        for vector in [&kc, &basis] {
+            let parsed = external.compact_vector(vector.as_view()).unwrap().unwrap();
+            assert_eq!(parsed.compact, *vector);
+        }
+        assert!(calls.lock().unwrap().is_empty());
+
+        let reduce = |reducer: &TensorReducer, input: &Atom| {
+            let source = reducer.admit(input.clone()).unwrap();
+            let reduced = reducer.reduce(&source).unwrap().expression().unwrap();
+            reduced.into_expression()
+        };
+        for reducer in [&vacuum, &external] {
+            assert_eq!(reduce(reducer, &form_factor), form_factor);
+        }
+        let result = reduce(&external, &(&form_factor * indexed(p, 1, &space, &one)));
+        let expected =
+            &form_factor * dot(&pc, &basis) * indexed_vector(&basis, &one) / dot(&basis, &basis);
+        assert!((result - expected).together().is_zero());
+    }
+
+    /// An exact selector names a vector in the space of the reducer. One of another space would
+    /// select nothing, and the momentum would come back without an average.
+    #[test]
+    fn exact_selectors_of_another_space_are_refused() {
+        let (symbol, _, _, _) = vectors();
+        let spaces = lorentz_spaces();
+        let full = Atom::var(spaces.full());
+        let [bar, hat] = [spaces.bar_dim(), spaces.hat_dim()].map(|space| space.to_symbolic());
+        let four = Atom::num(4);
+        let select = |space: &Atom, other: &Atom| {
+            TensorReducer::new(space.clone()).with_integrated_vector(compact(symbol, 1, other))
+        };
+        for (space, other) in [
+            (&full, &bar),
+            (&full, &hat),
+            (&full, &four),
+            (&bar, &full),
+            (&hat, &full),
+            (&bar, &hat),
+        ] {
+            let outcome = select(space, other).map(|_| ());
+            assert!(
+                matches!(&outcome, Err(TensorReductionError::DimensionMismatch { expected, found })
+                    if expected == space && found == other),
+                "{outcome:?}"
+            );
+        }
+        // One of its own space selects its label alone, in a hatted slash too.
+        assert!(select(&bar, &bar).is_ok() && select(&hat, &hat).is_ok());
+        let reducer = select(&full, &full).unwrap();
+        let slash = |label: i64| {
+            let [i, j] = [11, 12].map(|i| Bispinor {}.to_symbolic([Atom::num(4), Atom::num(i)]));
+            function!(AGS.gamma, i, j, compact(symbol, label, &hat))
+        };
+        let reduce = |label: i64| reducer.reduce(&reducer.admit(slash(label)).unwrap());
+        assert!(matches!(
+            reduce(1),
+            Err(TensorReductionError::DimensionMismatch { .. })
+        ));
+        let other = reduce(2).unwrap().expression().unwrap();
+        assert_eq!(other.expression(), &slash(2));
     }
 
     #[test]

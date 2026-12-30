@@ -434,6 +434,23 @@ removed before cut transport, while surviving provenance retains original
 source identities. Graph numerator products and powers are not distributed by
 these scalar-normalization operations.
 
+Stored numerators can have slots in the barred and hatted subspaces of the Lorentz
+dimension, such as `mink(slice(dim, 0, 4), i)` and `mink(slice(dim, 4, dim - 4), i)`. They
+survive JSON and DOT and simplify in the BMHV scheme once the full slots are promoted to the
+full dimension of its `BmhvSpaces`, here `feynkit_graph::symbols::dimension()`. Hatted
+indices belong to `GammaScheme::Bmhv`; the other schemes apply their own rules to them, so
+an anticommuting `gamma5` also anticommutes with a hatted gamma.
+`FeynmanDiagram::refuse_split_indices` guards the steps without a value for them: numerical
+samples in grouping, `Amplitude` and the construction of a GammaLoop graph. It also looks at
+the overall factor, but not for grouping, which keeps that factor as a weight, and at the
+projector, but not for `Amplitude`, which does not read it.
+Stored numerators name their couplings. Grouping with samples and `Amplitude` therefore call
+`refuse_split_couplings` once they have written the definitions out, which can hold scalar
+products of barred or hatted momenta. GammaLoop graphs keep a coupling as a parameter: a model
+gives it one value, and a definition through momenta has none.
+Grouping refuses color indices in a subspace in every mode, because its color algebra sums
+over the whole representation.
+
 An explicit-leg slash source uses the same all-incoming momentum as `P` on that leg. An
 empty sum of active couplings is zero, and active symbolic couplings remain admitted.
 Sewn pairs require matching normalized particle species.

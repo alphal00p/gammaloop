@@ -3,8 +3,8 @@
 //! with basis momenta remain numerator invariants for subsequent IBP reduction.
 
 use super::{
-    Outside, ProjectedTerm, TensorMonomial, TensorReducer, TensorReductionError, dot,
-    indexed_vector, outside_pair, vector_with_representation,
+    Outside, ProjectedTerm, TensorMonomial, TensorReducer, TensorReductionError, dot, outside_pair,
+    vector_with_representation,
 };
 use std::collections::HashMap;
 use symbolica::{
@@ -56,15 +56,11 @@ impl TensorReducer {
                 "more basis vectors than Lorentz dimensions".into(),
             ));
         }
-        let probe_index = symbol!("FeynKit::ExternalBasisProbeIndex").to_atom();
         for vector in &basis {
-            let indexed = indexed_vector(vector, &probe_index);
-            let valid = self
-                .indexed_vector(indexed.as_view())?
-                .is_some_and(|parsed| parsed.compact == *vector);
-            if !valid {
+            if self.compact_vector(vector.as_view())?.is_none() {
                 return Err(TensorReductionError::InvalidExternalVector(vector.clone()));
             }
+            self.refuse_split_labels(vector)?;
         }
         let variables = (0..basis.len())
             .map(|i| symbol!(&format!("FeynKit::GramCoefficient{i}")).to_atom())
@@ -195,6 +191,7 @@ impl TensorReducer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reduction::indexed_vector;
     use idenso::tensor::SymbolicTensor;
     use spenso::network::library::symbolic::ETS;
     use spenso::structure::dimension::Dimension;

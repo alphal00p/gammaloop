@@ -28,6 +28,7 @@ use log::{debug, info, warn};
 
 use regex::Regex;
 use rug::float::Constant;
+use spenso::structure::dimension::Dimension;
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
     shadowing::{Collectable, TensorCollectFilter},
@@ -3140,11 +3141,12 @@ impl VakintTerm {
                 && Self::is_compact_spenso_minkowski_representation(arguments[arguments.len() - 2])
                 && Self::is_dot_dummy_index(arguments[arguments.len() - 1])
             {
-                let slot = Self::retarget_or_create_spenso_slot(
+                let slot = Self::index_compact_representation(
+                    arguments[arguments.len() - 2],
                     arguments[arguments.len() - 1],
-                    dimension,
-                    opaque_slots,
                 );
+                let slot =
+                    Self::retarget_or_create_spenso_slot(slot.as_view(), dimension, opaque_slots);
                 **out = arguments[..arguments.len() - 2]
                     .iter()
                     .fold(
@@ -3175,13 +3177,13 @@ impl VakintTerm {
             } else if function.get_symbol() == Minkowski::selfless_symbol()
                 && matches!(arguments.len(), 1 | 2)
             {
-                let mut representation =
-                    FunctionBuilder::new(Minkowski::selfless_symbol()).add_arg(dimension);
-                if let Some(index) = arguments.get(1) {
-                    representation =
-                        representation.add_arg(Self::protect_opaque_index(*index, opaque_slots));
-                }
-                **out = representation.finish();
+                **out = if arguments.len() == 2 {
+                    Self::retarget_or_create_spenso_slot(term, dimension, opaque_slots)
+                } else {
+                    FunctionBuilder::new(Minkowski::selfless_symbol())
+                        .add_arg(Self::bridged_dimension(arguments[0], dimension))
+                        .finish()
+                };
             } else if function.get_symbol().has_tag(&SPENSO_TAG.rank1) {
                 if let Some(vector) = Self::bridge_tagged_vector(
                     function.get_symbol(),
@@ -3216,11 +3218,12 @@ impl VakintTerm {
                         |builder, argument| builder.add_arg(*argument),
                     )
                     .finish();
-                let slot = Self::retarget_or_create_spenso_slot(
+                let slot = Self::index_compact_representation(
+                    arguments[arguments.len() - 2],
                     arguments[arguments.len() - 1],
-                    dimension,
-                    opaque_slots,
                 );
+                let slot =
+                    Self::retarget_or_create_spenso_slot(slot.as_view(), dimension, opaque_slots);
                 **out = FunctionBuilder::new(*FEYNKIT_EXTERNAL_VECTOR)
                     .add_arg(
                         FunctionBuilder::new(SPENSO_TAG.pure_scalar)
@@ -3307,7 +3310,9 @@ impl VakintTerm {
                         builder.add_arg(*argument)
                     })
                     .finish();
-                let slot = Self::retarget_or_create_spenso_slot(last, dimension, opaque_slots);
+                let slot = Self::index_compact_representation(arguments[arguments.len() - 2], last);
+                let slot =
+                    Self::retarget_or_create_spenso_slot(slot.as_view(), dimension, opaque_slots);
                 (original, slot)
             } else if Self::is_dot_dummy_index(last) {
                 let original = arguments[..arguments.len() - 1]
@@ -3448,16 +3453,10 @@ impl VakintTerm {
             {
                 return;
             }
-            let AtomView::Fun(compact_representation) = arguments[arguments.len() - 2] else {
-                return;
-            };
-            let Some(representation_dimension) = compact_representation.iter().next() else {
-                return;
-            };
-            let indexed_representation = FunctionBuilder::new(Minkowski::selfless_symbol())
-                .add_arg(representation_dimension)
-                .add_arg(arguments[arguments.len() - 1])
-                .finish();
+            let indexed_representation = Self::index_compact_representation(
+                arguments[arguments.len() - 2],
+                arguments[arguments.len() - 1],
+            );
             **out = arguments[..arguments.len() - 2]
                 .iter()
                 .fold(
@@ -3469,24 +3468,45 @@ impl VakintTerm {
         })
     }
 
+    /// The slot `mink(D,index)` of a compact representation `mink(D)`.
+    fn index_compact_representation(representation: AtomView<'_>, index: AtomView<'_>) -> Atom {
+        FunctionBuilder::new(Minkowski::selfless_symbol())
+            .add_args(representation.children())
+            .add_arg(index)
+            .finish()
+    }
+
+    /// Whether a source dimension is a slice such as `slice(D,0,4)`, the space of some of the
+    /// components only.
+    fn is_slice(dimension: AtomView<'_>) -> bool {
+        matches!(Dimension::try_from(dimension), Ok(Dimension::Slice(_)))
+    }
+
+    /// The dimension of a source slot in the reducer. The integration dimension replaces any but
+    /// a slice, for which `TensorReducer` refuses vectors and keeps metrics out of the average.
+    fn bridged_dimension<'a>(source: AtomView<'a>, dimension: &'a Atom) -> AtomView<'a> {
+        if Self::is_slice(source) {
+            source
+        } else {
+            dimension.as_view()
+        }
+    }
+
     fn retarget_or_create_spenso_slot(
         argument: AtomView<'_>,
         dimension: &Atom,
         opaque_slots: &BTreeMap<Atom, Atom>,
     ) -> Atom {
-        if let AtomView::Fun(representation) = argument
-            && Self::is_spenso_minkowski_representation(argument)
-            && representation.get_nargs() == 2
-        {
-            let index = representation.iter().nth(1).unwrap();
-            return FunctionBuilder::new(Minkowski::selfless_symbol())
-                .add_arg(dimension)
-                .add_arg(Self::protect_opaque_index(index, opaque_slots))
-                .finish();
+        let (source, index) =
+            Self::spenso_minkowski_slot_parts(argument).unwrap_or((dimension.as_view(), argument));
+        if Self::is_slice(source) {
+            // The slot already names its space, so it needs no provenance to be restored. The
+            // label can have another slot as its provenance, in the integration dimension.
+            return argument.to_owned();
         }
         FunctionBuilder::new(Minkowski::selfless_symbol())
             .add_arg(dimension)
-            .add_arg(Self::protect_opaque_index(argument, opaque_slots))
+            .add_arg(Self::protect_opaque_index(index, opaque_slots))
             .finish()
     }
 
@@ -3549,12 +3569,14 @@ impl VakintTerm {
                 // ports. Otherwise a surviving numeric source label becomes
                 // indistinguishable from a raw backend dummy on restoration.
                 for argument in function.iter() {
-                    if let Some((_dimension, index)) =
+                    if let Some((dimension, index)) =
                         VakintTerm::spenso_minkowski_slot_parts(argument)
                     {
-                        slots
-                            .entry(index.to_owned())
-                            .or_insert_with(|| argument.to_owned());
+                        if !VakintTerm::is_slice(dimension) {
+                            slots
+                                .entry(index.to_owned())
+                                .or_insert_with(|| argument.to_owned());
+                        }
                     } else {
                         collect(argument, slots);
                     }
@@ -3602,7 +3624,10 @@ impl VakintTerm {
                             if argument_position == *position {
                                 builder.add_arg(
                                     FunctionBuilder::new(Minkowski::selfless_symbol())
-                                        .add_arg(dimension)
+                                        .add_arg(VakintTerm::bridged_dimension(
+                                            *original_dimension,
+                                            dimension,
+                                        ))
                                         .finish(),
                                 )
                             } else {
@@ -3859,10 +3884,12 @@ impl VakintTerm {
                 }) {
                     return;
                 }
-                let (Some(left), Some(right)) = (
-                    Self::spenso_slot_index(arguments[0], dimension),
-                    Self::spenso_slot_index(arguments[1], dimension),
-                ) else {
+                // A slot in a slice keeps its representation in Vakint's metric.
+                let port = |slot| match Self::spenso_minkowski_slot_parts(slot) {
+                    Some((source, _)) if Self::is_slice(source) => Some(slot.to_owned()),
+                    _ => Self::spenso_slot_index(slot, dimension),
+                };
+                let (Some(left), Some(right)) = (port(arguments[0]), port(arguments[1])) else {
                     return;
                 };
                 **out = FunctionBuilder::new(S.g)
@@ -3940,8 +3967,11 @@ impl VakintTerm {
         };
         if representation.get_symbol() != Minkowski::selfless_symbol()
             || !matches!(representation.get_nargs(), 1 | 2)
-            || representation.iter().next()? != dimension.as_view()
         {
+            return None;
+        }
+        let slot_dimension = representation.iter().next()?;
+        if slot_dimension != Self::bridged_dimension(slot_dimension, dimension) {
             return None;
         }
         if representation.get_nargs() == 1 {
@@ -6725,7 +6755,6 @@ mod tests {
     use std::io::Write;
     use std::sync::{Arc, Mutex};
 
-    use spenso::structure::dimension::Dimension;
     use spenso::vector_symbol;
     use symbolica::parse_lit;
     use tracing_subscriber::filter::LevelFilter;

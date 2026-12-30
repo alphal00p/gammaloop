@@ -2200,7 +2200,8 @@ class Particle:
             If ``spin_vector`` is used with averaging, a massless particle, or
             a particle other than a Dirac fermion, non-four-dimensional Lorentz
             slots, or is not an unindexed name. Also raised for an invalid
-            dimension or a concrete dimension with no physical vector states.
+            dimension, a concrete dimension with no physical vector states, or
+            ``average=True`` for a vector particle in a subspace ``slice(D, offset, length)``.
         """
     def sum_spins(self, expression: Expression, momentum: Expression, *, edge: builtins.int, average: builtins.bool = False, reference: typing.Optional[Expression] = None, covariant: builtins.bool = False, spin_vector: typing.Optional[Expression] = None, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | decimal.Decimal, Float | builtins.int | builtins.float | decimal.Decimal]] = None) -> Expression:
         r"""
@@ -2260,7 +2261,8 @@ class Particle:
             If ``spin_vector`` is used with averaging, a massless particle, or
             a particle other than a Dirac fermion, non-four-dimensional Lorentz
             slots, or is not an unindexed name. Also raised for an invalid
-            dimension or a concrete dimension with no physical vector states.
+            dimension, a concrete dimension with no physical vector states, or
+            ``average=True`` for a vector particle in a subspace ``slice(D, offset, length)``.
         """
     def __repr__(self) -> builtins.str:
         r"""

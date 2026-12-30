@@ -53,6 +53,7 @@ use crate::settings::runtime::LockedRuntimeSettings;
 use crate::settings::runtime::kinematic::Externals;
 use crate::utils::{self, F, GS};
 use crate::uv::UltravioletGraph;
+use crate::uv::lorentz::LorentzCtx;
 use crate::uv::uv_graph::UVE;
 
 fn triangle_fixture(loop_edge: usize, loop_edge_mass: Option<i64>) -> String {
@@ -1490,6 +1491,18 @@ fn native_fragment_fixture(
     let diagram = builder.build().unwrap();
     diagram.validate().unwrap();
     diagram
+}
+
+#[test]
+fn native_runtime_conversion_refuses_split_indices() {
+    test_initialise().unwrap();
+    let slot = LorentzCtx::bmhv_spaces()
+        .hat_rep()
+        .to_symbolic([Atom::num(1)]);
+    let diagram = native_fragment_fixture(function!(GS.emr_mom, 0, slot).pow(2), &[], true);
+    let error = Graph::from_feynkit(&diagram, None, true).err().unwrap();
+    let expected = "a GammaLoop graph has no value for the split dimension in the numerator of";
+    assert!(error.to_string().starts_with(expected), "{error}");
 }
 
 #[test]

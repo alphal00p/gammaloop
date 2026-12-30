@@ -229,6 +229,7 @@ impl Graph {
                 diagram.name().unwrap_or("<unnamed>")
             )
         })?;
+        diagram.refuse_split_indices("a GammaLoop graph", None)?;
 
         parsed.validate_feynkit_frame(diagram)?;
         let model = diagram.model();

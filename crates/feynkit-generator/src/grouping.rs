@@ -19,8 +19,9 @@ use feynkit_graph::expressions;
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::symbols;
 use feynkit_graph::{
-    DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, EdgeEndpoints, EdgeId,
-    ExternalLeg, ExternalState, FeynmanDiagram, VertexId,
+    DiagramEdge, DiagramEndpoint, DiagramError, DiagramFactor, DiagramHalfEdge,
+    DiagramSpectatorCut, EdgeEndpoints, EdgeId, ExternalLeg, ExternalState, FeynmanDiagram,
+    NumeratorInterface, VertexId,
 };
 use feynkit_model::{Model, ModelError, ParameterId, ParameterNature, Particle, ParticleId};
 use idenso::color::{CS, ColorSimplifySettings};
@@ -88,6 +89,10 @@ mod canonical_scalar;
 pub enum GroupingError {
     #[error(transparent)]
     Model(#[from] ModelError),
+    /// A numerator without numerical samples; see [`FeynmanDiagram::refuse_split_indices`] and
+    /// [`FeynmanDiagram::refuse_split_couplings`].
+    #[error(transparent)]
+    Diagram(#[from] Box<DiagramError>),
     #[error("failed to construct a topology grouping key: {0}")]
     TopologyConstruction(String),
     #[error("source diagram index {0} does not fit in a symbolic integer")]
@@ -1151,6 +1156,9 @@ pub(crate) fn group_diagrams(
     )
 }
 
+/// The step that [`FeynmanDiagram::refuse_split_indices`] names for numerical samples.
+const SAMPLE_STEP: &str = "a numerical sample in grouping";
+
 /// The prepared bucket of a comparison diagram: its interference class, canonical topology
 /// and routed propagators. Only diagrams of one bucket are compared.
 type BucketKey = (Option<usize>, TopologyKey, RoutedDenominators);
@@ -1202,6 +1210,8 @@ pub(crate) fn group_diagrams_with_beam_images(
         Grouping::None => None,
     };
     let compares_numerators = grouping_options.is_some();
+    let samples_numerators =
+        grouping_options.is_some_and(|options| options.number_of_numerical_samples > 0);
     let (compares_canonical_numerators, concrete_canonical_color) = match grouping {
         Grouping::Identical(options)
         | Grouping::UpToSign(options)
@@ -1244,6 +1254,12 @@ pub(crate) fn group_diagrams_with_beam_images(
             )));
         }
         let diagram = pair.comparison();
+        if samples_numerators {
+            // Samples have four Lorentz components. The overall factor is a weight here.
+            diagram
+                .refuse_split_indices(SAMPLE_STEP, Some(DiagramFactor::Overall))
+                .map_err(Box::new)?;
+        }
         #[cfg(test)]
         cp_merge_diagnostic::record(|| {
             json!({
@@ -1278,11 +1294,26 @@ pub(crate) fn group_diagrams_with_beam_images(
         let complete = complete
             .with_checked_expression(model.expand_couplings(complete.expression()))
             .map_err(&color_error)?;
+        if samples_numerators {
+            diagram
+                .refuse_split_couplings(&complete, SAMPLE_STEP)
+                .map_err(Box::new)?;
+        }
         let color_reps = [
             ColorAdjoint {}.into(),
             ColorFundamental {}.into(),
             ColorSextet {}.into(),
         ];
+        // Color algebra sums the index of a generator over the whole representation, and the
+        // comparison below writes the full dimension of every color slot.
+        if NumeratorInterface::has_slice(&complete, |rep| color_reps.contains(&rep.base()))
+            .map_err(Box::new)?
+        {
+            return Err(GroupingError::ColorSimplification {
+                diagram: diagram.name().map(str::to_owned),
+                message: "an index in a subspace of a color representation".to_owned(),
+            });
+        }
         let complete = if compares_numerators {
             complete
                 .map_representation_dimensions(|rep, dimension| {
@@ -6103,7 +6134,6 @@ mod tests {
     use crate::FeynmanDiagramRulesExt;
     use crate::Process;
     use crate::{GenerationControl, Loops, NumeratorOptions, Restrict, Stage, TopologyRules};
-    use feynkit_graph::NumeratorInterface;
     use feynkit_model::ParameterCard;
     use idenso::CookSourceFilter;
     use idenso::IndexTooling;
@@ -6130,8 +6160,8 @@ mod tests {
     use symbolica::parse;
 
     use feynkit_graph::{
-        DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
-        DiagramVertex, ExternalState, VertexId, VertexSlot,
+        DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramVertex,
+        ExternalState, VertexId, VertexSlot,
     };
     use spenso::structure::representation::{Minkowski, RepName};
     use spenso::tensor_symbol;
@@ -7881,6 +7911,114 @@ mod tests {
         let sampled_zero = super::evaluate_tensor_sample(&zero, &diagram, &options, 0).unwrap();
         assert!(sampled_zero.is_zero());
         assert_eq!(sampled_zero.structure(), color.structure());
+    }
+
+    /// Samples have no value for a hatted index; canonical numerators compare it as written.
+    /// A color index in a subspace has no value in either.
+    #[test]
+    fn split_indices_are_refused_by_samples_only() {
+        let model = Arc::new(model());
+        let hatted = Dimension::from(symbols::dimension())
+            .slice(4, symbol!("split_indices_test::dim_hat"))
+            .unwrap();
+        let slot = Minkowski {}.new_rep(hatted).to_symbolic([Atom::num(1)]);
+        let momentum = |edge: i64| kinematics_symbols::momentum().call((edge, slot.clone()));
+        let split = momentum(0) * momentum(1);
+        let group = |numerators: [&Atom; 2], samples| {
+            let pairs = numerators.map(|numerator| {
+                let diagram =
+                    diagram_with_atoms(&model, "split", numerator.clone(), Atom::one(), 25, 25);
+                DiagramPair::Shared(diagram)
+            });
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: true,
+                number_of_numerical_samples: samples,
+                ..GraphGroupingOptions::default()
+            };
+            group_diagrams(
+                pairs.into(),
+                &model,
+                &Grouping::UpToSign(options),
+                false,
+                &Run::default().threads(1),
+                false,
+                DiagramLabels::default(),
+            )
+        };
+        assert_eq!(group([&split; 2], 0).unwrap().groups.len(), 1);
+        let Err(GenerationError::Grouping(GroupingError::Diagram(error))) = group([&split; 2], 1)
+        else {
+            panic!("a numerator with a hatted index must not be sampled");
+        };
+        assert!(matches!(*error, DiagramError::SplitIndices { .. }));
+        // The dimensions n = 1 and 2 of two subspaces of the adjoint representation: their
+        // color algebra would sum over all of it, so the two must not become one group. Nor must
+        // their Casimir invariants: a subspace has none.
+        for numerator in [
+            "spenso::g(spenso::coad(SPACE,a),spenso::coad(SPACE,b))^2",
+            "spenso::cas(2,spenso::coad(SPACE))",
+        ] {
+            let [one, two] = [1, 2].map(|n| {
+                test_atom(&numerator.replace("SPACE", &format!("spenso::slice(8,0,{n})")))
+            });
+            let groups = group([&one, &two], 0).map(|outcome| outcome.groups.len());
+            let refused = groups.unwrap_err().to_string();
+            assert!(
+                refused.contains("subspace of a color representation"),
+                "{refused}"
+            );
+            // With samples, the search for split indices refuses the subspace first.
+            assert!(matches!(
+                group([&one, &two], 1),
+                Err(GenerationError::Grouping(GroupingError::Diagram(_)))
+            ));
+        }
+    }
+
+    /// The stored numerators name the coupling, whose definition is a hatted scalar product.
+    #[test]
+    fn split_indices_in_couplings_are_refused_by_samples_only() {
+        let momentum = "gammalooprs::Q(0,spenso::mink(spenso::slice(gammalooprs::dim,4,split_indices_test::dim_hat)))";
+        let model = Arc::new(
+            Model::from_json(&GROUPING_MODEL.replace(
+                r#""expression":"1","orders""#,
+                &format!(r#""expression":"spenso::dot({momentum},{momentum})","orders""#),
+            ))
+            .unwrap(),
+        );
+        let group = |samples| {
+            let pairs = [(); 2].map(|()| {
+                let coupling = Atom::var(symbol!("UFO::GC"));
+                let diagram = diagram_with_atoms(&model, "split", coupling, Atom::one(), 25, 25);
+                diagram
+                    .refuse_split_indices("a test", None)
+                    .expect("the coupling is a name");
+                DiagramPair::Shared(diagram)
+            });
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: true,
+                number_of_numerical_samples: samples,
+                ..GraphGroupingOptions::default()
+            };
+            group_diagrams(
+                pairs.into(),
+                &model,
+                &Grouping::UpToSign(options),
+                false,
+                &Run::default().threads(1),
+                false,
+                DiagramLabels::default(),
+            )
+        };
+        assert_eq!(group(0).unwrap().groups.len(), 1);
+        let Err(GenerationError::Grouping(GroupingError::Diagram(error))) = group(1) else {
+            panic!("a coupling with a hatted scalar product must not be sampled");
+        };
+        assert!(matches!(
+            *error,
+            DiagramError::SplitIndices { diagram, place, step: SAMPLE_STEP }
+                if diagram == "split" && place == "the expanded couplings"
+        ));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use idenso::{CookMode, CookSettings};
 use serde::de::Error as DeserializeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use spenso::structure::abstract_index::AbstractIndex;
-use spenso::structure::dimension::Dimension;
+use spenso::structure::dimension::{DIMENSION_SYMBOLS, Dimension};
 use spenso::structure::partial::{
     OpenPortId, PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
 };
@@ -407,6 +407,40 @@ impl NumeratorInterface {
             expression,
             PartialStructure::from_logical_slots(ports),
         )?)
+    }
+
+    /// Whether `tensor` has a slot in a subspace, `slice(dimension, offset, length)`, of a
+    /// representation that `selects` accepts, in the expression or in the ports of a zero.
+    /// A slot inside a scalar function counts too, for example in `cas(2, coad(slice(8, 0, 2)))`
+    /// or in a function of a hatted scalar product.
+    ///
+    /// ```
+    /// use feynkit_graph::NumeratorInterface;
+    /// use symbolica::parse;
+    ///
+    /// let hatted = parse!("spenso::g(spenso::mink(spenso::slice(8,4,2),1),spenso::mink(spenso::slice(8,4,2),2))");
+    /// let hatted = NumeratorInterface::admit(hatted, None)?;
+    /// assert!(NumeratorInterface::has_slice(&hatted, |_| true)?);
+    /// # Ok::<(), feynkit_graph::DiagramError>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns the inference error of a tensor with invalid slots.
+    pub fn has_slice(
+        tensor: &SymbolicTensor<PartialStructure>,
+        selects: impl Fn(LibraryRep) -> bool,
+    ) -> Result<bool, DiagramError> {
+        // Only a zero can have a slot that its expression does not show.
+        if !tensor.is_zero() && !tensor.expression().contains_symbol(DIMENSION_SYMBOLS.slice) {
+            return Ok(false);
+        }
+        let mut found = false;
+        tensor.map_representation_dimensions(|representation, dimension| {
+            found |= selects(representation)
+                && matches!(Dimension::try_from(dimension), Ok(Dimension::Slice(_)));
+            dimension.to_owned()
+        })?;
+        Ok(found)
     }
 
     /// Order an inferred explicit interface by decoded source notation. Anonymous
