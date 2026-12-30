@@ -156,6 +156,10 @@ impl<T: FloatLike> WideFloat<T> {
     /// `mantissa · 2^exponent`, with its mantissa normalized into `[1, 2)` by an exact power of
     /// two.
     fn normalized(mut mantissa: F<T>, mut exponent: i64) -> Self {
+        if T::RECORDING {
+            // A recorded evaluation has the range of binary64: the exponent depends on the point.
+            return Self { mantissa, exponent: 0 };
+        }
         if binary_exponent(&mantissa).is_none() && !mantissa.is_zero() && is_finite(&mantissa) {
             // A finite value beyond the binary64 range of a wide exponent range first takes an
             // estimate of its exponent, after which binary64 represents it.
@@ -397,6 +401,11 @@ impl<T: FloatLike> WideFloat<T> {
         let (like, _) = products
             .first()
             .expect("a sum of products has at least one term");
+        if T::RECORDING {
+            return products
+                .iter()
+                .fold(like.zero(), |sum, (x, y)| &sum + &(&x.wide() * &y.wide()));
+        }
         let limbs: Option<Vec<_>> = products
             .iter()
             .map(|(x, y)| Some((x.binary64_limbs()?, y.binary64_limbs()?)))
@@ -450,6 +459,9 @@ impl<T: FloatLike> WideFloat<T> {
     /// `e^(x - kδ)` for the rounding `δ` of `ln 2` itself, whose `|kδ|` stays below half an ulp of
     /// `x`: the exponential is as precise as an argument rounded to the precision of `x` allows.
     pub(super) fn exp(x: &F<T>) -> Self {
+        if T::RECORDING {
+            return Self::new(x.exp());
+        }
         let ln2 = x.from_usize(2).ln();
         let mut ln2_head = ln2.clone();
         scale_pow2_in_place(&mut ln2_head, LN2_HEAD_BITS);
@@ -749,6 +761,9 @@ impl<'s, T: FloatLike> WideSeries<'s, T> {
                 .collect()
         };
         let zero = WideFloat::new(numerator[0].zero());
+        if T::RECORDING {
+            return Self::from_floats(shape, numerator) / &Self::from_floats(shape, denominator);
+        }
         if let (Some(numerator), Some(denominator)) = (limbs(numerator), limbs(denominator)) {
             let one = WideFloat::new(F(1.0));
             return Self::scaled_quotient(

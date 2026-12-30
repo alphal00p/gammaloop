@@ -396,7 +396,10 @@ impl GammaLoopSample<ArbPrec> {
             .copied()
             .unwrap_or_else(crate::settings::runtime::StabilityLevelSetting::default_double)
             .resolved_representation(integrand.generated_representations())?;
-        let rotation = Rotation::new(crate::momentum::RotationMethod::Identity);
+        // Building a rotation runs tensor algebra; the identity is the same for every point.
+        static IDENTITY: std::sync::OnceLock<Rotation> = std::sync::OnceLock::new();
+        let rotation =
+            IDENTITY.get_or_init(|| Rotation::new(crate::momentum::RotationMethod::Identity));
         let mut runtime = integrand.take_event_processing_runtime();
         let history = std::mem::take(&mut metadata.radial_root_diagnostics);
         let started = std::time::Instant::now();
@@ -412,7 +415,7 @@ impl GammaLoopSample<ArbPrec> {
                             model,
                             settings: &settings,
                             event_processing_runtime: runtime.as_mut(),
-                            rotation: &rotation,
+                            rotation,
                             evaluation_metadata: metadata,
                             // An explicitly channel-dependent selector retains
                             // its user-requested metadata; geometry never uses it.

@@ -129,6 +129,31 @@ pub struct CrossSectionIntegrand {
     /// The parameter layout of the LU threshold helpers in `data`, saved beside it as
     /// [`CrossSectionIntegrandFormat`].
     pub(crate) lu_threshold_helper_layout: LUThresholdHelperLayout,
+    /// Scratch experiment: one copy of the integrand per coroutine; copies of the integrand start without them.
+    pub(crate) fiber_clones: FiberClones,
+}
+
+#[derive(Default)]
+pub(crate) struct FiberClones(pub(crate) Vec<CrossSectionIntegrand>);
+impl Clone for FiberClones {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+impl bincode::Encode for FiberClones {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        _: &mut E,
+    ) -> std::result::Result<(), bincode::error::EncodeError> {
+        Ok(())
+    }
+}
+impl<Context> bincode::Decode<Context> for FiberClones {
+    fn decode<D: bincode::de::Decoder<Context = Context>>(
+        _: &mut D,
+    ) -> std::result::Result<Self, bincode::error::DecodeError> {
+        Ok(Self::default())
+    }
 }
 
 /// Format metadata of a saved cross-section integrand which `integrand.bin` cannot carry without
@@ -334,6 +359,7 @@ impl CrossSectionIntegrand {
             },
             event_processing_runtime: RuntimeCache::default(),
             lu_threshold_helper_layout: self.lu_threshold_helper_layout,
+            fiber_clones: FiberClones::default(),
             active_f64_backend: self.active_f64_backend.clone(),
         })
     }
@@ -532,6 +558,7 @@ impl CrossSectionIntegrand {
             event_processing_runtime: RuntimeCache::default(),
             active_f64_backend: RuntimeCache::default(),
             lu_threshold_helper_layout: format.lu_threshold_helper_layout,
+            fiber_clones: FiberClones::default(),
         })
     }
 
@@ -3362,12 +3389,16 @@ impl GraphTerm for CrossSectionGraphTerm {
                     if let Some(dual_shape) = dual_shape {
                         let dual_t_for_integrand =
                             dual_shape.variable(0, solution.solution.clone());
-                        let dual_h_function = h_dual(
-                            &dual_t_for_integrand,
-                            None,
-                            None,
-                            &context.settings.lu_h_function,
-                        );
+                        let dual_h_function = if crate::utils::lu_scale_is_exact() {
+                            crate::utils::lu_scale_invariant_dual(&dual_t_for_integrand)
+                        } else {
+                            h_dual(
+                                &dual_t_for_integrand,
+                                None,
+                                None,
+                                &context.settings.lu_h_function,
+                            )
+                        };
                         let dual_momenta_for_integrand = momentum_sample
                             .loop_moms()
                             .rescale_with_hyper_dual(&dual_t_for_integrand, None);
@@ -3393,12 +3424,16 @@ impl GraphTerm for CrossSectionGraphTerm {
                             momentum_sample_with_duals,
                         )
                     } else {
-                        let h_function = h(
-                            &solution.solution,
-                            None,
-                            None,
-                            &context.settings.lu_h_function,
-                        );
+                        let h_function = if crate::utils::lu_scale_is_exact() {
+                            solution.solution.inv()
+                        } else {
+                            h(
+                                &solution.solution,
+                                None,
+                                None,
+                                &context.settings.lu_h_function,
+                            )
+                        };
                         let rescaled_momenta = momentum_sample
                             .rescaled_loop_momenta(&solution.solution, Subspace::None);
 

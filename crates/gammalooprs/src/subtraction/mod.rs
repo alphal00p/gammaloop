@@ -287,6 +287,9 @@ fn edge_distance<T: FloatLike>(
     setting: &F<T>,
     scale: &F<T>,
 ) -> WideFloat<T> {
+    if T::RECORDING {
+        return WideFloat::new(setting.clone() * scale - (radius.clone() - radius_star).abs());
+    }
     let one = radius.one();
     let offset = WideFloat::difference_of_floats(radius, radius_star);
     let sign = if offset.is_negative() { -one } else { one };
@@ -316,6 +319,9 @@ struct SliverPosition<'a, T: FloatLike, X> {
     /// The scalar `1 - u₀²`, from the distance of the radius to the sliver edge, see
     /// [`edge_distance`], rather than from the rounded `u₀`.
     gap: WideFloat<T>,
+    /// The distance of the radius to the sliver edge. A recorded evaluation (`FloatLike::RECORDING`) builds the
+    /// position beyond the edge too and selects the vanishing damper there by the sign of this distance.
+    distance: WideFloat<T>,
     ratio: F<T>,
     dynamic_width: Option<DynamicWidth<T>>,
 }
@@ -396,7 +402,7 @@ impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
         let u = u.into_coefficients();
         let scale = scale.abs();
         let distance = edge_distance(radius.value(), radius_star.value(), &sliver_width, &scale);
-        distance.is_positive().then(|| {
+        (T::RECORDING || distance.is_positive()).then(|| {
             let complement = &distance / &(&WideFloat::new(scale) * &setting);
             let gap = &complement * &(&complement.integer(2) - &complement);
             let ratio = uv_sliver_edge_ratio(radius.value(), settings);
@@ -409,6 +415,7 @@ impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
                 shape,
                 u,
                 gap,
+                distance,
                 ratio,
                 dynamic_width,
             }
@@ -460,7 +467,14 @@ impl<'a, T: FloatLike, X: DamperNumber<T>> SliverPosition<'a, T, X> {
                 damper = damper * &offset + &derivative;
             }
             damper = damper * &offset + &level;
-            dampers.push(damper.to_damper(self.radius));
+            let mut damper: X = damper.to_damper(self.radius);
+            if T::RECORDING {
+                let distance = self.distance.to_float();
+                for x in damper.coefficients_mut() {
+                    *x = T::select_positive(&distance, x.clone(), x.zero());
+                }
+            }
+            dampers.push(damper);
         }
         dampers
     }
@@ -862,6 +876,27 @@ fn evaluate_integrated_ct_normalisation_dual<T: FloatLike>(
     }
 }
 
+/// The weights that share a counterterm between several start points use threshold values relative to their quadratic
+/// mean (`GL55_WEIGHTS=1`) instead of values in GeV.
+pub(crate) fn scale_free_weights() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("GL55_WEIGHTS").is_ok_and(|v| v == "1"))
+}
+
+/// Whether the center of the counterterm rays follows the LU rescaling, `C(t) = C t/t*`, when a
+/// raised cut is differentiated in `t` (`GL55_COMOVE=1`).
+///
+/// The subtracted counterterm integrates to zero at every `t` for any center inside the threshold,
+/// so both choices give the same integral. With a fixed center, the displacement `t k - C` has the
+/// derivative `C/t*` at the center itself. The counterterm `(r*/r)^(d-1)` then gets a term
+/// `~ 1/r^d` whose sign changes with the direction, which is not absolutely integrable. With the
+/// scaled center the displacement is `(t/t*) (K - C)` and the power stays `d-1`. A center at the
+/// origin is the same in both cases.
+pub(crate) fn center_scales_with_t() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("GL55_COMOVE").is_ok_and(|v| v == "1"))
+}
+
 #[derive(Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
 pub(crate) struct RstarTDependenceEvaluator {
@@ -927,9 +962,15 @@ impl RstarTDependenceEvaluator {
             momentum.pz.values[0] = base.pz.clone();
         }
 
+        // The center scales with the momenta (see `center_scales_with_t`), or stays fixed.
+        let center_scale = if center_scales_with_t() {
+            dual_t.clone() / new_constant(&dual, t_star)
+        } else {
+            new_constant(&dual, &t_star.one())
+        };
         let dualized_overlap_center = overlap_center
             .iter()
-            .map(|momentum| momentum.map_ref(&|x| new_constant(&dual, x)))
+            .map(|momentum| momentum.map_ref(&|x| new_constant(&dual, x) * &center_scale))
             .collect::<crate::momentum::sample::LoopMomenta<_>>();
 
         let shifted_t_dependent_momenta = lmb_transform

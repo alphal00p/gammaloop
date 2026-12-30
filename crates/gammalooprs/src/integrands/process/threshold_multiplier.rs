@@ -761,7 +761,7 @@ impl ThresholdMultiplierEvaluator {
                 "threshold multiplier evaluated to non-finite value {value}"
             ));
         }
-        if !value.im.is_zero() {
+        if !T::vanishes(&value.im) {
             return Err(eyre!(
                 "threshold multiplier evaluated to non-real value {value}"
             ));
@@ -1194,6 +1194,9 @@ pub struct ThresholdMultiplierInputWorkspace<T: FloatLike> {
     edge_masses: Option<EdgeVec<F<T>>>,
     kinematic_points: Vec<ThresholdMultiplierKinematicPoint<T>>,
     external_spatial_scratch: ExternalThreeMomenta<F<T>>,
+    /// Addresses of the layout, basis, masses and model values that were compared last. A workspace lives inside one
+    /// counterterm evaluation, which borrows all four, so equal addresses mean equal contents.
+    checked: Option<[usize; 4]>,
 }
 
 impl<T: FloatLike> ThresholdMultiplierInputWorkspace<T> {
@@ -1213,6 +1216,7 @@ impl<T: FloatLike> ThresholdMultiplierInputWorkspace<T> {
             // base/left/right/merged. Additional variants grow this cut-local cache as needed.
             kinematic_points: Vec::with_capacity(4),
             external_spatial_scratch,
+            checked: None,
         }
     }
 
@@ -1253,7 +1257,17 @@ impl<T: FloatLike> ThresholdMultiplierInputWorkspace<T> {
         effective: &MomentumSample<T>,
         star: &MomentumSample<T>,
     ) -> Result<&'a ThresholdMultiplierInputValues<T>> {
-        if self.layout_inputs != layout.inputs || self.layout_esurfaces != layout.esurfaces {
+        let addresses = [
+            std::ptr::from_ref(layout).addr(),
+            std::ptr::from_ref(generation_lmb).addr(),
+            std::ptr::from_ref(edge_masses).addr(),
+            model_values.as_ptr().addr(),
+        ];
+        let known = self.checked == Some(addresses);
+        self.checked = Some(addresses);
+        if !known
+            && (self.layout_inputs != layout.inputs || self.layout_esurfaces != layout.esurfaces)
+        {
             return Err(eyre!(
                 "threshold-multiplier workspace was constructed for a different input layout"
             ));
@@ -1273,15 +1287,16 @@ impl<T: FloatLike> ThresholdMultiplierInputWorkspace<T> {
             ));
         }
 
-        if self.generation_lmb.as_ref() != Some(generation_lmb)
-            || self.edge_masses.as_ref() != Some(edge_masses)
+        if !known
+            && (self.generation_lmb.as_ref() != Some(generation_lmb)
+                || self.edge_masses.as_ref() != Some(edge_masses))
         {
             self.generation_lmb = Some(generation_lmb.clone());
             self.edge_masses = Some(edge_masses.clone());
             self.kinematic_points.clear();
         }
 
-        if self.model_values.as_deref() != Some(model_values) {
+        if !known && self.model_values.as_deref() != Some(model_values) {
             for (input_index, input) in layout.inputs.iter().enumerate() {
                 if let ThresholdMultiplierInput::ModelParameter { index } = *input {
                     self.values.values[input_index] = Complex {

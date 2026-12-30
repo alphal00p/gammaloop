@@ -701,6 +701,36 @@ impl ExactSourceEnergyMapper {
                 .expand_num()
                 .collect_factors()
         };
+        let linear_slash = |atom: &Atom| {
+            atom.replace_map_bottom_up(|view, _, output| {
+                let AtomView::Fun(slash) = view else {
+                    return;
+                };
+                if slash.get_nargs() != 3 || slash.get_symbol().get_stripped_name() != "gamma" {
+                    return;
+                }
+                let AtomView::Mul(product) = slash.get(2) else {
+                    return;
+                };
+                let is_vector = |factor: &AtomView<'_>| {
+                    matches!(factor, AtomView::Fun(f) if f.get_symbol() == GS.delta_vec)
+                };
+                let vectors = product.iter().filter(is_vector).map(|f| f.to_owned()).collect_vec();
+                if let [vector] = vectors.as_slice() {
+                    let scalar = product
+                        .iter()
+                        .filter(|factor| !is_vector(factor))
+                        .map(|factor| factor.to_owned())
+                        .product::<Atom>();
+                    **output = scalar
+                        * slash.get_symbol().call_args([
+                            slash.get(0).to_owned(),
+                            slash.get(1).to_owned(),
+                            vector.clone(),
+                        ]);
+                }
+            })
+        };
         let expression = plan.prepare_factors(|factor, assignments| {
             let prepared = self.map_numerator_factor(
                 &parameters[..loop_count],
@@ -735,6 +765,11 @@ impl ExactSourceEnergyMapper {
             });
             if collapsed != expected
                 && neutral_frame(&collapsed) != neutral_frame(&expected)
+                // The on-shell point m*(1,0,0,0) can enter a massive propagator that is no loop edge. Its mass stays
+                // inside the slash of the reference; pull it out and compare the expanded difference.
+                && !(linear_slash(&neutral_frame(&collapsed)) - linear_slash(&neutral_frame(&expected)))
+                    .expand()
+                    .is_zero()
             {
                 return Err(eyre::eyre!(
                     "prepared exact numerator factor fails its signed diagonal certificate: factor={factor}, collapsed={collapsed}, expected={expected}"

@@ -43,6 +43,8 @@ use typed_index_collections::TiVec;
 
 #[path = "overlap_subspace_certificate.rs"]
 mod certificate;
+#[path = "overlap_minimax.rs"]
+pub(crate) mod minimax;
 #[cfg(test)]
 #[path = "overlap_subspace_tests.rs"]
 mod regression_tests;
@@ -371,9 +373,21 @@ impl ThresholdSocpMemo {
             self.hits += 1;
             return Self::raw_copy(&answer.solution);
         }
+        let started = std::time::Instant::now();
         let mut solver = problem.solver();
         solver.solve();
         self.fresh_solves += 1;
+        {
+            use crate::integrands::process::evaluators::fibers::report;
+            report::add(&report::SOCP_NS, started.elapsed().as_nanos() as u64);
+            report::add(&report::SOCP_CALLS, 1);
+            report::add(&report::SOCP_ITERATIONS, solver.solution.iterations as u64);
+            report::add(&report::SOCP_VARIABLES, problem.q.len() as u64);
+            report::add(&report::SOCP_ROWS, problem.b.len() as u64);
+            if solver.solution.status == SolverStatus::PrimalInfeasible {
+                report::add(&report::SOCP_INFEASIBLE, 1);
+            }
+        }
         // Skip retention if the bound is no longer the default when the solver returns.
         if admitted && self.entries.len() < self.capacity && Self::infinity_is_default() {
             self.entries.push(ThresholdSocpAnswer {
@@ -443,6 +457,11 @@ impl ThresholdSocpMemo {
             })
         })
     }
+}
+
+fn direct_center_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("GL55_CENTER").is_some())
 }
 
 /// The fixed inputs of the threshold SOCPs of one overlap search: the thresholds and their
@@ -911,8 +930,26 @@ impl OverlapInput<'_> {
         // Retry only uncertified solves. An exact power-of-two change of energy
         // units can recover a full infeasibility certificate from Clarabel without
         // changing the surfaces, their grouping, or the strict physical-center test.
+        // Scratch experiment (GL55_CENTER=1): a direct minimax solver proposes the center first. The strict interior
+        // test accepts it; everything else, in particular disjoint surfaces, is left to the conic solver.
+        let mut first_problem = None;
+        if direct_center_enabled() && let Some(problem) = construct(1.0) {
+            let started = std::time::Instant::now();
+            let proposal = minimax::propose(&problem, e_cm).filter(|center| center_is_interior(center));
+            use crate::integrands::process::evaluators::fibers::report;
+            report::add(&report::DIRECT_NS, started.elapsed().as_nanos() as u64);
+            report::add(&report::DIRECT_CALLS, 1);
+            if proposal.is_some() {
+                return Ok(proposal);
+            }
+            first_problem = Some(problem);
+        }
         for variable_scale in [1.0, 2.0] {
-            let Some(problem) = construct(variable_scale) else {
+            let constructed = match first_problem.take() {
+                Some(problem) if variable_scale == 1.0 => Some(problem),
+                _ => construct(variable_scale),
+            };
+            let Some(problem) = constructed else {
                 attempts.push(format!(
                     "scale={variable_scale}: change of energy units is not exactly representable"
                 ));

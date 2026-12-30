@@ -393,10 +393,20 @@ pub(crate) fn evaluate_evaluator_single<T: FloatLike + GenericEvaluatorFloat>(
     evaluation_metadata: &mut EvaluationMetaData,
 ) -> Complex<F<T>> {
     let start = std::time::Instant::now();
+    let excluded = fibers::excluded();
     let result = <T as GenericEvaluatorFloat>::get_evaluator_single(generic_evaluator)(params);
+    if fibers::excluded() == excluded {
+        let (ns, calls) = if std::mem::size_of::<T>() == 8 {
+            (&fibers::report::SCALAR_NS, &fibers::report::SCALAR_CALLS)
+        } else {
+            (&fibers::report::QUAD_NS, &fibers::report::QUAD_CALLS)
+        };
+        fibers::report::add(ns, start.elapsed().as_nanos() as u64);
+        fibers::report::add(calls, 1);
+    }
     evaluation_metadata.evaluator_evaluation_time = evaluation_metadata
         .evaluator_evaluation_time
-        .saturating_add(start.elapsed());
+        .saturating_add(start.elapsed().saturating_sub(fibers::excluded() - excluded));
     result
 }
 
@@ -406,10 +416,20 @@ pub(crate) fn evaluate_evaluator<T: FloatLike + GenericEvaluatorFloat>(
     evaluation_metadata: &mut EvaluationMetaData,
 ) -> Vec<DualOrNot<Complex<F<T>>>> {
     let start = std::time::Instant::now();
+    let excluded = fibers::excluded();
     let result = <T as GenericEvaluatorFloat>::get_evaluator(generic_evaluator)(params);
+    if fibers::excluded() == excluded {
+        let (ns, calls) = if std::mem::size_of::<T>() == 8 {
+            (&fibers::report::SCALAR_NS, &fibers::report::SCALAR_CALLS)
+        } else {
+            (&fibers::report::QUAD_NS, &fibers::report::QUAD_CALLS)
+        };
+        fibers::report::add(ns, start.elapsed().as_nanos() as u64);
+        fibers::report::add(calls, 1);
+    }
     evaluation_metadata.evaluator_evaluation_time = evaluation_metadata
         .evaluator_evaluation_time
-        .saturating_add(start.elapsed());
+        .saturating_add(start.elapsed().saturating_sub(fibers::excluded() - excluded));
     result
 }
 
@@ -3053,7 +3073,7 @@ impl EvaluatorStack {
 /// Dual shape and statically zero `(parameter, derivative component)` seeds.
 type EvaluatorDualConfig = (Vec<Vec<usize>>, Vec<(usize, usize)>);
 
-#[derive(Clone, Encode, Decode, Debug)]
+#[derive(Encode, Decode, Debug)]
 #[trait_decode(trait = GammaLoopContext)]
 pub struct GenericEvaluator {
     /// Stored roots when `store_atom` is enabled; evaluate them with the
@@ -3065,15 +3085,53 @@ pub struct GenericEvaluator {
     pub backend_policy: EvaluatorBackendPolicy,
     pub rational: Option<ExpressionEvaluator<symbolica::domains::float::Complex<Rational>>>,
     pub f64_compiled: Option<ExternalCompiledArtifact>,
-    pub f64_eager: ExpressionEvaluator<Complex<F<f64>>>,
-    pub f128: ExpressionEvaluator<Complex<F<f128>>>,
+    pub f64_eager: SharedProgram<Complex<F<f64>>>,
+    pub f128: SharedProgram<Complex<F<f128>>>,
     pub dual_shape: Option<Vec<Vec<usize>>>,
-    pub arb: ExpressionEvaluator<Complex<F<ArbPrec>>>,
+    pub arb: SharedProgram<Complex<F<ArbPrec>>>,
+    /// Scratch experiment: the f64 program in block form, shared between clones.
+    pub(crate) block: BlockCell,
     /// Only sampling programs warm this source lane; physical evaluators keep it empty.
     pub(crate) sampling_fixed256: RuntimeCache<ExpressionEvaluator<Complex<F<SamplingFloat>>>>,
     pub(crate) loaded_f64_compiled: RuntimeCache<CompiledComplexEvaluatorSpenso>,
     pub(crate) symjit_f64: RuntimeCache<SymjitComplexEvaluatorGL>,
     pub(crate) active_f64_backend: RuntimeCache<ActiveF64Backend>,
+}
+
+thread_local! {
+    /// Scratch experiment: copies made for evaluation only leave out the symbolic sources and the exact program.
+    static EVALUATION_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(crate) fn is_evaluation_copy() -> bool {
+    EVALUATION_COPY.get()
+}
+pub fn evaluation_copy<T: Clone>(value: &T) -> T {
+    let before = EVALUATION_COPY.replace(true);
+    let copy = value.clone();
+    EVALUATION_COPY.set(before);
+    copy
+}
+impl Clone for GenericEvaluator {
+    fn clone(&self) -> Self {
+        let light = EVALUATION_COPY.get();
+        Self {
+            exprs: if light { None } else { self.exprs.clone() },
+            fn_map_entries: if light { Vec::new() } else { self.fn_map_entries.clone() },
+            exprs_len: self.exprs_len,
+            backend_policy: self.backend_policy,
+            rational: if light { None } else { self.rational.clone() },
+            f64_compiled: self.f64_compiled.clone(),
+            f64_eager: self.f64_eager.clone(),
+            f128: self.f128.clone(),
+            dual_shape: self.dual_shape.clone(),
+            arb: self.arb.clone(),
+            block: self.block.clone(),
+            sampling_fixed256: self.sampling_fixed256.clone(),
+            loaded_f64_compiled: self.loaded_f64_compiled.clone(),
+            symjit_f64: self.symjit_f64.clone(),
+            active_f64_backend: self.active_f64_backend.clone(),
+        }
+    }
 }
 
 impl GenericEvaluator {
@@ -3170,9 +3228,7 @@ impl GenericEvaluator {
         // and cse=false only affect indirect translation: its function-result cache
         // crosses inactive branches, and optimization can drop stores that later
         // calls still read. Symbolica already shares expressions in this program.
-        let evaluator = self
-            .f64_eager
-            .clone()
+        let evaluator = ExpressionEvaluator::clone(&self.f64_eager)
             .map_coeff(&|c| SymComplex::new(c.re.0, c.im.0))
             .jit_compile(
                 JITCompilationSettings::new()
@@ -3539,10 +3595,11 @@ impl GenericEvaluator {
             backend_policy: EvaluatorBackendPolicy::FollowIntegrand,
             rational: Some(rational),
             f64_compiled: None,
-            f64_eager,
-            f128,
+            f64_eager: f64_eager.into(),
+            f128: f128.into(),
             dual_shape,
-            arb,
+            arb: arb.into(),
+            block: BlockCell::default(),
             sampling_fixed256: RuntimeCache::default(),
             loaded_f64_compiled: RuntimeCache::default(),
             symjit_f64: RuntimeCache::default(),
@@ -3640,6 +3697,121 @@ impl<T: FloatLike> AsMut<[Complex<F<T>>]> for InputParams<'_, T> {
     }
 }
 
+pub(crate) mod block;
+pub(crate) mod fibers;
+pub(crate) mod gl55_dump;
+pub mod shared;
+use shared::{BlockCell, SharedProgram};
+
+/// Scratch experiment (GL55_SIMD=N): time each f64 program once on real parameters: interpreter, interpreter with
+/// four lanes, SymJIT scalar, SymJIT with four lanes (time per point). N = repetitions.
+fn gl55_time(n: usize, mut call: impl FnMut()) -> (f64, f64) {
+    static BUFFER: std::sync::OnceLock<Vec<std::sync::atomic::AtomicU64>> = std::sync::OnceLock::new();
+    let buffer = BUFFER.get_or_init(|| (0..8 * 1024 * 1024).map(std::sync::atomic::AtomicU64::new).collect());
+    call();
+    let start = Instant::now();
+    for _ in 0..n {
+        call();
+    }
+    let warm = start.elapsed().as_secs_f64() / n as f64;
+    let mut cold = 0.0;
+    for _ in 0..n {
+        for word in buffer.iter().step_by(8) {
+            word.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let start = Instant::now();
+        call();
+        cold += start.elapsed().as_secs_f64();
+    }
+    (1e6 * warm, 1e6 * cold / n as f64)
+}
+
+fn gl55_benchmark(evaluator: &GenericEvaluator, params: &[Complex<F<f64>>]) {
+    use std::collections::HashSet as Set;
+    use symbolica::evaluate::BatchEvaluator;
+    static REPEAT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static SEEN: std::sync::Mutex<Option<Set<usize>>> = std::sync::Mutex::new(None);
+    let n = *REPEAT.get_or_init(|| {
+        std::env::var("GL55_SIMD").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+    });
+    if n == 0 {
+        return;
+    }
+    let key = evaluator as *const GenericEvaluator as usize;
+    if !SEEN.lock().unwrap().get_or_insert_with(Set::new).insert(key) {
+        return;
+    }
+    let out_len = evaluator.compute_out_size();
+    let mut eager = evaluator.f64_eager.clone();
+    let mut out = vec![Complex::<F<f64>>::default(); out_len];
+    eager.evaluate(params, &mut out);
+    let t_eager = gl55_time(n, || {
+        eager.evaluate(params, &mut out);
+        std::hint::black_box(&out);
+    });
+    let flat: Vec<SymComplex<f64>> = params.iter().map(|c| SymComplex::new(c.re.0, c.im.0)).collect();
+    let settings = || {
+        JITCompilationSettings::new()
+            .direct_translation(true)
+            .optimization_level(2)
+            .with_option("compact", "false")
+            .with_option("cse", "false")
+    };
+    let mut t_jit = (f64::NAN, f64::NAN);
+    let mut dev_jit = f64::NAN;
+    if let Ok(mut jit) = ExpressionEvaluator::clone(&evaluator.f64_eager)
+        .map_coeff(&|c| SymComplex::new(c.re.0, c.im.0))
+        .jit_compile(settings())
+    {
+        let mut o = vec![SymComplex::new(0.0, 0.0); out_len];
+        jit.evaluate(&flat, &mut o);
+        t_jit = gl55_time(n, || {
+            jit.evaluate(&flat, &mut o);
+            std::hint::black_box(&o);
+        });
+        dev_jit = (o[0].re - out[0].re.0).abs() / (out[0].re.0.abs() + out[0].im.0.abs() + 1e-300);
+    }
+    let mut t_lane = (f64::NAN, f64::NAN);
+    let mut dev_lane = f64::NAN;
+    let mut size = 0;
+    let dir = std::env::var("GL55_DIR").unwrap_or_else(|_| "/tmp".to_string());
+    let four: Vec<SymComplex<f64>> =
+        flat.iter().chain(&flat).chain(&flat).chain(&flat).cloned().collect();
+    let lanes = (|| -> Result<_> {
+        let lib = format!("{dir}/gl55_{key:x}.so");
+        let compiled = evaluator
+            .f64_eager
+            .export_cpp::<SymComplex<wide::f64x4>>(
+                format!("{dir}/gl55_{key:x}.cpp"),
+                format!("gl55_{key:x}").as_str(),
+                symbolica::evaluate::ExportSettings::new()
+                    .inline_asm(symbolica::evaluate::InlineASM::AVX2),
+            )
+            .map_err(|err| eyre!(err))?
+            .compile(&lib, symbolica::evaluate::CompileOptions::new())
+            .map_err(|err| eyre!(err))?;
+        size = std::fs::metadata(&lib).map(|m| m.len()).unwrap_or(0);
+        compiled.load().map_err(|err| eyre!(err))
+    })();
+    match lanes {
+        Ok(mut compiled) => {
+            let mut o = vec![SymComplex::new(0.0, 0.0); 4 * out_len];
+            let _ = compiled.evaluate_batch(4, &four, &mut o);
+            t_lane = gl55_time(n, || {
+                let _ = compiled.evaluate_batch(4, &four, &mut o);
+                std::hint::black_box(&o);
+            });
+            dev_lane =
+                (o[0].re - out[0].re.0).abs() / (out[0].re.0.abs() + out[0].im.0.abs() + 1e-300);
+        }
+        Err(error) => eprintln!("GL55 four lanes failed: {error}"),
+    }
+    eprintln!(
+        "GL55 params {} out {} so_kB {} warm_us eager {:.1} jit {:.1} lanes4 {:.1} | cold_us eager {:.1} jit {:.1} lanes4 {:.1} | dev {:.1e} {:.1e}",
+        params.len(), out_len, size / 1024, t_eager.0, t_jit.0, t_lane.0, t_eager.1, t_jit.1, t_lane.1, dev_jit, dev_lane
+    );
+}
+
 pub trait GenericEvaluatorFloat<T: FloatLike = Self> {
     fn get_evaluator_single(
         generic_evaluator: &mut GenericEvaluator,
@@ -3671,7 +3843,18 @@ impl GenericEvaluatorFloat for f64 {
     ) -> impl FnMut(&[Complex<F<f64>>]) -> Complex<F<f64>> {
         #[inline(always)]
         |params: &[Complex<F<f64>>]| match generic_evaluator.active_f64_backend() {
-            ActiveF64Backend::Eager => generic_evaluator.f64_eager.evaluate_single(params),
+            ActiveF64Backend::Eager => {
+                if fibers::is_active()
+                    && let Some(block) = generic_evaluator.block.get(&generic_evaluator.f64_eager, params)
+                    && let Some(out) = fibers::request(&block, params)
+                {
+                    return out[0];
+                }
+                let started = Instant::now();
+                let result = generic_evaluator.f64_eager.evaluate_single(params);
+                gl55_dump::record(generic_evaluator, params, &[result], started.elapsed().as_secs_f64());
+                result
+            }
             ActiveF64Backend::Cpp | ActiveF64Backend::Assembly => {
                 let compiled = generic_evaluator
                     .loaded_f64_compiled
@@ -3703,10 +3886,20 @@ impl GenericEvaluatorFloat for f64 {
         generic_evaluator: &mut GenericEvaluator,
     ) -> impl FnMut(&[Complex<F<Self>>]) -> Vec<DualOrNot<Complex<F<Self>>>> {
         |params: &[Complex<F<f64>>]| {
+            gl55_benchmark(generic_evaluator, params);
             let mut out = vec![Complex::default(); generic_evaluator.compute_out_size()];
             match generic_evaluator.active_f64_backend() {
                 ActiveF64Backend::Eager => {
-                    generic_evaluator.f64_eager.evaluate(params, &mut out);
+                    if fibers::is_active()
+                        && let Some(block) = generic_evaluator.block.get(&generic_evaluator.f64_eager, params)
+                        && let Some(values) = fibers::request(&block, params)
+                    {
+                        out = values;
+                    } else {
+                        let started = Instant::now();
+                        generic_evaluator.f64_eager.evaluate(params, &mut out);
+                        gl55_dump::record(generic_evaluator, params, &out, started.elapsed().as_secs_f64());
+                    }
                 }
                 ActiveF64Backend::Cpp | ActiveF64Backend::Assembly => {
                     let compiled = generic_evaluator
@@ -3864,6 +4057,55 @@ macro_rules! impl_eager_evaluator_float {
             }
         }
     };
+}
+
+impl GenericEvaluatorFloat for crate::utils::rec::Rec {
+    fn get_evaluator_single(
+        evaluator: &mut GenericEvaluator,
+    ) -> impl FnMut(&[Complex<F<Self>>]) -> Complex<F<Self>> {
+        |params: &[Complex<F<Self>>]| crate::utils::rec::call(evaluator, params, 1).remove(0)
+    }
+
+    fn get_evaluator(
+        evaluator: &mut GenericEvaluator,
+    ) -> impl FnMut(&[Complex<F<Self>>]) -> Vec<DualOrNot<Complex<F<Self>>>> {
+        |params: &[Complex<F<Self>>]| {
+            let size = evaluator.compute_out_size();
+            let out = crate::utils::rec::call(evaluator, params, size);
+            if let Some(dual_shape) = &evaluator.dual_shape {
+                let dual_builder = HyperDual::<Complex<F<Self>>>::new(dual_shape.clone());
+                let dual_size = dual_builder.values.len();
+                out.chunks(dual_size)
+                    .map(|chunk| DualOrNot::Dual(new_from_values(&dual_builder, chunk)))
+                    .collect()
+            } else {
+                out.into_iter().map(DualOrNot::NonDual).collect()
+            }
+        }
+    }
+
+    fn get_parameters<'a>(
+        param_builder: &'a mut ParamBuilder,
+        cache: (bool, bool),
+        graph: &'a Graph,
+        sample: &'a MomentumSample<Self>,
+        helicities: &[Helicity],
+        additional_params: &[F<Self>],
+        left_threshold_params: Option<&ThresholdParams<Self>>,
+        right_threshold_params: Option<&ThresholdParams<Self>>,
+        lu_params: Option<&LUParams<Self>>,
+    ) -> InputParams<'a, Self> {
+        param_builder.update_emr_and_get_params(
+            cache,
+            sample,
+            graph,
+            helicities,
+            additional_params,
+            left_threshold_params,
+            right_threshold_params,
+            lu_params,
+        )
+    }
 }
 
 impl_eager_evaluator_float!(f128, evaluator => &mut evaluator.f128);

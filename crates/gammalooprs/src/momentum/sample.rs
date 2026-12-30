@@ -872,6 +872,12 @@ impl<T: FloatLike> Display for MomentumSample<T> {
     }
 }
 
+/// Scratch experiment (GL55_DISPLACE=1): the rotated copy of the stability test is also moved by about 1e-14.
+fn displace_rotated_copies() -> bool {
+    static ACTIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ACTIVE.get_or_init(|| std::env::var("GL55_DISPLACE").is_ok_and(|v| v == "1"))
+}
+
 impl<T: FloatLike> BareMomentumSample<T> {
     #[inline(never)]
     pub(crate) fn new(
@@ -999,8 +1005,20 @@ impl<T: FloatLike> BareMomentumSample<T> {
         loop_mom_cache_id: usize,
         external_mom_cache_id: usize,
     ) -> Self {
+        let mut loop_moms: LoopMomenta<F<T>> = self.loop_moms.iter().map(|l| l.rotate(rotation)).collect();
+        if !rotation.is_identity() && displace_rotated_copies() {
+            // A rotation changes the energies by one rounding step at most. Rounding errors that are smooth functions of
+            // the energies then come out the same in both copies. Moving the copy by some fifty steps exposes them.
+            const PATTERN: [f64; 5] = [1.0, -0.618, 0.755, -0.881, 0.57];
+            for (l, momentum) in loop_moms.0.iter_mut().enumerate() {
+                for (x, component) in [&mut momentum.px, &mut momentum.py, &mut momentum.pz].into_iter().enumerate() {
+                    let step = component.epsilon() * F::<T>::from_f64(45.0 * PATTERN[(3 * l + x) % 5]);
+                    *component *= component.one() + step;
+                }
+            }
+        }
         Self {
-            loop_moms: self.loop_moms.iter().map(|l| l.rotate(rotation)).collect(),
+            loop_moms,
             dual_loop_moms: self
                 .dual_loop_moms
                 .as_ref()

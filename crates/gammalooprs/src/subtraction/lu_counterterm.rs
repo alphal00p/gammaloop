@@ -1878,9 +1878,62 @@ pub struct CanonicalOverlaps {
     precision: CanonicalPrecision,
 }
 
+/// One solve group of a point in terms of the lines of the graph.
+pub(crate) struct SolveGroupLayout {
+    /// loop index and line of every active coordinate
+    pub(crate) active: Vec<(usize, usize)>,
+    /// lines of the first member's threshold cut
+    pub(crate) cut: Vec<usize>,
+    /// lines of the existing thresholds
+    pub(crate) thresholds: Vec<Vec<usize>>,
+    /// thresholds of every overlap group and its center for every loop index
+    pub(crate) overlaps: Vec<(Vec<usize>, Vec<[f64; 3]>)>,
+}
+
 impl CanonicalOverlaps {
     pub(crate) fn precision(&self) -> CanonicalPrecision {
         self.precision
+    }
+
+    /// Every discrete decision: accepted cuts, members of the solve groups, their overlap groups, and which center
+    /// components are exactly zero.
+    pub(crate) fn signature(&self) -> Vec<u32> {
+        let mut out: Vec<u32> = self.accepted_cuts.iter().map(|x| *x as u32).collect();
+        for group in &self.groups {
+            out.push(u32::MAX);
+            for record in &group.records {
+                out.extend([
+                    record.cut_group_id.0 as u32,
+                    record.side as u32,
+                    record.local_threshold_id as u32,
+                    record.variant_id.as_ref().map_or(u32::MAX, |id| id.0 as u32),
+                ]);
+            }
+            out.push(u32::MAX - 1);
+            out.extend(group.overlap.existing_esurfaces.iter().map(|id| id.0 as u32));
+            for center in &group.overlap.overlap_groups {
+                out.push(u32::MAX - 2);
+                out.extend(center.existing_esurfaces.iter().map(|id| usize::from(*id) as u32));
+                out.push(u32::MAX - 3);
+                out.extend(center.complement.iter().map(|id| usize::from(*id) as u32));
+                let zeros = center
+                    .center
+                    .iter()
+                    .flat_map(|p| [p.px.0, p.py.0, p.pz.0])
+                    .fold(0_u32, |bits, x| bits << 1 | (x == 0.0) as u32);
+                out.push(zeros);
+            }
+        }
+        out
+    }
+
+    /// Center components of all overlap groups, in the order of [`Self::signature`].
+    pub(crate) fn center_components(&self) -> Vec<f64> {
+        self.groups
+            .iter()
+            .flat_map(|group| &group.overlap.overlap_groups)
+            .flat_map(|center| center.center.iter().flat_map(|p| [p.px.0, p.py.0, p.pz.0]))
+            .collect()
     }
 
     #[cfg(test)]
@@ -2430,6 +2483,40 @@ impl LUCounterTerm {
         })
     }
 
+    /// The solve groups of a point, in the order of [`CanonicalOverlaps::center_components`].
+    pub(crate) fn solve_group_layouts(
+        &self,
+        overlaps: &CanonicalOverlaps,
+        all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+    ) -> Vec<SolveGroupLayout> {
+        let lines = |surface: &Esurface| surface.energies.iter().map(|e| usize::from(*e)).collect_vec();
+        overlaps
+            .groups
+            .iter()
+            .map(|group| {
+                let subspace = self.threshold_subspace(&group.records[0]);
+                let lmb = subspace.get_lmb(all_lmbs);
+                SolveGroupLayout {
+                    active: subspace
+                        .iter_lmb_indices()
+                        .map(|index| (usize::from(index), usize::from(lmb.loop_edges[index])))
+                        .collect(),
+                    cut: Vec::new(),
+                    thresholds: group.records.iter().map(|r| lines(self.threshold_surface(r))).collect(),
+                    overlaps: group
+                        .overlap
+                        .overlap_groups
+                        .iter()
+                        .map(|o| {
+                            let members = o.existing_esurfaces.iter().map(|id| group.overlap.existing_esurfaces[*id].0);
+                            (members.collect(), o.center.iter().map(|p| [p.px.0, p.py.0, p.pz.0]).collect())
+                        })
+                        .collect(),
+                }
+            })
+            .collect()
+    }
+
     /// Establish the same geometry as [`Self::canonical_geometry`] from represented cut samples
     /// with known errors. Returns `None` unless every existence decision and every rounded solver
     /// coordinate is the same over the complete error ball.
@@ -2608,7 +2695,10 @@ impl LUCounterTerm {
             }
             .into());
         }
-        let members = self.existing_thresholds(cut_samples, graph, masses, all_lmbs, settings)?;
+        // The replay of a recorded evaluation compares the existing thresholds itself.
+        let members = T::unguarded(|| {
+            self.existing_thresholds(cut_samples, graph, masses, all_lmbs, settings)
+        })?;
         // A group without centers cannot be dispatched, so it never counts as adoptable.
         let mut canonical_groups = canonical
             .groups
@@ -4504,6 +4594,7 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             self.truncated_alpha_solution(order),
             source_sample.external_moms(),
             None,
+            (order > 0).then_some(0),
         )
     }
 
@@ -4537,6 +4628,7 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             self.embedded_truncated_alpha_solution(cut_cff_index),
             source_sample.external_moms(),
             threshold_variable,
+            if lu_order > 0 { t_variable } else { None },
         )
     }
 
@@ -4546,6 +4638,7 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
         mut alpha: HyperDual<F<T>>,
         source_externals: &ExternalFourMomenta<F<T>>,
         threshold_variable: Option<usize>,
+        t_variable: Option<usize>,
     ) -> DualRstarGeometry<T> {
         let representative = self
             .esurface_ct_builder
@@ -4563,7 +4656,28 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             momentum.py.values[0] = base.py.clone();
             momentum.pz.values[0] = base.pz.clone();
         }
-        let center = dualize_loop_momenta(&alpha, &self.esurface_ct_builder.overlap_builder.center);
+        let mut center =
+            dualize_loop_momenta(&alpha, &self.esurface_ct_builder.overlap_builder.center);
+        if t_variable.is_some() && super::center_scales_with_t() {
+            let t_star = match &self
+                .esurface_ct_builder
+                .overlap_builder
+                .transformed_kinematic_point
+                .non_dual_cut_params()
+                .tstar
+            {
+                DualOrNot::NonDual(t_star) => t_star.clone(),
+                DualOrNot::Dual(_) => {
+                    unreachable!("representative LU cut parameters must stay non-dual")
+                }
+            };
+            // t/t* = 1 + (t - t*)/t* in the target shape
+            let mut scale = new_constant(&alpha, &self.alpha.zero());
+            activate_threshold_variable_in_target_shape(&mut scale, t_variable);
+            scale = scale / new_constant(&alpha, &t_star)
+                + new_constant(&alpha, &self.alpha.one());
+            center = center.iter().map(|momentum| momentum * &scale).collect();
+        }
         let external_moms = dualize_external_momenta(&alpha, source_externals);
         let shifted_momenta = dual_loop_momenta
             .iter()
@@ -4640,7 +4754,22 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                         &momenta,
                         group.kinematics[id.0].external_moms(),
                     )
-                    .powi(group.prefactor_power as i32)
+            })
+            .collect();
+        // The start points cover different numbers of thresholds: only values relative to their quadratic mean make
+        // products with different numbers of factors comparable. With values in GeV the start point that covers the
+        // fewest thresholds wins almost everywhere and the poles it does not cover are cut off far too late.
+        let mean_square = crate::subtraction::scale_free_weights().then(|| {
+            values
+                .iter()
+                .fold(rstar_sample.zero(), |sum, value| sum + value * value)
+                / rstar_sample.one().from_usize(values.len())
+        });
+        let values: Vec<_> = values
+            .into_iter()
+            .map(|value| match &mean_square {
+                Some(mean) => (&value * &value / mean).powi(group.prefactor_power as i32 / 2),
+                None => value.powi(group.prefactor_power as i32),
             })
             .collect();
         let weights = group
@@ -4698,20 +4827,34 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 for index in group.subspace.iter_lmb_indices() {
                     momenta[index] = current[index].clone();
                 }
-                let value = surface.compute_from_dual_momenta(
+                surface.compute_from_dual_momenta(
                     group_lmb,
                     builder.counterterm_builder.real_mass_vector,
                     &momenta,
                     &externals,
-                );
-                (0..group.prefactor_power).fold(
-                    new_constant(&value, &value.values[0].one()),
-                    |product, _| product * &value,
                 )
             })
             .collect_vec();
         let one = new_constant(&geometry.radius, &geometry.radius.values[0].one());
         let zero = new_constant(&geometry.radius, &geometry.radius.values[0].zero());
+        // Relative to their quadratic mean, as in `non_dual_multichanneling_factor`.
+        let mean_square = crate::subtraction::scale_free_weights().then(|| {
+            let count = geometry.radius.values[0].from_usize(values.len());
+            values
+                .iter()
+                .fold(zero.clone(), |sum, value| sum + value.clone() * value)
+                / new_constant(&geometry.radius, &count)
+        });
+        let values = values
+            .into_iter()
+            .map(|value| {
+                let (factor, count) = match &mean_square {
+                    Some(mean) => (value.clone() * &value / mean, group.prefactor_power / 2),
+                    None => (value, group.prefactor_power),
+                };
+                (0..count).fold(one.clone(), |product, _| product * &factor)
+            })
+            .collect_vec();
         let weights = group
             .overlap
             .overlap_groups

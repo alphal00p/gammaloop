@@ -2993,7 +2993,7 @@ where
             .enumerate()
             .map(|(core_id, &n_points)| {
                 CoreIterationState::new(
-                    slots.iter().map(|slot| slot.integrand.clone()).collect(),
+                    slots.iter().map(|slot| crate::integrands::process::evaluators::evaluation_copy(&slot.integrand)).collect(),
                     integration_state.sampling_correlation_mode,
                     &integration_state
                         .sampling_states

@@ -2794,8 +2794,11 @@ impl From<RotationMethod> for Rotation {
 #[trait_decode(trait = GammaLoopContext)]
 pub struct Rotation {
     pub method: RotationMethod,
-    pub lorentz_rotation: EvalTensor<ExpressionEvaluator<Complex<F<f64>>>, OrderedStructure>,
-    pub bispinor_rotation: EvalTensor<ExpressionEvaluator<Complex<F<f64>>>, OrderedStructure>,
+    /// Shared, since the rotations are copied for every evaluated point.
+    pub lorentz_rotation:
+        std::sync::Arc<EvalTensor<ExpressionEvaluator<Complex<F<f64>>>, OrderedStructure>>,
+    pub bispinor_rotation:
+        std::sync::Arc<EvalTensor<ExpressionEvaluator<Complex<F<f64>>>, OrderedStructure>>,
     // phantom: PhantomData<T>,
 }
 
@@ -2966,12 +2969,12 @@ impl Rotation {
 
         Self {
             method,
-            lorentz_rotation: lorentz_eval.map_coeff(&|f| {
+            lorentz_rotation: std::sync::Arc::new(lorentz_eval.map_coeff(&|f| {
                 Complex::new(F::from_f64(f.re.to_f64()), F::from_f64(f.im.to_f64()))
-            }),
-            bispinor_rotation: spinor_eval.map_coeff(&|f| {
+            })),
+            bispinor_rotation: std::sync::Arc::new(spinor_eval.map_coeff(&|f| {
                 Complex::new(F::from_f64(f.re.to_f64()), F::from_f64(f.im.to_f64()))
-            }),
+            })),
         }
     }
 }
@@ -3517,9 +3520,7 @@ impl<T: FloatLike> Rotatable for FourMomentum<F<T>> {
 impl<T: FloatLike + EvaluationDomain> Rotatable for Polarization<Complex<F<T>>> {
     fn rotate(&self, rotation: &Rotation) -> Self {
         let rotated = match self.pol_type {
-            PolType::Epsilon | PolType::EpsilonBar => rotation
-                .lorentz_rotation
-                .clone()
+            PolType::Epsilon | PolType::EpsilonBar => EvalTensor::clone(&rotation.lorentz_rotation)
                 .map_coeff(&|t| t.map(|f| F::from_ff64(f)))
                 .evaluate(&self.tensor.data)
                 .try_into_dense()

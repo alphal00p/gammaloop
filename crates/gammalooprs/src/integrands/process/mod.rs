@@ -104,6 +104,7 @@ pub use evaluators::ActiveF64Backend;
 pub use evaluators::{GenericEvaluator, GenericEvaluatorFloat};
 
 pub mod param_builder;
+pub mod replay;
 mod param_value_pairs;
 pub use param_builder::{ParamBuilder, ParamValuePairs, ThresholdParams, UpdateAndGetParams};
 
@@ -901,6 +902,33 @@ impl ProcessIntegrand {
         }
     }
 
+    /// Scratch experiment: `None` if the block evaluation is switched off.
+    pub fn evaluate_momentum_configurations_in_blocks(
+        &mut self,
+        model: &Model,
+        inputs: &[MomentumSpaceEvaluationInput],
+        use_arb_prec: bool,
+    ) -> Option<Vec<Result<EvaluationResult>>> {
+        let width = evaluators::fibers::width();
+        let ProcessIntegrand::CrossSection(integrand) = self else {
+            return None;
+        };
+        if width < 2 || inputs.len() < 2 {
+            return None;
+        }
+        Some(in_blocks(integrand, inputs.len(), width, &|integrand, item| {
+            let input = &inputs[item];
+            evaluate_momentum_configuration(
+                integrand,
+                model,
+                input,
+                input.integrator_weight,
+                use_arb_prec,
+                Complex::new_zero(),
+            )
+        }))
+    }
+
     pub fn evaluate_momentum_configuration(
         &mut self,
         model: &Model,
@@ -1152,6 +1180,21 @@ impl ProcessIntegrand {
         max_eval: Complex<F<f64>>,
         integral_estimate: Option<(f64, f64)>,
     ) -> Result<RawBatchEvaluationResult> {
+        let width = evaluators::fibers::width();
+        if width > 1
+            && samples.len() > 1
+            && let ProcessIntegrand::CrossSection(integrand) = self
+        {
+            return evaluate_samples_in_blocks(
+                integrand,
+                target,
+                samples,
+                use_arb_prec,
+                max_eval,
+                integral_estimate,
+                width,
+            );
+        }
         let mut results = Vec::with_capacity(samples.len());
         for sample in samples {
             if stop_on_interrupt && crate::is_interrupted() {
@@ -4179,6 +4222,7 @@ fn evaluate_graph_term<T: FloatLike, I: ProcessIntegrandImpl>(
     // Host adoption is sampling work even though it runs inside this body.
     let sampling_before = context.evaluation_metadata.parameterization_time;
     let started = Instant::now();
+    let excluded = evaluators::fibers::excluded();
     let result = (|| -> Result<GraphEvaluationResult<T>> {
         let model = match context.target {
             EvaluationTarget::Physical(model) => model,
@@ -4233,6 +4277,7 @@ fn evaluate_graph_term<T: FloatLike, I: ProcessIntegrandImpl>(
                     context.settings,
                 ),
             };
+            evaluators::gl55_dump::mark(std::mem::size_of::<T>() as u32);
             integrand
                 .get_graph_mut(graph_id)
                 .evaluate(sample, graph_context)
@@ -4250,7 +4295,10 @@ fn evaluate_graph_term<T: FloatLike, I: ProcessIntegrandImpl>(
     })();
     let nested_sampling = context.evaluation_metadata.parameterization_time - sampling_before;
     context.evaluation_metadata.integrand_evaluation_time +=
-        started.elapsed().saturating_sub(nested_sampling);
+        started
+            .elapsed()
+            .saturating_sub(evaluators::fibers::excluded() - excluded)
+            .saturating_sub(nested_sampling);
     result
 }
 
@@ -4285,6 +4333,29 @@ fn selected_lmb_basis_for_default_sampling<I: ProcessIntegrandImpl>(
     ))
 }
 
+/// Scratch experiment (GL55_ROT): the rotated probes are evaluated only for points whose weighted
+/// result exceeds `bound`; the primary probe comes first.
+#[derive(Clone, Copy)]
+struct SkipRotation {
+    wgt: f64,
+    bound: f64,
+    check_real: bool,
+    check_imag: bool,
+}
+
+fn gl55_rotation_fraction() -> Option<f64> {
+    static FRACTION: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *FRACTION.get_or_init(|| std::env::var("GL55_ROT").ok().and_then(|v| v.parse().ok()))
+}
+
+/// Mean absolute weight for batches of given points (GL55_ROT_REF), which have no previous iteration.
+fn gl55_rotation_reference() -> Option<(f64, f64)> {
+    static REFERENCE: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    REFERENCE
+        .get_or_init(|| std::env::var("GL55_ROT_REF").ok().and_then(|v| v.parse().ok()))
+        .map(|value| (value, 0.0))
+}
+
 fn evaluate_all_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
     integrand: &mut I,
     target: EvaluationTarget<'_>,
@@ -4293,6 +4364,7 @@ fn evaluate_all_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
     record_rotated_results: bool,
     canonical_sample: Option<&GammaLoopSample<ArbPrec>>,
     representation: RepresentationMode,
+    skip_rotation_below: Option<SkipRotation>,
 ) -> Result<(Vec<GraphEvaluationResult<T>>, usize, Vec<RotatedEvaluation>)> {
     let rotations = integrand.get_rotations().cloned().collect_vec();
 
@@ -4330,6 +4402,52 @@ fn evaluate_all_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
         .unwrap_or(0);
     let mut evaluation_results: Vec<GraphEvaluationResult<T>> =
         Vec::with_capacity(gammaloop_samples.len());
+    if let Some(skip) = skip_rotation_below {
+        let result = evaluate_single(
+            integrand,
+            target,
+            &gammaloop_samples[primary_rotation_index],
+            &rotations[primary_rotation_index],
+            evaluation_metadata,
+            canonical_sample,
+            representation,
+        )?;
+        let value = complex_to_f64(&result.integrand_result);
+        let mut weight = 0.0_f64;
+        if skip.check_real {
+            weight = weight.max((value.re.0 * skip.wgt).abs());
+        }
+        if skip.check_imag {
+            weight = weight.max((value.im.0 * skip.wgt).abs());
+        }
+        if weight.is_finite() && weight < skip.bound {
+            evaluation_metadata.event_processing_time += result.event_processing_time;
+            return Ok((vec![result], 0, Vec::new()));
+        }
+        // The point matters: keep the primary result and add the rotated probes.
+        let mut results = Vec::with_capacity(gammaloop_samples.len());
+        for (index, (gammaloop_sample, rotation)) in
+            gammaloop_samples.iter().zip(rotations.iter()).enumerate()
+        {
+            if index == primary_rotation_index {
+                results.push(result.clone());
+                continue;
+            }
+            results.push(evaluate_single(
+                integrand,
+                target,
+                gammaloop_sample,
+                rotation,
+                evaluation_metadata,
+                canonical_sample,
+                representation,
+            )?);
+        }
+        for result in &results {
+            evaluation_metadata.event_processing_time += result.event_processing_time;
+        }
+        return Ok((results, primary_rotation_index, Vec::new()));
+    }
     for (gammaloop_sample, rotation) in gammaloop_samples.iter().zip(rotations.iter()) {
         debug!("Evaluating rotation: {}", rotation.method);
         let result = evaluate_single(
@@ -4473,6 +4591,22 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
                 context.record_rotated_results,
                 context.source.canonical_sample(),
                 representation,
+                match (gl55_rotation_fraction(), context.integral_estimate) {
+                    (Some(fraction), Some((estimate, _)))
+                        if !context.is_final_level
+                            && context.stability_level.precision == Precision::Double
+                            && estimate.is_finite()
+                            && estimate != 0.0 =>
+                    {
+                        Some(SkipRotation {
+                            wgt: context.wgt.0,
+                            bound: fraction * estimate.abs(),
+                            check_real: context.check_real,
+                            check_imag: context.check_imag,
+                        })
+                    }
+                    _ => None,
+                },
             )?;
             Ok::<_, eyre::Report>((sample, ecm_scale, rotations))
         })();
@@ -5645,6 +5779,69 @@ fn log_rotated_samples<I: ProcessIntegrandImpl>(
     }
 }
 
+/// Scratch experiment: run `task` for `count` items in coroutines that own one copy of the integrand each.
+fn in_blocks<R>(
+    integrand: &mut cross_section::CrossSectionIntegrand,
+    count: usize,
+    width: usize,
+    task: &dyn Fn(&mut cross_section::CrossSectionIntegrand, usize) -> R,
+) -> Vec<R> {
+    let mut clones = std::mem::take(&mut integrand.fiber_clones.0);
+    while clones.len() < width.min(count) {
+        clones.push(evaluators::evaluation_copy(integrand));
+    }
+    let pointer = clones.as_mut_ptr();
+    let started = Instant::now();
+    let results = evaluators::fibers::run(count, width, &|fiber, item| {
+        // SAFETY: a coroutine only uses its own copy, and all coroutines run on this thread.
+        task(unsafe { &mut *pointer.add(fiber) }, item)
+    });
+    use evaluators::fibers::report;
+    report::add(&report::BATCH_NS, started.elapsed().as_nanos() as u64);
+    report::add(&report::POINTS, count as u64);
+    report::print();
+    integrand.fiber_clones.0 = clones;
+    results
+}
+
+/// Scratch experiment: every sample runs in a coroutine with its own copy of the integrand (the programs are shared).
+fn evaluate_samples_in_blocks(
+    integrand: &mut cross_section::CrossSectionIntegrand,
+    target: EvaluationTarget<'_>,
+    samples: &[Sample<F<f64>>],
+    use_arb_prec: bool,
+    max_eval: Complex<F<f64>>,
+    integral_estimate: Option<(f64, f64)>,
+    width: usize,
+) -> Result<RawBatchEvaluationResult> {
+    let settings = integrand.settings.clone();
+    let results = in_blocks(integrand, samples.len(), width, &|integrand, item| {
+        let sample = &samples[item];
+        let precise = evaluate_from_source_precise_with_estimate(
+            integrand,
+            target,
+            EvaluationSource::XSpace(sample),
+            sample.get_weight(),
+            use_arb_prec,
+            max_eval,
+            integral_estimate,
+            None,
+        )?;
+        match target {
+            EvaluationTarget::Reference(reference) => reference.integration_report(precise),
+            EvaluationTarget::Physical(_) => report_physical_evaluation(&settings, precise),
+            #[cfg(test)]
+            EvaluationTarget::SamplingLaw(_) => precise.try_into_f64(),
+        }
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>>>()?;
+    Ok(RawBatchEvaluationResult {
+        statistics: StatisticsCounter::from_evaluation_results(&results)?,
+        samples: results,
+    })
+}
+
 fn evaluate_from_source_precise<I: ProcessIntegrandImpl>(
     integrand: &mut I,
     target: EvaluationTarget<'_>,
@@ -5869,7 +6066,7 @@ fn evaluate_from_source_precise_with_estimate<I: ProcessIntegrandImpl>(
                     IntegratedPhase::Real
                 ),
             integral_estimate: matches!(target, EvaluationTarget::Physical(_))
-                .then_some(integral_estimate)
+                .then_some(integral_estimate.or(gl55_rotation_reference()))
                 .flatten(),
             min_abs_wgt_for_escalation: integrand
                 .get_settings()
@@ -5996,7 +6193,7 @@ fn evaluate_from_source_precise_with_estimate<I: ProcessIntegrandImpl>(
         PreciseEvaluationResult::Quad(result) => &mut result.evaluation_metadata,
         PreciseEvaluationResult::Arb(result) => &mut result.evaluation_metadata,
     };
-    metadata.total_timing = start_eval.elapsed();
+    metadata.total_timing = start_eval.elapsed().saturating_sub(evaluators::fibers::excluded());
     // A last unstable-level debug replay occurs after its result was cloned.
     // Copy the sole source owner's accumulated counters, never one lane's time.
     metadata.parameterization_time = evaluation_metadata.parameterization_time;

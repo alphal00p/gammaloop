@@ -287,6 +287,14 @@ impl<'a> EvaluateSamples<'a> {
                 &graph_names,
                 &orientations,
             )?;
+            if let Some(results) =
+                integrand.evaluate_momentum_configurations_in_blocks(model, &inputs, self.use_arb_prec)
+            {
+                for result in results {
+                    consume(result?)?;
+                }
+                return Ok(());
+            }
             for input in &inputs {
                 consume(integrand.evaluate_momentum_configuration(
                     model,

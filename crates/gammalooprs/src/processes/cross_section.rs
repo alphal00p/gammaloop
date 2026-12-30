@@ -1362,6 +1362,7 @@ impl CrossSection {
         );
         let mut cross_section_integrand = CrossSectionIntegrand {
             settings: runtime_default.into(),
+            fiber_clones: Default::default(),
             data: CrossSectionIntegrandData {
                 compilation: global_settings
                     .generation

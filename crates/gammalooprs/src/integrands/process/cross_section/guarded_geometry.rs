@@ -47,20 +47,39 @@ impl CrossSectionGraphTerm {
         model: &Model,
         settings: &RuntimeSettings,
     ) -> Option<CanonicalGeometry> {
-        let sample = source.materialize::<SamplingFloat>().ok()?;
+        // The certificate decides whether a precision suffices, so the cheap one is tried first.
+        self.guarded_canonical_geometry_at::<crate::utils::f128>(source, model, settings, -92)
+            .or_else(|| {
+                self.guarded_canonical_geometry_at::<SamplingFloat>(
+                    source,
+                    model,
+                    settings,
+                    ROUNDOFF_BITS,
+                )
+            })
+    }
+
+    fn guarded_canonical_geometry_at<T: crate::utils::FloatLike>(
+        &mut self,
+        source: &MomentumSample<ArbPrec>,
+        model: &Model,
+        settings: &RuntimeSettings,
+        roundoff_bits: i32,
+    ) -> Option<CanonicalGeometry> {
+        let sample = source.materialize::<T>().ok()?;
         let seed_sample = source.materialize::<f64>().ok()?;
         let source_masses = self.graph.get_real_mass_vector::<ArbPrec>(model);
         let seed_masses = self.graph.get_real_mass_vector::<f64>(model);
-        let masses: EdgeVec<F<SamplingFloat>> = source_masses
+        let masses: EdgeVec<F<T>> = source_masses
             .iter()
             .map(|(_, mass)| F::from_arb(&mass.0).ok())
             .collect::<Option<Vec<_>>>()?
             .into_iter()
             .collect();
-        let e_cm = F::<SamplingFloat>::from_f64(settings.kinematics.e_cm);
+        let e_cm = F::<T>::from_f64(settings.kinematics.e_cm);
         let seed_e_cm = F(settings.kinematics.e_cm);
         let two = e_cm.from_i64(2);
-        let roundoff = two.powi(ROUNDOFF_BITS);
+        let roundoff = two.powi(roundoff_bits);
         let seed_factor = e_cm.one() + two.powi(SEED_MARGIN_BITS);
         // Every scale below includes the collision energy, external momenta and masses.
         let fixed_scale = sample
@@ -109,7 +128,7 @@ impl CrossSectionGraphTerm {
                     &identity,
                 )
                 .ok()?;
-            let guess = F(SamplingFloat::from_f64_exact_binary(seed.solution.0)) * &seed_factor;
+            let guess = F(T::from_f64_exact_binary(seed.solution.0)) * &seed_factor;
             let ray = surface.lu_cut_ray(sample.loop_moms(), sample.external_moms(), &masses, lmb);
             // Fresh diagnostics keep this attempt out of every other precision's root history.
             let solution = ray

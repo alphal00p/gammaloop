@@ -694,7 +694,6 @@ impl<C, T: FloatLike + Decode<C>> Decode<C> for ParamCache<T> {
     }
 }
 
-#[derive(Clone)]
 pub struct ParamBuilder<T: FloatLike = f64> {
     pub(crate) medium_mode: MediumMode,
     pub values: Vec<Vec<Complex<F<T>>>>,
@@ -707,6 +706,21 @@ pub struct ParamBuilder<T: FloatLike = f64> {
     /// Runtime registration cache rebuilt from `reps`; hash-map iteration order
     /// must not affect persisted data or the integrand resume fingerprint.
     pub fn_map: FunctionMap,
+}
+
+impl<T: FloatLike> Clone for ParamBuilder<T> {
+    fn clone(&self) -> Self {
+        // Scratch experiment: copies for evaluation only do not need the symbolic definitions.
+        let light = super::evaluators::is_evaluation_copy();
+        Self {
+            medium_mode: self.medium_mode,
+            values: self.values.clone(),
+            pairs: self.pairs.clone(),
+            polarization_cache: self.polarization_cache.clone(),
+            reps: if light { Vec::new() } else { self.reps.clone() },
+            fn_map: if light { FunctionMap::new() } else { self.fn_map.clone() },
+        }
+    }
 }
 
 impl<T: FloatLike + Encode> Encode for ParamBuilder<T> {
@@ -1143,6 +1157,110 @@ where
                 Complex::new(
                     F::<VarFloat<N>>::from_ff64(value.re),
                     F::<VarFloat<N>>::from_ff64(value.im),
+                )
+            })
+            .collect();
+
+        let flattened_loop_momenta = if let Some(dual_loop_moms) = &sample.sample.dual_loop_moms {
+            dual_loop_moms
+                .iter()
+                .flat_map(|mom| {
+                    vec![
+                        mom.px.values.clone(),
+                        mom.py.values.clone(),
+                        mom.pz.values.clone(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                })
+                .collect_vec()
+        } else {
+            sample
+                .loop_moms()
+                .clone()
+                .into_iter()
+                .flat_map(|mom| vec![mom.px, mom.py, mom.pz])
+                .collect_vec()
+        };
+
+        values[loop_mom_start..]
+            .iter_mut()
+            .zip(flattened_loop_momenta)
+            .for_each(|(value, loop_mom_component)| *value = Complex::new_re(loop_mom_component));
+
+        self.pairs
+            .add_additional_params(additional_params, &mut values, multiplicative_offset);
+
+        self.pairs.add_external_four_mom_impl(
+            sample.external_moms(),
+            &mut values,
+            multiplicative_offset,
+        );
+
+        let polarization_values = self
+            .pairs
+            .sample_polarizations_values(graph, sample, helicities);
+
+        let mut polarization_start =
+            self.pairs.polarizations.value_range.start * multiplicative_offset;
+
+        for val in polarization_values {
+            values[polarization_start] = val;
+            polarization_start += multiplicative_offset;
+        }
+
+        if let Some(threshold_params) = left_threshold_params {
+            self.pairs
+                .left_threshold_params(threshold_params, &mut values);
+        }
+
+        if let Some(threshold_params) = right_threshold_params {
+            self.pairs
+                .right_threshold_params(threshold_params, &mut values);
+        }
+
+        if let Some(lu_params) = lu_params {
+            self.pairs.lu_params(lu_params, &mut values);
+        }
+        InputParams {
+            values: SliceMut::Owned(values),
+            multiplicative_offset,
+            residue_map_id_start: self.pairs.residue_map_id.value_range.start,
+            orientations_start: self.pairs.orientations.value_range.start,
+        }
+    }
+}
+
+/// The recording number type takes the persistent binary64 parameters as constants.
+impl UpdateAndGetParams<crate::utils::rec::Rec> for ParamBuilder<f64> {
+    #[allow(clippy::too_many_arguments)]
+    fn update_emr_and_get_params<'a>(
+        &'a mut self,
+        _cache: (bool, bool),
+        sample: &MomentumSample<crate::utils::rec::Rec>,
+        graph: &Graph,
+        helicities: &[Helicity],
+        additional_params: &[F<crate::utils::rec::Rec>],
+        left_threshold_params: Option<&ThresholdParams<crate::utils::rec::Rec>>,
+        right_threshold_params: Option<&ThresholdParams<crate::utils::rec::Rec>>,
+        lu_params: Option<&LUParams<crate::utils::rec::Rec>>,
+    ) -> InputParams<'a, crate::utils::rec::Rec> {
+        let multiplicative_offset = if let Some(dual_loops) = &sample.sample.dual_loop_moms {
+            dual_loops.first().unwrap().px.values.len()
+        } else {
+            1
+        };
+
+        let value_index = multiplicative_offset - 1;
+
+        let loop_mom_start = self.pairs.loop_moms_spatial.value_range.start * multiplicative_offset;
+
+        let mut values: Vec<Complex<F<crate::utils::rec::Rec>>> = self.values[value_index]
+            .iter()
+            .map(|value| {
+                Complex::new(
+                    F::<crate::utils::rec::Rec>::from_ff64(value.re),
+                    F::<crate::utils::rec::Rec>::from_ff64(value.im),
                 )
             })
             .collect();

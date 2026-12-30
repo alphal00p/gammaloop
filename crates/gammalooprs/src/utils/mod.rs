@@ -73,6 +73,8 @@ use crate::MAX_LOOP;
 use ::tracing::debug;
 use typed_index_collections::TiVec;
 
+pub(crate) mod rec;
+
 /// Transient runtime data which contributes no bytes to persisted state.
 /// Decoding always starts empty, so numerical bindings are rebuilt at warmup.
 #[derive(Clone, Debug, PartialEq)]
@@ -2853,6 +2855,37 @@ pub trait FloatLike:
     fn rem_euclid(&self, rhs: &Self) -> Self;
 
     fn try_extract_externals_from_cache(externals: &Externals) -> Option<&TiVec<ExternalIndex, FourMomentum<F<Self>>>>;
+
+    /// True for the recording number type `utils::rec::Rec`, whose operations are replayed for other points: the generic
+    /// code then avoids decisions that depend on the numbers.
+    const RECORDING: bool = false;
+
+    /// `value` where `condition` is positive, `other` elsewhere (also for NaN).
+    fn select_positive(condition: &F<Self>, value: F<Self>, other: F<Self>) -> F<Self> {
+        if condition > &condition.zero() { value } else { other }
+    }
+
+    /// Whether `x` is zero. A recorded evaluation demands the same of every other point.
+    fn vanishes(x: &F<Self>) -> bool {
+        x == &x.zero()
+    }
+
+    /// Run `f`, whose comparisons a recorded evaluation does not keep: the caller guarantees their outcome.
+    fn unguarded<X>(f: impl FnOnce() -> X) -> X {
+        f()
+    }
+
+    /// Hook of the recording number type `utils::rec::Rec`: store a radial root search as one operation. `None` for
+    /// every other type, which then runs its own search. The inner `None` is a failed search; otherwise solution,
+    /// value and slope there.
+    #[allow(clippy::type_complexity)]
+    fn record_root(
+        _guess: &F<Self>,
+        _solve: &mut dyn FnMut() -> Option<F<Self>>,
+        _f: &dyn Fn(&F<Self>) -> (F<Self>, F<Self>),
+    ) -> Option<Option<(F<Self>, F<Self>, F<Self>)>> {
+        None
+    }
 }
 
 #[derive(
@@ -3420,6 +3453,20 @@ impl<T: FloatLike> F<T> {
     /// negative or NaN `absolute_error` describes no ball and is rejected as well.
     pub(crate) fn certified_f64(&self, absolute_error: &F<T>) -> Option<F<f64>> {
         const ENCLOSURE_PRECISION: u32 = 320;
+
+        // Double-double value: `hi + x` rounds correctly for every binary64 `x`, so if both ends of the enclosed
+        // low part give the same nonzero sum, the whole ball rounds to it. Otherwise the wide enclosure decides.
+        if let (Some([hi, lo]), Some([error, tail])) =
+            (self.0.double_double_limbs(), absolute_error.0.double_double_limbs())
+            && error >= 0.0
+        {
+            let error = (error + tail.abs()).next_up();
+            let lower = hi + (lo - error).next_down();
+            let upper = hi + (lo + error).next_up();
+            if lower == upper && lower != 0.0 && lower.is_finite() {
+                return Some(F(lower));
+            }
+        }
 
         let (value_lower, value_upper) = self.0.mpfr_enclosure(ENCLOSURE_PRECISION);
         let (error_lower, error) = absolute_error.0.mpfr_enclosure(ENCLOSURE_PRECISION);
@@ -5082,6 +5129,54 @@ pub fn get_n_dim_for_n_loop_momenta(
     }
 }
 
+/// Prototype switch: integrate the auxiliary Local Unitarity scale exactly.
+///
+/// Every cut contributes `h(t)` times a function of the rescaled momenta only, so the
+/// integral over the common scale of all loop momenta is `int h(t) dt = 1`. With
+/// `h(t) -> 1/t` the graph integrand is homogeneous of degree `-3L`, and an ordinary
+/// map only has to supply the density of the momentum *shape*, i.e. its density
+/// integrated over the common scale.
+pub(crate) fn lu_scale_is_exact() -> bool {
+    static EXACT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *EXACT.get_or_init(|| std::env::var_os("GL_LU_SCALE_EXACT").is_some())
+}
+
+/// `1/t` with its Taylor coefficients, the scale-invariant replacement of `h(t)`.
+pub(crate) fn lu_scale_invariant_dual<T: FloatLike>(t: &HyperDual<F<T>>) -> HyperDual<F<T>> {
+    t.one() / t.clone()
+}
+
+/// Ratio of the scale-integrated density of the product spherical map with linear
+/// radial law to its pointwise density, `int d(rho) rho^(3L-1) p(rho k) / p(k)`.
+/// The remaining integral `int ds s^(L-1) prod_i (1+s r_i)^-2` is a trapezoid sum in
+/// `log(s)`, whose error is `exp(-2 pi^2/step)`.
+pub(crate) fn lu_scale_projection<T: FloatLike>(radii: &[F<T>], b: &F<T>) -> F<T> {
+    let one = b.one();
+    let n = radii.len();
+    let logs = radii.iter().map(|r| r.0.to_f64().ln()).collect::<Vec<_>>();
+    let (low, high) = logs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| {
+        (l.min(*v), h.max(*v))
+    });
+    let step = 0.5_f64;
+    let tail = 40.0 / n as f64;
+    let first = ((-high - tail) / step).floor() as i64;
+    let last = ((-low + tail) / step).ceil() as i64;
+    let mut sum = b.zero();
+    for i in first..=last {
+        let s = F::<T>::from_f64(i as f64 * step).exp();
+        let mut term = one.clone();
+        for r in radii {
+            term *= &s / (&one + &s * r).square();
+        }
+        sum += term;
+    }
+    let mut ratio = sum * F::<T>::from_f64(step);
+    for r in radii {
+        ratio *= (b + r).square() / b;
+    }
+    ratio
+}
+
 pub(crate) fn global_parameterize<T: FloatLike>(
     x: &[F<T>],
     e_cm: F<T>,
@@ -5210,6 +5305,16 @@ pub(crate) fn global_parameterize<T: FloatLike>(
                 let (vec_i, jac_i) = parameterize3d(xi, e_cm.clone(), settings);
                 vecs.push(vec_i);
                 jac *= jac_i;
+            }
+            if lu_scale_is_exact()
+                && matches!(settings.mode, ParameterizationMode::Spherical)
+                && matches!(settings.mapping, ParameterizationMapping::Linear)
+            {
+                let radii = vecs
+                    .iter()
+                    .map(|v| (v[0].square() + v[1].square() + v[2].square()).sqrt())
+                    .collect::<Vec<_>>();
+                jac /= lu_scale_projection(&radii, &(&e_cm * F::<T>::from_f64(settings.b)));
             }
             (vecs, jac)
         }
@@ -5440,6 +5545,16 @@ pub(crate) fn global_inv_parameterize<T: FloatLike>(
 
                 xs.extend(xs_i);
                 inv_jac *= inv_jac_i;
+            }
+            if lu_scale_is_exact()
+                && matches!(settings.mode, ParameterizationMode::Spherical)
+                && matches!(settings.mapping, ParameterizationMapping::Linear)
+            {
+                let radii = moms
+                    .iter()
+                    .map(|m| (m.px.square() + m.py.square() + m.pz.square()).sqrt())
+                    .collect::<Vec<_>>();
+                inv_jac *= lu_scale_projection(&radii, &(&e_cm * F::<T>::from_f64(settings.b)));
             }
             (xs, inv_jac)
         }

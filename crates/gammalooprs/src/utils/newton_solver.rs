@@ -408,6 +408,42 @@ impl RadialRootDiagnostics {
         max_bracket_expansions: usize,
         e_cm: &F<T>,
     ) -> Result<NewtonIterationResult<T>, SafeguardedNewtonError<T>> {
+        let mut failure = None;
+        let mut iterations = 0;
+        if let Some(recorded) = T::record_root(
+            outside_radius_guess,
+            &mut || {
+                match safeguarded_newton_iteration_and_derivative(
+                    inside_radius,
+                    outside_radius_guess,
+                    &f_x_and_df_x,
+                    tolerance,
+                    max_iterations,
+                    max_bracket_expansions,
+                    e_cm,
+                ) {
+                    Ok(result) => {
+                        iterations = result.num_iterations_used;
+                        Some(result.solution)
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        None
+                    }
+                }
+            },
+            &f_x_and_df_x,
+        ) {
+            return match recorded {
+                Some((solution, error_of_function, derivative_at_solution)) => Ok(NewtonIterationResult {
+                    solution,
+                    derivative_at_solution,
+                    error_of_function,
+                    num_iterations_used: iterations,
+                }),
+                None => Err(failure.expect("a failed search has an error")),
+            };
+        }
         let call_key = self.next_call_key(identity, inside_radius);
         let solve_result = safeguarded_newton_iteration_and_derivative(
             inside_radius,

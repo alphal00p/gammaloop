@@ -17,6 +17,8 @@ build = "build.rs"
 bench = false
 
 [dependencies]
+wide = "1.7"
+corosensei = "0.3"
 symbolica-notation = { workspace = true }
 dyn-clone = "1.0.17"
 feynkit-amplitude = { workspace = true }
