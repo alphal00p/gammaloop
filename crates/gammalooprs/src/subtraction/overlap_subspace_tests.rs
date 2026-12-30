@@ -5,9 +5,11 @@ use crate::dot;
 use crate::initialisation::test_initialise;
 use crate::momentum::sample::ExternalIndex;
 use crate::momentum::{FourMomentum, Rotatable, RotationMethod};
+use crate::utils::ArbPrec;
+use crate::utils::hyperdual_utils::{mixed_derivative_shape, new_constant, simple_n_deriv_shape};
 use crate::utils::newton_solver::{RadialRootDiagnostics, RadialRootIdentity};
-use crate::utils::{ArbPrec, FloatLike};
 use linnet::half_edge::involution::EdgeIndex;
+use symbolica::domains::dual::HyperDual;
 use typed_index_collections::ti_vec;
 
 #[test]
@@ -745,5 +747,189 @@ fn summed_magnitude_counts_masses_multiplicities_and_shift_coefficients() {
     assert_eq!(
         magnitude(&[2], vec![(edge(0), -3), (edge(1), 2)]),
         F(6.0 + 5.0 * 7.0)
+    );
+}
+
+/// `count` surfaces and one overlap group for each list of the surfaces that its center covers.
+fn overlap_covering(count: usize, groups: &[&[usize]]) -> OverlapStructure {
+    let mut overlap = OverlapStructure {
+        existing_esurfaces: (0..count).map(EsurfaceID::from).collect(),
+        overlap_groups: groups
+            .iter()
+            .map(|covered| OverlapGroup {
+                existing_esurfaces: covered
+                    .iter()
+                    .map(|&id| ExistingEsurfaceId::from(id))
+                    .collect(),
+                complement: vec![],
+                center: LoopMomenta::from_iter([]),
+            })
+            .collect(),
+    };
+    overlap.fill_in_complements();
+    overlap
+}
+
+fn assert_close(actual: F<f64>, expected: F<f64>, tolerance: f64) {
+    assert!(
+        (actual - expected).abs().0 <= tolerance * (1.0 + expected.abs().0),
+        "actual={actual}, expected={expected}"
+    );
+}
+
+#[test]
+fn multichanneling_weights_are_independent_of_the_energy_unit() {
+    // The complements hold one, two and two surfaces.
+    let overlap = overlap_covering(3, &[&[0, 1], &[2], &[1]]);
+    let shape = HyperDual::new(mixed_derivative_shape(&[2, 1]));
+    let values = [120.0, -35.0, 80.0].map(F);
+    let dual = |index: usize, unit: f64| {
+        let mut value = new_constant(&shape, &values[index]);
+        for (slot, coefficient) in value.values.iter_mut().enumerate().skip(1) {
+            *coefficient = F(7.0 * index as f64 - 3.0 * slot as f64 + 2.0);
+        }
+        value * F(unit)
+    };
+    for power in 0..=5 {
+        for group in 0..3 {
+            let scalar_weight = |unit: f64| {
+                overlap.multichanneling_weight(
+                    &values.iter().map(|&value| value * F(unit)).collect(),
+                    group,
+                    power,
+                    &F(1.0),
+                )
+            };
+            let dual_weight = |unit: f64| {
+                overlap.multichanneling_weight(
+                    &(0..3).map(|index| dual(index, unit)).collect(),
+                    group,
+                    power,
+                    &new_constant(&shape, &F(1.0)),
+                )
+            };
+            let reference = dual_weight(1.0);
+            assert_close(reference.values[0], scalar_weight(1.0), 1.0e-13);
+            for unit in [1.0e-6, 1.0e3] {
+                assert_close(scalar_weight(unit), scalar_weight(1.0), 1.0e-13);
+                for (actual, expected) in dual_weight(unit).values.iter().zip(&reference.values) {
+                    assert_close(*actual, *expected, 1.0e-12);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn multichanneling_weights_match_their_definition_for_every_power() {
+    let overlap = overlap_covering(3, &[&[0, 1], &[2]]);
+    let values = [120.0, -35.0, 80.0];
+    let root_mean_square = (values.iter().map(|value| value * value).sum::<f64>() / 3.0).sqrt();
+    let weight = |values: [f64; 3], group, power| {
+        overlap.multichanneling_weight(&values.map(F).to_vec().into(), group, power, &F(1.0))
+    };
+    for power in 0..=5 {
+        let [a, b, c] = values.map(|value| (value / root_mean_square).powi(power as i32));
+        assert_close(weight(values, 0, power), F(c / (c + a * b)), 1.0e-13);
+        assert_close(weight(values, 1, power), F(a * b / (c + a * b)), 1.0e-13);
+
+        // The derivatives along a direction in the space of the values.
+        let shape = HyperDual::new(simple_n_deriv_shape(1));
+        let velocities = [3.0, -2.0, 5.0];
+        let dual_values = values
+            .iter()
+            .zip(velocities)
+            .map(|(&value, velocity)| {
+                new_constant(&shape, &F(value)) + shape.variable(0, F(0.0)) * F(velocity)
+            })
+            .collect();
+        let dual =
+            overlap.multichanneling_weight(&dual_values, 0, power, &new_constant(&shape, &F(1.0)));
+        let step = 1.0e-3;
+        let [plus, minus] = [step, -step].map(|step| {
+            let displaced = [0, 1, 2].map(|index| values[index] + step * velocities[index]);
+            weight(displaced, 0, power)
+        });
+        assert_close(dual.values[1], (plus - minus) / F(2.0 * step), 1.0e-8);
+    }
+}
+
+#[test]
+fn a_center_with_fewer_omitted_surfaces_does_not_dominate() {
+    // The first center omits one surface, the second one two.
+    let overlap = overlap_covering(3, &[&[0, 1], &[2]]);
+    let weight = |values: [f64; 3], group| {
+        overlap.multichanneling_weight(&values.map(F).to_vec().into(), group, 2, &F(1.0))
+    };
+    // Powers of values in GeV would give the second center the weight 0.9999.
+    for group in 0..2 {
+        assert_close(weight([100.0; 3], group), F(0.5), 1.0e-13);
+    }
+    // They would also leave it the weight 0.99 at a tenth of the scale from a pole that it omits.
+    assert!(weight([10.0, 100.0, 100.0], 1) < F(0.02));
+    assert!(weight([100.0, 100.0, 10.0], 0) < F(0.02));
+}
+
+#[test]
+fn degenerate_multichanneling_weights_keep_the_plain_powers() {
+    let shape = HyperDual::new(simple_n_deriv_shape(2));
+    let one = new_constant(&shape, &F(1.0));
+    // Every value vanishes, but none of the derivatives does.
+    let vanishing: TiVec<ExistingEsurfaceId, _> = (0..2)
+        .map(|index| shape.variable(0, F(0.0)) * F(3.0 + index as f64))
+        .collect();
+    let zeros: TiVec<ExistingEsurfaceId, _> = vec![F(0.0); 2].into();
+
+    // A single center covers everything.
+    let single = overlap_covering(2, &[&[0, 1]]);
+    // A center without a complement next to one that omits a surface, as after the localization
+    // of an amplitude overlap to one graph of its group.
+    let nested = overlap_covering(2, &[&[0, 1], &[0]]);
+    let disjoint = overlap_covering(2, &[&[0], &[1]]);
+    for power in 1..=4 {
+        for overlap in [&single, &nested] {
+            assert_eq!(
+                overlap.multichanneling_weight(&zeros, 0, power, &F(1.0)),
+                F(1.0)
+            );
+        }
+        assert_eq!(
+            nested.multichanneling_weight(&zeros, 1, power, &F(1.0)),
+            F(0.0)
+        );
+        assert_eq!(
+            single
+                .multichanneling_weight(&vanishing, 0, power, &one)
+                .values,
+            one.values
+        );
+        // The plain powers of the nested pair are 1 and (4 t)^power.
+        let plain = (0..power).fold(one.clone(), |product, _| {
+            product * &vanishing[ExistingEsurfaceId::from(1)]
+        });
+        assert_eq!(
+            nested
+                .multichanneling_weight(&vanishing, 1, power, &one)
+                .values,
+            (plain.clone() / (one.clone() + &plain)).values
+        );
+        // The weights of two disjoint surfaces that vanish together remain undefined.
+        assert!(
+            disjoint
+                .multichanneling_weight(&zeros, 0, power, &F(1.0))
+                .is_nan()
+        );
+    }
+    // The zeroth power never looks at the values.
+    for group in 0..2 {
+        assert_eq!(
+            disjoint.multichanneling_weight(&zeros, group, 0, &F(1.0)),
+            F(0.5)
+        );
+    }
+    let empty = overlap_covering(0, &[&[]]);
+    assert_eq!(
+        empty.multichanneling_weight(&TiVec::new(), 0, 2, &F(1.0)),
+        F(1.0)
     );
 }

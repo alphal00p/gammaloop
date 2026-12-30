@@ -3413,7 +3413,7 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
                         .map(|raised_group| raised_group.max_occurence)
                         .max()
                         .unwrap_or(0);
-                    let max_required_power = (2 * (max_required_order / 2 + 1)) as i32;
+                    let max_required_power = 2 * (max_required_order / 2 + 1);
 
                     let mut localized_overlap = overlap.localized_to_existing_surfaces(
                         &graph_term.threshold_counterterm.local_esurface_exists,

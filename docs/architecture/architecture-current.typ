@@ -1451,6 +1451,15 @@ counterterms are being evaluated. The chosen active center is transported by def
 to each native parent; fixed complements, radial powers and LU Jacobians remain association
 specific. Incompatible spaces never share centers or threshold multichannel normalization.
 
+The multichannel weight of a center is the product of an even power of every surface that the
+center leaves out, normalized over the centers of the group. Each surface value enters relative
+to the quadratic mean of all surfaces in the group. Centers can leave out different numbers of
+surfaces, so products of values in GeV would favor the center with the fewest factors almost
+everywhere. The relative values make the weights independent of the energy unit.
+`overlap_subspace::OverlapStructure::multichanneling_weight` evaluates them for cross sections and
+for amplitudes with explicit variants, and `overlap::OverlapStructure::build_evaluators` generates
+the same weights for the other amplitudes.
+
 Only a strictly interior physical center proves an overlap. The origin, forced centers and
 solver results all pass the same test. Its margin follows the summed magnitude of the routed
 momenta and energies. Large fixed momenta can cancel, which leaves an `f64` error far above

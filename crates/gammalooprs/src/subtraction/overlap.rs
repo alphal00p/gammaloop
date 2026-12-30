@@ -33,6 +33,7 @@ use std::cell::RefCell;
 use std::fmt::Display;
 use symbolica::atom::Atom;
 use symbolica::atom::AtomCore;
+use symbolica::atom::Symbol;
 use symbolica::evaluate::FunctionMap;
 use symbolica::evaluate::OptimizationSettings;
 use symbolica::function;
@@ -95,6 +96,13 @@ impl OverlapStructure {
         }
     }
 
+    /// Builds the evaluators of the weights which share a counterterm between the overlap groups,
+    /// for every derivative order: the products of the surfaces outside a group, each raised to
+    /// `power`, over the sum of these products of all groups. As in
+    /// [`multichanneling_weight`], the surfaces enter relative to their quadratic mean, unless all
+    /// of them vanish.
+    ///
+    /// [`multichanneling_weight`]: crate::subtraction::overlap_subspace::OverlapStructure::multichanneling_weight
     pub fn build_evaluators(
         &mut self,
         atoms: &TiVec<GroupEsurfaceId, Atom>,
@@ -102,8 +110,14 @@ impl OverlapStructure {
         num_loops: usize,
         num_externals: usize,
         model_params: Vec<Atom>,
-        power: i32,
+        power: usize,
     ) -> Result<()> {
+        let mean_square = self
+            .existing_esurfaces
+            .iter()
+            .fold(Atom::new(), |sum, &esurface| sum + atoms[esurface].pow(2))
+            / Atom::num(self.existing_esurfaces.len().max(1));
+        let normalization = mean_square.pow(-Atom::num(power) / 2);
         let group_square_atoms = self
             .overlap_groups
             .iter()
@@ -113,8 +127,12 @@ impl OverlapStructure {
                     .iter()
                     .map(|&existing_esurface_id| {
                         let esurface = self.existing_esurfaces[existing_esurface_id];
-                        let atom = &atoms[esurface];
-                        atom.pow(power)
+                        let plain_power = atoms[esurface].pow(power);
+                        Symbol::IF.call_args([
+                            mean_square.clone(),
+                            &plain_power * &normalization,
+                            plain_power,
+                        ])
                     })
                     .reduce(|prod, atom| prod * atom)
                     .unwrap_or_else(|| Atom::num(1))
@@ -139,7 +157,7 @@ impl OverlapStructure {
 
         for (group, square_atom) in self.overlap_groups.iter_mut().zip(group_square_atoms) {
             let atom = square_atom / &denominator;
-            let num_orders = power.saturating_sub(1).max(1) as usize;
+            let num_orders = power.saturating_sub(1).max(1);
 
             let evaluators = (0..num_orders)
                 .map(|order_index| {
@@ -954,6 +972,8 @@ mod tests {
         involution::EdgeIndex,
         subgraph::{SuBitGraph, SubSetLike},
     };
+    use spenso::algebra::complex::Complex;
+    use symbolica::domains::dual::HyperDual;
     use typed_index_collections::ti_vec;
 
     use crate::{
@@ -965,9 +985,13 @@ mod tests {
             },
         },
         graph::LoopMomentumBasis,
+        initialisation::test_initialise,
+        integrands::{evaluation::EvaluationMetaData, process::evaluators::evaluate_evaluator},
         momentum::FourMomentum,
         momentum::signature::LoopExtSignature,
         settings::RuntimeSettings,
+        subtraction::overlap_subspace,
+        utils::hyperdual_utils::{DualOrNot, new_constant},
         utils::test_utils::dummy_hedge_graph,
     };
 
@@ -1029,6 +1053,114 @@ mod tests {
             localized.overlap_groups[1].complement,
             vec![ExistingEsurfaceId::from(0)]
         );
+    }
+
+    /// The generated evaluators agree with the numeric weights at every derivative order, also where
+    /// all surfaces vanish.
+    #[test]
+    fn overlap_evaluators_match_the_numeric_multichanneling_weights() {
+        test_initialise().unwrap();
+        // One loop momentum, whose components are the values of the three surfaces.
+        let atoms: TiVec<GroupEsurfaceId, Atom> = (1..=3)
+            .map(|component| function!(GS.loop_mom, 0, component))
+            .collect();
+        let values = [120.0, -35.0, 80.0];
+        for covered in [[vec![0, 1], vec![2]], [vec![0, 1, 2], vec![1]]] {
+            let covered = covered
+                .map(|ids: Vec<usize>| ids.into_iter().map(ExistingEsurfaceId::from).collect_vec());
+            let mut overlap = OverlapStructure {
+                existing_esurfaces: atoms.keys().collect(),
+                overlap_groups: covered
+                    .iter()
+                    .map(|existing_esurfaces| OverlapGroup {
+                        existing_esurfaces: existing_esurfaces.clone(),
+                        complement: vec![],
+                        center: LoopMomenta::from_iter([]),
+                        prefactor_evaluator: None,
+                    })
+                    .collect(),
+            };
+            overlap.fill_in_complements();
+            let numeric = overlap_subspace::OverlapStructure {
+                existing_esurfaces: (0..3).map(EsurfaceID::from).collect(),
+                overlap_groups: overlap
+                    .overlap_groups
+                    .iter()
+                    .map(|group| overlap_subspace::OverlapGroup {
+                        existing_esurfaces: group.existing_esurfaces.clone(),
+                        complement: group.complement.clone(),
+                        center: LoopMomenta::from_iter([]),
+                    })
+                    .collect(),
+            };
+            for power in [2, 3, 4] {
+                overlap
+                    .build_evaluators(
+                        &atoms,
+                        &OptimizationSettings::default(),
+                        1,
+                        0,
+                        vec![],
+                        power,
+                    )
+                    .unwrap();
+                for (index, group) in overlap.overlap_groups.iter().enumerate() {
+                    let evaluators = group.prefactor_evaluator.as_ref().unwrap();
+                    assert_eq!(evaluators.len(), power - 1);
+                    for (order, evaluator) in evaluators.iter().enumerate() {
+                        let shape = HyperDual::new(simple_n_deriv_shape(order));
+                        // The surfaces of disjoint groups may not vanish together.
+                        let vanishing = numeric.overlap_groups[0].complement.is_empty();
+                        for unit in [1.0, 1.0e3].into_iter().chain(vanishing.then_some(0.0)) {
+                            let values: TiVec<ExistingEsurfaceId, _> = values
+                                .iter()
+                                .map(|value| {
+                                    let mut dual = new_constant(&shape, &F(value * unit));
+                                    for (slot, coefficient) in
+                                        dual.values.iter_mut().enumerate().skip(1)
+                                    {
+                                        *coefficient = F(0.1 * value + slot as f64);
+                                    }
+                                    dual
+                                })
+                                .collect();
+                            let expected = numeric.multichanneling_weight(
+                                &values,
+                                index,
+                                power,
+                                &new_constant(&shape, &F(1.0)),
+                            );
+                            let params = values
+                                .iter()
+                                .flat_map(|value| value.values.iter().copied())
+                                .map(Complex::new_re)
+                                .collect_vec();
+                            let actual = evaluate_evaluator(
+                                &mut evaluator.borrow_mut(),
+                                &params,
+                                &mut EvaluationMetaData::new_empty(),
+                            )
+                            .pop()
+                            .unwrap();
+                            let actual = match actual {
+                                DualOrNot::Dual(dual) => dual.values,
+                                DualOrNot::NonDual(value) => vec![value],
+                            };
+                            assert_eq!(actual.len(), expected.values.len());
+                            for (actual, expected) in actual.iter().zip(&expected.values) {
+                                assert!(
+                                    (actual.re - expected).abs().0
+                                        < 1.0e-11 * (1.0 + expected.abs().0)
+                                        && actual.im.0.abs() < 1.0e-11,
+                                    "power {power}, order {order}, group {index}, unit {unit}: \
+                                     {actual} instead of {expected}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     struct HelperBoxStructure {

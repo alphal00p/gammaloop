@@ -2012,13 +2012,6 @@ fn real_dual_to_complex<T: FloatLike>(dual: HyperDual<F<T>>) -> HyperDual<Comple
     HyperDual::from_values(shape, values)
 }
 
-fn repeated_product<T>(value: T, power: usize, one: T) -> T
-where
-    T: Clone + std::ops::Mul<T, Output = T>,
-{
-    (0..power).fold(one, |product, _| product * value.clone())
-}
-
 #[allow(clippy::too_many_arguments)]
 fn evaluate_generalized_multichanneling_prefactor<T: FloatLike>(
     momentum_sample: &MomentumSample<T>,
@@ -2038,68 +2031,44 @@ fn evaluate_generalized_multichanneling_prefactor<T: FloatLike>(
         let shape = &dual_loop_momenta[LoopIndex(0)].px;
         let dual_external_momenta =
             dualize_external_momenta(shape, momentum_sample.external_moms());
-        let group_products = overlap
-            .overlap_groups
+        let values = overlap
+            .existing_esurfaces
             .iter()
-            .map(|group| {
-                group.complement.iter().fold(
-                    new_constant(shape, &momentum_sample.one()),
-                    |product, &existing_esurface_id| {
-                        let esurface_id = overlap.existing_esurfaces[existing_esurface_id];
-                        let subspace = &threshold_subspaces[esurface_id.0];
-                        let value = thresholds[esurface_id].compute_from_dual_momenta(
-                            subspace.get_lmb(all_lmbs),
-                            &threshold_masses[esurface_id.0],
-                            dual_loop_momenta,
-                            &dual_external_momenta,
-                        );
-                        product
-                            * repeated_product(
-                                value,
-                                power,
-                                new_constant(shape, &momentum_sample.one()),
-                            )
-                    },
+            .map(|&esurface_id| {
+                thresholds[esurface_id].compute_from_dual_momenta(
+                    threshold_subspaces[esurface_id.0].get_lmb(all_lmbs),
+                    &threshold_masses[esurface_id.0],
+                    dual_loop_momenta,
+                    &dual_external_momenta,
                 )
             })
-            .collect::<Vec<_>>();
-        let denominator = group_products
-            .iter()
-            .skip(1)
-            .fold(group_products[0].clone(), |sum, product| sum + product);
-        return DualOrNot::Dual(real_dual_to_complex(
-            group_products[overlap_group_index].clone() / denominator,
-        ));
+            .collect();
+        return DualOrNot::Dual(real_dual_to_complex(overlap.multichanneling_weight(
+            &values,
+            overlap_group_index,
+            power,
+            &new_constant(shape, &momentum_sample.one()),
+        )));
     }
 
-    let group_products = overlap
-        .overlap_groups
+    let values = overlap
+        .existing_esurfaces
         .iter()
-        .map(|group| {
-            group
-                .complement
-                .iter()
-                .map(|&existing_esurface_id| {
-                    let esurface_id = overlap.existing_esurfaces[existing_esurface_id];
-                    let subspace = &threshold_subspaces[esurface_id.0];
-                    let value = thresholds[esurface_id].compute_from_momenta(
-                        subspace.get_lmb(all_lmbs),
-                        &threshold_masses[esurface_id.0],
-                        momentum_sample.loop_moms(),
-                        momentum_sample.external_moms(),
-                    );
-                    repeated_product(value, power, momentum_sample.one())
-                })
-                .fold(momentum_sample.one(), |product, value| product * value)
+        .map(|&esurface_id| {
+            thresholds[esurface_id].compute_from_momenta(
+                threshold_subspaces[esurface_id.0].get_lmb(all_lmbs),
+                &threshold_masses[esurface_id.0],
+                momentum_sample.loop_moms(),
+                momentum_sample.external_moms(),
+            )
         })
-        .collect::<Vec<_>>();
-    let denominator = group_products
-        .iter()
-        .skip(1)
-        .fold(group_products[0].clone(), |sum, value| sum + value);
-    DualOrNot::NonDual(Complex::new_re(
-        group_products[overlap_group_index].clone() / denominator,
-    ))
+        .collect();
+    DualOrNot::NonDual(Complex::new_re(overlap.multichanneling_weight(
+        &values,
+        overlap_group_index,
+        power,
+        &momentum_sample.one(),
+    )))
 }
 
 #[allow(clippy::too_many_arguments)]
