@@ -1369,7 +1369,8 @@ macro_rules! request_class {
             /// ----------
             /// n : int
             ///     The largest number of internal interaction vertices a diagram may have. Models
-            ///     with one- or two-point vertex rules need such a bound to keep the search finite.
+            ///     with one- or two-point vertex rules need such a bound to keep the search finite,
+            ///     unless the maximum of a coupling order limits how often each of them occurs.
             fn max_vertices(&self, py: Python<'_>, n: NonNegativeInt) -> PyResult<Self> {
                 self.with_topology_fields(
                     py,

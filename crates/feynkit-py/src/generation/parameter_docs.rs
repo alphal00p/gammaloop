@@ -40,7 +40,7 @@ macro_rules! amplitude_orders_parameter_doc {
     and a ``(minimum, maximum)`` pair selects an inclusive range (``None`` leaves the
     upper bound open). Pass an ``Orders`` object to also constrain squared interference
     orders. The order that counts the loops of counterterms is 0 unless it is named.
-    Defaults to ``None`` (no coupling-order constraint)."#
+    Defaults to ``None`` (no other constraint)."#
     };
 }
 
@@ -54,7 +54,7 @@ macro_rules! cross_section_orders_parameter_doc {
     bound open). Pass an ``Orders`` object to also constrain squared interference orders
     and perturbative expansion powers for cut resolution. The order that counts the loops
     of counterterms is 0 unless one of the two names it. Defaults to ``None`` (no
-    coupling-order constraint)."#
+    other constraint)."#
     };
 }
 
@@ -236,7 +236,8 @@ zero_flow_edges : bool or None, optional
 max_vertices : int or None, optional
     Upper bound on the number of internal interaction vertices in a diagram. Required to
     keep generation finite in models with one- or two-point vertices such as mass
-    insertions. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
+    insertions, unless the maximum of a coupling order limits how often each of these
+    rules occurs. Defaults to ``None`` (unbounded). Cannot be combined with ``topology``.
 self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' or None, optional
     Filter out self-energy insertions on external legs — loop corrections cut off
     together with a single external leg by an internal bridge and carrying that leg's

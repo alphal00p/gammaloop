@@ -783,7 +783,7 @@ perturbative : Mapping[str, int] | None
     A cut matches when its extra particles number at most the sum of the powers and
     are all massless particles of vertex rules carrying one of the named orders, so
     ``{"QCD": 1}`` admits one extra gluon or massless quark, as in a real-emission
-    correction."#
+    correction. Only rules of role ``"tree"`` count."#
     };
 }
 
@@ -1478,7 +1478,8 @@ zero_flow_edges : bool
     them. Default False, which also removes the tadpoles hanging from such bridges.
 max_vertices : int | None
     Largest number of internal interaction vertices, None for no bound. Models with
-    one- or two-point vertex rules need a bound to keep the search finite.
+    one- or two-point vertex rules need a bound to keep the search finite, unless the
+    maximum of a coupling order limits how often each of these rules occurs.
 self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
     Veto of self-energy insertions on external legs, as GammaLoop's
     ``--filter-selfenergies``: loops cut off with exactly one leg by an internal bridge
@@ -1854,7 +1855,8 @@ impl PyTopologyRules {
     ///     them.
     /// max_vertices : int | None
     ///     Largest number of internal interaction vertices, None for no bound. Models with
-    ///     one- or two-point vertex rules need a bound to keep the search finite.
+    ///     one- or two-point vertex rules need a bound to keep the search finite, unless the
+    ///     maximum of a coupling order limits how often each of these rules occurs.
     /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
     ///     Veto of self-energy insertions on external legs, cut off with exactly one leg by
     ///     an internal bridge and with a loop carrying that leg's momentum, by the mass of
@@ -1960,7 +1962,8 @@ impl PyTopologyRules {
     ///     them.
     /// max_vertices : int | None
     ///     Largest number of internal interaction vertices, None for no bound. Models with
-    ///     one- or two-point vertex rules need a bound to keep the search finite.
+    ///     one- or two-point vertex rules need a bound to keep the search finite, unless the
+    ///     maximum of a coupling order limits how often each of these rules occurs.
     /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
     ///     Veto of self-energy insertions on external legs, cut off with exactly one leg by
     ///     an internal bridge and with a loop carrying that leg's momentum, by the mass of
@@ -2072,7 +2075,8 @@ impl PyTopologyRules {
     ///     them.
     /// max_vertices : int | None
     ///     Largest number of internal interaction vertices, None for no bound. Models with
-    ///     one- or two-point vertex rules need a bound to keep the search finite.
+    ///     one- or two-point vertex rules need a bound to keep the search finite, unless the
+    ///     maximum of a coupling order limits how often each of these rules occurs.
     /// self_energies : Veto | 'all' | 'massless' | 'massive' | 'none' | None
     ///     Veto of self-energy insertions on external legs, cut off with exactly one leg by
     ///     an internal bridge and with a loop carrying that leg's momentum, by the mass of
