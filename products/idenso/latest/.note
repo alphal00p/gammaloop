@@ -2,5 +2,5 @@ alphal00p documentation
 product=idenso
 channel=latest
 tag=
-commit=7d643090fd884598f9dec56cbd2f1874d4612538
+commit=cb4e900eef495bc23cd45b14d6aed70871692552
 route=/products/idenso/latest/

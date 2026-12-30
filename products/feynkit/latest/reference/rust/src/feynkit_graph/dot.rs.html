@@ -1,10 +1,10 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/feynkit-graph/src/dot.rs`."><title>dot.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" crossorigin as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-1ed95124.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="feynkit_graph" data-themes="" data-resource-suffix="" data-rustdoc-version="1.98.1 (48a229cea 2026-09-01)" data-channel="1.98.1" data-search-js="search-9944d736.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="stylesheet" href="../../theme.css"><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><div class="alphal00p-rustdoc-bar"><header class="portal-header site-header"><a class="portal-brand" href="../../../../../../../" aria-label="αLoop home"><img class="site-brand-logo site-brand-logo-light" src="../../../../assets/alphalooplogo-light.svg" alt="" aria-hidden="true"><img class="site-brand-logo site-brand-logo-dark" src="../../../../assets/alphalooplogo-dark.svg" alt="" aria-hidden="true"></a><nav class="portal-nav" id="portal-navigation" aria-label="Primary"><a href="../../../../../../../libraries/" aria-current="location">Documentation</a><a href="https://alphal00p.github.io/gammabench/ci-history/">Benchmarks</a><a href="../../../../../../../about/">About</a><a href="../../../../../../../people/">People</a><a href="../../../../../../../talks/">Talks</a><a href="../../../../../../../publications/">Publications</a></nav><div class="portal-header-actions"><button class="portal-search-button" type="button" data-search-open aria-label="Search all documentation" title="Search (⌘/Ctrl+K)"><span class="header-search-icon" aria-hidden="true"></span></button><button class="portal-theme-button" type="button" data-theme-toggle aria-label="Toggle color theme">◐</button><button class="portal-menu-button" type="button" data-portal-menu-toggle aria-controls="portal-navigation" aria-expanded="false" aria-label="Open site navigation"><span aria-hidden="true">☰</span></button></div></header></div>
-<nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">feynkit_graph/</div>dot.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! DOT import: a finalized diagram together with the input data it does not store.
+<nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">feynkit_graph/</div>dot.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-4"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! DOT import: a finalized diagram together with the input data it does not store.
 <a href=#2 id=2 data-nosnippet>2</a>
 <a href=#3 id=3 data-nosnippet>3</a></span><span class="kw">use super</span>::{
 <a href=#4 id=4 data-nosnippet>4</a>    Arc, Atom, BTreeMap, BTreeSet, DiagramError, DiagramNumerator, DiagramSourceMap, DotGraph,
-<a href=#5 id=5 data-nosnippet>5</a>    DotGraphSet, EdgeId, FeynmanDiagram, Model, NumeratorInterface, NumeratorSource,
-<a href=#6 id=6 data-nosnippet>6</a>    PartialStructure, SymbolicTensor, VertexId,
+<a href=#5 id=5 data-nosnippet>5</a>    DotGraphSet, EdgeId, FeynmanDiagram, IoWrite, Model, NumeratorInterface, NumeratorSource,
+<a href=#6 id=6 data-nosnippet>6</a>    PartialStructure, SourceNotationCache, SymbolicTensor, VertexId,
 <a href=#7 id=7 data-nosnippet>7</a>};
 <a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span>serde::de::DeserializeOwned;
 <a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span>std::str::FromStr;
@@ -785,154 +785,243 @@
 <a href=#784 id=784 data-nosnippet>784</a>    }
 <a href=#785 id=785 data-nosnippet>785</a>}
 <a href=#786 id=786 data-nosnippet>786</a>
-<a href=#787 id=787 data-nosnippet>787</a><span class="kw">impl </span>FeynmanDiagram {
-<a href=#788 id=788 data-nosnippet>788</a>    <span class="doccomment">/// This diagram with `numerator` as its explicit aggregate, which must agree with the
-<a href=#789 id=789 data-nosnippet>789</a>    /// product of its fragments.
-<a href=#790 id=790 data-nosnippet>790</a>    </span><span class="kw">fn </span>with_explicit_numerator(
-<a href=#791 id=791 data-nosnippet>791</a>        <span class="kw-2">mut </span><span class="self">self</span>,
-<a href=#792 id=792 data-nosnippet>792</a>        numerator: SymbolicTensor&lt;PartialStructure&gt;,
-<a href=#793 id=793 data-nosnippet>793</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DiagramError&gt; {
-<a href=#794 id=794 data-nosnippet>794</a>        <span class="self">self</span>.numerator = DiagramNumerator::Explicit(numerator);
-<a href=#795 id=795 data-nosnippet>795</a>        <span class="self">self</span>.validation.take();
-<a href=#796 id=796 data-nosnippet>796</a>        <span class="self">self</span>.validate()<span class="question-mark">?</span>;
-<a href=#797 id=797 data-nosnippet>797</a>        <span class="prelude-val">Ok</span>(<span class="self">self</span>)
-<a href=#798 id=798 data-nosnippet>798</a>    }
-<a href=#799 id=799 data-nosnippet>799</a>}
-<a href=#800 id=800 data-nosnippet>800</a>
-<a href=#801 id=801 data-nosnippet>801</a><span class="kw">impl </span>FeynmanDiagram {
-<a href=#802 id=802 data-nosnippet>802</a>    <span class="doccomment">/// The aggregate numerator a DOT graph states with [`DotKeys::NUMERATOR`], its
-<a href=#803 id=803 data-nosnippet>803</a>    /// [`DotKeys::NUMERATOR_SOURCE`] and [`DotKeys::NUM_INTERFACE`], or none without
-<a href=#804 id=804 data-nosnippet>804</a>    /// [`DotKeys::NUMERATOR`]. A numerator without a source is explicit: the compact
-<a href=#805 id=805 data-nosnippet>805</a>    /// dialect treats a stated aggregate as explicit, and the annotated reader requires
-<a href=#806 id=806 data-nosnippet>806</a>    /// the source before calling this.
-<a href=#807 id=807 data-nosnippet>807</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>dot_numerator(
-<a href=#808 id=808 data-nosnippet>808</a>        model: <span class="kw-2">&amp;</span>Model,
-<a href=#809 id=809 data-nosnippet>809</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
-<a href=#810 id=810 data-nosnippet>810</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;DotNumerator&gt;, DiagramError&gt; {
-<a href=#811 id=811 data-nosnippet>811</a>        <span class="kw">let </span>source = statements
-<a href=#812 id=812 data-nosnippet>812</a>            .get(DotKeys::NUMERATOR_SOURCE)
-<a href=#813 id=813 data-nosnippet>813</a>            .map(|value| value.parse::&lt;NumeratorSource&gt;())
-<a href=#814 id=814 data-nosnippet>814</a>            .transpose()<span class="question-mark">?</span>;
-<a href=#815 id=815 data-nosnippet>815</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(value) = statements.get(DotKeys::NUMERATOR) <span class="kw">else </span>{
-<a href=#816 id=816 data-nosnippet>816</a>            <span class="kw">if </span>statements.contains_key(DotKeys::NUM_INTERFACE)
-<a href=#817 id=817 data-nosnippet>817</a>                || source == <span class="prelude-val">Some</span>(NumeratorSource::Explicit)
-<a href=#818 id=818 data-nosnippet>818</a>            {
-<a href=#819 id=819 data-nosnippet>819</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(DiagramError::MissingDotAttribute {
-<a href=#820 id=820 data-nosnippet>820</a>                    target: <span class="string">"graph"</span>.into(),
-<a href=#821 id=821 data-nosnippet>821</a>                    attribute: DotKeys::NUMERATOR,
-<a href=#822 id=822 data-nosnippet>822</a>                });
-<a href=#823 id=823 data-nosnippet>823</a>            }
-<a href=#824 id=824 data-nosnippet>824</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
-<a href=#825 id=825 data-nosnippet>825</a>        };
-<a href=#826 id=826 data-nosnippet>826</a>        <span class="kw">let </span>numerator = <span class="self">Self</span>::ported_expression(
-<a href=#827 id=827 data-nosnippet>827</a>            model,
-<a href=#828 id=828 data-nosnippet>828</a>            statements,
-<a href=#829 id=829 data-nosnippet>829</a>            <span class="self">Self</span>::parse_expression(<span class="prelude-val">Some</span>(model), <span class="string">"numerator"</span>, value.clone())<span class="question-mark">?</span>,
-<a href=#830 id=830 data-nosnippet>830</a>            DotKeys::NUM_INTERFACE,
-<a href=#831 id=831 data-nosnippet>831</a>        )<span class="question-mark">?</span>;
-<a href=#832 id=832 data-nosnippet>832</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(<span class="kw">match </span>source.unwrap_or(NumeratorSource::Explicit) {
-<a href=#833 id=833 data-nosnippet>833</a>            NumeratorSource::Explicit =&gt; DotNumerator::Explicit(numerator),
-<a href=#834 id=834 data-nosnippet>834</a>            NumeratorSource::Derived =&gt; DotNumerator::Derived(numerator),
-<a href=#835 id=835 data-nosnippet>835</a>        }))
-<a href=#836 id=836 data-nosnippet>836</a>    }
-<a href=#837 id=837 data-nosnippet>837</a>
-<a href=#838 id=838 data-nosnippet>838</a>    <span class="doccomment">/// The comma-separated edge indices of `key` on the graph, if present.
-<a href=#839 id=839 data-nosnippet>839</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>listed_edges(
-<a href=#840 id=840 data-nosnippet>840</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
-<a href=#841 id=841 data-nosnippet>841</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
-<a href=#842 id=842 data-nosnippet>842</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Vec&lt;usize&gt;&gt;, DiagramError&gt; {
-<a href=#843 id=843 data-nosnippet>843</a>        statements
-<a href=#844 id=844 data-nosnippet>844</a>            .get(key)
-<a href=#845 id=845 data-nosnippet>845</a>            .map(|listed| {
-<a href=#846 id=846 data-nosnippet>846</a>                (listed
-<a href=#847 id=847 data-nosnippet>847</a>                    .split(<span class="string">','</span>)
-<a href=#848 id=848 data-nosnippet>848</a>                    .map(str::trim)
-<a href=#849 id=849 data-nosnippet>849</a>                    .filter(|edge| !edge.is_empty()))
-<a href=#850 id=850 data-nosnippet>850</a>                .map(|edge| {
-<a href=#851 id=851 data-nosnippet>851</a>                    edge.parse().map_err(|<span class="kw">_</span>| DiagramError::InvalidDotAttribute {
-<a href=#852 id=852 data-nosnippet>852</a>                        target: <span class="string">"graph"</span>.into(),
-<a href=#853 id=853 data-nosnippet>853</a>                        attribute: key,
-<a href=#854 id=854 data-nosnippet>854</a>                        value: listed.clone(),
-<a href=#855 id=855 data-nosnippet>855</a>                    })
-<a href=#856 id=856 data-nosnippet>856</a>                })
-<a href=#857 id=857 data-nosnippet>857</a>                .collect()
-<a href=#858 id=858 data-nosnippet>858</a>            })
-<a href=#859 id=859 data-nosnippet>859</a>            .transpose()
-<a href=#860 id=860 data-nosnippet>860</a>    }
-<a href=#861 id=861 data-nosnippet>861</a>
-<a href=#862 id=862 data-nosnippet>862</a>    <span class="doccomment">/// `expression` with the tensor ports that `statements` declare under `interface`.
-<a href=#863 id=863 data-nosnippet>863</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>ported_expression(
-<a href=#864 id=864 data-nosnippet>864</a>        model: <span class="kw-2">&amp;</span>Model,
-<a href=#865 id=865 data-nosnippet>865</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
-<a href=#866 id=866 data-nosnippet>866</a>        expression: Atom,
-<a href=#867 id=867 data-nosnippet>867</a>        interface: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
-<a href=#868 id=868 data-nosnippet>868</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;SymbolicTensor&lt;PartialStructure&gt;, DiagramError&gt; {
-<a href=#869 id=869 data-nosnippet>869</a>        <span class="kw">let </span>ports = (statements.get(interface))
-<a href=#870 id=870 data-nosnippet>870</a>            .map(|value| NumeratorInterface::parse_with_model(value, model))
-<a href=#871 id=871 data-nosnippet>871</a>            .transpose()<span class="question-mark">?</span>;
-<a href=#872 id=872 data-nosnippet>872</a>        NumeratorInterface::admit(expression, ports)
+<a href=#787 id=787 data-nosnippet>787</a><span class="doccomment">/// Streaming writer for multi-graph DOT documents compatible with
+<a href=#788 id=788 data-nosnippet>788</a>/// [`FeynmanDiagram::from_dot_set`] and [`DotDiagram::from_dot_set`].
+<a href=#789 id=789 data-nosnippet>789</a>///
+<a href=#790 id=790 data-nosnippet>790</a>/// Shares one [`SourceNotationCache`] across written diagrams and streams each graph
+<a href=#791 id=791 data-nosnippet>791</a>/// directly to the underlying writer without buffering the full document in memory.
+<a href=#792 id=792 data-nosnippet>792</a></span><span class="kw">pub struct </span>DotSetWriter&lt;W: IoWrite&gt; {
+<a href=#793 id=793 data-nosnippet>793</a>    writer: W,
+<a href=#794 id=794 data-nosnippet>794</a>    cache: SourceNotationCache,
+<a href=#795 id=795 data-nosnippet>795</a>    count: usize,
+<a href=#796 id=796 data-nosnippet>796</a>}
+<a href=#797 id=797 data-nosnippet>797</a>
+<a href=#798 id=798 data-nosnippet>798</a><span class="kw">impl</span>&lt;W: IoWrite&gt; DotSetWriter&lt;W&gt; {
+<a href=#799 id=799 data-nosnippet>799</a>    <span class="doccomment">/// Wrap `writer` with a fresh [`SourceNotationCache`].
+<a href=#800 id=800 data-nosnippet>800</a>    </span><span class="kw">pub fn </span>new(writer: W) -&gt; <span class="self">Self </span>{
+<a href=#801 id=801 data-nosnippet>801</a>        <span class="self">Self</span>::with_cache(writer, SourceNotationCache::default())
+<a href=#802 id=802 data-nosnippet>802</a>    }
+<a href=#803 id=803 data-nosnippet>803</a>
+<a href=#804 id=804 data-nosnippet>804</a>    <span class="doccomment">/// Wrap `writer` with an existing [`SourceNotationCache`].
+<a href=#805 id=805 data-nosnippet>805</a>    </span><span class="kw">pub fn </span>with_cache(writer: W, cache: SourceNotationCache) -&gt; <span class="self">Self </span>{
+<a href=#806 id=806 data-nosnippet>806</a>        <span class="self">Self </span>{
+<a href=#807 id=807 data-nosnippet>807</a>            writer,
+<a href=#808 id=808 data-nosnippet>808</a>            cache,
+<a href=#809 id=809 data-nosnippet>809</a>            count: <span class="number">0</span>,
+<a href=#810 id=810 data-nosnippet>810</a>        }
+<a href=#811 id=811 data-nosnippet>811</a>    }
+<a href=#812 id=812 data-nosnippet>812</a>
+<a href=#813 id=813 data-nosnippet>813</a>    <span class="doccomment">/// Write one pre-built [`DotGraph`] into the document, separating consecutive graphs
+<a href=#814 id=814 data-nosnippet>814</a>    /// cleanly for [`FeynmanDiagram::from_dot_set`].
+<a href=#815 id=815 data-nosnippet>815</a>    </span><span class="kw">pub fn </span>write_dot_graph(<span class="kw-2">&amp;mut </span><span class="self">self</span>, dot: <span class="kw-2">&amp;</span>DotGraph) -&gt; <span class="prelude-ty">Result</span>&lt;(), DiagramError&gt; {
+<a href=#816 id=816 data-nosnippet>816</a>        <span class="kw">if </span><span class="self">self</span>.count &gt; <span class="number">0 </span>{
+<a href=#817 id=817 data-nosnippet>817</a>            <span class="macro">writeln!</span>(<span class="self">self</span>.writer)<span class="question-mark">?</span>;
+<a href=#818 id=818 data-nosnippet>818</a>        }
+<a href=#819 id=819 data-nosnippet>819</a>        dot.write_io(<span class="kw-2">&amp;mut </span><span class="self">self</span>.writer)<span class="question-mark">?</span>;
+<a href=#820 id=820 data-nosnippet>820</a>        <span class="self">self</span>.count += <span class="number">1</span>;
+<a href=#821 id=821 data-nosnippet>821</a>        <span class="prelude-val">Ok</span>(())
+<a href=#822 id=822 data-nosnippet>822</a>    }
+<a href=#823 id=823 data-nosnippet>823</a>
+<a href=#824 id=824 data-nosnippet>824</a>    <span class="doccomment">/// Write one diagram in FeynKit's annotated DOT dialect, reusing the shared cache.
+<a href=#825 id=825 data-nosnippet>825</a>    </span><span class="kw">pub fn </span>write_annotated(<span class="kw-2">&amp;mut </span><span class="self">self</span>, diagram: <span class="kw-2">&amp;</span>FeynmanDiagram) -&gt; <span class="prelude-ty">Result</span>&lt;(), DiagramError&gt; {
+<a href=#826 id=826 data-nosnippet>826</a>        <span class="kw">let </span>dot = diagram.to_dot_graph_with(<span class="kw-2">&amp;mut </span><span class="self">self</span>.cache)<span class="question-mark">?</span>;
+<a href=#827 id=827 data-nosnippet>827</a>        <span class="self">self</span>.write_dot_graph(<span class="kw-2">&amp;</span>dot)
+<a href=#828 id=828 data-nosnippet>828</a>    }
+<a href=#829 id=829 data-nosnippet>829</a>
+<a href=#830 id=830 data-nosnippet>830</a>    <span class="doccomment">/// Write one diagram in FeynKit's compact (short) DOT dialect, reusing the shared
+<a href=#831 id=831 data-nosnippet>831</a>    /// cache.
+<a href=#832 id=832 data-nosnippet>832</a>    </span><span class="kw">pub fn </span>write_compact(
+<a href=#833 id=833 data-nosnippet>833</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
+<a href=#834 id=834 data-nosnippet>834</a>        diagram: <span class="kw-2">&amp;</span>FeynmanDiagram,
+<a href=#835 id=835 data-nosnippet>835</a>        explicit: <span class="kw-2">&amp;</span>ExplicitFactors,
+<a href=#836 id=836 data-nosnippet>836</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;(), DiagramError&gt; {
+<a href=#837 id=837 data-nosnippet>837</a>        <span class="kw">let </span>dot = diagram.to_compact_dot_graph_with(explicit, <span class="kw-2">&amp;mut </span><span class="self">self</span>.cache)<span class="question-mark">?</span>;
+<a href=#838 id=838 data-nosnippet>838</a>        <span class="self">self</span>.write_dot_graph(<span class="kw-2">&amp;</span>dot)
+<a href=#839 id=839 data-nosnippet>839</a>    }
+<a href=#840 id=840 data-nosnippet>840</a>
+<a href=#841 id=841 data-nosnippet>841</a>    <span class="doccomment">/// Number of graphs written so far.
+<a href=#842 id=842 data-nosnippet>842</a>    </span><span class="attr">#[must_use]
+<a href=#843 id=843 data-nosnippet>843</a>    </span><span class="kw">pub fn </span>count(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#844 id=844 data-nosnippet>844</a>        <span class="self">self</span>.count
+<a href=#845 id=845 data-nosnippet>845</a>    }
+<a href=#846 id=846 data-nosnippet>846</a>
+<a href=#847 id=847 data-nosnippet>847</a>    <span class="doccomment">/// Borrow the shared fragment export cache.
+<a href=#848 id=848 data-nosnippet>848</a>    </span><span class="attr">#[must_use]
+<a href=#849 id=849 data-nosnippet>849</a>    </span><span class="kw">pub fn </span>cache(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>SourceNotationCache {
+<a href=#850 id=850 data-nosnippet>850</a>        <span class="kw-2">&amp;</span><span class="self">self</span>.cache
+<a href=#851 id=851 data-nosnippet>851</a>    }
+<a href=#852 id=852 data-nosnippet>852</a>
+<a href=#853 id=853 data-nosnippet>853</a>    <span class="doccomment">/// Mutably borrow the shared fragment export cache.
+<a href=#854 id=854 data-nosnippet>854</a>    </span><span class="kw">pub fn </span>cache_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;mut </span>SourceNotationCache {
+<a href=#855 id=855 data-nosnippet>855</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>.cache
+<a href=#856 id=856 data-nosnippet>856</a>    }
+<a href=#857 id=857 data-nosnippet>857</a>
+<a href=#858 id=858 data-nosnippet>858</a>    <span class="doccomment">/// Flush the underlying writer.
+<a href=#859 id=859 data-nosnippet>859</a>    </span><span class="kw">pub fn </span>flush(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;(), DiagramError&gt; {
+<a href=#860 id=860 data-nosnippet>860</a>        <span class="self">self</span>.writer.flush()<span class="question-mark">?</span>;
+<a href=#861 id=861 data-nosnippet>861</a>        <span class="prelude-val">Ok</span>(())
+<a href=#862 id=862 data-nosnippet>862</a>    }
+<a href=#863 id=863 data-nosnippet>863</a>
+<a href=#864 id=864 data-nosnippet>864</a>    <span class="doccomment">/// Flush the underlying writer and return it.
+<a href=#865 id=865 data-nosnippet>865</a>    </span><span class="kw">pub fn </span>finish(<span class="kw-2">mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;W, DiagramError&gt; {
+<a href=#866 id=866 data-nosnippet>866</a>        <span class="self">self</span>.writer.flush()<span class="question-mark">?</span>;
+<a href=#867 id=867 data-nosnippet>867</a>        <span class="prelude-val">Ok</span>(<span class="self">self</span>.writer)
+<a href=#868 id=868 data-nosnippet>868</a>    }
+<a href=#869 id=869 data-nosnippet>869</a>
+<a href=#870 id=870 data-nosnippet>870</a>    <span class="doccomment">/// Unwrap the underlying writer without flushing.
+<a href=#871 id=871 data-nosnippet>871</a>    </span><span class="kw">pub fn </span>into_inner(<span class="self">self</span>) -&gt; W {
+<a href=#872 id=872 data-nosnippet>872</a>        <span class="self">self</span>.writer
 <a href=#873 id=873 data-nosnippet>873</a>    }
-<a href=#874 id=874 data-nosnippet>874</a>
-<a href=#875 id=875 data-nosnippet>875</a>    <span class="doccomment">/// The JSON value of `key`, if present.
-<a href=#876 id=876 data-nosnippet>876</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>json_attribute&lt;T: DeserializeOwned&gt;(
-<a href=#877 id=877 data-nosnippet>877</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
-<a href=#878 id=878 data-nosnippet>878</a>        target: <span class="kw-2">&amp;</span>str,
-<a href=#879 id=879 data-nosnippet>879</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
-<a href=#880 id=880 data-nosnippet>880</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;T&gt;, DiagramError&gt; {
-<a href=#881 id=881 data-nosnippet>881</a>        statements
-<a href=#882 id=882 data-nosnippet>882</a>            .get(key)
-<a href=#883 id=883 data-nosnippet>883</a>            .map(|value| {
-<a href=#884 id=884 data-nosnippet>884</a>                serde_json::from_str(value).map_err(|error| DiagramError::InvalidDotAttribute {
-<a href=#885 id=885 data-nosnippet>885</a>                    target: target.to_owned(),
-<a href=#886 id=886 data-nosnippet>886</a>                    attribute: key,
-<a href=#887 id=887 data-nosnippet>887</a>                    value: <span class="macro">format!</span>(<span class="string">"{value}: {error}"</span>),
-<a href=#888 id=888 data-nosnippet>888</a>                })
-<a href=#889 id=889 data-nosnippet>889</a>            })
-<a href=#890 id=890 data-nosnippet>890</a>            .transpose()
-<a href=#891 id=891 data-nosnippet>891</a>    }
-<a href=#892 id=892 data-nosnippet>892</a>
-<a href=#893 id=893 data-nosnippet>893</a>    <span class="doccomment">/// The value of `key`, which `target` must state.
-<a href=#894 id=894 data-nosnippet>894</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>required_attribute&lt;<span class="lifetime">'a</span>&gt;(
-<a href=#895 id=895 data-nosnippet>895</a>        statements: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>BTreeMap&lt;String, String&gt;,
-<a href=#896 id=896 data-nosnippet>896</a>        target: <span class="kw-2">&amp;</span>str,
-<a href=#897 id=897 data-nosnippet>897</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
-<a href=#898 id=898 data-nosnippet>898</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>String, DiagramError&gt; {
-<a href=#899 id=899 data-nosnippet>899</a>        statements
-<a href=#900 id=900 data-nosnippet>900</a>            .get(key)
-<a href=#901 id=901 data-nosnippet>901</a>            .ok_or_else(|| DiagramError::MissingDotAttribute {
-<a href=#902 id=902 data-nosnippet>902</a>                target: target.to_owned(),
-<a href=#903 id=903 data-nosnippet>903</a>                attribute: key,
-<a href=#904 id=904 data-nosnippet>904</a>            })
-<a href=#905 id=905 data-nosnippet>905</a>    }
-<a href=#906 id=906 data-nosnippet>906</a>
-<a href=#907 id=907 data-nosnippet>907</a>    <span class="doccomment">/// The value of `key`, which `target` must state, parsed as `T`.
-<a href=#908 id=908 data-nosnippet>908</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>parsed_attribute&lt;T: FromStr&gt;(
-<a href=#909 id=909 data-nosnippet>909</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
-<a href=#910 id=910 data-nosnippet>910</a>        target: <span class="kw-2">&amp;</span>str,
-<a href=#911 id=911 data-nosnippet>911</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
-<a href=#912 id=912 data-nosnippet>912</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;T, DiagramError&gt; {
-<a href=#913 id=913 data-nosnippet>913</a>        <span class="kw">let </span>value = <span class="self">Self</span>::required_attribute(statements, target, key)<span class="question-mark">?</span>;
-<a href=#914 id=914 data-nosnippet>914</a>        value
-<a href=#915 id=915 data-nosnippet>915</a>            .parse()
-<a href=#916 id=916 data-nosnippet>916</a>            .map_err(|<span class="kw">_</span>| DiagramError::InvalidDotAttribute {
-<a href=#917 id=917 data-nosnippet>917</a>                target: target.to_owned(),
-<a href=#918 id=918 data-nosnippet>918</a>                attribute: key,
-<a href=#919 id=919 data-nosnippet>919</a>                value: value.clone(),
-<a href=#920 id=920 data-nosnippet>920</a>            })
-<a href=#921 id=921 data-nosnippet>921</a>    }
-<a href=#922 id=922 data-nosnippet>922</a>
-<a href=#923 id=923 data-nosnippet>923</a>    <span class="doccomment">/// The JSON value of `key`, which `target` must state.
-<a href=#924 id=924 data-nosnippet>924</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>required_json&lt;T: DeserializeOwned&gt;(
-<a href=#925 id=925 data-nosnippet>925</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
-<a href=#926 id=926 data-nosnippet>926</a>        target: <span class="kw-2">&amp;</span>str,
-<a href=#927 id=927 data-nosnippet>927</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
-<a href=#928 id=928 data-nosnippet>928</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;T, DiagramError&gt; {
-<a href=#929 id=929 data-nosnippet>929</a>        <span class="self">Self</span>::json_attribute(statements, target, key)<span class="question-mark">?</span>.ok_or_else(|| {
-<a href=#930 id=930 data-nosnippet>930</a>            DiagramError::MissingDotAttribute {
-<a href=#931 id=931 data-nosnippet>931</a>                target: target.to_owned(),
-<a href=#932 id=932 data-nosnippet>932</a>                attribute: key,
-<a href=#933 id=933 data-nosnippet>933</a>            }
-<a href=#934 id=934 data-nosnippet>934</a>        })
-<a href=#935 id=935 data-nosnippet>935</a>    }
-<a href=#936 id=936 data-nosnippet>936</a>}
+<a href=#874 id=874 data-nosnippet>874</a>}
+<a href=#875 id=875 data-nosnippet>875</a>
+<a href=#876 id=876 data-nosnippet>876</a><span class="kw">impl </span>FeynmanDiagram {
+<a href=#877 id=877 data-nosnippet>877</a>    <span class="doccomment">/// This diagram with `numerator` as its explicit aggregate, which must agree with the
+<a href=#878 id=878 data-nosnippet>878</a>    /// product of its fragments.
+<a href=#879 id=879 data-nosnippet>879</a>    </span><span class="kw">fn </span>with_explicit_numerator(
+<a href=#880 id=880 data-nosnippet>880</a>        <span class="kw-2">mut </span><span class="self">self</span>,
+<a href=#881 id=881 data-nosnippet>881</a>        numerator: SymbolicTensor&lt;PartialStructure&gt;,
+<a href=#882 id=882 data-nosnippet>882</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DiagramError&gt; {
+<a href=#883 id=883 data-nosnippet>883</a>        <span class="self">self</span>.numerator = DiagramNumerator::Explicit(numerator);
+<a href=#884 id=884 data-nosnippet>884</a>        <span class="self">self</span>.validation.take();
+<a href=#885 id=885 data-nosnippet>885</a>        <span class="self">self</span>.validate()<span class="question-mark">?</span>;
+<a href=#886 id=886 data-nosnippet>886</a>        <span class="prelude-val">Ok</span>(<span class="self">self</span>)
+<a href=#887 id=887 data-nosnippet>887</a>    }
+<a href=#888 id=888 data-nosnippet>888</a>}
+<a href=#889 id=889 data-nosnippet>889</a>
+<a href=#890 id=890 data-nosnippet>890</a><span class="kw">impl </span>FeynmanDiagram {
+<a href=#891 id=891 data-nosnippet>891</a>    <span class="doccomment">/// The aggregate numerator a DOT graph states with [`DotKeys::NUMERATOR`], its
+<a href=#892 id=892 data-nosnippet>892</a>    /// [`DotKeys::NUMERATOR_SOURCE`] and [`DotKeys::NUM_INTERFACE`], or none without
+<a href=#893 id=893 data-nosnippet>893</a>    /// [`DotKeys::NUMERATOR`]. A numerator without a source is explicit: the compact
+<a href=#894 id=894 data-nosnippet>894</a>    /// dialect treats a stated aggregate as explicit, and the annotated reader requires
+<a href=#895 id=895 data-nosnippet>895</a>    /// the source before calling this.
+<a href=#896 id=896 data-nosnippet>896</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>dot_numerator(
+<a href=#897 id=897 data-nosnippet>897</a>        model: <span class="kw-2">&amp;</span>Model,
+<a href=#898 id=898 data-nosnippet>898</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#899 id=899 data-nosnippet>899</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;DotNumerator&gt;, DiagramError&gt; {
+<a href=#900 id=900 data-nosnippet>900</a>        <span class="kw">let </span>source = statements
+<a href=#901 id=901 data-nosnippet>901</a>            .get(DotKeys::NUMERATOR_SOURCE)
+<a href=#902 id=902 data-nosnippet>902</a>            .map(|value| value.parse::&lt;NumeratorSource&gt;())
+<a href=#903 id=903 data-nosnippet>903</a>            .transpose()<span class="question-mark">?</span>;
+<a href=#904 id=904 data-nosnippet>904</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(value) = statements.get(DotKeys::NUMERATOR) <span class="kw">else </span>{
+<a href=#905 id=905 data-nosnippet>905</a>            <span class="kw">if </span>statements.contains_key(DotKeys::NUM_INTERFACE)
+<a href=#906 id=906 data-nosnippet>906</a>                || source == <span class="prelude-val">Some</span>(NumeratorSource::Explicit)
+<a href=#907 id=907 data-nosnippet>907</a>            {
+<a href=#908 id=908 data-nosnippet>908</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(DiagramError::MissingDotAttribute {
+<a href=#909 id=909 data-nosnippet>909</a>                    target: <span class="string">"graph"</span>.into(),
+<a href=#910 id=910 data-nosnippet>910</a>                    attribute: DotKeys::NUMERATOR,
+<a href=#911 id=911 data-nosnippet>911</a>                });
+<a href=#912 id=912 data-nosnippet>912</a>            }
+<a href=#913 id=913 data-nosnippet>913</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#914 id=914 data-nosnippet>914</a>        };
+<a href=#915 id=915 data-nosnippet>915</a>        <span class="kw">let </span>numerator = <span class="self">Self</span>::ported_expression(
+<a href=#916 id=916 data-nosnippet>916</a>            model,
+<a href=#917 id=917 data-nosnippet>917</a>            statements,
+<a href=#918 id=918 data-nosnippet>918</a>            <span class="self">Self</span>::parse_expression(<span class="prelude-val">Some</span>(model), <span class="string">"numerator"</span>, value.clone())<span class="question-mark">?</span>,
+<a href=#919 id=919 data-nosnippet>919</a>            DotKeys::NUM_INTERFACE,
+<a href=#920 id=920 data-nosnippet>920</a>        )<span class="question-mark">?</span>;
+<a href=#921 id=921 data-nosnippet>921</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(<span class="kw">match </span>source.unwrap_or(NumeratorSource::Explicit) {
+<a href=#922 id=922 data-nosnippet>922</a>            NumeratorSource::Explicit =&gt; DotNumerator::Explicit(numerator),
+<a href=#923 id=923 data-nosnippet>923</a>            NumeratorSource::Derived =&gt; DotNumerator::Derived(numerator),
+<a href=#924 id=924 data-nosnippet>924</a>        }))
+<a href=#925 id=925 data-nosnippet>925</a>    }
+<a href=#926 id=926 data-nosnippet>926</a>
+<a href=#927 id=927 data-nosnippet>927</a>    <span class="doccomment">/// The comma-separated edge indices of `key` on the graph, if present.
+<a href=#928 id=928 data-nosnippet>928</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>listed_edges(
+<a href=#929 id=929 data-nosnippet>929</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#930 id=930 data-nosnippet>930</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#931 id=931 data-nosnippet>931</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Vec&lt;usize&gt;&gt;, DiagramError&gt; {
+<a href=#932 id=932 data-nosnippet>932</a>        statements
+<a href=#933 id=933 data-nosnippet>933</a>            .get(key)
+<a href=#934 id=934 data-nosnippet>934</a>            .map(|listed| {
+<a href=#935 id=935 data-nosnippet>935</a>                (listed
+<a href=#936 id=936 data-nosnippet>936</a>                    .split(<span class="string">','</span>)
+<a href=#937 id=937 data-nosnippet>937</a>                    .map(str::trim)
+<a href=#938 id=938 data-nosnippet>938</a>                    .filter(|edge| !edge.is_empty()))
+<a href=#939 id=939 data-nosnippet>939</a>                .map(|edge| {
+<a href=#940 id=940 data-nosnippet>940</a>                    edge.parse().map_err(|<span class="kw">_</span>| DiagramError::InvalidDotAttribute {
+<a href=#941 id=941 data-nosnippet>941</a>                        target: <span class="string">"graph"</span>.into(),
+<a href=#942 id=942 data-nosnippet>942</a>                        attribute: key,
+<a href=#943 id=943 data-nosnippet>943</a>                        value: listed.clone(),
+<a href=#944 id=944 data-nosnippet>944</a>                    })
+<a href=#945 id=945 data-nosnippet>945</a>                })
+<a href=#946 id=946 data-nosnippet>946</a>                .collect()
+<a href=#947 id=947 data-nosnippet>947</a>            })
+<a href=#948 id=948 data-nosnippet>948</a>            .transpose()
+<a href=#949 id=949 data-nosnippet>949</a>    }
+<a href=#950 id=950 data-nosnippet>950</a>
+<a href=#951 id=951 data-nosnippet>951</a>    <span class="doccomment">/// `expression` with the tensor ports that `statements` declare under `interface`.
+<a href=#952 id=952 data-nosnippet>952</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>ported_expression(
+<a href=#953 id=953 data-nosnippet>953</a>        model: <span class="kw-2">&amp;</span>Model,
+<a href=#954 id=954 data-nosnippet>954</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#955 id=955 data-nosnippet>955</a>        expression: Atom,
+<a href=#956 id=956 data-nosnippet>956</a>        interface: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#957 id=957 data-nosnippet>957</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;SymbolicTensor&lt;PartialStructure&gt;, DiagramError&gt; {
+<a href=#958 id=958 data-nosnippet>958</a>        <span class="kw">let </span>ports = (statements.get(interface))
+<a href=#959 id=959 data-nosnippet>959</a>            .map(|value| NumeratorInterface::parse_with_model(value, model))
+<a href=#960 id=960 data-nosnippet>960</a>            .transpose()<span class="question-mark">?</span>;
+<a href=#961 id=961 data-nosnippet>961</a>        NumeratorInterface::admit(expression, ports)
+<a href=#962 id=962 data-nosnippet>962</a>    }
+<a href=#963 id=963 data-nosnippet>963</a>
+<a href=#964 id=964 data-nosnippet>964</a>    <span class="doccomment">/// The JSON value of `key`, if present.
+<a href=#965 id=965 data-nosnippet>965</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>json_attribute&lt;T: DeserializeOwned&gt;(
+<a href=#966 id=966 data-nosnippet>966</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#967 id=967 data-nosnippet>967</a>        target: <span class="kw-2">&amp;</span>str,
+<a href=#968 id=968 data-nosnippet>968</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#969 id=969 data-nosnippet>969</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;T&gt;, DiagramError&gt; {
+<a href=#970 id=970 data-nosnippet>970</a>        statements
+<a href=#971 id=971 data-nosnippet>971</a>            .get(key)
+<a href=#972 id=972 data-nosnippet>972</a>            .map(|value| {
+<a href=#973 id=973 data-nosnippet>973</a>                serde_json::from_str(value).map_err(|error| DiagramError::InvalidDotAttribute {
+<a href=#974 id=974 data-nosnippet>974</a>                    target: target.to_owned(),
+<a href=#975 id=975 data-nosnippet>975</a>                    attribute: key,
+<a href=#976 id=976 data-nosnippet>976</a>                    value: <span class="macro">format!</span>(<span class="string">"{value}: {error}"</span>),
+<a href=#977 id=977 data-nosnippet>977</a>                })
+<a href=#978 id=978 data-nosnippet>978</a>            })
+<a href=#979 id=979 data-nosnippet>979</a>            .transpose()
+<a href=#980 id=980 data-nosnippet>980</a>    }
+<a href=#981 id=981 data-nosnippet>981</a>
+<a href=#982 id=982 data-nosnippet>982</a>    <span class="doccomment">/// The value of `key`, which `target` must state.
+<a href=#983 id=983 data-nosnippet>983</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>required_attribute&lt;<span class="lifetime">'a</span>&gt;(
+<a href=#984 id=984 data-nosnippet>984</a>        statements: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>BTreeMap&lt;String, String&gt;,
+<a href=#985 id=985 data-nosnippet>985</a>        target: <span class="kw-2">&amp;</span>str,
+<a href=#986 id=986 data-nosnippet>986</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#987 id=987 data-nosnippet>987</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>String, DiagramError&gt; {
+<a href=#988 id=988 data-nosnippet>988</a>        statements
+<a href=#989 id=989 data-nosnippet>989</a>            .get(key)
+<a href=#990 id=990 data-nosnippet>990</a>            .ok_or_else(|| DiagramError::MissingDotAttribute {
+<a href=#991 id=991 data-nosnippet>991</a>                target: target.to_owned(),
+<a href=#992 id=992 data-nosnippet>992</a>                attribute: key,
+<a href=#993 id=993 data-nosnippet>993</a>            })
+<a href=#994 id=994 data-nosnippet>994</a>    }
+<a href=#995 id=995 data-nosnippet>995</a>
+<a href=#996 id=996 data-nosnippet>996</a>    <span class="doccomment">/// The value of `key`, which `target` must state, parsed as `T`.
+<a href=#997 id=997 data-nosnippet>997</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>parsed_attribute&lt;T: FromStr&gt;(
+<a href=#998 id=998 data-nosnippet>998</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#999 id=999 data-nosnippet>999</a>        target: <span class="kw-2">&amp;</span>str,
+<a href=#1000 id=1000 data-nosnippet>1000</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#1001 id=1001 data-nosnippet>1001</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;T, DiagramError&gt; {
+<a href=#1002 id=1002 data-nosnippet>1002</a>        <span class="kw">let </span>value = <span class="self">Self</span>::required_attribute(statements, target, key)<span class="question-mark">?</span>;
+<a href=#1003 id=1003 data-nosnippet>1003</a>        value
+<a href=#1004 id=1004 data-nosnippet>1004</a>            .parse()
+<a href=#1005 id=1005 data-nosnippet>1005</a>            .map_err(|<span class="kw">_</span>| DiagramError::InvalidDotAttribute {
+<a href=#1006 id=1006 data-nosnippet>1006</a>                target: target.to_owned(),
+<a href=#1007 id=1007 data-nosnippet>1007</a>                attribute: key,
+<a href=#1008 id=1008 data-nosnippet>1008</a>                value: value.clone(),
+<a href=#1009 id=1009 data-nosnippet>1009</a>            })
+<a href=#1010 id=1010 data-nosnippet>1010</a>    }
+<a href=#1011 id=1011 data-nosnippet>1011</a>
+<a href=#1012 id=1012 data-nosnippet>1012</a>    <span class="doccomment">/// The JSON value of `key`, which `target` must state.
+<a href=#1013 id=1013 data-nosnippet>1013</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>required_json&lt;T: DeserializeOwned&gt;(
+<a href=#1014 id=1014 data-nosnippet>1014</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#1015 id=1015 data-nosnippet>1015</a>        target: <span class="kw-2">&amp;</span>str,
+<a href=#1016 id=1016 data-nosnippet>1016</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#1017 id=1017 data-nosnippet>1017</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;T, DiagramError&gt; {
+<a href=#1018 id=1018 data-nosnippet>1018</a>        <span class="self">Self</span>::json_attribute(statements, target, key)<span class="question-mark">?</span>.ok_or_else(|| {
+<a href=#1019 id=1019 data-nosnippet>1019</a>            DiagramError::MissingDotAttribute {
+<a href=#1020 id=1020 data-nosnippet>1020</a>                target: target.to_owned(),
+<a href=#1021 id=1021 data-nosnippet>1021</a>                attribute: key,
+<a href=#1022 id=1022 data-nosnippet>1022</a>            }
+<a href=#1023 id=1023 data-nosnippet>1023</a>        })
+<a href=#1024 id=1024 data-nosnippet>1024</a>    }
+<a href=#1025 id=1025 data-nosnippet>1025</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>
