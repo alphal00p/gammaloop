@@ -544,7 +544,9 @@ impl SymFloatLike for Rec {
     fn fixed_precision(&self) -> bool {
         true
     }
-    fn conj(&self) -> Self {
+}
+impl Conjugate for Rec {
+    fn conjugate(&self) -> Self {
         *self
     }
 }
@@ -585,6 +587,10 @@ macro_rules! unary {
 impl Real for Rec {
     fn i(&self) -> Option<Self> {
         None
+    }
+    // Required by the deprecated trait item; prefer Conjugate::conjugate.
+    fn conj(&self) -> Self {
+        *self
     }
     fn pi(&self) -> Self {
         Self::constant(std::f64::consts::PI)
