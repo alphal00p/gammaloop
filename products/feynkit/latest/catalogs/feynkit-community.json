@@ -125,6 +125,17 @@
                 "members": []
               },
               {
+                "name": "hat_dimension",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Dimension of the hatted subspace of the Lorentz dimension in the BMHV scheme.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> from symbolica.community.tensor import Representation\n>>> full, hat = hep.Symbols.dimension(), hep.Symbols.hat_dimension()\n>>> hatted = Representation.mink(full).slice(4, hat)"
+                },
+                "signature": "def hat_dimension() -> Expression:",
+                "default": null,
+                "members": []
+              },
+              {
                 "name": "half_edge",
                 "kind": "associated-function",
                 "docs": {

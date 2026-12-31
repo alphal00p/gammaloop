@@ -1082,7 +1082,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Parse a diagram expression with this model's parameter and coupling names.\n\nGraph and tensor functions use the same short names as DOT input.\nBare ``dim`` and ``Nc`` resolve to ``gammalooprs::dim`` and ``spenso::Nc``.\nOther unknown names use the calling module's Symbolica namespace, as in\n``E(...)``. Explicit namespaces select the exact symbol.\n\nExamples\n--------\n>>> model = hep.Model.standard_model()\n>>> weight = model.parse_expression(\"GC_11*Q(0,cind(0))\")\n>>> assert model.parse_expression(\"MT\") == model.parameter(\"MT\").symbol\n\nParameters\n----------\nsource : str\n    Symbolica expression in diagram notation.\n\nReturns\n-------\nExpression\n    Parsed expression, suitable for operations such as ``model.expand_couplings``.\n\nRaises\n------\nValueError\n    If the expression cannot be parsed."
+                  "body": "Parse a diagram expression with this model's parameter and coupling names.\n\nGraph and tensor functions use the same short names as DOT input.\nBare ``dim``, ``dim_hat`` and ``Nc`` resolve to ``gammalooprs::dim``,\n``gammalooprs::dim_hat`` and ``spenso::Nc``, unless the model has a parameter\nor coupling of that name.\nOther unknown names use the calling module's Symbolica namespace, as in\n``E(...)``. Explicit namespaces select the exact symbol.\n\nExamples\n--------\n>>> model = hep.Model.standard_model()\n>>> weight = model.parse_expression(\"GC_11*Q(0,cind(0))\")\n>>> assert model.parse_expression(\"MT\") == model.parameter(\"MT\").symbol\n\nParameters\n----------\nsource : str\n    Symbolica expression in diagram notation.\n\nReturns\n-------\nExpression\n    Parsed expression, suitable for operations such as ``model.expand_couplings``.\n\nRaises\n------\nValueError\n    If the expression cannot be parsed."
                 },
                 "signature": "def parse_expression(self, source: str) -> Expression:",
                 "default": null,
@@ -1508,7 +1508,7 @@
             "source": {
               "identifier": "hepkit-model::ModelError",
               "file": "docs/api/python/hepkit-model.pyi",
-              "line": 1244,
+              "line": 1246,
               "column": 1
             }
           },
@@ -1561,7 +1561,7 @@
             "source": {
               "identifier": "hepkit-model::ModelExpression",
               "file": "docs/api/python/hepkit-model.pyi",
-              "line": 1261,
+              "line": 1263,
               "column": 1
             }
           },
@@ -1692,7 +1692,7 @@
             "source": {
               "identifier": "hepkit-model::ModelFunction",
               "file": "docs/api/python/hepkit-model.pyi",
-              "line": 1310,
+              "line": 1312,
               "column": 1
             }
           },
@@ -1900,7 +1900,7 @@
             "source": {
               "identifier": "hepkit-model::Parameter",
               "file": "docs/api/python/hepkit-model.pyi",
-              "line": 1415,
+              "line": 1417,
               "column": 1
             }
           },
@@ -2203,7 +2203,7 @@
             "source": {
               "identifier": "hepkit-model::ParameterCard",
               "file": "docs/api/python/hepkit-model.pyi",
-              "line": 1612,
+              "line": 1614,
               "column": 1
             }
           },
@@ -2766,7 +2766,7 @@
             "source": {
               "identifier": "hepkit-model::Particle",
               "file": "docs/api/python/hepkit-model.pyi",
-              "line": 1819,
+              "line": 1821,
               "column": 1
             }
           },
@@ -2897,7 +2897,7 @@
             "source": {
               "identifier": "hepkit-model::Propagator",
               "file": "docs/api/python/hepkit-model.pyi",
-              "line": 2308,
+              "line": 2310,
               "column": 1
             }
           },
@@ -3050,7 +3050,7 @@
             "source": {
               "identifier": "hepkit-model::VertexRule",
               "file": "docs/api/python/hepkit-model.pyi",
-              "line": 2409,
+              "line": 2411,
               "column": 1
             }
           },
@@ -3097,7 +3097,7 @@
             "source": {
               "identifier": "hepkit-model::ParameterNature",
               "file": "docs/api/python/hepkit-model.pyi",
-              "line": 2535,
+              "line": 2537,
               "column": 1
             }
           },
@@ -3144,7 +3144,7 @@
             "source": {
               "identifier": "hepkit-model::ParameterType",
               "file": "docs/api/python/hepkit-model.pyi",
-              "line": 2551,
+              "line": 2553,
               "column": 1
             }
           }
