@@ -11,9 +11,9 @@
 /// use it in a sentence.
 ///
 /// ```example
-/// #import "@preview/cetz:0.5.1" as cetz
-/// #legend.swatch(width: 1.3, {
-///   cetz.draw.circle((0, 0), radius: 0.35, fill: white, stroke: black + 1pt)
+/// #legend.swatch(width: 0.8, height: 0.6, length: 5mm, baseline: 22%, {
+///   cetz.draw.circle((0, 0), radius: 0.34,
+///     fill: aqua.lighten(75%), stroke: navy + 1pt)
 /// }) vertex
 /// ```
 /// -> content
@@ -42,9 +42,9 @@
 /// use in the figure. When you change the style, the key follows along.
 ///
 /// ```example
-/// #legend.edge-swatch(
-///   edge-style: _ => (stroke: (paint: black, thickness: 1pt, cap: "round"), pattern: "wave", pattern-amplitude: 0.14, pattern-wavelength: 0.55),
-/// ) photon
+/// #legend.edge-swatch(unit: 1.3, length: 2.5,
+///   edge-style: (stroke: navy + 1pt, pattern: "wave",
+///     pattern-amplitude: 0.14, pattern-wavelength: 0.55)) photon
 /// ```
 /// -> content
 #let edge-swatch(
@@ -55,9 +55,24 @@
   source-style: auto,
   /// Style for just the sink half, passed to `draw`. -> auto | function | dictionary | array
   sink-style: auto,
-  /// Data for your style callback to read, for example `(particle: "g")`. -> dictionary
+  /// Data for your style callback to read, for example `(particle: "g")`.
+  ///
+  /// ```illustration
+  /// #legend.edge-swatch(edge-data: (particle: "g"), length: 3,
+  ///   edge-style: e => if e.particle == "g" { feynman.gluon }) gluon
+  /// ```
+  /// -> dictionary
   edge-data: (:),
-  /// Edge orientation (`"default"`, `"reversed"`, or `"undirected"`). -> string
+  /// Edge orientation (`"default"`, `"reversed"`, or `"undirected"`).
+  ///
+  /// ```illustration
+  /// #let sample(dir) = legend.edge-swatch(
+  ///   orientation: dir, unit: 1.5, length: 3, padding: 0.25, identity-targets: false,
+  ///   edge-style: (mark: (end: ">"), mark-orientation: "edge"),
+  ///   source-style: (stroke: navy + 1pt,), sink-style: (stroke: teal + 1pt,))
+  /// >>>#samples.compare(("default", "reversed", "undirected"), sample)
+  /// ```
+  /// -> string
   orientation: "default",
   /// Diagram coordinate unit passed to `graph.style`. -> int | float | length
   unit: 1.0,
@@ -70,7 +85,14 @@
   /// Whether to link to the SVG or HTML graph inspector. Swatches leave
   /// these links off by default. -> auto | bool
   identity-targets: false,
-  /// Optional `draw-after` callback for annotating the swatch edge. -> none | function
+  /// Optional `draw-after` callback for annotating the swatch edge.
+  ///
+  /// ```illustration
+  /// #legend.edge-swatch(length: 3, unit: 1.4, draw-after: (_, _) => {
+  ///   overlays.counterterm((0, 0), scheme: "on-shell")
+  /// }) insertion
+  /// ```
+  /// -> none | function
   draw-after: none,
 ) = _impl.edge-swatch(
   edge-style: edge-style,
@@ -92,7 +114,10 @@
 /// so the background shows through.
 ///
 /// ```example
-/// #legend.under-crossing-swatch() over/under crossing
+/// #let crossing(gap) = legend.under-crossing-swatch(
+///   color: navy, thickness: 1.2pt, gap: gap, length: 8mm,
+///   width: 1.2, height: 0.6)
+/// >>>#samples.compare((0.25, 0.65), crossing)
 /// ```
 /// -> content
 #let under-crossing-swatch(
@@ -120,25 +145,16 @@
 /// Builds a key from labeled swatches in one or more sections.
 ///
 /// ```example
-/// #legend.key(
-///   title: [Diagram Key],
-///   (
-///     (
-///       title: [Edges],
-///       items: (
-///         (legend.under-crossing-swatch(), [crossing]),
-///       ),
-///     ),
-///     (
-///       title: [Cuts],
-///       items: (
-///         (legend.swatch(width: 1.5, {
-///           overlays.rooted-cut-ray((-1.0, 0.0), angle: 0deg, length: 1.4)
-///         }), [rooted cut ray]),
-///       ),
-///     ),
-///   ),
-/// )
+/// #let vertex = legend.swatch(width: 0.7, {
+///   cetz.draw.circle((0, 0), radius: 0.3, fill: navy)
+/// })
+/// #let cross = legend.under-crossing-swatch(color: navy)
+/// >>>#block(width: 10cm)[
+/// #legend.key(title: [Reading the diagram], accent: navy, (
+///   (title: [Nodes], items: ((vertex, [interaction]),)),
+///   (title: [Edges], items: ((cross, [crossing]),)),
+/// ))
+/// >>>]
 /// ```
 ///
 /// Here the two sections share the width equally. Thin vertical lines
@@ -170,7 +186,22 @@
   title-size: 8.6pt,
   /// Section header font size. -> length
   header-size: 7.6pt,
-  /// Horizontal gutter between columns and hairline dividers. -> length
+  /// Horizontal gutter between columns and hairline dividers.
+  ///
+  /// ```illustration
+  /// >>>#let line = legend.edge-swatch(length: 2.5)
+  /// >>>#let coil = legend.edge-swatch(length: 2.5, edge-style: feynman.gluon)
+  /// >>>#let wave = legend.edge-swatch(length: 2.5, edge-style: feynman.photon)
+  /// >>>#block(width: 11cm)[
+  /// #legend.key(title: [Particles], accent: navy, text-color: black,
+  ///   font-size: 9pt, title-size: 11pt, header-size: 10pt,
+  ///   column-gutter: 12pt, above: 2pt, below: 2pt, divider-height: 24pt, (
+  ///     (title: [Matter], items: ((line, [fermion]),)),
+  ///     (title: [Bosons], columns: 2, items: ((coil, [gluon]), (wave, [photon]))),
+  ///   ))
+  /// >>>]
+  /// ```
+  /// -> length
   column-gutter: 7pt,
   /// Height of the dividers. With `auto` each `grid.vline` spans the full height. -> auto | length
   divider-height: auto,

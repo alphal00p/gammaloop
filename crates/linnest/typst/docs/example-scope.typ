@@ -12,3 +12,7 @@
   // Documentation comments name functions of other modules with this helper.
   raw(if display == none { name } else { display }, lang: none)
 }
+
+// The reference cells also execute the hidden >>> lines. Their sample
+// graphs are separate from the public imports shown in the guide.
+#import "reference-examples.typ" as samples

@@ -4,6 +4,11 @@
 
 #let package-version = toml("../typst.toml").package.version
 
+#let accent = rgb("#2e4f7e")
+#let pale-accent = rgb("#eef3fa")
+#let rule-color = rgb("#cdd8e6")
+#let muted = rgb("#5b6472")
+
 // Static output for HTML is a framed SVG; documentation cells replace it with
 // their live output after a run.
 #let _output(body) = context if target() == "html" {
@@ -33,14 +38,22 @@
 // it, so the displayed source is the complete runnable program.
 #let example(code) = {
   let output = eval(code.text, mode: "markup", scope: dictionary(_prelude))
-  code
-  context if target() == "html" { _output(output) } else {
+  context if target() == "html" {
+    code
+    _output(output)
+  } else {
+    set block(spacing: 0pt)
+    // Short examples and their results travel together. Longer listings can
+    // break, leaving their last lines beside the picture.
+    show raw.where(block: true): set block(sticky: true)
+    code
     block(
       width: 100%,
-      inset: 8pt,
+      inset: (x: 9pt, y: 10pt),
       radius: 3pt,
-      stroke: 0.5pt + luma(215),
-      above: 4pt,
+      stroke: 0.5pt + rule-color,
+      breakable: false,
+      above: 3pt,
       below: 1.4em,
       align(center, output),
     )
@@ -57,7 +70,7 @@
 } else {
   block(
     width: 100%, breakable: false, inset: (x: 11pt, y: 8pt), radius: 2pt,
-    fill: rgb("#eef3fa"), stroke: (left: 2pt + rgb("#2e4f7e")),
+    fill: pale-accent, stroke: (left: 2pt + accent),
   )[
     #strong(title)
     #linebreak()
@@ -76,22 +89,30 @@
   three half-edges at $v$ in the drawing below.
 
   #figure(
-    _output(draw(
-      layout(
-        build({
-          node(<v>, label: [$v$])
-          node(<w>, label: [$w$])
-          edge(source(<v>), <e>, sink(<w>), label: [$h_1 h_2$])
-          edge(source(<v>), <h3>, label: [$h_3$])
-          edge(source(<v>), <h4>, label: [$h_4$])
-        }),
-        g-center: 0.005,
-        length-scale: 0.3,
-      ),
-      edge-label: edge => edge.label,
-    )),
-    caption: [The crown of $v$ consists of $h_1$, $h_3$, and $h_4$.
-      Only $h_1$ has a partner at $w$.],
+    _output({
+      let g = build({
+        node(<v>, label: [$v$], pos: _prelude.pos(x: 0, y: 0))
+        node(<w>, label: [$w$], pos: _prelude.pos(x: 5, y: 0))
+        edge(source(<v>), <e>, sink(<w>))
+        edge(source(<v>), <h3>, pos: _prelude.pos(x: -2, y: 1.2))
+        edge(source(<v>), <h4>, pos: _prelude.pos(x: -2, y: -1.2))
+      })
+      draw(g, unit: 2.1, padding: 0.7,
+        node-stroke: accent + 1pt, node-fill: pale-accent,
+        source-style: (stroke: accent + 1.6pt),
+        sink-style: (stroke: rgb("#b45232") + 1.6pt),
+        draw-after: (_, _) => {
+          for (p, label) in (
+            ((1.25, 0.48), [$h_1$]), ((3.75, 0.48), [$h_2$]),
+            ((-1.4, 1.34), [$h_3$]), ((-1.4, -1.34), [$h_4$]),
+          ) {
+            _prelude.cetz.draw.content(p, label)
+          }
+        },
+      )
+    }),
+    caption: [Follow the blue lines out of $v$. Together, $h_1$, $h_3$, and
+      $h_4$ form its crown. Only $h_1$ meets a partner, $h_2$, at $w$.],
   )
 
   Two maps describe the whole graph.
@@ -1409,6 +1430,12 @@
   default `display-label` with the edge's own fields.
 ]
 
+#let _selection-panel(g, s) = draw(g,
+  unit: 2, subgraph: s, edge-stroke: accent + 0.85pt,
+  subgraph-edge-style: (stroke: rgb("#ffcc7a") + 5pt),
+  node-stroke: accent + 0.8pt,
+)
+
 #let graph-query-concepts = [
   === Graph queries
 
@@ -1453,6 +1480,18 @@
   forests. Both return arrays of subgraph dictionaries tied to this topology.
   Pass each one directly to `subgraph` functions, queries, `layout`, or `draw`.
   You don't need to unpack any selection bytes.
+
+  #context if target() == "paged" {
+    let g = _prelude.samples.diamond
+    let loops = _prelude.cycles(g)
+    let tree = _prelude.forests(g).first()
+    figure(
+      _prelude.samples.compare((..loops, tree), _selection-panel.with(g),
+        captions: ("First cycle", "Second cycle", "Spanning tree")),
+      caption: [Try tracing a loop along the highlighted edges. In the last
+        drawing you can still reach every node, but there's no loop left.],
+    )
+  }
 ]
 
 #let layout-concepts = [
@@ -1959,9 +1998,9 @@
   endpoints once repulsion, curvature, and pins enter the nonlinear layout.
 
   For mixed directions the contribution to the energy is
-  $-sum_e F_e s_e (x_e - overline(x))$, with $s_e$ equal to $-1$ for
+  $-sum_e F_e s_e (x_e - macron(x))$, with $s_e$ equal to $-1$ for
   incoming and $+1$ for outgoing legs. For radial pull it is
-  $-sum_e F_e d(e, overline(v))$.
+  $-sum_e F_e d(e, macron(v))$.
 
   The weights depend on active topology and coordinate groups. Moving points
   or changing individual rest lengths leaves them unchanged. The nodes
@@ -1978,11 +2017,11 @@
   + sum_((v, e) " incident") 1/2 k (ell_e - d(v, e))^2 \
   &+ sum_("local edge pairs") 1/2 c_("ee") / (d(e_i, e_j) + epsilon)
   + sum_("dangling pairs") 1/2 c_("dangling") / (d(e_i, e_j) + epsilon) \
-  &+ sum_("dangling" e) c_("dangling-centroid") / (d(e, overline(v)) + epsilon)
+  &+ sum_("dangling" e) c_("dangling-centroid") / (d(e, macron(v)) + epsilon)
   + sum_(i) 1/2 c_("center") d(v_i, 0)^2
   + E_("pull") + p_("cross") N_("cross"). $
 
-  Here $overline(v)$ is the mean node position. The centroid term pushes
+  Here $macron(v)$ is the mean node position. The centroid term pushes
   each dangling endpoint away from that mean. The nodes share the opposite
   reaction, so there's no net force. The quadratic center term pulls nodes
   toward the origin at every radius.
@@ -2208,6 +2247,19 @@
   `subgraph.contains-edge(sg, edge)` checks whether either half belongs.
   To pick all the others, use `subgraph.complement(g, sg)`. It keeps
   the subgraph-wide data and gives the newly selected halves no annotations.
+
+  #context if target() == "paged" {
+    let g = _prelude.samples.diamond
+    let pick = _prelude.subgraph.select.with(g)
+    let selections = (pick(source: (<ab>,)), pick(edges: (<ab>,)), pick(nodes: (<a>,)))
+    figure(
+      _prelude.samples.compare(selections, _selection-panel.with(g),
+        captions: ("One half", "Both halves", "The crown of a")),
+      caption: [Start at `a` and follow the line to `b`. Selecting the whole
+        edge takes you all the way there. Selecting the crown takes you
+        halfway along each line from `a`.],
+    )
+  }
 
   ==== Annotating the same half-edge twice
 
@@ -2595,14 +2647,52 @@
   ))) line is a photon.
 ]
 
-#let _show-example-source(code, ..args) = {
-  let displayed-code = code
+#let _displayed-code(code) = {
+  code
     .text
     .split("\n")
     .filter(line => not line.starts-with(">>>"))
     .map(line => line.trim("<<<", at: start))
     .join("\n")
-  block(raw(displayed-code, lang: "typ", block: true))
+}
+
+#let _show-example-source(code, ..args) = {
+  block(raw(_displayed-code(code), lang: "typ", block: true))
+}
+
+// Import here so the style function passed through Tidy doesn't capture
+// the graph modules. A >>> line runs silently, a <<< line is for display only.
+#let _show-example-visual(code, ..args) = {
+  import "example-scope.typ" as prelude
+  import "../examples/map-style.typ" as feynman
+  let program = code.text.split("\n")
+    .filter(line => not line.starts-with("<<<"))
+    .map(line => line.trim(">>>", at: start))
+    .join("\n")
+  let output = eval(program,
+    mode: "markup",
+    scope: dictionary(prelude) + (feynman: feynman,),
+  )
+  let source = raw(_displayed-code(code), lang: "typ")
+  block(width: 100%, breakable: false, stroke: 0.5pt + rule-color, radius: 3pt, fill: white, {
+    set text(font: "Libertinus Serif", size: 9.5pt)
+    set par(justify: false, leading: 0.4em)
+    std.layout(size => {
+      let code-width = measure(source).width + 18pt
+      let result-width = measure(output).width + 16pt
+      let beside = code-width + result-width <= size.width
+      let pane = calc.min(calc.max(size.width / 2, code-width), size.width - result-width)
+      grid(
+        columns: if beside { (pane, 1fr) } else { (1fr,) },
+        inset: (x: 7pt, y: 6pt),
+        align: (left + horizon, center + horizon),
+        grid.cell(fill: rgb("#f3f6fa"), source),
+        align(center, if result-width > size.width {
+          scale((size.width - 16pt) / result-width * 100%, reflow: true, output)
+        } else { output }),
+      )
+    })
+  })
 }
 
 // Online, each reference has its own titled page. In print, `print-name` tells
@@ -2626,7 +2716,16 @@
     v(2.4em, weak: true)
   }
   let style = tidy.utilities.get-style-functions(tidy.styles.default)
-  let _ = style.insert("show-example", _show-example-source)
+  let _ = style.insert("show-example", if target() == "paged" {
+    _show-example-visual
+  } else {
+    _show-example-source
+  })
+  // Extra parameter illustrations use the same cards in print. Only
+  // "example" fences are published as editable website reference cells.
+  show raw.where(lang: "illustration"): it => if target() == "paged" {
+    _show-example-visual(it)
+  }
   if target() == "paged" {
     let _ = style.insert("show-outline", (module, ..) => grid(
       columns: (1fr,) * 3,
@@ -2641,7 +2740,7 @@
       parameter-block(name, ..args),
     ))
   }
-  // Examples are printed, not evaluated, so descriptions need no other binding.
+  // Resolve the full example scope only inside the paged renderer.
   // Tidy hashes its scope and style on every call: modules in them slow it down.
   let docs = tidy.parse-module(
     source,
@@ -2725,6 +2824,10 @@
   Tidy builds these entries from the documentation comments in Linnest's
   sources.
 
+  In the shorter examples, `g` stands for the graph in the picture. A
+  pair of drawings usually changes just one setting. Try the values under
+  the pictures as arguments to the function beside them.
+
   #graph-reference
   #layout-reference
   #drawing-reference
@@ -2737,11 +2840,6 @@
 // everything from here on styles and lays out this file when compiled itself.
 #let repository = "https://github.com/alphal00p/gammaloop"
 #let online-docs = "https://alphal00p.github.io/gammaloop/products/linnet/latest/"
-#let accent = rgb("#2e4f7e")
-#let pale-accent = rgb("#eef3fa")
-#let rule-color = rgb("#cdd8e6")
-#let muted = rgb("#5b6472")
-
 // `typst_packages.py validate` compares the title's version with `typst.toml`.
 #set document(title: "Linnest Manual " + package-version, author: "GammaLoop contributors")
 #set page(
@@ -2765,10 +2863,11 @@
 )
 #show table: set par(justify: false)
 #show link: set text(fill: accent)
+#show figure.caption: set text(fill: muted, size: 9.5pt)
 #show raw: set text(font: "DejaVu Sans Mono")
-#show raw.where(block: true): set block(
+#show selector.or(raw.where(block: true, lang: "typ"), raw.where(block: true, lang: "dot")): set block(
   width: 100%,
-  fill: luma(250),
+  fill: rgb("#f3f6fa"),
   inset: 8pt,
   radius: 3pt,
 )
@@ -2811,7 +2910,17 @@
     Build half-edge graphs or parse DOT, lay them out automatically, and draw them
     with CeTZ, complete with cuts, overlays, and legends.
   ]
-  #v(25mm)
+  #v(13mm)
+  #draw(layout(_prelude.samples.bubble, algorithm: "impred", impred-steps: 120),
+    unit: 2.7, node-fill: accent, node-stroke: accent,
+    edge-style: e => if e.edge.name == <top> {
+      (stroke: accent + 1.3pt, pattern: "wave", pattern-wavelength: 0.55, pattern-amplitude: 0.12)
+    } else {
+      (stroke: accent + 1.3pt, mark: (end: ">"), mark-position: "center", mark-orientation: "edge")
+    },
+    draw-after: (g, _) => _prelude.overlays.cut-through(g, (<bot>, <top>), color: rgb("#b45232")),
+  )
+  #v(15mm)
   #link(repository)[Repository] ·
   #link(repository + "/blob/main/crates/linnest/typst/LICENSE")[License] ·
   #link(online-docs + "guides/linnest/")[Online guide] ·
