@@ -1972,18 +1972,10 @@ impl ColorAlgebraSimplifier {
             }
             let n = rep.iter().next()?.to_owned();
             let dimension = n.pow(2) - Atom::num(1);
-            if ![a, b, c].iter().all(|arg| {
-                color_adjoint_dimension(*arg).is_some_and(|stored| {
-                    let value = match stored.as_view() {
-                        AtomView::Var(variable) => {
-                            crate::CookSettings::dimension_payload(variable.get_symbol())
-                                .unwrap_or(stored)
-                        }
-                        _ => stored,
-                    };
-                    value == dimension
-                })
-            }) {
+            if ![a, b, c]
+                .iter()
+                .all(|arg| color_adjoint_dimension(*arg).is_some_and(|stored| stored == dimension))
+            {
                 continue;
             }
             // Contracting two slots of the symmetric cubic trace gives
@@ -4395,15 +4387,7 @@ fn is_su_n_fundamental_chain(start: &Atom, end: &Atom) -> bool {
 fn is_su_n_adjoint_slot(slot: &Atom) -> bool {
     let n = Atom::var(CS.nc);
     let su_n_adjoint_dimension = n.clone().pow(Atom::num(2)) - Atom::num(1);
-    color_adjoint_dimension(slot).is_some_and(|dimension| {
-        let value = match dimension.as_view() {
-            AtomView::Var(variable) => {
-                crate::CookSettings::dimension_payload(variable.get_symbol()).unwrap_or(dimension)
-            }
-            _ => dimension,
-        };
-        value == su_n_adjoint_dimension
-    })
+    color_adjoint_dimension(slot).is_some_and(|dimension| dimension == su_n_adjoint_dimension)
 }
 
 fn restore_explicit_su_n_generator_chains(expression: Atom) -> Atom {
@@ -5074,7 +5058,6 @@ fn positive_integer(expr: AtomView) -> Option<i64> {
 #[cfg(test)]
 mod reconstruction_tests {
     use super::*;
-    use crate::CookSettings;
     use crate::tensor::inference::tests::{INFERENCE_CALLS, INFERENCE_VISITS};
     use crate::tensor::{AlgebraContraction, AlgebraSettings};
     use crate::test_support;
@@ -5158,11 +5141,7 @@ mod reconstruction_tests {
         let l = dind!(ColorFundamental {}.to_symbolic([n, Atom::num(99704)]));
         let chain = chain!(&i, &j; [color_t!(&a)]);
         let expression = &chain * color_t!(&a, &k, &l);
-        let cooked = CookSettings::reversible()
-            .with_representation_payloads(false, true)
-            .try_cook(expression.as_view())
-            .unwrap();
-        let source = SymbolicTensor::infer(cooked).unwrap();
+        let source = SymbolicTensor::infer(expression).unwrap();
         let simplifier = ColorAlgebraSimplifier::new(Default::default(), ParseState::default());
         *simplifier.admitted.borrow_mut() = Some(source.proofs.clone());
         // This row has a nonzero Fierz contraction. Singlet projection would

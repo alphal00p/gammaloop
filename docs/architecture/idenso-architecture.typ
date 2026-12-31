@@ -399,9 +399,9 @@ materializes indices; the compact-vector recognizer keeps its existing grammar.
 `map_representation_dimensions` maps representation dimensions in the payload,
 logical interface and retained scoped index usage, including ports carried only
 by a ranked zero and indices absent after cancellation. Its callback receives
-the representation kind and the decoded dimension; portable dimension payloads
-are decoded and encoded individually; native composite and slice dimensions, and slice
-results, are read natively. It does not substitute unrelated scalar
+the representation kind and the native slot dimension, and its result is read
+natively: algebraic results become `Dimension::Expr` and slice results
+`Dimension::Slice`. It does not substitute unrelated scalar
 coefficients. `with_lorentz_dimension` delegates to this owner for its
 physical-four-dimensional Lorentz replacement. Newly coincident compatible
 explicit ports contract; invalid dimensions, incompatible internal pairs and
@@ -411,8 +411,9 @@ triggered while rebuilding must preserve that mapped tensor meaning. This
 operation does not provide component tables for a new formal dimension.
 
 `rename_symbols` applies an injective simultaneous map to the native payload,
-logical interface and retained scoped index usage, including encoded dimensions
-and labels absent from the simplified payload. Swaps are allowed; collisions
+logical interface and retained scoped index usage, including symbols inside
+native composite dimensions and labels absent from the simplified payload.
+Swaps are allowed; collisions
 with existing targets that are not themselves renamed are rejected. Mapped
 metadata establishes the result's interface and index roles; normalizers
 triggered while rebuilding must preserve that mapped tensor meaning.
@@ -448,16 +449,13 @@ The consuming `SymbolicTensor<PartialStructure>::into_network` specialization
 hands off to the existing Spenso component parser. It validates the retained
 interface, materializes unresolved ports, and releases its own planning-cache
 references before parsing components. Other shared owners can still retain the
-same caches. The optional configuration must select reversible index capture;
-its `dimensions=false` source filter controls cooking, not inverse restoration.
-`uncook` also restores portable dimension payloads outside Scalar metadata,
-including dimensions that have become scalar coefficients. Reversible dimension
-symbols encode the compound dimension and its explicit output tags in their
-names. Tagged and untagged cooking can coexist in one Symbolica registry.
-Untagged symbols retain their original spelling, and earlier dimension names
-still decode. Actual representation dimensions must be
+same caches. The optional configuration must select reversible index-payload
+capture (`CookSourceFilter::IndexPayload`). Representation dimensions are never
+cooked: Spenso parses composite dimensions (`Dimension::Expr`, such as
+`Nc^2 - 1` or `4 - 2*eps`) and subspace slices (`Dimension::Slice`, such as
+`slice(d, 0, 4)`) natively in slot syntax. Actual representation dimensions must be
 specialized through the checked dimension owner before finite component
-execution. Restoring a symbolic dimension does not provide a component table.
+execution. A symbolic dimension does not provide a component table.
 This handoff still parses and materializes component tensors. The result includes
 `CanonicalLayout`, which downstream code must use
 for component coordinates and shadow axes; matching only the port multiset does
@@ -465,11 +463,14 @@ not preserve logical axis order. A ranked zero becomes an empty sparse tensor
 with its original ports. Concrete components and contraction execution remain
 Spenso responsibilities.
 
-With the `RepresentationPayload` source filter, cooking and inverse restoration
+With the `IndexPayload` source filter, cooking and inverse restoration
 treat Scalar-tagged function containers as opaque metadata. Their nested labels
-and encoded dimensions remain literal, preserving the metadata passed to enclosing
-normalization callbacks. `AnyFunction` selection retains its broader traversal
-and inverse-decoding behavior.
+remain literal, preserving the metadata passed to enclosing
+normalization callbacks. Index cooking rewrites only non-native function-valued
+index payloads of explicit slots; native `AbstractIndex` forms and every slot
+dimension, including composite and slice dimensions, are left unchanged.
+`AnyFunction` selection retains its broader traversal and inverse-decoding
+behavior.
 
 The indexed `into_network` entry point consumes the same retained carrier and
 uses this handoff with an already explicit public interface. Its logical layout,
@@ -513,19 +514,16 @@ inference; `FourDTerm::from_tensor` checks each completed numerator against the
 original carrier to restore its logical interface. That residual conversion is
 an API limitation, not a claim that all tensor work now avoids parsing.
 
-`CookSettings::dimension_payload` exposes the existing portable dimension
-decoder to consumers of retained tensors. It returns `None` for ordinary
-symbols and index encodings. A reducer can compare the decoded scalar dimension
-while retaining the original native slots; a scalar-ratio validator can expose
-`Nc^2 - 1` after all tensor factors cancel. Neither use requires decoding the
-complete tensor. Mapping represented dimensions and interpreting an encoded
-dimension that has become a scalar coefficient are distinct boundaries.
+Because slot dimensions are native, consumers of retained tensors read them
+directly: a reducer compares the slot dimension with its own, and a
+scalar-ratio validator sees `Nc^2 - 1` as an ordinary scalar after all tensor
+factors cancel. Neither use requires decoding the tensor.
 
 Exact compact vector selectors have their own authored-source boundary. FeynKit's
 `with_integrated_vector` and `with_external_vector` admit each small selector once
 through the shared source codec and return a fallible result. The retained
-numerator goes directly to `reduce`; matching must not compare a raw compound
-dimension against its encoded native spelling. Graph reduction promotes source
+numerator goes directly to `reduce`, and selectors match it by exact Atom
+equality, composite dimensions included. Graph reduction promotes source
 Lorentz dimensions through `map_representation_dimensions`, retaining ordered
 ports and ranked zero, while projector coefficients use the supplied scalar
 dimension. This selector admission is distinct from numerator re-inference and
@@ -720,8 +718,9 @@ contraction and coefficient collection cannot alternate equivalent nonzero forms
 Formal SU(N) color reduction recognizes complete invariant fundamental networks
 with zero or one external adjoint. Singlet/adjoint projection and the local
 cubic symmetric-trace contractions retain other open lines and scalar factors.
-Known dimension relations are decoded from portable representation payloads
-only for identity selection; the original port payloads remain intact. An
+Known dimension relations, such as an adjoint dimension `Nc^2 - 1`, are read
+from native slot dimensions only for identity selection; the original port
+payloads remain intact. An
 adjoint generator contracted with its incident chain endpoint vanishes by
 structure-constant antisymmetry before network materialization. Trace evaluation
 and cross-line Fierz expansion are independent settings.
@@ -991,11 +990,10 @@ simplification therefore recognize these slots without encoding them, and
 canonicalization relabels their contractions while preserving the formal
 dimension and the factorized graph numerator. Within a composite dimension,
 functions, tagged or user-data symbols, normalization callbacks and non-integer
-powers are rejected; a bare symbol is a symbolic dimension whatever its tags,
-which preserves encoded atomic dimension symbols.
-Explicit reversible dimension cooking remains available to callers that need
-portable atomic dimension symbols; dimension mapping keeps a native source
-dimension native.
+powers are rejected; a bare symbol is a symbolic dimension whatever its tags.
+Representation dimensions are never cooked: composite and slice dimensions
+survive index cooking, source export and re-admission in their native slot
+syntax, and dimension mapping reads its results natively.
 
 `UndoShorthands` selects Spenso `ShorthandParsing::Expand` modes, parses a symbolic network, and
 executes it to reconstruct explicit tensor products with fresh parse-local dummies. The
@@ -1111,10 +1109,12 @@ decoder, which is not safe for untrusted bytes. A fixed eight-byte magic
 (`d9 49 44 45 4e 53 4f 00`) precedes the format version. Version 2 added the
 retained regional interfaces and raw leaf ports. Version 3 added native composite
 slot dimensions (`Dimension::Expr`), producer-scoped private indices, and factored
-branch occurrence histories. Version 4, the current format, removes the persisted
+branch occurrence histories. Version 4 removed the persisted
 occurrence-history section while retaining interfaces, regional facts, raw leaf ports
-and product readiness. Legacy or unknown formats, including
-versions 1, 2 and 3, are rejected before their bytes can become an Atom allocation
+and product readiness. Version 5, the current format, retires the
+`idenso::cooked_dimension_v1_*` encodings, so that composite and slice slot dimensions
+are always native. Legacy or unknown formats, including
+versions 1 to 4, are rejected before their bytes can become an Atom allocation
 length. Explicit indexed
 slots were introduced in GammaLoop full-state version 21. Other runtime fields
 can require later state versions;
@@ -1127,13 +1127,10 @@ source atom in Symbolica symbol user data and derives a stable-looking hash name
 still depends on the matching Symbolica registry and cooking settings. Printed or binary names
 alone are not a portable physics-result archive.
 
-Explicit representation-dimension cooking is a narrower exception: reversible
-mode encodes supported exact rational arithmetic in ordinary symbols into a
-portable name. Atomic dimensions remain unchanged, and decoding checks the
-payload before normalization. Function calls, callback-bearing expressions and
-unsupported symbol metadata are rejected. Index/function cooking keeps its
-existing registry-dependent behavior; construction and cooking remain separate
-from reduction.
+Representation dimensions need no such registry: composite and slice
+dimensions are plain slot syntax that Spenso parses natively. Index/function
+cooking keeps its registry-dependent behavior; construction and cooking remain
+separate from reduction.
 
 Index-only cooking preserves validated native named, Open and scoped index forms
 in both flattened and reversible modes. Tagged named heads accept `head(owner)`

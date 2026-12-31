@@ -26,7 +26,7 @@ fn canonicalize(expression: &Atom) -> Atom {
 }
 
 fn canonicalize_formal(expression: &Atom) -> Atom {
-    let cooking = crate::CookSettings::reversible().with_representation_payloads(true, true);
+    let cooking = crate::CookSettings::reversible().with_index_payload_filter(None);
     let admitted = cooking.try_cook(expression.as_view()).unwrap();
     let canonical = canonicalize(&admitted);
     cooking.uncook(canonical.as_view())

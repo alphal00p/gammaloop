@@ -88,22 +88,9 @@ fn sun_simplify_sunn_to_cacf_rewrites_structure_square_dimension() {
         ) ^ 2,
         default_namespace = "spenso"
     );
-    let dimension_value = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-    let dimension = Atom::var(symbol!(
-        "sun_simplify_sunn_to_cacf_rewrites_structure_square_dimension_dimension"
-    ));
-    let admitted = expr
-        .replace(dimension_value.to_pattern())
-        .with(dimension.to_pattern());
-    assert_eq!(
-        admitted
-            .replace(dimension.to_pattern())
-            .with(dimension_value.to_pattern()),
-        expr
-    );
     let (fundamental_rep, adjoint_rep) = su_n_representations();
 
-    let rewritten = crate::tensor::SymbolicTensor::infer(admitted)
+    let rewritten = crate::tensor::SymbolicTensor::infer(expr)
         .unwrap()
         .simplify_algebra(&crate::tensor::AlgebraSettings {
             color: Some(crate::color::ColorSimplifySettings::default()),
@@ -117,8 +104,6 @@ fn sun_simplify_sunn_to_cacf_rewrites_structure_square_dimension() {
         })
         .unwrap()
         .into_expression()
-        .replace(dimension.to_pattern())
-        .with(dimension_value.to_pattern())
         .to_color_casimir_with(
             fundamental_rep.as_view(),
             adjoint_rep.as_view(),

@@ -434,6 +434,22 @@ removed before cut transport, while surviving provenance retains original
 source identities. Graph numerator products and powers are not distributed by
 these scalar-normalization operations.
 
+Stored numerators can have slots in the barred and hatted subspaces of the Lorentz
+dimension, `feynkit_graph::symbols::lorentz_spaces()`. They survive JSON and DOT and simplify
+in the BMHV scheme once the full slots are promoted to `symbols::dimension()`. Hatted
+indices belong to `GammaScheme::Bmhv`; the other schemes apply their own rules to them, so
+an anticommuting `gamma5` also anticommutes with a hatted gamma.
+`FeynmanDiagram::refuse_split_indices` guards the steps without a value for them: numerical
+samples in grouping, `Amplitude` and the construction of a GammaLoop graph. It also looks at
+the overall factor, but not for grouping, which keeps that factor as a weight, and at the
+projector, but not for `Amplitude`, which does not read it.
+Stored numerators name their couplings. Grouping with samples and `Amplitude` therefore call
+`refuse_split_couplings` once they have written the definitions out, which can hold scalar
+products of barred or hatted momenta. GammaLoop graphs keep a coupling as a parameter: a model
+gives it one value, and a definition through momenta has none.
+Grouping refuses color indices in a subspace in every mode, because its color algebra sums
+over the whole representation.
+
 An explicit-leg slash source uses the same all-incoming momentum as `P` on that leg. An
 empty sum of active couplings is zero, and active symbolic couplings remain admitted.
 Sewn pairs require matching normalized particle species.
@@ -2234,15 +2250,24 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 32` currently).
-- Version 32 stores in each graph parameter builder which model parameters its
+- State format is versioned with `state_manifest.toml` (`version = 33` currently).
+- Version 33 moves to Idenso tensor archive v5, which retires the
+  `idenso::cooked_dimension_v1_*` encodings of representation dimensions and
+  persists native composite (`Dimension::Expr`) and slice (`Dimension::Slice`)
+  slot dimensions, on top of version 32. Encoded dimensions in an older state
+  would load as opaque symbols and leak into slots and counterterms. States
+  through version 32 are therefore incompatible predecessors and are rejected
+  before model parsing, Symbolica import or process decoding; regenerate states
+  from their run cards or source recipes. Version 33 keeps version 32's
+  `integrand/format.toml` LU threshold helper layout tag.
+- Version 32 stored in each graph parameter builder which model parameters its
   evaluators accept as complex inputs, on top of version 31. A declared-real
   parameter that was complex at generation therefore stays complex-capable
   after it is set to a real value, saved and reloaded, while one that was real
   at generation still cannot become complex without regeneration. Each
   evaluator stack also stores which residue maps (`reachable_residue_maps`) can
   be nonzero, so SingleParametric evaluation skips the others. States
-  through version 31 are incompatible predecessors and are rejected before
+  through version 31 were incompatible predecessors and were rejected before
   model parsing, Symbolica import or process decoding; regenerate states from
   their run cards or source recipes. Version 32 keeps version 31's
   `integrand/format.toml` LU threshold helper layout tag.

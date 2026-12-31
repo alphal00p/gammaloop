@@ -385,9 +385,7 @@ impl NumeratorJetCache {
                     AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
                     scalar => vec![scalar],
                 };
-                let cooking = CookSettings::indices()
-                    .with_mode(CookMode::ReversibleEncoding)
-                    .with_representation_payloads(true, true);
+                let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                 let proved_zero = factors.into_iter().any(|factor| {
                     // Preflight each factor before exact rational cancellation;
                     // refusing or failing to prove a factor leaves it unchanged.
