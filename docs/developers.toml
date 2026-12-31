@@ -917,7 +917,10 @@ anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-12-31: `refuse_split_couplings` repeats the check on a numerator whose couplings
 # were expanded; architecture-current records its callers. Graph ownership, serialization and
 # fingerprints are unchanged.
-digest = "2ee7afee2b704d17ab987c53f535b55b8b5f1f3e"
+# No-impact attestation 2026-12-31 (pending owner confirmation): global initialization also
+# registers `symbols::hat_dimension`, so parsing its name first cannot claim it with other
+# attributes. Graph ownership, serialization and fingerprints are unchanged.
+digest = "12f37a87e2348a4d0a654cc5b89257066f21fff7"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
