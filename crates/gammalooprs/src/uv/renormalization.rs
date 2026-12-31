@@ -6,8 +6,9 @@ use idenso::tensor::SymbolicTensor;
 use idenso::{CookMode, CookSettings};
 use linnet::half_edge::involution::EdgeIndex;
 use spenso::structure::IndexedStructure;
-use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::coefficient::CoefficientView;
+use symbolica::{function, parse};
 use thiserror::Error;
 use vakint::NumericalEvaluationResult;
 
@@ -245,6 +246,97 @@ fn has_packed_polynomial(expression: &Atom) -> bool {
     packed
 }
 
+/// Writes the constants that exact vacuum integrals leave in one form each, so
+/// that they cancel after an expansion of the sum.
+///
+/// MATAD and AlphaLoop keep functions such as `PolyGamma(1,1)` and use several
+/// names for one constant. All replacements are exact, and every other symbol
+/// stays as it is.
+///
+/// # Example
+///
+/// ```
+/// use gammalooprs::initialisation::initialise;
+/// use gammalooprs::uv::renormalization::exact_vacuum_constants;
+/// use symbolica::parse;
+///
+/// # fn main() -> color_eyre::Result<()> {
+/// initialise()?;
+/// let constant = parse!("vakint::PolyGamma(0,1) + vakint::EulerGamma*vakint::Gamma(1)");
+/// assert!(exact_vacuum_constants(&constant).is_zero());
+/// # Ok(())
+/// # }
+/// ```
+pub fn exact_vacuum_constants(expression: &Atom) -> Atom {
+    expression
+        .replace(parse!("vakint::Gamma(1)"))
+        .with(Atom::one())
+        .replace(parse!("vakint::PolyGamma(0,1)"))
+        .with(-parse!("vakint::EulerGamma"))
+        .replace(parse!("vakint::PolyGamma(1,1)"))
+        .with(Atom::var(Symbol::PI).pow(2) / Atom::num(6))
+        .replace(parse!("vakint::PolyGamma(2,1)"))
+        .with(-Atom::num(2) * parse!("vakint::Zeta(3)"))
+        .replace(parse!("vakint::PolyGamma(3,1)"))
+        .with(Atom::var(Symbol::PI).pow(4) / Atom::num(15))
+        .replace(parse!("vakint::Zeta(2)"))
+        .with(Atom::var(Symbol::PI).pow(2) / Atom::num(6))
+        .replace(parse!("vakint::Zeta(4)"))
+        .with(Atom::var(Symbol::PI).pow(4) / Atom::num(90))
+        .replace(parse!("vakint::Sqrt(3)"))
+        .with(parse!("3^(1/2)"))
+        // MATAD uses om1 = exp(i*pi/3), HI = Im(H), and cl2 = Cl2(pi/3).
+        // H(1,0;z) = -Li2(z) - log(z)*log(1-z); the log product is real at om1.
+        .replace(parse!("vakint::HI(1,0,vakint::om1)"))
+        .with(-parse!("vakint::cl2"))
+        // restore_numerator uses this caller symbol for the same Vakint constant.
+        .replace(parse!("vakint::cl2"))
+        .with(parse!("gammalooprs::cl2"))
+        // MATAD's FORM output and master expansions use both exact zeta notations.
+        .replace(parse!("vakint::z3"))
+        .with(parse!("vakint::Zeta(3)"))
+        // Inverting Sqrt(3) produces a separate positive rational-base radical.
+        // Put it over the same base so exact coefficient collection can cancel it.
+        .replace(parse!("(1/3)^(1/2)"))
+        .with(parse!("3^(1/2)") / Atom::num(3))
+}
+
+/// Splits the logarithm of mUV²/μ², so that it cancels against the logarithms of
+/// mUV and μ² in the same sum.
+///
+/// This needs mUV > 0 and μ² > 0. Only this ratio is split, which Vakint restores;
+/// every other logarithm stays as it is.
+///
+/// # Example
+///
+/// ```
+/// use gammalooprs::initialisation::initialise;
+/// use gammalooprs::utils::GS;
+/// use gammalooprs::uv::renormalization::split_scale_logarithm;
+/// use symbolica::atom::{Atom, AtomCore, Symbol};
+/// use symbolica::function;
+///
+/// # fn main() -> color_eyre::Result<()> {
+/// initialise()?;
+/// let ratio = Atom::var(GS.m_uv_vacuum).pow(2) / Atom::var(GS.mu_r_sq);
+/// let split = split_scale_logarithm(&function!(Symbol::LOG, ratio));
+/// let mass = function!(Symbol::LOG, GS.m_uv_vacuum);
+/// assert_eq!(split, Atom::num(2) * mass - function!(Symbol::LOG, GS.mu_r_sq));
+/// # Ok(())
+/// # }
+/// ```
+pub fn split_scale_logarithm(expression: &Atom) -> Atom {
+    expression
+        .replace(function!(
+            Symbol::LOG,
+            Atom::var(GS.m_uv_vacuum).pow(2) / Atom::var(GS.mu_r_sq)
+        ))
+        .with(
+            Atom::num(2) * function!(Symbol::LOG, GS.m_uv_vacuum)
+                - function!(Symbol::LOG, GS.mu_r_sq),
+        )
+}
+
 /// False if the expression contains an infinite or undefined number, exact or decimal.
 fn is_finite(expression: &Atom) -> bool {
     let mut finite = true;
@@ -294,17 +386,15 @@ mod tests {
     use crate::model::Model;
     use crate::numerator::aind::Aind;
     use crate::utils;
-    use crate::uv::approx::integrated::tests::exact_one_loop_constants;
     use crate::uv::settings::{AlphaLoopSettings, MATADSettings, VakintSettings};
     use crate::uv::{ApproximationType, RenormalizationPrescriptionSettings, UVgenerationSettings};
     use idenso::{bis, gamma};
     use spenso::network::tags::SPENSO_TAG;
     use spenso::structure::abstract_index::AbstractIndex;
     use spenso::{chain, mink};
-    use symbolica::atom::Symbol;
     use symbolica::coefficient::Coefficient;
     use symbolica::domains::float::Float;
-    use symbolica::{function, symbol};
+    use symbolica::symbol;
 
     /// Minimal subtraction with exact constants.
     fn exact_poles() -> UVgenerationSettings {
@@ -367,14 +457,14 @@ mod tests {
         assert!(coefficients.contains_key(&0));
         for (power, value) in expected {
             let coefficient = coefficients.remove(power).unwrap_or_default();
-            let difference = (exact_one_loop_constants(&coefficient) - value).expand();
+            let difference = (exact_vacuum_constants(&coefficient) - value).expand();
             assert!(
                 difference.is_zero(),
                 "ε^{power}: {coefficient} is not {value}"
             );
         }
         for (power, coefficient) in coefficients {
-            let coefficient = exact_one_loop_constants(&coefficient).expand();
+            let coefficient = exact_vacuum_constants(&coefficient).expand();
             assert!(
                 coefficient.is_zero(),
                 "ε^{power}: {coefficient} is not zero"
@@ -574,6 +664,22 @@ mod tests {
             laurent_coefficients(&(Atom::var(GS.dim_hat) * &port / &epsilon))?,
             BTreeMap::from([(0, finite)])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn zeta_values_have_one_form() -> Result<()> {
+        initialisation::test_initialise()?;
+        for relation in [
+            parse!("vakint::PolyGamma(1,1) - vakint::Zeta(2)"),
+            parse!("vakint::PolyGamma(2,1) + 2*vakint::Zeta(3)"),
+            parse!("vakint::PolyGamma(3,1) - 6*vakint::Zeta(4)"),
+        ] {
+            assert!(
+                exact_vacuum_constants(&relation).expand().is_zero(),
+                "{relation}"
+            );
+        }
         Ok(())
     }
 
