@@ -67,6 +67,8 @@
   base: demo-base, rail: demo-rail, knots: demo-knots,
   sketch: sketch, swatches: swatches, gallery: gallery, inks: inks,
 )
+// Website cells import this file, so they need the same names at top level.
+#let (segment, base, rail, knots) = bindings
 
 // Let Tidy split display-only and preview-only lines for both targets.
 // The website takes the cleaned code without placing a paged drawing.
