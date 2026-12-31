@@ -1165,7 +1165,10 @@ anchor = "impl Graph {"
 # main (with #414, #452, #457, #456 and #443, without #438); the legacy comparison code
 # that #457 moved to `try_*` arithmetic is removed with the legacy forest, and the
 # remaining hedge-poset paths are unchanged.
-digest = "145861abb7b7a4a5c689a2185e45ed5ddb71b5a3"
+# Reviewed 2026-12-31 (pending owner confirmation): the validation of the local schemes
+# reads its spinneys and the whole graph without dummy lines, as the forest does. Graphs
+# without a dummy line are admitted and refused as before; the UV note is unchanged.
+digest = "f6c8b4d3eaada5c797f31baf0056e1ba1e1ebdfc"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
