@@ -1877,7 +1877,13 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // (`reachable_residue_maps`) can be nonzero. Version 32 keeps version 31's
 // `integrand/format.toml` helper layout tag. States through version 31 require
 // regeneration.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 32;
+// Version 33 moves to tensor archive v5, which retires the
+// `idenso::cooked_dimension_v1_*` encodings of representation dimensions and
+// persists native `Dimension::Expr` and `Dimension::Slice` slots, keeping
+// version 32's `integrand/format.toml` helper layout tag. States through
+// version 32 can hold encoded dimensions, which would load as opaque symbols,
+// and require regeneration.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 33;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 /// Buffer size for reading and writing `symbolica_state.bin`: Symbolica's state
 /// (de)serialisation issues many small reads and writes.
@@ -4478,7 +4484,7 @@ mod tests {
         let manifest = load_state_manifest(temp.path()).unwrap();
         // The load guard accepts only the current constant; pin its value so a
         // layout bump must revisit this replay fixture.
-        assert_eq!(manifest.version, 32);
+        assert_eq!(manifest.version, 33);
         assert!(manifest
             .ufo_print_symbols
             .contains(&"orphan_ufo_printer".to_owned()));

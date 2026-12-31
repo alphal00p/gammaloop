@@ -22,9 +22,7 @@ fn parse(source: &str) -> Atom {
 }
 
 fn simplify(expression: &Atom) -> Atom {
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let tensor = SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view()).unwrap())
         .unwrap()
         .simplify_algebra(&AlgebraSettings {

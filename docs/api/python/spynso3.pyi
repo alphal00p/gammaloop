@@ -5261,8 +5261,8 @@ class TensorExpression(Expression):
         Parameters
         ----------
         dimension : int, Expression, or str
-            New Lorentz dimension, such as a symbol D. An Expression must be
-            a single symbol.
+            New Lorentz dimension, such as a symbol D or the native composite
+            dimension 4 - 2*eps. An Expression must be a valid Spenso dimension.
 
         Returns
         -------
