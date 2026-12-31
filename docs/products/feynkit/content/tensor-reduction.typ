@@ -174,7 +174,7 @@ into a larger space, an exponent, a function, a negative or fractional power or 
 with an index, such as `dot(k(1, mink(dim, m)), p(1, mink(dim, m)))`, the loop momentum counts as a
 constant, and so does a fixed component such as `k(1, cind(0))`. It is refused there if its space
 or that of the reducer is a slice, such as the barred `mink(slice(dim, 0, 4))` or the hatted
-`mink(slice(dim, 4, dim - 4))`, even if the two agree. Only its scalar product with a loop momentum
+`mink(slice(dim, 4, dim_hat))`, even if the two agree. Only its scalar product with a loop momentum
 or a vector of the `external` basis, in the slice of the reducer, may stand in a function, an
 exponent or such a power, because the average does not change it.
 
@@ -192,8 +192,10 @@ refused there, and passes without such a sum. Multiply by such a function after 
 
 In the full dimension write a barred or hatted momentum as an embedding (`TensorExpression.proj`)
 times the full one, with a label such as the `1` above, and reduce a sum term by term; else it
-can be refused. A hatted slash is `gamma(i, j, mink(slice(dim, 4, dim - 4), a))` times the
-embedding of `a` into a full index `m` times `k(1, mink(dim, m))`.
+can be refused. A hatted slash is `gamma(i, j, mink(slice(dim, 4, dim_hat), a))` times the
+embedding of `a` into a full index `m` times `k(1, mink(dim, m))`. In Rust,
+`BmhvSpaces::embed_in_full_space` writes this form for the spaces of
+`feynkit_graph::symbols::lorentz_spaces()`.
 A metric in another space than that of the reducer, for example a hatted one, does not take part
 in the average. A reducer in a subspace divides by its number of components. If a fixed
 dimension or length is not positive, it refuses an average over an even number of loop momenta
