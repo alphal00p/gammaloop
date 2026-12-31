@@ -14,27 +14,18 @@ const FLAT: f64 = 5e-4;
 /// Fraction of the strip height reachable beyond either rail when unrolling.
 const RAIL_SLACK: f64 = 0.35;
 
-/// The unstretched left and right ends that `transform` glues at the seam.
-///
-/// This inverts [`AnnulusTransform::stretch_x`] on either side of the core, so
-/// that stretching the ends again restores the bounds. A right end inside the
-/// core, as layered layouts place it, is not stretched at all.
-pub(super) fn strip_ends(transform: &AnnulusTransform) -> [f64; 2] {
-    let closed = Roll::new(transform, 1.0);
-    [
-        transform.x_left,
-        closed.unstretch(transform.bounds.right, transform.external_stretch),
-    ]
-}
-
-/// Move the strip's `ends` onto the `seated` ones by stretching only the legs
-/// outside its outermost vertices. The solver moves the seam while a vertex is
-/// dragged; this keeps the seam ray closed and every vertex where it is.
-pub(super) fn seat_ends(strip: &Laid, ends: [f64; 2], seated: [f64; 2]) -> Laid {
-    let xs = (0..strip.nodes.len()).map(|node| strip.node(node)[0]);
-    let (first, last) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(first, last), x| {
-        (first.min(x), last.max(x))
-    });
+/// Move the seam ends of the strip's own fit, `fitted`, onto those of the
+/// `seated` transform, by stretching only the legs outside the fitted core,
+/// which holds every vertex and every edge between them. The solver moves the
+/// seam while a vertex is dragged; this keeps the seam ray closed and every
+/// vertex and internal edge where it is.
+pub(super) fn seat_ends(
+    strip: &Laid,
+    fitted: &AnnulusTransform,
+    seated: &AnnulusTransform,
+) -> Laid {
+    let (first, last) = (fitted.x_core_left, fitted.x_core_right);
+    let (ends, seated) = (fitted.seam_xs(), seated.seam_xs());
     let seat = |x: f64| {
         let (pivot, end, seated) = if x < first {
             (first, ends[0], seated[0])

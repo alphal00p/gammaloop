@@ -1,5 +1,6 @@
 use super::*;
 use crate::dirac::GammaOutput;
+use spenso::structure::slot::Slot;
 
 fn axial_traces() -> [Atom; 2] {
     let [a, b, c, e] = ["a", "b", "c", "e"].map(slot);
@@ -143,4 +144,74 @@ fn inverse_axial_trace_honors_the_epsilon_and_trace_policies() {
             source.expression()
         );
     }
+}
+
+/// The payload of a typed scalar power is an intermediate result of the outer
+/// reduction, which alone collects factors: collecting the reduced sum
+/// `(x T + y T)^2` inside the power would leave a different form than
+/// collecting the finished result. Each bounded step makes the same progress
+/// with and without collection.
+#[test]
+fn scalar_power_payload_is_collected_only_by_the_outer_reduction() {
+    test_support::test_initialize();
+    let rep = Minkowski {}.new_rep(6);
+    let slots = ["a", "b", "c", "e"].map(|label| rep.to_symbolic([Atom::var(name(label))]));
+    let trace = trace!(bis!(4); [gamma5!()].into_iter().chain(slots.iter().map(|s| gamma!(s))));
+    let (scale, x, y) = (
+        Atom::var(name("scale")),
+        Atom::var(name("x")),
+        Atom::var(name("y")),
+    );
+    let source = SymbolicTensor::infer(&scale * (&x * &trace + &y * &trace).pow(-2)).unwrap();
+    for max_passes in [Some(0), Some(1), Some(2), Some(3), None] {
+        let uncollected_settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Larin)),
+            epsilon: true,
+            max_passes,
+            ..Default::default()
+        };
+        let settings = AlgebraSettings {
+            collect_factors: true,
+            ..uncollected_settings.clone()
+        };
+        let uncollected = source.simplify_algebra(&uncollected_settings).unwrap();
+        let collected = source.simplify_algebra(&settings).unwrap();
+        assert_eq!(
+            relabelled_dummies(collected.expression()),
+            relabelled_dummies(uncollected.with_collected_factors().unwrap().expression()),
+            "max_passes={max_passes:?}"
+        );
+        assert_eq!(collected.reduction_status(), uncollected.reduction_status());
+    }
+    let norm = Atom::num(16 * 6 * 5 * 4 * 3);
+    let complete = AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Larin)),
+        epsilon: true,
+        collect_factors: true,
+        ..Default::default()
+    };
+    let reduced = source.simplify_algebra(&complete).unwrap();
+    assert_eq!(
+        (reduced.expression() - &scale / (norm * (&x + &y).pow(2)))
+            .together()
+            .expand(),
+        Atom::Zero
+    );
+}
+
+/// `value` with its dummy indices numbered by first use, so that results of
+/// separate reductions, which allocate different dummies, compare equal.
+fn relabelled_dummies(value: &Atom) -> Atom {
+    let mut dummies = HashMap::new();
+    value.replace_map(|node, _, out| {
+        if let Ok(slot) = Slot::<LibraryRep, AbstractIndex>::try_from(node)
+            && let AbstractIndex::Dummy(_) = slot.aind()
+        {
+            let next = dummies.len();
+            let index = *dummies
+                .entry(slot.aind())
+                .or_insert(AbstractIndex::Dummy(next));
+            **out = slot.rep().slot::<AbstractIndex, _>(index).to_atom();
+        }
+    })
 }

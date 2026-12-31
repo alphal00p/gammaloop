@@ -143,11 +143,17 @@ impl PyNodeSpec {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyNodeSpec {
+    /// Node name used to resolve string endpoint targets, or `None` for an unnamed node.
+    ///
+    /// Names must be unique among the nodes passed to `build()` or present in a graph.
     #[getter]
     fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
 
+    /// Arbitrary Python payload stored on the node, kept by identity (not copied).
+    ///
+    /// Raises `ReferenceError` if the specification was cleared by the garbage collector.
     #[getter]
     fn data(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.data
@@ -156,11 +162,19 @@ impl PyNodeSpec {
             .ok_or_else(|| PyReferenceError::new_err("node specification has been cleared"))
     }
 
+    /// Replace the payload that `build()` or `Graph.add_node()` will store, by identity.
+    ///
+    /// Any Python object is accepted, including `None`.
     #[setter]
     fn set_data(&mut self, value: Py<PyAny>) {
         self.data = Some(value);
     }
 
+    /// Drawing metadata as a `NodeDrawing` view that shares this specification's storage.
+    ///
+    /// Assigning fields on the returned view changes what later `build()` or
+    /// `Graph.add_node()` calls copy into a graph; graphs built earlier keep their own copy.
+    /// Raises `ReferenceError` if the specification was cleared by the garbage collector.
     #[getter]
     fn drawing(&self, py: Python<'_>) -> PyResult<PyNodeDrawing> {
         self.drawing
@@ -222,11 +236,15 @@ pub struct PyHalfEdgeSpec {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyHalfEdgeSpec {
+    /// `Flow.Source` for a spec made by `source()`, `Flow.Sink` for one made by `sink()`.
     #[getter]
     fn flow(&self) -> PyFlow {
         self.role.flow()
     }
 
+    /// Arbitrary Python payload stored on the endpoint's half-edge, kept by identity.
+    ///
+    /// Raises `ReferenceError` if the specification was cleared by the garbage collector.
     #[getter]
     fn data(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.data
@@ -235,11 +253,19 @@ impl PyHalfEdgeSpec {
             .ok_or_else(|| PyReferenceError::new_err("half-edge specification has been cleared"))
     }
 
+    /// Replace the half-edge payload that later builds store, by identity.
+    ///
+    /// Any Python object is accepted, including `None`.
     #[setter]
     fn set_data(&mut self, value: Py<PyAny>) {
         self.data = Some(value);
     }
 
+    /// Drawing metadata as a `HalfEdgeDrawing` view that shares this specification's storage.
+    ///
+    /// Assigning fields on the returned view changes what later builds copy into a graph;
+    /// graphs built earlier keep their own copy. Raises `ReferenceError` if the
+    /// specification was cleared by the garbage collector.
     #[getter]
     fn drawing(&self, py: Python<'_>) -> PyResult<PyHalfEdgeDrawing> {
         self.drawing
@@ -279,11 +305,17 @@ pub struct PyEdgeSpec {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyEdgeSpec {
+    /// Edge name used by `Graph.edge()` and other edge lookups, or `None` for an unnamed edge.
+    ///
+    /// Names must be unique among the edges of one graph.
     #[getter]
     fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
 
+    /// Arbitrary Python payload stored on the edge, kept by identity (not copied).
+    ///
+    /// Raises `ReferenceError` if the specification was cleared by the garbage collector.
     #[getter]
     fn data(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.data
@@ -292,11 +324,19 @@ impl PyEdgeSpec {
             .ok_or_else(|| PyReferenceError::new_err("edge specification has been cleared"))
     }
 
+    /// Replace the edge payload that `build()` or `Graph.add_edge()` will store, by identity.
+    ///
+    /// Any Python object is accepted, including `None`.
     #[setter]
     fn set_data(&mut self, value: Py<PyAny>) {
         self.data = Some(value);
     }
 
+    /// Drawing metadata as an `EdgeDrawing` view that shares this specification's storage.
+    ///
+    /// Assigning fields on the returned view changes what later `build()` or
+    /// `Graph.add_edge()` calls copy into a graph; graphs built earlier keep their own copy.
+    /// Raises `ReferenceError` if the specification was cleared by the garbage collector.
     #[getter]
     fn drawing(&self, py: Python<'_>) -> PyResult<PyEdgeDrawing> {
         self.drawing
@@ -305,6 +345,10 @@ impl PyEdgeSpec {
             .ok_or_else(|| PyReferenceError::new_err("edge specification has been cleared"))
     }
 
+    /// Logical direction of the edge relative to its source and sink endpoints.
+    ///
+    /// `Orientation.Default` points from source to sink, `Orientation.Reversed` from sink
+    /// to source, and `Orientation.Undirected` has no direction.
     #[getter]
     fn orientation(&self) -> PyOrientation {
         self.orientation
@@ -327,7 +371,7 @@ impl PyEdgeSpec {
     }
 }
 
-/// Describe a node while preserving its arbitrary Python data by identity.
+#[doc = node_function_doc!()]
 #[cfg_attr(
     feature = "python-stubs",
     pyo3_stub_gen::derive::gen_stub_pyfunction(
@@ -336,7 +380,6 @@ impl PyEdgeSpec {
     import typing
 
     def node(name: _OptionalString = None, *, data: typing.Any = None, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., shift: _DrawingPoint = ..., rank: _OptionalInteger = ..., minimum_size: _OptionalNumber = ..., maximum_size: _OptionalNumber = ..., style: _OptionalStyle = ..., label_style: _OptionalStyle = ..., extensions: _NativeDict = ...) -> NodeSpec:
-        """Describe a node while preserving its arbitrary Python data by identity."""
         ...
 "#
     )
@@ -381,7 +424,7 @@ fn endpoint(
     })
 }
 
-/// Attach a source endpoint resolved by `build()` or `Graph.add_edge()`.
+#[doc = source_function_doc!()]
 #[cfg_attr(
     feature = "python-stubs",
     pyo3_stub_gen::derive::gen_stub_pyfunction(
@@ -390,7 +433,6 @@ fn endpoint(
     import typing
 
     def source(node: _EndpointTarget, *, data: typing.Any = None, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeSpec:
-        """Attach a source endpoint. Build resolves specs, names, indices, and live-node keys; incremental insertion resolves current graph references."""
         ...
 "#
     )
@@ -405,7 +447,7 @@ pub fn source(
     endpoint(py, node, EndpointRole::Source, data, drawing)
 }
 
-/// Attach a sink endpoint resolved by `build()` or `Graph.add_edge()`.
+#[doc = sink_function_doc!()]
 #[cfg_attr(
     feature = "python-stubs",
     pyo3_stub_gen::derive::gen_stub_pyfunction(
@@ -414,7 +456,6 @@ pub fn source(
     import typing
 
     def sink(node: _EndpointTarget, *, data: typing.Any = None, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeSpec:
-        """Attach a sink endpoint. Build resolves specs, names, indices, and live-node keys; incremental insertion resolves current graph references."""
         ...
 "#
     )
@@ -429,7 +470,7 @@ pub fn sink(
     endpoint(py, node, EndpointRole::Sink, data, drawing)
 }
 
-/// Describe an edge from one or two endpoint specs.
+#[doc = edge_function_doc!()]
 #[cfg_attr(
     feature = "python-stubs",
     pyo3_stub_gen::derive::gen_stub_pyfunction(
@@ -438,7 +479,6 @@ pub fn sink(
     import typing
 
     def edge(first: HalfEdgeSpec, name: _OptionalString = None, second: _OptionalHalfEdgeSpec = None, *, data: typing.Any = None, orientation: Orientation = Orientation.Default, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., label_position: _DrawingPoint = ..., label_offset: _OptionalNumber = ..., label_angle: _DrawingAngle = ..., bend: _DrawingAngle = ..., routing: _RoutingValue = ..., minimum_length: _OptionalInteger = ..., same_rank: _OptionalBoolean = ..., style: _OptionalStyleLayers = ..., label_style: _OptionalStyle = ..., decoration: _DrawingDecoration = ..., extensions: _NativeDict = ...) -> EdgeSpec:
-        """Describe an edge from one or two endpoint specs."""
         ...
 "#
     )
@@ -938,12 +978,16 @@ impl PyEdge {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyNode {
+    /// Position of this node in `Graph.nodes()`.
+    ///
+    /// Raises `ReferenceError` once the view is stale after a topology transformation.
     #[getter]
     fn index(&self, py: Python<'_>) -> PyResult<usize> {
         self.owner(py)?;
         Ok(self.index)
     }
 
+    /// The node's unique name, or `None` for an unnamed node.
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let graph = self.owner(py)?.borrow();
@@ -955,6 +999,7 @@ impl PyNode {
         )
     }
 
+    /// The node's Python payload, returned by identity.
     #[getter]
     fn data(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let graph = self.owner(py)?.borrow();
@@ -966,6 +1011,9 @@ impl PyNode {
         )
     }
 
+    /// Replace the node's payload in the owning graph; any Python object is stored by identity.
+    ///
+    /// Raises `ReferenceError` once the view is stale after a topology transformation.
     #[setter]
     fn set_data(slf: &Bound<'_, Self>, value: Py<PyAny>) -> PyResult<()> {
         let py = slf.py();
@@ -976,6 +1024,9 @@ impl PyNode {
         Ok(())
     }
 
+    /// Live `NodeDrawing` view; assigning its fields updates the node in the owning graph.
+    ///
+    /// The returned view raises `ReferenceError` once the graph's element views go stale.
     #[getter]
     fn drawing(&self, py: Python<'_>) -> PyResult<PyNodeDrawing> {
         let graph_obj = self.clone_graph(py)?;
@@ -991,6 +1042,7 @@ impl PyNode {
         ))
     }
 
+    /// Live views of the half-edges incident to this node, in the node's stored order.
     #[getter]
     fn incidence(&self, py: Python<'_>) -> PyResult<Vec<Py<PyHalfEdge>>> {
         let graph_obj = self.clone_graph(py)?;
@@ -1031,12 +1083,16 @@ impl PyNode {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyEdge {
+    /// Position of this edge in `Graph.edges()`.
+    ///
+    /// Raises `ReferenceError` once the view is stale after a topology transformation.
     #[getter]
     fn index(&self, py: Python<'_>) -> PyResult<usize> {
         self.owner(py)?;
         Ok(self.index)
     }
 
+    /// The edge's unique name, or `None` for an unnamed edge.
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let graph = self.owner(py)?.borrow();
@@ -1048,6 +1104,7 @@ impl PyEdge {
         )
     }
 
+    /// The edge's Python payload, returned by identity.
     #[getter]
     fn data(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let graph = self.owner(py)?.borrow();
@@ -1059,6 +1116,9 @@ impl PyEdge {
         )
     }
 
+    /// Replace the edge's payload in the owning graph; any Python object is stored by identity.
+    ///
+    /// Raises `ReferenceError` once the view is stale after a topology transformation.
     #[setter]
     fn set_data(slf: &Bound<'_, Self>, value: Py<PyAny>) -> PyResult<()> {
         let py = slf.py();
@@ -1069,6 +1129,9 @@ impl PyEdge {
         Ok(())
     }
 
+    /// Live `EdgeDrawing` view; assigning its fields updates the edge in the owning graph.
+    ///
+    /// The returned view raises `ReferenceError` once the graph's element views go stale.
     #[getter]
     fn drawing(&self, py: Python<'_>) -> PyResult<PyEdgeDrawing> {
         let graph_obj = self.clone_graph(py)?;
@@ -1084,6 +1147,9 @@ impl PyEdge {
         ))
     }
 
+    /// Logical direction relative to the source and sink half-edges.
+    ///
+    /// Change it with `Graph.set_orientation()`.
     #[getter]
     fn orientation(&self, py: Python<'_>) -> PyResult<PyOrientation> {
         let graph = self.owner(py)?.borrow();
@@ -1096,11 +1162,13 @@ impl PyEdge {
             .into())
     }
 
+    /// The source half-edge, or `None` for a dangling edge whose only half-edge is a sink.
     #[getter]
     fn source(&self, py: Python<'_>) -> PyResult<Option<Py<PyHalfEdge>>> {
         self.endpoint_view(py, EndpointRole::Source)
     }
 
+    /// The sink half-edge, or `None` for a dangling edge whose only half-edge is a source.
     #[getter]
     fn sink(&self, py: Python<'_>) -> PyResult<Option<Py<PyHalfEdge>>> {
         self.endpoint_view(py, EndpointRole::Sink)
@@ -1128,12 +1196,16 @@ impl PyEdge {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyHalfEdge {
+    /// Position of this half-edge in `Graph.half_edges()`.
+    ///
+    /// Raises `ReferenceError` once the view is stale after a topology transformation.
     #[getter]
     fn index(&self, py: Python<'_>) -> PyResult<usize> {
         self.owner(py)?;
         Ok(self.index)
     }
 
+    /// Whether this half-edge is the source or the sink end of its edge.
     #[getter]
     fn flow(&self, py: Python<'_>) -> PyResult<PyFlow> {
         let graph = self.owner(py)?.borrow();
@@ -1146,6 +1218,7 @@ impl PyHalfEdge {
             .into())
     }
 
+    /// The half-edge's Python payload, returned by identity.
     #[getter]
     fn data(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let graph = self.owner(py)?.borrow();
@@ -1155,6 +1228,10 @@ impl PyHalfEdge {
             .clone_ref(py))
     }
 
+    /// Replace the half-edge's payload in the owning graph; any Python object is stored by
+    /// identity.
+    ///
+    /// Raises `ReferenceError` once the view is stale after a topology transformation.
     #[setter]
     fn set_data(slf: &Bound<'_, Self>, value: Py<PyAny>) -> PyResult<()> {
         let py = slf.py();
@@ -1164,6 +1241,10 @@ impl PyHalfEdge {
         Ok(())
     }
 
+    /// Live `HalfEdgeDrawing` view; assigning its fields updates the half-edge in the owning
+    /// graph.
+    ///
+    /// The returned view raises `ReferenceError` once the graph's element views go stale.
     #[getter]
     fn drawing(&self, py: Python<'_>) -> PyResult<PyHalfEdgeDrawing> {
         let graph_obj = self.clone_graph(py)?;
@@ -1179,6 +1260,7 @@ impl PyHalfEdge {
         ))
     }
 
+    /// Live view of the node this half-edge is attached to.
     #[getter]
     fn node(&self, py: Python<'_>) -> PyResult<Py<PyNode>> {
         let graph_obj = self.clone_graph(py)?;
@@ -1192,6 +1274,7 @@ impl PyHalfEdge {
         Py::new(py, PyNode::new(graph_obj.clone_ref(py), node.0, self.epoch))
     }
 
+    /// Live view of the edge this half-edge belongs to.
     #[getter]
     fn edge(&self, py: Python<'_>) -> PyResult<Py<PyEdge>> {
         let graph_obj = self.clone_graph(py)?;
@@ -1201,6 +1284,7 @@ impl PyHalfEdge {
         Py::new(py, PyEdge::new(graph_obj.clone_ref(py), edge.0, self.epoch))
     }
 
+    /// The opposite half-edge of an internal edge, or `None` for a dangling half-edge.
     #[getter]
     fn pair(&self, py: Python<'_>) -> PyResult<Option<Py<PyHalfEdge>>> {
         let graph_obj = self.clone_graph(py)?;
@@ -1274,6 +1358,25 @@ fn view_for(
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyGraph {
+    /// Create an empty graph; add elements with `add_node()` and `add_edge()`, or use `build()`.
+    ///
+    /// Parameters
+    /// ----------
+    /// name : str or None, optional
+    ///     Graph name, exported with DOT metadata. Defaults to None.
+    /// global_data : GlobalData or None, optional
+    ///     Graph-level DOT data. Defaults to an empty `GlobalData`.
+    /// codec : DotCodec or None, optional
+    ///     Codec stored with the graph and used by `to_dot()` when no codec is passed.
+    ///     Defaults to None.
+    /// render_config : RenderSettings or None, optional
+    ///     Default rendering settings stored with the graph. Defaults to an empty
+    ///     `RenderSettings`.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If `render_config` is not `RenderSettings`.
     #[new]
     #[pyo3(signature = (*, name=None, global_data=None, codec=None, render_config=None))]
     fn new(
@@ -1302,6 +1405,8 @@ impl PyGraph {
         }))
     }
 
+    /// Graph name, or `None`. It is set at construction or by DOT import and exported by
+    /// `to_dot()`.
     #[getter]
     fn name(&self) -> PyResult<Option<String>> {
         Ok(self
@@ -1313,6 +1418,7 @@ impl PyGraph {
             .clone())
     }
 
+    /// A copy of the graph-level DOT data; assign a `GlobalData` to replace it.
     #[getter]
     fn global_data(&self) -> PyResult<PyGlobalData> {
         Ok(self
@@ -1324,6 +1430,7 @@ impl PyGraph {
             .clone())
     }
 
+    /// Replace the graph-level DOT data with a `GlobalData`; other values raise `TypeError`.
     #[setter]
     fn set_global_data(&self, value: PyGlobalData) -> PyResult<()> {
         self.state
@@ -1334,6 +1441,9 @@ impl PyGraph {
         Ok(())
     }
 
+    /// Default `RenderSettings` used by `render()`, `to_svg()` and notebook display.
+    ///
+    /// Settings passed to `render(config=...)` are merged over these defaults.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "RenderSettings"))]
     fn render_config(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
@@ -1346,6 +1456,8 @@ impl PyGraph {
             .clone_ref(py))
     }
 
+    /// Replace the default rendering settings; values other than `RenderSettings` raise
+    /// `TypeError`.
     #[setter]
     fn set_render_config(
         slf: &Bound<'_, Self>,
@@ -1372,11 +1484,13 @@ impl PyGraph {
             .n_live())
     }
 
+    /// Number of nodes, equal to `len(graph)`.
     #[getter]
     fn n_nodes(&self) -> PyResult<usize> {
         self.__len__()
     }
 
+    /// Number of edges, counting internal and dangling edges.
     #[getter]
     fn n_edges(&self) -> PyResult<usize> {
         Ok(self
@@ -1388,6 +1502,7 @@ impl PyGraph {
             .n_edges())
     }
 
+    /// Number of half-edges: two per internal edge and one per dangling edge.
     #[getter]
     fn n_half_edges(&self) -> PyResult<usize> {
         Ok(self
@@ -1399,6 +1514,26 @@ impl PyGraph {
             .n_hedges())
     }
 
+    /// Return a live view of one node.
+    ///
+    /// Parameters
+    /// ----------
+    /// key : int or str
+    ///     Node index in `0..n_nodes` or a node name.
+    ///
+    /// Returns
+    /// -------
+    /// Node
+    ///     A live view whose data and drawing edits update this graph.
+    ///
+    /// Raises
+    /// ------
+    /// IndexError
+    ///     If the index is out of range.
+    /// KeyError
+    ///     If no node has the given name.
+    /// TypeError
+    ///     If `key` is neither an integer nor a string.
     #[pyo3(signature = (key))]
     fn node(
         slf: Py<PyGraph>,
@@ -1411,6 +1546,26 @@ impl PyGraph {
         Py::new(py, PyNode::new(slf.clone_ref(py), index, epoch))
     }
 
+    /// Return a live view of one edge.
+    ///
+    /// Parameters
+    /// ----------
+    /// key : int or str
+    ///     Edge index in `0..n_edges` or an edge name.
+    ///
+    /// Returns
+    /// -------
+    /// Edge
+    ///     A live view whose data and drawing edits update this graph.
+    ///
+    /// Raises
+    /// ------
+    /// IndexError
+    ///     If the index is out of range.
+    /// KeyError
+    ///     If no edge has the given name.
+    /// TypeError
+    ///     If `key` is neither an integer nor a string.
     #[pyo3(signature = (key))]
     fn edge(
         slf: Py<PyGraph>,
@@ -1423,6 +1578,22 @@ impl PyGraph {
         Py::new(py, PyEdge::new(slf.clone_ref(py), index, epoch))
     }
 
+    /// Return a live view of one half-edge.
+    ///
+    /// Parameters
+    /// ----------
+    /// index : int
+    ///     Half-edge index in `0..n_half_edges`.
+    ///
+    /// Returns
+    /// -------
+    /// HalfEdge
+    ///     A live view whose data and drawing edits update this graph.
+    ///
+    /// Raises
+    /// ------
+    /// IndexError
+    ///     If the index is out of range.
     #[pyo3(signature = (index))]
     fn half_edge(slf: Py<PyGraph>, index: usize, py: Python<'_>) -> PyResult<Py<PyHalfEdge>> {
         let graph = slf.borrow(py);
@@ -1441,6 +1612,7 @@ impl PyGraph {
         Py::new(py, PyHalfEdge::new(slf.clone_ref(py), index, epoch))
     }
 
+    /// Return live views of all nodes, ordered by index.
     #[pyo3(signature = ())]
     fn nodes(slf: Py<PyGraph>, py: Python<'_>) -> PyResult<Vec<Py<PyNode>>> {
         let graph = slf.borrow(py);
@@ -1458,6 +1630,7 @@ impl PyGraph {
             .collect()
     }
 
+    /// Return live views of all edges, ordered by index.
     #[pyo3(signature = ())]
     fn edges(slf: Py<PyGraph>, py: Python<'_>) -> PyResult<Vec<Py<PyEdge>>> {
         let graph = slf.borrow(py);
@@ -1475,6 +1648,7 @@ impl PyGraph {
             .collect()
     }
 
+    /// Return live views of all half-edges, ordered by index.
     #[pyo3(signature = ())]
     fn half_edges(slf: Py<PyGraph>, py: Python<'_>) -> PyResult<Vec<Py<PyHalfEdge>>> {
         let graph = slf.borrow(py);
@@ -1492,6 +1666,20 @@ impl PyGraph {
             .collect()
     }
 
+    /// Permute node indices in place, moving node `order[i]` to index `i`.
+    ///
+    /// Every payload, name and drawing stays with its node. Existing element views and
+    /// topology selections become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// order : list[int]
+    ///     A permutation of `0..n_nodes` listing the current node indices in their new order.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `order` has the wrong length or is not a permutation.
     fn reorder_nodes(&self, order: Vec<usize>) -> PyResult<()> {
         let mut state = self.state.borrow_mut();
         let state = state
@@ -1503,6 +1691,21 @@ impl PyGraph {
         Ok(())
     }
 
+    /// Permute edge indices in place, moving edge `order[i]` to index `i`.
+    ///
+    /// Half-edges are renumbered to follow their edges, source before sink. Every payload,
+    /// name and drawing stays with its element. Existing element views and topology
+    /// selections become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// order : list[int]
+    ///     A permutation of `0..n_edges` listing the current edge indices in their new order.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `order` has the wrong length or is not a permutation.
     fn reorder_edges(&self, order: Vec<usize>) -> PyResult<()> {
         let mut state = self.state.borrow_mut();
         let state = state
@@ -1515,6 +1718,24 @@ impl PyGraph {
     }
 
     /// Change an edge's direction, preserving element identities and invalidating topology views.
+    ///
+    /// The source and sink half-edges keep their roles; only the logical orientation changes.
+    /// Element views stay valid, while subgraphs and other topology results become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// key : int or str
+    ///     Edge index or edge name.
+    /// orientation : Orientation
+    ///     New orientation: `Orientation.Default` (source to sink), `Orientation.Reversed`
+    ///     (sink to source) or `Orientation.Undirected`.
+    ///
+    /// Raises
+    /// ------
+    /// IndexError
+    ///     If the edge index is out of range.
+    /// KeyError
+    ///     If no edge has the given name.
     fn set_orientation(
         &self,
         #[gen_stub(override_type(type_repr="builtins.int | builtins.str", imports=("builtins")))]
@@ -1531,6 +1752,23 @@ impl PyGraph {
         Ok(())
     }
 
+    /// Swap the source and sink roles of an edge's half-edges, keeping its `Orientation` value.
+    ///
+    /// For an internal edge the former sink half-edge becomes the source and vice versa; a
+    /// dangling half-edge flips its flow. Element views stay valid, while subgraphs and other
+    /// topology results become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// key : int or str
+    ///     Edge index or edge name.
+    ///
+    /// Raises
+    /// ------
+    /// IndexError
+    ///     If the edge index is out of range.
+    /// KeyError
+    ///     If no edge has the given name.
     fn reverse_edge(
         &self,
         #[gen_stub(override_type(type_repr="builtins.int | builtins.str", imports=("builtins")))]
@@ -1553,6 +1791,34 @@ impl PyGraph {
         Ok(())
     }
 
+    /// Return a copy of the graph whose payloads are replaced by callback results.
+    ///
+    /// Topology, names, drawing metadata, global data, codec and render settings are copied.
+    /// Each callback receives a live view into this (unchanged) graph and its return value
+    /// becomes the copy's payload; elements without a callback keep their payload by identity.
+    ///
+    /// Parameters
+    /// ----------
+    /// node : typing.Callable[[Node], typing.Any] or None, optional
+    ///     Called once per node. Defaults to None.
+    /// edge : typing.Callable[[Edge], typing.Any] or None, optional
+    ///     Called once per edge. Defaults to None.
+    /// source : typing.Callable[[HalfEdge], typing.Any] or None, optional
+    ///     Called once per source half-edge, including dangling source half-edges.
+    ///     Defaults to None.
+    /// sink : typing.Callable[[HalfEdge], typing.Any] or None, optional
+    ///     Called once per sink half-edge, including dangling sink half-edges.
+    ///     Defaults to None.
+    ///
+    /// Returns
+    /// -------
+    /// Graph
+    ///     The mapped copy.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If a callback changes this graph's topology.
     #[pyo3(signature = (*, node=None, edge=None, source=None, sink=None))]
     fn map(
         slf: Py<PyGraph>,
@@ -1610,6 +1876,30 @@ impl PyGraph {
         Ok(Self::from_state(mapped))
     }
 
+    /// Decode one DOT graph into a `Graph`.
+    ///
+    /// Node, edge and half-edge payloads and drawing metadata come from the codec's decode
+    /// callbacks. Names and metadata written by `to_dot()` are restored; otherwise the DOT
+    /// graph name becomes the graph name. The codec is stored for later `to_dot()` calls and
+    /// the render settings start empty.
+    ///
+    /// Parameters
+    /// ----------
+    /// source : str
+    ///     DOT source text of a single graph.
+    /// codec : DotCodec
+    ///     Codec that converts DOT element data into payloads and drawing metadata.
+    ///
+    /// Returns
+    /// -------
+    /// Graph
+    ///     The decoded graph.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the DOT text cannot be parsed, embedded metadata is invalid, or node or edge
+    ///     names repeat.
     #[classmethod]
     #[pyo3(signature = (source, codec, *))]
     fn from_dot(
@@ -1621,6 +1911,27 @@ impl PyGraph {
         dot::decode_dot(py, source, codec)
     }
 
+    /// Decode every graph of a DOT document, in document order.
+    ///
+    /// Each graph is decoded as by `from_dot()` with the same codec.
+    ///
+    /// Parameters
+    /// ----------
+    /// source : str
+    ///     DOT source text containing any number of graphs.
+    /// codec : DotCodec
+    ///     Codec that converts DOT element data into payloads and drawing metadata.
+    ///
+    /// Returns
+    /// -------
+    /// list[Graph]
+    ///     The decoded graphs.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the DOT text cannot be parsed, embedded metadata is invalid, or names repeat
+    ///     within a graph.
     #[classmethod]
     #[pyo3(signature = (source, codec, *))]
     fn from_dot_set(
@@ -1632,6 +1943,24 @@ impl PyGraph {
         dot::decode_dot_set(py, source, codec)
     }
 
+    /// Read a file and decode its single DOT graph as by `from_dot()`.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike[str]
+    ///     Path of a UTF-8 DOT file.
+    /// codec : DotCodec
+    ///     Codec that converts DOT element data into payloads and drawing metadata.
+    ///
+    /// Returns
+    /// -------
+    /// Graph
+    ///     The decoded graph.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the file cannot be read or its DOT text cannot be decoded.
     #[classmethod]
     #[pyo3(signature = (path, codec, *))]
     fn from_dot_file(
@@ -1647,12 +1976,50 @@ impl PyGraph {
         dot::decode_dot(py, &source, codec)
     }
 
+    /// Encode the graph as DOT text that `from_dot()` can decode again.
+    ///
+    /// Payloads and drawing metadata pass through the codec's encode callbacks; graph, node and
+    /// edge names and codec payloads are embedded as Linnet metadata attributes.
+    ///
+    /// Parameters
+    /// ----------
+    /// codec : DotCodec or None, optional
+    ///     Codec used for encoding. Defaults to None, which uses the codec stored with the graph.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///     The DOT source.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If no codec is given or stored, or encoded attributes use reserved names.
     #[pyo3(signature = (codec=None))]
     fn to_dot(&self, py: Python<'_>, codec: Option<Py<PyDotCodec>>) -> PyResult<String> {
         dot::encode_graph(py, self, codec)
     }
 
     /// Snapshot a drawing, using native SVG geometry for ordinary graph settings.
+    ///
+    /// Drawing selectors in the effective settings are evaluated against live element views
+    /// before the scene is laid out.
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Settings merged over `render_config` for this drawing only; fields it sets take
+    ///     precedence. Defaults to None, which uses `render_config` unchanged.
+    ///
+    /// Returns
+    /// -------
+    /// DiagramView
+    ///     A prepared view that can be displayed or exported.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If `config` is not `RenderSettings`.
     #[pyo3(signature = (*, config=None))]
     fn render(
         slf: Py<PyGraph>,
@@ -1664,6 +2031,31 @@ impl PyGraph {
         render::render_graph(py, &slf, config, None, None)
     }
 
+    /// Render the graph and return a static single-page SVG document.
+    ///
+    /// Without `browser`, labels use a completed notebook measurement when available, outlines
+    /// from the optional `typst` Python package when installed, and estimated metrics
+    /// otherwise.
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Settings merged over `render_config` for this export. Defaults to None.
+    /// browser : str or None, optional
+    ///     `"chromium"` measures labels in headless Chromium before exporting. Defaults to
+    ///     None.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///     The SVG markup.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If `config` is not `RenderSettings`.
+    /// ValueError
+    ///     If `browser` is not `"chromium"`.
     #[pyo3(signature = (*, config=None, browser=None))]
     fn to_svg(
         slf: Py<PyGraph>,
@@ -1693,16 +2085,44 @@ impl PyGraph {
         render::render_graph(py, &slf, None, None, None)?._repr_mimebundle_(py, include, exclude)
     }
 
+    /// Select every half-edge of the graph together with its isolated nodes.
     #[pyo3(name = "full_subgraph", signature = ())]
     fn py_full_subgraph(slf: Py<PyGraph>, py: Python<'_>) -> PyResult<PySubgraph> {
         Self::full_subgraph(slf, py)
     }
 
+    /// Return a selection of this graph that contains nothing.
     #[pyo3(name = "empty_subgraph", signature = ())]
     fn py_empty_subgraph(slf: Py<PyGraph>, py: Python<'_>) -> PyResult<PySubgraph> {
         Self::empty_subgraph(slf, py)
     }
 
+    /// Select elements of the graph by index or name.
+    ///
+    /// The selection is the union of each node's incident half-edges (an isolated node is
+    /// recorded as a node), both half-edges of each edge (the single half-edge of a dangling
+    /// edge) and each listed half-edge.
+    ///
+    /// Parameters
+    /// ----------
+    /// nodes : typing.Sequence[int | str], optional
+    ///     Node indices or names to include. Defaults to none.
+    /// edges : typing.Sequence[int | str], optional
+    ///     Edge indices or names to include. Defaults to none.
+    /// half_edges : typing.Sequence[int], optional
+    ///     Half-edge indices to include. Defaults to none.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
+    ///     The selection, valid until the graph's topology changes.
+    ///
+    /// Raises
+    /// ------
+    /// IndexError
+    ///     If an index is out of range.
+    /// KeyError
+    ///     If a name matches no node or edge.
     #[pyo3(
         name = "subgraph",
         signature = (*, nodes=Vec::new(), edges=Vec::new(), half_edges=Vec::new())
@@ -1720,6 +2140,30 @@ impl PyGraph {
         Self::subgraph(slf, py, nodes, edges, half_edges)
     }
 
+    /// Select elements for which predicates return a truthy value.
+    ///
+    /// Each predicate receives a live view of every element of its kind. Accepted nodes
+    /// contribute their incident half-edges (or themselves when isolated), accepted edges both
+    /// half-edges, and accepted half-edges themselves.
+    ///
+    /// Parameters
+    /// ----------
+    /// node : typing.Callable[[Node], bool] or None, optional
+    ///     Node predicate. Defaults to None, which selects no node.
+    /// edge : typing.Callable[[Edge], bool] or None, optional
+    ///     Edge predicate. Defaults to None, which selects no edge.
+    /// half_edge : typing.Callable[[HalfEdge], bool] or None, optional
+    ///     Half-edge predicate. Defaults to None, which selects no half-edge.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
+    ///     The union of all accepted elements.
+    ///
+    /// Raises
+    /// ------
+    /// ReferenceError
+    ///     If a predicate changes the graph's topology.
     #[pyo3(
         name = "filter",
         signature = (*, node=None, edge=None, half_edge=None)
@@ -1737,6 +2181,23 @@ impl PyGraph {
         Self::filter(slf, py, node, edge, half_edge)
     }
 
+    /// Return live views of the nodes a selection touches, in ascending index order.
+    ///
+    /// A node is touched when one of its half-edges is selected or it is a selected isolated
+    /// node.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph
+    ///     Selection of this graph at its current revision.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "nodes_of", signature = (subgraph))]
     fn py_nodes_of(
         slf: Py<PyGraph>,
@@ -1746,6 +2207,20 @@ impl PyGraph {
         Self::nodes_of(slf, py, subgraph)
     }
 
+    /// Return live views of the edges with at least one selected half-edge.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph
+    ///     Selection of this graph at its current revision.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "edges_of", signature = (subgraph))]
     fn py_edges_of(
         slf: Py<PyGraph>,
@@ -1755,6 +2230,20 @@ impl PyGraph {
         Self::edges_of(slf, py, subgraph)
     }
 
+    /// Return live views of the selected half-edges, in ascending index order.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph
+    ///     Selection of this graph at its current revision.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "half_edges_of", signature = (subgraph))]
     fn py_half_edges_of(
         slf: Py<PyGraph>,
@@ -1765,6 +2254,27 @@ impl PyGraph {
     }
 
     /// Return selected half-edges that lie on the selection's internal boundary.
+    ///
+    /// These are the selected half-edges that are dangling or whose opposite half-edge is not
+    /// selected.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph
+    ///     Selection of this graph at its current revision.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
+    ///     The internal boundary half-edges.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "internal_boundary", signature = (subgraph))]
     fn py_internal_boundary(
         slf: Py<PyGraph>,
@@ -1775,6 +2285,27 @@ impl PyGraph {
     }
 
     /// Return all boundary half-edges incident to nodes touched by the selection.
+    ///
+    /// A half-edge at a touched node belongs to the boundary when it is dangling or its
+    /// opposite half-edge is not selected, so unselected half-edges can be included.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph
+    ///     Selection of this graph at its current revision.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
+    ///     The boundary half-edges.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "boundary", signature = (subgraph))]
     fn py_boundary(
         slf: Py<PyGraph>,
@@ -1790,6 +2321,29 @@ impl PyGraph {
         Self::external_half_edges(slf, py)
     }
 
+    /// Split a selection into its connected components.
+    ///
+    /// Components are connected through selected half-edges; each selected isolated node forms
+    /// its own component, listed after the others.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    ///
+    /// Returns
+    /// -------
+    /// list[Subgraph]
+    ///     One selection per component.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "connected_components", signature = (subgraph=None))]
     fn py_connected_components(
         slf: Py<PyGraph>,
@@ -1799,6 +2353,21 @@ impl PyGraph {
         Self::connected_components(slf, py, subgraph)
     }
 
+    /// Count the connected components of a selection, including selected isolated nodes.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "count_connected_components", signature = (subgraph=None))]
     fn py_count_connected_components(
         slf: Py<PyGraph>,
@@ -1808,6 +2377,23 @@ impl PyGraph {
         Self::count_connected_components(slf, py, subgraph)
     }
 
+    /// Return whether a selection has at most one connected component.
+    ///
+    /// Selected isolated nodes count as components, so an empty selection is connected.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "is_connected", signature = (subgraph=None))]
     fn py_is_connected(
         slf: Py<PyGraph>,
@@ -1817,6 +2403,24 @@ impl PyGraph {
         Self::is_connected(slf, py, subgraph)
     }
 
+    /// Return the number of independent cycles of a selection.
+    ///
+    /// This is the number of internal edges plus the number of connected components minus the
+    /// number of nodes.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "cyclomatic_number", signature = (subgraph=None))]
     fn py_cyclomatic_number(
         slf: Py<PyGraph>,
@@ -1829,6 +2433,37 @@ impl PyGraph {
     /// Test directed reachability within an optional structural selection.
     ///
     /// Both endpoints must belong to the selected subgraph; otherwise this raises `ValueError`.
+    ///
+    /// A node always reaches itself; a selected isolated node reaches no other node.
+    ///
+    /// Parameters
+    /// ----------
+    /// source : Node, int, or str
+    ///     Start node, as a live view, index or name.
+    /// target : Node, int, or str
+    ///     Destination node, as a live view, index or name.
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    /// direction : DirectionBasis, optional
+    ///     `DirectionBasis.Underlying` follows the stored source-to-sink roles;
+    ///     `DirectionBasis.Superficial` applies each edge's orientation and ignores undirected
+    ///     edges. Defaults to `DirectionBasis.Underlying`.
+    ///
+    /// Returns
+    /// -------
+    /// bool
+    ///     Whether a directed path from `source` to `target` exists within the selection.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If an endpoint is not part of the selection, `subgraph` is a live selection of a
+    ///     different graph, or a live `Node` view belongs to another graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created, or if a `Node`
+    ///     view is stale after a topology transformation of its graph.
     #[pyo3(
         name = "is_reachable",
         signature = (source, target, *, subgraph=None, direction=PyDirectionBasis::Underlying)
@@ -1849,6 +2484,32 @@ impl PyGraph {
     /// Return a deterministic topological order for the selected directed graph.
     ///
     /// Explicitly selected zero-crown nodes appear first in ascending graph order.
+    ///
+    /// The remaining nodes follow in Kahn order.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    /// direction : DirectionBasis, optional
+    ///     `DirectionBasis.Underlying` follows the stored source-to-sink roles;
+    ///     `DirectionBasis.Superficial` applies each edge's orientation and ignores undirected
+    ///     edges. Defaults to `DirectionBasis.Underlying`.
+    ///
+    /// Returns
+    /// -------
+    /// list[Node]
+    ///     Live views in topological order.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the selected directed graph contains a cycle, or `subgraph` is a live selection
+    ///     of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(
         name = "topological_order",
         signature = (*, subgraph=None, direction=PyDirectionBasis::Underlying)
@@ -1863,6 +2524,26 @@ impl PyGraph {
     }
 
     /// Return a new graph with directionally redundant DAG edges removed.
+    ///
+    /// An edge is redundant when a longer directed path connects the same nodes. The copy keeps
+    /// the graph's name, global data, codec and render settings; this graph is unchanged.
+    ///
+    /// Parameters
+    /// ----------
+    /// direction : DirectionBasis, optional
+    ///     `DirectionBasis.Underlying` follows the stored source-to-sink roles;
+    ///     `DirectionBasis.Superficial` applies each edge's orientation and ignores undirected
+    ///     edges. Defaults to `DirectionBasis.Underlying`.
+    ///
+    /// Returns
+    /// -------
+    /// Graph
+    ///     The reduced graph.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the directed graph contains a cycle.
     #[pyo3(
         name = "transitive_reduction",
         signature = (*, direction=PyDirectionBasis::Underlying)
@@ -1875,6 +2556,36 @@ impl PyGraph {
         Self::transitive_reduction(slf, py, direction)
     }
 
+    /// Build a depth-first traversal tree from a root node.
+    ///
+    /// Parameters
+    /// ----------
+    /// root : Node, int, or str
+    ///     Root node, as a live view, index or name; it must belong to the selection.
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    /// include : int or None, optional
+    ///     Index of an internal half-edge at the root that the traversal follows first.
+    ///     Defaults to None.
+    ///
+    /// Returns
+    /// -------
+    /// TraversalTree
+    ///     The traversal tree over the reachable part of the selection.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the root is not part of the selection, `include` is dangling or not incident to
+    ///     the root (or the root is an isolated node), `subgraph` is a live selection of a
+    ///     different graph, or a live `Node` view belongs to another graph.
+    /// IndexError
+    ///     If `include` is out of range.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created, or if a `Node`
+    ///     view is stale after a topology transformation of its graph.
     #[pyo3(
         name = "depth_first_traverse",
         signature = (root, *, subgraph=None, include=None)
@@ -1890,6 +2601,36 @@ impl PyGraph {
         Self::depth_first_traverse(slf, py, root, subgraph, include)
     }
 
+    /// Build a breadth-first traversal tree from a root node.
+    ///
+    /// Parameters
+    /// ----------
+    /// root : Node, int, or str
+    ///     Root node, as a live view, index or name; it must belong to the selection.
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    /// include : int or None, optional
+    ///     Index of an internal half-edge at the root that the traversal follows first.
+    ///     Defaults to None.
+    ///
+    /// Returns
+    /// -------
+    /// TraversalTree
+    ///     The traversal tree over the reachable part of the selection.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the root is not part of the selection, `include` is dangling or not incident to
+    ///     the root (or the root is an isolated node), `subgraph` is a live selection of a
+    ///     different graph, or a live `Node` view belongs to another graph.
+    /// IndexError
+    ///     If `include` is out of range.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created, or if a `Node`
+    ///     view is stale after a topology transformation of its graph.
     #[pyo3(
         name = "breadth_first_traverse",
         signature = (root, *, subgraph=None, include=None)
@@ -1905,6 +2646,28 @@ impl PyGraph {
         Self::breadth_first_traverse(slf, py, root, subgraph, include)
     }
 
+    /// Select the half-edges of a selection that lie on no cycle within it.
+    ///
+    /// Dangling half-edges lie on no cycle and are therefore included.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph
+    ///     The bridge half-edges.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "bridges", signature = (subgraph=None))]
     fn py_bridges(
         slf: Py<PyGraph>,
@@ -1914,6 +2677,28 @@ impl PyGraph {
         Self::bridges(slf, py, subgraph)
     }
 
+    /// Compute a cycle basis of a selection from depth-first spanning trees.
+    ///
+    /// Each non-tree internal edge closes one fundamental cycle with the tree.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    ///
+    /// Returns
+    /// -------
+    /// tuple[list[Cycle], Subgraph]
+    ///     The basis cycles and the spanning forest that defines them.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "cycle_basis", signature = (subgraph=None))]
     fn py_cycle_basis(
         slf: Py<PyGraph>,
@@ -1923,6 +2708,28 @@ impl PyGraph {
         Self::cycle_basis(slf, py, subgraph)
     }
 
+    /// Enumerate every spanning forest of a selection.
+    ///
+    /// Each forest also records the selection's isolated nodes.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    ///
+    /// Returns
+    /// -------
+    /// list[Subgraph]
+    ///     One selection per spanning forest.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "all_spanning_forests", signature = (subgraph=None))]
     fn py_all_spanning_forests(
         slf: Py<PyGraph>,
@@ -1935,6 +2742,33 @@ impl PyGraph {
     /// Enumerate inclusion-minimal cutsets with an inclusive boundary-size range.
     ///
     /// Bounds default to `[1, unbounded]`; `min_size=0` is rejected because a bond is non-empty.
+    ///
+    /// A bond is returned as the boundary half-edges of one side of the cut, and its size is
+    /// the number of those half-edges. Results are sorted by their half-edge indices.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    /// min_size : int or None, optional
+    ///     Smallest accepted bond size. Defaults to None, meaning 1.
+    /// max_size : int or None, optional
+    ///     Largest accepted bond size. Defaults to None, meaning unbounded.
+    ///
+    /// Returns
+    /// -------
+    /// list[Subgraph]
+    ///     The bonds within the size range.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `min_size` is 0, exceeds `max_size`, or `subgraph` is a live selection of a
+    ///     different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(
         name = "all_bonds",
         signature = (*, subgraph=None, min_size=None, max_size=None)
@@ -1949,7 +2783,34 @@ impl PyGraph {
         Self::all_bonds(slf, py, subgraph, min_size, max_size)
     }
 
-    /// Find one native inclusion-minimal cutset within an inclusive size range.
+    /// Find one inclusion-minimal cutset within an inclusive size range.
+    ///
+    /// The bond is returned as in `all_bonds()`; which bond is found depends on the search
+    /// order.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    /// min_size : int or None, optional
+    ///     Smallest accepted bond size. Defaults to None, meaning 1.
+    /// max_size : int or None, optional
+    ///     Largest accepted bond size. Defaults to None, meaning unbounded.
+    ///
+    /// Returns
+    /// -------
+    /// Subgraph or None
+    ///     One bond within the size range, or None if none exists.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `min_size` is 0, exceeds `max_size`, or `subgraph` is a live selection of a
+    ///     different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(
         name = "find_bond",
         signature = (*, subgraph=None, min_size=None, max_size=None)
@@ -1968,6 +2829,29 @@ impl PyGraph {
     ///
     /// `max_results` bounds all non-empty combinations of a cycle basis, not only
     /// the combinations that ultimately form circuits.
+    ///
+    /// Parameters
+    /// ----------
+    /// max_results : int
+    ///     Upper bound on `2**r - 1`, the number of candidate combinations for cycle-space
+    ///     rank `r`.
+    /// subgraph : Subgraph or None, optional
+    ///     Restrict the computation to this selection of the graph at its current revision.
+    ///     Defaults to None, the whole graph.
+    ///
+    /// Returns
+    /// -------
+    /// list[Cycle]
+    ///     Every circuit (simple cycle) of the selection.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the candidate count exceeds `max_results` or is not representable, or `subgraph`
+    ///     is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(
         name = "all_cycles",
         signature = (*, max_results, subgraph=None)
@@ -1982,6 +2866,29 @@ impl PyGraph {
     }
 
     /// Enumerate tadpole components after identifying a non-empty terminal node set.
+    ///
+    /// After identifying the terminals into one node, each tadpole is a bridge-separated
+    /// component of cycles that does not touch the identified node. Its selection also contains
+    /// every edge incident to its nodes. Results are sorted by their half-edge indices.
+    ///
+    /// Parameters
+    /// ----------
+    /// externals : typing.Sequence[Node | int | str]
+    ///     Distinct terminal nodes, as live views, indices or names, each with at least one
+    ///     incident half-edge.
+    ///
+    /// Returns
+    /// -------
+    /// list[Subgraph]
+    ///     One selection per tadpole.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `externals` is empty, repeats a node, contains a node without incident
+    ///     half-edges, or a live `Node` view belongs to another graph.
+    /// ReferenceError
+    ///     If a `Node` view is stale after a topology transformation of its graph.
     #[pyo3(name = "tadpoles", signature = (externals))]
     fn py_tadpoles(
         slf: Py<PyGraph>,
@@ -1992,11 +2899,36 @@ impl PyGraph {
         Self::tadpoles(slf, py, externals)
     }
 
-    /// Enumerate all native separating partitions between two disjoint, non-empty node groups.
+    /// Enumerate all separating partitions between two disjoint, non-empty node groups.
     ///
     /// Returns an empty list if no terminal-rooted partition exists (for example, when the graph
     /// contains live isolated nodes or components disconnected from both terminal groups).
     /// Disconnected terminal-rooted components yield a partition with an empty boundary.
+    ///
+    /// Results are sorted by the half-edge indices of the source side, boundary and target
+    /// side.
+    ///
+    /// Parameters
+    /// ----------
+    /// source : typing.Sequence[int | str]
+    ///     Indices or names of the source-side terminal nodes.
+    /// target : typing.Sequence[int | str]
+    ///     Indices or names of the target-side terminal nodes.
+    ///
+    /// Returns
+    /// -------
+    /// list[CutPartition]
+    ///     The separating partitions.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If a group is empty, the groups overlap, a terminal has no incident half-edge, or a
+    ///     group has no boundary half-edge.
+    /// IndexError
+    ///     If a node index is out of range.
+    /// KeyError
+    ///     If a name matches no node.
     #[pyo3(name = "all_cuts", signature = (source, target))]
     fn py_all_cuts(
         slf: Py<PyGraph>,
@@ -2010,6 +2942,25 @@ impl PyGraph {
     }
 
     /// Append one declarative node and return its fresh live view.
+    ///
+    /// The node receives the next node index, the spec's data by identity and a copy of its
+    /// drawing metadata. Existing element views stay valid; subgraphs and other topology results
+    /// become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// spec : NodeSpec
+    ///     Node description returned by `node()`.
+    ///
+    /// Returns
+    /// -------
+    /// Node
+    ///     Live view of the new node.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the spec's name is already used by a node of this graph.
     #[pyo3(name = "add_node", signature = (spec))]
     fn py_add_node(
         slf: Py<PyGraph>,
@@ -2020,6 +2971,35 @@ impl PyGraph {
     }
 
     /// Append one declarative internal or dangling edge and return its fresh live view.
+    ///
+    /// The edge receives the next edge index, the spec's data by identity and copies of its
+    /// drawing metadata. Endpoint targets resolve against this graph: live `Node` views of
+    /// this graph, named `NodeSpec`s by name, node indices and node names. Existing element views
+    /// stay valid; subgraphs and other topology results become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// spec : EdgeSpec
+    ///     Edge description returned by `edge()`.
+    ///
+    /// Returns
+    /// -------
+    /// Edge
+    ///     Live view of the new edge.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the spec's name is already used by an edge of this graph, a live `Node` endpoint
+    ///     view belongs to another graph, or both endpoints have the same flow.
+    /// TypeError
+    ///     If an endpoint is an unnamed `NodeSpec` or has an unsupported type.
+    /// KeyError
+    ///     If an endpoint name matches no node.
+    /// IndexError
+    ///     If an endpoint index is out of range.
+    /// ReferenceError
+    ///     If a `Node` endpoint view is stale after a topology transformation of its graph.
     #[pyo3(name = "add_edge", signature = (spec))]
     fn py_add_edge(
         slf: Py<PyGraph>,
@@ -2030,6 +3010,39 @@ impl PyGraph {
     }
 
     /// Split a paired edge at one half-edge, preserving the opposite edge value.
+    ///
+    /// Both half-edges become dangling and keep their flows. The half-edge `at` gets a new
+    /// edge built from `replacement`, while the opposite half-edge keeps the original edge's
+    /// data, name, drawing and orientation. Existing element views and topology results of this
+    /// graph become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// at : HalfEdge or int
+    ///     Half-edge (live view of this graph, or index) that receives the new edge.
+    /// replacement : EdgeValue
+    ///     Data and drawing metadata for the new edge; data is stored by identity and drawing
+    ///     metadata is copied.
+    /// name : str or None, optional
+    ///     Unique name of the new edge. Defaults to None.
+    /// orientation : Orientation, optional
+    ///     Orientation of the new edge. Defaults to `Orientation.Default`.
+    ///
+    /// Returns
+    /// -------
+    /// tuple[Edge, Edge]
+    ///     Live views of the new edge at `at` and of the original edge at the opposite
+    ///     half-edge.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `at` is a dangling half-edge, `name` duplicates an edge name, or a live
+    ///     `HalfEdge` view belongs to another graph.
+    /// IndexError
+    ///     If the half-edge index is out of range.
+    /// ReferenceError
+    ///     If a `HalfEdge` view is stale after a topology transformation of its graph.
     #[pyo3(
         name = "split_edge",
         signature = (at, replacement, *, name=None, orientation=PyOrientation::Default)
@@ -2046,6 +3059,39 @@ impl PyGraph {
     }
 
     /// Connect two dangling half-edges; the first becomes the source endpoint.
+    ///
+    /// The two dangling edges are replaced by one internal edge built from `replacement`; the
+    /// data of the replaced dangling edges is discarded. Existing element views and topology
+    /// results of this graph become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// source : HalfEdge or int
+    ///     Dangling half-edge (live view of this graph, or index) that becomes the source.
+    /// sink : HalfEdge or int
+    ///     A different dangling half-edge that becomes the sink.
+    /// replacement : EdgeValue
+    ///     Data and drawing metadata for the connected edge; data is stored by identity and
+    ///     drawing metadata is copied.
+    /// name : str or None, optional
+    ///     Unique name of the connected edge. Defaults to None.
+    /// orientation : Orientation, optional
+    ///     Orientation of the connected edge. Defaults to `Orientation.Default`.
+    ///
+    /// Returns
+    /// -------
+    /// Edge
+    ///     Live view of the connected edge.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If both arguments name the same half-edge, either half-edge is not dangling, `name`
+    ///     duplicates an edge name, or a live `HalfEdge` view belongs to another graph.
+    /// IndexError
+    ///     If a half-edge index is out of range.
+    /// ReferenceError
+    ///     If a `HalfEdge` view is stale after a topology transformation of its graph.
     #[pyo3(
         name = "connect",
         signature = (source, sink, replacement, *, name=None, orientation=PyOrientation::Default)
@@ -2063,24 +3109,111 @@ impl PyGraph {
     }
 
     /// Copy a structural subgraph into an independent graph.
+    ///
+    /// The copy contains the touched nodes and selected half-edges; an edge with only one
+    /// selected half-edge becomes dangling. Payloads are shared by identity, drawing metadata is
+    /// copied, and the graph's name, global data, codec and render settings are carried over.
+    /// This graph is unchanged.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph
+    ///     Selection of this graph at its current revision.
+    ///
+    /// Returns
+    /// -------
+    /// Graph
+    ///     The independent copy.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "concretize", signature = (subgraph))]
     fn py_concretize(slf: Py<PyGraph>, py: Python<'_>, subgraph: &PySubgraph) -> PyResult<PyGraph> {
         Self::concretize(slf, py, subgraph)
     }
 
     /// Remove a structural subgraph and return it as an independent graph.
+    ///
+    /// The returned graph is built as by `concretize()` and carries this graph's name, global
+    /// data, codec and render settings. An empty selection returns an empty graph and leaves
+    /// this graph untouched; otherwise existing element views and topology results of this graph
+    /// become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph
+    ///     Selection of this graph at its current revision.
+    ///
+    /// Returns
+    /// -------
+    /// Graph
+    ///     The removed part.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "extract", signature = (subgraph))]
     fn py_extract(slf: Py<PyGraph>, py: Python<'_>, subgraph: &PySubgraph) -> PyResult<PyGraph> {
         Self::extract(slf, py, subgraph)
     }
 
     /// Delete a structural subgraph.
+    ///
+    /// Selected half-edges and selected isolated nodes are removed. An empty selection leaves
+    /// the graph untouched; otherwise existing element views and topology results of this graph
+    /// become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph
+    ///     Selection of this graph at its current revision.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `subgraph` is a live selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(name = "delete", signature = (subgraph))]
     fn py_delete(slf: Py<PyGraph>, py: Python<'_>, subgraph: &PySubgraph) -> PyResult<()> {
         Self::delete(slf, py, subgraph)
     }
 
     /// Contract a non-empty subgraph into one replacement node.
+    ///
+    /// The selected nodes and half-edges are replaced by a single node built from
+    /// `replacement`; half-edges leaving the selection attach to it. A selection with no
+    /// half-edge leaving it is deleted and the replacement node is added separately.
+    /// Existing element views and topology results of this graph become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// subgraph : Subgraph
+    ///     Selection of this graph at its current revision.
+    /// replacement : NodeValue
+    ///     Data and drawing metadata for the new node; data is stored by identity and drawing
+    ///     metadata is copied.
+    /// name : str or None, optional
+    ///     Unique name of the new node. Defaults to None.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the selection is empty, `name` duplicates a node name, or `subgraph` is a live
+    ///     selection of a different graph.
+    /// ReferenceError
+    ///     If `subgraph` is stale because its graph was cleared or its topology changed (for
+    ///     example by a mutation or `set_orientation`) after it was created.
     #[pyo3(
         name = "contract",
         signature = (subgraph, replacement, *, name=None)
@@ -2096,18 +3229,83 @@ impl PyGraph {
     }
 
     /// Append another graph without matching dangling half-edges.
+    ///
+    /// The result contains this graph's elements followed by copies of `other`'s, with indices
+    /// of `other`'s elements shifted accordingly. It keeps this graph's name, global data,
+    /// codec and render settings. Neither input is changed.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Graph
+    ///     Graph whose elements are appended.
+    ///
+    /// Returns
+    /// -------
+    /// Graph
+    ///     The combined graph.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If node or edge names collide between the two graphs.
     #[pyo3(name = "append", signature = (other))]
     fn py_append(slf: Py<PyGraph>, py: Python<'_>, other: Py<PyGraph>) -> PyResult<PyGraph> {
         Self::append(slf, py, other)
     }
 
     /// Append another graph in place without matching dangling half-edges.
+    ///
+    /// Copies of `other`'s elements are added after this graph's elements; `other` is
+    /// unchanged. Existing element views and topology results of this graph become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Graph
+    ///     Graph whose elements are appended.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If node or edge names collide between the two graphs.
     #[pyo3(name = "append_mut", signature = (other))]
     fn py_append_mut(slf: Py<PyGraph>, py: Python<'_>, other: Py<PyGraph>) -> PyResult<()> {
         Self::append_mut(slf, py, other)
     }
 
     /// Join dangling half-edges selected by Python callbacks.
+    ///
+    /// Dangling half-edges of this graph are visited in index order and paired with the first
+    /// dangling half-edge of `other` that `matching` accepts; each matched pair becomes one
+    /// internal edge described by `merge`. Unmatched dangling half-edges remain dangling. The
+    /// callbacks receive live views into the unchanged input graphs.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Graph
+    ///     Graph whose elements are joined after this graph's elements; it is not changed.
+    /// matching : typing.Callable[[HalfEdge, HalfEdge], bool]
+    ///     Called with a dangling half-edge of this graph and one of `other`; returns whether
+    ///     they should be connected.
+    /// merge : typing.Callable[[HalfEdge, HalfEdge], tuple]
+    ///     Called with each matched pair; returns the flow of this graph's half-edge in the new
+    ///     edge (`Flow.Source` makes it the source), the new edge's orientation and name, and an
+    ///     `EdgeValue` with its data and drawing metadata.
+    ///
+    /// Returns
+    /// -------
+    /// Graph
+    ///     The joined graph, keeping this graph's name, global data, codec and render
+    ///     settings.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If `matching` does not return a bool, or `merge` does not return a
+    ///     `(Flow, Orientation, str | None, EdgeValue)` tuple.
+    /// ValueError
+    ///     If node or edge names collide in the joined graph.
+    /// ReferenceError
+    ///     If a callback changes the topology of either input graph.
     #[pyo3(name = "join", signature = (other, *, matching, merge))]
     fn py_join(
         slf: Py<PyGraph>,
@@ -2122,6 +3320,34 @@ impl PyGraph {
     }
 
     /// Join another graph in place while leaving the other graph unchanged.
+    ///
+    /// Dangling half-edges of this graph are visited in index order and paired with the first
+    /// dangling half-edge of `other` that `matching` accepts; each matched pair becomes one
+    /// internal edge described by `merge`. Unmatched dangling half-edges remain dangling. The
+    /// callbacks receive live views into the input graphs before the join. Existing element
+    /// views and topology results of this graph become stale.
+    ///
+    /// Parameters
+    /// ----------
+    /// other : Graph
+    ///     Graph whose elements are joined after this graph's elements; it is not changed.
+    /// matching : typing.Callable[[HalfEdge, HalfEdge], bool]
+    ///     Called with a dangling half-edge of this graph and one of `other`; returns whether
+    ///     they should be connected.
+    /// merge : typing.Callable[[HalfEdge, HalfEdge], tuple]
+    ///     Called with each matched pair; returns the flow of this graph's half-edge in the new
+    ///     edge (`Flow.Source` makes it the source), the new edge's orientation and name, and an
+    ///     `EdgeValue` with its data and drawing metadata.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If `matching` does not return a bool, or `merge` does not return a
+    ///     `(Flow, Orientation, str | None, EdgeValue)` tuple.
+    /// ValueError
+    ///     If node or edge names collide in the joined graph.
+    /// ReferenceError
+    ///     If a callback changes the topology of either input graph.
     #[pyo3(name = "join_mut", signature = (other, *, matching, merge))]
     fn py_join_mut(
         slf: Py<PyGraph>,
@@ -2364,7 +3590,7 @@ impl PyEdgeSpec {
     }
 }
 
-/// Build a graph from declarative node and edge specs.
+#[doc = build_function_doc!()]
 #[cfg_attr(
     feature = "python-stubs",
     pyo3_stub_gen::derive::gen_stub_pyfunction(
@@ -2373,7 +3599,6 @@ impl PyEdgeSpec {
     import typing
 
     def build(*items: _GraphItem, name: _OptionalString = None, global_data: _OptionalGlobalData = None, codec: _OptionalDotCodec = None, render_config: _OptionalRenderSettings = None) -> Graph:
-        """Build a graph from declarative node and edge specs."""
         ...
 "#
     )

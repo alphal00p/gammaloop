@@ -4,12 +4,18 @@ use crate::representations::{ColorAdjoint, ColorFundamental};
 use crate::test_support;
 use crate::{color_f, color_t, gamma};
 use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::PartialStructureExt;
 use spenso::structure::representation::{Minkowski, RepName};
+use spenso::structure::slot::{IsAbstractSlot, Slot};
 use spenso::{chain, dind, g, mink, p, q, tensor_symbol, trace};
 use std::array;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
+use symbolica::atom::{
+    Atom, AtomCore, AtomView, FunctionBuilder, NamespacedSymbol, Symbol, SymbolAttribute,
+    SymbolBuilder,
+};
 use symbolica::{function, parse_lit, symbol};
 
 #[test]
@@ -2158,4 +2164,559 @@ fn color_metric_sum_factors_collect_their_indexed_coefficients() {
         assert_eq!(result.reduction_status(), ReductionStatus::Complete);
         assert_eq!(result.simplify_algebra(&settings).unwrap(), result);
     }
+}
+
+/// Factor collection changes the form of a reduced result, not the tensor: the
+/// collected result equals the factor-collected uncollected reduction, keeps
+/// the interface and completion status, and a rerun neither expands it nor
+/// reports more work.
+#[test]
+fn collected_factors_present_the_same_reduced_tensor() {
+    let reps = crate::test_support::test_initialize();
+    let (mu, nu) = (mink!(4, 99981), mink!(4, 99982));
+    let (x, y) = (
+        parse_lit!(collected_factors_x),
+        parse_lit!(collected_factors_y),
+    );
+    let compact = reps.mink4.to_symbolic([]);
+    let pair = trace!(reps.bis4.to_symbolic([]); [gamma!(&mu), gamma!(&nu)]);
+    for (expression, contract, expected) in [
+        // Tr(γ^μ γ^ν) (x + y) p_ν q_μ = 4 (x + y) p·q.
+        (
+            &pair * (&x * p!(&nu) + &y * p!(&nu)) * q!(&mu),
+            AlgebraContraction::Dots,
+            Atom::num(4) * (&x + &y) * function!(SPENSO_TAG.dot, p!(&compact), q!(&compact)),
+        ),
+        // Coefficient collection groups equal tensor structures; across the
+        // open structures of Tr(γ^μ γ^ν) x (p_ν + q_ν) = 4 x (p^μ + q^μ) only
+        // factor collection extracts x.
+        (
+            &pair * (&x * p!(&nu) + &x * q!(&nu)),
+            AlgebraContraction::Fully,
+            Atom::num(4) * &x * (p!(&mu) + q!(&mu)),
+        ),
+    ] {
+        let source = SymbolicTensor::infer(expression).unwrap();
+        let uncollected_settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default()),
+            contract,
+            ..Default::default()
+        };
+        let settings = AlgebraSettings {
+            collect_factors: true,
+            ..uncollected_settings.clone()
+        };
+        let uncollected = source.simplify_algebra(&uncollected_settings).unwrap();
+        let collected = source.simplify_algebra(&settings).unwrap();
+        assert_ne!(collected.expression, uncollected.expression);
+        assert_eq!(
+            collected.expression,
+            uncollected.expression.collect_factors()
+        );
+        assert_eq!(collected.expression, expected);
+        assert_eq!(
+            (&collected.expression - &uncollected.expression).expand(),
+            Atom::Zero
+        );
+        assert_eq!(collected.structure, source.structure);
+        assert_eq!(collected.structure, uncollected.structure);
+        assert_eq!(collected.reduction_status(), ReductionStatus::Complete);
+        assert!(collected.contraction_complete());
+
+        let rerun = collected.simplify_algebra(&settings).unwrap();
+        assert_eq!(rerun.expression, collected.expression);
+        assert_eq!(rerun.reduction_status(), ReductionStatus::Complete);
+        assert_eq!(
+            uncollected.simplify_algebra(&settings).unwrap().expression,
+            collected.expression
+        );
+        assert_eq!(
+            collected.contract(Default::default()).unwrap().expression,
+            collected.expression
+        );
+    }
+}
+
+/// A reduction to zero stays zero under factor collection, with its interface.
+#[test]
+fn collected_factors_keep_a_zero_result_and_its_interface() {
+    let reps = crate::test_support::test_initialize();
+    let mu = mink!(4, 99971);
+    let source = SymbolicTensor::infer(
+        trace!(reps.bis4.to_symbolic([]); [gamma!(&mu)])
+            * parse_lit!(collected_zero_x + collected_zero_y),
+    )
+    .unwrap();
+    let settings = AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default()),
+        collect_factors: true,
+        ..Default::default()
+    };
+    let collected = source.simplify_algebra(&settings).unwrap();
+    assert!(collected.expression.is_zero());
+    assert_eq!(collected.structure, source.structure);
+    assert_eq!(collected.reduction_status(), ReductionStatus::Complete);
+    let rerun = collected.simplify_algebra(&settings).unwrap();
+    assert!(rerun.expression.is_zero());
+    assert_eq!(rerun.reduction_status(), ReductionStatus::Complete);
+}
+
+/// Factor collection does not complete a bounded reduction: a reducible trace
+/// capped by `max_passes = 0` stays capped on a rerun under the same budget,
+/// and an unbounded request still completes it.
+#[test]
+fn collected_factors_keep_a_capped_result_capped_on_rerun() {
+    let reps = crate::test_support::test_initialize();
+    let (mu, nu) = (mink!(4, 99951), mink!(4, 99952));
+    let (x, y) = (
+        parse_lit!(collected_capped_x),
+        parse_lit!(collected_capped_y),
+    );
+    let pair = trace!(reps.bis4.to_symbolic([]); [gamma!(&mu), gamma!(&nu)]);
+    let source = SymbolicTensor::infer(&pair * (&x * p!(&nu) + &y * p!(&nu)) * q!(&mu)).unwrap();
+    let settings = AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default()),
+        contract: AlgebraContraction::Dots,
+        collect_factors: true,
+        max_passes: Some(0),
+        ..Default::default()
+    };
+    let capped = source.simplify_algebra(&settings).unwrap();
+    assert_eq!(capped.reduction_status(), ReductionStatus::Capped);
+    let rerun = capped.simplify_algebra(&settings).unwrap();
+    assert_eq!(rerun.reduction_status(), ReductionStatus::Capped);
+    assert_eq!(rerun.expression, capped.expression);
+    let compact = reps.mink4.to_symbolic([]);
+    let complete = rerun
+        .simplify_algebra(&AlgebraSettings {
+            max_passes: None,
+            ..settings
+        })
+        .unwrap();
+    assert_eq!(complete.reduction_status(), ReductionStatus::Complete);
+    assert_eq!(
+        complete.expression,
+        Atom::num(4) * (&x + &y) * function!(SPENSO_TAG.dot, p!(&compact), q!(&compact))
+    );
+}
+
+/// Factor collection keeps each binding scope. A sum's closed pair which an
+/// enclosing factor also writes takes a fresh dummy before collection pulls it
+/// out of the sum, so no product writes an index three times, and a
+/// tensor-bearing power stays whole instead of raising each base factor.
+#[test]
+fn collected_factors_keep_private_dummies_scoped() {
+    test_support::test_initialize();
+    let i = mink!(4, 99961);
+    let [v, a, b, c, d] = [
+        tensor_symbol!("collected_private_dummies::V"),
+        tensor_symbol!("collected_private_dummies::A"),
+        tensor_symbol!("collected_private_dummies::B"),
+        tensor_symbol!("collected_private_dummies::C"),
+        tensor_symbol!("collected_private_dummies::D"),
+    ];
+    let [x, y, z, w] = [
+        parse_lit!(collected_private_dummies_x),
+        parse_lit!(collected_private_dummies_y),
+        parse_lit!(collected_private_dummies_z),
+        parse_lit!(collected_private_dummies_w),
+    ];
+    let pair = |left, right| function!(left, &i) * function!(right, &i);
+    let summed = |left, right, first: &Atom, second: &Atom| {
+        first * pair(left, right) + second * pair(left, right)
+    };
+
+    // V_i (x A_i B_i + y A_i B_i) = (x + y) V_i A_j B_j, keeping V's free port i.
+    let (source, collected) = collected_uncontracted(function!(v, &i) * summed(a, b, &x, &y));
+    assert_eq!(collected.rank(), 1);
+    let fresh = written_indices(&collected.expression)
+        .into_iter()
+        .find(|&index| index != slot_index(&i))
+        .expect("the collected pair takes a fresh dummy");
+    let j = reps_slot(&i, fresh);
+    assert_eq!(
+        collected.expression,
+        (&x + &y) * function!(v, &i) * function!(a, &j) * function!(b, &j)
+    );
+    assert_ne!(collected.expression, source.expression);
+
+    // Two sums which both bind i privately keep apart once collected.
+    let (_, collected) = collected_uncontracted(summed(a, b, &x, &y) * summed(c, d, &z, &w));
+    assert!(collected.is_scalar());
+    assert_eq!(written_indices(&collected.expression).len(), 2);
+
+    // A power of the sum stays whole: collection would square A and B
+    // separately, contracting each with itself.
+    let (source, collected) = collected_uncontracted(summed(a, b, &x, &y).pow(2));
+    assert_eq!(collected.expression, source.expression);
+}
+
+/// A bare scalar slot which every term of a sum writes moves out beside the
+/// enclosing factors and keeps its name, so the pair which they contract under
+/// that name takes a fresh dummy: with `b = mink(4, i)`,
+/// `A_i B_i (b C_j D_j + b E_j F_j)` collects to `b A_k B_k (C_j D_j + E_j F_j)`.
+#[test]
+fn collected_factors_freshen_a_pair_beside_a_bare_scalar_slot() {
+    test_support::test_initialize();
+    let (i, j) = (mink!(4, 99941), mink!(4, 99942));
+    let [a, b, c, d, e, f] = [
+        tensor_symbol!("collected_bare_slot::A"),
+        tensor_symbol!("collected_bare_slot::B"),
+        tensor_symbol!("collected_bare_slot::C"),
+        tensor_symbol!("collected_bare_slot::D"),
+        tensor_symbol!("collected_bare_slot::E"),
+        tensor_symbol!("collected_bare_slot::F"),
+    ];
+    let pair = |left, right, index: &Atom| function!(left, index) * function!(right, index);
+    let bare = &i;
+    let (source, collected) =
+        collected_uncontracted(pair(a, b, &i) * (bare * pair(c, d, &j) + bare * pair(e, f, &j)));
+    assert_ne!(collected.expression, source.expression);
+    let fresh = written_indices(&collected.expression)
+        .into_iter()
+        .find(|&index| index != slot_index(&i) && index != slot_index(&j))
+        .expect("the pair beside the bare slot takes a fresh dummy");
+    let k = reps_slot(&i, fresh);
+    assert_eq!(
+        collected.expression,
+        bare * pair(a, b, &k) * (pair(c, d, &j) + pair(e, f, &j))
+    );
+}
+
+/// Equal tensor powers are one common factor: `x P_i^2 + y P_i^2` collects to
+/// `(x + y) P_i^2`, also beside an enclosing factor which writes `i`. A power of
+/// a sum stays whole, and two equal powers which collection joins in one
+/// product keep apart dummies instead of restoring as `P_i^4`.
+#[test]
+fn collected_factors_share_equal_tensor_powers() {
+    test_support::test_initialize();
+    let i = mink!(4, 99931);
+    let [p, v, a, b] = [
+        tensor_symbol!("collected_tensor_powers::P"),
+        tensor_symbol!("collected_tensor_powers::V"),
+        tensor_symbol!("collected_tensor_powers::A"),
+        tensor_symbol!("collected_tensor_powers::B"),
+    ];
+    let [x, y, z, w] = [
+        parse_lit!(collected_tensor_powers_x),
+        parse_lit!(collected_tensor_powers_y),
+        parse_lit!(collected_tensor_powers_z),
+        parse_lit!(collected_tensor_powers_w),
+    ];
+    let square = function!(p, &i).pow(2);
+    let summed = |factor: &Atom, first: &Atom, second: &Atom| first * factor + second * factor;
+
+    // x P_i^2 + y P_i^2 = (x + y) P_i^2.
+    let (_, collected) = collected_uncontracted(summed(&square, &x, &y));
+    assert!(collected.is_scalar());
+    assert_eq!(collected.expression, (&x + &y) * &square);
+
+    // V_i (x P_i^2 + y P_i^2) = (x + y) V_i P_j^2: the power's pair is a
+    // private dummy apart from V's free port i.
+    let (source, collected) = collected_uncontracted(function!(v, &i) * summed(&square, &x, &y));
+    assert_eq!(collected.rank(), 1);
+    let fresh = written_indices(&collected.expression)
+        .into_iter()
+        .find(|&index| index != slot_index(&i))
+        .expect("the power's pair is a dummy apart from the free port");
+    let j = reps_slot(&i, fresh);
+    assert_eq!(
+        collected.expression,
+        (&x + &y) * function!(v, &i) * function!(p, &j).pow(2),
+        "{source}"
+    );
+
+    // A power of a sum stays whole, and equal such powers are still collected:
+    // z S^2 + w S^2 = (z + w) S^2 with S = x A_i B_i + y A_i B_i.
+    let sum = summed(&(function!(a, &i) * function!(b, &i)), &x, &y);
+    let (source, collected) = collected_uncontracted(sum.pow(2));
+    assert_eq!(collected.expression, source.expression);
+    let (_, collected) = collected_uncontracted(summed(&sum.pow(2), &z, &w));
+    assert_eq!(collected.expression, (&z + &w) * sum.pow(2));
+
+    // Collection joins equal powers of a sum and of an enclosing factor, or of
+    // two sums, in one product. Each sum's pair takes a fresh dummy first, so
+    // the product is (P·P)^2 = P_i^2 P_j^2, not P_i^4, which writes i four
+    // times.
+    for (expression, coefficient) in [
+        (&square * summed(&square, &x, &y), &x + &y),
+        (
+            summed(&square, &x, &y) * summed(&square, &z, &w),
+            (&x + &y) * (&z + &w),
+        ),
+    ] {
+        let (source, collected) = collected_uncontracted(expression);
+        let fresh = written_indices(&collected.expression)
+            .into_iter()
+            .find(|&index| index != slot_index(&i))
+            .expect("one power takes a fresh dummy");
+        assert_eq!(
+            collected.expression,
+            coefficient * &square * function!(p, &reps_slot(&i, fresh)).pow(2),
+            "{source}"
+        );
+    }
+}
+
+/// Collection keeps function arguments opaque: a tensor power inside the
+/// argument of a scalar function is not rebuilt around a placeholder, which
+/// would rerun the function's normalization callback. With a callback which
+/// zeroes a function argument, `F(P_i^2)` stays `F(P_i^2)`, and equal such
+/// factors are still collected.
+#[test]
+fn collected_factors_keep_function_arguments_opaque() {
+    test_support::test_initialize();
+    let i = mink!(4, 99911);
+    let p = tensor_symbol!("collected_opaque_argument::P");
+    let opaque = SymbolBuilder::new(NamespacedSymbol::parse("collected_opaque_argument::F"))
+        .with_normalization_function(|view, out| {
+            if let AtomView::Fun(function) = view
+                && function.iter().any(|arg| matches!(arg, AtomView::Fun(_)))
+            {
+                **out = Atom::Zero;
+            }
+        })
+        .build()
+        .unwrap();
+    let [x, y] = [
+        parse_lit!(collected_opaque_argument_x),
+        parse_lit!(collected_opaque_argument_y),
+    ];
+    let wrapped = function!(opaque, function!(p, &i).pow(2));
+    assert!(!wrapped.is_zero());
+
+    let source = SymbolicTensor::infer(wrapped.clone()).unwrap();
+    assert_eq!(source.with_collected_factors().unwrap().expression, wrapped);
+    let (_, collected) = collected_uncontracted(wrapped.clone());
+    assert_eq!(collected.expression, wrapped);
+
+    let summed = &x * &wrapped + &y * &wrapped;
+    let source = SymbolicTensor::infer(summed.clone()).unwrap();
+    assert_eq!(
+        source.with_collected_factors().unwrap().expression,
+        (&x + &y) * &wrapped
+    );
+    let (_, collected) = collected_uncontracted(summed);
+    assert_eq!(collected.expression, (&x + &y) * &wrapped);
+}
+
+/// A placeholder head which another owner registered with a normalization
+/// callback is skipped: the attribute-free builder accepts its callback, which
+/// would rewrite every placeholder. With `idenso::expansion_selector_0`
+/// zeroing each of its calls, `P_i^2` stays whole and `x P_i^2 + y P_i^2`
+/// still collects to `(x + y) P_i^2`.
+#[test]
+fn collected_factors_skip_a_placeholder_head_with_a_callback() {
+    test_support::test_initialize();
+    let i = mink!(4, 99901);
+    let p = tensor_symbol!("collected_tainted_carrier::P");
+    let [x, y] = [
+        parse_lit!(collected_tainted_carrier_x),
+        parse_lit!(collected_tainted_carrier_y),
+    ];
+    // Nextest runs each test in its own process, so the first candidate is
+    // still free here. A runner sharing the process may already have built it
+    // plainly; then it cannot be tainted, and only the collection is checked.
+    let tainted = SymbolBuilder::new(NamespacedSymbol::parse("idenso::expansion_selector_0"))
+        .with_attributes(Vec::<SymbolAttribute>::new())
+        .with_normalization_function(|_, out| **out = Atom::Zero)
+        .build();
+    if let Ok(tainted) = tainted {
+        assert!(
+            FunctionBuilder::new(tainted)
+                .add_arg(Atom::num(0))
+                .finish()
+                .is_zero()
+        );
+    }
+
+    let square = function!(p, &i).pow(2);
+    let source = SymbolicTensor::infer(square.clone()).unwrap();
+    assert_eq!(source.with_collected_factors().unwrap().expression, square);
+    let (_, collected) = collected_uncontracted(square.clone());
+    assert_eq!(collected.expression, square);
+
+    let summed = &x * &square + &y * &square;
+    let source = SymbolicTensor::infer(summed.clone()).unwrap();
+    assert_eq!(
+        source.with_collected_factors().unwrap().expression,
+        (&x + &y) * &square
+    );
+    let (_, collected) = collected_uncontracted(summed);
+    assert_eq!(collected.expression, (&x + &y) * &square);
+}
+
+/// Collection keeps the facts of a mixed-owner product. Two sums close a
+/// private `rho` pair inside self-loops, claimed by one producer beside a
+/// neighbour of another, so the product records per-slot owners. Collecting
+/// renames one of the two pairs: each renamed self-loop keeps its raw ports
+/// and the producer owner, and a later pair of the renamed dummy, claimed by a
+/// third producer, keeps its own scope.
+#[test]
+fn collected_factors_keep_producer_owners_and_renamed_self_loop_facts() {
+    test_support::test_initialize();
+    let (rho, tau) = (mink!(4, 99891), mink!(4, 99892));
+    let [first_loop, second_loop, f, g] = [
+        tensor_symbol!("collected_mixed_owners::first_loop"),
+        tensor_symbol!("collected_mixed_owners::second_loop"),
+        tensor_symbol!("collected_mixed_owners::F"),
+        tensor_symbol!("collected_mixed_owners::G"),
+    ];
+    let [x, y, z, w] = [
+        parse_lit!(collected_mixed_owners_x),
+        parse_lit!(collected_mixed_owners_y),
+        parse_lit!(collected_mixed_owners_z),
+        parse_lit!(collected_mixed_owners_w),
+    ];
+    let [owner, neighbour_owner, later_owner] = ["owner", "neighbour", "later"]
+        .map(|name| symbol!(&format!("collected_mixed_owners::{name}_producer")));
+    let self_loop = |head| function!(head, &rho, &rho);
+    let summed =
+        |head, first: &Atom, second: &Atom| first * self_loop(head) + second * self_loop(head);
+    let claimed = SymbolicTensor::infer(summed(first_loop, &x, &y) * summed(second_loop, &z, &w))
+        .unwrap()
+        .claim_private_indices(owner)
+        .unwrap();
+    let neighbour = SymbolicTensor::infer(function!(f, &tau) * function!(g, &tau))
+        .unwrap()
+        .claim_private_indices(neighbour_owner)
+        .unwrap();
+    let tensor = claimed.try_mul(&neighbour).unwrap();
+    let rho_key = base_key(rho.as_view());
+    let owners = tensor.proofs.private_owners.clone().unwrap();
+    assert_eq!(owners.default_owner, None);
+    assert_eq!(owners.owner_of(rho_key), Some(owner));
+
+    let settings = AlgebraSettings {
+        contract: AlgebraContraction::None,
+        collect_factors: true,
+        ..Default::default()
+    };
+    for result in [
+        tensor.with_collected_factors().unwrap(),
+        tensor.simplify_algebra(&settings).unwrap(),
+    ] {
+        assert_ne!(result.expression, tensor.expression);
+        assert_eq!(result.structure, tensor.structure);
+        let owners = result.proofs.private_owners.clone().unwrap();
+        assert_eq!(owners.default_owner, None);
+        let leaves = result.admitted_leaf_interfaces();
+        let mut renamed = HashSet::new();
+        result.expression.as_view().visitor(&mut |node| {
+            let AtomView::Fun(leaf) = node else {
+                return true;
+            };
+            if ![first_loop, second_loop].contains(&leaf.get_symbol()) {
+                return true;
+            }
+            assert!(
+                leaves.lock().unwrap().contains_key(&node.to_owned()),
+                "{node} lost its raw ports in {}",
+                result.expression
+            );
+            let key = base_key(leaf.iter().next().unwrap());
+            assert_eq!(owners.owner_of(key), Some(owner), "{key} of {node}");
+            if key != rho_key {
+                renamed.insert(key);
+            }
+            false
+        });
+        assert_eq!(renamed.len(), 1, "{}", result.expression);
+        for dummy in renamed {
+            let later = SymbolicTensor::infer(
+                function!(f, dummy.to_atom()) * function!(g, dummy.to_atom()),
+            )
+            .unwrap()
+            .claim_private_indices(later_owner)
+            .unwrap();
+            let product = result.try_mul(&later).unwrap();
+            let scoped = |producer| dummy.rep().slot(dummy.aind().scoped(producer));
+            assert_eq!(
+                test_support::written_uses(&product, dummy),
+                0,
+                "{}",
+                product.expression
+            );
+            for producer in [owner, later_owner] {
+                assert!(
+                    test_support::written_uses(&product, scoped(producer)) >= 2,
+                    "{}",
+                    product.expression
+                );
+            }
+        }
+    }
+}
+
+/// The base key of the explicit slot `slot`.
+fn base_key(slot: AtomView<'_>) -> Slot<LibraryRep, AbstractIndex> {
+    let slot = Slot::<LibraryRep, AbstractIndex>::try_from(slot).unwrap();
+    slot.rep().base().slot(slot.aind())
+}
+
+/// Reduce `expression` with `collect_factors` and no contraction, checking that
+/// the collected payload admits with the source interface, completes, is the
+/// same tensor and is stable under a rerun.
+fn collected_uncontracted(
+    expression: Atom,
+) -> (
+    SymbolicTensor<PartialStructure>,
+    SymbolicTensor<PartialStructure>,
+) {
+    let settings = AlgebraSettings {
+        contract: AlgebraContraction::None,
+        collect_factors: true,
+        ..Default::default()
+    };
+    let source = SymbolicTensor::infer(expression).unwrap();
+    let collected = source.simplify_algebra(&settings).unwrap();
+    // The payload admits again with the same interface.
+    let admitted = SymbolicTensor::infer(collected.expression.clone()).unwrap();
+    assert_eq!(admitted.structure, source.structure);
+    assert_eq!(collected.structure, source.structure);
+    assert_eq!(collected.reduction_status(), ReductionStatus::Complete);
+    // It is the same tensor: the difference expands to summands which cancel
+    // up to renaming their dummies.
+    let difference = collected
+        .try_sub(&source)
+        .unwrap()
+        .expanded(None, false)
+        .unwrap()
+        .collect_dummies()
+        .unwrap();
+    assert!(difference.expression.is_zero(), "{difference}");
+    let rerun = collected.simplify_algebra(&settings).unwrap();
+    assert_eq!(rerun.expression, collected.expression);
+    (source, collected)
+}
+
+/// The distinct indices of the slots written in `value`.
+fn written_indices(value: &Atom) -> Vec<AbstractIndex> {
+    let mut indices = Vec::new();
+    value.visitor(&mut |node| {
+        if let Ok(slot) = Slot::<LibraryRep, AbstractIndex>::try_from(node) {
+            indices.push(slot.aind());
+            return false;
+        }
+        true
+    });
+    indices.sort();
+    indices.dedup();
+    indices
+}
+
+/// The index of the slot `slot`.
+fn slot_index(slot: &Atom) -> AbstractIndex {
+    Slot::<LibraryRep, AbstractIndex>::try_from(slot.as_view())
+        .unwrap()
+        .aind()
+}
+
+/// The slot of `template` with its index replaced by `index`.
+fn reps_slot(template: &Atom, index: AbstractIndex) -> Atom {
+    Slot::<LibraryRep, AbstractIndex>::try_from(template.as_view())
+        .unwrap()
+        .rep()
+        .slot::<AbstractIndex, _>(index)
+        .to_atom()
 }

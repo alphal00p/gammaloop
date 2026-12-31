@@ -5,7 +5,8 @@ use super::super::SymbolicTensor;
 use super::super::regions::RegionKey;
 use crate::color::simplify;
 use crate::dirac::{AGS, Larin};
-use crate::representations::{Bispinor, COLOR_REPRESENTATIONS};
+use crate::representations::{Bispinor, COLOR_REPRESENTATIONS, ColorFundamental};
+use crate::shorthands::chain;
 #[cfg(debug_assertions)]
 use crate::shorthands::schoonschip::DotNormalizer;
 use crate::shorthands::schoonschip::SimplificationCandidates;
@@ -31,6 +32,7 @@ use std::{
     collections::HashSet,
     sync::{Arc, LazyLock, OnceLock},
 };
+use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
 #[cfg(all(test, debug_assertions))]
@@ -123,9 +125,155 @@ struct ObservedChild {
     observation: Arc<RegionObservation>,
 }
 
+/// Traces and lines with rules of their own, beside the matrix,
+/// structure-constant and invariant heads. The representation of a trace or
+/// line names its algebra: a Dirac trace is no colour work, even beside
+/// colour slots or scalar colour invariants, and a colour or Lorentz trace is
+/// no gamma work beside bispinor slots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct LineWords {
+    /// Traces over a colour representation.
+    colour_traces: usize,
+    /// Colour chains whose word is empty or holds an identity line, which the
+    /// colour kernel closes to their endpoint metric or shortens.
+    reducible_colour_chains: usize,
+    /// The other fundamental colour chains. The colour kernel's line
+    /// collection joins one with another line or matrix of its term, or
+    /// closes it to a trace.
+    fundamental_lines: usize,
+    /// The explicit endpoints of the remaining colour chains, in the adjoint
+    /// or sextet representation. No colour rule joins them, and none reaches
+    /// their matrices without a generator or structure constant. A power of a
+    /// sum [unsettles](Self::unsettle_powered_lines) the lines of its base.
+    settled_line_ends: usize,
+    /// Explicit colour slots. A scalar invariant names a representation only.
+    colour_ports: usize,
+    /// Traces over a bispinor representation.
+    spinor_traces: usize,
+    /// Bispinor chains whose word is empty or holds an identity line, and which
+    /// the gamma kernel's collector [reads](Self::collected_spinor_line).
+    reducible_spinor_chains: usize,
+}
+
+impl LineWords {
+    /// Colour work under every policy.
+    fn colour_work(self) -> bool {
+        self.colour_traces > 0 || self.reducible_colour_chains > 0 || self.fundamental_lines > 0
+    }
+
+    /// Whether `other` has the same colour work. Ports alone are no work, so
+    /// distributing a colour tensor into more terms keeps a fixed point.
+    fn same_colour_work(self, other: Self) -> bool {
+        (
+            self.colour_traces,
+            self.reducible_colour_chains,
+            self.fundamental_lines,
+        ) == (
+            other.colour_traces,
+            other.reducible_colour_chains,
+            other.fundamental_lines,
+        )
+    }
+
+    /// Whether every colour slot ends a settled adjoint or sextet line.
+    fn colour_ports_settled(self) -> bool {
+        self.colour_ports == self.settled_line_ends
+    }
+
+    fn spinor_work(self) -> bool {
+        self.spinor_traces > 0 || self.reducible_spinor_chains > 0
+    }
+
+    /// The colour kernel's power rule distributes an integer power of a sum
+    /// whose base exports colour ports into products of its terms, so the
+    /// adjoint and sextet lines of such a base are not settled: their ports
+    /// keep colour scheduled beside invariants. A closed base costs one
+    /// unchanged colour round at most; its distributed products, which hold
+    /// no power, settle again.
+    fn unsettle_powered_lines(&mut self) {
+        self.settled_line_ends = 0;
+    }
+
+    /// Whether `power` is one that the colour kernel's power rule can
+    /// distribute: an integer power of a sum, at least two.
+    fn distributes_power(power: AtomView<'_>) -> bool {
+        let AtomView::Pow(power) = power else {
+            return false;
+        };
+        let (base, exponent) = power.get_base_exp();
+        matches!(base, AtomView::Add(_))
+            && i64::try_from(exponent).is_ok_and(|exponent| exponent >= 2)
+    }
+
+    /// Whether the gamma kernel's collector, a `TensorCollectFilter::Reps`
+    /// over the bispinor representation, reads the bispinor `chain`: through
+    /// an endpoint written as a bispinor slot or compact representation, or
+    /// through a word factor which carries one. A supplied rank-one endpoint
+    /// keeps its representation inside its vector, so a line between two such
+    /// endpoints reaches no gamma rule unless a word factor carries a
+    /// bispinor; slots of other representations do not count. The colour
+    /// kernel rewrites every line of its rows, compact endpoints included, so
+    /// colour lines need no such test.
+    fn collected_spinor_line(chain: FunView<'_>) -> bool {
+        shadowing::TensorCollectFilter::Reps([Bispinor {}.into()]).matches(AtomView::Fun(chain))
+    }
+
+    fn trace(&mut self, trace: FunView<'_>, slots: &mut SlotMatcher) {
+        // Its representation argument names the algebra of a trace.
+        let Some(representation) = trace
+            .iter()
+            .next()
+            .and_then(|representation| slots.compact_representation(representation))
+        else {
+            return;
+        };
+        let head = representation.head();
+        self.colour_traces += usize::from(DOMAIN_HEADS[1..4].contains(&head));
+        self.spinor_traces += usize::from(head == DOMAIN_HEADS[0]);
+    }
+
+    fn chain(&mut self, chain: FunView<'_>, slots: &mut SlotMatcher) {
+        let Some((representation, _)) = chain
+            .iter()
+            .next()
+            .and_then(|start| slots.port_representation(start))
+        else {
+            return;
+        };
+        let representation = representation.base();
+        let reducible = chain::has_reducible_word(chain);
+        if representation == LibraryRep::from(Bispinor {}).base() {
+            self.reducible_spinor_chains +=
+                usize::from(reducible && Self::collected_spinor_line(chain));
+        } else if !COLOR_REPRESENTATIONS.contains(&representation) {
+        } else if reducible {
+            self.reducible_colour_chains += 1;
+        } else if representation == LibraryRep::from(ColorFundamental {}).base() {
+            self.fundamental_lines += 1;
+        } else {
+            self.settled_line_ends += chain
+                .iter()
+                .take(2)
+                .filter(|end| matches!(slots.classify(*end), SlotMatch::Explicit(_)))
+                .count();
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.colour_traces += other.colour_traces;
+        self.reducible_colour_chains += other.reducible_colour_chains;
+        self.fundamental_lines += other.fundamental_lines;
+        self.settled_line_ends += other.settled_line_ends;
+        self.colour_ports += other.colour_ports;
+        self.spinor_traces += other.spinor_traces;
+        self.reducible_spinor_chains += other.reducible_spinor_chains;
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RegionObservation {
     pub(crate) counts: [usize; HEAD_COUNT],
+    words: LineWords,
     pub(crate) representations: AHashSet<LibraryRep>,
     // Possible matrix channels, including existing chain endpoints. Merely
     // mentioning a representation in a vector or scalar dot is insufficient.
@@ -169,6 +317,7 @@ impl Default for RegionObservation {
     fn default() -> Self {
         Self {
             counts: [0; HEAD_COUNT],
+            words: LineWords::default(),
             representations: AHashSet::with_hasher(REGION_HASHER),
             chain_channels: AHashSet::with_hasher(REGION_HASHER),
             leaves: AHashSet::with_hasher(REGION_HASHER),
@@ -282,6 +431,11 @@ impl RegionObservation {
             AtomView::Fun(function) => {
                 let head = function.get_symbol();
                 self.head(head);
+                if head == SPENSO_TAG.trace {
+                    self.words.trace(function, slots);
+                } else if head == SPENSO_TAG.chain {
+                    self.words.chain(function, slots);
+                }
                 self.scalar_interface &= head.is_scalar()
                     || !(head.has_tag(&SPENSO_TAG.tensor)
                         || head.has_tag(&SPENSO_TAG.rank1)
@@ -373,6 +527,8 @@ impl RegionObservation {
                         self.reserve_metadata(slot.dimension(), slots);
                     }
                     if let Ok(rep) = slots.representation(*slot) {
+                        self.words.colour_ports +=
+                            usize::from(COLOR_REPRESENTATIONS.contains(&rep.base()));
                         self.representations.insert(rep);
                     }
                     if slot.representation().wrapper().is_some() {
@@ -411,17 +567,16 @@ impl RegionObservation {
     }
 
     pub(crate) fn identity_seed_candidates(&self) -> u8 {
-        Self::identity_heads(&self.counts)
+        Self::identity_heads(&self.counts, self.words)
     }
 
-    fn identity_heads(counts: &[usize; HEAD_COUNT]) -> u8 {
+    fn identity_heads(counts: &[usize; HEAD_COUNT], words: LineWords) -> u8 {
         let gamma = counts[8..17]
             .iter()
             .chain(&counts[24..26])
             .any(|&count| count > 0)
-            || (counts[0] > 0 && counts[6] > 0);
-        let color = counts[18..24].iter().any(|&count| count > 0)
-            || (counts[1..4].iter().any(|&count| count > 0) && counts[6] > 0);
+            || words.spinor_work();
+        let color = counts[18..24].iter().any(|&count| count > 0) || words.colour_work();
         (u8::from(gamma) * super::GAMMA)
             | (u8::from(color) * super::COLOR)
             | (u8::from(counts[4] > 0) * super::EPSILON)
@@ -431,6 +586,7 @@ impl RegionObservation {
         for (count, additional) in self.counts.iter_mut().zip(other.counts) {
             *count += additional;
         }
+        self.words.merge(other.words);
         self.representations
             .extend(other.representations.iter().copied());
         self.chain_channels
@@ -485,6 +641,8 @@ struct ScanFrame {
     key: RegionKey,
     summands: usize,
     power: bool,
+    /// An integer power of a sum, which the colour kernel can distribute.
+    distributes_power: bool,
     scope: bool,
     scalar_owner: bool,
     opaque_colour_parent: bool,
@@ -506,6 +664,7 @@ impl ScanFrame {
                 _ => 0,
             },
             power: matches!(node, AtomView::Pow(_)),
+            distributes_power: LineWords::distributes_power(node),
             scope: DomainObservations::is_scope(node),
             scalar_owner: DomainObservations::is_scalar_owner(node),
             opaque_colour_parent: matches!(node, AtomView::Fun(function)
@@ -537,6 +696,7 @@ pub(crate) struct DomainObservations {
     pub(crate) representations: HashSet<LibraryRep>,
     pub(crate) epsilon_degree: u8,
     literal_colour_metric: bool,
+    words: LineWords,
     max_indices: usize,
     pub(crate) reserved_indices: HashSet<AbstractIndex>,
 }
@@ -608,6 +768,7 @@ impl DomainObservations {
             representations: slots.iter().map(IsAbstractSlot::rep_name).collect(),
             epsilon_degree: 0,
             literal_colour_metric: false,
+            words: LineWords::default(),
             max_indices,
             reserved_indices,
         }
@@ -973,6 +1134,7 @@ impl DomainObservations {
             key,
             scalar_owner,
             power,
+            distributes_power,
             scope,
             mut observed,
             ..
@@ -993,6 +1155,9 @@ impl DomainObservations {
                 if observed.epsilon_degree == 1 {
                     observed.epsilon_degree = 2;
                 }
+            }
+            if distributes_power && observed.words.settled_line_ends != 0 {
+                Arc::make_mut(&mut observed).words.unsettle_powered_lines();
             }
         }
         // The initial walk can encounter the same immutable subtree in many
@@ -1103,6 +1268,12 @@ impl DomainObservations {
             .flat_map(|region| region.representations.iter().copied())
             .collect();
         let literal_colour_metric = regions.values().any(|region| region.literal_colour_metric);
+        let words = regions
+            .values()
+            .fold(LineWords::default(), |mut words, region| {
+                words.merge(region.words);
+                words
+            });
         Self {
             identity_inventory_complete: candidates.traversal_complete,
             candidates,
@@ -1113,6 +1284,7 @@ impl DomainObservations {
             representations,
             epsilon_degree,
             literal_colour_metric,
+            words,
             max_indices,
             reserved_indices,
         }
@@ -1207,9 +1379,29 @@ impl DomainObservations {
         if self.is_terminal_polynomial() {
             0
         } else {
-            RegionObservation::identity_heads(&self.candidates.counts)
+            RegionObservation::identity_heads(&self.candidates.counts, self.words)
                 | (u8::from(self.literal_colour_metric) * super::COLOR)
         }
+    }
+
+    /// Whether the scalar invariants `gram`, `cas` and `idx` are the only
+    /// colour candidates. No colour identity rewrites these finished results;
+    /// only a policy that evaluates them for a known dimension has work left.
+    /// A colour trace, a reducible colour chain, a fundamental line or a
+    /// literal colour metric still reduces under every policy, so any of them
+    /// keeps colour. So does a colour slot outside a settled adjoint or sextet
+    /// line, whose tensor the kernel's sum and power rules can still reach,
+    /// and a line in the base of a power of a sum, which the power rule
+    /// distributes.
+    pub(crate) fn has_only_colour_invariants(&self) -> bool {
+        // t, f and d, then gram, cas and idx in DOMAIN_HEADS.
+        let counts = &self.candidates.counts;
+        !self.is_terminal_polynomial()
+            && !self.literal_colour_metric
+            && !self.words.colour_work()
+            && self.words.colour_ports_settled()
+            && counts[18..21].iter().all(|&count| count == 0)
+            && counts[21..24].iter().any(|&count| count > 0)
     }
 
     /// Estimate local distribution from already observed factor boundaries.
@@ -1271,17 +1463,20 @@ impl DomainObservations {
     }
 
     /// Whether another family's replacement keeps a colour fixed point fixed.
-    /// Colour rules match traces, generators, structure constants and
-    /// symmetric tensors. Closing a line changes the trace count, and
-    /// distributing a colour factor into new products copies its heads.
-    /// With every count unchanged, the edit can only relabel dummies, collect
-    /// adjoint matrices into chains or act on factors without colour rules.
+    /// Colour rules match colour traces, reducible colour chains, fundamental
+    /// lines, generators, structure constants and symmetric tensors. Closing
+    /// a colour line changes the colour work counts, and distributing a
+    /// colour factor into new products copies its heads. Dirac traces are not
+    /// counted, so evaluating one keeps a settled colour result. With every
+    /// count unchanged, the edit can only relabel dummies, collect adjoint
+    /// matrices into chains or act on factors without colour rules.
     pub(crate) fn adds_no_colour_work(&self, previous: &Self) -> bool {
-        // trace, t, f and d in DOMAIN_HEADS.
-        const COLOUR_WORK: [usize; 4] = [6, 18, 19, 20];
+        // t, f and d in DOMAIN_HEADS.
+        const COLOUR_WORK: [usize; 3] = [18, 19, 20];
         self.identity_inventory_complete
             && previous.identity_inventory_complete
             && !self.literal_colour_metric
+            && self.words.same_colour_work(previous.words)
             && COLOUR_WORK
                 .iter()
                 .all(|&head| self.candidates.counts[head] == previous.candidates.counts[head])
@@ -1290,16 +1485,16 @@ impl DomainObservations {
     /// Whether a notation-only structural change keeps a colour fixed point
     /// fixed. Collecting adjoint matrices into chains keeps every structure
     /// constant, and canonical notation can merge or cancel equal terms,
-    /// which leaves fewer candidates. A new trace can come from a closed
-    /// cycle and stays colour work.
+    /// which leaves fewer candidates. A new colour trace can come from a
+    /// closed cycle, and a new reducible colour chain or fundamental line
+    /// from a collected metric or matrix; each stays colour work.
     pub(crate) fn notation_adds_no_colour_work(&self, previous: &Self) -> bool {
-        // trace, then t, f and d in DOMAIN_HEADS.
-        const TRACE: usize = 6;
+        // t, f and d in DOMAIN_HEADS.
         const COLOUR_WORK: [usize; 3] = [18, 19, 20];
         self.identity_inventory_complete
             && previous.identity_inventory_complete
             && !self.literal_colour_metric
-            && self.candidates.counts[TRACE] == previous.candidates.counts[TRACE]
+            && self.words.same_colour_work(previous.words)
             && COLOUR_WORK
                 .iter()
                 .all(|&head| self.candidates.counts[head] <= previous.candidates.counts[head])

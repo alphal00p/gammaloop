@@ -1,4 +1,7 @@
 use super::*;
+use crate::tensor::composition::validate_explicit_index_occurrences;
+use crate::test_support;
+use spenso::structure::slot::Slot;
 
 fn scalar_argument(expr: &Atom, head: Symbol) -> Atom {
     let AtomView::Fun(f) = expr.as_view() else {
@@ -368,5 +371,309 @@ fn a_loop_scalar_weight_leaves_the_lorentz_port_of_a_slash() {
     assert_eq!(
         canonical(&embed(weighted)),
         canonical(&(embed(norm) * plain)),
+    );
+}
+
+/// One [`BmhvSpaces::tensor_rule_pass`] over `expression` with the free
+/// full slots of its admitted tensor, checking that the result still admits
+/// every explicit index at most twice per scope.
+fn checked_rule_pass(expression: &Atom) -> Atom {
+    let sp = spaces();
+    let tensor = SymbolicTensor::infer(expression.clone()).unwrap();
+    let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([&tensor]);
+    let free = sp.free_full_slots(&tensor);
+    let labels = SplitLabels::new(&dummies, &free);
+    let rules = TensorRules {
+        reduce_gammas: true,
+        evaluate_traces: true,
+        epsilon_project: true,
+        epsilon_norm: Some(EpsilonConvention::default()),
+    };
+    let separated = RefCell::new(SeparatedDummies::of(&tensor));
+    let rewritten = sp.tensor_rule_pass(
+        tensor.expression.as_view(),
+        &labels,
+        &separated,
+        rules,
+        None,
+    );
+    validate_explicit_index_occurrences(&rewritten)
+        .unwrap_or_else(|error| panic!("{error}: {rewritten}"));
+    rewritten
+}
+
+fn product_factors(expression: &Atom) -> Vec<AtomView<'_>> {
+    let AtomView::Mul(product) = expression.as_view() else {
+        panic!("expected a product: {expression}")
+    };
+    product.iter().collect()
+}
+
+#[test]
+fn a_private_pair_named_like_an_embedding_slot_is_no_partner() {
+    test_initialize();
+    let scalar = Atom::var(symbol!("bmhv_test::z"));
+    // The sum closes its own `mu` pair, while the embedding exports a separate
+    // free `mu`: distributing them would write `mu` three times.
+    let private = scalar + full_vector_component("p", "mu") * full_vector_component("q", "mu");
+    let input = embedding(Bar, "mu", "x") * private;
+    assert!(
+        spaces()
+            .embedding_factors_meeting_across_sum(&product_factors(&input))
+            .is_empty()
+    );
+    assert_eq!(checked_rule_pass(&input), input);
+}
+
+#[test]
+fn distributed_sums_keep_their_private_pairs_apart() {
+    test_initialize();
+    let component = full_vector_component;
+    // Both sums export the full slot of an embedding and close a private `rho`
+    // pair of their own; a scalar sum beside them exports nothing.
+    let first =
+        component("a", "mu") + component("p", "rho") * component("q", "rho") * component("b", "mu");
+    let second = |dummy| {
+        component("c", "nu") + component("r", dummy) * component("t", dummy) * component("e", "nu")
+    };
+    let spectator = Atom::var(symbol!("bmhv_test::z")) + Atom::num(3);
+    let input = |dummy| {
+        embedding(Bar, "mu", "x")
+            * embedding(Bar, "nu", "y")
+            * first.clone()
+            * second(dummy)
+            * spectator.clone()
+    };
+    let shared = input("rho");
+    let selected = spaces().embedding_factors_meeting_across_sum(&product_factors(&shared));
+    assert_eq!(selected.len(), 4, "{shared}");
+    let rewritten = checked_rule_pass(&shared);
+    // The spectator stays one undistributed factor.
+    assert!(
+        product_factors(&rewritten).contains(&spectator.as_view()),
+        "{rewritten}"
+    );
+    // Renaming a private pair changes no result.
+    let renamed = checked_rule_pass(&input("sigma"));
+    assert_same(&canonical(&rewritten), &canonical(&renamed));
+}
+
+#[test]
+fn a_bare_scalar_slot_is_no_partner() {
+    test_initialize();
+    // `mink(d, mu)` reserves `mu` beside the sum but supplies no structural
+    // partner for the embedding's full slot, so nothing is distributed.
+    let qbar = FunctionBuilder::new(vector_symbol("q"))
+        .add_arg(slot(Bar, "x"))
+        .finish();
+    let sum = embedding(Bar, "mu", "x") + full_vector_component("p", "mu") * qbar;
+    let input = slot(Full, "mu") * sum;
+    assert!(
+        spaces()
+            .embedding_factors_meeting_across_sum(&product_factors(&input))
+            .is_empty()
+    );
+    assert_eq!(checked_rule_pass(&input), input);
+}
+
+#[test]
+fn a_cancelling_sum_keeps_its_private_pair_apart_from_a_spectator() {
+    test_initialize();
+    let component = full_vector_component;
+    let [u, v] = ["u", "v"].map(|name| Atom::var(symbol!(&format!("bmhv_test::{name}"))));
+    // The sum closes a private `rho` pair which the undistributed spectator
+    // `R(rho)` also writes. Only distribution cancels its `B` terms, leaving
+    // the pair in the outermost product beside `R(rho)`.
+    let b = component("b", "mu");
+    let sum = component("a", "mu") * component("p", "rho") * component("q", "rho") + (&u + &v) * &b
+        - &u * &b
+        - &v * &b;
+    let spectator = component("r", "rho");
+    let input = &spectator * embedding(Bar, "mu", "x") * &sum;
+    let selected = spaces().embedding_factors_meeting_across_sum(&product_factors(&input));
+    assert_eq!(selected.len(), 2, "{input}");
+    let renamed_pair = || {
+        &spectator
+            * embedding(Bar, "mu", "x")
+            * component("a", "mu")
+            * component("p", "sigma")
+            * component("q", "sigma")
+    };
+    assert_same(
+        &canonical(&checked_rule_pass(&input)),
+        &canonical(&renamed_pair()),
+    );
+    // The materialized result of the whole algebra pass keeps the pair apart.
+    assert_same(
+        &canonical(&simplify(&input)),
+        &canonical(&simplify(&renamed_pair())),
+    );
+}
+
+/// A tensor which contracts the full slot `index` with itself: a self-loop,
+/// whose ports only its retained raw-port fact reproduces.
+fn self_loop(name: &str, index: &str) -> Atom {
+    FunctionBuilder::new(SPENSO_TAG.tensor_symbol(&format!("bmhv_test::{name}")))
+        .add_arg(slot(Full, index))
+        .add_arg(slot(Full, index))
+        .finish()
+}
+
+/// The base key of the explicit slot `slot`.
+fn slot_key(slot: AtomView<'_>) -> Slot<LibraryRep, AbstractIndex> {
+    let slot = SlotMatcher::default()
+        .parse::<LibraryRep, AbstractIndex>(slot)
+        .unwrap();
+    slot.rep().base().slot(slot.aind())
+}
+
+/// Admit `wrap` of a product whose two selected sums each close a private
+/// `rho` pair inside a self-loop, claimed by one producer beside a neighbour
+/// of another. Both BMHV entry points must keep the producer owner and the raw
+/// ports of every renamed self-loop, and `renamed_pairs` accepts the number
+/// of distinct renamed `rho` dummies.
+fn assert_distributed_dummies_keep_their_producer_owner_and_leaf_facts(
+    wrap: impl FnOnce(Atom) -> Atom,
+    renamed_pairs: impl Fn(usize) -> bool,
+) {
+    let component = full_vector_component;
+    let [owner, neighbour_owner, later_owner] =
+        ["owner", "neighbour", "later"].map(|name| symbol!(&format!("bmhv_test::{name}_producer")));
+    // Both selected sums close a private `rho` pair inside a self-loop, so
+    // distributing them renames one of the two pairs.
+    let first = component("a", "mu") + self_loop("first_loop", "rho") * component("b", "mu");
+    let second = component("c", "nu") + self_loop("second_loop", "rho") * component("e", "nu");
+    let claimed = SymbolicTensor::infer(wrap(
+        embedding(Bar, "mu", "x") * embedding(Bar, "nu", "y") * first * second,
+    ))
+    .unwrap()
+    .claim_private_indices(owner)
+    .unwrap();
+    // A neighbour of another producer gives the product per-slot owners.
+    let neighbour = SymbolicTensor::infer(component("f", "tau") * component("g", "tau"))
+        .unwrap()
+        .claim_private_indices(neighbour_owner)
+        .unwrap();
+    let tensor = claimed.try_mul(&neighbour).unwrap();
+    let rho = slot_key(slot(Full, "rho").as_view());
+    let owners = tensor.proofs.private_owners.clone().unwrap();
+    assert_eq!(owners.default_owner, None);
+    assert_eq!(owners.owner_of(rho), Some(owner));
+    let rules = TensorRules {
+        reduce_gammas: true,
+        evaluate_traces: true,
+        epsilon_project: true,
+        epsilon_norm: Some(EpsilonConvention::default()),
+    };
+    let loops = [
+        SPENSO_TAG.tensor_symbol("bmhv_test::first_loop"),
+        SPENSO_TAG.tensor_symbol("bmhv_test::second_loop"),
+    ];
+    for result in [
+        spaces()
+            .tensor_step(
+                &tensor,
+                &bmhv_settings(),
+                None,
+                &mut SettledSummands::default(),
+            )
+            .unwrap(),
+        spaces().apply_tensor_rules(&tensor, rules).unwrap(),
+    ] {
+        let owners = result.proofs.private_owners.clone().unwrap();
+        let leaves = result.admitted_leaf_interfaces();
+        let mut renamed = HashSet::new();
+        result.expression.as_view().visitor(&mut |node| {
+            let AtomView::Fun(leaf) = node else {
+                return true;
+            };
+            if !loops.contains(&leaf.get_symbol()) {
+                return true;
+            }
+            assert!(
+                leaves.lock().unwrap().contains_key(&node.to_owned()),
+                "{node} lost its raw ports in {}",
+                result.expression
+            );
+            let key = slot_key(leaf.iter().next().unwrap());
+            assert_eq!(owners.owner_of(key), Some(owner), "{key} of {node}");
+            if key != rho {
+                renamed.insert(key);
+            }
+            false
+        });
+        assert!(
+            renamed_pairs(renamed.len()),
+            "{} renamed pairs in {}",
+            renamed.len(),
+            result.expression
+        );
+        for dummy in renamed {
+            assert_later_pair_keeps_its_own_scope(&result, dummy, owner, later_owner);
+        }
+    }
+}
+
+/// A later pair of the renamed `dummy`, claimed by `later_owner`, meets the
+/// renamed pair of `owner` in `result`, and each takes the scope of its own
+/// producer.
+fn assert_later_pair_keeps_its_own_scope(
+    result: &SymbolicTensor<PartialStructure>,
+    dummy: Slot<LibraryRep, AbstractIndex>,
+    owner: Symbol,
+    later_owner: Symbol,
+) {
+    let later = SymbolicTensor::infer(
+        FunctionBuilder::new(vector_symbol("later_left"))
+            .add_arg(dummy.to_atom())
+            .finish()
+            * FunctionBuilder::new(vector_symbol("later_right"))
+                .add_arg(dummy.to_atom())
+                .finish(),
+    )
+    .unwrap()
+    .claim_private_indices(later_owner)
+    .unwrap();
+    let product = result.try_mul(&later).unwrap();
+    let scoped = |producer| dummy.rep().slot(dummy.aind().scoped(producer));
+    assert_eq!(
+        test_support::written_uses(&product, dummy),
+        0,
+        "{}",
+        product.expression
+    );
+    for producer in [owner, later_owner] {
+        assert!(
+            test_support::written_uses(&product, scoped(producer)) >= 2,
+            "{}",
+            product.expression
+        );
+    }
+}
+
+#[test]
+fn distributed_dummies_keep_their_producer_owner_and_leaf_facts() {
+    test_initialize();
+    assert_distributed_dummies_keep_their_producer_owner_and_leaf_facts(
+        |product| product,
+        |renamed| renamed == 1,
+    );
+}
+
+#[test]
+fn squared_distributed_dummies_keep_their_producer_owner_and_leaf_facts() {
+    test_initialize();
+    // The square of the open sum copies its rewritten base, and each copy
+    // renames the pairs which the distribution already renamed once. Every
+    // copy of a self-loop keeps its raw ports and the producer owner of `rho`.
+    let spectators = FunctionBuilder::new(vector_symbol("u"))
+        .add_arg(slot(Bar, "x"))
+        .finish()
+        * FunctionBuilder::new(vector_symbol("v"))
+            .add_arg(slot(Bar, "y"))
+            .finish();
+    assert_distributed_dummies_keep_their_producer_owner_and_leaf_facts(
+        |product| (product + spectators).pow(2),
+        |renamed| renamed >= 2,
     );
 }

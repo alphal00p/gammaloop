@@ -825,7 +825,7 @@ impl<'a> FinalIntegrandBuilder<'a> {
         let normalize_scalar = Self::scalar_normalizer(graph, reduced);
         move |tensor| {
             // Map representation metadata and logical ports together, including
-            // encoded dimensions and ports carried only by a zero. The remaining
+            // native composite dimensions and ports carried only by a zero. The remaining
             // scalar rewrite must preserve that established logical interface.
             let tensor = tensor
                 .map_representation_dimensions(|_, dimension| dimension.replace(GS.dim).with(4))?;
@@ -887,6 +887,7 @@ mod tests {
     use linnet::half_edge::involution::EdgeIndex;
     use linnet::half_edge::subgraph::InternalSubGraph;
     use spenso::network::tags::SPENSO_TAG;
+    use spenso::structure::dimension::Dimension;
     use spenso::structure::representation::{Minkowski, RepName};
     use symbolica::{parse, symbol};
 
@@ -896,9 +897,7 @@ mod tests {
         let raw = parse!(
             "1/3*gammalooprs::u(0,spenso::bis(4,gammalooprs::hedge(0,1)))*gammalooprs::ubar(1,spenso::bis(4,gammalooprs::hedge(1,1)))*spenso::g(spenso::cof(3,gammalooprs::hedge(1,1)),spenso::dind(spenso::cof(3,gammalooprs::hedge(0,1))))"
         );
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let native = cooking.try_cook(raw.as_view())?;
         assert_eq!(native, raw);
         let tensor = SymbolicTensor::infer_indexed(native.clone())?;
@@ -939,7 +938,7 @@ mod tests {
     }
 
     #[test]
-    fn final_normalization_preserves_logical_axes_and_specializes_encoded_zero_dimensions()
+    fn final_normalization_preserves_logical_axes_and_specializes_native_zero_dimensions()
     -> Result<()> {
         use spenso::structure::slot::IsAbstractSlot;
 
@@ -953,9 +952,7 @@ mod tests {
         })?;
         let reduced = graph.full_filter();
         let normalize = FinalIntegrandBuilder::final_normalizer(&graph, &reduced);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let tensor_head = spenso::tensor_symbol!("final_dimension_test::matrix");
         let spectator = parse!("(final_dimension_test::a+final_dimension_test::b)^3");
         for (dimension, physical_dimension) in [
@@ -976,11 +973,9 @@ mod tests {
             let admitted = SymbolicTensor::infer_indexed(cooking.try_cook(raw.as_view())?)?;
             let physical_slots = admitted.structure().logical_slots();
             if dimension != Atom::var(GS.dim) {
-                let encoded = physical_slots[0].dim().to_symbolic().get_symbol().unwrap();
-                assert_eq!(
-                    CookSettings::dimension_payload(encoded),
-                    Some(dimension.clone())
-                );
+                let native = physical_slots[0].dim();
+                assert!(matches!(native, Dimension::Expr(_)));
+                assert_eq!(native.to_symbolic(), dimension);
             }
             let source = SymbolicTensor::from_indexed_parts(
                 admitted.expression().clone(),
