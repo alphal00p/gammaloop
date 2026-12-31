@@ -11,7 +11,8 @@ edge.
 
 == Create the document
 
-Import Linnest from Typst Universe at the top of a new file, `linnest-quickstart.typ`:
+Once version #raw(linnest-version) is published on Typst Universe, import Linnest at the top of a
+new file, `linnest-quickstart.typ`:
 
 #raw(
   "#import \"@preview/linnest:" + linnest-version + "\": draw, graph, layout",
@@ -20,7 +21,9 @@ Import Linnest from Typst Universe at the top of a new file, `linnest-quickstart
 )
 
 Typst `0.15.0` or newer is required. It downloads Linnest, with its WebAssembly plugins, and the
-Kurvst package that Linnest draws with the first time you compile the document.
+Kurvst package that Linnest draws with the first time you compile the document. If that version is
+not yet merged into Typst Universe (for example right after a `main` release bump), use the
+checkout import in _Use a GammaLoop checkout instead_ below.
 
 Below the import, build the graph and draw it:
 

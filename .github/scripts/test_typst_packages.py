@@ -50,10 +50,21 @@ def xmp(*titles):
     ).encode()
 
 
+def pdf_document(body: bytes) -> bytes:
+    """Wrap PDF body bytes with a structurally valid header, xref, and trailer."""
+    prefix = b"%PDF-1.7\n\xff\n" + body + b"\n"
+    xref_offset = len(prefix)
+    return (
+        prefix
+        + b"xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\n"
+        + f"startxref\n{xref_offset}\n%%EOF\n".encode()
+    )
+
+
 def manual_pdf(package, version="0.1.0"):
     """A PDF with the metadata that Typst writes for the package's manual."""
     title = f"{package.name.capitalize()} Manual {version}"
-    return b"%PDF-1.7\n\xff\n" + xmp(title) + b"\n%%EOF\n"
+    return pdf_document(xmp(title))
 
 
 class TypstFixture:
@@ -276,7 +287,8 @@ class ValidateTests(FixtureTestCase):
 
     def test_checks_the_bundle_and_archive_sizes(self):
         self.fixture.write(
-            KURVST.source / "docs/manual.pdf", manual_pdf(KURVST) + bytes(1000)
+            KURVST.source / "docs/manual.pdf",
+            pdf_document(xmp("Kurvst Manual 0.1.0") + bytes(1000)),
         )
         files = KURVST.files(self.root / KURVST.source, KURVST.manifest(self.root))
         bundle = sum(file.size for file in files if not file.excluded)
@@ -320,13 +332,36 @@ class ValidateTests(FixtureTestCase):
 
     def test_requires_one_readable_manual_title(self):
         path = KURVST.source / KURVST.manual_pdf
+        valid_title_xmp = xmp("Kurvst Manual 0.1.0")
         for content, message in [
-            (b"%PDF-1.7\n%%EOF\n", "must have one title in its XMP metadata"),
-            (xmp(), "must have one title in its XMP metadata"),
-            (xmp("Kurvst Manual 0.1.0", "Other"), "must have one title"),
-            (xmp("Kurvst Manual 0.1.0") + xmp("Other"), "must have one title"),
-            (xmp("Kurvst & Manual 0.1.0"), "cannot read the metadata of"),
-            (xmp("Kurvst Manual"), "has the title 'Kurvst Manual', not"),
+            (valid_title_xmp, "not a valid PDF"),
+            (b"%PDF-1.7\n" + valid_title_xmp, "truncated or malformed"),
+            (
+                b"%PDF-1.7\n" + valid_title_xmp + b"\nstartxref\n99999\n%%EOF\n",
+                "out-of-range PDF xref offset",
+            ),
+            (
+                b"%PDF-1.7\n" + valid_title_xmp + b"\nstartxref\n10\n%%EOF\n",
+                "no PDF cross-reference",
+            ),
+            (pdf_document(b""), "must have one title in its XMP metadata"),
+            (pdf_document(xmp()), "must have one title in its XMP metadata"),
+            (
+                pdf_document(xmp("Kurvst Manual 0.1.0", "Other")),
+                "must have one title",
+            ),
+            (
+                pdf_document(valid_title_xmp + xmp("Other")),
+                "must have one title",
+            ),
+            (
+                pdf_document(xmp("Kurvst & Manual 0.1.0")),
+                "cannot read the metadata of",
+            ),
+            (
+                pdf_document(xmp("Kurvst Manual")),
+                "has the title 'Kurvst Manual', not",
+            ),
         ]:
             with self.subTest(content=content):
                 self.fixture.write(path, content)
@@ -353,6 +388,7 @@ class ReadmeTests(FixtureTestCase):
             readme(KURVST).replace("```typ", "```sh"),
             readme(KURVST).replace("@preview", "@local"),
             quickstart(KURVST),
+            f"<!--\n{readme(KURVST)}-->\n# Kurvst\n",
         ]:
             with self.subTest(text=text):
                 self.fixture.write(KURVST.source / "README.md", text)
@@ -373,6 +409,7 @@ class ReadmeTests(FixtureTestCase):
             (f"#let x = 1 // {text} {line}", False),
             (f"`{line}`", False),
             (f"````typ\n```\n{line}\n````", False),
+            (f'"Example /* {line} */"', False),
             (line, True),
             (f"// A comment.\n{line} // Another.", True),
             (f"/* outer /* inner */ */\n{line}", True),
@@ -443,6 +480,16 @@ class ReadmeTests(FixtureTestCase):
             ("[x](docs/missing.pdf)", "docs/missing.pdf", missing),
             ("![x](Docs/manual.typ)", "Docs/manual.typ", missing),
             ("[x](docs/missing.pdf#page=2)", "docs/missing.pdf#page=2", missing),
+            (
+                '[x](tests/foo(a(b)).pdf "Some \\"title\\"")',
+                "tests/foo(a(b)).pdf",
+                "which is in tests/, which is not submitted",
+            ),
+            (
+                "<img src=docs/manual.pdf/>",
+                "docs/manual.pdf/",
+                "which is not a directory in the submitted package",
+            ),
             ("[x]()", "", missing),
             ("[x][m]\n\n[m]: missing.md", "missing.md", missing),
             ('<img src="missing.png">', "missing.png", missing),

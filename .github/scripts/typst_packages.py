@@ -137,9 +137,31 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+PDF_HEADER = re.compile(rb"^%PDF-\d+\.\d+[\r\n]")
+PDF_XREF_OBJECT = re.compile(rb"xref[\r\n]|\d+\s+\d+\s+obj\b")
+PDF_TRAILER = re.compile(rb"startxref\s+(\d+)\s+%%EOF\s*$")
+
+
 def pdf_title(path: Path) -> str:
-    """Return the document title in the XMP metadata of a PDF that Typst wrote."""
-    metadata = XMP_METADATA.findall(path.read_bytes())
+    """Return the document title in the XMP metadata of a valid Typst PDF."""
+    data = path.read_bytes()
+    if not PDF_HEADER.match(data):
+        raise TypstPackageError(f"{path} is not a valid PDF (missing %PDF header)")
+    trailer = PDF_TRAILER.search(data)
+    if not trailer:
+        raise TypstPackageError(
+            f"{path} is truncated or malformed (missing startxref/%%EOF trailer)"
+        )
+    xref_offset = int(trailer[1])
+    if xref_offset <= 0 or xref_offset >= trailer.start():
+        raise TypstPackageError(
+            f"{path} has an out-of-range PDF xref offset {xref_offset}"
+        )
+    if not PDF_XREF_OBJECT.match(data, xref_offset):
+        raise TypstPackageError(
+            f"{path} has no PDF cross-reference table or stream at offset {xref_offset}"
+        )
+    metadata = XMP_METADATA.findall(data)
     try:
         titles = [
             title.text or ""
@@ -384,7 +406,7 @@ CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`)(?:(?!\n\s*\n).)+?(?<!`)\1(?!`)", re
 INLINE_LINK = re.compile(r"\]\(\s*")
 # The optional title and the end of an inline link or image.
 INLINE_LINK_END = re.compile(
-    r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)""",
+    r"""(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?\s*\)""",
 )
 ANGLE_DESTINATION = re.compile(r"<((?:\\.|[^<>\\\n])*)>")
 # A run of a bare destination without parentheses, which must balance.
@@ -448,29 +470,47 @@ def _link_targets(prose: str) -> Iterator[str]:
 
 
 # The parts of Typst markup that may hold the text of an import without
-# importing anything, and the escapes and strings that may hold their delimiters.
+# importing anything, and escapes/strings that may hold their delimiters.
 TYPST_TOKEN = re.compile(
-    r"""(?P<kept>\\.|"(?:\\.|[^"\\\n])*")"""
+    r"""(?P<escape>\\.)"""
+    r'|(?P<quote>")'
     r"|//[^\n]*"
     r"|(?P<comment>/\*)"
     r"|``(?!`)|`(?!`)[^`]*`|(?P<raw>`{3,}).*?(?P=raw)",
     re.DOTALL,
 )
+TYPST_STRING_END = re.compile(r'(?:\\.|[^"\\\n])*"')
 BLOCK_COMMENT_EDGE = re.compile(r"/\*|\*/")
+HTML_COMMENT_START = re.compile(r"^ {0,3}<!--")
+HTML_COMMENT_INLINE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 def typst_code(source: str) -> str:
     """Return Typst markup without its comments and raw text.
 
     Block comments nest, and an unterminated one extends to the end.
+    Double quotes start a string literal only inside a `#`-prefixed code line;
+    in plain markup text they are ordinary punctuation, so a `/*` or `//`
+    following them still starts a comment.
     """
-    kept = []
+    kept: list[str] = []
     position = 0
     while token := TYPST_TOKEN.search(source, position):
-        kept.append(source[position : token.start()])
+        chunk = source[position : token.start()]
+        kept.append(chunk)
         position = token.end()
-        if token["kept"]:
-            kept.append(token["kept"])
+        if token["escape"]:
+            kept.append(token["escape"])
+        elif token["quote"]:
+            # Determine whether we are on a `#`-introduced code line.
+            line_prefix = "".join(kept).rsplit("\n", 1)[-1]
+            if "#" in line_prefix and (
+                string_end := TYPST_STRING_END.match(source, position)
+            ):
+                kept.append('"' + string_end[0])
+                position = string_end.end()
+            else:
+                kept.append('"')
         elif token["comment"]:
             depth = 1
             while depth:
@@ -488,7 +528,8 @@ class Markdown:
     """The link targets and fenced code blocks of a Markdown document.
 
     The targets are those of inline links and images, reference definitions
-    and HTML `href` and `src` attributes, outside code blocks and code spans.
+    and HTML `href` and `src` attributes, outside code blocks, code spans and
+    HTML comments.
     """
 
     links: tuple[str, ...]
@@ -501,6 +542,13 @@ class Markdown:
         blocks = []
         lines = iter(text.splitlines())
         for line in lines:
+            if HTML_COMMENT_START.match(line):
+                if "-->" not in line[line.index("<!--") + 4 :]:
+                    for comment_line in lines:
+                        if "-->" in comment_line:
+                            break
+                prose.append("")
+                continue
             opening = CODE_FENCE.fullmatch(line)
             # The info string of a backtick fence cannot contain a backtick.
             if not opening or (
@@ -521,7 +569,8 @@ class Markdown:
             language = re.match(r"[\w+-]*", opening["info"].strip())
             blocks.append((language.group().lower(), "\n".join(code) + "\n"))
             prose.append("")
-        links = tuple(_link_targets(CODE_SPAN.sub("", "\n".join(prose))))
+        cleaned_prose = HTML_COMMENT_INLINE.sub("", CODE_SPAN.sub("", "\n".join(prose)))
+        links = tuple(_link_targets(cleaned_prose))
         return cls(links, tuple(blocks))
 
 
@@ -667,17 +716,21 @@ class TypstPackage:
         Files that `exclude` leaves out of the downloaded bundle stay in the
         submitted archive, where Typst Universe resolves the links.
         """
-        published = {parent for path in files for parent in (path, *path.parents)}
+        file_paths = set(files)
+        directories = {parent for path in file_paths for parent in path.parents}
         for link in readme.links:
             if link.startswith("#") or EXTERNAL_LINK.match(link):
                 continue
-            path = PurePosixPath(unquote(re.split(r"[?#]", link, maxsplit=1)[0]))
+            raw_target = unquote(re.split(r"[?#]", link, maxsplit=1)[0])
+            path = PurePosixPath(raw_target)
             if path.is_absolute() or ".." in path.parts:
                 problem = "outside the package"
             elif path.parts and path.parts[0] in UNPUBLISHED_DIRECTORIES:
                 problem = f"in {path.parts[0]}/, which is not submitted"
-            elif not link or path not in published:
+            elif not raw_target or (path not in file_paths and path not in directories):
                 problem = "missing from the submitted package"
+            elif raw_target.endswith("/") and path not in directories:
+                problem = "not a directory in the submitted package"
             else:
                 continue
             raise TypstPackageError(
