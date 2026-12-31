@@ -203,7 +203,7 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         spinneys: &mut Vec<Spinney>,
         medium: &MediumSettings,
     ) where
-        Self: AsRef<HedgeGraph<E, V, H>>,
+        Self: AsRef<HedgeGraph<E, V, H>> + FeynmanGraph,
     {
         if !medium.removes_vacuum() {
             return;
@@ -211,10 +211,11 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
 
         // The selected observable annihilates vacuum weights. An operation covering
         // all loops leaves no medium dependence, even when tree edges survive.
-        // Omit it before either 4D or 3D computation; spinneys contain no bridges.
+        // Omit it before either 4D or 3D computation; spinneys contain no bridges
+        // and no dummy lines.
         let graph = self.as_ref();
-        let full_observable =
-            InternalSubGraph::cleaned_filter_pessimist(graph.non_bridges(), graph);
+        let loops = graph.non_bridges_of(&self.no_dummy());
+        let full_observable = InternalSubGraph::cleaned_filter_pessimist(loops, graph);
         spinneys
             .retain(|spinney| spinney.subgraph.is_empty() || spinney.subgraph != full_observable);
     }

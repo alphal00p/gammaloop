@@ -2352,6 +2352,54 @@ mod tests {
         Ok(())
     }
 
+    /// `body` with lines of mass 1 and unit numerators.
+    fn scalar_graph(body: &str) -> Result<Graph> {
+        test_initialise()?;
+        let source = format!(
+            "digraph g {{ projector=1; num=1; ext [style=invis]; node [num=1];
+                edge [particle=scalar_1 num=1]; {body} }}"
+        );
+        Ok(Graph::from_dot(&source, &scalar_model())?.remove(0))
+    }
+
+    /// The operation that covers all loops is left out, beside dummy lines too.
+    #[test]
+    fn vacuum_subtraction_removes_the_same_spinney_beside_dummy_lines() -> Result<()> {
+        let spinneys = |dummies: &str, settings: &GenerationSettings| -> Result<BTreeSet<_>> {
+            let graph = scalar_graph(&format!(
+                "ext -> c [id=0]; c -> ext [id=1]; a -> b [id=2]; a -> b [id=3]; a -> b [id=4];
+                b -> c [id=5]; {dummies}"
+            ))?;
+            let wood = Wood::new(CutStructure::empty(&graph), &graph, &graph.model, settings)?;
+            let lines = |spinney: &Spinney| {
+                let lines = graph.paired_edges(spinney.filter());
+                lines.into_iter().map(usize::from).collect_vec()
+            };
+            Ok((wood.graph.iter_nodes())
+                .map(|(_, _, spinney)| lines(spinney))
+                .collect())
+        };
+        for (vacuum_subtraction, phase_quenched) in [(false, false), (true, false), (false, true)] {
+            let mut settings = GenerationSettings::default();
+            settings.medium.vacuum_subtraction = vacuum_subtraction;
+            settings.medium.phase_quenched_difference = phase_quenched;
+            let without = spinneys("", &settings)?;
+            assert!(without.contains(&vec![2, 3]));
+            let all_loops = without.contains(&vec![2, 3, 4]);
+            assert_eq!(all_loops, !vacuum_subtraction && !phase_quenched);
+            for dummies in [
+                "a -> b [id=6 is_dummy=true];",
+                "a -> a [id=6 is_dummy=true];",
+                "c -> a [id=6 is_dummy=true];",
+                "d [num=5]; a -> d [id=6 is_dummy=true];",
+            ] {
+                let with = spinneys(dummies, &settings)?;
+                assert_eq!(with, without, "{dummies} {:?}", settings.medium);
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn vacuum_subtraction_commutes_with_local_and_integrated_forests() -> Result<()> {
         use crate::integrands::process::param_builder::ParamBuilderGraph;

@@ -826,6 +826,32 @@ fn inventory_is_empty_without_uv_subtraction() -> Result<()> {
     Ok(())
 }
 
+/// A dummy line is in no component, also in the inventory of the whole graph.
+#[test]
+fn the_inventory_does_not_depend_on_dummy_lines() -> Result<()> {
+    initialisation::test_initialise()?;
+    let settings = UVgenerationSettings::default();
+    let of = |dummies: &str| -> Result<SchemeInventory> {
+        let source = format!(
+            "digraph sunrise {{ projector=1; num=1; ext [style=invis]; node [num=1];
+                edge [particle=scalar_1 num=1]; ext -> a [id=0]; b -> ext [id=1];
+                a -> b [id=2]; a -> b [id=3]; b -> a [id=4]; {dummies} }}"
+        );
+        let graph = import(&source, &utils::load_generic_model("scalars"))?;
+        Ok(inventory(&graph, &settings))
+    };
+    let without = of("")?;
+    // The three pairs of lines, and all of them.
+    assert_eq!(without.components.len(), 4);
+    for dummies in [
+        "a -> b [id=5 is_dummy=true];",
+        "a -> a [id=5 is_dummy=true];",
+    ] {
+        assert_eq!(of(dummies)?, without, "{dummies}");
+    }
+    Ok(())
+}
+
 #[test]
 fn duplicate_overrides_stop_the_inventory_and_generation() -> Result<()> {
     initialisation::test_initialise()?;

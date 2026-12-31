@@ -18,7 +18,7 @@ use idenso::dirac::AGS;
 use itertools::Itertools;
 use linnet::half_edge::NodeIndex;
 use linnet::half_edge::involution::{EdgeIndex, Flow, Hedge};
-use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
+use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike, SubSetOps};
 #[cfg(feature = "python")]
 use pyo3::exceptions::PyValueError;
 #[cfg(feature = "python")]
@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use symbolica::atom::{Atom, AtomCore, Symbol};
 use thiserror::Error;
 
-use crate::graph::Graph;
+use crate::graph::{FeynmanGraph, Graph};
 use crate::model::{Model, Particle, ParticleId, ParticleIdGammaLoopExt};
 use crate::numerator::ufo::UFO;
 use crate::uv::settings::{
@@ -854,7 +854,8 @@ impl Graph {
 
     /// Classify every divergent connected component of `subgraph` with the
     /// graph's model and record the scheme that `settings` assign to it. The
-    /// inventory is empty when UV subtraction is disabled.
+    /// inventory is empty when UV subtraction is disabled. The dummy lines of
+    /// `subgraph` are in no component.
     ///
     /// # Errors
     ///
@@ -869,7 +870,7 @@ impl Graph {
         }
         let resolver = settings.renormalization_prescription.bind(&self.model)?;
         let mut components = self
-            .spinneys(subgraph)
+            .spinneys(&subgraph.intersection(&self.no_dummy()))
             .into_iter()
             .filter(|spinney| self.underlying.connected_components(spinney).len() == 1)
             .filter_map(|spinney| {
