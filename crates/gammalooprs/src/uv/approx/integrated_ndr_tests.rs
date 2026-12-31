@@ -27,6 +27,7 @@ use crate::utils;
 use crate::uv::approx::local_4d::{Full4dCts, uv_limit};
 use crate::uv::hedge_poset::OwnedForestNode;
 use crate::uv::lorentz::UvLorentzScheme;
+use crate::uv::renormalization::laurent_coefficients;
 use crate::uv::{Spinney, UVgenerationSettings};
 
 fn named(name: &str) -> Atom {
@@ -211,14 +212,9 @@ impl AxialLine {
 /// The Laurent coefficients of `expression` from `epsilon^lowest` through
 /// `epsilon^0`.
 pub(super) fn laurent(expression: &Atom, lowest: i64) -> Result<Vec<Atom>> {
-    let expanded = series(expression, 1)?;
+    let mut coefficients = laurent_coefficients(&series(expression, 1)?.to_atom())?;
     Ok((lowest..=0)
-        .map(|power| {
-            expanded
-                .terms()
-                .filter(|(order, _)| *order == power)
-                .fold(Atom::Zero, |sum, (_, coefficient)| sum + coefficient)
-        })
+        .map(|power| coefficients.remove(&power).unwrap_or_default())
         .collect())
 }
 
