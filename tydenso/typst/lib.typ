@@ -722,11 +722,28 @@
 /// The dictionary includes tensor constructors, Typst math rendering,
 /// CBOR inspection, and Idenso transformations.
 ///
+/// Here's a little engine of our own. It uses the bundled plugin and
+/// shows the dimension by default. Compare its vector with the ordinary one.
+///
 /// ```example
-/// #let tensors = init()
-/// #let V = (tensors.mink)(4)
-/// #let p = (tensors.vector)("p")
-/// #(tensors.to-typst)(p((tensors.slot)(V, 1)))
+/// #let local = init(
+///   source: none, namespace: "local",
+///   notation: notation(with-dim: true),
+/// )
+/// #let v = (local.vector)("v")
+/// #let e = v(slot(M, 1))
+/// >>>#pair("ordinary", to-typst(e), "local", (local.to-typst)(e))
+/// ```
+///
+/// Try teaching the parser that $⊕$ means addition in your document.
+///
+/// ```example
+/// #let rules = (
+///   add: (infix: $⊕$, prec: 1, assoc: true),
+/// )
+/// #let local = init(grammar: rules)
+/// #let sum = (local.math)($x ⊕ x$)
+/// >>>#change($x ⊕ x$, to-typst(sum))
 /// ```
 ///
 /// -> dictionary
@@ -889,11 +906,19 @@
 /// constructors, the parser reads the exact Atom from the attached metadata.
 ///
 /// ```example
-/// #let V = mink(4)
-/// #let p = vector("p")
-/// #let m = symbol("m", namespace: "model")
-/// #let shell = math($#p(slot(V, 1))^2 - #m^2$)
+/// #let mass = symbol("m", namespace: "model")
+/// #let shell = math($#p(slot(M, 1))^2 - #mass^2$)
 /// #to-typst(shell)
+/// ```
+///
+/// Use a different addition sign for just one formula. The namespace
+/// lets us pick out this particular `x` when we typeset the result.
+///
+/// ```example
+/// #let rules = (add: (infix: $⊕$, prec: 1, assoc: true),)
+/// #let e = math($x ⊕ x$, grammar: rules, namespace: "lab")
+/// #let style = notation(heads: ("lab::x": $xi$))
+/// >>>#change($x ⊕ x$, to-typst(e, notation: style))
 /// ```
 ///
 /// A call written directly in math, such as `math($gamma(...)$)`, is
@@ -917,6 +942,16 @@
 /// Converts a value to Atom bytes. You can pass annotated math, a number,
 /// a string, a slot, a representation, or an existing Atom payload.
 ///
+/// The vector and its byte representation give the same formula.
+/// Use the bytes again to form a sum.
+///
+/// ```example
+/// #let v = p(i)
+/// #let saved = atom(v)
+/// #let twice = add(saved, saved)
+/// >>>#change(to-typst(v), to-typst(twice))
+/// ```
+///
 /// -> bytes
 #let atom(value) = (_default-engine().atom)(value)
 
@@ -926,10 +961,41 @@
 /// For a non-slot argument, `$x + y$` is a single label and `math($x + y$)`
 /// is a sum that Symbolica can manipulate.
 ///
+/// Add both orders of the same pair of indices. Which sum vanishes?
+///
 /// ```example
-/// #let V = mink(4)
-/// #let Z = tensor("Z")
-/// #to-typst(Z(slot(V, 1), slot(V, 2)))
+/// #let S = tensor("S", symmetric: true)
+/// #let F = tensor("F", antisymmetric: true)
+/// #let both(T) = add(T(i, j), T(j, i))
+/// >>>#pair("symmetric", to-typst(both(S)), "antisymmetric", to-typst(both(F)))
+/// ```
+///
+/// Rotate three indices one place. Now try exchanging only the last two.
+///
+/// ```example
+/// #let C = tensor("C", cycle-symmetric: true)
+/// #let turn = sub(C(i, j, k), C(j, k, i))
+/// #let swap = sub(C(i, j, k), C(i, k, j))
+/// >>>#pair("rotate", to-typst(turn), "exchange", to-typst(swap))
+/// ```
+///
+/// Linearity lets the sum come out of the first argument.
+///
+/// ```example
+/// #let L = tensor("L", linear: true)
+/// #let e = L(math($x + y$), i)
+/// >>>#change($L_(x+y)^i$, to-typst(e))
+/// ```
+///
+/// A namespace identifies this tensor. A tag lets a single rule
+/// style every field in the family.
+///
+/// ```example
+/// #let Z = tensor("Z", namespace: "lab", tags: ("lab::field",))
+/// #let style = notation(tags: (
+///   "lab::field": ctx => text(blue, (ctx.default)()),
+/// ))
+/// >>>#pair(inspect(Z(i, j)).name, to-typst(Z(i, j)), "lab::field", to-typst(Z(i, j), notation: style))
 /// ```
 ///
 /// Like Spenso's `TensorName`, this registers the symmetry on the Symbolica
@@ -976,12 +1042,23 @@
 /// subscripts for the other arguments.
 ///
 /// ```example
-/// #let V = mink(4)
-/// #let p = vector("p")
-/// #to-typst(p($arrow(x + y)$, V))
+/// #let v = vector("v", namespace: "lab", linear: true)
+/// #let label = v($arrow(x + y)$, i)
+/// #let sum = v(math($x + y$), i)
+/// >>>#pair("one label", to-typst(label), "linear sum", to-typst(sum))
 /// ```
 ///
-/// Here the arrow and the sum form a single label. You can use accents,
+/// Give momenta a shared tag to pick them out in a longer expression.
+///
+/// ```example
+/// #let r = vector("r", tags: ("lab::momentum",))
+/// #let style = notation(tags: (
+///   "lab::momentum": ctx => text(blue, (ctx.default)()),
+/// ))
+/// #to-typst(add(p(i), r(i)), notation: style)
+/// ```
+///
+/// In the first row the arrow and the sum form a single label. You can use accents,
 /// fractions, attachments, and arithmetic in a label. To give the vector
 /// an algebraic argument, pass `math($x + y$)`.
 ///
@@ -1013,11 +1090,12 @@
 /// representation and omit the explicit slot. With `M = mink(4)`,
 /// `dot(p(M), q(M))` gives the Atom `dot(p(mink(4)),q(mink(4)))`.
 ///
+/// Keep the leg numbers on the vectors or leave them off.
+///
 /// ```example
-/// #let M = mink(4)
-/// #let p = vector("p")
-/// #let q = vector("q")
-/// #to-typst(dot(p(1, M), q(2, M)))
+/// #let plain = dot(p(M), q(M))
+/// #let labelled = dot(p(1, M), q(2, M))
+/// >>>#pair("plain", to-typst(plain), "labelled", to-typst(labelled))
 /// ```
 ///
 /// -> content
@@ -1032,14 +1110,10 @@
 ///   Putting the Lorentz slot first is an error.
 ///
 /// ```example
-/// #let M = mink(4)
-/// #let B = bis(4)
 /// #let mu = slot(M, 1)
-/// #let a = slot(B, 1)
-/// #let b = slot(B, 2)
 /// #let factor = gamma(mu)
 /// #let explicit = gamma(a, b, mu)
-/// #to-typst(chain(a, b, factor))
+/// >>>#pair("one argument", to-typst(factor), "three arguments", to-typst(explicit))
 /// ```
 ///
 /// -> content
@@ -1052,11 +1126,23 @@
 /// Call `gamma0()` in a chain to use Spenso's hidden `in` and `out`
 /// markers. To show both indices, pass two explicit spinor slots.
 ///
+/// ```example
+/// #let factor = gamma0()
+/// #let explicit = gamma0(a, b)
+/// >>>#pair("chain factor", to-typst(factor), "explicit slots", to-typst(explicit))
+/// ```
+///
 /// -> content
 #let gamma0(..endpoints) = (_default-engine().gamma0)(..endpoints)
 
 /// Builds the spinor factor $gamma_5$. Use `gamma5()` in a chain or
 /// `gamma5(a, b)` for two explicit spinor endpoints.
+///
+/// ```example
+/// #let factor = gamma5()
+/// #let explicit = gamma5(a, b)
+/// >>>#pair("chain factor", to-typst(factor), "explicit slots", to-typst(explicit))
+/// ```
 ///
 /// -> content
 #let gamma5(..endpoints) = (_default-engine().gamma5)(..endpoints)
@@ -1064,11 +1150,23 @@
 /// Builds the positive-chirality spinor projector. Use `projp()` in a
 /// chain or pass two spinor endpoints.
 ///
+/// ```example
+/// #let factor = projp()
+/// #let explicit = projp(a, b)
+/// >>>#pair("chain factor", to-typst(factor), "explicit slots", to-typst(explicit))
+/// ```
+///
 /// -> content
 #let projp(..endpoints) = (_default-engine().projp)(..endpoints)
 
 /// Builds the negative-chirality spinor projector. Use `projm()` in a
 /// chain or pass two spinor endpoints.
+///
+/// ```example
+/// #let factor = projm()
+/// #let explicit = projm(a, b)
+/// >>>#pair("chain factor", to-typst(factor), "explicit slots", to-typst(explicit))
+/// ```
 ///
 /// -> content
 #let projm(..endpoints) = (_default-engine().projm)(..endpoints)
@@ -1080,11 +1178,12 @@
 /// `gamma(mu)` already carry Spenso's `in` and `out` placeholders.
 ///
 /// ```example
-/// #let B = bis(4)
 /// #let u = vector("u")
 /// #let v = vector("v")
-/// #let mu = slot(mink(4), 1)
-/// #to-typst(chain(u(1, B), v(2, B), gamma(mu)))
+/// #let factors = (gamma(slot(M, 1)), gamma5())
+/// #let states = chain(u(1, B), v(2, B), ..factors)
+/// #let slots = chain(a, b, ..factors)
+/// >>>#pair("bra and ket", to-typst(states), "two slots", to-typst(slots))
 /// ```
 ///
 /// The brackets are part of the notation. For example, `u(B)` gives
@@ -1098,6 +1197,18 @@
 /// Groups factors under Spenso's inert, cycle-symmetric projector.
 /// Pass the resulting `cyclic(factors...)` Atom to `trace` to close a chain.
 ///
+/// Start reading at either gamma matrix. The difference of the two
+/// rotations vanishes before we even take a trace.
+///
+/// ```example
+/// #let g = gamma(slot(M, 1))
+/// #let h = gamma(slot(M, 2))
+/// #let a = cyclic(g, h, gamma5())
+/// #let b = cyclic(h, gamma5(), g)
+/// #let difference = sub(a, b)
+/// >>>#pair("group", to-typst(a), "difference", to-typst(difference))
+/// ```
+///
 /// -> content
 #let cyclic(..factors) = (_default-engine().cyclic)(..factors)
 
@@ -1109,11 +1220,11 @@
 /// `spenso::ordered` group. Passing a raw list of factors is an error.
 ///
 /// ```example
-/// #let M = mink(4)
-/// #let B = bis(4)
-/// #let mu = slot(M, 1)
-/// #let nu = slot(M, 2)
-/// #to-typst(trace(B, cyclic(gamma(mu), gamma(nu))))
+/// #let empty = trace(B)
+/// #let loop = trace(B, cyclic(
+///   gamma(slot(M, 1)), gamma(slot(M, 2)),
+/// ))
+/// >>>#pair("empty", to-typst(empty), "two factors", to-typst(loop))
 /// ```
 ///
 /// -> content
@@ -1124,9 +1235,14 @@
 /// Creates a symbolic scalar with exact Atom metadata.
 /// You can insert the result directly into a formula.
 ///
+/// Give two masses the same short name. Only the tagged one
+/// takes on the new notation.
+///
 /// ```example
-/// #let m = symbol("m", namespace: "model")
-/// #to-typst(math($#m^2 + 1$))
+/// #let m = symbol("m", namespace: "lab", tags: ("lab::mass",))
+/// #let n = symbol("m", namespace: "model")
+/// #let style = notation(tags: ("lab::mass": $mu$))
+/// >>>#pair(inspect(m).name, to-typst(m, notation: style), inspect(n).name, to-typst(n, notation: style))
 /// ```
 ///
 /// -> content
@@ -1148,9 +1264,15 @@
 /// Each call carries the exact Atom for the whole call. For a name
 /// you'll use on its own, `symbol` returns non-callable math content.
 ///
+/// Use a tag to put brackets around the argument of a whole family
+/// of functions.
+///
 /// ```example
-/// #let f = function("f", namespace: "model")
-/// #to-typst(f(symbol("x"), 2))
+/// #let f = function("f", namespace: "lab", tags: ("lab::weight",))
+/// #let style = notation(tags: (
+///   "lab::weight": ctx => $cal(W)[#ctx.visual-arguments.first()]$,
+/// ))
+/// >>>#change(to-typst(f(x)), to-typst(f(x), notation: style))
 /// ```
 ///
 /// -> function
@@ -1172,14 +1294,41 @@
 /// The dictionary also gives you five functions for working with the
 /// representation, `slot`, `metric`, `identity`, `flat`, and `dual`.
 ///
+/// Start counting at zero. The third slot returns to the first name,
+/// this time with a subscript.
+///
 /// ```example
 /// #let R = representation(
-///   "R", 3,
-///   namespace: "model",
-///   indices: ($r$, $s$),
+///   "R", 3, namespace: "lab",
+///   indices: ($r$, $s$), index-start: 0,
 /// )
-/// #let T = tensor("T", namespace: "model")
-/// #to-typst(T(slot(R, 1), slot(R, 2, dual: true)))
+/// #let T = tensor("T")
+/// #let e = T(slot(R, 0), slot(R, 1), slot(R, 2))
+/// >>>#pair("palette", to-typst(e), R.namespace + "::" + R.name, to-typst(e, settings: (with-dim: true)))
+/// ```
+///
+/// Put the first slot on the base row and its dual on the opposite row.
+///
+/// ```example
+/// #let show-row(row) = {
+///   let R = representation(
+///     "R", "D", namespace: row, indices: ($r$, $s$), index-row: row,
+///   )
+///   let T = tensor("T")
+///   T(slot(R, 1), slot(R, 2, dual: true))
+/// }
+/// >>>#pair("top", to-typst(show-row("top")), "bottom", to-typst(show-row("bottom")))
+/// ```
+///
+/// Compare a representation in its dual orientation with one which
+/// is its own dual. Take the dual again in the second column.
+///
+/// ```example
+/// #let R = representation("R", 3, namespace: "dual", is-dual: true)
+/// #let S = representation("S", 3, namespace: "lab", self-dual: true)
+/// #let v(space) = p(slot(space, 1))
+/// >>>#let compare(R) = change(to-typst(v(R)), to-typst(v(dual-representation(R))))
+/// >>>#pair("is-dual", compare(R), "self-dual", compare(S))
 /// ```
 ///
 /// -> dictionary
@@ -1232,11 +1381,29 @@
 /// The upper indices cycle through $mu, nu, rho, sigma, lambda, tau, kappa, omega$. For example,
 /// `slot(mink(4), 9)` displays as $mu_1$.
 ///
+/// ```example
+/// #let R = mink(4)
+/// #let T = tensor("T")
+/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let row = T(..slots)
+/// #let dual = p(slot(dual-representation(R), 1))
+/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// ```
+///
 /// -> dictionary
 #let mink(dimension) = (_default-engine().mink)(dimension)
 
 /// Builds a self-dual Euclidean representation. Integer slots cycle
 /// through $i, j, k, l, m, n, r, s$ on the top row.
+///
+/// ```example
+/// #let R = euc(3)
+/// #let T = tensor("T")
+/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let row = T(..slots)
+/// #let dual = p(slot(dual-representation(R), 1))
+/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// ```
 ///
 /// -> dictionary
 #let euc(dimension) = (_default-engine().euc)(dimension)
@@ -1244,11 +1411,29 @@
 /// Builds a Lorentz representation. Integer slots cycle through
 /// $mu, nu, rho, sigma, lambda, tau, kappa, omega$ on the top row, or the bottom row for the dual.
 ///
+/// ```example
+/// #let R = lor(4)
+/// #let T = tensor("T")
+/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let row = T(..slots)
+/// #let dual = p(slot(dual-representation(R), 1))
+/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// ```
+///
 /// -> dictionary
 #let lor(dimension) = (_default-engine().lor)(dimension)
 
 /// Builds a self-dual bispinor representation. Its integer slots cycle
 /// through $a, b, c, d, e, f$ on the bottom row.
+///
+/// ```example
+/// #let R = bis(4)
+/// #let T = tensor("T")
+/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let row = T(..slots)
+/// #let dual = p(slot(dual-representation(R), 1))
+/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// ```
 ///
 /// -> dictionary
 #let bis(dimension) = (_default-engine().bis)(dimension)
@@ -1257,11 +1442,29 @@
 /// $alpha, beta, gamma, delta$ on the top row and move to the bottom row
 /// for the dual.
 ///
+/// ```example
+/// #let R = spf(2)
+/// #let T = tensor("T")
+/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let row = T(..slots)
+/// #let dual = p(slot(dual-representation(R), 1))
+/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// ```
+///
 /// -> dictionary
 #let spf(dimension) = (_default-engine().spf)(dimension)
 
 /// Builds a color-fundamental representation. Integer slots cycle through
 /// $i, j, k, l, m, n, r, s$ on the top row, or the bottom row for the dual.
+///
+/// ```example
+/// #let R = cof(3)
+/// #let T = tensor("T")
+/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let row = T(..slots)
+/// #let dual = p(slot(dual-representation(R), 1))
+/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// ```
 ///
 /// -> dictionary
 #let cof(dimension) = (_default-engine().cof)(dimension)
@@ -1269,11 +1472,29 @@
 /// Builds a self-dual color-adjoint representation. Integer slots cycle
 /// through $a, b, c, d, e, f$ on the top row.
 ///
+/// ```example
+/// #let R = coad(8)
+/// #let T = tensor("T")
+/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let row = T(..slots)
+/// #let dual = p(slot(dual-representation(R), 1))
+/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// ```
+///
 /// -> dictionary
 #let coad(dimension) = (_default-engine().coad)(dimension)
 
 /// Builds a color-sextet representation. Integer slots cycle through
 /// $I, J, K, L, M, N, R, S$ on the top row, or the bottom row for the dual.
+///
+/// ```example
+/// #let R = cos(6)
+/// #let T = tensor("T")
+/// #let slots = range(1, 6).map(n => slot(R, n))
+/// #let row = T(..slots)
+/// #let dual = p(slot(dual-representation(R), 1))
+/// >>>#pair("slots 1–5", to-typst(row), "first dual", to-typst(dual))
+/// ```
 ///
 /// -> dictionary
 #let cos(dimension) = (_default-engine().cos)(dimension)
@@ -1283,14 +1504,28 @@
 /// You can read the `representation`, `index`, and `dual` fields of the
 /// returned dictionary before you build a tensor.
 ///
+/// Try the same two rows with a palette entry, a string identifier and
+/// a handwritten index.
+///
 /// ```example
-/// #let V = lor(4)
+/// #let L = lor(4)
 /// #let T = tensor("T")
-/// #to-typst(T(
-///   slot(V, 1),             // palette
-///   slot(V, $rho_2$),       // written notation
-///   slot(V, 2, dual: true), // lowered
-/// ))
+/// #let row(d) = T(
+///   slot(L, 1, dual: d),
+///   slot(L, "mu", dual: d),
+///   slot(L, $mu_1$, dual: d),
+/// )
+/// >>>#pair("dual: false", to-typst(row(false)), "dual: true", to-typst(row(true)))
+/// ```
+///
+/// A slot also accepts the bytes of a symbol. Here both vectors
+/// carry exactly the same index.
+///
+/// ```example
+/// #let n = symbol("n")
+/// #let v = p(slot(M, atom(n)))
+/// #let w = q(slot(M, n))
+/// >>>#change(to-typst(mul(v, w)), to-typst(to-dots(contract(mul(v, w)))))
 /// ```
 ///
 /// -> dictionary
@@ -1322,8 +1557,13 @@
 /// Pass two labels to have Tydenso make the slots for you.
 /// If you pass existing slots, Tydenso uses them unchanged.
 ///
+/// The first call takes integer labels. The second one uses two slots
+/// we already have.
+///
 /// ```example
-/// #to-typst(metric(mink(4), 1, 2))
+/// #let g = metric(mink(4), 1, 2)
+/// #let h = metric(euc(3), i, j)
+/// >>>#pair("Minkowski", to-typst(g), "Euclidean", to-typst(h))
 /// ```
 ///
 /// -> content
@@ -1334,6 +1574,14 @@
 /// Builds the identity tensor for a representation from two index
 /// labels or slots.
 ///
+/// ```example
+/// #let R = cof(3)
+/// #let upper = slot(R, 1)
+/// #let lower = slot(R, 2, dual: true)
+/// #let id = identity-tensor(R, upper, lower)
+/// >>>#pair("two labels", to-typst(identity-tensor(R, 1, 2)), "one dual", to-typst(id))
+/// ```
+///
 /// -> content
 #let identity-tensor(representation, first, second) = (
   _default-engine().identity-tensor
@@ -1341,6 +1589,13 @@
 
 /// Builds Spenso's musical isomorphism tensor for a representation
 /// from two index labels or slots.
+///
+/// ```example
+/// #let R = lor(4)
+/// #let flat = flat-tensor(R, 1, 2)
+/// #let dual = dual-representation(R)
+/// >>>#pair("base", to-typst(flat), "dual", to-typst(flat-tensor(dual, 1, 2)))
+/// ```
 ///
 /// -> content
 #let flat-tensor(representation, first, second) = (
@@ -1350,6 +1605,13 @@
 /// Returns the paired representation. For a self-dual representation,
 /// the base orientation stays the same.
 ///
+/// ```example
+/// #let v(R) = p(slot(R, 1))
+/// #let dual(R) = v(dual-representation(R))
+/// >>>#let compare(R) = change(to-typst(v(R)), to-typst(dual(R)))
+/// >>>#pair("Lorentz", compare(lor(4)), "Euclidean", compare(euc(3)))
+/// ```
+///
 /// -> dictionary
 #let dual-representation(representation) = (
   _default-engine().dual-representation
@@ -1358,16 +1620,33 @@
 /// Adds expressions or constructor values. To sum an array of terms,
 /// spread it into the call with `add(..terms)`.
 ///
+/// ```example
+/// #let terms = (p(i), q(i), p(i))
+/// #let sum = add(..terms)
+/// >>>#change($#p(i) + #q(i) + #p(i)$, to-typst(sum))
+/// ```
+///
 /// -> bytes
 #let add(..terms) = (_default-engine().add)(..terms)
 
 /// Multiplies expressions or constructor values.
 /// For example, `mul(p(mu), q(mu))` builds an indexed product.
 ///
+/// ```example
+/// #let product = mul(2, x, x, y)
+/// >>>#change($2 dot x dot x dot y$, to-typst(product))
+/// ```
+///
 /// -> bytes
 #let mul(..factors) = (_default-engine().mul)(..factors)
 
 /// Negates an expression or constructor value.
+///
+/// ```example
+/// #let difference = sub(x, y)
+/// #let opposite = neg(difference)
+/// >>>#change(to-typst(difference), to-typst(opposite))
+/// ```
 ///
 /// -> bytes
 #let neg(expression) = (_default-engine().neg)(expression)
@@ -1375,17 +1654,34 @@
 /// Subtracts `right` from `left`. Either can be an expression or a
 /// constructor value.
 ///
+/// ```example
+/// #let total = add(p(i), q(i))
+/// #let left = sub(total, q(i))
+/// >>>#change($(#to-typst(total)) - #q(i)$, to-typst(left))
+/// ```
+///
 /// -> bytes
 #let sub(left, right) = (_default-engine().sub)(left, right)
 
 /// Divides `numerator` by `denominator`. Both can be expressions or
 /// constructor values.
 ///
+/// ```example
+/// #let fraction = div(mul(6, x), mul(9, y))
+/// >>>#change($(6 x)/(9 y)$, to-typst(fraction))
+/// ```
+///
 /// -> bytes
 #let div(numerator, denominator) = (_default-engine().div)(numerator, denominator)
 
 /// Raises `base` to `exponent`. You can use expressions or constructor
 /// values for either argument.
+///
+/// ```example
+/// #let square = pow(add(x, y), 2)
+/// #let inverse = pow(add(x, y), -2)
+/// >>>#pair("2", to-typst(square), "−2", to-typst(inverse))
+/// ```
 ///
 /// -> bytes
 #let pow(base, exponent) = (_default-engine().pow)(base, exponent)
@@ -1394,6 +1690,63 @@
 ///
 /// Each option left at `none` inherits its value from the preset.
 /// To change how tensors look on the page, use `notation`.
+///
+/// Watch the two ordinary parameters. The presets choose different
+/// places to put them.
+///
+/// ```example
+/// #let A = tensor("A", namespace: "demo")
+/// #let e = A(7, 2, i)
+/// #let show-as(preset) = to-string(e,
+///   settings: print-settings(preset: preset),
+/// )
+/// >>>#pair("compact", raw(show-as("compact")), "typst", raw(show-as("typst")))
+/// ```
+///
+/// Turn scripts off to compare the two separators in parentheses.
+///
+/// ```example
+/// #let A = tensor("A", namespace: "demo")
+/// #let show-as(s, c) = to-string(A(7, 2, i),
+///   settings: print-settings(
+///     symbol-scripts: s, commas: c,
+///   ),
+/// )
+/// >>>#variants(((true, false), (false, false), (false, true)),
+/// >>>  (s, c) => raw(show-as(s, c)),
+/// >>>)
+/// ```
+///
+/// Print one index with and without its dimension.
+///
+/// ```example
+/// #let show-as(d) = to-string(p(i),
+///   settings: print-settings(with-dim: d),
+/// )
+/// >>>#pair("false", raw(show-as(false)), "true", raw(show-as(true)))
+/// ```
+///
+/// Try a chain to see which delimiters surround the two factors.
+///
+/// ```example
+/// #let e = chain(a, b, gamma0(), gamma5())
+/// #let show-as(b) = to-string(e,
+///   settings: print-settings(parens: b),
+/// )
+/// >>>#pair("true", raw(show-as(true)), "false", raw(show-as(false)))
+/// ```
+///
+/// Does `index-subscripts` move a tensor slot? Try the fifth
+/// Minkowski index. Its palette name already has a subscript.
+/// Both strings keep it, and the slot stays on the upper row.
+///
+/// ```example
+/// #let show-as(flag) = {
+///   let s = print-settings(index-subscripts: flag)
+///   to-string(p(slot(M, 5)), settings: s)
+/// }
+/// >>>#pair("true", raw(show-as(true)), "false", raw(show-as(false)))
+/// ```
 ///
 /// -> dictionary
 #let print-settings(
@@ -1432,19 +1785,105 @@
 
 /// Chooses how Tydenso typesets tensors in your document.
 ///
-/// Let's typeset the same tensor twice. Watch where the vector goes
+/// Let's typeset the same tensor three ways. Watch where the vector goes
 /// when we change the layout.
 ///
 /// ```example
 /// #let L = lor(4)
-/// #let p = vector("p")
 /// #let A = tensor("A", namespace: "layout")
-/// #let expression = A(slot(L, 1), p(1, L))
-/// #let scripts = notation(
-///   tensor-layout: "schoonschip",
+/// #let e = A(slot(L, 1), p(1, L), slot(L, 2, dual: true))
+/// #let draw(layout) = to-typst(e, notation: notation(
+///   tensor-layout: layout,
+/// ))
+/// >>>#variants((("ports",), ("schoonschip",), ("call",)), draw)
+/// ```
+///
+/// For a component, keep the ordinary arguments in parentheses.
+/// Only the coordinates change their position.
+///
+/// ```example
+/// #let A = tensor("A", namespace: "demo")
+/// #let cind = function("cind")
+/// #let e = A(x, 7, cind(0, 1))
+/// #let style(s) = notation(component-style: s)
+/// >>>#pair("superscript", to-typst(e, notation: style("superscript")), "array", to-typst(e, notation: style("array")))
+/// ```
+///
+/// Make room between the indices, then ask which space each one belongs to.
+///
+/// ```example
+/// #let e = metric(M, 1, 2)
+/// #let style(gap, dim) = notation(
+///   index-gap: gap, with-dim: dim,
 /// )
-/// #to-typst(expression) \
-/// #to-typst(expression, notation: scripts)
+/// >>>#variants(((0.05em, false), (0.7em, false), (0.7em, true)),
+/// >>>  (a, b) => to-typst(e, notation: style(a, b)),
+/// >>>)
+/// ```
+///
+/// A chain has its own spacing. Look between the factors first, then
+/// at the brackets around the whole chain.
+///
+/// ```example
+/// #let e = chain(a, b, gamma(slot(M, 1)), gamma5())
+/// #let style(gap, brackets) = notation(
+///   factor-gap: gap, parens: brackets,
+/// )
+/// >>>#variants(((0.05em, true), (0.8em, true), (0.8em, false)),
+/// >>>  (a, b) => to-typst(e, notation: style(a, b)),
+/// >>>)
+/// ```
+///
+/// Move ordinary parameters into parentheses. A comma makes it
+/// easier to tell two numbers apart.
+///
+/// ```example
+/// #let A = tensor("A", namespace: "demo")
+/// #let e = A(7, 2, i)
+/// #let style(s, c) = notation(
+///   symbol-scripts: s, commas: c,
+/// )
+/// >>>#variants(((true, false), (false, false), (false, true)),
+/// >>>  (a, b) => to-typst(e, notation: style(a, b)),
+/// >>>)
+/// ```
+///
+/// Pass a dictionary as a starting point. A named option wins if
+/// you give it again.
+///
+/// ```example
+/// #let base = (tensor-layout: "call", commas: false)
+/// #let first = notation(settings: base)
+/// #let second = notation(settings: base, commas: true)
+/// >>>#pair("inherited", to-typst(metric(M, 1, 2), notation: first), "overridden", to-typst(metric(M, 1, 2), notation: second))
+/// ```
+///
+/// Give a symbol a new face and a function its own brackets.
+///
+/// ```example
+/// #let f = function("f", namespace: "lab")
+/// #let style = notation(
+///   heads: ("spenso::x": $xi$),
+///   calls: ("lab::f": ctx => {
+///     let arg = ctx.visual-arguments.first()
+///     $cal(F)[#arg]$
+///   }),
+/// )
+/// >>>#change(to-typst(f(x)), to-typst(f(x), notation: style))
+/// ```
+///
+/// Pick out a tagged function and an antisymmetric tensor. Here
+/// we keep the tensor's indices and color the whole expression.
+///
+/// ```example
+/// #let w = function("w", tags: ("lab::weight",))
+/// #let F = tensor("F", antisymmetric: true)
+/// #let style = notation(
+///   tags: ("lab::weight": ctx => $bold(W)(#ctx.visual-arguments.first())$),
+///   classes: ("antisymmetric": ctx => text(blue, (ctx.default)())),
+/// )
+/// #let expr = mul(w(x), F(i, j))
+/// >>>#change(to-typst(expr), to-typst(expr, notation: style))
 /// ```
 ///
 /// Use `heads` and `calls` for an exact namespaced symbol or a whole call.
@@ -1524,6 +1963,17 @@
 /// Combines notation layers. Pass the most general one first and the
 /// most specific one last.
 ///
+/// The last layer changes `x` and leaves the rule for `y` in place.
+///
+/// ```example
+/// #let first = notation(heads: (
+///   "spenso::x": $alpha$, "spenso::y": $beta$,
+/// ))
+/// #let last = notation(heads: ("spenso::x": $xi$))
+/// #let both = merge-notation(first, last)
+/// >>>#pair("first", to-typst(add(x, y), notation: first), "merged", to-typst(add(x, y), notation: both))
+/// ```
+///
 /// -> dictionary
 #let merge-notation(..layers) = tensor-notation.merge-notation(..layers)
 
@@ -1533,6 +1983,25 @@
 /// tensors, indices, gamma matrices, dots, chains, and traces, preserving
 /// the structure of the surrounding algebra. If you customize a whole
 /// call, Tydenso attaches its exact Atom once the renderer returns.
+///
+/// Keep one formula in the line and give the other a line of its own.
+///
+/// ```example
+/// #let e = div(x, add(x, 1))
+/// Inline #to-typst(e, block: false) here.
+/// #to-typst(e, block: true)
+/// ```
+///
+/// Use `settings` for a quick change or save a notation to reuse.
+///
+/// ```example
+/// #let e = p(slot(M, 1))
+/// #let details = (with-dim: true,)
+/// #let style = notation(tensor-layout: "call")
+/// #let first = to-typst(e, settings: details)
+/// #let second = to-typst(e, notation: style)
+/// >>>#pair("settings", first, "notation", second)
+/// ```
 ///
 /// -> content
 #let to-typst(
@@ -1558,8 +2027,11 @@
 /// Returns a string in Spenso's compact Symbolica notation.
 ///
 /// ```example
-/// #let p = vector("p")
-/// #to-string(p(1, slot(mink(4), 1)))
+/// #let e = p(1, slot(M, 1))
+/// #let style = print-settings(with-dim: true)
+/// #let short = to-string(e)
+/// #let full = to-string(e, settings: style)
+/// >>>#pair("default", raw(short), "with-dim", raw(full))
 /// ```
 ///
 /// -> str
@@ -1579,9 +2051,12 @@
 ///
 /// ```example
 /// #let F = tensor("F", antisymmetric: true)
-/// #let V = euc(3)
-/// #let tree = inspect(F(slot(V, 1), slot(V, 2)))
-/// #tree.short-name: #tree.antisymmetric
+/// #let e = F(i, j)
+/// #let tree = inspect(e)
+/// >>>#grid(columns: 2, gutter: 6pt, align: horizon,
+/// >>>  [expression], to-typst(e), [node], tree.kind, [name], raw(tree.name),
+/// >>>  [arguments], str(tree.arguments.len()), [antisymmetric], repr(tree.antisymmetric),
+/// >>>)
 /// ```
 ///
 /// Use the tree to inspect the expression. Keep the original Atom for
@@ -1592,15 +2067,45 @@
 
 /// Puts a tensor function in Idenso's canonical form.
 ///
+/// Turn one call into a single symbol. Look for the argument in
+/// the new name.
+///
+/// ```example
+/// #let f = function("f")
+/// #let e = f(3)
+/// #let cooked = cook-function(e)
+/// >>>#pair(inspect(e).kind, to-typst(e), inspect(cooked).kind, to-typst(cooked))
+/// ```
+///
 /// -> bytes
 #let cook-function(expression) = (_default-engine().cook-function)(expression)
 
 /// Puts the indices of an expression in Idenso's canonical form.
 ///
+/// Here the index itself is a call. Only that inner name changes.
+///
+/// ```example
+/// #let h = function("h")
+/// #let e = p(slot(M, atom(h(1))))
+/// #let cooked = cook-indices(e)
+/// >>>#change(to-typst(e), to-typst(cooked))
+/// ```
+///
 /// -> bytes
 #let cook-indices(expression) = (_default-engine().cook-indices)(expression)
 
 /// Takes the Dirac adjoint of a tensor expression.
+///
+/// Read the Lorentz indices from left to right before and after
+/// taking the adjoint.
+///
+/// ```example
+/// #let e = chain(a, b,
+///   gamma(slot(M, 1)), gamma(slot(M, 2)),
+/// )
+/// #let adjoint = dirac-adjoint(e)
+/// >>>#change(to-typst(e), to-typst(adjoint))
+/// ```
 ///
 /// -> bytes
 #let dirac-adjoint(expression) = (_default-engine().dirac-adjoint)(expression)
@@ -1609,10 +2114,9 @@
 /// You can pass each one to `to-string`, `to-typst`, or `inspect`.
 ///
 /// ```example
-/// #let V = mink(4)
-/// #let p = vector("p")
-/// #let e = mul(metric(V, 1, 2), p(slot(V, 2)))
-/// #list-dangling(e).map(to-string).join(", ")
+/// #let e = mul(metric(V, i, j), p(j))
+/// #let free = list-dangling(e)
+/// >>>#pair("expression", to-typst(e), "free slot", free.map(to-typst).join([, ]))
 /// ```
 ///
 /// -> array
@@ -1623,13 +2127,13 @@
 ///
 /// ```example
 /// #let t = function("t")
-/// #let a = slot(coad(8), 1)
-/// #let b = slot(coad(8), 2)
-/// #let loop = trace(
-///   cof(3),
-///   cyclic(t(a, "in", "out"), t(b, "in", "out")),
-/// )
-/// #to-typst(simplify-color(loop))
+/// #let A = coad(8)
+/// #let loop = trace(cof(3), cyclic(
+///   t(slot(A, 1), "in", "out"),
+///   t(slot(A, 2), "in", "out"),
+/// ))
+/// #let result = simplify-color(loop)
+/// >>>#pair("trace", to-typst(loop), "reduced", to-typst(result))
 /// ```
 ///
 /// -> bytes
@@ -1642,12 +2146,13 @@
 ///   the bispinor endpoints free.
 ///
 /// ```example
-/// #let M = mink(4)
-/// #let loop = trace(
-///   bis(4),
-///   cyclic(gamma(slot(M, 1)), gamma(slot(M, 2))),
-/// )
-/// #to-typst(simplify-gamma(loop))
+/// #let g = gamma(slot(M, 1))
+/// #let h = gamma(slot(M, 2))
+/// #let loop = trace(B, cyclic(g, h))
+/// #let open = chain(a, b, g, h, g)
+/// #let reduce(e) = to-typst(simplify-gamma(e))
+/// >>>#pair("trace", change(to-typst(loop), reduce(loop)),
+/// >>>  "chain", change(to-typst(open), reduce(open)))
 /// ```
 ///
 /// -> bytes
@@ -1657,10 +2162,9 @@
 /// Here the second index disappears, leaving the first one on the vector.
 ///
 /// ```example
-/// #let V = mink(4)
-/// #let p = vector("p")
-/// #let e = mul(metric(V, 1, 2), p(slot(V, 2)))
-/// #to-typst(contract(e))
+/// #let e = mul(metric(M, 1, 2), p(slot(M, 2)))
+/// #let result = contract(e)
+/// >>>#change(to-typst(e), to-typst(result))
 /// ```
 ///
 /// -> bytes
@@ -1670,10 +2174,9 @@
 /// If your vectors still carry explicit indices, call `contract` first.
 ///
 /// ```example
-/// #let mu = slot(mink(4), 1)
-/// #let p = vector("p")
-/// #let q = vector("q")
-/// #to-typst(to-dots(contract(mul(p(mu), q(mu)))))
+/// #let indexed = mul(p(i), q(i))
+/// #let result = to-dots(contract(indexed))
+/// >>>#change(to-typst(indexed), to-typst(result))
 /// ```
 ///
 /// -> bytes
@@ -1683,10 +2186,9 @@
 /// index. The rest of the numerator stays unexpanded.
 ///
 /// ```example
-/// #let M = mink(4)
-/// #let p = vector("p")
-/// #let q = vector("q")
-/// #to-typst(undo-dots(dot(p(M), q(M))))
+/// #let e = dot(p(M), q(M))
+/// #let opened = undo-dots(e)
+/// >>>#change(to-typst(e), to-typst(opened))
 /// ```
 ///
 /// -> bytes
@@ -1695,10 +2197,26 @@
 /// Wraps each dummy index in the given header symbol, leaving free
 /// indices alone.
 ///
+/// The free index stays put. Look for `w` on the repeated one.
+///
+/// ```example
+/// #let e = mul(metric(V, i, j), p(j))
+/// #let wrapped = wrap-dummies(e, "w")
+/// >>>#pair("before", to-typst(e), "dummies", to-typst(wrapped))
+/// ```
+///
 /// -> bytes
 #let wrap-dummies(expression, header) = (_default-engine().wrap-dummies)(expression, header)
 
 /// Wraps every index, free or dummy, in the given header symbol.
+///
+/// Give two copies of the same vector different index scopes.
+///
+/// ```example
+/// #let left = wrap-indices(p(i), "L")
+/// #let right = wrap-indices(p(i), "R")
+/// >>>#pair("L", to-typst(left), "R", to-typst(right))
+/// ```
 ///
 /// -> bytes
 #let wrap-indices(expression, header) = (_default-engine().wrap-indices)(expression, header)

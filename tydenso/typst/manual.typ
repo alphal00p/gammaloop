@@ -36,8 +36,8 @@
 #show heading: set text(font: body-font, fill: accent)
 #show heading: set block(above: 1.5em, below: 0.8em)
 // Tidy sets "Parameters" at level 4 and each parameter name at level 5.
-#show heading.where(level: 4): set heading(numbering: none)
-#show heading.where(level: 5): set heading(numbering: none)
+#show heading.where(level: 4): set heading(numbering: none, outlined: false, bookmarked: false)
+#show heading.where(level: 5): set heading(numbering: none, outlined: false, bookmarked: false)
 #show link: set text(fill: accent)
 #show raw: set text(font: "DejaVu Sans Mono")
 
@@ -54,42 +54,90 @@
 ]
 
 #let example-preamble = "#import tydenso: *\n"
-#let example-layout(code, preview, ..options) = tidy.show-example.default-layout-example(
-  // Worked examples are raw blocks themselves, so their code and result would
-  // inherit the raw style twice. Restore the body text style for both.
-  text(size: 0.9 * body-size, code),
-  {
-    set text(font: body-font, size: body-size)
-    set table(stroke: 0.4pt + rgb("#d7cfda"))
-    preview
-  },
-  code-block: block.with(radius: 3pt, stroke: 0.5pt + rgb("#d7cfda")),
-  preview-block: block.with(radius: 3pt, fill: pale-accent),
-  ..options,
+// The same inputs appear above the reference and in its evaluation scope.
+#let reference-inputs = ```typ
+#let (M, B, V) = (mink(4), bis(4), euc(3))
+#let (i, j, k) = range(1, 4).map(n => slot(V, n))
+#let (a, b) = (slot(B, 1), slot(B, 2))
+#let (p, q) = (vector("p"), vector("q"))
+#let (x, y) = (symbol("x"), symbol("y"))
+```
+
+#let result-ink = rgb("#11685f")
+#let rule = 0.45pt + rgb("#d7cfda")
+#let change(before, after) = grid(
+  columns: 3, align: center + horizon, column-gutter: 0.7em,
+  before, text(fill: muted, $arrow.r.long$), text(fill: result-ink, after),
 )
+#let pair(label, one, other, two) = grid(
+  columns: 2, align: (left + horizon, center + horizon),
+  column-gutter: 1em, row-gutter: 0.7em,
+  text(size: 8.5pt, fill: muted, label), one,
+  text(size: 8.5pt, fill: muted, other), text(fill: result-ink, two),
+)
+// Keep column headings, baseline alignment and result colors consistent
+// across comparisons, including those evaluated by Tidy.
+#let comparison(headings, ..rows) = {
+  let n = headings.len()
+  table(
+    columns: (auto,) + (1fr,) * (n - 1),
+    align: (x, _) => horizon + if x == 0 { left } else { center },
+    stroke: rule,
+    inset: (x: 7pt, y: 6pt),
+    fill: (_, y) => if y == 0 { pale-accent } else { white },
+    table.header(..headings.map(h => text(size: 9pt, weight: "bold", fill: accent, h))),
+    ..rows.pos().map(row => row.enumerate().map(((x, cell)) => {
+      if x == 0 { text(size: 9pt, fill: muted, cell) }
+      else if x == n - 1 { text(fill: result-ink, cell) }
+      else { cell }
+    })).flatten(),
+  )
+}
+#let variants(cases, render) = grid(
+  columns: 2, gutter: 7pt, align: (right + horizon, center + horizon),
+  ..cases.map(args => (
+    text(size: 8.5pt, fill: muted, args.map(repr).join(" · ")), render(..args),
+  )).flatten(),
+)
+#let example-layout(code, preview, stacked: false) = layout(size => context {
+  set text(font: body-font, size: body-size)
+  set par(justify: false)
+  set table(stroke: rule, inset: (x: 8pt, y: 6pt), align: horizon)
+  let source = text(size: 9.6pt, code)
+  let result = text(size: 11.5pt, preview)
+  // Stack wide equations as well as long snippets, using the actual type sizes.
+  let wide = stacked or measure(source).width > 58% * size.width - 16pt or (
+    measure(result).width > 42% * size.width - 16pt
+  )
+  block(
+    width: 100%, breakable: false, radius: 3pt, stroke: rule,
+    above: 0.9em, below: 1.1em,
+    grid(
+      columns: if wide { (1fr,) } else { (58%, 42%) },
+      inset: (x: 8pt, y: 8pt), align: (left + horizon, center + horizon),
+      grid.cell(source),
+      grid.cell(fill: pale-accent, align: center + horizon, result),
+    ),
+  )
+})
 #let docs = tidy.parse-module(
   read("lib.typ"),
   name: "tydenso",
-  scope: (tydenso: tydenso),
-  preamble: example-preamble,
+  scope: (tydenso: tydenso, change: change, pair: pair, variants: variants),
+  preamble: example-preamble + reference-inputs.text + "\n",
 )
 #let reference-style = {
   let style = tidy.utilities.get-style-functions(tidy.styles.default)
-  style.show-example = (..args) => block(
-    tidy.show-example.show-example(..args, layout: example-layout),
-    breakable: false,
-  )
+  style.show-example = (..args) => tidy.show-example.show-example(..args, layout: example-layout)
   style
 }
-#let worked-example(code) = block(breakable: false, tidy.show-example.show-example(
+#let worked-example(code) = tidy.show-example.show-example(
   raw(code.text, lang: "typ", block: true),
-  scope: (tydenso: tydenso),
+  scope: (tydenso: tydenso, comparison: comparison, change: change),
   preamble: example-preamble,
   mode: "markup",
-  layout: example-layout,
-  dir: ttb,
-  scale-preview: 100%,
-))
+  layout: example-layout.with(stacked: true),
+)
 #show raw.where(lang: "worked"): worked-example
 
 #align(center)[
@@ -104,7 +152,18 @@
     Write a tensor equation in Typst and let Idenso simplify it as you
     compile. We'll use Spenso's notation to show each step.
   ]
-  #v(34mm)
+  #v(15mm)
+  #{
+    import tydenso: *
+    let M = mink("D")
+    let B = bis(4)
+    let g = gamma(slot(M, 1))
+    let h = gamma(slot(M, 2))
+    let e = chain(slot(B, 1), slot(B, 2), g, h, g)
+    set text(size: 19pt)
+    change(to-typst(e), to-typst(simplify-gamma(e)))
+  }
+  #v(17mm)
   #link(repository)[Repository] ·
   #link(repository + "/blob/main/tydenso/LICENSE")[MIT license] ·
   #link(spenso-guide)[Spenso Python API] ·
@@ -216,20 +275,32 @@ Why did our first example give us $mu$ and $nu$? Each built-in
 representation comes with a _palette_ of names for integer slots.
 Here's what you get with the representations built into Spenso and Idenso.
 
-#table(
-  columns: (auto, 1fr, 1.25fr, auto),
-  inset: 5pt,
-  stroke: 0.4pt + rgb("#d7cfda"),
-  table.header([*Constructor*], [*Class*], [*Palette*], [*Base row*]),
-  [`mink`], [inline metric], [$mu, nu, rho, sigma, lambda, tau, kappa, omega$], [top],
-  [`euc`], [self-dual], [$i, j, k, l, m, n, r, s$], [top],
-  [`lor`], [dualizable], [$mu, nu, rho, sigma, lambda, tau, kappa, omega$], [top],
-  [`bis`], [self-dual], [$a, b, c, d, e, f$], [bottom],
-  [`spf`], [dualizable], [$alpha, beta, gamma, delta$], [top],
-  [`cof`], [dualizable], [$i, j, k, l, m, n, r, s$], [top],
-  [`coad`], [self-dual], [$a, b, c, d, e, f$], [top],
-  [`cos`], [dualizable], [$I, J, K, L, M, N, R, S$], [top],
-)
+#{
+  import tydenso: *
+  let T = tensor("T", namespace: "palette")
+  let rows = (
+    ("mink(4)", mink(4)), ("euc(3)", euc(3)), ("lor(4)", lor(4)),
+    ("bis(4)", bis(4)), ("spf(2)", spf(2)), ("cof(3)", cof(3)),
+    ("coad(8)", coad(8)), ("cos(6)", cos(6)),
+  )
+  block(breakable: false, comparison(
+    ("Constructor", "Class", "Slots 1 to 9", "Dual of slots 1 and 2"),
+    ..rows.map(((name, R)) => {
+      let dual = dual-representation(R)
+      (
+        raw(name),
+        if R.name == "mink" { "inline metric" } else if R.self-dual { "self-dual" } else { "dualizable" },
+        to-typst(T(..range(1, 10).map(n => slot(R, n)))),
+        to-typst(T(slot(dual, 1), slot(dual, 2))),
+      )
+    }),
+  ))
+}
+
+Read across any row. We gave the same tensor nine integer slots,
+then took the dual of the first two. Compare `mink` with `lor`.
+They start with the same letters, but only the Lorentz pair moves
+downstairs.
 
 The built-in palettes start at `1`. After the last name they
 start again with a subscript, so `slot(mink(4), 5)` gives you $lambda$ and
@@ -309,7 +380,27 @@ about that symmetry and add the two orders together.
 $ F^(mu nu) + F^(nu mu) = #to-typst(cancellation) $
 ```
 
-The terms cancel as soon as we build the sum. Like Spenso's `TensorName`,
+The terms cancel as soon as we build the sum. What if we tell Tydenso
+the tensor is symmetric instead? Let's do both the sum and the difference.
+
+```worked
+#let V = euc(3)
+#let (i, j) = (slot(V, 1), slot(V, 2))
+#let S = tensor("S", symmetric: true)
+#let F = tensor("F", antisymmetric: true)
+#let swap(T) = (T(i, j), T(j, i))
+#let sum(T) = add(..swap(T))
+#let difference(T) = sub(..swap(T))
+>>>#comparison(("Symmetry", "Original", "Exchanged", "Sum", "Difference"),
+>>>  ..(("Symmetric", S), ("Antisymmetric", F)).map(((name, T)) => {
+>>>    let (a, b) = swap(T)
+>>>    (name, to-typst(a), to-typst(b), to-typst(sum(T)), to-typst(difference(T)))
+>>>  }),
+>>>)
+```
+
+Follow the two zeros. The symmetric terms cancel in the difference
+and the antisymmetric ones cancel in the sum. Like Spenso's `TensorName`,
 `tensor` registers these properties on the Symbolica symbol. Choose at most
 one of `symmetric`, `antisymmetric`, and `cycle-symmetric`. You can set
 `linear` independently.
@@ -511,18 +602,42 @@ occurrences of $mu$ contract and the bispinor endpoints stay free.
 
 Where did the $-2$ come from? The second line uses
 $gamma^mu gamma^nu gamma_mu = (2 - D) gamma^nu$ with $D = 4$. The
-dimension comes from the representation. Try `mink("D")` to keep it symbolic.
+dimension comes from the representation. Let's change it to `"D"`
+and leave the spinors in `bis(4)`. This time we'll also repeat an
+index inside the trace.
+
+```worked
+#let B = bis(4)
+#let compare(d) = {
+  let M = mink(d)
+  let g = gamma(slot(M, 1))
+  let h = gamma(slot(M, 2))
+  let loop = trace(B, cyclic(g, g))
+  let line = chain(slot(B, 1), slot(B, 2), g, h, g)
+  (loop, line).map(simplify-gamma)
+}
+>>>#comparison((
+>>>  "Space", $tr(std.sym.gamma^mu std.sym.gamma_mu)$,
+>>>  $[std.sym.gamma^mu std.sym.gamma^nu std.sym.gamma_mu]_(a b)$,
+>>>),
+>>>  ..(4, "D").map(d => (raw("mink(" + repr(d) + ")"), ..compare(d).map(to-typst))),
+>>>)
+```
+
+Read down the middle column. The spinor trace contributes the same
+factor of four in both rows. The repeated Lorentz index contributes
+the dimension of the space we chose.
 
 == Reduce color structures
 
-Let's compare two ways to join a pair of generators, then contract two
+Let's compare two ways to join a pair of $op("SU")(N)$ generators, then contract two
 structure constants. Idenso already knows the color tensors `t` and `f`,
 so we can call them with `function`. Give each generator an adjoint slot,
 a fundamental slot, and a dual fundamental slot, in that order.
 
 ```worked
-#let A = coad(8)
-#let F = cof(3)
+#let A = coad("Nadj")
+#let F = cof("N")
 #let (a, b, c, d) = range(1, 5).map(n => slot(A, n))
 #let upper(n) = slot(F, n)
 #let lower(n) = slot(F, n, dual: true)
@@ -533,11 +648,15 @@ a fundamental slot, and a dual fundamental slot, in that order.
 #let loop = mul(t(a, upper(1), lower(2)), t(b, upper(2), lower(1)))
 #let gluon = mul(f(a, c, d), f(b, c, d))
 
-$ #to-typst(line) &= #to-typst(simplify-color(line)) \
-  #to-typst(loop) &= #to-typst(simplify-color(loop)) \
-  #to-typst(gluon) &= #to-typst(simplify-color(gluon)) $
+#let reduce(e) = to-typst(simplify-color(e))
+>>>#comparison(("Color structure", "Before", "After"),
+>>>  ("Open line", to-typst(line), reduce(line)),
+>>>  ("Closed line", to-typst(loop), reduce(loop)),
+>>>  ("Two structure constants", to-typst(gluon), reduce(gluon)),
+>>>)
 ```
 
+Here `"Nadj"` stands for the adjoint dimension $N^2 - 1$.
 Look at the free indices on the right. The first line leaves a fundamental
 pair and gives $C_F$. Closing the fundamental line leaves two adjoint
 indices and gives $T_R$. Contracting the structure constants gives $C_A$.
@@ -573,7 +692,7 @@ The assertion checks that contracting again gives us the same scalar product.
 
 == Choosing a transformation
 
-#table(
+#block(breakable: false, table(
   columns: (1.1fr, 2.2fr),
   inset: 6pt,
   stroke: 0.4pt + rgb("#d7cfda"),
@@ -588,7 +707,7 @@ The assertion checks that contracting again gives us the same scalar product.
   [Canonical index organization and explicit wrappers.],
   [`to-dots`, `undo-dots`],
   [Scalar products from compact metrics, and back to indexed contractions.],
-)
+))
 
 The mathematical conventions and supported identities track
 #link(idenso-guide)[Idenso's API].
@@ -639,32 +758,34 @@ port in the contracted column. Let's try the other two layouts.
   slot(L, 3, dual: true),
 )
 
-#let scripts = notation(tensor-layout: "schoonschip")
-#let call = notation(tensor-layout: "call")
-
-#grid(
-  columns: 2,
-  gutter: 0.8em,
-  [aligned scripts], $ #to-typst(expression, notation: scripts) $,
-  [row-grouped call], $ #to-typst(expression, notation: call) $,
-)
+#let cind = function("cind")
+#let component = A(symbol("x"), 7, cind(0, 1))
+#let draw(e, layout, style) = to-typst(e, notation: notation(
+  tensor-layout: layout, component-style: style,
+))
+>>>#comparison(("Layout", "Vector and slots", "Superscript", "Array"),
+>>>  ..("ports", "schoonschip", "call").map(name => (
+>>>    raw(name), draw(expression, name, "superscript"),
+>>>    draw(component, name, "superscript"), draw(component, name, "array"),
+>>>  )),
+>>>)
 ```
 
-Follow the bold $p_1$ in the two rows. With `"schoonschip"` it sits in
-the second column, preserving the position of every argument. With `"call"`
-the upper entries come first, followed by a semicolon and the lower entries.
+Follow the bold $p_1$ down the second column. In `"ports"` it sits outside
+the tensor. With `"schoonschip"` it sits in the second script column,
+preserving the position of every argument. With `"call"` the upper entries
+come first, followed by a semicolon and the lower entries.
 Each row keeps its order, and the Atom keeps the full original order.
+
+Now look across the last two columns. `cind(0, 1)` picks a concrete
+component. Switching to an array changes just those coordinates,
+regardless of the layout for the slots.
 
 #callout[Why does my call start with a semicolon?][
   A call like $A(; rho)$ has only lower entries. The semicolon marks the
   empty upper row. Commas are on by default in `"call"` mode. You can
   turn them off with `commas: false`.
 ]
-
-For concrete components the default is $A(x,7)^(0,1)$. Set
-`component-style: "array"` to get $A(x,7)[0,1]$. The ordinary parameters
-stay in parentheses in either style, independently of the layout for
-abstract indices.
 
 Along with `tensor-layout`, `component-style`, and `with-dim`, `notation`
 lets you adjust `parens`, `commas`, `symbol-scripts`, `index-gap`, and
@@ -691,7 +812,8 @@ two names in the `notation_example` namespace.
   ),
 )
 
-$ #to-typst(expression, notation: display) $
+#let styled = to-typst(expression, notation: display)
+>>>#change(to-typst(expression), styled)
 ```
 
 Notice the $xi$ inside the brackets. Our renderer picked up the new
@@ -704,6 +826,32 @@ To style a family, use `tags` for namespaced tags like `"model::kinematic"`
 or `classes` for Symbolica attributes such as `"antisymmetric"`. The
 namespace keeps tags unambiguous across plugins. Your overrides take
 precedence over both Tydenso's defaults and labels attached to an expression.
+
+Let's give two functions the same tag, then add a special rule for just
+one of them. Which rule do you think wins?
+
+```worked
+#let field = (namespace: "model", tags: ("model::field",))
+#let x = symbol("x", namespace: "model")
+#let f = function("f", ..field)
+#let h = function("h", ..field)
+#let F = tensor("F", antisymmetric: true)
+#let style = notation(
+  heads: ("model::x": $xi$),
+  calls: ("model::f": ctx => $cal(F)[#ctx.visual-arguments.first()]$),
+  tags: ("model::field": ctx => $bold(W)(#ctx.visual-arguments.first())$),
+  classes: ("antisymmetric": ctx => text(blue, (ctx.default)())),
+)
+>>>#comparison(("Rule", "Original", "With our notation"),
+>>>  ..(("Head", x), ("Call", f(x)), ("Tag", h(x)),
+>>>    ("Class", F(slot(euc(3), 1), slot(euc(3), 2)))).map(((label, e)) =>
+>>>    (label, to-typst(e), to-typst(e, notation: style))
+>>>  ),
+>>>)
+```
+
+Only `h` gets the bold $W$. The rule for the whole call takes priority
+on `f`. Both arguments still pick up the new $xi$.
 
 == Inspect the Atom as CBOR data
 
@@ -785,11 +933,18 @@ that Tydenso doesn't accept.
   `unsupported Symbolica format version`.
 ]
 
+#pagebreak(weak: true)
 = API reference
 
 You can use the following functions directly after importing Tydenso.
 To choose a different plugin module, call `init`. It gives you a dictionary
 of functions bound to that module.
+
+We'll reuse a few short names so you can see what changes from one
+example to the next. The letters `i`, `j` and `k` refer to Euclidean slots,
+and `a` and `b` belong to the bispinor space.
+
+#reference-inputs
 
 #let reference-groups = (
   (

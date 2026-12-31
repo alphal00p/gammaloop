@@ -4,129 +4,99 @@
 
 #let package-version = toml("../typst.toml").package.version
 
-// Geometry and native drawing helpers shared by the documented examples.
-#let demo-scale = 36pt
+// Examples share the same coordinates in the guide and the reference.
 #let demo-segment = (
-  start: (0.0, 1.0),
-  control-start: (0.85, 0.1),
-  control-end: (2.15, 1.9),
-  end: (3.0, 1.0),
+  start: (0, 1), control-start: (0.85, 0.1),
+  control-end: (2.15, 1.9), end: (3, 1),
 )
-#let demo-start = (0.0, 1.2)
-#let demo-through = (1.5, 0.2)
-#let demo-end = (3.0, 1.2)
+#let inks = (rgb("#147356"), rgb("#385fa2"), rgb("#c84536"))
+#let guide-ink = rgb("#a4b1b9")
+#let demo-base = kurvst.from-cubic(demo-segment)
+#let demo-rail = kurvst.line((0, 0), (3, 0))
+#let demo-knots = ((0, 0), (0.9, 0.8), (1.8, -0.3), (3, 0.4))
 
-#let native-point(point, dx: 0, dy: 0) = (
-  (point.at(0) + dx) * demo-scale,
-  (point.at(1) + dy) * demo-scale,
-)
-
-#let native-cubic-items(segment, dx: 0, dy: 0) = (
-  curve.move(native-point(segment.start, dx: dx, dy: dy)),
-  curve.cubic(
-    native-point(segment.control-start, dx: dx, dy: dy),
-    native-point(segment.control-end, dx: dx, dy: dy),
-    native-point(segment.end, dx: dx, dy: dy),
-  ),
-)
-
-#let native-scene(body, width: 128pt, height: 82pt) = block(
-  width: width,
-  height: height,
-  inset: 0pt,
-  body,
-)
-
-#let native-cubic(segment, stroke: black + 0.6pt, dx: 0, dy: 0) = place(
-  dx: 0pt,
-  dy: 0pt,
-  curve(stroke: stroke, ..native-cubic-items(segment, dx: dx, dy: dy)),
-)
-
-#let native-cubics(segments, stroke: black + 0.6pt, dx: 0, dy: 0) = place(
-  dx: 0pt,
-  dy: 0pt,
-  curve(
-    stroke: stroke,
-    ..segments
-      .map(segment => native-cubic-items(segment, dx: dx, dy: dy))
-      .flatten(),
-  ),
-)
-
-#let native-polyline(points, stroke: black + 0.6pt, dx: 0, dy: 0) = {
-  if points.len() < 2 {
-    ()
-  } else {
-    place(
-      dx: 0pt,
-      dy: 0pt,
-      curve(
-        stroke: stroke,
-        curve.move(native-point(points.at(0), dx: dx, dy: dy)),
-        ..points
-          .slice(1)
-          .map(point => curve.line(native-point(point, dx: dx, dy: dy))),
-      ),
-    )
+// Draw the actual path dictionaries in a shared coordinate system. Each
+// additional stroke gets its own ink. Controls and guides stay in the back.
+#let sketch(
+  guide: none, controls: (), dots: (), vectors: (), normals: false,
+  length: 11mm, ..paths,
+) = cetz.canvas(length: length, {
+  if guide != none { kurvst.to-cetz(guide, stroke: guide-ink + 0.85pt) }
+  if controls.len() > 1 {
+    cetz.draw.line(..controls, stroke: (paint: guide-ink, thickness: 0.65pt, dash: "dashed"))
+    for p in controls {
+      cetz.draw.circle(p, radius: 0.055, stroke: guide-ink + 0.8pt, fill: white)
+    }
   }
-}
+  for (i, path) in paths.pos().enumerate() {
+    kurvst.to-cetz(path, stroke: inks.at(calc.rem(i, 3)) + 1.5pt)
+  }
+  for (p, vector) in vectors {
+    let (x, y) = vector
+    let norm = calc.sqrt(x*x + y*y)
+    if norm == 0 { continue }
+    let arrow(dx, dy, paint) = cetz.draw.line(
+      p, (p.first() + 0.43*dx/norm, p.last() + 0.43*dy/norm),
+      stroke: paint + 0.85pt, mark: (end: ">", length: 3pt, width: 3pt),
+    )
+    arrow(x, y, inks.at(1))
+    if normals { arrow(-y, x, inks.last()) }
+  }
+  for p in dots {
+    cetz.draw.circle(p, radius: 0.073, fill: rgb("#d72638"), stroke: white + 0.65pt)
+  }
+})
+// Pass plain values for simple cases or (caption, arguments...) for a
+// comparison where the caption is more useful than the raw argument list.
+#let swatches(values, render) = grid(
+  columns: (auto, auto), align: (right + horizon, center + horizon),
+  column-gutter: 9pt, row-gutter: 7pt,
+  ..values.map(value => {
+    let (label, ..args) = if type(value) == array { value } else { (str(value), value) }
+    (text(size: 8.5pt, fill: rgb("#415962"), label), render(..args))
+  }).flatten(),
+)
+#let gallery(values, render) = grid(
+  columns: (1fr,) * values.len(), column-gutter: 12pt, row-gutter: 7pt,
+  align: center + horizon,
+  ..values.map(render),
+  ..values.map(value => text(size: 9pt, fill: inks.first(), value)),
+)
+#let bindings = (
+  kurvst: kurvst, cetz: cetz, segment: demo-segment,
+  base: demo-base, rail: demo-rail, knots: demo-knots,
+  sketch: sketch, swatches: swatches, gallery: gallery, inks: inks,
+)
 
-#let native-dot(point, fill: black, radius: 2.2pt, dx: 0, dy: 0) = {
-  let pos = native-point(point, dx: dx, dy: dy)
-  place(
-    dx: pos.at(0) - radius,
-    dy: pos.at(1) - radius,
-    circle(radius: radius, fill: fill),
-  )
-}
-
-// Show a runnable example beside its figure, or above it when `stacked`. The
-// code sees the bindings introduced under "First Path". Other targets than
-// paged output, such as the website, keep the plain code block.
-#let manual-example(code, scope: (:), stacked: false) = context {
+// Let Tidy split display-only and preview-only lines for both targets.
+// The website takes the cleaned code without placing a paged drawing.
+#let example-layout(code, preview, stacked: false, zoom: 100%) = context {
   if target() != "paged" { return code }
-  let bindings = (kurvst: kurvst, cetz: cetz, segment: demo-segment)
+  set text(font: "Libertinus Serif", size: 10pt)
+  set par(justify: false)
   let source = {
-    set text(size: 0.92em)
-    show raw.where(block: true): set block(fill: none, inset: 0pt)
+    set text(size: 9.3pt)
+    show raw.where(block: true, lang: "typ"): set block(fill: none, inset: 0pt)
     code
   }
-  let figure = align(
-    center + horizon,
-    scale(
-      if stacked { 100% } else { 150% },
-      reflow: true,
-      eval(code.text, mode: "markup", scope: bindings + scope),
+  let figure = align(center + horizon, scale(zoom, reflow: true, preview))
+  let rule = 0.5pt + rgb("#cfe0d8")
+  block(
+    width: 100%, breakable: false, radius: 3pt, stroke: rule,
+    above: 0.9em, below: 1.1em,
+    grid(
+      columns: if stacked { (1fr,) } else { (1.5fr, 1fr) },
+      inset: (x: 8pt, y: 8pt),
+      grid.cell(fill: rgb("#f6f9f8"), source),
+      if stacked { grid.hline(stroke: rule) } else { grid.vline(stroke: rule) },
+      figure,
     ),
   )
-  let rule = 0.5pt + luma(215)
-  block(
-    width: 100%,
-    breakable: false,
-    radius: 3pt,
-    stroke: rule,
-    above: 1em,
-    below: 1.2em,
-    if stacked {
-      grid(
-        columns: 1fr,
-        inset: (x: 8pt, y: 7pt),
-        grid.cell(fill: luma(250), source),
-        grid.hline(stroke: rule),
-        figure,
-      )
-    } else {
-      grid(
-        columns: (1.5fr, 1fr),
-        inset: (x: 8pt, y: 7pt),
-        grid.cell(fill: luma(250), source),
-        grid.vline(stroke: rule),
-        figure,
-      )
-    },
-  )
 }
+#let manual-example(code, stacked: false) = tidy.show-example.show-example(
+  code, scope: bindings, mode: "markup",
+  layout: example-layout.with(stacked: stacked, zoom: if stacked { 100% } else { 145% }),
+)
 
 #let manual = [
   #let tip(title, body) = context {
@@ -195,6 +165,27 @@
     end: (3, 1),
   )
   ```
+
+  #context if target() == "paged" {
+    block(width: 100%, breakable: false, inset: 10pt, gallery(
+      ("Control polygon", "On the curve", "Directions"), name => {
+        let ts = (0.2, 0.5, 0.8)
+        let points = ts.map(t => kurvst.cubic-point(demo-segment, t))
+        sketch(
+          demo-base, length: 13mm,
+          controls: if name == "Control polygon" { demo-segment.values() } else { () },
+          dots: if name == "Control polygon" { kurvst.points(demo-base) } else { points },
+          vectors: if name == "Directions" {
+            ts.map(t => (kurvst.cubic-point(demo-segment, t), kurvst.cubic-tangent(demo-segment, t)))
+          } else { () },
+        )
+      },
+    ))
+  }
+
+  The first handle tells the curve which way to set off. The second
+  tells it how to arrive. Try moving one of them while leaving the
+  endpoints alone.
 
   Now let's shorten the curve at both ends and draw a parallel curve.
   `from-cubic` turns our segment into a path. Each transform gives us a new
@@ -360,6 +351,18 @@
     put you a quarter of the way along the thread.
   ]
 
+  Let's walk along the curve in steps of half a unit. At each stop,
+  the blue arrow points ahead and the red one points to our left.
+  You can use that second direction to offset a label.
+
+  #manual-example(```typ
+  #let walk = range(6).map(i => 0.25 + i/2)
+  #let base = kurvst.from-cubic(segment)
+  #let poses = kurvst.frames(base, walk)
+  #let arrows = poses.map(f => (f.point, f.tangent))
+  >>>#sketch(base, vectors: arrows, normals: true)
+  ```)
+
   Now suppose we want to cut a path wherever another one crosses it.
   Let's mark those crossings first.
 
@@ -428,32 +431,47 @@
   trims the outer ends, and gives you one path per consecutive pair of points.
   A drawing package such as Linnest can use those parts for graph edges.
 
+  === How much should the ends bend?
+
+  Look at the first and last dots. We'll leave all four dots in place
+  and vary `omega`. The pale line keeps the default fit for comparison.
+
+  #manual-example(stacked: true, ```typ
+  #let knots = ((0, 0), (0.9, 0.8), (1.8, -0.3), (3, 0.4))
+  #let fit(w) = kurvst.hobby-spline(knots, omega: w)
+  #let reference = fit(1.0)
+  >>>#gallery(("0.2", "1.0", "2.0"), w =>
+  >>>  sketch(fit(float(w)), guide: reference, dots: knots, length: 13mm))
+  ```)
+
+  Now try drawing just the spans between the dots. We can shorten the
+  two outer ends without opening little gaps at the interior joins.
+
+  #manual-example(```typ
+  #let pieces = kurvst.split-through(
+    knots, omega: 0.2,
+    start-outset: 0.35, end-outset: 0.2,
+  )
+  #let (first, middle, last) = pieces.parts
+  >>>#sketch(first, middle, last, guide: pieces.curve, dots: knots)
+  ```)
+
   == Path Patterns
 
   Let's go back to our first cubic and try three patterns on it. We'll
   call the path that carries the pattern the _carrier_.
 
-  #manual-example(```typ
+  #manual-example(stacked: true, ```typ
   #let base = kurvst.from-cubic(segment)
-  #let patterns = (
-    kurvst.wave(),
-    kurvst.zigzag(),
-    kurvst.coil(longitudinal-scale: 1.6),
+  #let pattern(kind) = kurvst.pattern(
+    base, pattern: kind, amplitude: 0.14, wavelength: 0.5,
+    coil-longitudinal-scale: 1.6,
   )
-  #cetz.canvas({
-    for (row, pattern) in patterns.enumerate() {
-      cetz.draw.group({
-        cetz.draw.translate(y: -0.75 * row)
-        kurvst.to-cetz(kurvst.pattern(
-          base, pattern: pattern,
-          amplitude: 0.14, wavelength: 0.5,
-        ), stroke: rgb("#1f6f50") + 0.8pt)
-      })
-    }
-  })
+  #let kinds = ("wave", "zigzag", "coil")
+  >>>#gallery(kinds, kind => sketch(pattern(kind), guide: base, length: 14mm))
   ```)
 
-  From top to bottom you see a wave, a zigzag, and a coil. All three have
+  Follow the gray line through each drawing. All three have
   the same amplitude and wavelength. The coil doubles back because it also
   moves along the tangent.
 
@@ -466,21 +484,27 @@
   Let's make room for that label. We'll cut the coil twice, once on each
   side of the midpoint, and draw only the outer pieces in different colors.
 
-  #manual-example(```typ
+  #manual-example(stacked: true, ```typ
   #let base = kurvst.from-cubic(segment)
   #let L = kurvst.length(base)
   #let decorated = kurvst.pattern(
-    base,
-    pattern: kurvst.coil(),
-    amplitude: 0.14,
-    wavelength: 0.4,
+    base, pattern: kurvst.coil(), amplitude: 0.14, wavelength: 0.4,
     split-at: (L / 2 - 0.15, L / 2 + 0.15),
   )
   #let (left, gap, right) = decorated.parts
-  #cetz.canvas({
-    kurvst.to-cetz(left, stroke: rgb("#355c9a") + 0.8pt)
-    kurvst.to-cetz(right, stroke: rgb("#d72638") + 0.8pt)
-  })
+  >>>#gallery(("Whole coil", "Three colors", "Leave a gap"), name => cetz.canvas(length: 14mm, {
+  >>>  if name == "Whole coil" {
+  >>>    kurvst.to-cetz(decorated.path, stroke: inks.first() + 1.2pt)
+  >>>  } else {
+  >>>    kurvst.to-cetz(left, stroke: inks.first() + 1.2pt)
+  >>>    kurvst.to-cetz(right, stroke: inks.at(1) + 1.2pt)
+  >>>    if name == "Three colors" {
+  >>>      kurvst.to-cetz(gap, stroke: inks.last() + 1.2pt)
+  >>>    } else {
+  >>>      cetz.draw.content((1.5, 1), [$k$])
+  >>>    }
+  >>>  }
+  >>>}))
   ```)
 
   Notice how the turns line up across the gap. Kurvst samples the whole
@@ -537,6 +561,35 @@
   `interpolation: "linear"` to `"smooth"` to draw a spline through the
   samples and round off the corners.
 
+  === Which ends should touch the line?
+
+  Let's start a quarter turn into a coil. This puts the first crest
+  right above the first red dot. Anchor one end at a time and watch
+  where the crest goes.
+
+  #manual-example(stacked: true, ```typ
+  #let rail = kurvst.line((0, 0), (3, 0))
+  #let coil(start, end) = kurvst.pattern(
+    rail, pattern: "coil", phase: calc.pi / 2, amplitude: 0.25,
+    anchor-start: start, anchor-end: end,
+  )
+  >>>#gallery(("Neither", "Start", "End", "Both"), label => {
+  >>>  let p = coil(label in ("Start", "Both"), label in ("End", "Both"))
+  >>>  sketch(p, guide: rail, dots: kurvst.points(rail), length: 11mm)
+  >>>})
+  ```)
+
+  The anchored tips now meet their dots. How steeply should they
+  leave them? Let's hold the phase fixed and change just `endpoint-slope`.
+
+  #manual-example(stacked: true, ```typ
+  #let turn(s) = kurvst.pattern(
+    rail, pattern: "coil", phase: calc.pi / 2, amplitude: 0.37,
+    wavelength: 1.5, endpoint-slope: s,
+  )
+  >>>#gallery(("0", "1", "2.5"), s => sketch(turn(float(s)), guide: rail, dots: kurvst.points(rail), length: 14mm))
+  ```)
+
   === Choose how a coil ends
 
   A coil moves along the tangent as well as across the path. At either end,
@@ -559,7 +612,7 @@
   #let L = kurvst.length(base)
   #let size = (amplitude: 0.16, wavelength: 0.42)
 
-  // 1. Periodic coil: the amplitude tapers in and out along the path.
+  // 1. Taper the amplitude at both ends.
   #let tapered = kurvst.pattern(base, pattern: kurvst.coil(), ..size)
 
   // 2. The same taper, leaving each endpoint at an angle.
@@ -567,7 +620,7 @@
     base, pattern: kurvst.coil(), ..size, phase: calc.pi / 2, endpoint-slope: 1,
   )
 
-  // 3. Fitted coil: full amplitude and complete turns from end to end.
+  // 3. Fit the turns and keep the full amplitude.
   #let coil = kurvst.coil(fit-length: L, ..size)
   #let fitted = kurvst.pattern(
     base,
@@ -578,18 +631,10 @@
     phase: 0,
   )
 
-  #cetz.canvas(length: 14mm, {
-    for (column, (name, path)) in (
-      ([tapered], tapered), ([`endpoint-slope: 1`], angled), ([`fit-length: L`], fitted),
-    ).enumerate() {
-      cetz.draw.group({
-        cetz.draw.translate(x: 3.8 * column)
-        kurvst.to-cetz(base, stroke: gray + 0.4pt)
-        kurvst.to-cetz(path, stroke: rgb("#1f6f50") + 0.9pt)
-        cetz.draw.content((1.5, 0.35), name)
-      })
-    }
-  })
+  >>>#let results = (tapered: tapered, angled: angled, fitted: fitted)
+  >>>#gallery(results.keys(), key => sketch(
+  >>>  results.at(key), guide: base, length: 14mm, dots: kurvst.points(base),
+  >>>))
   ```)
 
   *Tapered.* The coil on the left opens sideways before it starts
@@ -690,6 +735,23 @@
   `cap`, or set `start-cap` and `end-cap` individually. At corners, `join`
   can be `"miter"`, `"round"`, or `"bevel"`.
 
+  Try the three joins on the same sharp corner. The dashed centerline
+  stops at the same place each time. Compare the extra ink at its ends.
+
+  #manual-example(stacked: true, ```typ
+  #let corner = kurvst.path(
+    kurvst.line((0, 0), (1, 1.5)), kurvst.line-to((2, 0)),
+  )
+  #let ribbon(join, cap) = kurvst.outline(corner, width: 0.45, join: join, cap: cap)
+  >>>#gallery(("miter · butt", "round · round", "bevel · square"), label => {
+  >>>  let (join, cap) = label.split(" · ")
+  >>>  cetz.canvas(length: 14mm, {
+  >>>    kurvst.to-cetz(ribbon(join, cap), fill: rgb("#d5ebe4"), stroke: inks.first() + 0.9pt)
+  >>>    kurvst.to-cetz(corner, stroke: (paint: inks.at(1), thickness: 0.7pt, dash: "dashed"))
+  >>>  })
+  >>>})
+  ```)
+
   Kurbo's stroker gives you one contour for each open subpath. A closed
   subpath gives you an outer and an inner contour. Fill these with the
   default non-zero rule. For a complete drawing, see `examples/outline-logo.typ`.
@@ -737,6 +799,27 @@
   offset path. A positive `shift` moves the shortened section toward the
   end. Kurvst clamps the shift so it respects both outsets.
 
+  Which limit wins if we make the path longer? Let's try two lengths
+  and keep the fixed target at two units. The red dots mark the ends
+  of the visible piece.
+
+  #manual-example(stacked: true, ```typ
+  #let part(n, rule) = kurvst.layer(
+    kurvst.line((0, 0), (n, 0)), length: 2, ratio: 0.5, resolve-length: rule,
+  )
+  >>>#grid(columns: (auto,) + (1fr,) * 4, column-gutter: 8pt, row-gutter: 10pt,
+  >>>  align: center + horizon, [], ..("min", "max", "length", "ratio").map(raw),
+  >>>  ..(3, 5).map(n => (text(size: 9pt, [#n units]), ..("min", "max", "length", "ratio").map(rule => {
+  >>>    let p = part(n, rule)
+  >>>    sketch(p, guide: kurvst.line((0, 0), (n, 0)), dots: kurvst.points(p), length: 6mm)
+  >>>  }))).flatten(),
+  >>>)
+  ```)
+
+  Look down the `length` column. Both strokes are the same size.
+  In the `ratio` column the lower one has grown with the line.
+  That's why `min` switches from the relative to the fixed length.
+
   Now suppose you want the arrow on the same side as an edge label.
   You already know where the label is, so let's pass that position as
   `side-point` and let Kurvst choose the sign of the offset.
@@ -749,7 +832,7 @@
       ((1.5, 1.7), rgb("#1f6f50")),
       ((1.5, 0.3), rgb("#355c9a")),
     ) {
-      cetz.draw.circle(label, radius: 0.04, fill: paint)
+      cetz.draw.circle(label, radius: 0.06, fill: paint, stroke: none)
       kurvst.to-cetz(kurvst.layer(
         base, offset: 0.25, length: 1.4,
         side-point: label,
@@ -776,14 +859,16 @@
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
-  #kurvst.to-native(
-    base, unit: 36pt, stroke: rgb("#1f6f50") + 1pt,
+  #let draw(unit) = kurvst.to-native(
+    base, unit: unit, stroke: rgb("#1f6f50") + 1pt,
   )
+  #stack(dir: ttb, spacing: 5pt, draw(18pt), draw(36pt))
   ```)
 
   Does the bend look familiar? It's our first cubic, flipped vertically.
   Native Typst `curve` coordinates increase downward along the y axis.
-  Here each path unit corresponds to `36pt`.
+  The upper curve uses `18pt` per unit. Doubling that to `36pt` makes the
+  lower curve twice as large without thickening its stroke.
 
   == CeTZ Interoperability
 
@@ -818,7 +903,7 @@
   #table(
     columns: (auto, 1fr, 1fr),
     table.header([*Task*], [*Functions*], [*Result*]),
-    [Construct], [`path`, `line`, `quad`, `cubic`, `arc`, `close`, `from-cubic`],
+    [Construct], [`path`, `line`, `quad`, `cubic`, `arc`, `close`, `line-segment`, `from-cubic`],
     [A path built from fragments.],
     [Interpolate], [`hobby-through`, `hobby-spline`, `split-through`],
     [A smooth path through points, or one part per span.],
@@ -828,15 +913,28 @@
     [A trimmed, offset, or shortened path, a set of layers, or a stroke outline.],
     [Decorate], [`pattern` with `wave`, `zigzag`, `coil`, or a point pattern],
     [A decorated path and its `parts`.],
-    [Query], [`length`, `intersections`, `frames`, `points`, `segments`, `elements`],
+    [Query], [`length`, `intersections`, `frames`, `region-samples`, `points`, `segments`, `elements`],
     [Distances, points, tangents, crossings, or drawing commands.],
-    [Evaluate], [`cubic-point`, `cubic-tangent`, `center-outset`, `resolve-length`],
+    [Evaluate], [`point`, `outset-point`, `cubic-point`, `cubic-tangent`, `center-outset`, `resolve-length`],
     [A point or tangent on a cubic, a trim distance, or a visible length.],
     [Draw], [`to-native`, `to-cetz`, `to-cetz-data`, `pattern-to-cetz`],
     [Typst `curve` content or CeTZ elements.],
   )
 
   == Generated Reference
+
+  Let's keep a few paths on hand while we try the options. The examples
+  below use the `segment` from “First Path” and these three bindings.
+
+  ```typ
+  #let base = kurvst.from-cubic(segment)
+  #let rail = kurvst.line((0, 0), (3, 0))
+  #let knots = ((0, 0), (0.9, 0.8), (1.8, -0.3), (3, 0.4))
+  ```
+
+  Read each picture from left to right. A gray line shows the original
+  path. When we draw several paths together, the first is green, the
+  second blue and the third red. Red dots mark the points we're looking at.
 
   #context {
     set text(size: 10pt) if target() == "paged"
@@ -852,7 +950,9 @@
     }
     let tidy-style = dictionary(tidy.styles.default)
     // Keep code and output together, just as in the guide above.
-    let _ = tidy-style.insert("show-example", (code, ..) => manual-example(code))
+    let _ = tidy-style.insert("show-example", (..args) => tidy.show-example.show-example(
+      ..args, layout: example-layout,
+    ))
     if target() == "paged" {
       let _ = tidy-style.insert("show-outline", (module, ..) => grid(
         columns: (1fr,) * 4,
@@ -864,25 +964,14 @@
     let docs = tidy.parse-module(
       read("../src/lib.typ"),
       name: "kurvst",
-      scope: (
-        cetz: cetz,
-        kurvst: kurvst,
-        demo-segment: demo-segment,
-        demo-start: demo-start,
-        demo-through: demo-through,
-        demo-end: demo-end,
-        native-scene: native-scene,
-        native-cubic: native-cubic,
-        native-cubics: native-cubics,
-        native-polyline: native-polyline,
-        native-dot: native-dot,
-      ),
+      scope: bindings,
     )
     tidy.show-module(
       docs,
       style: tidy-style,
       show-module-name: false,
       enable-cross-references: false,
+      break-param-descriptions: false,
     )
   }
 ]
@@ -920,7 +1009,7 @@
 #show table: set par(justify: false)
 #show link: set text(fill: accent)
 #show raw: set text(font: "DejaVu Sans Mono")
-#show raw.where(block: true): set block(
+#show raw.where(block: true, lang: "typ"): set block(
   width: 100%,
   fill: luma(250),
   inset: 8pt,
@@ -954,7 +1043,20 @@
     drawing. Along the way we'll trim it, draw parallel paths, and fit
     a coil around its bends.
   ]
-  #v(25mm)
+  #v(15mm)
+  #{
+    let wave = kurvst.pattern(
+      demo-base, pattern: "coil", amplitude: 0.13, wavelength: 0.33,
+      split-at: (1.41, 1.82),
+    )
+    cetz.canvas(length: 33mm, {
+      kurvst.to-cetz(demo-base, stroke: guide-ink + 0.7pt)
+      kurvst.to-cetz(wave.parts.first(), stroke: inks.first() + 1.9pt)
+      kurvst.to-cetz(wave.parts.last(), stroke: inks.at(1) + 1.9pt)
+      cetz.draw.content((1.5, 1.0), box(fill: white, inset: 3pt)[$k$])
+    })
+  }
+  #v(15mm)
   #link(repository)[Repository] ·
   #link(repository + "/blob/main/crates/kurvst/typst/LICENSE")[MIT license] ·
   #link(online-guide)[Online guide]
