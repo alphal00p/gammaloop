@@ -394,6 +394,13 @@ A model of either version refuses `Bar(...)` and `Hat(...)` in Lorentz structure
 and colour structures, unless it declares a function or form factor of that name. This is not
 the notation for a part of an index here, so the tensor layer would take the call for the name of
 an index and contract it.
+In version 2, `Model::validate_names` also refuses a name that the file does not declare or that
+two entries have, a declared name that would be read as a built-in symbol or a tensor, a number that
+hides a name or has no value, and the name of a coupling in any expression, because nothing would
+see the orders of the coupling there. The other names in propagators and form factors, and those of
+indices, stay free, and a propagator can have a number without a value. `Model::scalar_names` lists
+the names of the parameters, couplings, functions and form factors, for the generator as well. A
+coupling of version 2 states each order once; version 1 reads the last entry.
 
 Chemical potentials are optional validated parameter identifiers in that same
 model and survive JSON and binary round trips. Exact internal zero expressions

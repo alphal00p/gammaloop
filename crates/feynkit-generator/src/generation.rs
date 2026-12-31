@@ -11228,6 +11228,15 @@ mod tests {
         let mut push = |list: &str, entry| {
             definition[list].as_array_mut().unwrap().push(entry);
         };
+        for (name, code) in [("g_low", 1), ("g_high", 2)] {
+            push(
+                "parameters",
+                json!({
+                    "name": name, "lhablock": "COUPLINGS", "lhacode": [code], "nature": "external",
+                    "parameter_type": "real", "value": [1.0, 0.0], "expression": null
+                }),
+            );
+        }
         push(
             "orders",
             json!({"name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"}),

@@ -163,8 +163,8 @@ pub(crate) struct LorentzStructureDefinition {
 pub(crate) struct CouplingDefinition {
     pub name: String,
     pub expression: String,
-    #[serde(with = "vectorize")]
-    pub orders: BTreeMap<String, usize>,
+    /// The entries as they are written. Two can have the same name.
+    pub orders: Vec<(String, usize)>,
     #[serde(default, with = "crate::card::optional_complex")]
     pub value: Option<ComplexValue>,
 }
@@ -1418,7 +1418,7 @@ impl Model {
                         "expression",
                         &coupling.expression,
                     )?,
-                    orders: coupling.orders.clone(),
+                    orders: coupling.orders.iter().cloned().collect(),
                     value: coupling.value,
                 })
             })
@@ -1535,7 +1535,7 @@ impl Model {
         model.validate_covariant_cut_multiplets()?;
         model.validate_grassmann_orders()?;
         model.validate_counterterms()?;
-        model.validate_split_indices()?;
+        model.validate_names()?;
         Ok(model)
     }
 
@@ -1727,6 +1727,21 @@ impl Model {
     /// - `kind` of a coupling order, `"coupling"` (default) or `"loop_counterterm"`: see
     ///   [`OrderKind`].
     ///
+    /// A file of version 2 declares the names in the expressions of its couplings, parameters and
+    /// functions, and the scalar factors of its structures. Declared are the parameters, the
+    /// functions with their arguments and the form factors, and in a function its own arguments.
+    /// The other factors of a structure are the tensors of [`TENSOR_HEADS`] and the momentum `P`. A
+    /// built-in name such as `pi` or `sqrt` needs no declaration, if it has a value there. The names
+    /// of indices are free, and so are those in propagators and form factors.
+    ///
+    /// No expression has the name of a coupling, hides a name in a number, as `coeff(1/x)` does, or
+    /// has a built-in name behind `UFO::`. Only a propagator can have a number without a value, such
+    /// as `1/0`. Parameters, couplings, functions and form factors do not share a name. None of these
+    /// names is built in, and none has a namespace, apart from `UFO::` of a function, its arguments
+    /// and a form factor. Only a function whose `expression` is `null` can have a built-in name, with
+    /// the arguments of the built-in one. A function or a form factor does not have the name of a
+    /// tensor or an index. `orders` of a coupling has each order once.
+    ///
     /// ```
     /// use feynkit_model::{Model, ModelError};
     /// let model = Model::standard_model();
@@ -1748,8 +1763,10 @@ impl Model {
     /// [`ModelError::Json`] for text that is not JSON, for a value of another type, for a
     /// missing, unknown or repeated key on the model object or on one of its entries, and for a
     /// key of version 2 in a file of version 1. Returns [`ModelError::Validation`] for a missing
-    /// or wrong `grassmann_order`, and for a rule whose `role`, `loop_order` and couplings do not
-    /// agree. Other errors report inconsistent definitions and expressions that cannot be parsed.
+    /// or wrong `grassmann_order`, for a rule whose `role`, `loop_order` and couplings do not
+    /// agree, and in version 2 for a name or a number that breaks one of the rules above, and for a
+    /// repeated order of a coupling. Other errors report inconsistent definitions and expressions
+    /// that cannot be parsed.
     ///
     /// In a model that is a JSON object, the version is checked first, then the keys, then the
     /// values. A missing key is found with the values, and so is a key of version 2 in an entry
@@ -1929,7 +1946,7 @@ impl Model {
                 .map(|coupling| CouplingDefinition {
                     name: coupling.name.clone(),
                     expression: expression(&coupling.expression),
-                    orders: coupling.orders.clone(),
+                    orders: coupling.orders.clone().into_iter().collect(),
                     value: coupling.value,
                 })
                 .collect(),
@@ -3041,7 +3058,7 @@ impl ModelIndexes {
         }
 
         validate_parameters(&definition.parameters)?;
-        validate_couplings(&definition.couplings, &orders)?;
+        validate_couplings(definition, &orders)?;
         validate_particles(
             &definition.particles,
             &parameters,
@@ -3121,11 +3138,19 @@ fn validate_parameters(parameters: &[ParameterDefinition]) -> Result<(), ModelVa
 }
 
 fn validate_couplings(
-    couplings: &[CouplingDefinition],
+    definition: &ModelDefinition,
     orders: &HashMap<String, OrderId>,
 ) -> Result<(), ModelValidationError> {
-    for coupling in couplings {
-        for order in coupling.orders.keys() {
+    for coupling in &definition.couplings {
+        let mut names = BTreeSet::new();
+        for (order, _) in &coupling.orders {
+            // Version 1 reads the last of the two.
+            if !names.insert(order) && definition.schema_version != format::FIRST_VERSION {
+                return Err(ModelValidationError::RepeatedOrder {
+                    coupling: coupling.name.clone(),
+                    order: order.clone(),
+                });
+            }
             reference(
                 EntityKind::Coupling,
                 &coupling.name,

@@ -765,6 +765,9 @@ mod tests {
     fn the_report_names_the_counterterms_left_out() {
         let mut file: Value = serde_json::from_str(&model().to_json().unwrap()).unwrap();
         file["schema_version"] = json!(2);
+        // Version 2 has no undeclared names.
+        file["lorentz_structures"][0]["structure"] = json!("1");
+        file["couplings"][0]["expression"] = json!("1");
         file["orders"] = json!([
             {"name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"}
         ]);

@@ -3825,28 +3825,8 @@ fn sample_domain<'a>(
 }
 
 fn scalar_names(model: &Model) -> BTreeSet<String> {
-    model
-        .parameters()
-        .iter()
-        .map(|parameter| parameter.name.clone())
-        .chain(
-            model
-                .couplings()
-                .iter()
-                .map(|coupling| coupling.name.clone()),
-        )
-        .chain(
-            model
-                .functions()
-                .iter()
-                .map(|function| function.name.clone()),
-        )
-        .chain(
-            model
-                .form_factors()
-                .iter()
-                .map(|form_factor| form_factor.name.clone()),
-        )
+    (model.scalar_names())
+        .map(|(_, name)| name.to_owned())
         .collect()
 }
 

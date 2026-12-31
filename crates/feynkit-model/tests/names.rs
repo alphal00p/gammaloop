@@ -1,0 +1,492 @@
+//! The names in the expressions of a model file. A file of version 2 declares them.
+
+mod common;
+
+use common::{entry, push, read, refusals};
+use feynkit_model::{Model, ModelError, ModelValidationError};
+use serde_json::{Value, json};
+
+/// QED with one lepton, an internal parameter, a function and a form factor.
+fn definition() -> Value {
+    let sm = Model::standard_model();
+    let qed = sm.qed_sector([sm.particle_id("e-").unwrap()]).unwrap();
+    let mut definition = serde_json::to_value(&qed).unwrap();
+    definition["schema_version"] = json!(2);
+    definition["vertex_rules"][0]["name"] = json!("VERTEX");
+    definition["vertex_rules"][0]["grassmann_order"] = json!([0, 1]);
+    definition["lorentz_structures"][0]["name"] = json!("VECTOR");
+    definition["vertex_rules"][0]["lorentz_structures"] = json!(["VECTOR"]);
+    definition["couplings"][0]["name"] = json!("GC");
+    definition["vertex_rules"][0]["couplings"] = json!([["GC"]]);
+    let half = json!({
+        "name": "half", "lhablock": null, "lhacode": null, "nature": "internal",
+        "parameter_type": "real", "value": null, "expression": "ee/2"
+    });
+    push(&mut definition, "parameters", half);
+    let double = json!({"name": "double", "arguments": ["x"], "expression": "2*x"});
+    push(&mut definition, "functions", double);
+    let factor = json!({"name": "FF", "type": "real", "value": "1"});
+    push(&mut definition, "form_factors", factor);
+    definition
+}
+
+/// The definition with this text in an expression, given by the list, the name and the key.
+fn with([list, name, key]: [&str; 3], text: &str) -> Value {
+    let mut definition = definition();
+    let entry = entry(&mut definition, list, name);
+    let is_list = entry[key].is_array();
+    entry[key] = if is_list { json!([text]) } else { json!(text) };
+    definition
+}
+
+const STRUCTURE: [&str; 3] = ["lorentz_structures", "VECTOR", "structure"];
+const COLOR: [&str; 3] = ["vertex_rules", "VERTEX", "color_structures"];
+const COUPLING: [&str; 3] = ["couplings", "GC", "expression"];
+const PARAMETER: [&str; 3] = ["parameters", "half", "expression"];
+const FUNCTION: [&str; 3] = ["functions", "double", "expression"];
+const FORM_FACTOR: [&str; 3] = ["form_factors", "FF", "value"];
+const PROPAGATOR: [&str; 3] = ["propagators", "a_propFeynman", "numerator"];
+const DENOMINATOR: [&str; 3] = ["propagators", "a_propFeynman", "denominator"];
+
+/// Every route refuses the file with these texts. Version 1 has no such check.
+fn assert_refused(mut definition: Value, texts: &[&str]) {
+    for error in refusals(&definition) {
+        for text in texts {
+            assert!(error.contains(text), "{text}: {error}");
+        }
+    }
+    definition["schema_version"] = json!(1);
+    (definition["vertex_rules"][0].as_object_mut().unwrap()).remove("grassmann_order");
+    read(&definition).unwrap_or_else(|error| panic!("{texts:?}: {error}"));
+}
+
+/// A name that the file does not declare, or that it declares in another form.
+#[test]
+fn an_undeclared_name_is_refused() {
+    let missing = "the file does not declare it";
+    let form = "it is declared in another form";
+    let built_in = "this built-in name has no value in this form";
+    let conjugate = "only a parameter or a coupling can have this function of UFO";
+    for (place, text, target, reason) in [
+        (STRUCTURE, "lab(1)*Gamma(3,1,2)", "lab", missing),
+        (STRUCTURE, "y*Gamma(3,1,2)", "y", missing),
+        (STRUCTURE, "(1+y^2)*Gamma(3,1,2)", "y", missing),
+        // The dimension, not the tensor of this name.
+        (STRUCTURE, "(d-4)*Gamma(3,1,2)", "d", missing),
+        // No tensors.
+        (STRUCTURE, "idx(1,3)*Gamma(3,1,2)", "idx", missing),
+        (STRUCTURE, "dummy(1)*Gamma(3,1,2)", "dummy", missing),
+        (STRUCTURE, "Slash(1/ee)*Gamma(3,1,2)", "Slash", missing),
+        (COLOR, "y", "y", missing),
+        (COUPLING, "1𝑖*lab(ee)", "lab", missing),
+        (COUPLING, "1𝑖*double(y)", "y", missing),
+        // The argument of another entry.
+        (COUPLING, "1𝑖*x", "x", missing),
+        // A tensor has no place in a coupling.
+        (COUPLING, "1𝑖*ee*C(ee)", "C", missing),
+        (PARAMETER, "y*ee", "y", missing),
+        (FUNCTION, "x*y", "y", missing),
+        // Any name can stand in this namespace.
+        (COUPLING, "1𝑖*ee*symbolica::lab", "symbolica::lab", missing),
+        // The reader replaces this helper of UFO only in parameters and couplings.
+        (
+            STRUCTURE,
+            "complexconjugate(ee)*Gamma(3,1,2)",
+            "complexconjugate",
+            conjugate,
+        ),
+        (
+            FUNCTION,
+            "complexconjugate(x)",
+            "complexconjugate",
+            conjugate,
+        ),
+        (
+            COUPLING,
+            "1𝑖*complexconjugate*ee",
+            "complexconjugate",
+            conjugate,
+        ),
+        // A function without its arguments, or with too many.
+        (COUPLING, "1𝑖*double*ee", "double", form),
+        (COUPLING, "1𝑖*double(ee,half)", "double", form),
+        // Without a sign, a product is a function.
+        (COUPLING, "1𝑖*ee(1+half)", "ee", form),
+        (FUNCTION, "x(1+ee)", "x", form),
+        // The matrix is `Gamma`.
+        (STRUCTURE, "gamma(3,1,2)", "gamma", built_in),
+        (STRUCTURE, "gamma*Gamma(3,1,2)", "gamma", built_in),
+        (COLOR, "exp", "exp", built_in),
+        (COUPLING, "1𝑖*zeta*ee", "zeta", built_in),
+        (COUPLING, "1𝑖*ee*pi(1+half)", "pi", built_in),
+        (PARAMETER, "polylog(ee)", "polylog", built_in),
+        (PARAMETER, "log(ee,half)", "log", built_in),
+        (PARAMETER, "if(ee,half)", "if", built_in),
+        (PARAMETER, "atan(ee,half,2)", "atan", built_in),
+        // The order is no variable.
+        (PARAMETER, "polylog(half,ee)", "polylog", built_in),
+        (PARAMETER, "arg(ee)", "arg", built_in),
+    ] {
+        // Symbolica prints the constant as one character.
+        let target = if target == "pi" { "𝜋" } else { target };
+        let has = format!("'{}' has '", place[1]);
+        let name = format!("{target}', but {reason}");
+        assert_refused(with(place, text), &[place[2], &has, &name]);
+    }
+}
+
+/// Nothing would see the orders of a coupling in the expression of another entry. The symbol of a
+/// coupling is searched for in a diagram, also in an index.
+#[test]
+fn a_coupling_in_an_expression_is_refused() {
+    for coupling in ["GC_2", "complexconjugate"] {
+        let other = json!({"name": coupling, "expression": "1𝑖*ee", "orders": [], "value": null});
+        for (place, text) in [
+            (COUPLING, "1𝑖*ee+GC_2"),
+            (PARAMETER, "GC_2/2"),
+            (FUNCTION, "x*GC_2"),
+            (FORM_FACTOR, "GC_2"),
+            (STRUCTURE, "GC_2*Gamma(3,1,2)"),
+            (STRUCTURE, "Gamma(3,1,2)*Metric(GC_2,4)"),
+            (STRUCTURE, "Gamma(mu(GC_2),1,2)*Metric(mu(GC_2),3)"),
+            (COLOR, "GC_2"),
+            (PROPAGATOR, "GC_2"),
+            (PROPAGATOR, "1𝑖*polylog(GC_2,2)"),
+            (DENOMINATOR, "P(1)^2-GC_2"),
+        ] {
+            let mut definition = with(place, &text.replace("GC_2", coupling));
+            push(&mut definition, "couplings", other.clone());
+            let reason = if text.contains("(GC_2,4)") || text.contains("mu(GC_2)") {
+                "an index cannot have the name of a coupling"
+            } else {
+                "no expression can have a coupling"
+            };
+            let expected = format!("'{}' has '{coupling}', but {reason}", place[1]);
+            assert_refused(definition, &[&expected]);
+        }
+    }
+    // The momentum of a propagator is not the coupling of this name.
+    let mut definition = definition();
+    let other = json!({"name": "P", "expression": "1𝑖*ee", "orders": [], "value": null});
+    push(&mut definition, "couplings", other);
+    entry(&mut definition, "propagators", "a_propFeynman")["denominator"] = json!("P(1)^2");
+    read(&definition).unwrap();
+}
+
+/// A number can hide a name from every check, or have no value.
+#[test]
+fn a_number_with_names_or_without_a_value_is_refused() {
+    let hidden = "a number hides the names in it";
+    let places = [STRUCTURE, COLOR, COUPLING, PARAMETER, FUNCTION, FORM_FACTOR];
+    for place in [&places[..], &[PROPAGATOR]].concat() {
+        for text in ["coeff(1/ee)", "coeff(y)", "1/0", "0/0", "1/0.0"] {
+            let definition = with(place, text);
+            let is_number = !text.starts_with("coeff");
+            if place == PROPAGATOR && is_number {
+                read(&definition).unwrap_or_else(|error| panic!("{text}: {error}"));
+                continue;
+            }
+            let reason = if is_number {
+                "a number needs a value"
+            } else {
+                hidden
+            };
+            assert_refused(definition, &[place[1], reason]);
+        }
+    }
+    for (place, text, reason) in [
+        (STRUCTURE, "Gamma(3,1,2)*Metric(coeff(ee),4)", hidden),
+        (COUPLING, "1𝑖*polylog(2,coeff(1/ee))", hidden),
+        (COUPLING, "1𝑖*polylog(2,1/0)", "a number needs a value"),
+    ] {
+        assert_refused(with(place, text), &[reason]);
+    }
+}
+
+/// A model is written without `UFO::`, and the built-in symbol would be read in place of the name.
+#[test]
+fn a_built_in_name_with_a_prefix_is_refused() {
+    for (place, text) in [
+        (COUPLING, "1𝑖*UFO::gamma(ee)"),
+        (COUPLING, "1𝑖*UFO::{}::gamma(ee)"),
+        (PARAMETER, "UFO::pi*ee"),
+        (PROPAGATOR, "1𝑖*UFO::pi"),
+        (FORM_FACTOR, "UFO::pi"),
+        (STRUCTURE, "Gamma(3,1,2)*Metric(UFO::pi,4)"),
+    ] {
+        let mut definition = with(place, text);
+        push(&mut definition, "functions", function("gamma", "z", None));
+        assert_refused(
+            definition,
+            &[place[1], "this name is built in: write it without `UFO::`"],
+        );
+    }
+}
+
+/// The propagator of a massive vector in the unitary gauge, as a UFO model has it. Its numerator
+/// has no value at the mass 0.
+#[test]
+fn a_vector_that_becomes_massless_is_accepted() {
+    let mut definition = with(PROPAGATOR, "1𝑖*(-Metric(1,2)+P(1)*P(2)/MV^2)");
+    push(&mut definition, "parameters", external("MV", 1.0));
+    entry(&mut definition, "particles", "a")["mass"] = json!("MV");
+    let model = read(&definition).unwrap();
+    let vector = model.particle_id("a").unwrap();
+    let mass = model.parameter_id("MV").unwrap();
+    // The card of a restriction has the value 0.
+    entry(&mut definition, "parameters", "MV")["value"] = json!([0.0, 0.0]);
+    let mut simplified = read(&definition).unwrap();
+    simplified.simplify_zero_values().unwrap();
+    for rebuilt in [
+        model.with_zero_parameters([mass]).unwrap(),
+        model.with_massless_particles([vector]).unwrap(),
+        simplified,
+    ] {
+        let numerator = &rebuilt.propagator("a_propFeynman").unwrap().numerator;
+        assert!(!numerator.to_string().contains("P("), "{numerator}");
+        let again = read(&serde_json::to_value(&rebuilt).unwrap()).unwrap();
+        assert_eq!(again.fingerprint(), rebuilt.fingerprint());
+    }
+}
+
+fn external(name: &str, value: f64) -> Value {
+    json!({
+        "name": name, "lhablock": "OTHER", "lhacode": [1], "nature": "external",
+        "parameter_type": "real", "value": [value, 0.0], "expression": null
+    })
+}
+
+fn function(name: &str, argument: &str, expression: Option<&str>) -> Value {
+    json!({"name": name, "arguments": [argument], "expression": expression})
+}
+
+/// One name for two entries would give one of them the value of the other.
+#[test]
+fn a_name_of_two_entries_is_refused() {
+    let coupling =
+        |name: &str| json!({"name": name, "expression": "7", "orders": [], "value": null});
+    let factor = |name: &str| json!({"name": name, "type": "real", "value": "1"});
+    for (list, expected, new) in [
+        (
+            "couplings",
+            "a parameter and a coupling have the name 'ee'",
+            coupling("ee"),
+        ),
+        (
+            "functions",
+            "a parameter and a model function have the name 'ee'",
+            function("ee", "x", Some("x")),
+        ),
+        (
+            "functions",
+            "a parameter and a model function have the name 'ee'",
+            function("UFO::ee", "x", None),
+        ),
+        (
+            "functions",
+            "a coupling and a model function have the name 'GC'",
+            function("GC", "x", Some("x")),
+        ),
+        (
+            "form_factors",
+            "a parameter and a form factor have the name 'half'",
+            factor("half"),
+        ),
+        (
+            "form_factors",
+            "a coupling and a form factor have the name 'GC'",
+            factor("GC"),
+        ),
+        (
+            "form_factors",
+            "a model function and a form factor have the name 'double'",
+            factor("double"),
+        ),
+        (
+            "form_factors",
+            "a model function and a form factor have the name 'double'",
+            factor("UFO::double"),
+        ),
+    ] {
+        let mut definition = definition();
+        push(&mut definition, list, new);
+        assert_refused(definition, &[expected]);
+    }
+}
+
+/// The name of an entry or of an argument that would be read as something else.
+#[test]
+fn a_name_without_its_own_symbol_is_refused() {
+    let not_plain = "is built in, such as `pi` and `gamma`, or not plain";
+    let tensor = "is that of a tensor or an index";
+    let library = "is built in: set `expression` to null";
+    let coupling =
+        |name: &str| json!({"name": name, "expression": "1𝑖*ee", "orders": [], "value": null});
+    let factor = |name: &str, value| json!({"name": name, "type": "real", "value": value});
+    let mut cases = Vec::new();
+    for name in ["gamma", "pi", "sec", "zeta", "UFO::g", "a::g"] {
+        cases.push((
+            "parameters",
+            "parameter",
+            external(name, 7.0),
+            name,
+            not_plain,
+        ));
+        cases.push(("couplings", "coupling", coupling(name), name, not_plain));
+    }
+    for (name, target, reason) in [
+        ("symbolica::gammas", "symbolica::gammas", not_plain),
+        ("UFO::{}::sec", "{}::sec", not_plain),
+        ("UFO::{}::g", "{}::g", not_plain),
+        ("C", "C", tensor),
+        ("UFO::P", "P", tensor),
+        ("idx", "idx", tensor),
+    ] {
+        let body = function(name, "x", Some("2*x"));
+        cases.push(("functions", "model function", body, target, reason));
+        for value in [Some("2"), None] {
+            let factor = factor(name, value);
+            cases.push(("form_factors", "form factor", factor, target, reason));
+        }
+    }
+    for (name, target) in [
+        ("gamma", "gamma"),
+        ("symbolica::gamma", "symbolica::gamma"),
+        ("UFO::sec", "sec"),
+    ] {
+        let factor = factor(name, Some("2"));
+        cases.push(("form_factors", "form factor", factor, target, not_plain));
+        // UFO defines `sec` with an expression, but the built-in function would be used.
+        let body = function(name, "x", Some("1/cos(x)"));
+        cases.push(("functions", "model function", body, target, library));
+    }
+    let coupling = function("g", "GC", Some("2*GC"));
+    let reason = "of an argument is that of a coupling";
+    cases.push(("functions", "model function", coupling, "GC", reason));
+    // Symbolica reads `exp(arg(x))` as `exp(x)`, and `sec` has one argument.
+    let mut secant = function("sec", "x", None);
+    secant["arguments"] = json!(["x", "y"]);
+    for (function, target) in [
+        (function("arg", "x", None), "arg"),
+        (secant, "sec"),
+        (function("g", "gamma", Some("gamma^2")), "gamma"),
+        (function("g", "UFO::pi", None), "pi"),
+        (function("g", "x_", Some("2*x_")), "x_"),
+    ] {
+        cases.push(("functions", "model function", function, target, not_plain));
+    }
+    let mut twice = function("g", "x", Some("2*x"));
+    twice["arguments"] = json!(["x", "UFO::x"]);
+    let reason = "stands twice among the arguments";
+    cases.push(("functions", "model function", twice, "x", reason));
+    for (list, kind, new, target, reason) in cases {
+        let expected = format!(
+            "{kind} '{}': the name '{target}' {reason}",
+            new["name"].as_str().unwrap()
+        );
+        let mut definition = definition();
+        push(&mut definition, list, new);
+        assert_refused(definition, &[&expected]);
+    }
+}
+
+/// Names that are declared or built in, and those of indices. Propagators and form factors can have
+/// any name.
+#[test]
+fn a_declared_name_is_accepted() {
+    for (place, text) in [
+        (STRUCTURE, "double(ee)*half*Gamma(3,1,2)"),
+        (STRUCTURE, "sqrt(2)*pi*Gamma(3,1,2)"),
+        (STRUCTURE, "Gamma(mu,1,2)*Metric(mu,3)"),
+        (STRUCTURE, "Gamma(mu(7),1,2)*Metric(mu(7),3)"),
+        (STRUCTURE, "Gamma(gamma,1,2)*Metric(gamma,3)"),
+        (STRUCTURE, "FF*FF(P(1,3)*P(1,3))*Gamma(3,1,2)"),
+        (COLOR, "half"),
+        (COUPLING, "1𝑖*double(half)*complexconjugate(ee)*re(ee)"),
+        (COUPLING, "1𝑖*UFO::{}::ee*UFO::{}::double(ee)"),
+        (COUPLING, "1𝑖*symbolica::gamma(ee)*sec(ee)*myF(ee)*FF"),
+        (
+            COUPLING,
+            "1𝑖*(log(ee)+sin(ee)+cos(ee)+abs(ee)+conj(ee)+tan(ee)+euler_gamma+e)",
+        ),
+        (
+            COUPLING,
+            "1𝑖*(polylog(2,ee)+polygamma(1,ee)+zeta(3+ee)+erf(ee))",
+        ),
+        (COUPLING, "1𝑖*if(ee,half,2)*atan(ee)*atan(ee,half)"),
+        (COUPLING, "1𝑖*ee*hpl_at_sixth_root(hpl_indices(0,1),1)"),
+        (COUPLING, "1𝑖*ee*root(x^5-x-1,0)"),
+        (FUNCTION, "x*conj(ee)"),
+        (PARAMETER, "exp(double(ee))"),
+        (FUNCTION, "x*ee"),
+        (FORM_FACTOR, "y*lab(y)"),
+        (PROPAGATOR, "1𝑖*y*lab(1)*gamma"),
+        (DENOMINATOR, "P(1)^2-y"),
+    ] {
+        let mut definition = with(place, text);
+        // The functions that UFO defines. Those with a built-in name have no expression here.
+        for name in ["complexconjugate", "re", "im", "sec", "asec", "csc", "acsc"] {
+            push(&mut definition, "functions", function(name, "z", None));
+        }
+        let function = function("UFO::myF", "UFO::z", Some("2*z"));
+        push(&mut definition, "functions", function);
+        for name in ["f", "C", "T", "e"] {
+            push(&mut definition, "parameters", external(name, 1.0));
+        }
+        let model = read(&definition).unwrap_or_else(|error| panic!("{text}: {error}"));
+        let again = Model::from_json(&model.to_json().unwrap());
+        let again = again.unwrap_or_else(|error| panic!("{text}: {error}"));
+        assert_eq!(again.fingerprint(), model.fingerprint(), "{text}");
+    }
+    // In a coupling and a parameter, the reader replaces this helper of UFO.
+    read(&with(PARAMETER, "complexconjugate(ee)")).unwrap();
+}
+
+/// Grouping compares the names with symbols. Another spelling would give other groups.
+#[test]
+fn a_name_is_listed_as_it_is_declared() {
+    let mut definition = serde_json::to_value(Model::phi4()).unwrap();
+    definition["functions"] = json!([function("UFO::myF", "x", Some("x"))]);
+    let model = read(&definition).unwrap();
+    let names: Vec<_> = model.scalar_names().map(|(_, name)| name).collect();
+    assert_eq!(
+        names,
+        ["ZERO", "mass", "lam", "SCALAR_COUPLING", "UFO::myF"]
+    );
+}
+
+/// The built-in models as files of version 2.
+#[test]
+fn the_built_in_models_declare_their_names() {
+    for model in [
+        Model::standard_model(),
+        Model::qcd(),
+        Model::qed(),
+        Model::electroweak(),
+        Model::qcd_qed(),
+        Model::yang_mills(),
+        Model::phi3(),
+        Model::phi4(),
+        Model::phi_3_4(),
+        Model::scalar_qed(),
+    ] {
+        let mut file = serde_json::to_value(&model).unwrap();
+        file["schema_version"] = json!(2);
+        // The error names the orders of the legs that version 1 reads.
+        if let Err(error) = read(&file) {
+            let ModelError::Validation(ModelValidationError::MissingGrassmannOrders { rules }) =
+                error
+            else {
+                panic!("{}: {error}", model.name());
+            };
+            for rule in file["vertex_rules"].as_array_mut().unwrap() {
+                let missing = rules.iter().find(|(name, _)| rule["name"] == *name);
+                if let Some((_, order)) = missing {
+                    rule["grassmann_order"] = json!(order.as_ref().unwrap());
+                }
+            }
+        }
+        let version_2 = read(&file).unwrap_or_else(|error| panic!("{}: {error}", model.name()));
+        assert_eq!(version_2.vertex_rules().len(), model.vertex_rules().len());
+    }
+}

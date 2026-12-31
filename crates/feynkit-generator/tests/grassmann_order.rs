@@ -72,7 +72,9 @@ fn definition() -> Value {
             {"name": "M", "lhablock": "MASS", "lhacode": [11], "nature": "external",
              "parameter_type": "real", "value": [1.0, 0.0], "expression": null},
             strength("ea", 1),
-            strength("eb", 2)
+            strength("eb", 2),
+            strength("yh", 3),
+            strength("gw", 4)
         ],
         "particles": [
             particle(11, "e-", "e+", 2, "M", 0),

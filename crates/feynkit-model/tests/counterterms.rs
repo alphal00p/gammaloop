@@ -1,7 +1,10 @@
 //! `role` and `loop_order` of a vertex rule, and the coupling order whose powers they are
 //! compared with.
 
+mod common;
+
 use bincode::config;
+use common::{entry, push, read, refusals};
 use feynkit_model::{Model, ModelError, ModelValidationError, OrderKind, VertexRole};
 use serde_json::{Value, json};
 
@@ -55,39 +58,6 @@ fn definition() -> Value {
         push(&mut definition, "vertex_rules", rule);
     }
     definition
-}
-
-fn push(definition: &mut Value, list: &str, entry: Value) {
-    definition[list].as_array_mut().unwrap().push(entry);
-}
-
-fn entry<'a>(definition: &'a mut Value, list: &str, name: &str) -> &'a mut Value {
-    (definition[list].as_array_mut().unwrap().iter_mut())
-        .find(|entry| entry["name"] == name)
-        .unwrap()
-}
-
-fn read(definition: &Value) -> Result<Model, ModelError> {
-    Model::from_json(&definition.to_string())
-}
-
-fn from_binary(json: &str) -> Result<Model, String> {
-    let bytes = bincode::encode_to_vec(json, config::standard()).unwrap();
-    bincode::decode_from_slice(&bytes, config::standard())
-        .map(|(model, _)| model)
-        .map_err(|error| error.to_string())
-}
-
-/// The errors of every route that reads a model.
-fn refusals(definition: &Value) -> [String; 3] {
-    let json = definition.to_string();
-    [
-        Model::from_json(&json).unwrap_err().to_string(),
-        from_binary(&json).unwrap_err(),
-        serde_json::from_str::<Model>(&json)
-            .unwrap_err()
-            .to_string(),
-    ]
 }
 
 #[test]
@@ -456,6 +426,30 @@ fn the_order_differs_from_the_others_by_more_than_case() {
         let accepted = read(&with_order("qed", "coupling", first)).unwrap();
         assert!(accepted.order("qed").is_ok() && accepted.order("QED").is_ok());
     }
+}
+
+/// If the last of two powers counted, a tree rule could have the coupling of a counterterm.
+#[test]
+fn a_repeated_order_is_refused() {
+    for orders in [
+        json!([["CT", 1], ["CT", 0]]),
+        json!([["QED", 1], ["CT", 0], ["CT", 0]]),
+    ] {
+        let mut candidate = definition();
+        entry(&mut candidate, "vertex_rules", "TREE")["couplings"] = json!([["CT_1B"]]);
+        entry(&mut candidate, "couplings", "CT_1B")["orders"] = orders;
+        for error in refusals(&candidate) {
+            let expected = "`orders` of coupling 'CT_1B' has the order 'CT' twice";
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+    // Version 1 reads the last one.
+    let mut file: Value = serde_json::from_str(&Model::phi4().to_json().unwrap()).unwrap();
+    file["couplings"][0]["orders"] = json!([["SCALAR", 2], ["SCALAR", 1]]);
+    let model = read(&file).unwrap();
+    assert_eq!(model.couplings()[0].orders["SCALAR"], 1);
+    file["schema_version"] = json!(2);
+    assert!(refusals(&file)[0].contains("has the order 'SCALAR' twice"));
 }
 
 /// A tree rule may state the power 0. Its orders are those of a rule that does not.

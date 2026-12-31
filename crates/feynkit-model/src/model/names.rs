@@ -1,11 +1,17 @@
-//! The names in the structures of a model file.
+//! The names in the expressions of a model file.
 
-use symbolica::atom::{AtomCore, AtomView, NamespacedSymbol, Symbol};
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::Model;
+use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::coefficient::CoefficientView;
+use symbolica::state::State;
+
+use super::format::FIRST_VERSION;
+use super::{Model, parse_expression};
 use crate::{EntityKind, ModelError, ModelValidationError};
 
-/// The names of the tensors in the Lorentz and color structures of a model.
+/// The names of the tensors in the Lorentz and color structures of a model. The momentum `P` is not
+/// among them.
 pub const TENSOR_HEADS: [&str; 18] = [
     "Identity",
     "IdentityL",
@@ -27,59 +33,359 @@ pub const TENSOR_HEADS: [&str; 18] = [
     "K6Bar",
 ];
 
+/// Whether this name in a structure has indices or momenta as its arguments.
+fn is_tensor(name: &str) -> bool {
+    TENSOR_HEADS.contains(&name) || name == "P"
+}
+
+/// Whether this name in a structure is that of a tensor or of an index.
+pub(super) fn is_indexed(name: &str) -> bool {
+    is_tensor(name) || ["idx", "dummy"].contains(&name)
+}
+
+fn bare(name: &str) -> &str {
+    name.strip_prefix("UFO::").unwrap_or(name)
+}
+
+fn symbol_of(name: &str) -> Option<Symbol> {
+    let atom = parse_expression(EntityKind::Parameter, name, "name", name);
+    atom.ok()?.get_symbol()
+}
+
+/// Whether an expression with this name has the symbol `UFO::<name>`. The names of built-in symbols
+/// do not, such as `pi` and `gamma`, and neither do `x::y` and `a+b`. `x_` would match any
+/// expression.
+fn is_symbol_name(name: &str) -> bool {
+    let own = |symbol: Symbol| symbol.get_name() == format!("UFO::{name}");
+    symbol_of(name).is_some_and(own) && !name.ends_with('_')
+}
+
+/// Whether this symbol is built in. Any name can follow `symbolica::`, so the name alone has to be
+/// read as the symbol.
+fn is_built_in(symbol: Symbol) -> bool {
+    symbol.is_builtin() && State::is_builtin(symbol.get_stripped_name())
+}
+
+fn is_callable(kind: EntityKind) -> bool {
+    matches!(kind, EntityKind::ModelFunction | EntityKind::FormFactor)
+}
+
+/// How many of the first arguments of a built-in function are no variables, as the 2 in
+/// `polylog(2,x)`.
+fn fixed_arguments(symbol: Symbol) -> usize {
+    (symbol.get_evaluation_info()).map_or(0, |info| info.get_tag_count())
+}
+
+/// Whether a built-in symbol has a value with this number of arguments, as `pi`, `exp(x)` and
+/// `polylog(2,x)` do.
+fn has_value(symbol: Symbol, arguments: usize) -> bool {
+    let name = symbol.get_stripped_name();
+    if let Some(info) = symbol.get_evaluation_info() {
+        let last = usize::from(!info.has_constant_evaluator());
+        // `atan(x,y)` is the angle of the point (x, y).
+        return arguments == fixed_arguments(symbol) + last || name == "atan" && arguments == 2;
+    }
+    match name {
+        "exp" | "log" | "sin" | "cos" | "sqrt" | "conj" | "abs" => arguments == 1,
+        "if" => arguments == 3,
+        _ => false,
+    }
+}
+
+/// How a name stands in an expression.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Form {
+    Variable,
+    /// With this number of arguments.
+    Call(usize),
+    /// In an argument of a tensor, where it can be the name of an index.
+    Index,
+    /// Built in, but without a value in this form.
+    BuiltIn,
+    /// A built-in name behind `UFO::`.
+    Prefixed,
+    /// In a number, `coeff(...)`.
+    Hidden,
+    /// A number without a value, such as `0/0` and `1/0.0`.
+    Undefined,
+}
+
+/// The names in `expression`, without the built-in ones that have a value.
+fn names_in(expression: AtomView, tensors: bool) -> BTreeSet<(String, Form)> {
+    let mut names = BTreeSet::new();
+    expression.visitor(&mut |atom| {
+        let (symbol, arguments) = match atom {
+            AtomView::Var(variable) => (variable.get_symbol(), None),
+            AtomView::Fun(function) => (function.get_symbol(), Some(function.get_nargs())),
+            AtomView::Num(number) => {
+                use CoefficientView::{Float, Large, Natural, RationalPolynomial};
+                let form = match number.get_coeff_view() {
+                    Natural(..) | Large(..) => return true,
+                    Float(re, im) if re.is_finite() && im.is_finite() => return true,
+                    RationalPolynomial(..) => Form::Hidden,
+                    _ => Form::Undefined,
+                };
+                names.insert((atom.to_string(), form));
+                return true;
+            }
+            _ => return true,
+        };
+        let name = bare(symbol.get_name());
+        if let AtomView::Fun(tensor) = atom
+            && tensors
+            && is_tensor(name)
+        {
+            let below = tensor.iter().flat_map(|index| names_in(index, false));
+            names.extend(below.map(|(name, form)| match form {
+                Form::Variable | Form::Call(_) | Form::BuiltIn => (name, Form::Index),
+                _ => (name, form),
+            }));
+            return false;
+        }
+        let form = match arguments {
+            _ if is_built_in(symbol) => {
+                if has_value(symbol, arguments.unwrap_or(0)) {
+                    let AtomView::Fun(function) = atom else {
+                        return true;
+                    };
+                    for (position, argument) in function.iter().enumerate() {
+                        let mut below = names_in(argument, tensors);
+                        if position < fixed_arguments(symbol) {
+                            // It can have built-in names without a value, but no other name.
+                            below.retain(|(_, form)| *form != Form::BuiltIn);
+                            if !below.is_empty() {
+                                names.insert((name.to_owned(), Form::BuiltIn));
+                            }
+                        }
+                        names.extend(below);
+                    }
+                    return false;
+                }
+                Form::BuiltIn
+            }
+            _ if State::is_builtin(name) => Form::Prefixed,
+            Some(count) => Form::Call(count),
+            None => Form::Variable,
+        };
+        names.insert((name.to_owned(), form));
+        true
+    });
+    names
+}
+
 impl Model {
+    /// The names of the parameters, couplings, functions and form factors as they are declared.
+    /// These are the scalars of a numerator.
+    pub fn scalar_names(&self) -> impl Iterator<Item = (EntityKind, &str)> {
+        use EntityKind as Kind;
+        (self.parameters.iter().map(|it| (Kind::Parameter, &it.name)))
+            .chain(self.couplings.iter().map(|it| (Kind::Coupling, &it.name)))
+            .chain((self.functions.iter()).map(|it| (Kind::ModelFunction, &it.name)))
+            .chain((self.form_factors.iter()).map(|it| (Kind::FormFactor, &it.name)))
+            .map(|(kind, name)| (kind, name.as_str()))
+    }
+
+    /// The names of a file of version 2, each of one entry and with a symbol of its own. A model is
+    /// written without the namespace of its names, and `gamma` in an expression is the built-in
+    /// function. Only a function without a body can be a built-in one, such as `sec`. A function or
+    /// a form factor with the name of a tensor would be read as the tensor.
+    fn declared_names(&self) -> Result<BTreeMap<&str, EntityKind>, ModelError> {
+        let refused = |kind, name: &str, target: &str, reason| {
+            let (name, target) = (name.to_owned(), target.to_owned());
+            Err(ModelValidationError::DeclaredName {
+                kind,
+                name,
+                target,
+                reason,
+            }
+            .into())
+        };
+        let not_plain = "is built in, such as `pi` and `gamma`, or not plain, such as `a::b` and \
+                         `x_`: choose another one";
+        let mut names = BTreeMap::new();
+        for (kind, entry) in self.scalar_names() {
+            let name = if is_callable(kind) {
+                bare(entry)
+            } else {
+                entry
+            };
+            if let Some(other) = names.insert(name, kind) {
+                let name = name.to_owned();
+                return Err(ModelValidationError::NameOfTwoEntries { kind, other, name }.into());
+            }
+            let mut functions = self.functions.iter();
+            let library = functions.find(|it| {
+                let own = |symbol| is_built_in(symbol) && has_value(symbol, it.arguments.len());
+                it.name == entry && symbol_of(name).is_some_and(own)
+            });
+            let reason = match library {
+                Some(function) if function.expression.is_none() => continue,
+                Some(_) => "is built in: set `expression` to null, or choose another one",
+                None if !is_symbol_name(name) => not_plain,
+                None if is_callable(kind) && is_indexed(name) => {
+                    "is that of a tensor or an index: choose another one"
+                }
+                None => continue,
+            };
+            return refused(kind, entry, name, reason);
+        }
+        for function in &self.functions {
+            let mut arguments = BTreeSet::new();
+            for name in function.arguments.iter().map(|it| bare(it)) {
+                let reason = if !arguments.insert(name) {
+                    "stands twice among the arguments: choose another one"
+                } else if !is_symbol_name(name) {
+                    not_plain
+                } else if names.get(name) == Some(&EntityKind::Coupling) {
+                    "of an argument is that of a coupling: choose another one"
+                } else {
+                    continue;
+                };
+                return refused(EntityKind::ModelFunction, &function.name, name, reason);
+            }
+        }
+        Ok(names)
+    }
+
+    /// Check every expression, with the kind and the name of its entry and with its key.
+    fn try_for_each_expression(
+        &self,
+        check: impl Fn(EntityKind, &str, &'static str, &Atom) -> Result<(), ModelError>,
+    ) -> Result<(), ModelError> {
+        use EntityKind as Kind;
+        for entry in &self.propagators {
+            let (numerator, denominator) = (&entry.numerator, &entry.denominator);
+            check(Kind::Propagator, &entry.name, "numerator", numerator)?;
+            check(Kind::Propagator, &entry.name, "denominator", denominator)?;
+        }
+        for entry in &self.lorentz_structures {
+            let structure = &entry.structure;
+            check(Kind::LorentzStructure, &entry.name, "structure", structure)?;
+        }
+        for entry in &self.vertex_rules {
+            for color in &entry.color_structures {
+                check(Kind::VertexRule, &entry.name, "color_structures", color)?;
+            }
+        }
+        let couplings = (self.couplings.iter())
+            .map(|entry| (Kind::Coupling, &entry.name, Some(&entry.expression)));
+        let parameters = (self.parameters.iter())
+            .map(|entry| (Kind::Parameter, &entry.name, entry.expression.as_ref()));
+        let functions = (self.functions.iter())
+            .map(|entry| (Kind::ModelFunction, &entry.name, entry.expression.as_ref()));
+        for (kind, name, expression) in couplings.chain(parameters).chain(functions) {
+            (expression.iter()).try_for_each(|&it| check(kind, name, "expression", it))?;
+        }
+        (self.form_factors.iter())
+            .filter_map(|entry| Some((&entry.name, entry.value.as_ref()?)))
+            .try_for_each(|(name, value)| check(Kind::FormFactor, name, "value", value))
+    }
+
     /// Refuse `Bar(...)` and `Hat(...)` in structures and propagators. Other programs write the
     /// four-dimensional and the remaining part of an index in this way. This is not the notation for
     /// a part of an index here, so the call would be read as the name of an index, and contracted
     /// without a split.
-    pub(super) fn validate_split_indices(&self) -> Result<(), ModelError> {
-        let declared = (self.functions.iter().map(|function| &function.name))
-            .chain(self.form_factors.iter().map(|factor| &factor.name))
-            .map(|name| name.strip_prefix("UFO::").unwrap_or(name))
-            .collect::<Vec<_>>();
-        // A symbol that does not exist yet is in no expression.
-        let heads = ["Bar", "Hat"]
-            .into_iter()
-            .filter(|head| !declared.contains(head))
-            .filter_map(|head| {
-                let name = format!("UFO::{head}");
-                Some((head, Symbol::get_symbol(NamespacedSymbol::parse(&name))?))
-            })
-            .collect::<Vec<_>>();
-        if heads.is_empty() {
-            return Ok(());
-        }
-        let expressions = (self.propagators.iter())
-            .flat_map(|propagator| {
-                let parts = [&propagator.numerator, &propagator.denominator];
-                parts.map(|part| (EntityKind::Propagator, &propagator.name, part))
-            })
-            .chain(self.lorentz_structures.iter().map(|lorentz| {
-                let structure = &lorentz.structure;
-                (EntityKind::LorentzStructure, &lorentz.name, structure)
-            }))
-            .chain(self.vertex_rules.iter().flat_map(|rule| {
-                let colors = rule.color_structures.iter();
-                colors.map(|color| (EntityKind::VertexRule, &rule.name, color))
-            }));
-        for (kind, name, expression) in expressions {
+    ///
+    /// A file of version 2 declares every name, each for one entry, and uses it as it is declared. No
+    /// expression has a coupling: a counterterm could stand where the orders of the rule do not show
+    /// it. The other names in propagators and in the values of form factors stay free, and so do those
+    /// of indices. No name is hidden in a number, and none gets another meaning when the model is
+    /// written. A propagator can have a number without a value, because a mass in the denominator of
+    /// its numerator can become zero.
+    pub(super) fn validate_names(&self) -> Result<(), ModelError> {
+        use EntityKind::{
+            Coupling, FormFactor, LorentzStructure, ModelFunction, Parameter, Propagator,
+            VertexRule,
+        };
+        let version_1 = self.schema_version == FIRST_VERSION;
+        let mut heads = vec!["Bar", "Hat"];
+        heads.retain(|head| {
+            (self.scalar_names()).all(|(kind, name)| !is_callable(kind) || bare(name) != *head)
+        });
+        let declared = if version_1 {
+            BTreeMap::new()
+        } else {
+            self.declared_names()?
+        };
+        self.try_for_each_expression(|kind, entry, field, expression| {
+            let tensors = matches!(kind, LorentzStructure | VertexRule | Propagator);
             let mut found = None;
-            expression.visitor(&mut |atom| {
-                if let AtomView::Fun(function) = atom {
-                    let symbol = function.get_symbol();
-                    found = found.or(heads.iter().find(|(_, head)| *head == symbol));
-                }
-                found.is_none()
-            });
-            if let Some((function, _)) = found {
+            if tensors {
+                expression.visitor(&mut |atom| {
+                    if let AtomView::Fun(function) = atom {
+                        let symbol = function.get_symbol();
+                        let name = bare(symbol.get_name());
+                        found = found.or(heads.iter().find(|head| **head == name));
+                    }
+                    found.is_none()
+                });
+            }
+            let name = entry.to_owned();
+            if let Some(&function) = found {
                 return Err(ModelValidationError::SplitIndex {
                     kind,
-                    name: name.clone(),
+                    name,
                     function,
                 }
                 .into());
             }
-        }
-        Ok(())
+            if version_1 {
+                return Ok(());
+            }
+            let is_argument = |target: &str| {
+                let mut functions = self.functions.iter();
+                kind == ModelFunction
+                    && (functions.find(|function| function.name == entry))
+                        .is_some_and(|it| it.arguments.iter().any(|it| bare(it) == target))
+            };
+            let is_function = |target: &str, arguments: usize| {
+                let mut functions = self.functions.iter();
+                functions.any(|it| bare(&it.name) == target && it.arguments.len() == arguments)
+            };
+            for (target, form) in names_in(expression.as_view(), tensors) {
+                let declared_kind = declared.get(target.as_str()).copied();
+                let reason = match form {
+                    Form::Undefined if kind == Propagator => continue,
+                    Form::Undefined => "a number needs a value, unlike `1/0` and `0/0`",
+                    Form::Hidden => "a number hides the names in it: write it without `coeff`",
+                    Form::Prefixed => "this name is built in: write it without `UFO::`",
+                    Form::Index if declared_kind == Some(Coupling) => {
+                        "an index cannot have the name of a coupling: rename it"
+                    }
+                    _ if declared_kind == Some(Coupling) => {
+                        "no expression can have a coupling, because nothing would see its orders \
+                         there: write out its expression, and check that the orders of the \
+                         couplings count it"
+                    }
+                    Form::Index => continue,
+                    _ if matches!(kind, Propagator | FormFactor) => continue,
+                    Form::BuiltIn => "this built-in name has no value in this form",
+                    Form::Variable if is_argument(&target) => continue,
+                    Form::Call(count) if is_function(&target, count) => continue,
+                    Form::Variable if matches!(declared_kind, Some(Parameter | FormFactor)) => {
+                        continue;
+                    }
+                    Form::Call(_) if declared_kind == Some(FormFactor) => continue,
+                    _ if declared_kind.is_some() || is_argument(&target) => {
+                        "it is declared in another form: a function needs its arguments, and a \
+                         parameter has none"
+                    }
+                    _ if target == "complexconjugate" => {
+                        "only a parameter or a coupling can have this function of UFO, with one \
+                         argument: write `conj(...)`"
+                    }
+                    _ => "the file does not declare it: declare it, or correct it",
+                };
+                return Err(ModelValidationError::MisplacedName {
+                    kind,
+                    name,
+                    field,
+                    target,
+                    reason,
+                }
+                .into());
+            }
+            Ok(())
+        })
     }
 }

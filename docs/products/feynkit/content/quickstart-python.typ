@@ -541,6 +541,13 @@ need `coupling_sign`.
   error gives. For the rules without an order in the error, state the antiparticles, then
   the self-conjugate legs, then the particles, each kind as it stands in `particles`. Then
   `coupling_sign` is 1 for every rule, and a graph that you wrote by hand keeps its value.
+  Then follow "Version 2: declared names" below. Declare the missing names, and rename a parameter,
+  a coupling, a function or a form factor if its name is built in or two of them have it. In
+  version 1, an expression with a built-in name used the built-in symbol. Particles, orders and
+  structures can keep their names. If an expression contains a coupling, write out
+  the expression of that coupling there. Then check the orders of every coupling whose value or
+  whose structures depend on it: they are those of the complete expression. Add what is missing,
+  and make one coupling for each term if the terms have different orders.
   The converted model has another fingerprint, so graphs that were saved as JSON or as
   annotated DOT with the old model cannot be read with it.
 - A version 1 file that contains the key is refused.
@@ -656,6 +663,42 @@ assert [vertex.interaction for vertex in counterterms[0].vertices] == ["V_CT"]
   `expansion_order` of an order has no effect on a request.
 - A run has the same name and settings for a file with and without counterterm rules. Keep the
   file with the results.
+
+=== Version 2: declared names
+
+A file of version 2 declares the names in the expressions of its couplings, parameters and
+functions, and the scalar factors of its structures. Version 1 has no such check, because old files
+may contain names that nothing defines.
+
+- Such a name is a parameter, a function with its arguments, a form factor or, in the expression of
+  a function, one of its arguments. The other factors of a structure are tensors with their
+  indices: `Identity`, `IdentityL`, `Gamma`, `Gamma5`, `ProjM`, `ProjP`, `Sigma`, `C`, `Metric`,
+  `PSlash`, `Epsilon`, `T`, `f`, `d`, `EpsilonBar`, `T6`, `K6`, `K6Bar` and the momentum `P`.
+- A built-in name, such as `pi` or `sqrt`, needs no declaration, but it must have a value there:
+  `sqrt(2)`, not `sqrt`. Write it without `UFO::`.
+- The function `complexconjugate` of UFO needs no declaration in the expression of a parameter or a
+  coupling, where it is read as `conj`. In a structure or a function, write `conj`.
+- The names of indices are free, and so are those in propagators and form factors. A misspelled name
+  is not found there.
+- No expression has the name of a coupling, because nothing would see the orders of that coupling
+  there. This holds for propagators, form factors and indices too.
+- Each name belongs to one entry: a parameter, a coupling, a function and a form factor cannot
+  have the same name.
+- None of these four has a built-in name, such as `pi`, `gamma` or `zeta`: in an expression, that is
+  always the built-in symbol. Their names have no namespace, as in `a::b`, but a function, its
+  arguments and a form factor may have `UFO::`.
+- UFO defines `sec`, `csc`, `asec` and `acsc` with an expression. Here they are built in. Leave them
+  out, or set their `expression` to `null`. This holds for every function with a built-in name, and
+  it needs the arguments of the built-in one.
+- A function or a form factor does not have the name of a tensor or an index: `P`, `idx`, `dummy` or
+  one of the tensors above. The arguments of a function differ from each other and from the
+  couplings.
+- `coeff(...)` is an error, because it is one number that hides the names in it. A number without a
+  value, such as `1/0`, is an error too, but not in a propagator: the numerator of a massive vector
+  in the unitary gauge has $1\/M^2$, also if a restriction sets $M = 0$.
+- `orders` of a coupling has each order once.
+- A function that the importer of a UFO model leaves as a call, for example `reglogp`, must be
+  declared in `functions`.
 
 Try the #link("guides/showcases/first-diagram/")[interactive first-diagram showcase] or choose
 a component from the #link("guides/showcases/")[notebook gallery].
