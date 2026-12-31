@@ -99,6 +99,7 @@ impl VertexRole {
     /// use feynkit_model::VertexRole;
     /// assert_eq!(VertexRole::default().as_str(), "tree");
     /// assert_eq!(VertexRole::CtFinite.as_str(), "ct_finite");
+    /// assert_eq!(VertexRole::CtSingular.as_str(), "ct_singular");
     /// ```
     #[must_use]
     pub const fn as_str(self) -> &'static str {

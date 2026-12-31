@@ -1143,6 +1143,14 @@ impl PyCoupling {
     fn inner(&self) -> &Coupling {
         self.model.coupling_by_id(self.id).unwrap()
     }
+
+    fn display_value(&self) -> String {
+        if self.inner().depends_on_regulator() {
+            "none, see `laurent`".to_owned()
+        } else {
+            display_value(self.inner().value)
+        }
+    }
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
@@ -1260,7 +1268,7 @@ impl PyCoupling {
             self.name(),
             self.inner().expression.to_canonical_string(),
             self.inner().orders,
-            display_value(self.inner().value)
+            self.display_value()
         )
     }
 
@@ -1285,10 +1293,7 @@ impl PyCoupling {
                     "Orders",
                     display::escape_html(&format!("{:?}", self.inner().orders)),
                 ),
-                (
-                    "Value",
-                    display::escape_html(&display_value(self.inner().value)),
-                ),
+                ("Value", display::escape_html(&self.display_value())),
             ],
         ))
     }
@@ -4434,6 +4439,14 @@ mod tests {
             assert_eq!(terms, [(-1, &expected)]);
             let error = coupling(1).value(py).unwrap_err().to_string();
             assert!(error.contains("depends on the regulator"), "{error}");
+            for index in 0..2 {
+                let html = coupling(index)._repr_html_(py).unwrap();
+                for text in [coupling(index).__repr__(), html] {
+                    let has = |part: &str| text.contains(part);
+                    assert_eq!(has("none, see `laurent`"), index == 1, "{text}");
+                    assert!(!has("not evaluated"), "{text}");
+                }
+            }
         });
     }
 
