@@ -32,7 +32,8 @@ use linnet::half_edge::subgraph::{
 };
 use linnet::half_edge::{HedgeGraph, NoData, NodeIndex};
 use spenso::shadowing::TensorCollectFilter;
-use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
+use spenso::structure::representation::{Minkowski, RepName};
+use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure, TensorStructure};
 use symbolica::atom::{Atom, AtomCore, FunctionBuilder};
 use symbolica::function;
 use tracing::debug;
@@ -1662,11 +1663,21 @@ impl Forests {
             );
             if retained_prefactor.is_none() {
                 let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
-                let loose = graph.loose_numerator()?;
-                retained_prefactor = Some(
-                    (graph.global_prefactor.scoped_product()?.try_mul(&overall)?)
-                        .try_mul(&loose.state.expr)?,
-                );
+                let loose = graph.loose_numerator()?.state.expr;
+                let mut prefactor = (graph.global_prefactor.scoped_product()?)
+                    .try_mul(&overall)?
+                    .try_mul(&loose)?;
+                // An index that `loose` shares with a region has `GS.dim` dimensions there.
+                let lorentz = Minkowski {}.new_rep(4).to_lib();
+                if loose
+                    .structure()
+                    .canonical()
+                    .external_reps_iter()
+                    .contains(&lorentz)
+                {
+                    prefactor = prefactor.with_lorentz_dimension(GS.dim.into())?;
+                }
+                retained_prefactor = Some(prefactor);
             }
             let prefactor = retained_prefactor
                 .as_ref()

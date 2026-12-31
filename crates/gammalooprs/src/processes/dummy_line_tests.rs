@@ -10,8 +10,10 @@ use itertools::Itertools;
 use linnet::half_edge::involution::EdgeIndex;
 use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph};
 use spenso::algebra::complex::Complex;
+use spenso::dot;
+use spenso::structure::representation::{Minkowski, RepName};
 use symbolica::atom::{Atom, AtomCore};
-use symbolica::parse;
+use symbolica::{function, parse};
 
 use crate::cff::PhaseQuenchedDifference;
 use crate::graph::Graph;
@@ -429,6 +431,39 @@ fn counterterm_of_loops_with_dummy_lines() -> Result<()> {
             (found.expression() - &expected).expand().is_zero(),
             "{body} {dummies}: {}",
             found.expression()
+        );
+    }
+    Ok(())
+}
+
+/// As in `integrand_of_a_bubble_with_an_index_outside_the_loop`. The loop is in `d` dimensions, the
+/// numerator outside is written with four. The result has no index left.
+#[test]
+fn counterterm_of_a_bubble_with_an_index_outside_the_loop() -> Result<()> {
+    let p = "num=\"Q(0,spenso::mink(4,11))\"";
+    let momentum = function!(
+        GS.external_mom,
+        0,
+        (Minkowski {}).new_rep(4).to_symbolic([])
+    );
+    let expected = parse!("-1i/(16*pi^2)") / Atom::var(GS.dim_epsilon) * dot!(&momentum, &momentum);
+    let on_a_line = BUBBLE.replace("id=3", &format!("id=3 {p}"));
+    let dummy = format!("a -> b [id=4 is_dummy=true {p}];");
+    for (body, outside) in [
+        (BUBBLE, format!("a [{p}]; {dummy}")),
+        (BUBBLE, format!("a [{p}]; e [{p}];")),
+        (&on_a_line, dummy.clone()),
+        (BUBBLE, format!("e [{p}]; {dummy}")),
+        (BUBBLE, format!("e [{p}]; graph [{p}];")),
+    ] {
+        let found = poles(graph(body, &outside)?)?;
+        let cooked = found.cooked_tensor()?;
+        let open_indices = cooked.structure().logical_slots();
+        assert!(open_indices.is_empty(), "{outside}: {}", found.expression());
+        let found = found.expression().replace(GS.dim).with(4);
+        assert!(
+            (&found - &expected).expand().is_zero(),
+            "{outside}: {found}"
         );
     }
     Ok(())
