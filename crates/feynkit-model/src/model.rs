@@ -1749,17 +1749,27 @@ impl Model {
     /// A file of version 2 declares the names in the expressions of its couplings, parameters and
     /// functions, and the scalar factors of its structures. Declared are the parameters, the
     /// functions with their arguments and the form factors, and in a function its own arguments.
-    /// The other factors of a structure are the tensors of [`LORENTZ_TENSORS`] and the momentum `P`, or those of [`COLOR_TENSORS`]. A
-    /// built-in name such as `pi` or `sqrt` needs no declaration, if it has a value there. The names
-    /// of indices are free, and so are those in propagators and form factors.
+    /// The other factors of a structure are the tensors of [`LORENTZ_TENSORS`] and the momentum `P`,
+    /// or those of [`COLOR_TENSORS`] in a color structure. A built-in name such as `pi` or `sqrt`
+    /// needs no declaration, if it has a value there. The names of indices are free, and so are those
+    /// in propagators and form factors. The names are those that Symbolica leaves: while it reads
+    /// an expression, it removes a term such as `0*typo`, and `cos(arg(x))` becomes `cos(x)`.
     ///
     /// No expression has the name of a coupling, hides a name in a number, as `coeff(1/x)` does, or
     /// has a built-in name behind `UFO::`. Only a propagator can have a number without a value, such
     /// as `1/0`. Parameters, couplings, functions and form factors do not share a name. None of these
     /// names is built in, and none has a namespace, apart from `UFO::` of a function, its arguments
-    /// and a form factor. Only a function whose `expression` is `null` can have a built-in name, with
-    /// the arguments of the built-in one. A function or a form factor does not have the name of a
-    /// tensor or an index. `orders` of a coupling has each order once.
+    /// and a form factor, which the model leaves out. Only a function whose `expression` is `null`
+    /// can have a built-in name, also with `UFO::` or `symbolica::`, and with the arguments of the
+    /// built-in one. An argument of a function does not end in `_`. A function or a form factor does
+    /// not have the name of a tensor or an index. A tensor and a coupling can have the same name: in
+    /// `P(1)`, `P` is the momentum. `orders` of a coupling has each order once.
+    ///
+    /// Some names have a meaning of their own. Only a parameter can have the name `ZERO`, and it is
+    /// zero. No function and no form factor has the name `Slash`, `complex` or `complexconjugate`,
+    /// but UFO's function `complexconjugate` can stand in the file, with one argument and without an
+    /// expression. If a parameter has the name `P`, no propagator can have `P` without arguments,
+    /// because that is its momentum.
     ///
     /// ```
     /// use feynkit_model::{Model, ModelError};

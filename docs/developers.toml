@@ -764,7 +764,9 @@ anchor = "pub struct Model {"
 # Reviewed 2026-12-31: a file of version 2 declares its names, each for one entry, and orders of a coupling has each
 # order once; model/names.rs checks the names. The architecture records it. Model ownership is unchanged, and so are the
 # serialization and fingerprints.
-digest = "cd913c0995fd79390fa911c044472638af9ee345"
+# Reviewed 2026-12-31: a model of version 2 has its names without `UFO::`, and they are checked before the expressions are
+# simplified. The architecture note says so.
+digest = "457b6a93ee52cf630cf49c280d31b177a7afc0ff"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

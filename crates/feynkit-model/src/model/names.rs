@@ -295,8 +295,8 @@ fn names_in_fixed(
 }
 
 impl Model {
-    /// The names of the parameters, couplings, functions and form factors as they are declared.
-    /// These are the scalars of a numerator.
+    /// The names of the parameters, couplings, functions and form factors, which are the scalars of a
+    /// numerator. A model of version 2 has them without the `UFO::` or `symbolica::` of its file.
     pub fn scalar_names(&self) -> impl Iterator<Item = (EntityKind, &str)> {
         use EntityKind as Kind;
         (self.parameters.iter().map(|it| (Kind::Parameter, &it.name)))
