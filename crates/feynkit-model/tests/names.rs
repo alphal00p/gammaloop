@@ -2,8 +2,13 @@
 
 mod common;
 
+use std::convert::Infallible;
+
 use common::{entry, push, read, refusals};
-use feynkit_model::{Model, ModelError, ModelValidationError};
+use feynkit_model::{
+    ComplexValue, EvaluatedValues, EvaluationRequest, Model, ModelError, ModelValidationError,
+    ParameterCard,
+};
 use serde_json::{Value, json};
 
 /// QED with one lepton, an internal parameter, a function and a form factor.
@@ -66,6 +71,7 @@ fn an_undeclared_name_is_refused() {
     let missing = "the file does not declare it";
     let form = "it is declared in another form";
     let built_in = "this built-in name has no value in this form";
+    let tensor = "a tensor or an index with this name cannot stand here";
     let conjugate = "only a parameter or a coupling can have this function of UFO";
     for (place, text, target, reason) in [
         (STRUCTURE, "lab(1)*Gamma(3,1,2)", "lab", missing),
@@ -74,16 +80,28 @@ fn an_undeclared_name_is_refused() {
         // The dimension, not the tensor of this name.
         (STRUCTURE, "(d-4)*Gamma(3,1,2)", "d", missing),
         // No tensors.
-        (STRUCTURE, "idx(1,3)*Gamma(3,1,2)", "idx", missing),
-        (STRUCTURE, "dummy(1)*Gamma(3,1,2)", "dummy", missing),
+        (STRUCTURE, "idx(1,3)*Gamma(3,1,2)", "idx", tensor),
+        (STRUCTURE, "dummy(1)*Gamma(3,1,2)", "dummy", tensor),
         (STRUCTURE, "Slash(1/ee)*Gamma(3,1,2)", "Slash", missing),
         (COLOR, "y", "y", missing),
+        // The tensors of the other kind of structure.
+        (STRUCTURE, "f(1,2,3)*Gamma(3,1,2)", "f", tensor),
+        (STRUCTURE, "Gamma(3,1,2)*T(3,mu,1)", "T", tensor),
+        (
+            STRUCTURE,
+            "Gamma(3,1,2)*EpsilonBar(1,2,3)",
+            "EpsilonBar",
+            tensor,
+        ),
+        (COLOR, "Metric(a,b)", "Metric", tensor),
+        (COLOR, "Identity(1,2)*Gamma5(1,2)", "Gamma5", tensor),
+        (COLOR, "Identity(1,2)*P(1,2)", "P", tensor),
         (COUPLING, "1𝑖*lab(ee)", "lab", missing),
         (COUPLING, "1𝑖*double(y)", "y", missing),
         // The argument of another entry.
         (COUPLING, "1𝑖*x", "x", missing),
         // A tensor has no place in a coupling.
-        (COUPLING, "1𝑖*ee*C(ee)", "C", missing),
+        (COUPLING, "1𝑖*ee*C(ee)", "C", tensor),
         (PARAMETER, "y*ee", "y", missing),
         (FUNCTION, "x*y", "y", missing),
         // Any name can stand in this namespace.
@@ -123,8 +141,96 @@ fn an_undeclared_name_is_refused() {
         (PARAMETER, "log(ee,half)", "log", built_in),
         (PARAMETER, "if(ee,half)", "if", built_in),
         (PARAMETER, "atan(ee,half,2)", "atan", built_in),
-        // The order is no variable.
+        // The constant is `pi`.
+        (PARAMETER, "pi()", "pi", built_in),
+        (PARAMETER, "euler_gamma()", "γ", built_in),
+        // The order is no variable, and no name without a value.
         (PARAMETER, "polylog(half,ee)", "polylog", built_in),
+        (PARAMETER, "polylog(exp,ee)", "exp", built_in),
+        (PARAMETER, "polylog(1+exp,ee)", "exp", built_in),
+        (PARAMETER, "polylog(gamma(1,2,3),ee)", "gamma", built_in),
+        (PARAMETER, "polylog(der(1,2),ee)", "der", built_in),
+        (PARAMETER, "polylog(pi(),ee)", "polylog", built_in),
+        (PARAMETER, "polylog(root_var,ee)", "polylog", built_in),
+        (
+            PARAMETER,
+            "polylog(hpl_indices(0,1),ee)",
+            "hpl_indices",
+            built_in,
+        ),
+        (PARAMETER, "polygamma(sin,ee)", "polygamma", built_in),
+        (PARAMETER, "bessel_j(exp,ee)", "bessel_j", built_in),
+        // What the enclosing function has as its first argument, and only there.
+        (PARAMETER, "root(x^5-x-ee,0)", "root", built_in),
+        (
+            PARAMETER,
+            "root(root_var^5-root_var-exp,0)",
+            "exp",
+            built_in,
+        ),
+        (
+            PARAMETER,
+            "root(root_var^5-root_var-1,root_var)",
+            "root",
+            built_in,
+        ),
+        (PARAMETER, "hpl_at_sixth_root(exp,1)", "exp", built_in),
+        (
+            PARAMETER,
+            "hpl_at_sixth_root(hpl_indices,1)",
+            "hpl_at_sixth_root",
+            built_in,
+        ),
+        (
+            PARAMETER,
+            "hpl_at_sixth_root(root_var,1)",
+            "hpl_at_sixth_root",
+            built_in,
+        ),
+        (
+            PARAMETER,
+            "hpl_at_sixth_root(gpl_letters(1),1)",
+            "gpl_letters",
+            built_in,
+        ),
+        (
+            PARAMETER,
+            "hpl_at_sixth_root(1+hpl_indices(1),1)",
+            "hpl_at_sixth_root",
+            built_in,
+        ),
+        (
+            PARAMETER,
+            "hpl_at_sixth_root(hpl_indices(0,exp),1)",
+            "exp",
+            built_in,
+        ),
+        (
+            PARAMETER,
+            "hpl_at_sixth_root(hpl_indices(0,ee),1)",
+            "hpl_at_sixth_root",
+            built_in,
+        ),
+        (
+            PARAMETER,
+            "hpl_at_sixth_root(hpl_indices(0,1),exp)",
+            "exp",
+            built_in,
+        ),
+        (
+            PARAMETER,
+            "hpl_at_sixth_root(2,1)",
+            "hpl_at_sixth_root",
+            built_in,
+        ),
+        (PARAMETER, "gpl_at_one(2)", "gpl_at_one", built_in),
+        (PARAMETER, "gpl_at_one(exp)", "exp", built_in),
+        (
+            PARAMETER,
+            "gpl_at_one(gpl_letters(2,ee))",
+            "gpl_at_one",
+            built_in,
+        ),
         (PARAMETER, "arg(ee)", "arg", built_in),
     ] {
         // Symbolica prints the constant as one character.
@@ -213,6 +319,10 @@ fn a_built_in_name_with_a_prefix_is_refused() {
         (PROPAGATOR, "1𝑖*UFO::pi"),
         (FORM_FACTOR, "UFO::pi"),
         (STRUCTURE, "Gamma(3,1,2)*Metric(UFO::pi,4)"),
+        (COUPLING, "UFO::𝑖*ee"),
+        (PROPAGATOR, "1𝑖*UFO::𝑖"),
+        (FORM_FACTOR, "UFO::𝑖"),
+        (STRUCTURE, "Gamma(3,1,2)*Metric(UFO::𝑖,4)"),
     ] {
         let mut definition = with(place, text);
         push(&mut definition, "functions", function("gamma", "z", None));
@@ -307,6 +417,16 @@ fn a_name_of_two_entries_is_refused() {
             "a model function and a form factor have the name 'double'",
             factor("UFO::double"),
         ),
+        (
+            "functions",
+            "duplicate model function name 'double'",
+            function("UFO::double", "x", Some("x")),
+        ),
+        (
+            "form_factors",
+            "duplicate form factor name 'FF'",
+            factor("UFO::FF"),
+        ),
     ] {
         let mut definition = definition();
         push(&mut definition, list, new);
@@ -349,9 +469,24 @@ fn a_name_without_its_own_symbol_is_refused() {
             cases.push(("form_factors", "form factor", factor, target, reason));
         }
     }
+    let conjugate = "is that of the conjugate: only a function can have it";
+    for (name, reason) in [
+        ("Slash", "is read as a matrix in `Slash(P)`"),
+        ("complex", "is read as a complex number"),
+        ("complexconjugate", conjugate),
+    ] {
+        let body = function(name, "x", Some("2*x"));
+        cases.push(("functions", "model function", body, name, reason));
+        let factor = factor(name, Some("2"));
+        cases.push(("form_factors", "form factor", factor, name, reason));
+    }
+    let mut pair = function("complexconjugate", "x", None);
+    pair["arguments"] = json!(["x", "y"]);
+    let name = "complexconjugate";
+    cases.push(("functions", "model function", pair, name, conjugate));
     for (name, target) in [
         ("gamma", "gamma"),
-        ("symbolica::gamma", "symbolica::gamma"),
+        ("symbolica::gamma", "gamma"),
         ("UFO::sec", "sec"),
     ] {
         let factor = factor(name, Some("2"));
@@ -359,6 +494,41 @@ fn a_name_without_its_own_symbol_is_refused() {
         // UFO defines `sec` with an expression, but the built-in function would be used.
         let body = function(name, "x", Some("1/cos(x)"));
         cases.push(("functions", "model function", body, target, library));
+    }
+    // The same symbol, but not the name.
+    for name in [
+        "(sec)",
+        " sec",
+        "sec ",
+        "1*sec",
+        "sec^1",
+        "0+sec",
+        "sec+0*GC",
+        "math.sqrt",
+        "symbolica::{}::sec",
+        "symbolica::symbolica::sec",
+        "symbolica::UFO::sec",
+    ] {
+        let library = function(name, "x", None);
+        cases.push(("functions", "model function", library, name, not_plain));
+    }
+    let library = function("UFO::symbolica::sec", "x", None);
+    let name = "symbolica::sec";
+    cases.push(("functions", "model function", library, name, not_plain));
+    // A constant is no function, and `sec` needs its argument.
+    for (name, target) in [
+        ("pi", "pi"),
+        ("symbolica::pi", "pi"),
+        ("𝜋", "𝜋"),
+        ("math.pi", "math.pi"),
+        ("euler_gamma", "euler_gamma"),
+        ("sec", "sec"),
+    ] {
+        for body in [None, Some("3")] {
+            let mut constant = function(name, "x", body);
+            constant["arguments"] = json!([]);
+            cases.push(("functions", "model function", constant, target, not_plain));
+        }
     }
     let coupling = function("g", "GC", Some("2*GC"));
     let reason = "of an argument is that of a coupling or the regulator";
@@ -380,14 +550,237 @@ fn a_name_without_its_own_symbol_is_refused() {
     let reason = "stands twice among the arguments";
     cases.push(("functions", "model function", twice, "x", reason));
     for (list, kind, new, target, reason) in cases {
-        let expected = format!(
-            "{kind} '{}': the name '{target}' {reason}",
-            new["name"].as_str().unwrap()
-        );
+        // The error has the name without its namespace. `g` has an argument with this name.
+        let owner = if new["name"] == "g" { "g" } else { target };
+        let expected = format!("{kind} '{owner}': the name '{target}' {reason}");
         let mut definition = definition();
         push(&mut definition, list, new);
         assert_refused(definition, &[&expected]);
     }
+}
+
+/// A line with the mass `UFO::ZERO` is massless, whatever the model declares.
+#[test]
+fn only_a_parameter_has_the_name_zero() {
+    let text = definition().to_string().replace("\"ZERO\"", "\"W0\"");
+    let definition: Value = serde_json::from_str(&text).unwrap();
+    read(&definition).unwrap();
+    let coupling = json!({"name": "ZERO", "expression": "7", "orders": [], "value": null});
+    let factor = json!({"name": "ZERO", "type": "real", "value": "1"});
+    let zero = "is that of the parameter that is zero";
+    for (list, owner, new) in [
+        ("couplings", "coupling 'ZERO'", coupling),
+        ("form_factors", "form factor 'ZERO'", factor),
+        (
+            "functions",
+            "model function 'ZERO'",
+            function("UFO::ZERO", "x", Some("x")),
+        ),
+        (
+            "functions",
+            "model function 'g'",
+            function("g", "ZERO", Some("2*ZERO")),
+        ),
+    ] {
+        let mut definition = definition.clone();
+        push(&mut definition, list, new);
+        assert_refused(definition, &[&format!("{owner}: the name 'ZERO' {zero}")]);
+    }
+}
+
+/// Its value would be replaced by 0 without a message.
+#[test]
+fn a_parameter_with_the_name_zero_is_zero() {
+    let zero = |nature: &str, value: Value, expression: Value| {
+        let mut definition = definition();
+        let entry = entry(&mut definition, "parameters", "ZERO");
+        entry["nature"] = json!(nature);
+        entry["value"] = value;
+        entry["expression"] = expression;
+        definition
+    };
+    let (none, null) = (json!([0.0, 0.0]), Value::Null);
+    for accepted in [
+        zero("external", none.clone(), null.clone()),
+        zero("internal", none.clone(), null.clone()),
+        zero("internal", null.clone(), json!("0")),
+        zero("internal", none.clone(), json!("0")),
+    ] {
+        let mut model = read(&accepted).unwrap();
+        // No later way gives it another value.
+        let value = ComplexValue::new(5.0, 0.0);
+        let card = ParameterCard::from_iter([("ZERO".to_owned(), value)]);
+        let error = model.apply_parameter_card(&card).unwrap_err().to_string();
+        assert!(error.contains("ZERO"), "{error}");
+        let evaluated = |request: EvaluationRequest| {
+            let internal = request.internal_parameters.iter();
+            let couplings = request.couplings.iter();
+            Ok::<_, Infallible>(EvaluatedValues {
+                internal_parameters: internal
+                    .map(|it| (it.name.clone(), value))
+                    .chain([("ZERO".to_owned(), value)])
+                    .collect(),
+                couplings: couplings.map(|it| (it.name.clone(), value)).collect(),
+            })
+        };
+        let error = model.recompute_with(&mut { evaluated }).unwrap_err();
+        assert!(error.to_string().contains("ZERO"), "{error}");
+        let zero = model.parameter("ZERO").unwrap().value;
+        assert_eq!(zero, Some(ComplexValue::new(0.0, 0.0)));
+    }
+    let five = json!([5.0, 0.0]);
+    for refused in [
+        zero("external", five.clone(), null.clone()),
+        zero("external", json!([0.0, 5.0]), null.clone()),
+        zero("internal", five, null.clone()),
+        zero("internal", null.clone(), json!("5")),
+        zero("internal", null, json!("ee")),
+        zero("internal", none, json!("ee")),
+    ] {
+        assert_refused(refused, &["parameter 'ZERO': the name 'ZERO' is read as 0"]);
+    }
+}
+
+/// `P` is the momentum in a propagator, and anywhere else a parameter as others.
+#[test]
+fn a_parameter_with_the_name_of_the_momentum_is_not_in_a_propagator() {
+    for (place, text) in [
+        (DENOMINATOR, "P^2-ee^2"),
+        (DENOMINATOR, "P(1)^2-P"),
+        (PROPAGATOR, "1𝑖*(1+P)*Metric(1,2)"),
+        (PROPAGATOR, "1𝑖*Slash(P)"),
+    ] {
+        let mut definition = with(place, text);
+        // Without the parameter, it is the momentum.
+        read(&definition).unwrap();
+        push(&mut definition, "parameters", external("P", 3.0));
+        let reason = "'P', but a propagator has its momentum in this name";
+        assert_refused(definition, &[place[1], reason]);
+    }
+}
+
+/// One built-in function in two entries, or with the name of another entry.
+#[test]
+fn a_built_in_function_has_one_entry() {
+    for (list, first, second, expected) in [
+        (
+            "functions",
+            function("sec", "z", None),
+            function("symbolica::sec", "z", None),
+            "duplicate model function name 'sec'",
+        ),
+        (
+            "functions",
+            function("UFO::sec", "z", None),
+            function("sec", "z", None),
+            "duplicate model function name 'sec'",
+        ),
+        (
+            "couplings",
+            json!({"name": "sec", "expression": "7", "orders": [], "value": null}),
+            function("sec", "z", Some("1/cos(z)")),
+            "coupling 'sec': the name 'sec' is built in, such as `pi`",
+        ),
+    ] {
+        let mut definition = definition();
+        push(&mut definition, list, first);
+        push(&mut definition, "functions", second);
+        let error = read(&definition).unwrap_err().to_string();
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+}
+
+/// The names are checked before a parameter that is zero takes them away.
+#[test]
+fn a_name_that_vanishes_is_checked() {
+    let zero = |name: &str| {
+        let mut parameter = external(name, 0.0);
+        parameter["nature"] = json!("internal");
+        parameter["value"] = Value::Null;
+        parameter["expression"] = json!("0");
+        parameter
+    };
+    for (text, reason) in [
+        ("MV*GC", "'GC', but no expression can have a coupling"),
+        ("MV*coeff(1/ee)", "a number hides the names in it"),
+        ("MV*UFO::pi", "this name is built in"),
+        ("MV*Bar(1)", "Bar"),
+    ] {
+        let mut definition = with(PROPAGATOR, &format!("1𝑖*(1+{text})"));
+        push(&mut definition, "parameters", zero("MV"));
+        entry(&mut definition, "particles", "a")["mass"] = json!("MV");
+        assert_refused(definition, &["a_propFeynman", reason]);
+    }
+    // Without a parameter `ZERO`, an internal parameter that is zero has the expression 0.
+    let missing = "but the file does not declare it";
+    let text = definition().to_string().replace("\"ZERO\"", "\"W0\"");
+    let mut definition: Value = serde_json::from_str(&text).unwrap();
+    *entry(&mut definition, "parameters", "W0") = zero("W0");
+    let half = entry(&mut definition, "parameters", "half");
+    half["expression"] = json!("W0*typo");
+    assert_refused(
+        definition,
+        &["`expression` of parameter 'half' has 'typo'", missing],
+    );
+    // The reader replaces the first one by the second one.
+    for place in [COUPLING, PARAMETER] {
+        let definition = with(place, "ee+complexconjugate(typo)-conj(typo)");
+        assert_refused(definition, &[place[1], "'typo'", missing]);
+    }
+}
+
+/// An earlier model with a parameter of this name gives the symbol a printer. This does not change how
+/// a later file is read.
+#[test]
+fn the_conjugate_does_not_depend_on_an_earlier_model() {
+    Model::register_parameter_display("complexconjugate", None, None, None).unwrap();
+    let model = read(&with(COUPLING, "1𝑖*complexconjugate(ee)")).unwrap();
+    let expected = read(&with(COUPLING, "1𝑖*conj(ee)")).unwrap();
+    let expression = |model: &Model| model.coupling("GC").unwrap().expression.clone();
+    assert_eq!(expression(&model), expression(&expected));
+}
+
+/// The UFO importer writes the function without an expression, so the call would have no value.
+#[test]
+fn a_declared_conjugate_is_the_conjugate() {
+    for name in ["complexconjugate", "UFO::complexconjugate"] {
+        for (place, text) in [
+            (COUPLING, "1𝑖*CALL(ee)*double(CALL(half))"),
+            (PARAMETER, "CALL(ee)/2"),
+        ] {
+            let mut definition = with(place, &text.replace("CALL", "complexconjugate"));
+            push(&mut definition, "functions", function(name, "z", None));
+            let model = read(&definition).unwrap();
+            let expected = read(&with(place, &text.replace("CALL", "conj"))).unwrap();
+            let expressions = |model: &Model| {
+                let coupling = model.coupling("GC").unwrap().expression.clone();
+                (
+                    coupling,
+                    model.parameter("half").unwrap().expression.clone(),
+                )
+            };
+            assert_eq!(expressions(&model), expressions(&expected), "{name} {text}");
+        }
+    }
+}
+
+/// Then the file has no function of this name.
+#[test]
+fn a_parameter_can_have_the_name_of_the_conjugate() {
+    // The Standard Model can call the function.
+    let text = definition()
+        .to_string()
+        .replace("complexconjugate(", "conj(");
+    let mut definition: Value = serde_json::from_str(&text).unwrap();
+    push(
+        &mut definition,
+        "parameters",
+        external("complexconjugate", 1.0),
+    );
+    read(&definition).unwrap();
+    entry(&mut definition, "couplings", "GC")["expression"] = json!("1𝑖*complexconjugate(ee)");
+    let error = read(&definition).unwrap_err().to_string();
+    assert!(error.contains("it is declared in another form"), "{error}");
 }
 
 /// Names that are declared or built in, and those of indices. Propagators and form factors can have
@@ -398,6 +791,8 @@ fn a_declared_name_is_accepted() {
         (STRUCTURE, "double(ee)*half*Gamma(3,1,2)"),
         (STRUCTURE, "sqrt(2)*pi*Gamma(3,1,2)"),
         (STRUCTURE, "Gamma(mu,1,2)*Metric(mu,3)"),
+        (STRUCTURE, "P*cos(P)*double(P)*P(-1,1)*P(-1,2)*P(3,1)"),
+        (COUPLING, "1𝑖*P*ee"),
         (STRUCTURE, "Gamma(mu(7),1,2)*Metric(mu(7),3)"),
         (STRUCTURE, "Gamma(gamma,1,2)*Metric(gamma,3)"),
         (STRUCTURE, "FF*FF(P(1,3)*P(1,3))*Gamma(3,1,2)"),
@@ -415,7 +810,10 @@ fn a_declared_name_is_accepted() {
         ),
         (COUPLING, "1𝑖*if(ee,half,2)*atan(ee)*atan(ee,half)"),
         (COUPLING, "1𝑖*ee*hpl_at_sixth_root(hpl_indices(0,1),1)"),
+        (COUPLING, "1𝑖*ee*gpl_at_one(gpl_letters(2,3))"),
         (COUPLING, "1𝑖*ee*root(x^5-x-1,0)"),
+        (COUPLING, "1𝑖*ee*root(root_var^5-root_var-sqrt(2),0)"),
+        (COUPLING, "1𝑖*ee*polylog(sqrt(4),ee)"),
         (FUNCTION, "x*conj(ee)"),
         (PARAMETER, "exp(double(ee))"),
         (FUNCTION, "x*ee"),
@@ -430,7 +828,7 @@ fn a_declared_name_is_accepted() {
         }
         let function = function("UFO::myF", "UFO::z", Some("2*z"));
         push(&mut definition, "functions", function);
-        for name in ["f", "C", "T", "e"] {
+        for name in ["f", "C", "T", "e", "P"] {
             push(&mut definition, "parameters", external(name, 1.0));
         }
         let model = read(&definition).unwrap_or_else(|error| panic!("{text}: {error}"));
@@ -442,17 +840,44 @@ fn a_declared_name_is_accepted() {
     read(&with(PARAMETER, "complexconjugate(ee)")).unwrap();
 }
 
-/// Grouping compares the names with symbols. Another spelling would give other groups.
+/// Grouping and the Python binding compare the names of a model with symbols.
 #[test]
-fn a_name_is_listed_as_it_is_declared() {
-    let mut definition = serde_json::to_value(Model::phi4()).unwrap();
-    definition["functions"] = json!([function("UFO::myF", "x", Some("x"))]);
-    let model = read(&definition).unwrap();
-    let names: Vec<_> = model.scalar_names().map(|(_, name)| name).collect();
-    assert_eq!(
-        names,
-        ["ZERO", "mass", "lam", "SCALAR_COUPLING", "UFO::myF"]
-    );
+fn a_model_of_version_2_has_the_names_of_its_symbols() {
+    let file = |version: u32, [library, function_name, argument, factor]: [&str; 4]| {
+        let mut definition = serde_json::to_value(Model::phi4()).unwrap();
+        definition["schema_version"] = json!(version);
+        definition["functions"] = json!([
+            function(library, "z", None),
+            function(function_name, argument, Some("2*x")),
+        ]);
+        definition["form_factors"] = json!([{"name": factor, "type": "real", "value": "1"}]);
+        read(&definition).unwrap()
+    };
+    let names = |model: &Model| -> Vec<String> {
+        let functions = model.functions().iter();
+        let arguments = functions.flat_map(|it| it.arguments.clone());
+        (model.scalar_names().map(|(_, name)| name.to_owned()))
+            .chain(arguments)
+            .collect()
+    };
+    let bare = file(2, ["sec", "myF", "x", "FF"]);
+    let parameters = ["ZERO", "mass", "lam", "SCALAR_COUPLING"];
+    let own = ["sec", "myF", "FF", "z", "x"];
+    assert_eq!(names(&bare), [&parameters[..], &own].concat());
+    for prefixed in [
+        ["UFO::sec", "UFO::myF", "UFO::x", "UFO::FF"],
+        ["symbolica::sec", "myF", "UFO::x", "FF"],
+    ] {
+        let model = file(2, prefixed);
+        assert_eq!(names(&model), names(&bare));
+        assert_eq!(model.fingerprint(), bare.fingerprint());
+        assert_eq!(model.function("myF").unwrap().arguments, ["x"]);
+        assert_eq!(model.form_factor("FF").unwrap().name, "FF");
+    }
+    // Version 1 keeps them as they are.
+    let version_1 = file(1, ["UFO::sec", "UFO::myF", "UFO::x", "UFO::FF"]);
+    let own = ["UFO::sec", "UFO::myF", "UFO::FF", "z", "UFO::x"];
+    assert_eq!(names(&version_1), [&parameters[..], &own].concat());
 }
 
 /// The built-in models as files of version 2.

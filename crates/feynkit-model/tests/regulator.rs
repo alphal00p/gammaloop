@@ -419,7 +419,7 @@ fn terms_that_are_not_those_of_the_expression_are_refused() {
         });
     }
     refused(
-        "`laurent` of coupling 'GC_ZEROTH' has '[eps]', but a number hides the names in it",
+        "`expression` of coupling 'GC_ZEROTH' has '[eps]', but a number hides the names in it",
         |file| {
             coupling(file, "ZEROTH")["expression"] = json!("ee^3*coeff(eps)");
             coupling(file, "ZEROTH")["laurent"] = terms(json!({"0": "ee^3*coeff(eps)"}));

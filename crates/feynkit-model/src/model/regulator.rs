@@ -233,7 +233,7 @@ impl Model {
     pub(super) fn validate_regulator(&self) -> Result<(), ModelError> {
         let regularization = self.regularization();
         if let Some(stated) = regularization
-            && (self.scalar_names()).any(|(_, name)| names::bare(name) == stated.epsilon)
+            && (self.scalar_names()).any(|(_, name)| name == stated.epsilon)
         {
             return stated.refused(
                 "is also the name of a parameter, a coupling, a function or a form factor",

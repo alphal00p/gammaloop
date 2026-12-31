@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
@@ -36,7 +37,7 @@ mod tex_label;
 
 pub use counterterm::{OrderKind, VertexRole};
 use format::{FIRST_VERSION, Written, unless_default};
-pub use names::TENSOR_HEADS;
+pub use names::{COLOR_TENSORS, LORENTZ_TENSORS};
 pub use parameter_print::ParameterMathMl;
 use regulator::LaurentDefinition;
 pub use regulator::{Regularization, RegularizationScheme};
@@ -1168,7 +1169,10 @@ impl Model {
         Self::with_parameter_display_transaction(|| Self::build(definition))
     }
 
-    fn build(definition: ModelDefinition) -> Result<Self, ModelError> {
+    fn build(mut definition: ModelDefinition) -> Result<Self, ModelError> {
+        if definition.schema_version != FIRST_VERSION {
+            names::remove_namespaces(&mut definition);
+        }
         let indexes = ModelIndexes::build(&definition)?;
         // Declare every parameter before parsing any expression: a parameter
         // can reference a later entry, and Symbolica fixes printers at creation.
@@ -1202,18 +1206,32 @@ impl Model {
         }
         let regularization = definition.regularization.flatten();
         (regularization.as_ref()).map_or(Ok(()), Regularization::validate_name)?;
+        // The names of a file of version 2 are checked as they were parsed: at a parameter that is
+        // zero, `1+M*typo` loses one.
+        let is_first_version = definition.schema_version == FIRST_VERSION;
+        let parsed = RefCell::new(Vec::new());
+        let parse = |kind, name: &str, field: &'static str, source: &str| {
+            let expression = parse_expression(kind, name, field, source)?;
+            if !is_first_version {
+                let mut parsed = parsed.borrow_mut();
+                parsed.push((kind, name.to_owned(), field, expression.clone()));
+            }
+            Ok::<_, ModelError>(expression)
+        };
         // Match the UFO importer's standard helper lowering for scalar data.
-        // Explicit model functions and customized symbol definitions keep their
-        // own semantics; tensor/form-factor expressions are outside this boundary.
-        let declared_conjugate = definition.functions.iter().any(|function| {
-            matches!(
-                function.name.as_str(),
-                "complexconjugate" | "UFO::complexconjugate"
-            )
-        });
+        // In version 1, explicit model functions and customized symbol definitions
+        // keep their own semantics. In version 2, a function of this name is always
+        // the helper. Tensor/form-factor expressions are outside this boundary.
+        let declared_conjugate = is_first_version
+            && definition.functions.iter().any(|function| {
+                matches!(
+                    function.name.as_str(),
+                    "complexconjugate" | "UFO::complexconjugate"
+                )
+            });
         let parse_scalar =
             |kind, name: &str, field: &'static str, source: &str| -> Result<Atom, ModelError> {
-                let expression = parse_expression(kind, name, field, source)?;
+                let expression = parse(kind, name, field, source)?;
                 if declared_conjugate {
                     return Ok(expression);
                 }
@@ -1222,13 +1240,16 @@ impl Model {
                 else {
                     return Ok(expression);
                 };
-                if helper.has_attributes()
-                    || !helper.get_aliases().is_empty()
-                    || !matches!(helper.get_data(), UserData::None)
-                    || !helper.is_exportable()
-                    // Static displays are process-local customisations that
-                    // `is_exportable` deliberately ignores.
-                    || helper.get_display().is_some()
+                // A parameter of this name in an earlier model customizes the symbol too. Version 2
+                // does not depend on that.
+                if is_first_version
+                    && (helper.has_attributes()
+                        || !helper.get_aliases().is_empty()
+                        || !matches!(helper.get_data(), UserData::None)
+                        || !helper.is_exportable()
+                        // Static displays are process-local customisations that
+                        // `is_exportable` deliberately ignores.
+                        || helper.get_display().is_some())
                 {
                     return Ok(expression);
                 }
@@ -1321,6 +1342,9 @@ impl Model {
         // Without that identity, retain the exact zero proof on the parameter.
         let has_zero = indexes.parameters.contains_key("ZERO");
         for parameter in &mut parameters {
+            if !is_first_version {
+                names::validate_zero(parameter)?;
+            }
             if !has_zero
                 && parameter.nature == ParameterNature::Internal
                 && parameter.expression.is_some()
@@ -1395,14 +1419,14 @@ impl Model {
                 Ok(Propagator {
                     name: propagator.name.clone(),
                     particle: indexes.particles[&propagator.particle],
-                    numerator: parse_expression(
+                    numerator: parse(
                         EntityKind::Propagator,
                         &propagator.name,
                         "numerator",
                         &propagator.numerator,
                     )?
                     .replace_multiple(&zero_mass_replacements),
-                    denominator: parse_expression(
+                    denominator: parse(
                         EntityKind::Propagator,
                         &propagator.name,
                         "denominator",
@@ -1419,7 +1443,7 @@ impl Model {
                 Ok(LorentzStructure {
                     name: lorentz.name.clone(),
                     spins: lorentz.spins.clone(),
-                    structure: parse_expression(
+                    structure: parse(
                         EntityKind::LorentzStructure,
                         &lorentz.name,
                         "structure",
@@ -1468,7 +1492,7 @@ impl Model {
                         .color_structures
                         .iter()
                         .map(|expression| {
-                            parse_expression(
+                            parse(
                                 EntityKind::VertexRule,
                                 &vertex.name,
                                 "color_structures",
@@ -1507,7 +1531,7 @@ impl Model {
                         .expression
                         .as_deref()
                         .map(|expression| {
-                            parse_expression(
+                            parse(
                                 EntityKind::ModelFunction,
                                 &function.name,
                                 "expression",
@@ -1529,12 +1553,7 @@ impl Model {
                         .value
                         .as_deref()
                         .map(|value| {
-                            parse_expression(
-                                EntityKind::FormFactor,
-                                &form_factor.name,
-                                "value",
-                                value,
-                            )
+                            parse(EntityKind::FormFactor, &form_factor.name, "value", value)
                         })
                         .transpose()?,
                 })
@@ -1567,7 +1586,7 @@ impl Model {
         model.validate_regulator()?;
         model.validate_grassmann_orders()?;
         model.validate_counterterms()?;
-        model.validate_names()?;
+        model.validate_names(&parsed.into_inner())?;
         Ok(model)
     }
 
@@ -1738,9 +1757,9 @@ impl Model {
         Ok(expanded.into_iter().collect())
     }
 
-    /// Load a validated native model, lowering the undeclared standard unary
+    /// Load a validated native model, lowering the standard unary
     /// `UFO::complexconjugate` helper in parameter and coupling expressions to
-    /// builtin conjugation. Declared functions and customized symbols are retained.
+    /// builtin conjugation. In version 1, declared functions and customized symbols are retained.
     ///
     /// The file may name the version of its format with `"schema_version"`. Versions 1 and 2 are
     /// read, and a file without the key has version 1. The model keeps its version, and
@@ -1768,19 +1787,29 @@ impl Model {
     /// A file of version 2 declares the names in the expressions of its couplings, parameters and
     /// functions, and the scalar factors of its structures. Declared are the parameters, the
     /// functions with their arguments and the form factors, and in a function its own arguments.
-    /// The other factors of a structure are the tensors of [`TENSOR_HEADS`] and the momentum `P`. A
-    /// built-in name such as `pi` or `sqrt` needs no declaration, if it has a value there. The names
-    /// of indices are free, and so are those in propagators and form factors.
+    /// The other factors of a structure are the tensors of [`LORENTZ_TENSORS`] and the momentum `P`,
+    /// or those of [`COLOR_TENSORS`] in a color structure. A built-in name such as `pi` or `sqrt`
+    /// needs no declaration, if it has a value there. The names of indices are free, and so are those
+    /// in propagators and form factors. The names are those that Symbolica leaves: while it reads
+    /// an expression, it removes a term such as `0*typo`, and `cos(arg(x))` becomes `cos(x)`.
     ///
     /// No expression has the name of a coupling, hides a name in a number, as `coeff(1/x)` does, or
     /// has a built-in name behind `UFO::`. Only the expression of a coupling can have the regulator,
     /// and only with a power other than 0. Only a propagator can have a number without a value, such
     /// as `1/0`. Parameters, couplings, functions and form factors do not share a name. None of these
     /// names is built in, and none has a namespace, apart from `UFO::` of a function, its arguments
-    /// and a form factor. Only a function whose `expression` is `null` can have a built-in name, with
-    /// the arguments of the built-in one. A function or a form factor does not have the name of a
-    /// tensor or an index. `orders` of a coupling has each order once. The terms of `laurent` follow
-    /// the same rules.
+    /// and a form factor, which the model leaves out. Only a function whose `expression` is `null`
+    /// can have a built-in name, also with `UFO::` or `symbolica::`, and with the arguments of the
+    /// built-in one. An argument of a function does not end in `_`. A function or a form factor does
+    /// not have the name of a tensor or an index. A tensor and a coupling can have the same name: in
+    /// `P(1)`, `P` is the momentum. `orders` of a coupling has each order once. The terms of
+    /// `laurent` follow the same rules.
+    ///
+    /// Some names have a meaning of their own. Only a parameter can have the name `ZERO`, and it is
+    /// zero. No function and no form factor has the name `Slash`, `complex` or `complexconjugate`,
+    /// but UFO's function `complexconjugate` can stand in the file, with one argument and without an
+    /// expression. If a parameter has the name `P`, no propagator can have `P` without arguments,
+    /// because that is its momentum.
     ///
     /// ```
     /// use feynkit_model::{Model, ModelError};
@@ -3209,6 +3238,9 @@ fn validate_couplings(
                     order: order.clone(),
                 });
             }
+        }
+        // The first unknown order in the order of the names, however the file has them.
+        for order in names {
             reference(
                 EntityKind::Coupling,
                 &coupling.name,
