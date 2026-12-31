@@ -5,8 +5,11 @@ use symbolica_notation::IndexDisplay;
 
 use ciborium::value::Value;
 use idenso::color::ColorSimplifySettings;
-use idenso::dirac::GammaSimplifySettings;
-use idenso::tensor::{AlgebraSettings, ContractSettings, SymbolicTensor};
+use idenso::dirac::{
+    BmhvSpaces, GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings,
+};
+use idenso::epsilon::EpsilonConvention;
+use idenso::tensor::{AlgebraContraction, AlgebraSettings, ContractSettings, SymbolicTensor};
 use idenso::{Cookable, IndexTooling};
 use spenso::network::tags::{self, SPENSO_TAG};
 use spenso::portable_payload::{
@@ -18,6 +21,7 @@ use spenso::portable_payload::{
 };
 use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
 use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::{IndexPalette, IndexRow, LibraryRep, RepName};
 use symbolica::atom::{
     Atom, AtomCore, AtomView, DefaultNamespace, NamespacedSymbol, Symbol, SymbolAttribute,
@@ -1346,6 +1350,405 @@ fn symbol_from_atom(atom: &Atom, label: &str) -> Result<Symbol, String> {
     }
 }
 
+/// A symbol, or a rank-one tensor head applied to no arguments as `p()`.
+///
+/// A vector's tags belong to its symbol's identity, so a bare name spelled
+/// without them does not denote the same head in a fresh engine.
+fn head_symbol_from_atom(atom: &Atom, label: &str) -> Result<Symbol, String> {
+    match atom.as_view() {
+        AtomView::Fun(function) if function.get_nargs() == 0 => Ok(function.get_symbol()),
+        _ => symbol_from_atom(atom, label),
+    }
+}
+
+/// Options shared by every identity family of [`simplify_algebra`].
+const SHARED_ALGEBRA_OPTIONS: [&str; 9] = [
+    "gamma",
+    "color",
+    "epsilon",
+    "contract",
+    "representations",
+    "collect-coefficients",
+    "collect-factors",
+    "epsilon-convention",
+    "max-steps-per-domain",
+];
+
+/// Options which require `gamma: true`.
+const GAMMA_ALGEBRA_OPTIONS: [&str; 10] = [
+    "gamma-output",
+    "gamma-ordering",
+    "gamma-evaluate-traces",
+    "gamma0",
+    "gamma-conjugate",
+    "gamma-expand-three-gamma-epsilon",
+    "gamma-scheme",
+    "bmhv-dimension",
+    "bmhv-hat-dimension",
+    "bmhv-four-dimensional",
+];
+
+/// Options which require `color: true`.
+const COLOR_ALGEBRA_OPTIONS: [&str; 3] = [
+    "color-evaluate-traces",
+    "color-expand-fierz",
+    "color-substitute-cof-dimension-invariants",
+];
+
+/// The value of an optional option; Typst's `none` counts as omitted.
+fn map_optional<'a>(map: &'a [(Value, Value)], key: &str) -> Option<&'a Value> {
+    map_get(map, key).filter(|value| !matches!(value, Value::Null))
+}
+
+fn map_optional_bool(map: &[(Value, Value)], key: &str) -> Result<Option<bool>, String> {
+    map_optional(map, key)
+        .map(|_| map_bool(map, key, false))
+        .transpose()
+}
+
+fn map_optional_array<'a>(
+    map: &'a [(Value, Value)],
+    key: &str,
+) -> Result<Option<&'a [Value]>, String> {
+    map_optional(map, key)
+        .map(|_| map_array(map, key))
+        .transpose()
+}
+
+fn value_choice<T: Copy>(value: &Value, key: &str, choices: &[(&str, T)]) -> Result<T, String> {
+    choices
+        .iter()
+        .find(|(name, _)| matches!(value, Value::Text(text) if text == name))
+        .map(|(_, choice)| *choice)
+        .ok_or_else(|| {
+            let names = choices
+                .iter()
+                .map(|(name, _)| format!("{name:?}"))
+                .collect::<Vec<_>>();
+            format!("{key} must be one of {}, got {value:?}", names.join(", "))
+        })
+}
+
+fn map_optional_choice<T: Copy>(
+    map: &[(Value, Value)],
+    key: &str,
+    choices: &[(&str, T)],
+) -> Result<Option<T>, String> {
+    map_optional(map, key)
+        .map(|value| value_choice(value, key, choices))
+        .transpose()
+}
+
+/// Atom payload bytes of an option which names a symbol.
+#[derive(Clone, Copy, Debug)]
+struct SymbolOption<'a> {
+    label: &'static str,
+    payload: &'a [u8],
+}
+
+impl<'a> SymbolOption<'a> {
+    fn from_value(value: &'a Value, label: &'static str) -> Result<Self, String> {
+        match value {
+            Value::Bytes(payload) => Ok(Self { label, payload }),
+            other => Err(format!("{label} must be Atom payload bytes, got {other:?}")),
+        }
+    }
+
+    fn import(&self) -> Result<Atom, String> {
+        let parsed = parse_payload(self.payload)
+            .map_err(|error| format!("{} must be Atom payload bytes: {error}", self.label))?;
+        import_payload(&parsed, self.label)
+    }
+}
+
+/// The symbols of the `"bmhv"` scheme.
+#[derive(Clone, Debug)]
+struct BmhvOptions<'a> {
+    dimension: SymbolOption<'a>,
+    hat_dimension: SymbolOption<'a>,
+    four_dimensional: Vec<SymbolOption<'a>>,
+}
+
+impl<'a> BmhvOptions<'a> {
+    fn from_map(map: &'a [(Value, Value)]) -> Result<Self, String> {
+        let (Some(dimension), Some(hat_dimension)) = (
+            map_optional(map, "bmhv-dimension"),
+            map_optional(map, "bmhv-hat-dimension"),
+        ) else {
+            return Err(
+                "gamma-scheme: \"bmhv\" requires bmhv-dimension and bmhv-hat-dimension".to_owned(),
+            );
+        };
+        Ok(Self {
+            dimension: SymbolOption::from_value(dimension, "bmhv-dimension")?,
+            hat_dimension: SymbolOption::from_value(hat_dimension, "bmhv-hat-dimension")?,
+            four_dimensional: map_optional_array(map, "bmhv-four-dimensional")?
+                .unwrap_or_default()
+                .iter()
+                .map(|vector| SymbolOption::from_value(vector, "bmhv-four-dimensional"))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    fn spaces(&self) -> Result<BmhvSpaces, String> {
+        let [full, hat] = [self.dimension, self.hat_dimension]
+            .map(|option| symbol_from_atom(&option.import()?, option.label));
+        BmhvSpaces::new(full?, hat?).map_err(|error| error.to_string())
+    }
+}
+
+/// Decoded options of [`simplify_algebra`].
+///
+/// Decoding needs no registered symbol, so an invalid option is rejected before
+/// any payload changes the Symbolica state. [`Self::simplify`] fills in the
+/// representations and BMHV symbols once their declarations are registered.
+#[derive(Clone, Debug)]
+struct AlgebraOptions<'a> {
+    settings: AlgebraSettings,
+    /// Descriptors of `contract: "selected"`; empty for the other modes.
+    representations: &'a [Value],
+    /// Present exactly for `gamma-scheme: "bmhv"`.
+    bmhv: Option<BmhvOptions<'a>>,
+}
+
+impl<'a> AlgebraOptions<'a> {
+    fn from_map(map: &'a [(Value, Value)]) -> Result<Self, String> {
+        for (key, _) in map {
+            let Value::Text(key) = key else {
+                return Err(format!(
+                    "simplify-algebra option names must be text, got {key:?}"
+                ));
+            };
+            if !SHARED_ALGEBRA_OPTIONS
+                .iter()
+                .chain(&GAMMA_ALGEBRA_OPTIONS)
+                .chain(&COLOR_ALGEBRA_OPTIONS)
+                .any(|name| name == key)
+            {
+                return Err(format!("unknown simplify-algebra option {key:?}"));
+            }
+        }
+
+        let contract = Self::contraction(map)?;
+        let gamma = map_bool(map, "gamma", true)?;
+        let color = map_bool(map, "color", true)?;
+        let epsilon = map_bool(map, "epsilon", false)?;
+        for (family, enabled, options) in [
+            ("gamma", gamma, &GAMMA_ALGEBRA_OPTIONS[..]),
+            ("color", color, &COLOR_ALGEBRA_OPTIONS),
+        ] {
+            if !enabled
+                && let Some(name) = options
+                    .iter()
+                    .find(|name| map_optional(map, name).is_some())
+            {
+                return Err(format!("{name} requires {family}: true"));
+            }
+        }
+
+        let epsilon_convention = map_optional_choice(
+            map,
+            "epsilon-convention",
+            &[
+                ("imaginary-minus", EpsilonConvention::ImaginaryMinus),
+                ("imaginary-plus", EpsilonConvention::ImaginaryPlus),
+                ("real-plus", EpsilonConvention::RealPlus),
+                ("real-minus", EpsilonConvention::RealMinus),
+            ],
+        )?;
+        if epsilon_convention.is_some() && !gamma && !epsilon {
+            return Err("epsilon-convention requires gamma: true or epsilon: true".to_owned());
+        }
+        let (gamma_settings, bmhv) = Self::gamma(map)?;
+        let color_settings = Self::color(map)?;
+        let max_passes = map_optional(map, "max-steps-per-domain")
+            .map(|value| {
+                value
+                    .as_integer()
+                    .and_then(|steps| usize::try_from(steps).ok())
+                    .ok_or_else(|| {
+                        format!(
+                            "max-steps-per-domain must be a non-negative integer, got {value:?}"
+                        )
+                    })
+            })
+            .transpose()?;
+
+        Ok(Self {
+            settings: AlgebraSettings {
+                gamma: gamma.then_some(gamma_settings),
+                color: color.then_some(color_settings),
+                epsilon,
+                epsilon_convention: epsilon_convention.unwrap_or_default(),
+                contract,
+                collect_coefficients: map_bool(map, "collect-coefficients", true)?,
+                collect_factors: map_bool(map, "collect-factors", false)?,
+                expand_scalar_spectators: false,
+                max_passes,
+            },
+            representations: map_optional_array(map, "representations")?.unwrap_or_default(),
+            bmhv,
+        })
+    }
+
+    /// The contraction mode. [`Self::simplify`] resolves the representations of
+    /// `"selected"`.
+    fn contraction(map: &[(Value, Value)]) -> Result<AlgebraContraction, String> {
+        let representations = map_optional(map, "representations");
+        match (map_text_or(map, "contract", "fully")?, representations) {
+            ("fully", None) => Ok(AlgebraContraction::Fully),
+            ("minimal", None) => Ok(AlgebraContraction::Minimal),
+            ("dots", None) => Ok(AlgebraContraction::Dots),
+            ("none", None) => Ok(AlgebraContraction::None),
+            ("selected", Some(_)) => Ok(AlgebraContraction::Selected(Vec::new())),
+            ("selected", None) => Err(
+                "contract: \"selected\" requires representations (an empty array permits no \
+                 additional contractions)"
+                    .to_owned(),
+            ),
+            ("fully" | "minimal" | "dots" | "none", Some(_)) => {
+                Err("representations requires contract: \"selected\"".to_owned())
+            }
+            (mode, _) => Err(format!(
+                "contract must be one of \"fully\", \"minimal\", \"dots\", \"selected\", \
+                 \"none\", got {mode:?}"
+            )),
+        }
+    }
+
+    /// The Dirac settings, with the symbols of the `"bmhv"` scheme if selected.
+    fn gamma(
+        map: &'a [(Value, Value)],
+    ) -> Result<(GammaSimplifySettings, Option<BmhvOptions<'a>>), String> {
+        let defaults = GammaSimplifySettings::default();
+        // `None` marks "bmhv", whose symbols are resolved after registration.
+        let scheme = map_optional_choice(
+            map,
+            "gamma-scheme",
+            &[
+                ("four-dimensional", Some(GammaScheme::FourDimensional)),
+                (
+                    "anticommuting-gamma5-pairs",
+                    Some(GammaScheme::AnticommutingGamma5Pairs),
+                ),
+                ("bmhv", None),
+                ("ndr", Some(GammaScheme::Ndr)),
+                ("larin", Some(GammaScheme::Larin)),
+                ("kks", Some(GammaScheme::Kks)),
+            ],
+        )?;
+        let bmhv = if scheme == Some(None) {
+            Some(BmhvOptions::from_map(map)?)
+        } else if let Some(name) = GAMMA_ALGEBRA_OPTIONS
+            .iter()
+            .find(|name| name.starts_with("bmhv-") && map_optional(map, name).is_some())
+        {
+            return Err(format!("{name} requires gamma-scheme: \"bmhv\""));
+        } else {
+            None
+        };
+        let settings = GammaSimplifySettings {
+            output: map_optional_choice(
+                map,
+                "gamma-output",
+                &[
+                    ("reduced", GammaOutput::Reduced),
+                    ("chains", GammaOutput::Chains),
+                ],
+            )?
+            .unwrap_or(defaults.output),
+            scheme: scheme.flatten().unwrap_or(defaults.scheme),
+            conjugate: map_optional_bool(map, "gamma-conjugate")?.unwrap_or(defaults.conjugate),
+            gamma0: map_optional_bool(map, "gamma0")?.unwrap_or(defaults.gamma0),
+            chain_ordering: map_optional_choice(
+                map,
+                "gamma-ordering",
+                &[
+                    ("repeated-pairs", GammaChainOrdering::RepeatedPairs),
+                    ("canonical", GammaChainOrdering::Canonical),
+                ],
+            )?
+            .unwrap_or(defaults.chain_ordering),
+            evaluate_traces: map_optional_bool(map, "gamma-evaluate-traces")?
+                .unwrap_or(defaults.evaluate_traces),
+            expand_three_gamma_epsilon: map_optional_bool(map, "gamma-expand-three-gamma-epsilon")?
+                .unwrap_or(defaults.expand_three_gamma_epsilon),
+        };
+        Ok((settings, bmhv))
+    }
+
+    fn color(map: &[(Value, Value)]) -> Result<ColorSimplifySettings, String> {
+        let defaults = ColorSimplifySettings::default();
+        Ok(ColorSimplifySettings {
+            evaluate_traces: map_optional_bool(map, "color-evaluate-traces")?
+                .unwrap_or(defaults.evaluate_traces),
+            expand_cross_chain_fierz: map_optional_bool(map, "color-expand-fierz")?
+                .unwrap_or(defaults.expand_cross_chain_fierz),
+            substitute_cof_dimension_invariants: map_optional_bool(
+                map,
+                "color-substitute-cof-dimension-invariants",
+            )?
+            .unwrap_or(defaults.substitute_cof_dimension_invariants),
+            ..defaults
+        })
+    }
+
+    /// Merge the attachments and representations which the options carry.
+    fn collect_declarations(&self, context: &mut InputContext) -> Result<(), String> {
+        for value in self.representations {
+            let descriptor = value_map(value, "representations entry")?;
+            if map_text(descriptor, "kind")? != "representation" {
+                return Err("representations must contain only representations".to_owned());
+            }
+            collect_construct_value(value, "spenso", context)?;
+        }
+        if let Some(bmhv) = &self.bmhv {
+            for option in [&bmhv.dimension, &bmhv.hat_dimension]
+                .into_iter()
+                .chain(&bmhv.four_dimensional)
+            {
+                context.inspect_payload(option.payload, option.label)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reduce `source`, whose context must include [`Self::collect_declarations`]
+    /// and be registered.
+    fn simplify(
+        mut self,
+        mut source: SymbolicTensor<PartialStructure>,
+    ) -> Result<SymbolicTensor<PartialStructure>, String> {
+        if let AlgebraContraction::Selected(selected) = &mut self.settings.contract {
+            for value in self.representations {
+                let descriptor = value_map(value, "representations entry")?;
+                selected.push(parse_representation(
+                    map_text(descriptor, "name")?,
+                    map_text_or(descriptor, "namespace", "spenso")?,
+                    descriptor,
+                )?);
+            }
+        }
+        if let (Some(gamma), Some(bmhv)) = (&mut self.settings.gamma, &self.bmhv) {
+            let spaces = bmhv.spaces()?;
+            gamma.scheme = GammaScheme::Bmhv(spaces);
+            if !bmhv.four_dimensional.is_empty() {
+                let vectors = bmhv
+                    .four_dimensional
+                    .iter()
+                    .map(|option| head_symbol_from_atom(&option.import()?, option.label))
+                    .collect::<Result<Vec<_>, _>>()?;
+                source = spaces
+                    .declare_four_dimensional(&source, vectors)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        source
+            .simplify_algebra(&self.settings)
+            .map_err(|error| error.to_string())
+    }
+}
+
 fn encode_atom_array(atoms: Vec<Atom>, context: &InputContext) -> Result<Vec<u8>, String> {
     let values = atoms
         .iter()
@@ -1432,29 +1835,23 @@ pub fn list_dangling(expr: &[u8]) -> Result<Vec<u8>, String> {
     encode_atom_array(dangling, &context)
 }
 
+/// Apply the enabled Dirac, color, and epsilon identities.
+///
+/// `options` is a CBOR map with the kebab-case keys of Tydenso's Typst function;
+/// omitted keys take the defaults of Spynso's `simplify_algebra`.
 #[wasm_func]
-pub fn simplify_color(expr: &[u8]) -> Result<Vec<u8>, String> {
-    let (atom, context) = decode_atom_with_context(expr, "expr")?;
-    let source = SymbolicTensor::infer(atom).map_err(|error| error.to_string())?;
-    let result = source
-        .simplify_algebra(&AlgebraSettings {
-            color: Some(ColorSimplifySettings::default()),
-            ..Default::default()
-        })
-        .map_err(|error| error.to_string())?;
-    encode_atom_with_context(result.expression(), &context)
-}
-
-#[wasm_func]
-pub fn simplify_gamma(expr: &[u8]) -> Result<Vec<u8>, String> {
-    let (atom, context) = decode_atom_with_context(expr, "expr")?;
-    let source = SymbolicTensor::infer(atom).map_err(|error| error.to_string())?;
-    let result = source
-        .simplify_algebra(&AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::default()),
-            ..Default::default()
-        })
-        .map_err(|error| error.to_string())?;
+pub fn simplify_algebra(expr: &[u8], options: &[u8]) -> Result<Vec<u8>, String> {
+    let options = decode_cbor(options, "options")?;
+    let options = AlgebraOptions::from_map(value_map(&options, "options")?)?;
+    let mut context = InputContext::default();
+    let expr = context.inspect_payload(expr, "expr")?;
+    options.collect_declarations(&mut context)?;
+    context.register_representations()?;
+    // Import the expression first: it carries the tags of the vectors which
+    // `bmhv-four-dimensional` names.
+    let source =
+        SymbolicTensor::infer(import_payload(&expr, "expr")?).map_err(|error| error.to_string())?;
+    let result = options.simplify(source)?;
     encode_atom_with_context(result.expression(), &context)
 }
 
@@ -1521,10 +1918,16 @@ pub fn wrap_indices(expr: &[u8], header: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use idenso::epsilon::EPSILON_SYMBOL;
+    use idenso::{bis, coad, cof, color_idx, color_t, epsilon, gamma, gamma5};
     use spenso::portable_payload::{
         decode_representation_declaration, encode_representation_declaration,
     };
-    use spenso::structure::representation::{RepresentationClass, RepresentationMetadata};
+    use spenso::shadowing::trace_ordered;
+    use spenso::structure::representation::{
+        Minkowski, RepresentationClass, RepresentationMetadata,
+    };
+    use spenso::{chain, dot, euc, g, mink, trace, vector};
     use symbolica_notation::Notation;
 
     #[test]
@@ -2289,7 +2692,6 @@ mod tests {
 
     #[test]
     fn dot_toggles_preserve_indexed_inputs_and_roundtrip_compact_products() {
-        use spenso::{dot, g, mink, vector};
         let indexed =
             vector!(tydenso_dot_p, mink!(4, 99001)) * vector!(tydenso_dot_q, mink!(4, 99001));
         assert_eq!(
@@ -2689,7 +3091,8 @@ mod tests {
         )
         .unwrap();
 
-        for unary in [cook_indices, contract, simplify_gamma, simplify_color] {
+        let algebra = |expr: &[u8]| simplify_algebra(expr, &value_bytes(&cbor_map([])));
+        for unary in [cook_indices, contract, algebra] {
             let result = unary(&payload).unwrap();
             let imported = decode_atom(&result, "unary result").unwrap();
             assert_eq!(imported, decode_atom(&payload, "source").unwrap());
@@ -2842,6 +3245,787 @@ mod tests {
                     Atom::var(parse_symbol("mu", "spenso", None).unwrap()),
                 ]),
             ])
+        );
+    }
+
+    type Options = Vec<(&'static str, Value)>;
+
+    fn text(value: &str) -> Value {
+        Value::Text(value.to_owned())
+    }
+
+    fn symbol_payload(name: &str, namespace: &str) -> Value {
+        let symbol = parse_symbol(name, namespace, None).unwrap();
+        Value::Bytes(encode_atom(&Atom::var(symbol)).unwrap())
+    }
+
+    fn algebra(expr: &Atom, options: Options) -> Result<Atom, String> {
+        let output = simplify_algebra(
+            &encode_atom(expr).unwrap(),
+            &value_bytes(&cbor_map(options)),
+        )?;
+        Ok(decode_atom(&output, "simplify-algebra result").unwrap())
+    }
+
+    /// Only structural contractions.
+    fn structural(options: Options) -> Options {
+        [
+            vec![("gamma", Value::Bool(false)), ("color", Value::Bool(false))],
+            options,
+        ]
+        .concat()
+    }
+
+    /// A Dirac trace, a color trace, and their values.
+    fn dirac_and_color_loops() -> [Atom; 4] {
+        initialize_tydenso();
+        let [mu, nu] = [1, 2].map(|index| mink!(4, Atom::num(index)));
+        let [a, b] = [1, 2].map(|index| coad!(8, Atom::num(index)));
+        [
+            trace!(bis!(4), gamma!(&mu), gamma!(&nu)),
+            trace!(cof!(3), color_t!(&a), color_t!(&b)),
+            g!(mu, nu) * 4,
+            g!(a, b) * color_idx!(2, cof!(3)),
+        ]
+    }
+
+    /// The BMHV spaces of one test, as symbols and as options.
+    fn bmhv(namespace: &str, options: Options) -> (BmhvSpaces, Options) {
+        initialize_tydenso();
+        let [full, hat] = ["d", "dh"].map(|name| parse_symbol(name, namespace, None).unwrap());
+        let scheme = vec![
+            ("gamma-scheme", text("bmhv")),
+            ("bmhv-dimension", symbol_payload("d", namespace)),
+            ("bmhv-hat-dimension", symbol_payload("dh", namespace)),
+        ];
+        (
+            BmhvSpaces::new(full, hat).unwrap(),
+            [scheme, options].concat(),
+        )
+    }
+
+    #[test]
+    fn simplify_algebra_enables_dirac_and_color_identities_independently() {
+        let [dirac, color, dirac_value, color_value] = dirac_and_color_loops();
+        let both = &dirac * &color;
+        let off = Value::Bool(false);
+        for (options, expected) in [
+            (vec![], &dirac_value * &color_value),
+            (vec![("color", off.clone())], &dirac_value * &color),
+            (vec![("gamma", off)], &dirac * &color_value),
+            (structural(vec![]), both.clone()),
+        ] {
+            assert_eq!(
+                algebra(&both, options.clone()).unwrap(),
+                expected,
+                "{options:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn simplify_algebra_defaults_match_the_native_settings() {
+        let native = AlgebraSettings {
+            epsilon: false,
+            ..AlgebraSettings::hep()
+        };
+        let omitted = cbor_map([]);
+        let explicit = cbor_map([
+            ("gamma", Value::Bool(true)),
+            ("color", Value::Bool(true)),
+            ("epsilon", Value::Bool(false)),
+            ("contract", text("fully")),
+            ("collect-coefficients", Value::Bool(true)),
+            ("collect-factors", Value::Bool(false)),
+        ]);
+        // Typst passes `none` for each option which the caller omits.
+        let none = cbor_map(
+            GAMMA_ALGEBRA_OPTIONS
+                .into_iter()
+                .chain(COLOR_ALGEBRA_OPTIONS)
+                .chain([
+                    "representations",
+                    "epsilon-convention",
+                    "max-steps-per-domain",
+                ])
+                .map(|name| (name, Value::Null)),
+        );
+        for options in [omitted, explicit, none] {
+            let map = value_map(&options, "options").unwrap();
+            assert_eq!(AlgebraOptions::from_map(map).unwrap().settings, native);
+        }
+    }
+
+    #[test]
+    fn simplify_algebra_options_select_the_native_settings() {
+        let gamma = |update: fn(&mut GammaSimplifySettings)| {
+            let mut settings = GammaSimplifySettings::default();
+            update(&mut settings);
+            AlgebraSettings {
+                gamma: Some(settings),
+                color: Some(ColorSimplifySettings::default()),
+                ..Default::default()
+            }
+        };
+        let color = |update: fn(&mut ColorSimplifySettings)| {
+            let mut settings = ColorSimplifySettings::default();
+            update(&mut settings);
+            AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default()),
+                color: Some(settings),
+                ..Default::default()
+            }
+        };
+        let shared = |update: fn(&mut AlgebraSettings)| {
+            let mut settings = gamma(|_| ());
+            update(&mut settings);
+            settings
+        };
+        let (on, off) = (Value::Bool(true), Value::Bool(false));
+        for (key, value, expected) in [
+            ("epsilon", on.clone(), shared(|s| s.epsilon = true)),
+            (
+                "contract",
+                text("minimal"),
+                shared(|s| s.contract = AlgebraContraction::Minimal),
+            ),
+            (
+                "contract",
+                text("dots"),
+                shared(|s| s.contract = AlgebraContraction::Dots),
+            ),
+            (
+                "contract",
+                text("none"),
+                shared(|s| s.contract = AlgebraContraction::None),
+            ),
+            (
+                "collect-coefficients",
+                off.clone(),
+                shared(|s| s.collect_coefficients = false),
+            ),
+            (
+                "collect-factors",
+                on.clone(),
+                shared(|s| s.collect_factors = true),
+            ),
+            (
+                "max-steps-per-domain",
+                Value::Integer(3.into()),
+                shared(|s| s.max_passes = Some(3)),
+            ),
+            (
+                "epsilon-convention",
+                text("imaginary-minus"),
+                shared(|s| s.epsilon_convention = EpsilonConvention::ImaginaryMinus),
+            ),
+            (
+                "epsilon-convention",
+                text("imaginary-plus"),
+                shared(|s| s.epsilon_convention = EpsilonConvention::ImaginaryPlus),
+            ),
+            (
+                "epsilon-convention",
+                text("real-plus"),
+                shared(|s| s.epsilon_convention = EpsilonConvention::RealPlus),
+            ),
+            (
+                "epsilon-convention",
+                text("real-minus"),
+                shared(|s| s.epsilon_convention = EpsilonConvention::RealMinus),
+            ),
+            (
+                "gamma-output",
+                text("reduced"),
+                gamma(|s| s.output = GammaOutput::Reduced),
+            ),
+            (
+                "gamma-output",
+                text("chains"),
+                gamma(|s| s.output = GammaOutput::Chains),
+            ),
+            (
+                "gamma-ordering",
+                text("repeated-pairs"),
+                gamma(|s| s.chain_ordering = GammaChainOrdering::RepeatedPairs),
+            ),
+            (
+                "gamma-ordering",
+                text("canonical"),
+                gamma(|s| s.chain_ordering = GammaChainOrdering::Canonical),
+            ),
+            (
+                "gamma-evaluate-traces",
+                off.clone(),
+                gamma(|s| s.evaluate_traces = false),
+            ),
+            ("gamma0", on.clone(), gamma(|s| s.gamma0 = true)),
+            ("gamma-conjugate", on.clone(), gamma(|s| s.conjugate = true)),
+            (
+                "gamma-expand-three-gamma-epsilon",
+                on.clone(),
+                gamma(|s| s.expand_three_gamma_epsilon = true),
+            ),
+            (
+                "gamma-scheme",
+                text("four-dimensional"),
+                gamma(|s| s.scheme = GammaScheme::FourDimensional),
+            ),
+            (
+                "gamma-scheme",
+                text("anticommuting-gamma5-pairs"),
+                gamma(|s| s.scheme = GammaScheme::AnticommutingGamma5Pairs),
+            ),
+            (
+                "gamma-scheme",
+                text("ndr"),
+                gamma(|s| s.scheme = GammaScheme::Ndr),
+            ),
+            (
+                "gamma-scheme",
+                text("larin"),
+                gamma(|s| s.scheme = GammaScheme::Larin),
+            ),
+            (
+                "gamma-scheme",
+                text("kks"),
+                gamma(|s| s.scheme = GammaScheme::Kks),
+            ),
+            (
+                "color-evaluate-traces",
+                off.clone(),
+                color(|s| s.evaluate_traces = false),
+            ),
+            (
+                "color-expand-fierz",
+                off,
+                color(|s| s.expand_cross_chain_fierz = false),
+            ),
+            (
+                "color-substitute-cof-dimension-invariants",
+                on,
+                color(|s| s.substitute_cof_dimension_invariants = true),
+            ),
+        ] {
+            let options = cbor_map([(key, value)]);
+            let decoded = AlgebraOptions::from_map(value_map(&options, "options").unwrap());
+            assert_eq!(decoded.unwrap().settings, expected, "{options:?}");
+        }
+    }
+
+    #[test]
+    fn simplify_algebra_contraction_modes_control_structural_work() {
+        initialize_tydenso();
+        let [mu, nu] = [1, 2].map(|index| mink!(4, Atom::num(index)));
+        let p = |port: &Atom| vector!(tydenso_algebra_p, port);
+        let q = |port: &Atom| vector!(tydenso_algebra_q, port);
+        let mode = |name| structural(vec![("contract", text(name))]);
+
+        let product = p(&mu) * q(&mu);
+        let compact = mink!(4);
+        assert_eq!(
+            algebra(&product, mode("dots")).unwrap(),
+            dot!(p(&compact), q(&compact))
+        );
+        assert_eq!(
+            algebra(&product, mode("fully")).unwrap(),
+            algebra(&product, structural(vec![])).unwrap()
+        );
+        assert_eq!(algebra(&product, mode("none")).unwrap(), product);
+
+        // A product of sums needs distribution before it can contract.
+        let factored = (g!(&mu, &nu) + p(&mu) * q(&nu)) * (p(&mu) + q(&mu));
+        assert_eq!(algebra(&factored, mode("minimal")).unwrap(), factored);
+        assert_ne!(algebra(&factored, mode("fully")).unwrap(), factored);
+
+        // Enabled identities keep their prerequisite contractions under "none".
+        let dimension = parse_symbol("D", "tydenso_algebra_modes_test", None).unwrap();
+        let gamma = gamma!(Minkowski {}.new_rep(dimension).to_symbolic([Atom::num(1)]));
+        assert_eq!(
+            algebra(
+                &trace!(bis!(4), &gamma, &gamma),
+                vec![("contract", text("none"))]
+            )
+            .unwrap(),
+            Atom::var(dimension) * 4
+        );
+    }
+
+    #[test]
+    fn simplify_algebra_selects_builtin_and_custom_representations() {
+        let namespace = "tydenso_algebra_selected_test";
+        let custom = dualizable_representation_value("R", namespace);
+        let slot = |index, dual| {
+            atom_from_value(&slot_value(custom.clone(), index, dual), "spenso").unwrap()
+        };
+        let [mu, nu] = [1, 2].map(|index| mink!(4, Atom::num(index)));
+        let vector = |port: &Atom| vector!(tydenso_algebra_selected_v, port);
+        let custom_chain = g!(slot("i", false), slot("j", true)) * vector(&slot("j", false));
+        let custom_value = vector(&slot("i", false));
+        let mink_chain = g!(&mu, &nu) * vector(&nu);
+        let mink_value = vector(&mu);
+        let mink = cbor_map([
+            ("kind", text("representation")),
+            ("name", text("mink")),
+            ("dimension", Value::Integer(4.into())),
+            ("self-dual", Value::Bool(true)),
+            (
+                "indices",
+                Value::Array(["mu", "nu", "rho", "sigma"].map(text).to_vec()),
+            ),
+        ]);
+        let both = &custom_chain * &mink_chain;
+        for (representations, expected) in [
+            (vec![], both.clone()),
+            (vec![custom.clone()], &custom_value * &mink_chain),
+            (vec![mink.clone()], &custom_chain * &mink_value),
+            (vec![custom, mink], &custom_value * &mink_value),
+        ] {
+            let options = structural(vec![
+                ("contract", text("selected")),
+                ("representations", Value::Array(representations)),
+            ]);
+            assert_eq!(
+                algebra(&both, options.clone()).unwrap(),
+                expected,
+                "{options:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn simplify_algebra_registers_representations_which_only_the_options_declare() {
+        let namespace = "tydenso_algebra_option_representation_test";
+        let name = format!("{namespace}::R");
+        assert!(Symbol::get_symbol(NamespacedSymbol::parse(&name)).is_none());
+        initialize_tydenso();
+        let expression = vector!(tydenso_algebra_unselected, mink!(4, 1));
+        let representation = dualizable_representation_value("R", namespace);
+        assert_eq!(
+            algebra(
+                &expression,
+                vec![
+                    ("contract", text("selected")),
+                    ("representations", Value::Array(vec![representation])),
+                ]
+            )
+            .unwrap(),
+            expression
+        );
+        let symbol = Symbol::get_symbol(NamespacedSymbol::parse(&name)).unwrap();
+        assert!(LibraryRep::try_from_symbol_coerced(symbol).is_ok());
+    }
+
+    #[test]
+    fn simplify_algebra_epsilon_conventions_scale_minkowski_identities() {
+        initialize_tydenso();
+        let slots = [1, 2, 3, 4].map(|index| mink!(4, Atom::num(index)));
+        let minkowski = epsilon!(; &slots);
+        let euclidean = epsilon!(euc!(3, 1), euc!(3, 2), euc!(3, 3));
+        let factors = [
+            vec![gamma5!()],
+            slots.iter().map(|slot| gamma!(slot)).collect(),
+        ]
+        .concat();
+        let axial = trace!(bis!(4); factors);
+        for (convention, linear, pair) in [
+            ("imaginary-minus", Atom::num(1), 24),
+            ("imaginary-plus", Atom::num(-1), 24),
+            ("real-plus", -Atom::i(), -24),
+            ("real-minus", Atom::i(), -24),
+        ] {
+            let convention = ("epsilon-convention", text(convention));
+            assert_eq!(
+                algebra(&axial, vec![convention.clone()]).unwrap(),
+                &minkowski * &linear * 4
+            );
+            let epsilon = structural(vec![("epsilon", Value::Bool(true)), convention]);
+            assert_eq!(
+                algebra(&(&minkowski * &minkowski), epsilon.clone()).unwrap(),
+                Atom::num(pair)
+            );
+            assert_eq!(
+                algebra(&(&euclidean * &euclidean), epsilon).unwrap(),
+                Atom::num(6)
+            );
+        }
+        // Epsilon pairs stay inert unless requested.
+        let pair = &euclidean * &euclidean;
+        assert_eq!(algebra(&pair, vec![]).unwrap(), pair);
+    }
+
+    #[test]
+    fn simplify_algebra_gamma_options_change_chains_and_traces() {
+        let [dirac, _, dirac_value, _] = dirac_and_color_loops();
+        for (key, value) in [
+            ("gamma-output", text("chains")),
+            ("gamma-evaluate-traces", Value::Bool(false)),
+        ] {
+            assert_eq!(algebra(&dirac, vec![(key, value)]).unwrap(), dirac);
+        }
+        assert_eq!(
+            algebra(&dirac, vec![("gamma-output", text("reduced"))]).unwrap(),
+            dirac_value
+        );
+
+        let [a, b] = [1, 2].map(|index| bis!(4, Atom::num(index)));
+        let [mu, nu, rho] = [1, 2, 3].map(|index| mink!(4, Atom::num(index)));
+        let descending = chain!(&a, &b, gamma!(&nu), gamma!(&mu));
+        assert_eq!(algebra(&descending, vec![]).unwrap(), descending);
+        assert_eq!(
+            algebra(&descending, vec![("gamma-ordering", text("canonical"))])
+                .unwrap()
+                .expand(),
+            g!(&a, &b) * g!(&mu, &nu) * 2 - chain!(&a, &b, gamma!(&mu), gamma!(&nu))
+        );
+        let triple = chain!(&a, &b, gamma!(mu), gamma!(nu), gamma!(rho));
+        let expanded = algebra(
+            &triple,
+            vec![("gamma-expand-three-gamma-epsilon", Value::Bool(true))],
+        )
+        .unwrap();
+        assert!(expanded.contains_symbol(*EPSILON_SYMBOL));
+    }
+
+    #[test]
+    fn simplify_algebra_schemes_differ_on_gamma5_and_hatted_gammas() {
+        let (spaces, bmhv) = bmhv("tydenso_algebra_scheme_test", vec![]);
+        let [mu, nu] = [1, 2].map(|index| spaces.hat_rep().to_symbolic([Atom::num(index)]));
+        let word = trace!(bis!(4), gamma5!(), gamma!(&mu), gamma5!(), gamma!(&nu));
+        let metric = g!(mu, nu) * 4;
+        let scheme = |name| vec![("gamma-scheme", text(name))];
+        assert_eq!(algebra(&word, bmhv).unwrap(), metric);
+        assert_eq!(algebra(&word, scheme("four-dimensional")).unwrap(), word);
+        for name in ["anticommuting-gamma5-pairs", "ndr"] {
+            assert_eq!(algebra(&word, scheme(name)).unwrap(), -&metric, "{name}");
+        }
+
+        // Only an explicit reading point defines an odd trace in the KKS scheme.
+        let slots = [1, 2, 3, 4].map(|index| mink!(4, Atom::num(index)));
+        let axial = trace_ordered(
+            bis!(4),
+            [
+                vec![gamma5!()],
+                slots.iter().map(|slot| gamma!(slot)).collect(),
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            algebra(&axial, scheme("kks")).unwrap(),
+            epsilon!(; &slots) * 4
+        );
+    }
+
+    #[test]
+    fn simplify_algebra_declares_four_dimensional_bmhv_vectors() {
+        let namespace = "tydenso_algebra_four_dimensional_test";
+        let (spaces, scheme) = bmhv(namespace, vec![]);
+        let head = parse_tensor_symbol("p", namespace, &[], true).unwrap();
+        let on = |rep: Atom| head.call(rep);
+        let hatted = on(spaces.hat_rep().to_symbolic([]));
+        let full = on(spaces.full_rep().to_symbolic([]));
+        let barred = on(spaces.bar_rep().to_symbolic([]));
+        let product = g!(&full, &full) + g!(&hatted, &hatted);
+        let with = |vectors| [scheme.clone(), vec![("bmhv-four-dimensional", vectors)]].concat();
+
+        assert_eq!(
+            algebra(&product, with(Value::Array(vec![]))).unwrap(),
+            algebra(&product, scheme.clone()).unwrap()
+        );
+        assert!(
+            algebra(&product, scheme.clone())
+                .unwrap()
+                .contains_symbol(spaces.hat())
+        );
+        // The head itself, and the empty call by which Typst names a vector.
+        for vector in [Atom::var(head), head.call_args(Vec::<Atom>::new())] {
+            let vector = Value::Bytes(encode_atom(&vector).unwrap());
+            assert_eq!(
+                algebra(&product, with(Value::Array(vec![vector]))).unwrap(),
+                g!(&barred, &barred)
+            );
+        }
+
+        let error = |vector: Atom| {
+            let vector = Value::Bytes(encode_atom(&vector).unwrap());
+            algebra(&product, with(Value::Array(vec![vector]))).unwrap_err()
+        };
+        assert_eq!(
+            error(full.clone()),
+            "bmhv-four-dimensional must be a symbol"
+        );
+        assert_eq!(
+            error(Atom::var(head) + 1),
+            "bmhv-four-dimensional must be a symbol"
+        );
+    }
+
+    #[test]
+    fn simplify_algebra_collects_factors_and_stops_at_the_step_limit() {
+        initialize_tydenso();
+        let mu = mink!(4, 1);
+        let [x, y] = ["x", "y"].map(|name| {
+            Atom::var(parse_symbol(name, "tydenso_algebra_collect_test", None).unwrap())
+        });
+        let p = |port: &Atom| vector!(tydenso_algebra_p, port);
+        let q = |port: &Atom| vector!(tydenso_algebra_q, port);
+        let sum = (&x * p(&mu) + &y * p(&mu)) * q(&mu);
+        let compact = mink!(4);
+        let product = dot!(p(&compact), q(&compact));
+        let dots = |factors| {
+            let options = [
+                ("contract", text("dots")),
+                ("collect-factors", Value::Bool(factors)),
+            ];
+            algebra(&sum, options.to_vec()).unwrap()
+        };
+        assert_eq!(dots(true), (&x + &y) * &product);
+        assert_eq!(dots(false).expand(), ((&x + &y) * &product).expand());
+
+        let [dirac, _, dirac_value, _] = dirac_and_color_loops();
+        let steps = |limit: i64| {
+            let limit = Value::Integer(limit.into());
+            algebra(&dirac, vec![("max-steps-per-domain", limit)]).unwrap()
+        };
+        assert_eq!(steps(0), dirac);
+        assert_eq!(steps(100), dirac_value);
+    }
+
+    #[test]
+    fn simplify_algebra_rejects_invalid_options_before_registry_mutation() {
+        let (payload, representation_name, display_name) =
+            unregistered_registry_payload("tydenso_algebra_invalid_options_test");
+        let empty = || Value::Array(Vec::new());
+        let (on, off) = (Value::Bool(true), Value::Bool(false));
+        let symbol = |name| symbol_payload(name, "tydenso_algebra_invalid_symbol_test");
+        let selected = ("contract", text("selected"));
+        let bmhv = ("gamma-scheme", text("bmhv"));
+        for (options, expected) in [
+            (
+                vec![("gama", on.clone())],
+                "unknown simplify-algebra option \"gama\"",
+            ),
+            (
+                vec![("gamma_scheme", text("ndr"))],
+                "unknown simplify-algebra option",
+            ),
+            (vec![("gamma", text("yes"))], "gamma must be bool"),
+            (vec![("color", Value::Null)], "color must be bool"),
+            (
+                vec![("epsilon", Value::Integer(1.into()))],
+                "epsilon must be bool",
+            ),
+            (
+                vec![("collect-coefficients", text("yes"))],
+                "collect-coefficients must be bool",
+            ),
+            (
+                vec![("collect-factors", text("yes"))],
+                "collect-factors must be bool",
+            ),
+            (
+                vec![("contract", text("all"))],
+                "contract must be one of \"fully\"",
+            ),
+            // Typst's `none` is not the mode "none".
+            (vec![("contract", Value::Null)], "contract must be text"),
+            (
+                vec![selected.clone()],
+                "contract: \"selected\" requires representations",
+            ),
+            (
+                vec![selected.clone(), ("representations", Value::Null)],
+                "contract: \"selected\" requires representations",
+            ),
+            (
+                vec![("representations", empty())],
+                "representations requires contract: \"selected\"",
+            ),
+            (
+                vec![("contract", text("dots")), ("representations", empty())],
+                "representations requires contract: \"selected\"",
+            ),
+            (
+                vec![selected.clone(), ("representations", text("mink"))],
+                "representations must be an array",
+            ),
+            (
+                vec![
+                    selected.clone(),
+                    ("representations", Value::Array(vec![text("mink")])),
+                ],
+                "representations entry must be a dictionary",
+            ),
+            (
+                vec![
+                    selected,
+                    (
+                        "representations",
+                        Value::Array(vec![slot_value(
+                            dualizable_representation_value("R", "tydenso_algebra_slot_test"),
+                            "i",
+                            false,
+                        )]),
+                    ),
+                ],
+                "representations must contain only representations",
+            ),
+            (
+                vec![("gamma-output", text("dots"))],
+                "gamma-output must be one of \"reduced\"",
+            ),
+            (
+                vec![("gamma-ordering", text("repeated_pairs"))],
+                "gamma-ordering must be one of \"repeated-pairs\"",
+            ),
+            (
+                vec![("gamma-evaluate-traces", text("no"))],
+                "gamma-evaluate-traces must be bool",
+            ),
+            (vec![("gamma0", text("no"))], "gamma0 must be bool"),
+            (
+                vec![("color-expand-fierz", text("no"))],
+                "color-expand-fierz must be bool",
+            ),
+            (
+                vec![("gamma-scheme", text("hv"))],
+                "gamma-scheme must be one of \"four-dimensional\"",
+            ),
+            (
+                vec![("epsilon-convention", text("real"))],
+                "epsilon-convention must be one of \"imaginary-minus\"",
+            ),
+            (
+                structural(vec![("epsilon-convention", text("real-plus"))]),
+                "epsilon-convention requires gamma: true or epsilon: true",
+            ),
+            (
+                vec![bmhv.clone()],
+                "gamma-scheme: \"bmhv\" requires bmhv-dimension and bmhv-hat-dimension",
+            ),
+            (
+                vec![bmhv.clone(), ("bmhv-dimension", symbol("d"))],
+                "gamma-scheme: \"bmhv\" requires bmhv-dimension and bmhv-hat-dimension",
+            ),
+            (
+                vec![
+                    bmhv.clone(),
+                    ("bmhv-dimension", text("d")),
+                    ("bmhv-hat-dimension", symbol("dh")),
+                ],
+                "bmhv-dimension must be Atom payload bytes",
+            ),
+            (
+                vec![("bmhv-dimension", symbol("d"))],
+                "bmhv-dimension requires gamma-scheme: \"bmhv\"",
+            ),
+            (
+                vec![
+                    ("gamma-scheme", text("ndr")),
+                    ("bmhv-hat-dimension", symbol("dh")),
+                ],
+                "bmhv-hat-dimension requires gamma-scheme: \"bmhv\"",
+            ),
+            (
+                vec![("bmhv-four-dimensional", empty())],
+                "bmhv-four-dimensional requires gamma-scheme: \"bmhv\"",
+            ),
+            (
+                vec![
+                    bmhv,
+                    ("bmhv-dimension", symbol("d")),
+                    ("bmhv-hat-dimension", symbol("dh")),
+                    ("bmhv-four-dimensional", symbol("p")),
+                ],
+                "bmhv-four-dimensional must be an array",
+            ),
+            (
+                vec![("max-steps-per-domain", Value::Integer((-1).into()))],
+                "max-steps-per-domain must be a non-negative integer",
+            ),
+            (
+                vec![("max-steps-per-domain", Value::Float(1.0))],
+                "max-steps-per-domain must be a non-negative integer",
+            ),
+        ] {
+            let error = simplify_algebra(&payload, &value_bytes(&cbor_map(options.clone())))
+                .expect_err(&format!("{options:?} should be rejected"));
+            assert!(error.contains(expected), "{options:?} gave {error:?}");
+        }
+
+        // An explicit value of a family option requires its family, even if the
+        // value is the default.
+        for (family, names) in [
+            ("gamma", &GAMMA_ALGEBRA_OPTIONS[..]),
+            ("color", &COLOR_ALGEBRA_OPTIONS),
+        ] {
+            for name in names {
+                let options = cbor_map([(family, off.clone()), (name, off.clone())]);
+                assert_eq!(
+                    simplify_algebra(&payload, &value_bytes(&options)).unwrap_err(),
+                    format!("{name} requires {family}: true")
+                );
+            }
+        }
+
+        assert!(
+            simplify_algebra(&payload, &value_bytes(&text("gamma")))
+                .unwrap_err()
+                .contains("options must be a dictionary")
+        );
+        let numeric_key = Value::Map(vec![(Value::Integer(1.into()), on)]);
+        assert!(
+            simplify_algebra(&payload, &value_bytes(&numeric_key))
+                .unwrap_err()
+                .contains("option names must be text")
+        );
+        assert_registry_symbols_absent(&representation_name, &display_name);
+    }
+
+    #[test]
+    fn simplify_algebra_rejects_bmhv_dimensions_which_are_not_distinct_symbols() {
+        let namespace = "tydenso_algebra_bmhv_symbol_test";
+        let [dirac, ..] = dirac_and_color_loops();
+        let d = Atom::var(parse_symbol("d", namespace, None).unwrap());
+        let options = |hat: &Atom| {
+            vec![
+                ("gamma-scheme", text("bmhv")),
+                ("bmhv-dimension", Value::Bytes(encode_atom(&d).unwrap())),
+                (
+                    "bmhv-hat-dimension",
+                    Value::Bytes(encode_atom(hat).unwrap()),
+                ),
+            ]
+        };
+        assert!(
+            algebra(&dirac, options(&d))
+                .unwrap_err()
+                .contains("must be different symbols")
+        );
+        assert_eq!(
+            algebra(&dirac, options(&(&d - 4))).unwrap_err(),
+            "bmhv-hat-dimension must be a symbol"
+        );
+    }
+
+    #[test]
+    fn simplify_algebra_merges_attachments_of_symbol_options() {
+        let (_, mut options) = bmhv("tydenso_algebra_attachment_test", vec![]);
+        let [dirac, ..] = dirac_and_color_loops();
+        let (key, attachment) = unknown_attachment(b"algebra-option", b"option-data");
+        let (_, dimension) = &mut options[1];
+        let Value::Bytes(payload) = dimension else {
+            panic!("bmhv-dimension should be a payload");
+        };
+        *payload = add_attachment(payload, attachment);
+        let output = simplify_algebra(
+            &encode_atom(&dirac).unwrap(),
+            &value_bytes(&cbor_map(options)),
+        )
+        .unwrap();
+        assert_eq!(
+            parse_payload(&output).unwrap().attachment(&key),
+            Some(b"option-data".as_slice())
         );
     }
 }
