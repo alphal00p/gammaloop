@@ -355,14 +355,25 @@
 
   Let's walk along the curve in steps of half a unit. At each stop,
   the blue arrow points ahead and the red one points to our left.
-  You can use that second direction to offset a label.
+  To get that left normal, turn the unit tangent `(x, y)` into
+  `(-y, x)`. You can use it to offset a label.
 
   #manual-example(```typ
   #let walk = range(6).map(i => 0.25 + i/2)
   #let base = kurvst.from-cubic(segment)
-  #let poses = kurvst.frames(base, walk)
-  #let arrows = poses.map(f => (f.point, f.tangent))
-  >>>#sketch(base, vectors: arrows, normals: true)
+  #cetz.canvas({
+    kurvst.to-cetz(base, stroke: rgb("#1f6f50") + 1pt)
+    for f in kurvst.frames(base, walk) {
+      let (x, y) = cetz.vector.norm(f.tangent)
+      let arrow(v, color) = cetz.draw.line(
+        f.point, (rel: cetz.vector.scale(v, 0.43)),
+        stroke: color + 0.85pt,
+        mark: (end: ">", length: 3pt, width: 3pt),
+      )
+      arrow((x, y), blue)
+      arrow((-y, x), red)
+    }
+  })
   ```)
 
   Now suppose we want to cut a path wherever another one crosses it.

@@ -259,18 +259,23 @@
 /// `draw`. You can reuse the same graph to compare several layouts.
 ///
 /// ```example
-/// #let g = parse("digraph { a -> b; a -> c; c -> d; b -> d; c -> e }").first()
+/// #let g = parse("digraph {
+///   a; b; c; d; e;
+///   a -> b; a -> c; b -> e; c -> d;
+///   tip [style=invis]; c -> tip
+/// }").first()
 /// #let solve(method) = layout(g, layout-algo: method,
 ///   steps: 25, epochs: 8, impred-steps: 120)
-/// >>>#let panel(method) = draw(solve(method), unit: if method in ("tree", "dot", "stable-layered") { 1.8 } else { 1.15 },
+/// >>>#let panel(method) = draw(solve(method), unit: if method in ("tree", "dot", "stable-layered") { 1.8 } else { 0.65 },
 /// >>>  node-label: n => str(n.name), edge-stroke: rgb("#2e4f7e") + 0.9pt)
 /// >>>#samples.compare(("impred", "force", "anneal", "stochastic-fire"), panel)
 /// >>>#v(7pt)
 /// >>>#samples.compare(("tree", "dot", "stable-layered"), panel)
 /// ```
 ///
-/// Follow the fork at `a`. The last three drawings give the nodes levels
-/// and use a larger drawing unit to make the ranks easy to read.
+/// Follow the fork at `a`. In the last three drawings, notice where the
+/// open end at `c` points. Then compare the bottom rows. The `"dot"` layout
+/// swaps `d` and `e` to avoid the crossing you see with `"stable-layered"`.
 ///
 /// *Algorithms*
 /// - `"force"` (default) integrates deterministic spring and repulsion forces.
@@ -796,11 +801,11 @@
   /// ```
   /// -> float
   crossing-penalty: 30.0,
-  /// Repulsion for dangling half edges, relative to `beta`. Applies to the
-  /// force solvers through the shared spring energy.
+  /// Repulsion between dangling half-edges, relative to `beta`, in the
+  /// force solvers. Watch the two legs on the left fan out as you turn it up.
   ///
   /// ```illustration
-  /// >>>#let g = samples.bubble
+  /// >>>#let g = parse("digraph { i [style=invis]; i -> a; i -> a; a -> b; b -> i }").first()
   /// #let solve(x) = layout(g, steps: 25, epochs: 8, external-pull: 0.3,
   ///   length-scale: 0.21, gamma-dangling: x)
   /// >>>#samples.compare((0.2, 10), x => draw(solve(x), unit: 1.1))
@@ -1205,8 +1210,8 @@
   /// coordinates keep their frame.
   ///
   /// ```illustration
-  /// >>>#let g = samples.triangle
-  /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 15,
+  /// >>>#let g = parse("digraph { i [style=invis]; i -> a; a -> b; a -> c; b -> c; c -> i }").first()
+  /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 50,
   ///   impred-level: x)
   /// >>>#samples.compare((false, true), x => draw(solve(x), unit: 1.1))
   /// ```
@@ -1272,12 +1277,14 @@
   /// ```
   /// -> auto | float
   impred-pull-balance: auto,
-  /// Pull transmitted to constrained external attachments.
+  /// Pull transmitted to constrained external attachments. The two legs
+  /// on the left share an x coordinate. Watch how far they reach as you
+  /// increase the pull on their shared line.
   ///
   /// ```illustration
   /// >>>#let g = samples.branches
   /// #let solve(x) = layout(g, algorithm: "impred", impred-steps: 120,
-  ///   impred-pull-attachment: x)
+  ///   impred-pull: 1.5, impred-pull-attachment: x)
   /// >>>#samples.compare((0, 6), x => draw(solve(x), unit: 1.1))
   /// ```
   /// -> auto | float

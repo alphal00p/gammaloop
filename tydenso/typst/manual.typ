@@ -129,6 +129,17 @@
 #let reference-style = {
   let style = tidy.utilities.get-style-functions(tidy.styles.default)
   style.show-example = (..args) => tidy.show-example.show-example(..args, layout: example-layout)
+  // Tidy reads default expressions straight from the function signatures.
+  let public-defaults = (
+    "_print-settings(preset: \"compact\")": "print-settings(preset: \"compact\")",
+    "_default-grammar": "engine grammar",
+    "tensor-notation.default-notation()": "notation()",
+  )
+  let parameter-block = style.show-parameter-block
+  style.show-parameter-block = (default: none, ..args) => {
+    let shown = if default != none { public-defaults.at(default, default: default) }
+    parameter-block(..args, default: shown)
+  }
   style
 }
 #let worked-example(code) = tidy.show-example.show-example(
@@ -723,9 +734,11 @@ both ways, using `to-typst` for math and `to-string` for compact Spenso text.
 ```worked
 #let V = mink(4)
 #let p = vector("p")
-#let expression = p(1, slot(V, 1))
+#let expression = p(1, 2, slot(V, 1))
 
-#let detailed = notation(with-dim: true, commas: true)
+#let detailed = notation(
+  with-dim: true, symbol-scripts: false, commas: true,
+)
 
 Rendered: $ #to-typst(expression, notation: detailed) $
 
@@ -733,9 +746,11 @@ Compact Spenso form:
 #raw(to-string(expression), block: true)
 ```
 
-Look above the $p$ in the first line. We asked for the representation and
-its dimension alongside $mu$. The compact string below still uses its own
-defaults. To customize that string, pass `print-settings` to `to-string`.
+Notice the comma between $1$ and $2$ in the first line. We turned off
+`symbol-scripts` to put those arguments in parentheses. Look up at $mu$
+and you'll see its representation and dimension, too. The compact string
+below uses its own defaults. To customize it, pass `print-settings` to
+`to-string`.
 
 Tydenso uses ordinary Typst functions to lay out slots, tensor arguments,
 chains, dots, and traces. Upper and lower indices line up in columns.

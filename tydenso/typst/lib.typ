@@ -1634,7 +1634,7 @@
 ///
 /// ```example
 /// #let product = mul(2, x, x, y)
-/// >>>#change($2 dot x dot x dot y$, to-typst(product))
+/// >>>#change($2 std.sym.dot.c x std.sym.dot.c x std.sym.dot.c y$, to-typst(product))
 /// ```
 ///
 /// -> bytes
@@ -1736,15 +1736,18 @@
 /// >>>#pair("true", raw(show-as(true)), "false", raw(show-as(false)))
 /// ```
 ///
-/// Does `index-subscripts` move a tensor slot? Try the fifth
-/// Minkowski index. Its palette name already has a subscript.
-/// Both strings keep it, and the slot stays on the upper row.
+/// Let's use `p(i)` as a label inside Spenso's lower-index marker,
+/// `dind`. Watch the `i` inside the parentheses as we switch
+/// `index-subscripts` off. The first underscore belongs to `dind`.
 ///
 /// ```example
+/// #let lower = function("dind")
+/// #let label = lower(p(i))
 /// #let show-as(flag) = {
 ///   let s = print-settings(index-subscripts: flag)
-///   to-string(p(slot(M, 5)), settings: s)
+///   to-string(label, settings: s)
 /// }
+/// >>>#assert(show-as(true) != show-as(false))
 /// >>>#pair("true", raw(show-as(true)), "false", raw(show-as(false)))
 /// ```
 ///
@@ -2208,7 +2211,7 @@
 /// -> bytes
 #let wrap-dummies(expression, header) = (_default-engine().wrap-dummies)(expression, header)
 
-/// Wraps every index, free or dummy, in the given header symbol.
+/// Wraps each index, free or dummy, in `index_scope(header, index)`.
 ///
 /// Give two copies of the same vector different index scopes.
 ///

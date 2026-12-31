@@ -59,7 +59,10 @@
   ///
   /// ```illustration
   /// #legend.edge-swatch(edge-data: (particle: "g"), length: 3,
-  ///   edge-style: e => if e.particle == "g" { feynman.gluon }) gluon
+  ///   edge-style: e => if e.particle == "g" {
+  ///     (stroke: navy + 1pt, pattern: "coil",
+  ///       pattern-amplitude: 0.14, pattern-wavelength: 0.5)
+  ///   }) gluon
   /// ```
   /// -> dictionary
   edge-data: (:),

@@ -42,10 +42,9 @@
     code
     _output(output)
   } else {
-    set block(spacing: 0pt)
     // Short examples and their results travel together. Longer listings can
     // break, leaving their last lines beside the picture.
-    show raw.where(block: true): set block(sticky: true)
+    show raw.where(block: true): set block(above: 0.9em, below: 0pt, sticky: true)
     code
     block(
       width: 100%,
@@ -930,6 +929,7 @@
       spacing: 2,
     ),
     edge-style: edge-style,
+    edge-label-style: (anchor: "west", padding: 0.5),
   )
   ```)
 
@@ -1701,9 +1701,9 @@
 
   The initial tree has a characteristic length
 
-  $ L = lambda sqrt((W H) / max(n, 1)) $,
+  $ L = lambda sqrt((W H) / max(n, 1)). $
 
-  with horizontal spacing $tau_x L$ and vertical spacing $tau_y L$.
+  The horizontal spacing is $tau_x L$ and the vertical spacing is $tau_y L$.
   Use `length-scale` for $lambda$, `viewport-w` and `viewport-h` for $W$
   and $H$, and `tree-dx` and `tree-dy` for $tau_x$ and $tau_y$.
   These settings determine the geometry scale for spring and annealing
@@ -1716,22 +1716,28 @@
   Let's compare three ways of arranging the same nodes in levels.
 
   #example(```typ
-  #let g = parse("digraph { a -> b; a -> c; b -> d; c -> d; c -> e; e -> d }").first()
+  #let g = parse("digraph {
+    a; b; c; d; e;
+    a -> b; a -> c; b -> e; c -> d;
+    tip [style=invis]; c -> tip
+  }").first()
   #grid(
     columns: 3,
     gutter: 2em,
     align: bottom,
     ..("tree", "dot", "stable-layered").map(algo => [
-      #draw(layout(g, layout-algo: algo), node-label: node => str(node.name))
+      #draw(layout(g, layout-algo: algo), unit: 1.6, node-label: n => str(n.name))
       #raw(algo)
     ]),
   )
   ```)
 
-  The `"tree"` layout follows a traversal forest. For an acyclic graph,
-  `"dot"` uses directed layers. If the selected edges contain a cycle,
-  it falls back to tree placement. With `"stable-layered"` the nodes in
-  each rank keep their input order.
+  Look at `d` and `e` on the bottom row. With `"stable-layered"` they
+  stay in the order we wrote them, so two edges cross. The `"dot"` layout
+  puts `e` first to untangle them. It uses directed layers for an acyclic
+  graph and falls back to `"tree"` if the selected edges contain a cycle.
+  The `"tree"` layout follows a traversal forest. Can you spot where it
+  puts the open end at `c`?
 
   Both `"tree"` and `"dot"` can follow just a subgraph. Let's choose a
   spanning tree of a cycle and see what happens to the remaining edge.
@@ -2662,17 +2668,21 @@
 
 // Import here so the style function passed through Tidy doesn't capture
 // the graph modules. A >>> line runs silently, a <<< line is for display only.
-#let _show-example-visual(code, ..args) = {
+#let _example-output(code) = {
   import "example-scope.typ" as prelude
   import "../examples/map-style.typ" as feynman
   let program = code.text.split("\n")
     .filter(line => not line.starts-with("<<<"))
     .map(line => line.trim(">>>", at: start))
     .join("\n")
-  let output = eval(program,
+  eval(program,
     mode: "markup",
     scope: dictionary(prelude) + (feynman: feynman,),
   )
+}
+
+#let _show-example-visual(code, ..args) = {
+  let output = _example-output(code)
   let source = raw(_displayed-code(code), lang: "typ")
   block(width: 100%, breakable: false, stroke: 0.5pt + rule-color, radius: 3pt, fill: white, {
     set text(font: "Libertinus Serif", size: 9.5pt)
@@ -2721,9 +2731,12 @@
   } else {
     _show-example-source
   })
-  // Extra parameter illustrations use the same cards in print. Only
-  // "example" fences are published as editable website reference cells.
-  show raw.where(lang: "illustration"): it => if target() == "paged" {
+  // Preserve the illustration language so the site only offers an editor
+  // for the reference examples registered as live cells.
+  show raw.where(lang: "illustration"): it => if target() == "html" {
+    html.elem("pre", html.elem("code", attrs: (data-lang: it.lang), _displayed-code(it)))
+    _output(_example-output(it))
+  } else {
     _show-example-visual(it)
   }
   if target() == "paged" {
@@ -2740,7 +2753,7 @@
       parameter-block(name, ..args),
     ))
   }
-  // Resolve the full example scope only inside the paged renderer.
+  // Resolve the full example scope only when rendering a result.
   // Tidy hashes its scope and style on every call: modules in them slow it down.
   let docs = tidy.parse-module(
     source,
@@ -2749,8 +2762,11 @@
   )
   for (index, function-doc) in docs.functions.enumerate() {
     if function-doc.name in function-aliases {
-      function-doc.name = function-aliases.at(function-doc.name)
-      docs.functions.at(index) = function-doc
+      docs.functions.at(index).name = function-aliases.at(function-doc.name)
+    }
+    if function-doc.name == "draw" {
+      import "../src/impl/draw.typ": _label-collision-padding
+      docs.functions.at(index).args.label-collision-padding.default = repr(_label-collision-padding.extra)
     }
   }
   tidy.show-module(
@@ -2771,13 +2787,13 @@
 #let layout-reference = _show-reference(
   read("../src/layout.typ"),
   "Reference",
-  print-name: "Layout functions",
+  print-name: "layout",
   function-aliases: (sequence: "layout-sequence"),
 )
 #let drawing-reference = _show-reference(
   read("../src/draw.typ"),
   "Reference",
-  print-name: "Drawing functions",
+  print-name: "draw",
 )
 #let subgraph-reference = _show-reference(
   read("../src/subgraph.typ"),

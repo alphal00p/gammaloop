@@ -175,7 +175,7 @@
 /// ```
 /// #let n = nodes(parse(src.text).first()).first()
 /// #n.statements.label
-/// #n.data
+/// #repr(n.data)
 /// ````
 ///
 /// Use `dir` to change the direction of a mark. For an open end, give the
@@ -271,7 +271,7 @@
 /// #let g = parse(src.text).first()
 /// #nodes(g).map(n => n.name)
 /// #edges(g).first().statements.column
-/// #edges(g).first().statements.at("label", default: none)
+/// #repr(edges(g).first().statements.at("label", default: none))
 /// ````
 ///
 /// - The parser consumes `style` on every node, even though only `style=invis`
@@ -554,7 +554,8 @@
   /// digraph { a -> b [id=0, label="#orientation"]; }
   /// ```
   /// #let g = parse(src.text, eval-edge-fields: "label").first()
-  /// #draw(layout(g), edge-label: e => e.label)
+  /// #draw(layout(g, algorithm: "dot"), edge-label: e => e.label,
+  ///   edge-label-style: (anchor: "west", padding: 0.25))
   /// ````
   /// -> string | array
   eval-edge-fields: (),
@@ -637,7 +638,8 @@
 /// `node(<a>, label: [A], color: red)` stores `(label: [A], color: red)`.
 /// The default drawing style uses `data.label` for the visible label when present.
 ///
-/// Try keeping two nodes on the same row and shifting just the drawing of `b` up.
+/// Give both nodes the same `y` coordinate. Even with zero solver steps,
+/// `layout` shifts the drawing of `b` up by one unit.
 ///
 /// ```illustration
 /// #let g = build({
@@ -645,7 +647,8 @@
 ///   node(<b>, pos: pos(x: 3, y: 0), shift: (0, 1))
 ///   edge(source(<a>), sink(<b>))
 /// })
-/// #draw(g, unit: 1.5)
+/// #draw(layout(g, steps: 0, epochs: 0), unit: 1.5,
+///   node-label: n => str(n.name))
 /// ```
 /// -> array
 #let node(
@@ -819,7 +822,8 @@
   ///   bend: "0.7rad", label: [$k$],
   ///   label-pos: (1.6, 1.2), label-angle: "0.3rad")
   /// >>>})
-  /// >>>#draw(g, unit: 2, edge-label: e => e.label)
+  /// >>>#draw(g, unit: 2, edge-label: e => e.label,
+  /// >>>  edge-label-style: (anchor: "south", padding: 0.2))
   /// ```
   /// -> none | int | float | string
   bend: none,
@@ -1350,7 +1354,8 @@
 /// ```example
 /// >>>#let g = samples.link-graph()
 /// #let labeled = update-edge-data(g, <e>, (label: [$p$]))
-/// #draw(labeled, unit: 1.8, edge-label: e => e.label)
+/// #draw(labeled, unit: 1.8, edge-label: e => e.label,
+///   edge-label-style: (anchor: "south", padding: 0.15))
 /// ```
 /// -> dictionary
 #let update-edge-data(

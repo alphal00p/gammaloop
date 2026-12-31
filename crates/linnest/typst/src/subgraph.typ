@@ -380,6 +380,7 @@
 /// #let s = subgraph.select(g, nodes: (<a>,))
 /// #draw(g, unit: 1.7, subgraph: s, edge-style: e => {
 ///   if subgraph.contains-edge(s, e) { (stroke: teal + 1.5pt) }
+///   else { (stroke: luma(145) + 0.7pt) }
 /// })
 /// ```
 /// -> bool

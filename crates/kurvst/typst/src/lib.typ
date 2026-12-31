@@ -54,36 +54,49 @@
 
 /// Samples the point and tangent at each arc distance along a path.
 ///
-/// Distances are clamped to the path, using the same prefix trim as `trim`.
-/// Tangents are unnormalized. An empty path gives you `none`
-/// for every distance.
-///
-/// - `"array"` returns the decoded records.
-/// - `"cbor"` keeps the records encoded for another native geometry operation.
-///
-/// Here the blue arrows follow the path and the red ones turn a quarter
-/// turn to the left. The distances start at the first endpoint.
+/// Each stop gives you a `point` and a `tangent`. The tangent tells you
+/// which way you're heading, but its length can vary. Here we've drawn
+/// the tangents in blue, all the same length. Rotate a blue arrow 90°
+/// to the left and you get its red partner.
 ///
 /// ```example
 /// #let steps = (0.3, 1.1, 1.9, 2.7)
 /// #let frames = kurvst.frames(base, steps, format: "array")
-/// >>>#sketch(base, vectors: frames.map(f => (f.point, f.tangent)), normals: true)
+/// #let arrows = frames.map(f => (f.point, f.tangent))
+/// >>>#sketch(base, vectors: arrows, normals: true)
 /// ```
 ///
-/// Need the samples as bytes? Decode them once to recover exactly the same
-/// points. The last distance reaches past the end, so it lands on the tip.
+/// Need the samples as bytes? Use `"cbor"` and decode them when you're
+/// ready to draw. Try a deliberately loose tolerance, then tighten it
+/// and watch the first two dots move. The last one stays at the tip
+/// because `4` takes us past the end.
 ///
 /// ```example
-/// #let data = kurvst.frames(
-///   base, (0, 1, 2, 4),
-///   accuracy: 0.0001, format: "cbor",
-/// )
-/// #let marks = cbor(data).map(f => f.point)
-/// >>>#sketch(base, dots: marks)
+/// #let marks(tol) = {
+///   let data = kurvst.frames(
+///     base, (0.2, 2.6, 4),
+///     accuracy: tol, format: "cbor",
+///   )
+///   cbor(data).map(f => f.point)
+/// }
+/// >>>#swatches((0.5, 0.0001), tol => sketch(base, dots: marks(tol)))
 /// ```
 ///
 /// -> array | bytes
-#let frames(path, distances, accuracy: 0.001, format: "array") = _impl-frames(
+#let frames(
+  /// Kurvst path to follow. An empty path gives you `none` at every stop. -> dictionary
+  path,
+  /// Arc lengths measured from the start, in path units. Kurvst uses
+  /// the same measurements as `trim` and keeps your stops in order.
+  /// Distances outside the path land on the nearest endpoint. -> array
+  distances,
+  /// Positive tolerance for measuring arc lengths. Smaller values
+  /// locate each stop more precisely. -> int | float
+  accuracy: 0.001,
+  /// Choose `"array"` for the records or `"cbor"` for the same records
+  /// encoded as bytes. -> string
+  format: "array"
+) = _impl-frames(
   path, distances, accuracy: accuracy, format: format,
 )
 
@@ -921,17 +934,18 @@
 /// >>>#swatches(("wave", "zigzag", "coil"), kind => sketch(draw(kind), guide: rail))
 /// ```
 ///
-/// Give a point pattern its own rhythm. The same four samples can
-/// make a jagged line or a smooth one.
+/// What happens if we round off the zigzag? Four steps per period
+/// put a sample right at each peak and valley. Compare the straight
+/// lines between them with the spline through the same points.
 ///
 /// ```example
 /// #let motif(style) = (
 ///   kind: "points", interpolation: style,
-///   points: ((x: 0, y: 0), (x: 0, y: 1),
-///     (x: 0, y: -1), (x: 0, y: 0)),
+///   points: (0, 1, 0, -1, 0).map(y => (x: 0, y: y)),
 /// )
 /// #let repeat(style) = kurvst.pattern(
-///   rail, pattern: motif(style), amplitude: 0.2,
+///   rail, pattern: motif(style), amplitude: 0.36,
+///   wavelength: 1.5, samples-per-period: 4,
 /// )
 /// >>>#swatches(("linear", "smooth"), s => sketch(repeat(s), guide: rail))
 /// ```
@@ -1378,11 +1392,13 @@
 ///   kurvst.quad((0, 1), (1, -1), (2, 1)),
 ///   kurvst.close(),
 /// )
-/// #kurvst.to-native(dome, unit: 18pt, stroke: blue)
-/// #h(8pt)
-/// #kurvst.to-native(
-///   dome, unit: 32pt, stroke: teal + 1.2pt,
-///   fill: teal.lighten(80%),
+/// #grid(
+///   columns: 2, gutter: 12pt, align: bottom,
+///   kurvst.to-native(dome, unit: 18pt, stroke: blue),
+///   kurvst.to-native(
+///     dome, unit: 32pt, stroke: teal + 1.2pt,
+///     fill: teal.lighten(80%),
+///   ),
 /// )
 /// ```
 ///

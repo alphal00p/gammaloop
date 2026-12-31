@@ -884,7 +884,11 @@
   ///
   /// ```illustration
   /// >>>#let g = samples.diamond
-  /// #draw(g, unit: 2.4, edge-label: e => [$p_(#e.eid)$])
+  /// #draw(g, unit: 2.4, edge-label: e => [$p_(#e.eid)$],
+  ///   edge-label-style: e => (
+  ///     anchor: if e.edge.name == <bc> { "west" } else { "south" },
+  ///     padding: 0.3,
+  ///   ))
   /// ```
   /// -> content | string | function | none
   edge-label: none,
