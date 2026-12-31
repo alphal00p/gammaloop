@@ -47,7 +47,9 @@ use feynkit_graph::{
 };
 #[cfg(test)]
 use feynkit_model::VertexRule;
-use feynkit_model::{Model, ModelError, Particle, ParticleId, VertexRole, VertexRuleId};
+use feynkit_model::{
+    Model, ModelError, Particle, ParticleId, TENSOR_HEADS, VertexRole, VertexRuleId,
+};
 use idenso::color::CS;
 use idenso::dirac::AGS;
 use idenso::epsilon::EPSILON_SYMBOL;
@@ -768,27 +770,8 @@ impl<'legs> NumeratorInstantiation<'legs> {
         }
         let symbol = function.get_symbol();
         let name = symbol.get_stripped_name();
-        if !Self::is_model_symbol(symbol, name)
-            || !matches!(
-                name,
-                "Identity"
-                    | "IdentityL"
-                    | "Gamma"
-                    | "Gamma5"
-                    | "ProjM"
-                    | "ProjP"
-                    | "Sigma"
-                    | "C"
-                    | "Metric"
-                    | "Epsilon"
-                    | "T"
-                    | "f"
-                    | "d"
-                    | "EpsilonBar"
-                    | "T6"
-                    | "K6"
-                    | "K6Bar"
-            )
+        // The momentum of `PSlash` is localized with it.
+        if !Self::is_model_symbol(symbol, name) || name == "PSlash" || !TENSOR_HEADS.contains(&name)
         {
             return Ok(None);
         }
@@ -1412,29 +1395,7 @@ impl<'legs> NumeratorInstantiation<'legs> {
             };
             let symbol = function.get_symbol();
             let name = symbol.get_stripped_name();
-            if Self::is_model_symbol(symbol, name)
-                && matches!(
-                    name,
-                    "Identity"
-                        | "IdentityL"
-                        | "Gamma"
-                        | "Gamma5"
-                        | "ProjM"
-                        | "ProjP"
-                        | "Sigma"
-                        | "C"
-                        | "Metric"
-                        | "PSlash"
-                        | "Epsilon"
-                        | "T"
-                        | "f"
-                        | "d"
-                        | "EpsilonBar"
-                        | "T6"
-                        | "K6"
-                        | "K6Bar"
-                )
-            {
+            if Self::is_model_symbol(symbol, name) && TENSOR_HEADS.contains(&name) {
                 residual = Some(self.unsupported_tensor(term));
             }
         });

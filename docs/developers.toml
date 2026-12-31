@@ -761,7 +761,7 @@ anchor = "pub struct Model {"
 # Reviewed 2026-12-27: version 2 also has role and loop_order of a vertex rule and kind of a coupling order, which
 # are compared when the model is built. The architecture records them; the serialization and fingerprints of
 # version 1 models are unchanged.
-digest = "40d9789e11927b9c261de042c4e5e9ad06c97a40"
+digest = "78ef6a0799421a24ccc18520335f46e8af0974b8"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
