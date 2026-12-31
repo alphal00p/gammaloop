@@ -41,7 +41,7 @@ use vakint::Vakint;
 use crate::debug_tags;
 use crate::graph::cuts::CutSet;
 use crate::graph::parse::string_utils::{ToOrderedSimple, dot_attr_value};
-use crate::graph::{FeynmanGraph, Graph, LMBext, LoopMomentumBasis};
+use crate::graph::{Graph, LMBext, LoopMomentumBasis};
 use crate::model::Model;
 use crate::settings::global::GenerationSettings;
 use crate::utils::{GS, W_};
@@ -177,6 +177,9 @@ impl Wood {
         model: &Model,
         settings: &GenerationSettings,
     ) -> Result<Self> {
+        if settings.uv.subtract_uv {
+            graph.ensure_loop_momenta_inside_regions()?;
+        }
         let subgraph = graph.integrated_lines();
         let mut spinneys = Vec::new();
 
@@ -1659,8 +1662,7 @@ impl Forests {
             );
             if retained_prefactor.is_none() {
                 let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
-                // The dummy lines and the vertices that no other line touches.
-                let loose = graph.numerator(&graph.full_filter(), &graph.no_dummy())?;
+                let loose = graph.loose_numerator()?;
                 retained_prefactor = Some(
                     (graph.global_prefactor.scoped_product()?.try_mul(&overall)?)
                         .try_mul(&loose.state.expr)?,

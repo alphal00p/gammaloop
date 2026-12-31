@@ -15,11 +15,12 @@ use linnet::half_edge::{
     },
 };
 use symbolica::{
-    atom::{Atom, AtomCore, Symbol},
+    atom::{Atom, AtomCore, AtomView, Symbol},
     domains::atom::AtomField,
     function,
     poly::series::Series,
 };
+use symbolica_utils::AtomPrintExt;
 use tracing::debug;
 
 use crate::debug_tags;
@@ -463,6 +464,46 @@ impl Graph {
         without: &S,
     ) -> Result<Numerator<AppliedFeynmanRule>> {
         Numerator::default().fill_in_reduced(self, region, without, false)
+    }
+
+    /// The numerators of the dummy lines and of the vertices that no other line touches. They are
+    /// factors of the graph, outside every operation of the UV forest.
+    pub(crate) fn loose_numerator(&self) -> Result<Numerator<AppliedFeynmanRule>> {
+        self.numerator(&self.full_filter(), &self.no_dummy())
+    }
+
+    /// Refuse a loop momentum in [`Self::loose_numerator`]: the degree of a region would not count
+    /// it, and no counterterm would contain it.
+    pub(crate) fn ensure_loop_momenta_inside_regions(&self) -> Result<()> {
+        let loop_edges: Vec<_> = self
+            .iter_loop_edges()
+            .map(|(_, edge, _)| Atom::num(edge.0))
+            .collect();
+        let mut found = None;
+        let loose = self.loose_numerator()?.state.expr;
+        loose.expression().visitor(&mut |view| {
+            if let AtomView::Fun(momentum) = view {
+                let symbol = momentum.get_symbol();
+                let of_a_loop_edge = || {
+                    let edge = momentum.iter().next();
+                    edge.is_some_and(|edge| loop_edges.iter().any(|e| e.as_view() == edge))
+                };
+                if symbol == GS.loop_mom
+                    || ([GS.emr_mom, GS.emr_vec].contains(&symbol) && of_a_loop_edge())
+                {
+                    found = Some(view.to_owned());
+                }
+            }
+            found.is_none()
+        });
+        match found {
+            None => Ok(()),
+            Some(momentum) => Err(eyre!(
+                "graph '{}': the loop momentum {} is in the numerator of a dummy line, or of a vertex that no propagator touches. UV subtraction supports it only in the numerators of the loop",
+                self.name,
+                momentum.to_bare_ordered_string()
+            )),
+        }
     }
 
     /// The loop-momentum basis, loop count and scalar `d`-dimensional

@@ -286,6 +286,73 @@ fn momentum_of_a_dummy_line_is_zero() -> Result<()> {
     Ok(())
 }
 
+/// A loop momentum in the numerator of a dummy line, or of a vertex without lines, is a factor of
+/// the integrand. No region of the UV forest contains it, so that UV subtraction refuses it.
+#[test]
+fn uv_subtraction_refuses_a_loop_momentum_outside_the_loops() -> Result<()> {
+    let refused = |error: color_eyre::Report, case: &str| {
+        let error = format!("{error:?}");
+        assert!(
+            error.contains("a dummy line, or of a vertex"),
+            "{case}: {error}"
+        );
+    };
+    let squares = [
+        "Q(2,spenso::mink(4,1))*Q(2,spenso::mink(4,1))",
+        "Q(2,spenso::cind(0))^2",
+        "Q(2,spenso::cind(1))^2",
+        "Q3(2,spenso::mink(4,1))*Q3(2,spenso::mink(4,1))",
+        "K(0,spenso::mink(4,1))*K(0,spenso::mink(4,1))",
+    ];
+    for square in squares {
+        for outside in ["a -> b [id=4 is_dummy=true", "e ["] {
+            let outside = format!("{outside} num=\"{square}\"];");
+            refused(poles(graph(BUBBLE, &outside)?).unwrap_err(), &outside);
+            if square.starts_with('K') {
+                continue; // A generation wants `Q`, with UV subtraction or without.
+            }
+            for integrated in [false, true] {
+                let mut settings = generation(true);
+                settings.uv.generate_integrated = integrated;
+                let result = amplitude(graph(BUBBLE, &outside)?, &settings, &runtime(MOMENTA)?);
+                refused(result.err().expect(&outside), &outside);
+            }
+            // Without UV subtraction, it is the same on a line of the loop.
+            let on_the_loop = BUBBLE.replace("id=3", &format!("id=3 num=\"{square}\""));
+            let value = |body: &str, outside: &str| {
+                let graph = graph(body, outside)?;
+                at(
+                    &mut amplitude(graph, &generation(false), &runtime(MOMENTA)?)?,
+                    &[K],
+                )
+            };
+            let expected = value(&on_the_loop, "")?;
+            assert_close(value(BUBBLE, &outside)?, expected, 1e-10, &outside);
+        }
+    }
+    Ok(())
+}
+
+/// Without the numerator, the triangle converges. With it, there is a pole, `-i/(16 pi^2 eps)`.
+#[test]
+fn a_loop_momentum_outside_a_convergent_loop_is_refused_too() -> Result<()> {
+    let triangle = |numerator: &str| {
+        format!(
+            "ext -> a [id=0]; b -> ext [id=1]; ext -> c [id=2]; a -> b [id=3 lmb_id=0 {numerator}];
+            b -> c [id=4]; c -> a [id=5];"
+        )
+    };
+    let square = "num=\"Q(3,spenso::mink(4,1))*Q(3,spenso::mink(4,1))\"";
+    let expected = parse!("-1i/(16*pi^2)") / Atom::var(GS.dim_epsilon);
+    let found = poles(graph(&triangle(square), "")?)?;
+    assert!((found.expression() - &expected).expand().is_zero());
+    for outside in ["a -> b [id=6 is_dummy=true", "e ["] {
+        let outside = format!("{outside} {square}];");
+        assert!(poles(graph(&triangle(""), &outside)?).is_err(), "{outside}");
+    }
+    Ok(())
+}
+
 /// The line `c -> a` has the propagator `1/(ENERGY^2 - 1)`, with a dummy line beside it or not.
 #[test]
 fn a_tree_line_beside_dummy_lines_keeps_its_propagator() -> Result<()> {
