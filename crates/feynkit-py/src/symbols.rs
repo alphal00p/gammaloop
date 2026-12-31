@@ -62,6 +62,19 @@ impl PySymbols {
         Atom::var(feynkit_graph::symbols::dimension()).into()
     }
 
+    /// Dimension of the hatted subspace of the Lorentz dimension in the BMHV scheme.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community import hepkit as hep
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> full, hat = hep.Symbols.dimension(), hep.Symbols.hat_dimension()
+    /// >>> hatted = Representation.mink(full).slice(4, hat)
+    #[staticmethod]
+    fn hat_dimension() -> PythonExpression {
+        Atom::var(feynkit_graph::symbols::hat_dimension()).into()
+    }
+
     /// Half-edge index family used to match external tensor slots.
     ///
     /// Examples

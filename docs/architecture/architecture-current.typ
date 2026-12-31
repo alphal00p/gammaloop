@@ -437,9 +437,8 @@ source identities. Graph numerator products and powers are not distributed by
 these scalar-normalization operations.
 
 Stored numerators can have slots in the barred and hatted subspaces of the Lorentz
-dimension, such as `mink(slice(dim, 0, 4), i)` and `mink(slice(dim, 4, dim - 4), i)`. They
-survive JSON and DOT and simplify in the BMHV scheme once the full slots are promoted to the
-full dimension of its `BmhvSpaces`, here `feynkit_graph::symbols::dimension()`. Hatted
+dimension, `feynkit_graph::symbols::lorentz_spaces()`. They survive JSON and DOT and simplify
+in the BMHV scheme once the full slots are promoted to `symbols::dimension()`. Hatted
 indices belong to `GammaScheme::Bmhv`; the other schemes apply their own rules to them, so
 an anticommuting `gamma5` also anticommutes with a hatted gamma.
 `FeynmanDiagram::refuse_split_indices` guards the steps without a value for them: numerical

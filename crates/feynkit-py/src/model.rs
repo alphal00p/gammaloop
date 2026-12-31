@@ -3534,7 +3534,9 @@ impl PyModel {
     /// Parse a diagram expression with this model's parameter and coupling names.
     ///
     /// Graph and tensor functions use the same short names as DOT input.
-    /// Bare ``dim`` and ``Nc`` resolve to ``gammalooprs::dim`` and ``spenso::Nc``.
+    /// Bare ``dim``, ``dim_hat`` and ``Nc`` resolve to ``gammalooprs::dim``,
+    /// ``gammalooprs::dim_hat`` and ``spenso::Nc``, unless the model has a parameter
+    /// or coupling of that name.
     /// Other unknown names use the calling module's Symbolica namespace, as in
     /// ``E(...)``. Explicit namespaces select the exact symbol.
     ///
