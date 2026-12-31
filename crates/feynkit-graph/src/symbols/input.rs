@@ -144,8 +144,9 @@ pub fn parse_expression(
 }
 
 /// Parse graph input like [`parse_expression`], keeping bare scalar names listed
-/// in `local_scalars` in `default_namespace` instead of resolving them as model
-/// parameters, built-in scalar constants, or chain placeholders.
+/// in `local_scalars` in `default_namespace` instead of resolving them as names of
+/// the model (parameters, couplings and the regulator), built-in scalar constants,
+/// or chain placeholders.
 ///
 /// ```
 /// use feynkit_graph::symbols;

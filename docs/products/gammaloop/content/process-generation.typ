@@ -165,18 +165,19 @@ with and without counterterm rules.
 
 A rule of role `ct_singular` has poles in the regulator $epsilon$. GammaLoop has no value for it and
 refuses its graphs, generated or imported, so a process with `CT==1` needs a model file without these
-rules, or `--veto-vertex-interactions` with their names. A restriction removes a finite counterterm
-with the value 0, but no rule of role `ct_singular`, because it has no value.
+rules, or `--veto-vertex-interactions` with their names. An import with a restriction drops the
+couplings with the value 0, and a rule when none remain, unless `--simplify-model=false`. A pole has
+no value, so it stays.
 
 A model file can state the scheme of its counterterms, `"regularization": {"scheme": "BMHV", ...}`.
 Then GammaLoop refuses to build an integrand for a graph with a counterterm if
 `global.generation.uv.subtract_uv` is `true`, the default, also for a graph without a loop. With
 `false` it builds the integrand, and nothing checks what its value is added to. `renormalize` and
 `evaluate` refuse such a graph in both cases. This holds for every `uv.lorentz_scheme` and every
-model, with $gamma_5$ or without: no setting is known to give the loop diagrams that the counterterms
-of the file belong to. Of the loops with $gamma_5$, the setting `bmhv` admits only one-loop
-insertions of non-singlet axial currents, and there it adds a finite renormalization of its own,
-which the counterterms of the file may already contain.
+model, with $gamma_5$ or without: the file gives too little information to establish a match to any
+of these settings. For analytically integrated UV subgraphs with $gamma_5$ or a chiral projector,
+`bmhv` accepts only one-loop insertions of a non-singlet axial current, and adds a finite axial
+renormalization, which the counterterms of the file may already contain.
 *If the file states no scheme, nothing checks that its finite counterterms belong to the subtraction
 that GammaLoop uses for the loop diagrams.*
 

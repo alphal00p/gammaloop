@@ -780,8 +780,9 @@ assert rules == ["V_CT", "V_POLE"]
   chosen, nor how the poles are subtracted, for example in MS or in MS-bar. Say this where you
   describe the file.
 - *Nothing checks whether the counterterms of a file fit the loop diagrams that they are added to.*
-  If the file states a scheme, GammaLoop refuses to subtract, renormalize or evaluate a graph with a
-  counterterm. If it states none, GammaLoop computes the finite counterterms as they are.
+  If the file states a scheme, GammaLoop refuses a graph with a counterterm where it subtracts,
+  renormalizes or evaluates a vacuum graph; an integrand without a subtraction is built. If it
+  states none, GammaLoop computes the finite counterterms as they are.
 - A coupling with a power of $epsilon$ other than 0 has no number: `Coupling.value` raises an error,
   and an evaluation leaves it out. Its diagrams keep the name of the coupling in their numerators.
   GammaLoop refuses them. `Coupling.laurent` has the terms, and `Model.regularization` the scheme and
