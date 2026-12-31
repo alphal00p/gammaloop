@@ -71,6 +71,7 @@ fn an_undeclared_name_is_refused() {
     let missing = "the file does not declare it";
     let form = "it is declared in another form";
     let built_in = "this built-in name has no value in this form";
+    let tensor = "a tensor or an index with this name cannot stand here";
     let conjugate = "only a parameter or a coupling can have this function of UFO";
     for (place, text, target, reason) in [
         (STRUCTURE, "lab(1)*Gamma(3,1,2)", "lab", missing),
@@ -79,16 +80,28 @@ fn an_undeclared_name_is_refused() {
         // The dimension, not the tensor of this name.
         (STRUCTURE, "(d-4)*Gamma(3,1,2)", "d", missing),
         // No tensors.
-        (STRUCTURE, "idx(1,3)*Gamma(3,1,2)", "idx", missing),
-        (STRUCTURE, "dummy(1)*Gamma(3,1,2)", "dummy", missing),
+        (STRUCTURE, "idx(1,3)*Gamma(3,1,2)", "idx", tensor),
+        (STRUCTURE, "dummy(1)*Gamma(3,1,2)", "dummy", tensor),
         (STRUCTURE, "Slash(1/ee)*Gamma(3,1,2)", "Slash", missing),
         (COLOR, "y", "y", missing),
+        // The tensors of the other kind of structure.
+        (STRUCTURE, "f(1,2,3)*Gamma(3,1,2)", "f", tensor),
+        (STRUCTURE, "Gamma(3,1,2)*T(3,mu,1)", "T", tensor),
+        (
+            STRUCTURE,
+            "Gamma(3,1,2)*EpsilonBar(1,2,3)",
+            "EpsilonBar",
+            tensor,
+        ),
+        (COLOR, "Metric(a,b)", "Metric", tensor),
+        (COLOR, "Identity(1,2)*Gamma5(1,2)", "Gamma5", tensor),
+        (COLOR, "Identity(1,2)*P(1,2)", "P", tensor),
         (COUPLING, "1𝑖*lab(ee)", "lab", missing),
         (COUPLING, "1𝑖*double(y)", "y", missing),
         // The argument of another entry.
         (COUPLING, "1𝑖*x", "x", missing),
         // A tensor has no place in a coupling.
-        (COUPLING, "1𝑖*ee*C(ee)", "C", missing),
+        (COUPLING, "1𝑖*ee*C(ee)", "C", tensor),
         (PARAMETER, "y*ee", "y", missing),
         (FUNCTION, "x*y", "y", missing),
         // Any name can stand in this namespace.

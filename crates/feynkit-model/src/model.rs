@@ -36,7 +36,7 @@ mod tex_label;
 
 pub use counterterm::{OrderKind, VertexRole};
 use format::{FIRST_VERSION, Written, unless_default};
-pub use names::TENSOR_HEADS;
+pub use names::{COLOR_TENSORS, LORENTZ_TENSORS};
 pub use parameter_print::ParameterMathMl;
 use tex_label::TexLabel;
 
@@ -1747,7 +1747,7 @@ impl Model {
     /// A file of version 2 declares the names in the expressions of its couplings, parameters and
     /// functions, and the scalar factors of its structures. Declared are the parameters, the
     /// functions with their arguments and the form factors, and in a function its own arguments.
-    /// The other factors of a structure are the tensors of [`TENSOR_HEADS`] and the momentum `P`. A
+    /// The other factors of a structure are the tensors of [`LORENTZ_TENSORS`] and the momentum `P`, or those of [`COLOR_TENSORS`]. A
     /// built-in name such as `pi` or `sqrt` needs no declaration, if it has a value there. The names
     /// of indices are free, and so are those in propagators and form factors.
     ///

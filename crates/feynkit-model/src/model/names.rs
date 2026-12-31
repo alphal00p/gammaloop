@@ -11,9 +11,8 @@ use super::format::FIRST_VERSION;
 use super::{Model, ModelDefinition, Parameter, parse_expression};
 use crate::{EntityKind, ModelError, ModelValidationError};
 
-/// The names of the tensors in the Lorentz and color structures of a model. The momentum `P` is not
-/// among them.
-pub const TENSOR_HEADS: [&str; 18] = [
+/// The names of the tensors in the Lorentz structures of a model. The momentum `P` is not among them.
+pub const LORENTZ_TENSORS: [&str; 11] = [
     "Identity",
     "IdentityL",
     "Gamma",
@@ -25,18 +24,32 @@ pub const TENSOR_HEADS: [&str; 18] = [
     "Metric",
     "PSlash",
     "Epsilon",
+];
+
+/// The names of the tensors in the color structures of a model.
+pub const COLOR_TENSORS: [&str; 9] = [
+    "Identity",
+    "Epsilon",
+    "EpsilonBar",
     "T",
     "f",
     "d",
-    "EpsilonBar",
     "T6",
     "K6",
     "K6Bar",
 ];
 
-/// Whether this name in a structure has indices or momenta as its arguments.
+/// Whether this name in a Lorentz structure has indices or momenta as its arguments.
+fn is_lorentz_tensor(name: &str) -> bool {
+    LORENTZ_TENSORS.contains(&name) || name == "P"
+}
+
+fn is_color_tensor(name: &str) -> bool {
+    COLOR_TENSORS.contains(&name)
+}
+
 fn is_tensor(name: &str) -> bool {
-    TENSOR_HEADS.contains(&name) || name == "P"
+    is_lorentz_tensor(name) || is_color_tensor(name)
 }
 
 /// Whether this name in a structure is that of a tensor or of an index.
@@ -165,6 +178,10 @@ fn has_value(symbol: Symbol, arguments: Option<usize>) -> bool {
     }
 }
 
+fn no_tensor(_: &str) -> bool {
+    false
+}
+
 /// How a name stands in an expression.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Form {
@@ -183,8 +200,9 @@ enum Form {
     Undefined,
 }
 
-/// The names in `expression`, without the built-in ones that have a value.
-fn names_in(expression: AtomView, tensors: bool) -> BTreeSet<(String, Form)> {
+/// The names in `expression`, without the built-in ones that have a value and without those of the
+/// `tensors` that it can have.
+fn names_in(expression: AtomView, tensors: fn(&str) -> bool) -> BTreeSet<(String, Form)> {
     let mut names = BTreeSet::new();
     expression.visitor(&mut |atom| {
         let (symbol, arguments) = match atom {
@@ -205,10 +223,9 @@ fn names_in(expression: AtomView, tensors: bool) -> BTreeSet<(String, Form)> {
         };
         let name = bare(symbol.get_name());
         if let AtomView::Fun(tensor) = atom
-            && tensors
-            && is_tensor(name)
+            && tensors(name)
         {
-            let below = tensor.iter().flat_map(|index| names_in(index, false));
+            let below = tensor.iter().flat_map(|index| names_in(index, no_tensor));
             names.extend(below.map(|(name, form)| match form {
                 Form::Variable | Form::Call(_) | Form::BuiltIn => (name, Form::Index),
                 _ => (name, form),
@@ -257,20 +274,20 @@ fn names_in_fixed(
 ) -> BTreeSet<(String, Form)> {
     let list = match (function.get_stripped_name(), position) {
         ("root", 0) => {
-            let mut names = names_in(argument, false);
+            let mut names = names_in(argument, no_tensor);
             names.remove(&("symbolica::ξ".to_owned(), Form::BuiltIn));
             return names;
         }
         ("hpl_at_sixth_root", 0) => "symbolica::hpl_indices",
         ("gpl_at_one", 0) => "symbolica::gpl_letters",
-        _ => return names_in(argument, false),
+        _ => return names_in(argument, no_tensor),
     };
     match argument {
         AtomView::Fun(call) if call.get_symbol().get_name() == list => {
-            call.iter().flat_map(|it| names_in(it, false)).collect()
+            call.iter().flat_map(|it| names_in(it, no_tensor)).collect()
         }
         _ => {
-            let mut names = names_in(argument, false);
+            let mut names = names_in(argument, no_tensor);
             names.insert((function.get_name().to_owned(), Form::BuiltIn));
             names
         }
@@ -419,9 +436,14 @@ impl Model {
         };
         for (kind, entry, field, expression) in expressions {
             let (kind, field) = (*kind, *field);
-            let tensors = matches!(kind, LorentzStructure | VertexRule | Propagator);
+            let tensors = match kind {
+                LorentzStructure => is_lorentz_tensor,
+                VertexRule => is_color_tensor,
+                Propagator => is_tensor,
+                _ => no_tensor,
+            };
             let mut found = None;
-            if tensors {
+            if matches!(kind, LorentzStructure | VertexRule | Propagator) {
                 expression.visitor(&mut |atom| {
                     if let AtomView::Fun(function) = atom {
                         let symbol = function.get_symbol();
@@ -498,6 +520,9 @@ impl Model {
                     _ if target == CONJUGATE => {
                         "only a parameter or a coupling can have this function of UFO, with one \
                          argument: write `conj(...)`"
+                    }
+                    Form::Call(_) if is_indexed(&target) => {
+                        "a tensor or an index with this name cannot stand here"
                     }
                     _ => "the file does not declare it: declare it, or correct it",
                 };
