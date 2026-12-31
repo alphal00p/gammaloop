@@ -52,21 +52,30 @@
   zigzag as _impl-zigzag,
 )
 
-/// Sample points and tangent directions at arc distances, clamped to the path.
-/// Uses the same prefix trimming as trim; empty paths return none per sample.
-/// Tangents are not normalized. `format: "cbor"` retains the encoded records
-/// for transport to another native geometry operation. -> array | bytes
+/// Samples the point and tangent at each arc distance along a path.
+///
+/// Distances are clamped to the path, using the same prefix trim as `trim`.
+/// Tangents are unnormalized. An empty path gives you `none`
+/// for every distance.
+///
+/// - `"array"` returns the decoded records.
+/// - `"cbor"` keeps the records encoded for another native geometry operation.
+/// -> array | bytes
 #let frames(path, distances, accuracy: 0.001, format: "array") = _impl-frames(
   path, distances, accuracy: accuracy, format: format,
 )
 
-/// Sample overlapping points in equal arc-length regions across cubic parts.
-/// Hidden parts contribute length but produce no points. Both endpoints of
-/// every trimmed cubic are retained, including shared endpoints. -> array
+/// Samples the visible portions of a path in equal arc-length regions.
+/// Each region can overlap several cubic parts.
+///
+/// Hidden parts count toward the length but contribute no points.
+/// Each trimmed cubic includes both endpoints, so adjacent samples can
+/// share a point.
+/// -> array
 #let region-samples(
   /// Parts with cubic `segments` and a boolean `visible` field. -> array
   parts,
-  /// Number of equal arc-length regions. -> int
+  /// How many regions to sample. With `4`, each covers a quarter of the total length. -> int
   regions: 4,
   /// Coordinate scale applied before the maximum sampling step. -> int | float
   unit: 1,
@@ -76,7 +85,7 @@
   accuracy: 0.001,
 ) = _impl-region-samples(parts, regions: regions, unit: unit, step: step, accuracy: accuracy)
 
-/// Build a numeric point tuple.
+/// Returns the numeric point `(x, y)`.
 /// -> array
 #let point(
   /// X coordinate. -> int | float
@@ -85,37 +94,48 @@
   y,
 ) = _impl-point(x, y)
 
-/// Default geometry options for derived path layers.
+/// The default geometry options for `layer`. You can override individual
+/// entries and pass the dictionary to `layer` with the spread operator.
 /// -> dictionary
 #let layer-defaults = _impl-layer-defaults
 
-/// A smooth sinusoidal path pattern.
+/// Builds one smooth sine wave for `pattern`.
 /// -> dictionary
 #let wave(
   /// Number of samples used to approximate one wave period. -> int
   samples-per-period: 16,
 ) = _impl-wave(samples-per-period: samples-per-period)
 
-/// A straight-segment triangular path pattern.
+/// Builds a triangular wave with straight sides and sharp corners.
 /// -> dictionary
 #let zigzag() = _impl-zigzag()
 
-/// A smooth coil path pattern.
+/// Builds a smooth coil for `pattern`.
+///
+/// For a repeating coil, use `kurvst.coil()`. To fit the turns to a particular
+/// path, pass its length as `fit-length`.
 /// -> dictionary
 #let coil(
   /// Number of samples used to approximate one coil period. -> int
   samples-per-period: 16,
-  /// Horizontal scale of the coil before it is mapped onto a path. -> int | float
+  /// How far each turn reaches along the tangent. Use a finite, nonnegative
+  /// value when fitting. -> int | float
   longitudinal-scale: 1.25,
-  /// Fit a complete coil between inward-facing natural endpoints, without tapering.
-  /// A positive path length fits half-integer periods using `wavelength` as nominal
-  /// spacing. Apply once with a pattern `wavelength` equal to `fit-length`, `phase: 0`,
-  /// and `samples-per-period` equal to the returned `points.len() - 1`.
+  /// How to finish the coil.
+  ///
+  /// - With `none` the coil repeats and tapers at anchored ends.
+  /// - A positive, finite length fits a half-integer number of periods
+  ///   with inward-facing ends and no taper.
+  ///
+  /// Apply the fitted pattern once with `wavelength` equal to `fit-length`,
+  /// `phase: 0`, and `samples-per-period` equal to `coil.points.len() - 1`,
+  /// where `coil` is the returned dictionary.
   /// -> none | int | float
   fit-length: none,
-  /// Amplitude used for longitudinal fitting; pass the same amplitude to pattern. -> int | float
+  /// The finite amplitude used to fit the turns along the path. Pass the
+  /// same value to `pattern`. -> int | float
   amplitude: 0.1,
-  /// Requested coil spacing when fit-length is set. -> int | float
+  /// The desired spacing when fitting. It must be positive and finite. -> int | float
   wavelength: 1.0,
 ) = {
   _impl-coil(
@@ -127,32 +147,33 @@
   )
 }
 
-/// Return `from` moved toward `toward` by `distance`.
+/// Moves a point by the given distance in the direction of a target.
+/// The point stops at the target. Coincident points stay put.
 /// -> array
 #let outset-point(
   /// Point to move. -> array
   from,
-  /// Target point that defines the direction. -> array
+  /// The point to move toward. -> array
   toward,
   /// Distance to move from `from` toward `toward`. -> int | float
   distance: 0,
 ) = _impl-outset-point(from, toward, distance: distance)
 
-/// Build a `move` path element.
+/// Starts a new subpath with a `move` element.
 /// -> dictionary
 #let move-to(
   /// New current point and subpath start. -> array
   start,
 ) = _impl-move-to(start)
 
-/// Build a `line` path element.
+/// Builds a `line` element from the current point to `end`.
 /// -> dictionary
 #let line-to(
   /// Line endpoint. -> array
   end,
 ) = _impl-line-to(end)
 
-/// Build a `quad` path element.
+/// Builds a `quad` element from the current point using one control point.
 /// -> dictionary
 #let quad-to(
   /// Quadratic control point. -> array
@@ -161,7 +182,7 @@
   end,
 ) = _impl-quad-to(control, end)
 
-/// Build a `cubic` path element.
+/// Builds a `cubic` element from the current point using two control points.
 /// -> dictionary
 #let cubic-to(
   /// Cubic control point near the start point. -> array
@@ -172,28 +193,40 @@
   end,
 ) = _impl-cubic-to(control-start, control-end, end)
 
-/// Build a `close` path element.
+/// Builds a `close` element that returns to the start of the subpath.
 /// -> dictionary
 #let close(
   /// Native Typst curve close mode. -> string
   mode: "straight",
 ) = _impl-close(mode: mode)
 
-/// Build a path dictionary from an existing element array.
+/// Builds a path dictionary from an array of drawing commands.
 /// -> dictionary
 #let from-elements(
   /// Array of Kurvst path elements. -> array
   elements,
 ) = _impl-from-elements(elements)
 
-/// Build a path dictionary from path fragments or elements.
+/// Joins fragments and elements into a single path dictionary.
+///
+/// ```example
+/// #let path = kurvst.path(
+///   kurvst.line((0, 0), (1, 0)),
+///   kurvst.quad((1, 0), (2, 1), (3, 0)),
+/// )
+/// #kurvst.to-native(path, unit: 1cm)
+/// ```
+///
+/// The fragments meet at `(1, 0)`, so Kurvst skips the second `move`.
+/// If you start elsewhere, you get a new subpath.
 /// -> dictionary
 #let path(
   /// Path fragments, path elements, or element arrays to concatenate. -> any
   ..parts,
 ) = _impl-path(..parts)
 
-/// Return a path with additional fragments or elements appended.
+/// Adds fragments or elements to a path and returns the extended path.
+/// The same rules for joining fragments apply as in `path`.
 /// -> dictionary
 #let append(
   /// Base Kurvst path dictionary. -> dictionary
@@ -202,7 +235,7 @@
   ..parts,
 ) = _impl-append(path, ..parts)
 
-/// Build a straight-line path fragment.
+/// Builds a straight path from `start` to `end`.
 /// -> dictionary
 #let line(
   /// Start point. -> array
@@ -211,7 +244,7 @@
   end,
 ) = _impl-line(start, end)
 
-/// Build a quadratic path fragment.
+/// Builds a quadratic Bézier path with one control point.
 /// -> dictionary
 #let quad(
   /// Start point. -> array
@@ -222,7 +255,7 @@
   end,
 ) = _impl-quad(start, control, end)
 
-/// Build a cubic path fragment.
+/// Builds a cubic Bézier path with two control points.
 /// -> dictionary
 #let cubic(
   /// Start point. -> array
@@ -235,7 +268,8 @@
   end,
 ) = _impl-cubic(start, control-start, control-end, end)
 
-/// Build a circular arc path fragment from cubic segments.
+/// Approximates a circular arc with cubic segments of at most 90° each.
+/// For a semicircle, try `kurvst.arc((0, 0), 1, 0deg, 180deg)`.
 /// -> dictionary
 #let arc(
   /// Arc center. -> array
@@ -244,18 +278,18 @@
   radius,
   /// Start angle, measured counterclockwise from the positive x axis. -> angle
   start,
-  /// Stop angle; `stop < start` runs clockwise. -> angle
+  /// End angle. Use `stop < start` to go clockwise. -> angle
   stop,
 ) = _impl-arc(center, radius, start, stop)
 
-/// Build a path fragment from a cubic segment dictionary.
+/// Turns a cubic segment dictionary into a path you can trim or draw.
 /// -> dictionary
 #let from-cubic(
   /// Segment with `start`, `control-start`, `control-end`, and `end`. -> dictionary
   segment,
 ) = _impl-from-cubic(segment)
 
-/// Build a cubic segment dictionary for a straight line.
+/// Represents a straight line as a cubic segment dictionary.
 /// -> dictionary
 #let line-segment(
   /// Start point. -> array
@@ -264,21 +298,23 @@
   end,
 ) = _impl-line-segment(start, end)
 
-/// Return the command elements that make up a Kurvst path.
+/// Returns the path's drawing commands in order.
 /// -> array
 #let elements(
   /// Kurvst path dictionary to inspect. -> dictionary
   path,
 ) = _impl-elements(path)
 
-/// Return the points visited by a Kurvst path's command stream.
+/// Returns the points the path visits, including moves and closing points.
+/// Control points stay out of the list.
 /// -> array
 #let points(
   /// Kurvst path dictionary to inspect. -> dictionary
   path,
 ) = _impl-points(path)
 
-/// Evaluate a cubic segment at parameter `t`.
+/// Evaluates a cubic Bézier segment at `t`.
+/// With `0` you get its start point and with `1` its endpoint.
 /// -> array
 #let cubic-point(
   /// Segment with `start`, `control-start`, `control-end`, and `end`. -> dictionary
@@ -287,7 +323,8 @@
   t,
 ) = _impl-cubic-point(segment, t)
 
-/// Evaluate the tangent of a cubic segment at parameter `t`.
+/// Evaluates the tangent vector of a cubic segment at `t`.
+/// The vector is unnormalized.
 /// -> array
 #let cubic-tangent(
   /// Segment with `start`, `control-start`, `control-end`, and `end`. -> dictionary
@@ -296,23 +333,27 @@
   t,
 ) = _impl-cubic-tangent(segment, t)
 
-/// Return drawable cubic segments for any Kurvst path dictionary.
+/// Returns the drawable parts of a path as cubic segment dictionaries.
 /// -> array
 #let segments(
   /// Kurvst path dictionary to convert. -> dictionary
   path,
 ) = _impl-segments(path)
 
-/// Compute the arc length of a path dictionary.
+/// Measures the distance along a path.
 /// -> int | float
 #let length(
   /// Kurvst path dictionary to measure. -> dictionary
   path,
-  /// Arc-length approximation accuracy passed to the Rust geometry engine. -> float
+  /// Tolerance for arc lengths in the Rust geometry engine. -> float
   accuracy: 0.001,
 ) = _impl-length(path, accuracy: accuracy)
 
-/// Find transverse crossings between two paths, sorted by arc distance along the first path.
+/// Finds transverse crossings in order of increasing distance along `a`.
+///
+/// Each crossing gives you `point`, the arc distances `distance-a` and
+/// `distance-b`, segment indices `segment-a` and `segment-b`, and local
+/// parameters `t-a` and `t-b`. Tangencies and path endpoints are skipped.
 /// -> array
 #let intersections(
   /// First Kurvst path dictionary. -> dictionary
@@ -323,7 +364,11 @@
   accuracy: 0.001,
 ) = _impl-intersections(a, b, accuracy: accuracy)
 
-/// Resolve a fixed and relative visible path length.
+/// Chooses a visible length from a fixed distance and a fraction of the path.
+///
+/// For example, `kurvst.resolve-length(10, length: 6, ratio: 0.5)` returns
+/// `5`. With a named method, a single positive target wins by itself, and
+/// no positive targets give `none`.
 /// -> none | int | float
 #let resolve-length(
   /// Full base path arc length. -> int | float
@@ -332,7 +377,18 @@
   length: none,
   /// Relative target length as a fraction of `base-length`. -> none | int | float
   ratio: none,
-  /// Resolution strategy for fixed and relative targets. -> string | function
+  /// How to choose between two positive targets.
+  ///
+  /// - `"min"` or `"shorter"` takes the shorter distance.
+  /// - `"max"` or `"longer"` takes the longer distance.
+  /// - `"length"` or `"fixed"` takes the fixed distance.
+  /// - `"ratio"` or `"relative"` takes the relative distance.
+  /// - `"none"` or `"full"` returns `none`.
+  ///
+  /// You can also supply a function. It receives one dictionary with
+  /// `base-length`, `length`, and `ratio`, even if a target is missing.
+  /// Here `ratio` is already a distance. Missing or nonpositive targets
+  /// appear as `none`. -> string | function
   method: "min",
 ) = {
   _impl-resolve-length(
@@ -343,7 +399,8 @@
   )
 }
 
-/// Compute the symmetric trim needed to center a shorter path layer.
+/// Computes how much more to trim from each end to center a shorter layer.
+/// If the target already covers the available length, the result is `0`.
 /// -> int | float
 #let center-outset(
   /// Full base path arc length. -> int | float
@@ -352,7 +409,7 @@
   length: none,
   /// Relative target visible length as a fraction of `base-length`. -> none | int | float
   ratio: none,
-  /// Resolution strategy for fixed and relative targets. -> string | function
+  /// How to combine `length` and `ratio`. See `method` in `resolve-length`. -> string | function
   resolve-length: "min",
   /// Already-applied trim at the start of the path. -> int | float
   start-outset: 0,
@@ -367,7 +424,15 @@
   end-outset: end-outset,
 )
 
-/// Trim a path by arc length from each end.
+/// Trims a path by distance along the curve from either or both ends.
+///
+/// ```example
+/// #let path = kurvst.line((0, 0), (3, 0))
+/// #let part = kurvst.trim(path, start-outset: 1)
+/// #kurvst.length(part)
+/// ```
+///
+/// Here we remove one unit at the start and leave the end in place.
 /// -> dictionary
 #let trim(
   /// Kurvst path dictionary to trim. -> dictionary
@@ -376,7 +441,7 @@
   start-outset: 0,
   /// Arc length removed from the end. -> int | float
   end-outset: 0,
-  /// Arc-length approximation accuracy passed to the Rust geometry engine. -> float
+  /// Tolerance for arc lengths in the Rust geometry engine. -> float
   accuracy: 0.001,
 ) = {
   _impl-trim(
@@ -387,7 +452,8 @@
   )
 }
 
-/// Construct a cubic Hobby path through three points.
+/// Fits a smooth, open Hobby curve through three points.
+/// Its two cubic segments meet at `through`.
 /// -> dictionary
 #let hobby-through(
   /// Start point. -> array
@@ -398,56 +464,74 @@
   end,
   /// Hobby curl/tension parameter. -> float
   omega: 1.0,
-  /// Geometry approximation accuracy passed to the Rust geometry engine. -> float
+  /// How closely the Rust geometry engine approximates the curve. -> float
   accuracy: 0.001,
 ) = {
   _impl-hobby-through(start, through, end, omega: omega, accuracy: accuracy)
 }
 
-/// Construct a Hobby spline through an arbitrary point sequence.
+/// Fits an open Hobby spline through the points in the order you give them.
 /// -> dictionary
 #let hobby-spline(
   /// Two or more points for the open spline to pass through. -> array
   points,
   /// Hobby curl/tension parameter. -> float
   omega: 1.0,
-  /// Geometry approximation accuracy passed to the Rust geometry engine. -> float
+  /// How closely the Rust geometry engine approximates the curve. -> float
   accuracy: 0.001,
 ) = {
   _impl-hobby-spline(points, omega: omega, accuracy: accuracy)
 }
 
-/// Apply a repeated path pattern to a base path.
+/// Repeats a pattern along a path, keeping its phase across segment boundaries.
+///
+/// ```example
+/// #let path = kurvst.line((0, 0), (3, 0))
+/// #let wave = kurvst.pattern(
+///   path, wavelength: 0.5,
+/// )
+/// #kurvst.to-native(wave, unit: 1cm)
+/// ```
+///
+/// With a wavelength of `0.5`, six periods fit along this three-unit line.
 /// -> dictionary
 #let pattern(
   /// Base Kurvst path dictionary. -> dictionary
   path,
-  /// Pattern dictionary or built-in pattern name. -> string | dictionary
+  /// What to repeat along the path. You can pass
+  ///
+  /// - a name such as `"wave"`, `"zigzag"`, or `"coil"`,
+  /// - a pattern dictionary from `wave`, `zigzag`, or `coil`,
+  /// - your own `kind: "points"` dictionary with `"linear"` or `"smooth"`
+  ///   interpolation, or
+  /// - a `kind: "fitted-coil"` dictionary for native fitting. -> string | dictionary
   pattern: "wave",
   /// Normal amplitude of the pattern in path units. -> int | float
   amplitude: 0.1,
-  /// Arc length of one pattern period. -> int | float
+  /// Distance along the base path covered by one period. -> int | float
   wavelength: 1.0,
   /// Initial phase offset in radians. -> int | float
   phase: 0,
-  /// Samples per period for string-resolved patterns and smooth point-pattern mapping. -> int
+  /// Samples per period for built-in names and smooth point patterns. -> int
   samples-per-period: 16,
-  /// Longitudinal scale used when resolving the built-in coil pattern. -> int | float
+  /// How far the turns reach along the path when you pass `"coil"`. -> int | float
   coil-longitudinal-scale: 1.25,
   /// Force the generated path to start on the base path. -> bool
   anchor-start: true,
   /// Force the generated path to end on the base path. -> bool
   anchor-end: true,
-  /// Initial slope of an anchored taper envelope, from 0 to 3. Zero keeps
-  /// tangential ends; positive values allow angled ends when the pattern's
-  /// lateral offset is nonzero at its endpoint phase. This is not an angle.
-  /// Ignored for unanchored ends and patterns without endpoint ramping, including fitted coils. -> int | float
+  /// The initial slope of the taper at an anchored end, from `0` to `3`.
+  /// With `0` the pattern leaves the path tangentially. A positive slope
+  /// can give an angled end if the lateral offset at that phase is nonzero.
+  /// The slope doesn't specify an angle. It has no effect on unanchored
+  /// ends or patterns without a ramp, including fitted coils. -> int | float
   endpoint-slope: 0,
-  /// Carrier arc distances at which to split the finished pattern into parts.
-  /// Sorted and clamped to the carrier length; repeated cuts keep empty parts.
-  /// The full path is unchanged. -> array
+  /// Finite distances along the base path at which to cut the finished
+  /// pattern. For example, `(1, 2)` gives you three drawable `parts` and
+  /// leaves the full `path` intact. Kurvst sorts the cuts and clamps them
+  /// to the path. Duplicate cuts and endpoint cuts keep empty parts. -> array
   split-at: (),
-  /// Geometry approximation accuracy passed to the Rust geometry engine. -> float
+  /// How closely the Rust geometry engine approximates the curve. -> float
   accuracy: 0.001,
 ) = _impl-pattern(
   path,
@@ -464,8 +548,9 @@
   accuracy: accuracy,
 )
 
-/// Generate and draw a patterned path through CeTZ.
-/// Geometry options are the same as pattern; drawing styles are kept separate.
+/// Draws a pattern directly on a CeTZ canvas.
+/// Pass geometry options as you would to `pattern` and put the drawing
+/// options in `style`.
 /// -> array
 #let pattern-to-cetz(
   /// Base Kurvst path dictionary. -> dictionary
@@ -474,24 +559,25 @@
   unit: 1,
   /// CeTZ drawing style. -> dictionary
   style: (:),
-  /// Geometry options accepted by pattern. -> arguments
+  /// Named options for `pattern`. -> arguments
   ..options,
 ) = _impl-pattern-to-cetz(path, unit: unit, style: style, ..options.named())
 
-/// Generate a parallel path for a path.
+/// Fits a parallel path at a fixed normal distance, then trims its ends.
 /// -> dictionary
 #let parallel(
   /// Base Kurvst path dictionary. -> dictionary
   path,
-  /// Signed normal offset distance. -> int | float
+  /// Signed distance along the normal. Positive values go left as you
+  /// follow the path and negative values go right. -> int | float
   distance: 0,
   /// Arc length removed from the start of the offset path. -> int | float
   start-outset: 0,
   /// Arc length removed from the end of the offset path. -> int | float
   end-outset: 0,
-  /// Geometry approximation accuracy passed to the Rust geometry engine. -> float
+  /// How closely the Rust geometry engine approximates the curve. -> float
   accuracy: 0.001,
-  /// Let Kurbo simplify/optimize the fitted path. -> bool
+  /// Whether Kurbo should simplify the fitted path. -> bool
   optimize: true,
 ) = {
   _impl-parallel(
@@ -504,22 +590,24 @@
   )
 }
 
-/// Expand a stroked path into a closed outline that can be filled.
+/// Turns a stroke into a closed outline you can fill.
+/// An open subpath gives you one contour. A closed one gives you an outer
+/// and an inner contour for the default non-zero fill rule.
 /// -> dictionary
 #let outline(
   /// Kurvst path dictionary to stroke. -> dictionary
   path,
   /// Stroke width in path units. -> int | float
   width: 0.1,
-  /// Corner join: `"miter"`, `"round"`, or `"bevel"`. -> string
+  /// How corners meet. Choose `"miter"`, `"round"`, or `"bevel"`. -> string
   join: "miter",
-  /// Miter length limit as a multiple of the width; longer miters are beveled. -> int | float
+  /// Maximum miter length in stroke widths. Longer miters become bevels. -> int | float
   miter-limit: 4,
-  /// End cap for both ends: `"butt"`, `"square"`, or `"round"`. -> string
+  /// How to finish both ends. Choose `"butt"`, `"square"`, or `"round"`. -> string
   cap: "butt",
-  /// Cap at each subpath start; `auto` uses `cap`. -> auto | string
+  /// Cap at the start of each subpath. With `auto`, this follows `cap`. -> auto | string
   start-cap: auto,
-  /// Cap at each subpath end; `auto` uses `cap`. -> auto | string
+  /// Cap at the end of each subpath. With `auto`, this follows `cap`. -> auto | string
   end-cap: auto,
   /// Curve fitting tolerance passed to the Rust geometry engine. -> float
   accuracy: 0.001,
@@ -534,32 +622,36 @@
   accuracy: accuracy,
 )
 
-/// Build a derived visible path layer.
-/// Returns drawable geometry and `offset`, the resolved signed offset before
-/// trimming. Reuse that value to apply the same side choice to path fragments.
+/// Offsets a path, then shortens and shifts the visible section.
+///
+/// The returned path includes the signed `offset` chosen before trimming,
+/// even for an empty result. Reuse it with `side-point: none` to keep
+/// fragments on the same side of the original path.
 /// -> dictionary
 #let layer(
   /// Base Kurvst path dictionary. -> dictionary
   path,
-  /// Signed normal offset distance. -> int | float
+  /// Signed distance along the normal. Positive values go left as you
+  /// follow the path and negative values go right. -> int | float
   offset: 0,
   /// Fixed target visible length. -> none | int | float
   length: none,
-  /// Relative target visible length as a fraction of the full offset path length. -> none | int | float
+  /// Fraction of the full offset path to keep. -> none | int | float
   ratio: none,
-  /// Resolution strategy for fixed and relative targets. -> string | function
+  /// How to combine `length` and `ratio`. See `method` in `resolve-length`. -> string | function
   resolve-length: "min",
-  /// Arc-length displacement on the offset path; positive moves toward its end. -> int | float
+  /// How far to slide the layer along the offset path. Positive values
+  /// move it toward the end, up to the outsets. -> int | float
   shift: 0,
   /// Arc length removed from the start. -> int | float
   start-outset: 0,
   /// Arc length removed from the end. -> int | float
   end-outset: 0,
-  /// Optional point used to choose the sign of `offset`. -> none | array
+  /// A point on the original path's desired side. It sets the sign of `offset`. -> none | array
   side-point: none,
-  /// Geometry approximation accuracy passed to the Rust geometry engine. -> float
+  /// How closely the Rust geometry engine approximates the curve. -> float
   accuracy: 0.001,
-  /// Let Kurbo simplify/optimize fitted parallel paths. -> bool
+  /// Whether Kurbo should simplify fitted parallel paths. -> bool
   optimize: true,
 ) = _impl-layer(
   path,
@@ -575,26 +667,22 @@
   optimize: optimize,
 )
 
-/// Build several shifted layers with one carrier preparation.
-/// Each result contains the normal layer `path` dictionary and its drawable
-/// cubic `segments`. Length resolution and offsetting match @layer.
-/// `format: "cbor"` returns encoded native layers and footprint paths with
-/// count, nonzero, supported, all-single and shared offset metadata. Native
-/// layer paths omit the shared offset field. `unit` affects footprint geometry
-/// only: single-segment Beziers retain unit 1, matching the drawing owner.
+/// Builds several shifted layers from one path, preparing the carrier once.
+/// Offset and length work just as in @layer.
 /// -> array | dictionary
 #let layers(
   /// Base Kurvst path dictionary. -> dictionary
   path,
   /// Arc-length displacements, clamped as in @layer. -> array
   shifts,
-  /// Signed normal offset distance. -> int | float
+  /// Signed distance along the normal. Positive values go left as you
+  /// follow the path and negative values go right. -> int | float
   offset: 0,
   /// Fixed target visible length. -> none | int | float
   length: none,
   /// Relative target visible length. -> none | int | float
   ratio: none,
-  /// Resolution strategy for fixed and relative targets. -> string | function
+  /// How to combine `length` and `ratio`. See `method` in `resolve-length`. -> string | function
   resolve-length: "min",
   /// Arc length removed from the start. -> int | float
   start-outset: 0,
@@ -606,9 +694,16 @@
   accuracy: 0.001,
   /// Optimize fitted parallel paths. -> bool
   optimize: true,
-  /// Return decoded layers or an opaque geometry packet. -> string
+  /// Which results to return.
+  ///
+  /// - `"array"` gives you each layer's `path` dictionary and drawable
+  ///   cubic `segments`.
+  /// - `"cbor"` gives you encoded native `layers` and `footprints`, together
+  ///   with `count`, `nonzero`, `supported`, `all-single`, and the shared
+  ///   `offset`. The encoded paths omit that shared field. -> string
   format: "array",
-  /// Numeric scale for multi-segment footprint paths. -> int | float
+  /// Scale for multi-segment footprints only. Single-segment Bézier
+  /// footprints keep a scale of `1` to match the drawing. -> int | float
   unit: 1,
 ) = _impl-layers(
   path, shifts, offset: offset, length: length, ratio: ratio,
@@ -617,38 +712,44 @@
   optimize: optimize, format: format, unit: unit,
 )
 
-/// Emit a Kurvst path as native Typst `curve` content.
+/// Draws a path as a native Typst `curve`, with positive y pointing down.
 /// -> content
 #let to-native(
   /// Kurvst path dictionary to emit. -> dictionary
   path,
-  /// Coordinate multiplier for emitted Typst curve points. -> int | float | length | ratio
+  /// Scale for the coordinates. With `1cm`, `(2, 0)` lies 2 cm to the
+  /// right of the origin. -> int | float | length | ratio
   unit: 1,
   /// Native `curve` style arguments. -> any
   ..style,
 ) = _impl-to-native(path, unit: unit, ..style)
 
-/// Emit a Kurvst path as CeTZ path data.
+/// Converts a path to CeTZ subpaths of the form `(origin, closed, segments)`.
+/// A line is `("l", end)` and a cubic is
+/// `("c", control-start, control-end, end)`.
 /// -> array
 #let to-cetz-data(
   /// Kurvst path dictionary to convert. -> dictionary
   path,
-  /// Coordinate multiplier for emitted CeTZ points. -> int | float | length | ratio
+  /// Scale for the coordinates passed to CeTZ. -> int | float | length | ratio
   unit: 1,
 ) = _impl-to-cetz-data(path, unit: unit)
 
-/// Draw a path dictionary through CeTZ.
+/// Draws a path inside a CeTZ canvas. Pass options such as
+/// `stroke: blue + 1pt` directly to this function.
 /// -> content
 #let to-cetz(
   /// Kurvst path dictionary to draw. -> dictionary
   path,
-  /// Coordinate multiplier for emitted CeTZ points. -> int | float | length | ratio
+  /// Scale for the coordinates passed to CeTZ. -> int | float | length | ratio
   unit: 1,
   /// CeTZ draw style arguments forwarded to `merge-path`. -> any
   ..style,
 ) = _impl-to-cetz(path, unit: unit, ..style)
 
-/// Split a path through a point sequence into per-span paths.
+/// Fits a Hobby spline and returns one path for each consecutive pair of
+/// points. The result contains the original `curve` and its `parts`.
+/// Only the first and last ends are trimmed.
 /// -> dictionary
 #let split-through(
   /// Two or more points for the curve to pass through. -> array
@@ -659,7 +760,7 @@
   start-outset: 0,
   /// Arc length removed from the last span end. -> int | float
   end-outset: 0,
-  /// Geometry approximation accuracy passed to the Rust geometry engine. -> float
+  /// How closely the Rust geometry engine approximates the curve. -> float
   accuracy: 0.001,
 ) = {
   _impl-split-through(

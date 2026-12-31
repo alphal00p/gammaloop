@@ -715,12 +715,12 @@
 
 #let _inspect(engine, expression) = cbor(engine.plugin.inspect(_payload(engine, expression)))
 
-/// Create an independent Tydenso API.
+/// Creates an independent set of Tydenso functions.
 ///
-/// The returned dictionary contains tensor constructors, document-side math
-/// rendering, CBOR inspection, and Idenso transformations. Use a custom `source` only when
-/// developing another compatible plugin; ordinary documents can use the
-/// imported top-level functions.
+/// Most documents can use the imported functions directly. Call `init`
+/// when you want your own defaults or you're developing a compatible plugin.
+/// The dictionary includes tensor constructors, Typst math rendering,
+/// CBOR inspection, and Idenso transformations.
 ///
 /// ```example
 /// #let tensors = init()
@@ -734,15 +734,17 @@
   /// Default namespace for symbols parsed from Typst math.
   /// -> str
   namespace: "spenso",
-  /// WebAssembly plugin path or uncompressed module bytes. `none` selects the
-  /// bundled compressed Tydenso engine.
+  /// Which engine to load.
+  ///
+  /// - `none` loads the bundled, compressed WebAssembly engine.
+  /// - A string gives the path to a compatible plugin.
+  /// - Bytes supply the uncompressed module directly.
   /// -> str | bytes | none
   source: none,
   /// Parser grammar used by `math` unless it receives an explicit override.
   /// -> dictionary
   grammar: _default-grammar,
-  /// Default document-side tensor notation used by constructors and
-  /// `to-typst`.
+  /// How constructors and `to-typst` display tensors by default.
   /// -> dictionary
   notation: tensor-notation.default-notation(),
 ) = {
@@ -880,16 +882,11 @@
 
 #let _default-engine() = init()
 
-/// Parse Typst math into an exact Symbolica Atom payload.
+/// Parses Typst math and returns the exact Symbolica Atom as bytes.
 ///
-/// Annotated values created by `symbol`, `function`, `tensor`, `vector`, and
-/// the named tensor constructors are imported from their exact Atom metadata.
-/// Use interpolation for callable bindings, for example `#F(mu, nu)`.
-///
-/// Unannotated calls are literal Atom syntax: `math($gamma(...)$)` neither
-/// infers a tensor signature nor rearranges its arguments. Write raw gamma
-/// atoms in canonical storage order, `gamma(bispinor, bispinor, lorentz)`, or
-/// use `#gamma(a, b, mu)` for the typed constructor.
+/// Interpolate a scalar with `#m` and a function call with `#F(mu, nu)`.
+/// For `symbol`, `function`, `tensor`, `vector`, and the named tensor
+/// constructors, the parser reads the exact Atom from the attached metadata.
 ///
 /// ```example
 /// #let V = mink(4)
@@ -899,38 +896,45 @@
 /// #to-typst(shell)
 /// ```
 ///
+/// A call written directly in math, such as `math($gamma(...)$)`, is
+/// literal Atom syntax. The parser keeps the argument order and doesn't
+/// infer a tensor signature. Write `gamma(bispinor, bispinor, lorentz)`
+/// in storage order or interpolate the typed constructor `#gamma(a, b, mu)`.
+///
 /// -> bytes
 #let math(
   /// Math content, normally written as `$...$`.
   /// -> content
   equation,
-  /// Parser grammar override. `none` uses the engine grammar.
+  /// The grammar for this expression. With `none`, `math` uses the engine's grammar.
   /// -> dictionary | none
   grammar: none,
-  /// Namespace for unannotated parsed symbols.
+  /// The namespace for unannotated symbols. With `none`, the engine chooses its default.
   /// -> str | none
   namespace: none,
 ) = (_default-engine().math)(equation, grammar: grammar, namespace: namespace)
 
-/// Convert a supported value or annotated math expression to Atom bytes.
+/// Converts a value to Atom bytes. You can pass annotated math, a number,
+/// a string, a slot, a representation, or an existing Atom payload.
 ///
 /// -> bytes
 #let atom(value) = (_default-engine().atom)(value)
 
-/// Construct a named tensor function.
+/// Creates a tensor name you can call with any mixture of slots,
+/// representations, scalars, display math, and compatible Atom payloads.
 ///
-/// The result is callable with any mixture of slots, representations, scalar
-/// values, display math, and compatible Atom payloads. Raw Typst math in a
-/// non-slot argument is retained as one atomic display label; pass `math($...$)`
-/// when that argument should instead be parsed as Symbolica algebra. Symmetry
-/// flags follow Spenso's `TensorName` model and are registered on the underlying
-/// Symbolica symbol.
+/// For a non-slot argument, `$x + y$` is a single label and `math($x + y$)`
+/// is a sum that Symbolica can manipulate.
 ///
 /// ```example
 /// #let V = mink(4)
 /// #let Z = tensor("Z")
 /// #to-typst(Z(slot(V, 1), slot(V, 2)))
 /// ```
+///
+/// Like Spenso's `TensorName`, this registers the symmetry on the Symbolica
+/// symbol. Set at most one of `symmetric`, `antisymmetric`, and
+/// `cycle-symmetric`. You can use `linear` with any of them.
 ///
 /// -> function
 #let tensor(
@@ -940,19 +944,20 @@
   /// Symbol namespace.
   /// -> str
   namespace: "spenso",
-  /// Make the tensor symmetric under argument permutation.
+  /// Whether the value stays the same under any permutation of the arguments.
   /// -> bool
   symmetric: false,
-  /// Make the tensor antisymmetric under argument permutation.
+  /// Whether swapping two arguments reverses the sign.
   /// -> bool
   antisymmetric: false,
-  /// Make the tensor symmetric under cyclic argument permutation.
+  /// Whether the value stays the same under cyclic permutations.
   /// -> bool
   cycle-symmetric: false,
-  /// Mark the tensor function as linear.
+  /// Whether the tensor is linear.
   /// -> bool
   linear: false,
-  /// Portable semantic labels retained in attached metadata.
+  /// Distinct namespaced strings such as `"model::kinematic"`.
+  /// These tags travel with the expression in its metadata.
   /// -> array
   tags: (),
 ) = (_default-engine().tensor)(
@@ -965,19 +970,20 @@
   tags: tags,
 )
 
-/// Construct a named rank-one tensor function.
+/// Creates a callable rank-one tensor name.
 ///
-/// Non-slot arguments are rendered as symbol subscripts in Spenso's Typst
-/// mode, while the vector slot is rendered as an abstract index. Raw Typst math
-/// is preserved as the notation for one atomic label, so accents, fractions,
-/// attachments, and arithmetic can be written directly. Use `math($...$)` when
-/// the argument should remain an algebraic expression rather than a label.
+/// Spenso's Typst notation uses an abstract index for the slot and
+/// subscripts for the other arguments.
 ///
 /// ```example
 /// #let V = mink(4)
 /// #let p = vector("p")
 /// #to-typst(p($arrow(x + y)$, V))
 /// ```
+///
+/// Here the arrow and the sum form a single label. You can use accents,
+/// fractions, attachments, and arithmetic in a label. To give the vector
+/// an algebraic argument, pass `math($x + y$)`.
 ///
 /// -> function
 #let vector(
@@ -987,10 +993,11 @@
   /// Symbol namespace.
   /// -> str
   namespace: "spenso",
-  /// Mark the vector function as linear.
+  /// Whether the vector is linear.
   /// -> bool
   linear: false,
-  /// Portable semantic labels retained in attached metadata.
+  /// Distinct namespaced strings such as `"model::kinematic"`.
+  /// These tags travel with the expression in its metadata.
   /// -> array
   tags: (),
 ) = (_default-engine().vector)(
@@ -1000,11 +1007,11 @@
   tags: tags,
 )
 
-/// Construct Spenso's compact scalar product `dot(left, right)`.
+/// Builds the compact Spenso scalar product `dot(left, right)`.
 ///
-/// Rank-one tensor calls with a representation and no explicit slot are the
-/// compact Schoonschip form. Thus `dot(p(M), q(M))` emits exactly
-/// `dot(p(mink(4)),q(mink(4)))` when `M = mink(4)`.
+/// For compact Schoonschip notation, give each rank-one tensor its
+/// representation and omit the explicit slot. With `M = mink(4)`,
+/// `dot(p(M), q(M))` gives the Atom `dot(p(mink(4)),q(mink(4)))`.
 ///
 /// ```example
 /// #let M = mink(4)
@@ -1016,13 +1023,13 @@
 /// -> content
 #let dot(left, right) = (_default-engine().dot)(left, right)
 
-/// Construct an Idenso gamma tensor or a gamma chain factor.
+/// Builds an Idenso gamma matrix, either on its own or as a chain factor.
 ///
-/// With one argument this emits the chain-factor shorthand
-/// `gamma(in,out,lorentz)`. With all three arguments, the public call and Atom
-/// use the same storage order: `gamma(first,second,lorentz)`. Those explicit
-/// arguments must be slots of `bis(4)`, `bis(4)`, and `mink(d)` respectively;
-/// a Lorentz-first tuple is rejected.
+/// - `gamma(mu)` fills in the chain endpoints for you, giving the Atom
+///   `gamma(in,out,lorentz)`.
+/// - `gamma(a, b, mu)` uses explicit slots in the same order as the Atom.
+///   The first two must belong to `bis(4)` and the third to `mink(d)`.
+///   Putting the Lorentz slot first is an error.
 ///
 /// ```example
 /// #let M = mink(4)
@@ -1040,36 +1047,37 @@
   _default-engine().gamma
 )(..arguments)
 
-/// Construct the built-in $gamma_0$ spinor factor.
+/// Builds the spinor factor $gamma_0$.
 ///
-/// With no arguments, the hidden endpoints are Spenso's `in` and `out`
-/// markers. Pass two explicit spinor slots to display its indices.
+/// Call `gamma0()` in a chain to use Spenso's hidden `in` and `out`
+/// markers. To show both indices, pass two explicit spinor slots.
 ///
 /// -> content
 #let gamma0(..endpoints) = (_default-engine().gamma0)(..endpoints)
 
-/// Construct the built-in $gamma_5$ spinor factor.
+/// Builds the spinor factor $gamma_5$. Use `gamma5()` in a chain or
+/// `gamma5(a, b)` for two explicit spinor endpoints.
 ///
 /// -> content
 #let gamma5(..endpoints) = (_default-engine().gamma5)(..endpoints)
 
-/// Construct the positive-chirality spinor projector.
+/// Builds the positive-chirality spinor projector. Use `projp()` in a
+/// chain or pass two spinor endpoints.
 ///
 /// -> content
 #let projp(..endpoints) = (_default-engine().projp)(..endpoints)
 
-/// Construct the negative-chirality spinor projector.
+/// Builds the negative-chirality spinor projector. Use `projm()` in a
+/// chain or pass two spinor endpoints.
 ///
 /// -> content
 #let projm(..endpoints) = (_default-engine().projm)(..endpoints)
 
-/// Construct an open Spenso chain.
+/// Builds an open Spenso chain with the factors in the order you give them.
 ///
-/// `start` and `end` may be explicit slots or compact rank-one tensors. For
-/// example, if `u = vector("u")` and `B = bis(4)`, then `u(B)` is the actual
-/// compact endpoint Atom `u(bis(4))`; no `bra` or `ket` head is introduced.
-/// Factors such as `gamma(mu)` already contain Spenso's `in` and `out`
-/// placeholders.
+/// For `start` and `end`, use explicit slots to show endpoint indices
+/// or compact rank-one tensors to show a bra and ket. Factors such as
+/// `gamma(mu)` already carry Spenso's `in` and `out` placeholders.
 ///
 /// ```example
 /// #let B = bis(4)
@@ -1079,24 +1087,26 @@
 /// #to-typst(chain(u(1, B), v(2, B), gamma(mu)))
 /// ```
 ///
+/// The brackets are part of the notation. For example, `u(B)` gives
+/// the Atom `u(bis(4))` without adding a `bra` or `ket` head.
+///
 /// -> content
 #let chain(start, end, ..factors) = (
   _default-engine().chain
 )(start, end, ..factors)
 
-/// Construct Spenso's inert cycle-symmetric projector.
-///
-/// This emits the actual Atom `cyclic(factors...)`.
+/// Groups factors under Spenso's inert, cycle-symmetric projector.
+/// Pass the resulting `cyclic(factors...)` Atom to `trace` to close a chain.
 ///
 /// -> content
 #let cyclic(..factors) = (_default-engine().cyclic)(..factors)
 
-/// Construct a canonical closed Spenso chain.
+/// Builds a closed Spenso chain in canonical form.
 ///
-/// A non-empty call accepts one explicit `cyclic(...)` payload and therefore
-/// emits exactly `trace(rep,cyclic(factors...))`. Passing a raw factor list is
-/// rejected instead of being silently rewritten. An empty call emits
-/// `trace(rep)`.
+/// Use `trace(B)` for the empty trace. For a cyclic trace, group the
+/// factors in one `cyclic(...)` call. This gives exactly
+/// `trace(rep,cyclic(factors...))`. The function also accepts an existing
+/// `spenso::ordered` group. Passing a raw list of factors is an error.
 ///
 /// ```example
 /// #let M = mink(4)
@@ -1111,7 +1121,8 @@
   _default-engine().trace
 )(representation, ..factors)
 
-/// Construct a symbolic scalar with exact Atom metadata.
+/// Creates a symbolic scalar with exact Atom metadata.
+/// You can insert the result directly into a formula.
 ///
 /// ```example
 /// #let m = symbol("m", namespace: "model")
@@ -1126,15 +1137,16 @@
   /// Symbol namespace.
   /// -> str
   namespace: "spenso",
-  /// Portable semantic labels retained in attached metadata.
+  /// Distinct namespaced strings such as `"model::kinematic"`.
+  /// These tags travel with the expression in its metadata.
   /// -> array
   tags: (),
 ) = (_default-engine().symbol)(name, namespace: namespace, tags: tags)
 
-/// Construct a callable symbolic function with exact Atom metadata.
+/// Creates a symbolic function you can call from Typst.
 ///
-/// This is distinct from `symbol`: a Typst content value is not callable.
-/// Calling the returned function annotates the complete function call.
+/// Each call carries the exact Atom for the whole call. For a name
+/// you'll use on its own, `symbol` returns non-callable math content.
 ///
 /// ```example
 /// #let f = function("f", namespace: "model")
@@ -1149,15 +1161,16 @@
   /// Symbol namespace.
   /// -> str
   namespace: "spenso",
-  /// Portable semantic labels retained in attached metadata.
+  /// Distinct namespaced strings such as `"model::kinematic"`.
+  /// These tags travel with the expression in its metadata.
   /// -> array
   tags: (),
 ) = (_default-engine().function)(name, namespace: namespace, tags: tags)
 
-/// Describe a representation and attach its tensor-building methods.
+/// Defines a representation and returns a dictionary you can inspect.
 ///
-/// The returned dictionary is inspectable Typst data. Its `slot`, `metric`,
-/// `identity`, `flat`, and `dual` fields are functions.
+/// The dictionary also gives you five functions for working with the
+/// representation, `slot`, `metric`, `identity`, `flat`, and `dual`.
 ///
 /// ```example
 /// #let R = representation(
@@ -1174,7 +1187,7 @@
   /// Symbolic representation name.
   /// -> str
   name,
-  /// Dimension, which may itself be symbolic.
+  /// The dimension. Use a number such as `4` or a symbolic value such as `"D"`.
   /// -> int | str | bytes
   dimension,
   /// Symbol namespace.
@@ -1183,23 +1196,26 @@
   /// Whether the representation is its own dual.
   /// -> bool
   self-dual: false,
-  /// Whether this value denotes the dual orientation of a non-self-dual
-  /// representation.
+  /// Whether to use the dual orientation of a non-self-dual representation.
   /// -> bool
   is-dual: false,
-  /// Fixed cyclic display palette for automatic integer indices. Entries may
-  /// be Typst math content, strings, or integers. `none` selects the canonical
-  /// built-in palette when one exists, and numeric display otherwise.
+  /// How to display integer indices.
+  ///
+  /// - With `none`, a built-in representation uses its own palette.
+  ///   If there's no built-in palette, the indices stay numeric.
+  /// - A nonempty array sets a repeating palette. Entries can be
+  ///   Typst math, strings, or integers.
   /// -> array | none
   indices: none,
-  /// Integer represented by the first palette entry. Each wrap adds a numeric
-  /// subscript, so `($mu$, $nu$)` maps 1, 2, 3 to $mu$, $nu$, $mu_1$.
+  /// The nonnegative integer that selects the first palette entry.
+  /// With `1` and `($mu$, $nu$)`, the first three names are $mu$, $nu$,
+  /// and $mu_1$. Each new cycle adds a subscript. Changing the start
+  /// requires a palette.
   /// -> int
   index-start: 1,
-  /// Preferred Typst script row for the representation's base orientation.
-  /// `none` selects bottom for the built-in `spenso::bis` representation and
-  /// top for every other representation. A dualizable representation's dual
-  /// orientation uses the opposite row.
+  /// The base script row, `"top"` or `"bottom"`. With `none`, only
+  /// `spenso::bis` starts on the bottom. A dualizable representation
+  /// uses the opposite row for its dual.
   /// -> str | none
   index-row: none,
 ) = (_default-engine().representation)(
@@ -1212,77 +1228,60 @@
   index-row: index-row,
 )
 
-/// Construct a Minkowski representation.
-///
-/// Integer slots cycle through `mu`, `nu`, `rho`, `sigma`, `lambda`, `tau`,
-/// `kappa`, and `omega`. This is a self-dual inline-metric representation whose
-/// indices print on the top row.
+/// Builds a self-dual Minkowski representation with an inline metric.
+/// The upper indices cycle through $mu, nu, rho, sigma, lambda, tau, kappa, omega$. For example,
+/// `slot(mink(4), 9)` displays as $mu_1$.
 ///
 /// -> dictionary
 #let mink(dimension) = (_default-engine().mink)(dimension)
 
-/// Construct a Euclidean representation.
-///
-/// Integer slots cycle through `i`, `j`, `k`, `l`, `m`, `n`, `r`, and `s`. This
-/// representation is self-dual and prints its indices on the top row.
+/// Builds a self-dual Euclidean representation. Integer slots cycle
+/// through $i, j, k, l, m, n, r, s$ on the top row.
 ///
 /// -> dictionary
 #let euc(dimension) = (_default-engine().euc)(dimension)
 
-/// Construct a Lorentz representation.
-///
-/// Integer slots cycle through `mu`, `nu`, `rho`, `sigma`, `lambda`, `tau`,
-/// `kappa`, and `omega`. Base indices print on the top row and dual indices on
-/// the bottom row.
+/// Builds a Lorentz representation. Integer slots cycle through
+/// $mu, nu, rho, sigma, lambda, tau, kappa, omega$ on the top row, or the bottom row for the dual.
 ///
 /// -> dictionary
 #let lor(dimension) = (_default-engine().lor)(dimension)
 
-/// Construct a bispinor representation.
-///
-/// Integer slots cycle through `a`, `b`, `c`, `d`, `e`, and `f`. The
-/// representation is self-dual and conventionally prints all of its indices on
-/// the bottom row.
+/// Builds a self-dual bispinor representation. Its integer slots cycle
+/// through $a, b, c, d, e, f$ on the bottom row.
 ///
 /// -> dictionary
 #let bis(dimension) = (_default-engine().bis)(dimension)
 
-/// Construct a spin-fundamental representation.
-///
-/// Integer slots cycle through `alpha`, `beta`, `gamma`, and `delta`. Base
-/// indices print on the top row and dual indices on the bottom row.
+/// Builds a spin-fundamental representation. Integer slots cycle through
+/// $alpha, beta, gamma, delta$ on the top row and move to the bottom row
+/// for the dual.
 ///
 /// -> dictionary
 #let spf(dimension) = (_default-engine().spf)(dimension)
 
-/// Construct a color-fundamental representation.
-///
-/// Integer slots cycle through `i`, `j`, `k`, `l`, `m`, `n`, `r`, and `s`. Base
-/// indices print on the top row and dual indices on the bottom row.
+/// Builds a color-fundamental representation. Integer slots cycle through
+/// $i, j, k, l, m, n, r, s$ on the top row, or the bottom row for the dual.
 ///
 /// -> dictionary
 #let cof(dimension) = (_default-engine().cof)(dimension)
 
-/// Construct a color-adjoint representation.
-///
-/// Integer slots cycle through `a`, `b`, `c`, `d`, `e`, and `f`. This
-/// representation is self-dual and prints its indices on the top row.
+/// Builds a self-dual color-adjoint representation. Integer slots cycle
+/// through $a, b, c, d, e, f$ on the top row.
 ///
 /// -> dictionary
 #let coad(dimension) = (_default-engine().coad)(dimension)
 
-/// Construct a color-sextet representation.
-///
-/// Integer slots cycle through `I`, `J`, `K`, `L`, `M`, `N`, `R`, and `S`. Base
-/// indices print on the top row and dual indices on the bottom row.
+/// Builds a color-sextet representation. Integer slots cycle through
+/// $I, J, K, L, M, N, R, S$ on the top row, or the bottom row for the dual.
 ///
 /// -> dictionary
 #let cos(dimension) = (_default-engine().cos)(dimension)
 
-/// Construct an indexed slot from a representation.
+/// Pairs an index label with its representation.
 ///
-/// The result is an ordinary dictionary, so its representation, index, and
-/// variance remain visible to Typst before an expression is constructed.
+/// You can read the `representation`, `index`, and `dual` fields of the
+/// returned dictionary before you build a tensor.
 ///
 /// ```example
 /// #let V = lor(4)
@@ -1299,23 +1298,29 @@
   /// Representation dictionary.
   /// -> dictionary
   representation,
-  /// Abstract index label. Typst math content such as `$mu_1$` is retained as
-  /// safe display metadata on a symbolic index. A string instead names an
-  /// ordinary Symbolica identifier and uses Symbolica's native quoted Typst
-  /// output. If a local variable shadows a math name, qualify the literal
-  /// symbol, for example `$std.sym.mu$`.
+  /// The label for this index.
+  ///
+  /// - An integer picks a name from the palette, if available.
+  /// - A string names a Symbolica identifier and uses Symbolica's
+  ///   native quoted Typst output.
+  /// - Math such as `$mu_1$` attaches the written notation as safe
+  ///   display metadata on a symbolic index.
+  /// - Bytes supply an Atom for the index.
+  ///
+  /// If you've bound `mu` locally, write `$std.sym.mu$` for the literal
+  /// Greek letter.
   /// -> int | str | bytes | content
   index,
-  /// Wrap the slot with Spenso's dual-index marker. `none` inherits the
-  /// representation's `is-dual` field.
+  /// Whether to wrap the slot with Spenso's dual-index marker.
+  /// With `none`, the slot inherits `is-dual` from the representation.
   /// -> bool | none
   dual: none,
 ) = (_default-engine().slot)(representation, index, dual: dual)
 
-/// Construct the metric tensor for a representation.
+/// Builds the metric tensor for a representation.
 ///
-/// Index labels are converted to slots automatically; existing slots pass
-/// through unchanged.
+/// Pass two labels to have Tydenso make the slots for you.
+/// If you pass existing slots, Tydenso uses them unchanged.
 ///
 /// ```example
 /// #to-typst(metric(mink(4), 1, 2))
@@ -1326,65 +1331,79 @@
   _default-engine().metric
 )(representation, first, second)
 
-/// Construct the identity tensor for a representation.
+/// Builds the identity tensor for a representation from two index
+/// labels or slots.
 ///
 /// -> content
 #let identity-tensor(representation, first, second) = (
   _default-engine().identity-tensor
 )(representation, first, second)
 
-/// Construct Spenso's musical isomorphism tensor for a representation.
+/// Builds Spenso's musical isomorphism tensor for a representation
+/// from two index labels or slots.
 ///
 /// -> content
 #let flat-tensor(representation, first, second) = (
   _default-engine().flat-tensor
 )(representation, first, second)
 
-/// Return the representation paired with this representation.
+/// Returns the paired representation. For a self-dual representation,
+/// the base orientation stays the same.
 ///
 /// -> dictionary
 #let dual-representation(representation) = (
   _default-engine().dual-representation
 )(representation)
 
-/// Add symbolic expressions or constructor values.
+/// Adds expressions or constructor values. To sum an array of terms,
+/// spread it into the call with `add(..terms)`.
 ///
 /// -> bytes
 #let add(..terms) = (_default-engine().add)(..terms)
 
-/// Multiply symbolic expressions or constructor values.
+/// Multiplies expressions or constructor values.
+/// For example, `mul(p(mu), q(mu))` builds an indexed product.
 ///
 /// -> bytes
 #let mul(..factors) = (_default-engine().mul)(..factors)
 
-/// Negate a symbolic expression or constructor value.
+/// Negates an expression or constructor value.
 ///
 /// -> bytes
 #let neg(expression) = (_default-engine().neg)(expression)
 
-/// Subtract two symbolic expressions or constructor values.
+/// Subtracts `right` from `left`. Either can be an expression or a
+/// constructor value.
 ///
 /// -> bytes
 #let sub(left, right) = (_default-engine().sub)(left, right)
 
-/// Divide two symbolic expressions or constructor values.
+/// Divides `numerator` by `denominator`. Both can be expressions or
+/// constructor values.
 ///
 /// -> bytes
 #let div(numerator, denominator) = (_default-engine().div)(numerator, denominator)
 
-/// Raise a symbolic expression or constructor value to a power.
+/// Raises `base` to `exponent`. You can use expressions or constructor
+/// values for either argument.
 ///
 /// -> bytes
 #let pow(base, exponent) = (_default-engine().pow)(base, exponent)
 
-/// Configure Spenso's string printer.
+/// Configures Spenso's string printer for `to-string`.
 ///
-/// These settings are primarily for `to-string`. Typst math layout is more
-/// directly configured through `notation`.
+/// Each option left at `none` inherits its value from the preset.
+/// To change how tensors look on the page, use `notation`.
 ///
 /// -> dictionary
 #let print-settings(
-  /// Base preset: `"typst"` or `"compact"`.
+  /// The starting set of options.
+  ///
+  /// - `"typst"` enables index subscripts and symbol scripts.
+  /// - `"compact"` disables both. This is the preset `to-string` uses
+  ///   when you omit its `settings` argument.
+  ///
+  /// Both presets use parentheses and omit dimensions and commas.
   /// -> str
   preset: "typst",
   /// Include representation dimensions in printed slots.
@@ -1411,12 +1430,10 @@
   symbol-scripts: symbol-scripts,
 )
 
-/// Build Tydenso's document-side notation.
+/// Chooses how Tydenso typesets tensors in your document.
 ///
-/// Exact `heads` and `calls` customize one namespaced Symbolica head or full
-/// call. `tags` and `classes` customize a family. Full-call renderers receive
-/// the complete arguments through their context; exact Atom metadata is added
-/// after they return.
+/// Let's typeset the same tensor twice. Watch where the vector goes
+/// when we change the layout.
 ///
 /// ```example
 /// #let L = lor(4)
@@ -1430,17 +1447,29 @@
 /// #to-typst(expression, notation: scripts)
 /// ```
 ///
+/// Use `heads` and `calls` for an exact namespaced symbol or a whole call.
+/// Use `tags` and `classes` to style a family. A full-call renderer can
+/// read all the arguments from its context. Tydenso attaches the exact
+/// Atom after the renderer returns.
+///
 /// -> dictionary
 #let notation(
-  /// Reusable notation settings. Directly named options override this layer.
+  /// Settings to start from. Named options you supply take precedence.
   /// -> dictionary
   settings: (:),
-  /// Tensor layout: `"ports"` keeps the bra/ket port notation,
-  /// `"schoonschip"` places bold compact vectors in aligned script columns,
-  /// and `"call"` groups top and bottom rows around a semicolon.
+  /// Where to put a compact vector inside a tensor.
+  ///
+  /// - `"ports"` (the default) puts the bra or ket outside and leaves a
+  ///   hollow port in the corresponding column.
+  /// - `"schoonschip"` puts the bold vector in its aligned script column.
+  /// - `"call"` lists the upper entries first, then a semicolon and the
+  ///   lower entries. A lower-only call starts with the semicolon.
   /// -> str | none
   tensor-layout: none,
-  /// Concrete coordinates: `"superscript"` gives A(x,7)^{0,1}; `"array"` gives A(x,7)[0,1].
+  /// How to display concrete coordinates.
+  ///
+  /// - `"superscript"` (the default) gives $A(x,7)^(0,1)$.
+  /// - `"array"` gives $A(x,7)[0,1]$.
   /// -> str | none
   component-style: none,
   /// Show each representation and dimension on its indices.
@@ -1449,28 +1478,31 @@
   /// Enclose chain bodies in brackets.
   /// -> bool | none
   parens: none,
-  /// Separate ordinary tensor arguments with commas.
+  /// Whether to separate ordinary tensor arguments with commas.
+  /// By default, only the `"call"` layout uses them.
   /// -> bool | none
   commas: none,
   /// Place non-index arguments in tensor scripts when possible.
   /// -> bool | none
   symbol-scripts: none,
-  /// Space between adjacent index columns.
+  /// Space between adjacent index columns. The default is `0.08em`.
   /// -> length | none
   index-gap: none,
-  /// Space between factors in a chain or trace.
+  /// Space between factors in a chain or trace. The default is `0.12em`.
   /// -> length | none
   factor-gap: none,
-  /// Exact namespaced head renderers or content.
+  /// Content or renderers keyed by exact namespaced head, such as
+  /// `"model::x"`.
   /// -> dictionary
   heads: (:),
-  /// Exact namespaced full-call renderers.
+  /// Renderers for entire calls, keyed by exact namespaced name.
+  /// Use `ctx.visual-arguments` for the arguments already set in math.
   /// -> dictionary
   calls: (:),
-  /// Symbolica-tag renderer fallbacks.
+  /// Fallback renderers for Symbolica tags such as `"model::kinematic"`.
   /// -> dictionary
   tags: (:),
-  /// Attribute/class renderer fallbacks.
+  /// Fallback renderers for classes such as `"antisymmetric"`.
   /// -> dictionary
   classes: (:),
 ) = tensor-notation.notation(
@@ -1489,27 +1521,28 @@
   classes: classes,
 )
 
-/// Merge notation layers from least to most specific.
+/// Combines notation layers. Pass the most general one first and the
+/// most specific one last.
 ///
 /// -> dictionary
 #let merge-notation(..layers) = tensor-notation.merge-notation(..layers)
 
-/// Print and evaluate an expression as Typst math content.
+/// Typesets an expression as Typst math.
 ///
-/// The plugin exports a generic Atom tree. Tydenso's pure Typst notation lays
-/// out tensors, indices, gamma matrices, dots, chains, and traces. Generic
-/// algebra stays structurally visible; a customized full call receives one
-/// exact metadata annotation after its renderer returns.
+/// The plugin supplies an Atom tree. Ordinary Typst functions lay out
+/// tensors, indices, gamma matrices, dots, chains, and traces, preserving
+/// the structure of the surrounding algebra. If you customize a whole
+/// call, Tydenso attaches its exact Atom once the renderer returns.
 ///
 /// -> content
 #let to-typst(
   /// Atom payload or constructor value.
   expression,
-  /// Compatibility shorthand for a default notation with these settings.
-  /// Cannot be combined with `notation`.
+  /// Shorthand for building the default notation with these settings.
+  /// Choose either `settings` or `notation`. Passing both is an error.
   /// -> dictionary | none
   settings: none,
-  /// Per-call notation. `none` uses the engine default.
+  /// The notation for this call. With `none`, the engine uses its default.
   /// -> dictionary | none
   notation: none,
   /// Display the result as a block equation.
@@ -1522,7 +1555,7 @@
   block: block,
 )
 
-/// Print an expression in Spenso's compact Symbolica notation.
+/// Returns a string in Spenso's compact Symbolica notation.
 ///
 /// ```example
 /// #let p = vector("p")
@@ -1533,17 +1566,16 @@
 #let to-string(
   /// Atom payload or constructor value.
   expression,
-  /// Settings created by `print-settings`.
+  /// Options from `print-settings`. The default here uses the `"compact"` preset.
   /// -> dictionary
   settings: _print-settings(preset: "compact"),
 ) = (_default-engine().to-string)(expression, settings: settings)
 
-/// Decode an Atom payload into a recursive CBOR expression tree.
+/// Decodes an Atom into a recursive tree of Typst dictionaries via CBOR.
 ///
-/// The result uses `kind` values such as `symbol`, `number`, `function`,
-/// `sum`, `product`, and `power`. Function nodes include their name, arguments,
-/// and symmetry flags. This view is ordinary Typst data; transforming the
-/// expression still uses its lossless Atom payload.
+/// Look at `kind` to distinguish a `symbol`, `number`, `function`, `sum`,
+/// `product`, or `power`. On a function you can also read its full and
+/// short names, arguments, and symmetry flags.
 ///
 /// ```example
 /// #let F = tensor("F", antisymmetric: true)
@@ -1552,25 +1584,29 @@
 /// #tree.short-name: #tree.antisymmetric
 /// ```
 ///
+/// Use the tree to inspect the expression. Keep the original Atom for
+/// lossless transformations.
+///
 /// -> dictionary
 #let inspect(expression) = (_default-engine().inspect)(expression)
 
-/// Cook a tensor function into Idenso's canonical structure.
+/// Puts a tensor function in Idenso's canonical form.
 ///
 /// -> bytes
 #let cook-function(expression) = (_default-engine().cook-function)(expression)
 
-/// Cook indices into Idenso's canonical structure.
+/// Puts the indices of an expression in Idenso's canonical form.
 ///
 /// -> bytes
 #let cook-indices(expression) = (_default-engine().cook-indices)(expression)
 
-/// Take the Dirac adjoint of a tensor expression.
+/// Takes the Dirac adjoint of a tensor expression.
 ///
 /// -> bytes
 #let dirac-adjoint(expression) = (_default-engine().dirac-adjoint)(expression)
 
-/// Return the dangling indices as compatible Atom payloads.
+/// Returns the free indices as an array of Atom payloads.
+/// You can pass each one to `to-string`, `to-typst`, or `inspect`.
 ///
 /// ```example
 /// #let V = mink(4)
@@ -1582,10 +1618,8 @@
 /// -> array
 #let list-dangling(expression) = (_default-engine().list-dangling)(expression)
 
-/// Simplify color tensors.
-///
-/// Generators, structure constants, and color traces reduce to metrics and the
-/// invariants $C_F$, $C_A$, and $T_R$.
+/// Reduces color generators, structure constants, and color traces to
+/// metrics and the invariants $C_F$, $C_A$, and $T_R$.
 ///
 /// ```example
 /// #let t = function("t")
@@ -1601,10 +1635,11 @@
 /// -> bytes
 #let simplify-color(expression) = (_default-engine().simplify-color)(expression)
 
-/// Simplify gamma-matrix expressions.
+/// Simplifies gamma matrices using the Clifford algebra.
 ///
-/// Closed traces are evaluated, and repeated Lorentz indices inside an open
-/// chain are contracted.
+/// - In a closed chain, it evaluates the trace.
+/// - In an open chain, it contracts repeated Lorentz indices and leaves
+///   the bispinor endpoints free.
 ///
 /// ```example
 /// #let M = mink(4)
@@ -1618,7 +1653,8 @@
 /// -> bytes
 #let simplify-gamma(expression) = (_default-engine().simplify-gamma)(expression)
 
-/// Contract and simplify metric tensors.
+/// Contracts repeated indices and simplifies metric tensors.
+/// Here the second index disappears, leaving the first one on the vector.
 ///
 /// ```example
 /// #let V = mink(4)
@@ -1630,7 +1666,8 @@
 /// -> bytes
 #let contract(expression) = (_default-engine().contract)(expression)
 
-/// Render compact metric products as dots; use `contract` for indexed contractions.
+/// Turns compact metric products into scalar products.
+/// If your vectors still carry explicit indices, call `contract` first.
 ///
 /// ```example
 /// #let mu = slot(mink(4), 1)
@@ -1642,7 +1679,8 @@
 /// -> bytes
 #let to-dots(expression) = (_default-engine().to-dots)(expression)
 
-/// Open dots into symbolic indexed contractions without expanding the numerator.
+/// Opens each scalar product into a contraction over a fresh dummy
+/// index. The rest of the numerator stays unexpanded.
 ///
 /// ```example
 /// #let M = mink(4)
@@ -1654,12 +1692,13 @@
 /// -> bytes
 #let undo-dots(expression) = (_default-engine().undo-dots)(expression)
 
-/// Wrap dummy indices under the given header symbol.
+/// Wraps each dummy index in the given header symbol, leaving free
+/// indices alone.
 ///
 /// -> bytes
 #let wrap-dummies(expression, header) = (_default-engine().wrap-dummies)(expression, header)
 
-/// Wrap all indices under the given header symbol.
+/// Wraps every index, free or dummy, in the given header symbol.
 ///
 /// -> bytes
 #let wrap-indices(expression, header) = (_default-engine().wrap-indices)(expression, header)

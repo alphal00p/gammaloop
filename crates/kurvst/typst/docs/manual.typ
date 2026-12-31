@@ -129,21 +129,31 @@
 }
 
 #let manual = [
-  `kurvst` is a Typst package backed by `kurvst.wasm`, a small Kurbo-based
-  plugin. Its public API is path-based: construct a path dictionary, pass that
-  path into transforms, and draw the returned path.
+  #let tip(title, body) = context {
+    let note = [*#title* #body]
+    if target() == "html" {
+      html.elem("div", attrs: (class: "callout", role: "note"), note)
+    } else {
+      block(
+        width: 100%, breakable: false, inset: 9pt, radius: 3pt,
+        fill: rgb("#edf7f2"), stroke: (left: 2.2pt + rgb("#1f6f50")),
+        note,
+      )
+    }
+  }
 
-  It exposes Bezier utilities that are awkward or unavailable in native Typst:
+  Suppose you want to draw a coil along a curved line and leave a gap for a
+  label. Where should the next turn start? With Kurvst you can draw the whole
+  coil first, then leave out just the piece behind the label.
 
-  - constructing cubic and Hobby paths,
-  - trimming paths by arc length,
-  - generating sampled path patterns,
-  - fitting Kurbo offset/parallel paths,
-  - converting returned path geometry to CeTZ drawing commands.
+  In this guide we'll build a cubic Bézier curve, trim it, and draw a second
+  curve alongside it. We'll also fit a Hobby spline through a set of points
+  and see how to make a pattern follow its bends.
 
   == Choose an import path
 
-  Import Kurvst from Typst Universe. It needs Typst 0.15.0 or newer:
+  Let's start by importing Kurvst from Typst Universe. You'll need Typst
+  0.15.0 or newer.
 
   #raw(
     "#import \"@preview/kurvst:" + package-version + "\" as kurvst",
@@ -151,28 +161,30 @@
     block: true,
   )
 
-  Keep the module name: `path`, `line`, `length`, and other exports would
-  otherwise shadow Typst's own functions.
+  #tip[Keep the module name.][
+    With `kurvst.line` you can still use Typst's own `line` in the same
+    document. Importing everything with `*` would shadow `line`, `path`,
+    `length`, and other built-ins.
+  ]
 
-  Three other import paths serve documents that need unpublished sources:
+  If you're working with an unpublished version, choose the import that
+  matches your project.
 
   - *Local package.* Install the package directory in Typst's `@local`
-    namespace and replace `@preview` with `@local`.
-  - *Clinnet templates.* A Clinnet run writes its bundled copy below
-    `build/templates/crates/kurvst/typst/`, so a custom template in
-    `build/templates/` imports `"crates/kurvst/typst/src/lib.typ"`.
-  - *GammaLoop checkout.* Repository examples live one directory beside `src/`
-    and import `"../src/lib.typ"`.
+    namespace and change `@preview` to `@local`.
+  - *Clinnet template.* Clinnet puts its copy in `build/templates/crates/kurvst/typst/`.
+    From `build/templates/`, import `"crates/kurvst/typst/src/lib.typ"`.
+  - *GammaLoop checkout.* The examples sit beside `src/` and import
+    `"../src/lib.typ"`.
 
-  Keep `kurvst.wasm`, `typst.toml`, and the `src/` tree together when copying the
-  package to another Typst project.
+  When you copy the package, keep `typst.toml`, `src/`, and `kurvst.wasm`
+  together. The last file is a small WebAssembly plugin built on Kurbo.
 
   == First Path
 
-  Path geometry points are two-item tuples, such as `(1.2, -0.4)`. A cubic
-  segment is a dictionary with `start`, `control-start`, `control-end`, and
-  `end`. The examples in this guide use the following `segment` and draw with
-  CeTZ:
+  For our first drawing we'll use CeTZ. Each point is a pair of numbers,
+  such as `(1.2, -0.4)`. Let's give our cubic two endpoints and two control
+  points, and keep this `segment` handy for the examples that follow.
 
   ```typ
   #import "@preview/cetz:0.5.1" as cetz
@@ -184,9 +196,9 @@
   )
   ```
 
-  Use `from-cubic(segment)` once to turn that cubic dictionary into a path
-  dictionary. Every transform takes a path and returns a new one, so keep the
-  returned dictionaries intact until the final drawing step:
+  Now let's shorten the curve at both ends and draw a parallel curve.
+  `from-cubic` turns our segment into a path. Each transform gives us a new
+  path dictionary, so we can draw all three together.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -202,14 +214,18 @@
   })
   ```)
 
-  Returned paths contain a curve-command wire path in `path`. Rust converts that
-  wire path to Kurbo's `BezPath` internally, and every path-level Kurvst function
-  accepts either a returned dictionary or the raw wire path.
+  Notice the little gray ends peeking out from under the red line. We took
+  `0.4` off the start and `0.2` off the end. The green curve follows just the
+  red part because we passed `trimmed` to `parallel`.
 
   == Path Wire Format
 
-  A Kurvst wire path is a dictionary with one `elements` array. The elements mirror
-  Typst's native `curve` commands, but points are plain numeric tuples:
+  You can pass the whole result of `trim` to the next function. If you're
+  curious about the geometry inside, look at its `path` field. This is the
+  _wire path_, a dictionary with a single `elements` array.
+
+  Let's write one by hand. The commands mirror Typst's `curve` commands
+  and use plain number pairs for the points.
 
   #manual-example(```typ
   #let path = (
@@ -233,17 +249,21 @@
   ))
   ```)
 
-  The supported element kinds are:
+  Follow the outline from `(0, 0)`. We used all five kinds of element.
 
-  - `move`: starts a subpath at `start`.
-  - `line`: adds a straight segment ending at `end`.
-  - `quad`: adds a quadratic segment using `control` and `end`.
-  - `cubic`: adds a cubic segment using `control-start`, `control-end`, and `end`.
-  - `close`: closes the current subpath. `mode` is optional and defaults to
-    `"straight"` when emitted by Kurvst.
+  - `move` starts a subpath at `start`.
+  - `line` draws a straight segment to `end`.
+  - `quad` draws a quadratic Bézier to `end` with control point `control`.
+  - `cubic` draws a cubic Bézier to `end` using `control-start` and `control-end`.
+  - `close` returns to the start of the subpath. The optional `mode` defaults
+    to `"straight"` in paths that Kurvst emits.
 
-  Prefer the path fragment helpers for new code. `line`, `quad`, and `cubic`
-  include their start points, so fragments can be built independently:
+  Kurvst's path functions accept both the raw wire path and the dictionary
+  containing it. The Rust plugin converts the wire path to Kurbo's `BezPath`.
+
+  For everyday use, try `line`, `quad`, and `cubic`. Each fragment includes
+  its own start point, so you can build the pieces independently. Let's
+  draw the same segments again and mark the points where they meet.
 
   #manual-example(```typ
   #let custom = kurvst.path(
@@ -261,9 +281,12 @@
   })
   ```)
 
-  `arc(center, radius, start, stop)` builds a circular arc from cubic pieces of
-  at most 90°. Angles are measured counterclockwise from the positive x axis in
-  y-up coordinates, as in CeTZ; `stop < start` runs clockwise:
+  Notice that `points` gives us the endpoints, leaving out the control
+  points. We've also left off `close`, so the straight edge across the
+  bottom is gone.
+
+  What if we want round ends? Let's use `arc(center, radius, start, stop)`
+  to build a stadium out of two semicircles and two straight sides.
 
   #manual-example(```typ
   #let stadium = kurvst.path(
@@ -279,10 +302,13 @@
   ))
   ```)
 
-  `path` and `append` flatten fragments. If an appended fragment starts where
-  the current path ends, its leading `move` is skipped; if it starts elsewhere, the
-  `move` begins a new subpath. The edited path can go straight back into Kurvst
-  transforms:
+  We only wrote one `line`. The final `close` draws the other side for us.
+  Each arc consists of cubic pieces spanning at most 90°. Angles increase
+  counterclockwise from the positive x axis in CeTZ's y-up coordinates.
+  To go clockwise, choose `stop < start`.
+
+  Now let's add a short straight tail to our first curve. We can pass the
+  result of `append` straight to `trim` and `parallel`.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -298,15 +324,20 @@
   })
   ```)
 
-  Use `elements` when you need the raw command stream, `points` for the
-  visited endpoints, `segments` for cubic segment dictionaries, `to-native`
-  for native Typst drawing, and `to-cetz-data` or `to-cetz` for CeTZ.
+  The tail starts at `segment.end`, so the curve and the line form one
+  continuous path. Both `path` and `append` flatten fragments and skip a
+  leading `move` when the endpoints meet. If they differ, the `move` starts
+  a new subpath.
+
+  Use `elements` for the raw commands, `points` for the visited endpoints,
+  or `segments` for cubic segment dictionaries. To draw the result, choose
+  `to-native` for Typst or `to-cetz` for CeTZ. You can also get the CeTZ
+  path data directly with `to-cetz-data`.
 
   == Paths And Trimming
 
-  `cubic` constructs a path from one cubic Bezier. `trim` trims by curve
-  distance from the start and/or end and returns another path dictionary. The
-  outsets are arc lengths, not Bezier parameters:
+  How do we pick out the middle half of a curve? Let's measure our cubic
+  with `length` and trim a quarter of that distance off each end.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -320,10 +351,17 @@
   })
   ```)
 
-  `intersections(a, b)` returns transverse crossings sorted by arc distance along
-  `a`. Each record includes `point`, `distance-a`, `distance-b`, segment indices,
-  and local segment parameters. Path-endpoint and tangential contacts are
-  omitted, so the distances can be passed directly to path-splitting logic:
+  The green part covers half the distance along the curve. You can use
+  either outset on its own, too.
+
+  #tip[Measuring a curve.][
+    Imagine laying a thread along the curve and straightening it out.
+    That's the length `trim` uses. A Bézier parameter of `0.25` needn't
+    put you a quarter of the way along the thread.
+  ]
+
+  Now suppose we want to cut a path wherever another one crosses it.
+  Let's mark those crossings first.
 
   #manual-example(```typ
   #let a = kurvst.hobby-spline(
@@ -344,11 +382,16 @@
   })
   ```)
 
-  `hobby-through(start, through, end)` builds a smooth open curve through three
-  points; `segments` returns the two cubic halves split at `through`.
-  `hobby-spline(points)` does the same for any open point sequence with at least
-  two points. Both return path dictionaries and can be passed directly to
-  path-level helpers.
+  Each red dot marks a transverse crossing. `intersections(a, b)` skips
+  tangencies and path endpoints, and sorts the crossings by distance along
+  `a`. You can use `distance-a` and `distance-b` directly to split either path.
+
+  Each record also gives you the `point`, the segment indices `segment-a`
+  and `segment-b`, and the local Bézier parameters `t-a` and `t-b`.
+
+  You may have noticed that we gave `cubic` two control points, whereas
+  `hobby-spline` took a list of points to pass through. Let's mark those
+  points and add a wave to the spline.
 
   #manual-example(```typ
   #let points = (
@@ -372,14 +415,23 @@
   })
   ```)
 
-  `split-through` combines Hobby spline construction with endpoint trimming and
-  returns one path part between each consecutive point. Consumers such as Linnest
-  can wrap it for graph-edge geometry.
+  The gray spline passes through all four circles. Try moving one of them
+  by changing its coordinates in `points`. Both the green parallel path and
+  the blue wave follow the new spline.
+
+  `hobby-spline(points)` builds an open path through two or more points.
+  For three points you can also use `hobby-through(start, through, end)`.
+  Both return paths. Calling `segments` on the latter gives you two cubics
+  that meet at `through`.
+
+  If you need to draw each span separately, `split-through` fits the spline,
+  trims the outer ends, and gives you one path per consecutive pair of points.
+  A drawing package such as Linnest can use those parts for graph edges.
 
   == Path Patterns
 
-  `pattern` generates a one-dimensional pattern along any path dictionary.
-  Built-ins are regular Typst dictionaries:
+  Let's go back to our first cubic and try three patterns on it. We'll
+  call the path that carries the pattern the _carrier_.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -401,18 +453,18 @@
   })
   ```)
 
-  String names `"wave"`, `"zigzag"`, and `"coil"` are accepted for convenience,
-  but they are resolved in Typst before calling wasm.
+  From top to bottom you see a wave, a zigzag, and a coil. All three have
+  the same amplitude and wavelength. The coil doubles back because it also
+  moves along the tangent.
+
+  Each pattern is an ordinary Typst dictionary. For the defaults you can
+  also pass `"wave"`, `"zigzag"`, or `"coil"`. Typst looks up the dictionary
+  before calling the WebAssembly plugin.
 
   === Split a finished pattern
 
-  Pass `split-at: (s1, s2, ...)` to divide the finished pattern at arc distances
-  along its input carrier. The result retains the unchanged full `path` and adds
-  `parts`, an array of drawable path dictionaries. Sampling, phase, endpoint
-  tapering, and spline fitting use the full carrier once; the parts are exact
-  subdivisions of those fitted segments. This allows different colors or gaps
-  without changing the coil shape. Distances are mapped linearly between carrier
-  samples, rather than measured along the longer decorated curve.
+  Let's make room for that label. We'll cut the coil twice, once on each
+  side of the midpoint, and draw only the outer pieces in different colors.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -431,14 +483,27 @@
   })
   ```)
 
-  Cuts must be finite. They are sorted and clamped to `[0, L]`; duplicate cuts
-  and cuts at the endpoints retain empty parts, so there are always one more
-  parts than cuts. With no cuts, the only part is the full pattern. A zero-length
-  carrier produces empty parts.
+  Notice how the turns line up across the gap. Kurvst samples the whole
+  carrier once, taking care of phase, endpoint tapering, and spline fitting
+  before it cuts. Each entry in `parts` is an exact subdivision of the fitted
+  path. You can still draw the complete coil using `decorated.path`.
+
+  #tip[How wide is the gap?][
+    Here the gap spans `0.3` units along the original carrier. The coil
+    itself is longer! Give `split-at` distances along the carrier and Kurvst
+    will map them linearly between samples.
+  ]
+
+  Cuts must be finite. Kurvst sorts them and clamps them to `[0, L]`.
+  Repeated cuts and cuts at either end keep an empty piece, so you always
+  get one more part than cuts. With no cuts you get just the full pattern.
+  A carrier of length zero gives you empty parts.
 
   === Custom patterns
 
-  Custom patterns use the same object shape as the built-ins:
+  To make a pattern of your own, describe one period with a few points.
+  We'll use the same dictionary format as the built-ins and give this
+  zigzag a little hook.
 
   #manual-example(```typ
   #let hook = (
@@ -463,17 +528,31 @@
   })
   ```)
 
-  `at` is the phase position inside one wavelength, from `0` to `1`. The `x`
-  coordinate offsets along the path tangent and `y` offsets along the path normal;
-  both are scaled by `amplitude`. If `at` is omitted, points are spaced evenly.
-  Use `interpolation: "linear"` for corners and `"smooth"` for a spline through
-  sampled points.
+  Look at the two tips of the hook. We moved the first forward along the
+  tangent with `x: 0.15` and the second backward with `x: -0.15`. The `y`
+  values move them along the normal. `amplitude` scales both offsets.
+
+  `at` tells Kurvst where each point falls within one wavelength, from `0`
+  to `1`. Leave it out to space the points evenly. Try changing
+  `interpolation: "linear"` to `"smooth"` to draw a spline through the
+  samples and round off the corners.
 
   === Choose how a coil ends
 
-  A periodic coil needs help at its endpoints, where its longitudinal offset
-  would otherwise put the first and last visible points inside the turn. Kurvst
-  offers three finishes:
+  A coil moves along the tangent as well as across the path. At either end,
+  that motion could put the tip inside a turn. Let's compare three ways to
+  bring the coil right up to the endpoints.
+
+  - For a gentle start and finish, taper the first and last turns.
+  - To leave the path at an angle, change the slope of the taper.
+  - To keep the full amplitude, fit the turns to the length of the path.
+
+  #tip[Choosing a slope.][
+    `endpoint-slope` sets the initial slope of the taper from `0` to `3`.
+    The angle you see also depends on the amplitude, wavelength, and lateral
+    offset at the endpoint phase. This option has no effect on unanchored
+    ends or on patterns without a ramp, including fitted coils.
+  ]
 
   #manual-example(stacked: true, ```typ
   #let base = kurvst.from-cubic(segment)
@@ -513,50 +592,56 @@
   })
   ```)
 
-  *Tapered.* Patterns with `endpoint-ramp: true`, including periodic coils, taper
-  amplitude over 75% of a wavelength at each anchored endpoint, capped at half the
-  path length for short paths. The longitudinal offset uses the square of the taper
-  envelope, letting the coil open sideways before it starts doubling back.
+  *Tapered.* The coil on the left opens sideways before it starts
+  doubling back. With `endpoint-ramp: true`, as on a periodic coil, the
+  amplitude tapers over 75% of a wavelength at each anchored end. On short
+  paths the taper stops at half the path length. The longitudinal offset
+  follows the square of this taper.
 
-  *Angled.* On `kurvst.pattern`, `endpoint-slope: 0` keeps the taper tangential to
-  the base path. Values from `0` to `3` control the envelope's initial slope;
-  try `1` for an angled finish with coil `phase: calc.pi / 2`. This keeps the
-  endpoint attached and still flattens the envelope into the full-sized coil.
-  It is not an angle: the direction also depends on amplitude, wavelength,
-  and the lateral offset at the endpoint phase. Unanchored endpoints and
-  patterns without `endpoint-ramp` are unaffected.
+  *Angled.* Compare the middle coil with the first. By default,
+  `endpoint-slope: 0` makes the coil leave the path tangentially. Here we
+  used `1` with `phase: calc.pi / 2` to start at an angle. The ends stay
+  attached and the taper levels off as the coil reaches full size.
 
-  *Fitted.* Set `fit-length: L` to return an ordinary normalized point-pattern
-  dictionary spanning `P = max(1, round(L / wavelength)) - 0.5` coil periods, using
-  the requested wavelength. It retains full amplitude with inward endpoint phases,
-  exact zero offsets at both ends, and `endpoint-ramp: false`: no taper,
-  straight stubs, or connectors. Longitudinal fitting depends on `amplitude`,
-  so apply the dictionary once over a carrier of length `L` with the same
-  amplitude, a wavelength of `L`, all its samples, and zero phase, as above.
+  *Fitted.* The turns of the right-hand coil keep their full amplitude
+  all the way to the ends. `coil(fit-length: L, ..size)` chooses inward-facing
+  phases with exactly zero offset at both ends. With `endpoint-ramp: false`
+  there's no taper, straight stub, or connector.
 
-  `kurvst.coil` defaults to `samples-per-period: 16`,
+  Why do we give `wavelength` twice? In `coil` it's the spacing we'd like.
+  Kurvst uses it to fit `P = max(1, round(L / wavelength)) - 0.5` periods
+  into one normalized point pattern. In `pattern` we set `wavelength: L`
+  so that the entire design appears exactly once.
+
+  Use `phase: 0` and all the samples (`coil.points.len() - 1` intervals).
+  Keep the same `amplitude` in both calls because it affects the fit along
+  the path.
+
+  By default, `kurvst.coil` uses `samples-per-period: 16`,
   `longitudinal-scale: 1.25`, `fit-length: none`, `amplitude: 0.1`, and
-  `wavelength: 1.0`. With `fit-length: none`, the periodic coil is unchanged;
-  `amplitude` and `wavelength` are used only for fitting.
+  `wavelength: 1.0`. With `fit-length: none` you get the periodic coil.
+  Only fitting uses the last two options.
 
-  Fitting requires positive, finite `fit-length` and `wavelength`, finite
-  `amplitude`, and finite, nonnegative `longitudinal-scale`. Kurvst's numeric
-  engine owns fitting and sampling. To paint a fitted coil without transferring
-  its points through Typst, pass a dictionary with `kind: "fitted-coil"`,
-  `fit-length: L`, and the same fitting parameters directly as `pattern`.
-  Keep the outer `amplitude`, `wavelength: L`, and `phase: 0`; the engine
-  selects the fitted sample count. The public `kurvst.coil(...).points` uses
-  that same sampler. As for other point patterns, curved carriers use local
-  tangent/normal offsets, not evaluation at a corrected arc distance.
-  `endpoint-slope` has no effect with `endpoint-ramp: false`.
+  For a fitted coil, all four measurements must be finite. Use positive
+  `fit-length` and `wavelength`, any finite `amplitude`, and a nonnegative
+  `longitudinal-scale`.
+
+  If you only want to draw the coil, you can leave the points in the
+  geometry engine. For the `pattern` argument, pass a dictionary with
+  `kind: "fitted-coil"`, `fit-length: L`, and the same fitting options.
+  Keep the outer `amplitude`, `wavelength: L`, and `phase: 0`. The engine
+  chooses the sample count and uses the same sampler as
+  `kurvst.coil(...).points`.
+
+  On a bend, each sample moves along its local tangent and normal, just as
+  in other point patterns. Kurvst doesn't reevaluate the curve at a shifted
+  arc distance.
 
   == Parallel Paths
 
-  `parallel` uses Kurbo's offset curve fitter to produce a path at a fixed
-  normal distance from the source path. Positive distances follow the left normal
-  of the path direction; negative distances follow the right normal.
-  `start-outset` and `end-outset` trim the fitted path by arc length after the
-  offset is computed.
+  Suppose you want a line on each side of a curve. Imagine walking along
+  the curve from start to finish. A positive `distance` puts the new line
+  on your left and a negative one puts it on your right.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -572,14 +657,15 @@
   })
   ```)
 
+  Notice how the green line stops short at both ends. `parallel` first uses
+  Kurbo to fit a path at a fixed normal distance. Only then do `start-outset`
+  and `end-outset` remove `0.5` each, measured along the green path.
+
   == Stroke Outlines
 
-  `outline` turns a stroked path into a closed region, so a line drawing
-  becomes a filled solid with the same visible shape. It wraps Kurbo's
-  stroker: `join` is `"miter"`, `"round"`, or `"bevel"`, and `cap` (or
-  `start-cap` and `end-cap` separately) is `"butt"`, `"square"`, or `"round"`.
-  Open subpaths become one contour; closed subpaths become an outer and an inner
-  contour, so fill with the default non-zero rule.
+  What if you want a thick line with a border of its own? Let's turn the
+  stroke into a closed shape with `outline`. We can then fill the shape
+  and stroke its edge independently.
 
   #manual-example(```typ
   #let base = kurvst.path(
@@ -599,22 +685,26 @@
   })
   ```)
 
-  CeTZ `merge-path` bridges separate subpaths with straight lines. That leaves
-  fills unchanged, but a stroked outline with several contours shows the bridge;
-  use `to-native` to stroke the contours themselves.
-  See `examples/outline-logo.typ` for a full logo converted to solids.
+  The thin gray line shows our original path. Notice the rounded ends of
+  the filled region. You can choose `"butt"`, `"square"`, or `"round"` for
+  `cap`, or set `start-cap` and `end-cap` individually. At corners, `join`
+  can be `"miter"`, `"round"`, or `"bevel"`.
+
+  Kurbo's stroker gives you one contour for each open subpath. A closed
+  subpath gives you an outer and an inner contour. Fill these with the
+  default non-zero rule. For a complete drawing, see `examples/outline-logo.typ`.
+
+  #tip[An unexpected line across a shape?][
+    CeTZ's `merge-path` joins separate subpaths with straight lines. These
+    bridges leave the fill unchanged but show up when you stroke the outline.
+    Use `to-native` to stroke the contours separately.
+  ]
 
   == Path Layers
 
-  `layer` is a convenience wrapper for drawing derived visible paths. It
-  combines side-aware offsetting, endpoint outsets, and shortening into one
-  path-in/path-out operation. Offsetting happens first: `length` is a fixed
-  visible arc length, `ratio` is a fraction of the full offset path length before
-  trimming, and `resolve-length` decides how to combine them. The default
-  `"min"` keeps whichever limit is shorter. `start-outset`, `end-outset`, and
-  `shift` are arc distances on the offset path. Positive `shift` moves the
-  shortened interval toward the path end; it is clamped to preserve the endpoint
-  outsets.
+  Let's put a short arrow alongside our spline. We'd like the arrow to be
+  at most `1.6` units long and to cover at most half the parallel path.
+  With `layer` we can specify both limits in one call.
 
   #manual-example(```typ
   #let base = kurvst.hobby-spline(
@@ -638,10 +728,18 @@
   })
   ```)
 
-  Use `side-point` to choose the sign of the offset from a point on the desired
-  side of the original path, before offsetting or trimming. Drawing packages can
-  use this to place derived layers on the same side as an edge label without
-  knowing anything about the physics or graph style that requested the layer:
+  The arrow sits a little past the center. `layer` first offsets the path,
+  then measures `length` as a fixed distance and `ratio` as a fraction of
+  the full offset path before trimming. By default, `resolve-length: "min"`
+  picks the shorter length.
+
+  `start-outset`, `end-outset`, and `shift` are arc distances on that same
+  offset path. A positive `shift` moves the shortened section toward the
+  end. Kurvst clamps the shift so it respects both outsets.
+
+  Now suppose you want the arrow on the same side as an edge label.
+  You already know where the label is, so let's pass that position as
+  `side-point` and let Kurvst choose the sign of the offset.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -660,15 +758,21 @@
   })
   ```)
 
-  The returned `offset` records the resolved signed distance, including for
-  empty paths. When processing fragments of the same carrier, reuse this value
-  with `side-point: none` so all fragments use the full carrier's side choice.
+  Both calls use `offset: 0.25`, yet each line appears on the side of
+  the dot we passed in. Kurvst chooses the side on the original path before it
+  offsets or trims anything. This lets a drawing package position a layer
+  using just the label location, independently of the graph style or physics.
+
+  #tip[Working with fragments.][
+    Even an empty layer records the signed distance in `offset`. Compute
+    it once on the full carrier and reuse it with `side-point: none` on
+    every fragment to keep them all on the same side.
+  ]
 
   == Native Drawing Primitives
 
-  Kurvst returns dictionaries and arrays. The core geometry can be drawn without
-  CeTZ by emitting native `curve` content. Native coordinates grow downward, so
-  the same path appears mirrored compared with a CeTZ canvas:
+  So far we've drawn our paths in a CeTZ canvas. To put a curve directly
+  into a Typst document, pass the same path dictionary to `to-native`.
 
   #manual-example(```typ
   #let base = kurvst.from-cubic(segment)
@@ -677,11 +781,14 @@
   )
   ```)
 
+  Does the bend look familiar? It's our first cubic, flipped vertically.
+  Native Typst `curve` coordinates increase downward along the y axis.
+  Here each path unit corresponds to `36pt`.
+
   == CeTZ Interoperability
 
-  The CeTZ helpers are thin adapters over the same returned geometry. Use them
-  when the surrounding document already lives in a CeTZ canvas, or when you want
-  CeTZ path merging and styling:
+  If you're already using CeTZ, you can use its path merging and styling
+  with the very same geometry. Let's add a label above a coil.
 
   #manual-example(```typ
   #cetz.canvas({
@@ -699,10 +806,14 @@
   })
   ```)
 
+  We drew the red curve and blue coil with `kurvst.to-cetz` and placed
+  $k$ with `cetz.draw.content`. All three use the canvas coordinate system.
+
   == Quick Reference
 
-  Every function below is a member of the `kurvst` module. Path arguments and
-  results are path dictionaries, so the rows compose freely.
+  You'll find all these functions in the `kurvst` module. Whenever a
+  function returns a path dictionary, you can pass it straight to the
+  next path operation.
 
   #table(
     columns: (auto, 1fr, 1fr),
@@ -714,13 +825,13 @@
     [Edit], [`append`, `from-elements`, `move-to`, `line-to`, `quad-to`, `cubic-to`],
     [A path assembled from raw commands.],
     [Transform], [`trim`, `parallel`, `layer`, `layers`, `outline`],
-    [A trimmed, offset, shortened, or stroked-out path.],
+    [A trimmed, offset, or shortened path, a set of layers, or a stroke outline.],
     [Decorate], [`pattern` with `wave`, `zigzag`, `coil`, or a point pattern],
     [A decorated path and its `parts`.],
     [Query], [`length`, `intersections`, `frames`, `points`, `segments`, `elements`],
-    [Numbers and records for further geometry.],
+    [Distances, points, tangents, crossings, or drawing commands.],
     [Evaluate], [`cubic-point`, `cubic-tangent`, `center-outset`, `resolve-length`],
-    [Values on one segment, and visible-length arithmetic.],
+    [A point or tangent on a cubic, a trim distance, or a visible length.],
     [Draw], [`to-native`, `to-cetz`, `to-cetz-data`, `pattern-to-cetz`],
     [Typst `curve` content or CeTZ elements.],
   )
@@ -728,6 +839,7 @@
   == Generated Reference
 
   #context {
+    set text(size: 10pt) if target() == "paged"
     show pad: it => if target() == "html" { html.elem("div", it.body) } else { it }
     show stack: it => if target() == "html" {
       html.elem("div", it.children.filter(child => type(child) == content).join(" "))
@@ -736,13 +848,11 @@
     show v: it => if target() == "html" { parbreak() } else { it }
     // Tighten Tidy's gap between functions.
     show v.where(amount: 4.8em): it => if target() == "html" { parbreak() } else {
-      v(2.4em, weak: true)
+      v(2em, weak: true)
     }
     let tidy-style = dictionary(tidy.styles.default)
-    let _ = tidy-style.insert(
-      "show-example",
-      tidy-style.show-example.with(scale-preview: 100%),
-    )
+    // Keep code and output together, just as in the guide above.
+    let _ = tidy-style.insert("show-example", (code, ..) => manual-example(code))
     if target() == "paged" {
       let _ = tidy-style.insert("show-outline", (module, ..) => grid(
         columns: (1fr,) * 4,
@@ -829,7 +939,7 @@
   heading.where(level: 5),
 ): set heading(numbering: none, outlined: false, bookmarked: false)
 #let reference = heading.where(level: 2, body: [Generated Reference])
-#show reference: it => pagebreak(weak: true) + it
+#show heading.where(level: 2, body: [Quick Reference]): it => pagebreak(weak: true) + it
 
 #align(center)[
   #v(25mm)
@@ -840,8 +950,9 @@
   #text(size: 11pt)[User manual · version #package-version]
   #v(14mm)
   #block(width: 76%, inset: 14pt, radius: 5pt, fill: pale-accent)[
-    Build Bezier and Hobby paths as plain Typst dictionaries, trim, offset, and
-    decorate them by arc length, then draw them natively or with CeTZ.
+    Follow a Bézier curve from its first control points to a finished
+    drawing. Along the way we'll trim it, draw parallel paths, and fit
+    a coil around its bends.
   ]
   #v(25mm)
   #link(repository)[Repository] ·
