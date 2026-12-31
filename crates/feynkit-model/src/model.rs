@@ -1302,6 +1302,9 @@ impl Model {
         // Without that identity, retain the exact zero proof on the parameter.
         let has_zero = indexes.parameters.contains_key("ZERO");
         for parameter in &mut parameters {
+            if definition.schema_version != FIRST_VERSION {
+                names::validate_zero(parameter)?;
+            }
             if !has_zero
                 && parameter.nature == ParameterNature::Internal
                 && parameter.expression.is_some()

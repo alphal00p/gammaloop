@@ -8,7 +8,7 @@ use symbolica::coefficient::CoefficientView;
 use symbolica::state::State;
 
 use super::format::FIRST_VERSION;
-use super::{Model, ModelDefinition, parse_expression};
+use super::{Model, ModelDefinition, Parameter, parse_expression};
 use crate::{EntityKind, ModelError, ModelValidationError};
 
 /// The names of the tensors in the Lorentz and color structures of a model. The momentum `P` is not
@@ -68,6 +68,24 @@ fn read_elsewhere(kind: EntityKind, name: &str) -> Option<&'static str> {
         _ if is_indexed(name) => Some("is that of a tensor or an index: choose another one"),
         _ => None,
     }
+}
+
+/// `ZERO` is read as 0, and its value is not used. A parameter with this name has to be zero.
+pub(super) fn validate_zero(parameter: &Parameter) -> Result<(), ModelError> {
+    let value = parameter.value;
+    let is_zero = value.is_none_or(|value| value.re == 0.0 && value.im == 0.0)
+        && parameter.expression.as_ref().is_none_or(Atom::is_zero);
+    if parameter.name != "ZERO" || is_zero {
+        return Ok(());
+    }
+    Err(ModelValidationError::DeclaredName {
+        kind: EntityKind::Parameter,
+        name: parameter.name.clone(),
+        target: parameter.name.clone(),
+        reason: "is read as 0: set its `value` to 0 and its `expression` to 0 or null, or choose \
+                 another one",
+    }
+    .into())
 }
 
 fn bare(name: &str) -> &str {

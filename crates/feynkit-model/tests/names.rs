@@ -2,8 +2,13 @@
 
 mod common;
 
+use std::convert::Infallible;
+
 use common::{entry, push, read, refusals};
-use feynkit_model::{Model, ModelError, ModelValidationError};
+use feynkit_model::{
+    ComplexValue, EvaluatedValues, EvaluationRequest, Model, ModelError, ModelValidationError,
+    ParameterCard,
+};
 use serde_json::{Value, json};
 
 /// QED with one lepton, an internal parameter, a function and a form factor.
@@ -563,6 +568,59 @@ fn only_a_parameter_has_the_name_zero() {
         let mut definition = definition.clone();
         push(&mut definition, list, new);
         assert_refused(definition, &[&format!("{owner}: the name 'ZERO' {zero}")]);
+    }
+}
+
+/// Its value would be replaced by 0 without a message.
+#[test]
+fn a_parameter_with_the_name_zero_is_zero() {
+    let zero = |nature: &str, value: Value, expression: Value| {
+        let mut definition = definition();
+        let entry = entry(&mut definition, "parameters", "ZERO");
+        entry["nature"] = json!(nature);
+        entry["value"] = value;
+        entry["expression"] = expression;
+        definition
+    };
+    let (none, null) = (json!([0.0, 0.0]), Value::Null);
+    for accepted in [
+        zero("external", none.clone(), null.clone()),
+        zero("internal", none.clone(), null.clone()),
+        zero("internal", null.clone(), json!("0")),
+        zero("internal", none.clone(), json!("0")),
+    ] {
+        let mut model = read(&accepted).unwrap();
+        // No later way gives it another value.
+        let value = ComplexValue::new(5.0, 0.0);
+        let card = ParameterCard::from_iter([("ZERO".to_owned(), value)]);
+        let error = model.apply_parameter_card(&card).unwrap_err().to_string();
+        assert!(error.contains("ZERO"), "{error}");
+        let evaluated = |request: EvaluationRequest| {
+            let internal = request.internal_parameters.iter();
+            let couplings = request.couplings.iter();
+            Ok::<_, Infallible>(EvaluatedValues {
+                internal_parameters: internal
+                    .map(|it| (it.name.clone(), value))
+                    .chain([("ZERO".to_owned(), value)])
+                    .collect(),
+                couplings: couplings.map(|it| (it.name.clone(), value)).collect(),
+            })
+        };
+        let error = model.recompute_with(&mut { evaluated }).unwrap_err();
+        assert!(error.to_string().contains("ZERO"), "{error}");
+        let zero = model.parameter("ZERO").unwrap().value;
+        assert_eq!(zero, Some(ComplexValue::new(0.0, 0.0)));
+    }
+    let five = json!([5.0, 0.0]);
+    for refused in [
+        zero("external", five.clone(), null.clone()),
+        zero("external", json!([0.0, 5.0]), null.clone()),
+        zero("internal", five, null.clone()),
+        zero("internal", null.clone(), json!("5")),
+        zero("internal", null, json!("ee")),
+        zero("internal", none, json!("ee")),
+    ] {
+        assert_refused(refused, &["parameter 'ZERO': the name 'ZERO' is read as 0"]);
     }
 }
 
