@@ -149,7 +149,11 @@ anchor = "fn load_selected_at_revision("
 # rejecting states through version 31.
 # Reviewed 2026-12-25: version 32 also persists `EvaluatorStack::reachable_residue_maps`, the
 # conservative residue-map support used to skip unreachable orientation channels.
-digest = "1b34ffdd2018fa7c47e66ee11e731550c01761bd"
+# Reviewed 2026-12-30: bumped state manifest version to 33 for Idenso tensor archive v5, which
+# retires the `idenso::cooked_dimension_v1_*` encodings and persists native composite and slice
+# slot dimensions; version 33 keeps version 32's `integrand/format.toml` LU threshold helper
+# layout tag, and architecture-current documents rejecting states through version 32.
+digest = "c3b004597991c70d7e02fe82077579fc4e8db2c6"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -761,7 +765,7 @@ anchor = "pub struct Model {"
 # Reviewed 2026-12-27: VertexRule::reference_order is the order of the anticommuting legs that
 # coupling_sign and the sign of a graph share, and has_graph_sign admits more version 2 rules. The
 # architecture records both; ownership, serialization and fingerprints are unchanged.
-digest = "8369964506b4517e476fc44ff5054656bae564ea"
+digest = "bb61ed503194e05045ef2ca095cd9adfc38b4976"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -919,7 +923,16 @@ anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-12-30 (pending owner confirmation): the annotated export and the compact
 # writer share derived_aggregate_source, which always admits a composed aggregate that is not
 # certainly pairwise; ownership, serialization and accepted outputs are unchanged.
-digest = "e87c01eadc8874802b6b425b882b1cd7e8258d41"
+# Reviewed 2026-12-30: `refuse_split_indices` names the first stored numerator, or the overall
+# factor, with a slot in a subspace of its dimension, and leaves out the `DiagramFactor` that its
+# caller does not read; architecture-current records it with its callers. Graph ownership,
+# serialization and fingerprints are unchanged.
+# Rebased 2026-12-30: the scope combines `refuse_split_indices` with the compact writer of #446,
+# which writes composite and slice dimensions natively; both contracts are unchanged.
+# Reviewed 2026-12-31: `refuse_split_couplings` repeats the check on a numerator whose couplings
+# were expanded; architecture-current records its callers. Graph ownership, serialization and
+# fingerprints are unchanged.
+digest = "2ee7afee2b704d17ab987c53f535b55b8b5f1f3e"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -1190,7 +1203,9 @@ end_anchor = "                coefficient = Atom::from(integrand_vakint).replace
 # Reviewed 2026-12-02: each projected term is cleaned by
 # simplify_projected_tensor_numerator against the integrand as its retained
 # source, without a topology order; the phase ordering is unchanged.
-digest = "91545917258f5bc2d63fba4c22addf4eb7ea350c"
+# No-impact attestation 2026-12-29: representation-dimension cooking is retired; index cooking
+# keeps its reversible settings and composite dimensions stay native. Phase ordering is unchanged.
+digest = "9e55af8088b46e36844d9c066ffc86f2a5d0288c"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -1328,7 +1343,9 @@ end_anchor = "\n#[cfg(test)]"
 # The captured IR-parent regression checks both a zero with an oversized
 # spectator and perturbed nonzero controls. This module is test-only.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; overlap numerator algebra is unchanged.
-digest = "ac5bfddae5b8dc395127fd74974664954355d50d"
+# No-impact attestation 2026-12-29: index cooking no longer selects representation dimensions,
+# which stay native; exact finite coefficients are unchanged.
+digest = "0a416d65c4da7cf733be846a8b60b39aa26a73de"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/local_3d/integrated_localizer.rs"
@@ -1550,7 +1567,9 @@ anchor = "pub trait IndexTooling {"
 # symbol registers after Larin; IndexTooling syntax and rewrites are unchanged.
 # No-impact attestation 2026-12-21: `initialize_word_memo` is called through its
 # module path; IndexTooling is unchanged.
-digest = "5cf4b8cbd9880520be782413a76d1c700b9483bc"
+# No-impact attestation 2026-12-29: a test drops the retired representation-dimension cooking
+# selector; IndexTooling ownership and API are unchanged.
+digest = "b5cfd19b256f548b3fe082c8a6aae1c93a95f40f"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1747,7 +1766,9 @@ anchor = "pub trait IndexTooling {"
 # symbol registers after Larin; IndexTooling ownership and API are unchanged.
 # No-impact attestation 2026-12-21: `initialize_word_memo` is called through its
 # module path; IndexTooling is unchanged.
-digest = "5cf4b8cbd9880520be782413a76d1c700b9483bc"
+# No-impact attestation 2026-12-29: a test drops the retired representation-dimension cooking
+# selector; IndexTooling ownership and API are unchanged.
+digest = "b5cfd19b256f548b3fe082c8a6aae1c93a95f40f"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1787,7 +1808,14 @@ anchor = "pub struct CookSettings {"
 # leaves native composite slot dimensions uncooked under index cooking; only
 # explicit dimension cooking encodes them.
 # Reviewed 2026-12-20: updated test `.pow` call to `.try_pow`; cooking semantics are unchanged.
-digest = "ce05064f4bb9c9543b600510ae2d854f7601395c"
+# Reviewed 2026-12-29: representation-dimension cooking is retired. Composite and slice
+# dimensions parse natively, so with_representation_payloads, dimension_payload and the
+# cooked_dimension_v1 encoding are removed; CookSourceFilter::IndexPayload cooks only
+# non-native index payloads and leaves every slot dimension unchanged. The Idenso and syntax
+# notes describe native dimensions and index-only cooking.
+# No-impact attestation 2026-12-30: a test-local Symbolica parse import moves to the test
+# module scope; cooking semantics are unchanged.
+digest = "8730b53ffb5e66b9cc01b8b12ab8b3881a30e9b4"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/mod.rs"
@@ -1888,7 +1916,9 @@ end_anchor = "    /// Scope explicit indices"
 # positions (leaving bare scalar literals opaque), retire dead zero history, and re-materialize
 # unrecoverable mapped leaf ports; documented in idenso-architecture.typ.
 # Reviewed 2026-12-20: dimension mapping validates transient live multiplicities without persisted `ExplicitIndexOccurrences`, guards `outer_bindings` reuse on intrinsic normalization, and uses unified `try_mul`; documented in idenso-architecture.typ.
-digest = "d801d1d0053a79cd0f318705eae4b07764062cb6"
+# Reviewed 2026-12-29: the mapper receives native slot dimensions and its results are read
+# natively; MappedDimensionEncoding is removed and invalid results report a Slot error.
+digest = "507b6af383bb90c3b95246e3e09eb7d51bf3d269"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/contract.rs"
@@ -2163,7 +2193,9 @@ anchor = "    fn simplify_product("
 # Reviewed 2026-12-19: `retain_permuted_leaf_ports` takes the source expression
 # view for direct permuted-leaf fact projection; color identities and policies are unchanged.
 # Reviewed 2026-12-20: color polynomial materialization constructs admitted results without persisted `ExplicitIndexOccurrences`; color identities and policies are unchanged.
-digest = "d0a9e64cf540dfac97fc4843060d4b3c5bcc7978"
+# Reviewed 2026-12-29: SU(N) adjoint-dimension checks read native slot dimensions directly
+# instead of decoding retired dimension payloads; identity selection is unchanged.
+digest = "777a3f021be016608799a35a09dbef2effee68b9"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection/collected.rs"
@@ -2384,7 +2416,12 @@ anchor = "pub struct Vakint {"
 # contract. Scalar-private metadata stays opaque; factorization, tensor backend
 # selection and scalar evaluation policy are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration replaces AtomPrinter/PrintOptions with render().with(RenderOptions::file_no_namespace()) and Atom::add_many with Atom::sum; output and evaluation are unchanged.
-digest = "223ccee5a0f3fbfa3a7fb8f702a898ed318f9214"
+# No-impact attestation 2026-12-29: representation-dimension cooking is retired; the dot
+# bridge still restores index aliases without opening scalar metadata.
+# Reviewed 2026-12-31: the native tensor bridge keeps slice dimensions of source slots, so the
+# reducer refuses vectors in them and leaves metrics in them fixed; vakint-architecture documents
+# it. Other dimensions are still replaced by the integration dimension.
+digest = "a4312c965e5e9a0e38d4d9c877d75a71e4514bcb"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"

@@ -1090,9 +1090,7 @@ mod tests {
         match structure {
             Ok(s) => {
                 let expression = SymbolicTensor::from_canonicalized(&s).unwrap();
-                let cooking = CookSettings::indices()
-                    .with_mode(CookMode::ReversibleEncoding)
-                    .with_representation_payloads(true, true);
+                let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                 let contracted = SymbolicTensor::infer_indexed(
                     cooking.try_cook(expression.expression().as_view()).unwrap(),
                 )

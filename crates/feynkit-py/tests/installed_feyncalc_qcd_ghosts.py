@@ -117,8 +117,9 @@ for outgoing, vertices, count in (
             indices[left], indices[right], average=position < 2
         )
 
-    # Spenso dimensions are integers or symbols. Keep dA symbolic until color
-    # contraction, then impose the SU(N) relation and convert scalar Casimirs.
+    # Contract with an independent formal adjoint dimension dA, as for a generic
+    # group, although coad(Nc**2 - 1) is also a valid dimension. Impose the SU(N)
+    # relation dA = Nc**2 - 1 only afterwards, then convert scalar Casimirs.
     generic = (
         (operator.to_expression() * adjoint * color_projector * initial_colors / Nc**2)
         .replace(cof(3, index), cof(Nc, index))

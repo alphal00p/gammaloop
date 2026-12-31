@@ -46,9 +46,7 @@ fn algebra() {
 
     println!("{}", expr.log_print(Some(120)));
 
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let source = SymbolicTensor::infer_indexed(cooking.try_cook(expr.as_view()).unwrap()).unwrap();
     let contracted = source.contract(Default::default()).unwrap();
     println!("{}", contracted.expression().log_print(Some(120)));

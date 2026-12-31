@@ -10,7 +10,7 @@ use idenso::{CookMode, CookSettings};
 use serde::de::Error as DeserializeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use spenso::structure::abstract_index::AbstractIndex;
-use spenso::structure::dimension::Dimension;
+use spenso::structure::dimension::{DIMENSION_SYMBOLS, Dimension};
 use spenso::structure::partial::{
     OpenPortId, PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
 };
@@ -367,9 +367,7 @@ impl NumeratorInterface {
         expression: Atom,
         interface: Option<Self>,
     ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let cook = |value: &Atom| {
             cooking
                 .try_cook(value.as_view())
@@ -409,6 +407,40 @@ impl NumeratorInterface {
             expression,
             PartialStructure::from_logical_slots(ports),
         )?)
+    }
+
+    /// Whether `tensor` has a slot in a subspace, `slice(dimension, offset, length)`, of a
+    /// representation that `selects` accepts, in the expression or in the ports of a zero.
+    /// A slot inside a scalar function counts too, for example in `cas(2, coad(slice(8, 0, 2)))`
+    /// or in a function of a hatted scalar product.
+    ///
+    /// ```
+    /// use feynkit_graph::NumeratorInterface;
+    /// use symbolica::parse;
+    ///
+    /// let hatted = parse!("spenso::g(spenso::mink(spenso::slice(8,4,2),1),spenso::mink(spenso::slice(8,4,2),2))");
+    /// let hatted = NumeratorInterface::admit(hatted, None)?;
+    /// assert!(NumeratorInterface::has_slice(&hatted, |_| true)?);
+    /// # Ok::<(), feynkit_graph::DiagramError>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns the inference error of a tensor with invalid slots.
+    pub fn has_slice(
+        tensor: &SymbolicTensor<PartialStructure>,
+        selects: impl Fn(LibraryRep) -> bool,
+    ) -> Result<bool, DiagramError> {
+        // Only a zero can have a slot that its expression does not show.
+        if !tensor.is_zero() && !tensor.expression().contains_symbol(DIMENSION_SYMBOLS.slice) {
+            return Ok(false);
+        }
+        let mut found = false;
+        tensor.map_representation_dimensions(|representation, dimension| {
+            found |= selects(representation)
+                && matches!(Dimension::try_from(dimension), Ok(Dimension::Slice(_)));
+            dimension.to_owned()
+        })?;
+        Ok(found)
     }
 
     /// Order an inferred explicit interface by decoded source notation. Anonymous
@@ -472,9 +504,7 @@ impl NumeratorInterface {
             .into_iter()
             .map(|slot| slot.rep().slot(slot.aind.into()))
             .collect::<Vec<_>>();
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let expression = cooking.uncook(tensor.expression().as_view());
         let ports = logical
             .into_iter()
@@ -537,9 +567,7 @@ impl NumeratorInterface {
         // Source notation decodes reversible aliases. Check that the live
         // explicit indices map injectively into the source index frame and
         // match the reconstructed tensor's live explicit indices.
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let mut renaming = HashMap::new();
         let mut targets = HashMap::new();
         for index in tensor.explicit_indices()? {
@@ -1258,9 +1286,10 @@ mod tests {
                 assert_eq!(cache.len(), expected_entries);
             }
         }
-        // A function-valued dimension can be admitted in its cooked form but
-        // is not portable dimension source notation: source_notation exports it
-        // without probing, while checked_fragment rejects it without caching.
+        // A cooked alias can be admitted as a symbolic dimension, but its source
+        // notation is function-valued and therefore not a native slot dimension:
+        // source_notation exports it without probing, while checked_fragment
+        // rejects its re-admission without caching.
         let dimension = Minkowski {}.new_rep(encoded.get_symbol().unwrap());
         let tensor =
             SymbolicTensor::infer(function!(head, dimension.to_symbolic([Atom::num(7)]))).unwrap();
@@ -1275,6 +1304,55 @@ mod tests {
             );
             assert!(cache.checked_fragment(&tensor).is_err());
         }
+    }
+
+    #[test]
+    fn composite_and_slice_dimensions_round_trip_natively() {
+        let head = tensor_symbol!("feynkit_graph::native_dimension_tensor");
+        let epsilon = Atom::var(symbol!("feynkit_graph::native_dimension_eps"));
+        let nc = Atom::var(symbol!("feynkit_graph::native_dimension_nc"));
+        let root = Dimension::from(symbol!("feynkit_graph::native_dimension_d"));
+        let regulated = Dimension::try_from((Atom::num(4) - Atom::num(2) * epsilon).as_view());
+        let adjoint = Dimension::try_from((nc.pow(2) - Atom::num(1)).as_view());
+        let dimensions = [
+            regulated.unwrap(),
+            adjoint.unwrap(),
+            root.slice(0, 4).unwrap(),
+        ];
+        assert!(matches!(
+            dimensions,
+            [Dimension::Expr(_), Dimension::Expr(_), Dimension::Slice(_)]
+        ));
+        let index = |owner: usize| function!(symbols::hedge_index(), owner);
+        let source = function!(
+            head,
+            Minkowski {}.new_rep(dimensions[0]).to_symbolic([index(1)]),
+            Euclidean {}.new_rep(dimensions[1]).to_symbolic([index(2)]),
+            Minkowski {}.new_rep(dimensions[2]).to_symbolic([])
+        );
+        let tensor = NumeratorInterface::admit(source, None).unwrap();
+        let sorted_dimensions = |tensor: &SymbolicTensor<PartialStructure>| {
+            let mut dimensions = tensor
+                .structure()
+                .logical_slots()
+                .iter()
+                .map(|slot| slot.rep().dim)
+                .collect::<Vec<_>>();
+            dimensions.sort();
+            dimensions
+        };
+        let mut expected = dimensions.to_vec();
+        expected.sort();
+        assert_eq!(sorted_dimensions(&tensor), expected);
+
+        let (expression, interface) = NumeratorInterface::export(&tensor);
+        assert!(!expression.to_canonical_string().contains("cooked"));
+        for dimension in dimensions {
+            assert!(expression.contains(dimension.to_symbolic().as_view()));
+        }
+        let readmitted = NumeratorInterface::admit(expression, interface).unwrap();
+        assert_eq!(sorted_dimensions(&readmitted), expected);
+        assert!(readmitted.same_value(&tensor));
     }
 
     #[test]
