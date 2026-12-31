@@ -1014,7 +1014,11 @@ has a negative real part. It evaluates the masses in double precision with the m
 the external momenta and the graph parameters of the run, on copies, so the stored graph does not
 change. It runs for all graphs before the first one stores a value of the run, so its error precedes
 the one of `ParamBuilder::update_model_values`, which refuses a real evaluator input that became
-complex. A generation
+complex. A mass that depends on a momentum is checked at one point: at zero loop momenta, without the
+stability rotations, and at the external momenta that the settings hold when the warm-up starts. These
+are the momenta as entered, before phase-space improvement; or, if an earlier warm-up stored them, the
+improved ones of that warm-up, even if the entered ones were edited in place since. A square that is
+negative only at another point is not noticed. A generation
 checks only where it takes numbers itself: the external lines of the first graph, and all lines
 if `enable_thresholds` and `check_esurface_at_generation` are both true. The information about an
 amplitude checks all lines. These checks take a mass that is a parameter of the model from the
