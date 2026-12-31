@@ -756,7 +756,7 @@ anchor = "pub struct Model {"
 # keeps its version; coupling_sign owns the resulting sign and has_graph_sign names the rules whose
 # graphs have a fermion sign, both recorded in the architecture. Bar(...) and Hat(...) are refused.
 # Model ownership is unchanged, and so are the serialization and fingerprints of version 1 models.
-digest = "468dc13d1e2df668c1ec7c3a3e7ec1e385fd1a08"
+digest = "5f6b81f2896a9ea59a4370bf4ed67891264d9a0f"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

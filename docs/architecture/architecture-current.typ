@@ -369,9 +369,9 @@ for the reference order of its rules. In a vertex numerator you supply yourself,
 coupling taken from a rule by that rule's `coupling_sign` once.
 
 A model of either version refuses `Bar(...)` and `Hat(...)` in Lorentz structures, propagators
-and colour structures, unless it declares a function or form factor of that name. A
-model file has no split indices, and the tensor layer would take the call for the name of an
-index and contract it.
+and colour structures, unless it declares a function or form factor of that name. This is not
+the notation for a part of an index here, so the tensor layer would take the call for the name of
+an index and contract it.
 
 Chemical potentials are optional validated parameter identifiers in that same
 model and survive JSON and binary round trips. Exact internal zero expressions
