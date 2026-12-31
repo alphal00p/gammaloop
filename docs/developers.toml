@@ -766,7 +766,10 @@ anchor = "pub struct Model {"
 # Reviewed 2026-12-31: a file of version 2 declares its names, each for one entry, and orders of a coupling has each
 # order once; model/names.rs checks the names. The architecture records it. Model ownership is unchanged, and so are the
 # serialization and fingerprints.
-digest = "cd913c0995fd79390fa911c044472638af9ee345"
+# Reviewed 2026-12-31: version 2 also has regularization of the model and laurent of a coupling; model/regulator.rs
+# checks them. The architecture records it. Model ownership is unchanged, and so are the serialization and fingerprints
+# of files without the new keys.
+digest = "cc65d8015db9242d05d0b279b7cccfbb4eba2021"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -1184,7 +1187,10 @@ anchor = "impl Graph {"
 # main (with #414, #452, #457, #456 and #443, without #438); the legacy comparison code
 # that #457 moved to `try_*` arithmetic is removed with the legacy forest, and the
 # remaining hedge-poset paths are unchanged.
-digest = "145861abb7b7a4a5c689a2185e45ed5ddb71b5a3"
+# Reviewed 2026-12-31: subtraction and renormalization_part refuse a counterterm of the scheme that the model file
+# states, the subtraction with the variant CountertermScheme of LocalCountertermValidationError. The UV note names it;
+# other graphs are unchanged.
+digest = "0109eb2b3da6298e3d2d7ca7c934b050b0348c9b"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"

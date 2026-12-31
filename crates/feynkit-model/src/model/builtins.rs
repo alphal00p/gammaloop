@@ -368,6 +368,7 @@ impl Model {
                 expression: format!("-1𝑖*UFO::{coupling}"),
                 orders: vec![("SCALAR".to_owned(), 1)],
                 value: Some(ComplexValue::new(0.0, -1.0)),
+                laurent: None,
             }],
             vertex_rules: vec![VertexRule {
                 name: "V_SCALAR".to_owned(),
@@ -384,6 +385,7 @@ impl Model {
             schema_version: FIRST_VERSION,
             raw_ufo: IgnoredAny,
             raw_ufo_error: IgnoredAny,
+            regularization: None,
         };
         Self::new(definition).expect("built-in real scalar model must be valid")
     }
@@ -488,6 +490,7 @@ impl Model {
                 expression: expression.to_owned(),
                 orders: vec![("QED".to_owned(), power)],
                 value: Some(ComplexValue::new(0.0, value)),
+                laurent: None,
             });
             definition.vertex_rules.push(VertexRule {
                 name: name.to_owned(),

@@ -54,7 +54,7 @@ fn refused_by_deserialize(json: &str) -> String {
 #[test]
 fn another_schema_version_is_reported_before_unknown_keys() {
     let model = definition().to_string();
-    let newer = with_first_key(&model, r#""regularization":{"dimension":"d"}"#);
+    let newer = with_first_key(&model, r#""later_key":{"dimension":"d"}"#);
     for found in [0, 3, 99] {
         let key = format!(r#""schema_version":{found}"#);
         let expected = format!("unsupported model schema version {found}; expected 1 or 2");
@@ -74,7 +74,7 @@ fn another_schema_version_is_reported_before_unknown_keys() {
         }
         // Only the text readers can look ahead for the version.
         let error = refused_by_deserialize(&with_last_key(&newer, &key));
-        assert!(error.contains("unknown field `regularization`"), "{error}");
+        assert!(error.contains("unknown field `later_key`"), "{error}");
     }
 }
 
@@ -324,8 +324,8 @@ fn a_model_keeps_version_2_and_writes_it_as_the_first_key() {
 }
 
 /// The keys of a model and of its entries, in the order of their definitions. An alias has no
-/// position, and the two records of the UFO loader at the end of a model are left out.
-const MODEL_KEYS: [&str; 13] = [
+/// position.
+const MODEL_KEYS: [&str; 16] = [
     "name",
     "restriction",
     "covariant_cut_multiplets",
@@ -339,6 +339,9 @@ const MODEL_KEYS: [&str; 13] = [
     "functions",
     "form_factors",
     "schema_version",
+    "raw_ufo",
+    "raw_ufo_error",
+    "regularization",
 ];
 const ENTRY_KEYS: [(&str, &[&str]); 9] = [
     ("orders", &["name", "expansion_order", "hierarchy", "kind"]),
@@ -387,7 +390,10 @@ const ENTRY_KEYS: [(&str, &[&str]); 9] = [
         &["name", "particle", "numerator", "denominator"],
     ),
     ("lorentz_structures", &["name", "spins", "structure"]),
-    ("couplings", &["name", "expression", "orders", "value"]),
+    (
+        "couplings",
+        &["name", "expression", "orders", "value", "laurent"],
+    ),
     ("vertex_rules", &RULE_KEYS),
     ("functions", &["name", "arguments", "expression"]),
     ("form_factors", &["name", "type", "value"]),
@@ -578,6 +584,76 @@ fn the_keys_of_a_counterterm_are_found_by_name_and_by_position() {
             serde_json::from_str(&json).unwrap(),
         ] {
             assert_eq!(read.to_json().unwrap(), expected.to_json().unwrap());
+        }
+    }
+}
+
+/// The keys of the regulator, in the same ways to write them. Their values are objects of the
+/// format too, with keys of their own.
+#[test]
+fn the_keys_of_the_regulator_are_found_by_name_and_by_position() {
+    let mut definition = definition();
+    let mut pole = definition["couplings"][0].clone();
+    (pole["name"], pole["value"]) = (json!("GC_POLE"), Value::Null);
+    let terms = json!({"-1": "-1𝑖*lam^2"});
+    definition["couplings"].as_array_mut().unwrap().push(pole);
+    // By names, with the coupling as an array, the model as an array, and both.
+    let written = |file: &Value| {
+        let mut arrays = file.clone();
+        let (_, keys) = (ENTRY_KEYS.iter())
+            .find(|(list, _)| *list == "couplings")
+            .unwrap();
+        arrays["couplings"][1] = as_array(&file["couplings"][1], keys);
+        [file.clone(), arrays]
+            .map(|file| [file.to_string(), as_array(&file, &MODEL_KEYS).to_string()])
+            .concat()
+    };
+    let laurent = json!({"variable": "eps", "terms": terms});
+    let regularization = json!({"scheme": "BMHV", "epsilon": "eps"});
+    definition["schema_version"] = json!(1);
+    for (key, value) in [
+        ("laurent", laurent.clone()),
+        ("laurent", Value::Null),
+        ("regularization", regularization.clone()),
+        ("regularization", Value::Null),
+    ] {
+        let mut file = definition.clone();
+        if key == "laurent" {
+            file["couplings"][1][key] = value;
+        } else {
+            file[key] = value;
+        }
+        let expected = format!(r#"the key `{key}` needs "schema_version": 2"#);
+        for json in written(&file) {
+            for error in refusals(&json)
+                .into_iter()
+                .chain([refused_by_deserialize(&json)])
+            {
+                assert!(error.contains(&expected), "{key}: {error}");
+            }
+        }
+    }
+
+    definition["schema_version"] = json!(2);
+    definition["couplings"][1]["expression"] = json!("-1𝑖*lam^2/eps");
+    let mut expected = None;
+    for (laurent, regularization) in [
+        (laurent, regularization),
+        (json!(["eps", terms]), json!(["BMHV", "eps"])),
+    ] {
+        definition["couplings"][1]["laurent"] = laurent;
+        definition["regularization"] = regularization;
+        for json in written(&definition) {
+            assert_eq!(Model::check_json_keys(&json).unwrap(), 2);
+            for read in [
+                Model::from_json(&json).unwrap(),
+                from_binary(&json).unwrap(),
+                serde_json::from_str(&json).unwrap(),
+            ] {
+                assert!(read.couplings()[1].depends_on_regulator());
+                let text = read.to_json().unwrap();
+                assert_eq!(text, *expected.get_or_insert(text.clone()));
+            }
         }
     }
 }

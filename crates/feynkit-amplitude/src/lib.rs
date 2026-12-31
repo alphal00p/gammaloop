@@ -15,7 +15,7 @@ pub use spin::{AxialReference, SpinSum, SpinSumError};
 use feynkit_graph::expressions;
 use feynkit_graph::{DiagramError, DiagramFactor, ExternalState, FeynmanDiagram, symbols};
 use feynkit_kinematics::symbols as kinematics_symbols;
-use feynkit_model::{Model, ModelError, ParameterType, ParticleId};
+use feynkit_model::{Model, ModelError, ParameterType, ParticleId, Regularization};
 use idenso::dirac::{GammaOutput, GammaSimplifySettings};
 use idenso::representations::Bispinor;
 use idenso::tensor::inference::TensorInferenceError;
@@ -98,8 +98,8 @@ impl From<idenso::AdjointError> for AmplitudeError {
     }
 }
 
-/// Choices shared by every term. Model-declared real parameters and physical
-/// momenta are real automatically; extra scalar assumptions are explicit.
+/// Choices shared by every term. Model-declared real parameters, the regulator that a
+/// model names and physical momenta are real automatically; extra scalar assumptions are explicit.
 #[derive(Clone, Debug)]
 pub struct AmplitudeOptions {
     pub dimension: Dimension,
@@ -808,13 +808,16 @@ impl Amplitude {
     ) -> Result<SymbolicTensor<PartialStructure>, AmplitudeError> {
         let conjugate = symbol!("spenso::conj");
         let mut rules = Vec::new();
-        for parameter in self
+        let regulator = self.model().regularization().map(Regularization::symbol);
+        for real in self
             .model()
             .parameters()
             .iter()
             .filter(|p| p.parameter_type == ParameterType::Real)
+            .map(|parameter| symbol!(&format!("UFO::{}", parameter.name)))
+            .chain(regulator)
         {
-            let real = Atom::var(symbol!(&format!("UFO::{}", parameter.name)));
+            let real = Atom::var(real);
             // Model and user assumptions identify exact expressions. Their
             // names may end in underscores without becoming pattern wildcards.
             rules.push(Replacement::new(
@@ -1321,6 +1324,31 @@ mod pairing_tests {
                 .expand()
                 .is_zero()
         );
+    }
+
+    #[test]
+    fn the_regulator_of_a_model_is_real() {
+        let file = Model::phi3().to_json().unwrap();
+        let end = r#","schema_version":2,"regularization":{"epsilon":"eps"}}"#;
+        let stated = format!("{}{end}", file.strip_suffix('}').unwrap());
+        for (file, expected) in [
+            (&file, "UFO::g^2/(UFO::eps*spenso::conj(UFO::eps))"),
+            (&stated, "UFO::g^2*UFO::eps^-2"),
+        ] {
+            let diagram = FeynmanDiagram::from_dot(
+                Arc::new(Model::from_json(file).unwrap()),
+                r#"digraph {
+                    a [num="UFO::g/UFO::eps"];
+                    ext [style=invis];
+                    ext -> a [particle="phi"];
+                    a -> ext [particle="phi"];
+                    a -> ext [particle="phi"];
+                }"#,
+            )
+            .unwrap();
+            let square = Amplitude::from_diagram(diagram).unwrap().squared().unwrap();
+            assert_eq!(square.expression().expression(), &parse!(expected));
+        }
     }
 
     #[test]

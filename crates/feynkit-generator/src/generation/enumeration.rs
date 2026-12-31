@@ -235,9 +235,9 @@ impl VertexSignatures {
                     .collect::<Vec<_>>();
                 // Reversing an edge and conjugating its particle preserves both local
                 // signatures. Only the optional global amplitude-side exchange conjugates
-                // a rule; then CP repair compares its complete coupling-order map.
-                let cp_orders =
-                    (cross_section && options.cuts.symmetrize_left_right).then_some(orders);
+                // a rule; then CP repair compares its role and its complete coupling-order map.
+                let cp_orders = (cross_section && options.cuts.symmetrize_left_right)
+                    .then_some((rule.role, orders));
                 let key = (
                     rule.color_structures.clone(),
                     lorentz,
@@ -1016,7 +1016,9 @@ fn permutations(n: usize) -> impl Iterator<Item = Vec<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Cuts;
     use crate::Loops;
+    use crate::Orders;
     use crate::Process;
     use crate::Restrict;
     use crate::TopologyRules;
@@ -1080,6 +1082,45 @@ mod tests {
             colours[&up], colours[&top],
             "requested cut membership is active"
         );
+    }
+
+    /// The exchange of the two sides of a cut reads the role of a rule, and nothing else does.
+    #[test]
+    fn left_right_symmetrization_splits_the_colours_of_two_roles() {
+        let mut file = serde_json::to_value(Model::phi4()).unwrap();
+        file["schema_version"] = json!(2);
+        file["regularization"] = json!({"epsilon": "eps"});
+        file["orders"].as_array_mut().unwrap().push(json!({
+            "name": "CT", "expansion_order": 99, "hierarchy": 1, "kind": "loop_counterterm"
+        }));
+        for (role, expression, terms) in [
+            ("ct_finite", "1𝑖*lam^2", json!({"0": "1𝑖*lam^2"})),
+            ("ct_singular", "1𝑖*lam^2/eps", json!({"-1": "1𝑖*lam^2"})),
+        ] {
+            file["couplings"].as_array_mut().unwrap().push(json!({
+                "name": role, "expression": expression, "value": null,
+                "orders": [["SCALAR", 2], ["CT", 1]],
+                "laurent": {"variable": "eps", "terms": terms}
+            }));
+            let mut rule = file["vertex_rules"][0].clone();
+            rule["name"] = json!(role);
+            rule["couplings"] = json!([[role]]);
+            rule["role"] = json!(role);
+            rule["loop_order"] = json!(1);
+            file["vertex_rules"].as_array_mut().unwrap().push(rule);
+        }
+        let model = Model::from_json(&file.to_string()).unwrap();
+        for symmetrize in [true, false] {
+            let request = Process::new(["phi", "phi"], ["phi", "phi"])
+                .cross_section(Loops::forward(1..=1))
+                .with_cuts(Cuts::new().with_symmetrize_left_right(symmetrize))
+                .with_orders(Orders::new().squared_exact("CT", 1));
+            let signatures = VertexSignatures::new(&model, &request).unwrap();
+            let (_, colours) = signatures.class_distinctions(&model, &request).unwrap();
+            let [tree, finite, pole] = <[_; 3]>::try_from(colours).unwrap().map(|(_, it)| it);
+            assert_eq!(finite != pole, symmetrize);
+            assert_eq!(tree != finite, symmetrize);
+        }
     }
 
     #[test]

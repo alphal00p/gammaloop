@@ -27,12 +27,14 @@ fn from_binary(json: &str) -> Result<Model, String> {
 
 /// The errors of every route that reads a model.
 pub fn refusals(definition: &Value) -> [String; 3] {
-    let json = definition.to_string();
+    refusals_of_text(&definition.to_string())
+}
+
+/// The same for a text. A [`Value`] has lost the first of two equal keys.
+pub fn refusals_of_text(json: &str) -> [String; 3] {
     [
-        Model::from_json(&json).unwrap_err().to_string(),
-        from_binary(&json).unwrap_err(),
-        serde_json::from_str::<Model>(&json)
-            .unwrap_err()
-            .to_string(),
+        Model::from_json(json).unwrap_err().to_string(),
+        from_binary(json).unwrap_err(),
+        serde_json::from_str::<Model>(json).unwrap_err().to_string(),
     ]
 }

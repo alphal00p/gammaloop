@@ -24,7 +24,7 @@ pub use model::{
     Coupling, CouplingId, LineKind, LineStyle, LorentzStructure, LorentzStructureId, Model,
     ModelFingerprint, ModelFormFactor, ModelFormFactorId, ModelFunction, ModelFunctionId, Order,
     OrderId, OrderKind, Parameter, ParameterId, ParameterMathMl, ParameterNature, ParameterType,
-    Particle, ParticleId, Propagator, PropagatorId, TENSOR_HEADS, VertexRole, VertexRule,
-    VertexRuleId,
+    Particle, ParticleId, Propagator, PropagatorId, Regularization, RegularizationScheme,
+    TENSOR_HEADS, VertexRole, VertexRule, VertexRuleId,
 };
 pub use scalar_bindings::resolve_scalar_bindings;

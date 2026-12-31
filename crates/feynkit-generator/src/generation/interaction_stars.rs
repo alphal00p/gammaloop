@@ -217,6 +217,7 @@ impl InteractionStars {
                         .enumerate()
                         .filter_map(|(i, candidate)| {
                             (Some(&self.rules[i].signature) == ports.conjugate.as_ref()
+                                && candidate.role == rule.role
                                 && candidate.coupling_orders(model) == orders)
                                 .then_some(VertexRuleId::from_index(i))
                         })

@@ -451,8 +451,8 @@ These expressions are amputated and unintegrated. External wavefunctions remain 
 spin/color ports until explicitly summed. `legs` exposes each physical particle,
 incoming/outgoing state, momentum, and bare tensor index. `terms` exposes individual
 `TensorExpression` operators. Conjugation uses Idenso's physical-leg Dirac adjoint and
-color conjugation. Model-declared real parameters and physical momenta are real;
-additional assumptions can be supplied with `AmplitudeOptions(real=[...])`. Other scalar symbols,
+color conjugation. Model-declared real parameters, the regulator that a model names and physical
+momenta are real; additional assumptions can be supplied with `AmplitudeOptions(real=[...])`. Other scalar symbols,
 including complex couplings, retain their conjugation. Named model couplings are expanded
 into their analytic parameter expressions before conjugation.
 

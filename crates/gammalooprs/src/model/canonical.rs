@@ -316,7 +316,7 @@ impl ModelGammaLoopExt for Model {
             .collect_vec();
         let mut function_map = FunctionMap::new();
         let mut expressions = Vec::new();
-        for coupling in self.couplings() {
+        for coupling in self.numeric_couplings() {
             let symbol = UFOSymbol::from(&coupling.name).0;
             expressions.push(function!(symbol));
             function_map
@@ -398,11 +398,10 @@ impl ModelGammaLoopExt for Model {
             evaluator.map_coeff(&|value| Complex::new(F(value.re.to_f64()), F(value.im.to_f64())));
         let mut values = vec![Complex::new(F(0.0), F(0.0)); expressions.len()];
         evaluator.evaluate(&parameter_values, &mut values);
-        let coupling_count = self.couplings().len();
+        let coupling_count = self.numeric_couplings().count();
         let evaluated = feynkit_model::EvaluatedValues {
             couplings: self
-                .couplings()
-                .iter()
+                .numeric_couplings()
                 .zip(&values[..coupling_count])
                 .map(|(coupling, value)| {
                     (
@@ -586,8 +585,13 @@ impl ModelGammaLoopExt for Model {
                 })
                 .join(", ")
         };
+        let regularization = self.regularization().map_or_else(String::new, |stated| {
+            let scheme = stated.scheme.map_or("not stated", |scheme| scheme.as_str());
+            let epsilon = &stated.epsilon;
+            format!("\nRegularization                : regulator {epsilon}, scheme {scheme}")
+        });
         let mut output = format!(
-            "\nModel name                    : {}\nRestriction                   : {}\nCoupling orders               : {}\n\n{} particles",
+            "\nModel name                    : {}\nRestriction                   : {}\nCoupling orders               : {}{regularization}\n\n{} particles",
             self.name(),
             restriction,
             orders,
@@ -1155,9 +1159,11 @@ mod tests {
         definition["couplings"][0]["orders"] = json!([["SCALAR", 2], ["CT", 1]]);
         definition["vertex_rules"][0]["role"] = json!("ct_finite");
         definition["vertex_rules"][0]["loop_order"] = json!(1);
+        definition["regularization"] = json!({"scheme": "BMHV", "epsilon": "eps"});
         let model = Model::from_json(&definition.to_string()).unwrap();
         let text = describe(&model);
         for part in [
+            "\nRegularization                : regulator eps, scheme BMHV\n",
             "CT (expansion order: 99, hierarchy: 1, kind: loop_counterterm)",
             "phi, phi, phi, phi  role: ct_finite, loop order: 1",
         ] {

@@ -8,8 +8,8 @@ use feynkit_model::{
     ComplexValue, Coupling, CouplingId, EvaluatedValues, EvaluationRequest, LorentzStructure,
     LorentzStructureId, Model, ModelError, ModelEvaluator, ModelExpression, ModelFormFactor,
     ModelFormFactorId, ModelFunction, ModelFunctionId, Parameter, ParameterCard, ParameterId,
-    ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId, VertexRole,
-    VertexRule, VertexRuleId,
+    ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId,
+    RegularizationScheme, VertexRole, VertexRule, VertexRuleId,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::Bound;
@@ -1201,9 +1201,30 @@ impl PyCoupling {
         self.inner().orders.clone()
     }
 
+    /// Return the coefficients of the powers of the regulator in the expression.
+    ///
+    /// The result is ``None`` if the model file states none. The name of the regulator is in
+    /// ``Model.regularization``. A coupling with a power other than 0 has no number.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Coupling`` class example:
+    ///
+    /// >>> assert coupling.laurent is None
+    #[getter]
+    fn laurent(&self) -> Option<BTreeMap<i32, PythonExpression>> {
+        let terms = self.inner().laurent.as_ref()?.iter();
+        Some(
+            terms
+                .map(|(&power, term)| (power, term.clone().into()))
+                .collect(),
+        )
+    }
+
     /// Return the evaluated coupling as a Python ``complex`` number.
     ///
-    /// Raises :class:`ModelError` when this coupling has not been evaluated.
+    /// Raises :class:`ModelError` when this coupling has not been evaluated, or has no number
+    /// because its expression has a power of the regulator other than 0.
     ///
     /// Examples
     /// --------
@@ -1217,10 +1238,12 @@ impl PyCoupling {
             .value
             .map(|value| complex_value(py, value))
             .ok_or_else(|| {
-                error::ModelError::new_err(format!(
-                    "coupling {:?} has not been evaluated",
-                    self.inner().name
-                ))
+                let reason = if self.inner().depends_on_regulator() {
+                    "depends on the regulator and has no number: see `laurent`"
+                } else {
+                    "has not been evaluated"
+                };
+                error::ModelError::new_err(format!("coupling {:?} {reason}", self.inner().name))
             })
     }
 
@@ -1486,7 +1509,8 @@ impl PyVertexRule {
             .map_err(error::model)
     }
 
-    /// Return the role of this rule: ``"tree"``, or ``"ct_finite"`` for a finite counterterm.
+    /// Return the role of this rule: ``"tree"``, or for a counterterm ``"ct_finite"`` for a finite
+    /// value and ``"ct_singular"`` for poles in the regulator.
     ///
     /// A request leaves counterterm rules out unless it names the coupling order that counts
     /// their loops, as in ``orders={"CT": 1}`` for an order ``CT``. Only a model file of version 2
@@ -3459,6 +3483,29 @@ impl PyModel {
         self.inner.schema_version()
     }
 
+    /// Return the regularization that the counterterms belong to, if the model file states it.
+    ///
+    /// ``"epsilon"`` is the name of the regulator in the expressions of the couplings, where the
+    /// dimension is 4 minus twice the regulator. ``"scheme"`` is ``"BMHV"`` or ``None``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> import json
+    /// >>> from symbolica.community import hepkit as hep
+    /// >>> file = json.loads(hep.Model.phi4().to_json())
+    /// >>> file["schema_version"] = 2
+    /// >>> file["regularization"] = {"scheme": "BMHV", "epsilon": "eps"}
+    /// >>> model = hep.Model.from_json(json.dumps(file))
+    /// >>> model.regularization
+    /// {'epsilon': 'eps', 'scheme': 'BMHV'}
+    #[getter]
+    fn regularization(&self) -> Option<BTreeMap<&str, Option<&str>>> {
+        let stated = self.inner.regularization()?;
+        let scheme = stated.scheme.map(RegularizationScheme::as_str);
+        let epsilon = Some(stated.epsilon.as_str());
+        Some(BTreeMap::from([("scheme", scheme), ("epsilon", epsilon)]))
+    }
+
     /// Return the applied restriction name, when present.
     ///
     /// Examples
@@ -4352,6 +4399,39 @@ mod tests {
                 assert_eq!(html.contains("Grassmann order"), stated, "{html}");
                 assert_eq!(html.contains(">2, 1<"), stated, "{html}");
             }
+        });
+    }
+
+    #[test]
+    fn a_coupling_with_a_pole_shows_its_terms_and_has_no_number() {
+        let mut definition = serde_json::to_value(Model::phi4()).unwrap();
+        definition["schema_version"] = json!(2);
+        definition["regularization"] = json!({"epsilon": "eps"});
+        let mut pole = definition["couplings"][0].clone();
+        pole["name"] = json!("POLE");
+        pole["expression"] = json!("3*lam^2/eps");
+        pole["laurent"] = json!({"variable": "eps", "terms": {"-1": "3*lam^2"}});
+        pole["value"] = json!(null);
+        definition["couplings"].as_array_mut().unwrap().push(pole);
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        let model = PyModel::from(Arc::new(model));
+        let expected = [("epsilon", Some("eps")), ("scheme", None)];
+        assert_eq!(model.regularization(), Some(BTreeMap::from(expected)));
+        let coupling =
+            |index| PyCoupling::new(CouplingId::from_index(index), Arc::clone(model.as_model()));
+        Python::initialize();
+        Python::attach(|py| {
+            assert!(coupling(0).laurent().is_none());
+            assert!(coupling(0).value(py).is_ok());
+            let terms = coupling(1).laurent().unwrap();
+            let terms: Vec<_> = terms
+                .iter()
+                .map(|(power, term)| (*power, &term.expr))
+                .collect();
+            let expected = symbolica::parse!("3*UFO::lam^2");
+            assert_eq!(terms, [(-1, &expected)]);
+            let error = coupling(1).value(py).unwrap_err().to_string();
+            assert!(error.contains("depends on the regulator"), "{error}");
         });
     }
 

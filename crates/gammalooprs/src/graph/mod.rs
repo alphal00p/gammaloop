@@ -51,6 +51,7 @@ use crate::uv::uv_graph::UVE;
 
 pub(crate) mod attribute_warnings;
 pub mod autogen;
+mod counterterms;
 pub mod cuts;
 pub(crate) mod dot_keys;
 pub mod global;
@@ -192,6 +193,8 @@ impl<C: GammaLoopContext> BincodeDecode<C> for Graph {
         graph.validate_external_order().map_err(|error| {
             DecodeError::OtherString(format!("{error}; regenerate the saved state"))
         })?;
+        (graph.validate_regulator())
+            .map_err(|error| DecodeError::OtherString(error.to_string()))?;
         Ok(graph)
     }
 }

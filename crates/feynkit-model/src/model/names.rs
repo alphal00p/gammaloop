@@ -43,7 +43,7 @@ pub(super) fn is_indexed(name: &str) -> bool {
     is_tensor(name) || ["idx", "dummy"].contains(&name)
 }
 
-fn bare(name: &str) -> &str {
+pub(super) fn bare(name: &str) -> &str {
     name.strip_prefix("UFO::").unwrap_or(name)
 }
 
@@ -55,7 +55,7 @@ fn symbol_of(name: &str) -> Option<Symbol> {
 /// Whether an expression with this name has the symbol `UFO::<name>`. The names of built-in symbols
 /// do not, such as `pi` and `gamma`, and neither do `x::y` and `a+b`. `x_` would match any
 /// expression.
-fn is_symbol_name(name: &str) -> bool {
+pub(super) fn is_symbol_name(name: &str) -> bool {
     let own = |symbol: Symbol| symbol.get_name() == format!("UFO::{name}");
     symbol_of(name).is_some_and(own) && !name.ends_with('_')
 }
@@ -175,7 +175,8 @@ fn names_in(expression: AtomView, tensors: bool) -> BTreeSet<(String, Form)> {
 
 impl Model {
     /// The names of the parameters, couplings, functions and form factors as they are declared.
-    /// These are the scalars of a numerator.
+    /// These are the scalars of a numerator. The regulator is not among them, so that no factor
+    /// between two diagrams has it.
     pub fn scalar_names(&self) -> impl Iterator<Item = (EntityKind, &str)> {
         use EntityKind as Kind;
         (self.parameters.iter().map(|it| (Kind::Parameter, &it.name)))
@@ -202,6 +203,8 @@ impl Model {
         };
         let not_plain = "is built in, such as `pi` and `gamma`, or not plain, such as `a::b` and \
                          `x_`: choose another one";
+        let is_regulator =
+            |name: &str| (self.regularization()).is_some_and(|stated| stated.epsilon == name);
         let mut names = BTreeMap::new();
         for (kind, entry) in self.scalar_names() {
             let name = if is_callable(kind) {
@@ -236,8 +239,8 @@ impl Model {
                     "stands twice among the arguments: choose another one"
                 } else if !is_symbol_name(name) {
                     not_plain
-                } else if names.get(name) == Some(&EntityKind::Coupling) {
-                    "of an argument is that of a coupling: choose another one"
+                } else if names.get(name) == Some(&EntityKind::Coupling) || is_regulator(name) {
+                    "of an argument is that of a coupling or the regulator: choose another one"
                 } else {
                     continue;
                 };
@@ -267,6 +270,11 @@ impl Model {
                 check(Kind::VertexRule, &entry.name, "color_structures", color)?;
             }
         }
+        for entry in &self.couplings {
+            for term in entry.laurent.iter().flat_map(BTreeMap::values) {
+                check(Kind::Coupling, &entry.name, "laurent", term)?;
+            }
+        }
         let couplings = (self.couplings.iter())
             .map(|entry| (Kind::Coupling, &entry.name, Some(&entry.expression)));
         let parameters = (self.parameters.iter())
@@ -287,11 +295,12 @@ impl Model {
     /// without a split.
     ///
     /// A file of version 2 declares every name, each for one entry, and uses it as it is declared. No
-    /// expression has a coupling: a counterterm could stand where the orders of the rule do not show
-    /// it. The other names in propagators and in the values of form factors stay free, and so do those
-    /// of indices. No name is hidden in a number, and none gets another meaning when the model is
-    /// written. A propagator can have a number without a value, because a mass in the denominator of
-    /// its numerator can become zero.
+    /// expression has a coupling, and only that of a coupling has the regulator: a counterterm or a
+    /// pole could stand where the orders and the powers of the rule do not show it. The other names in
+    /// propagators and in the values of form factors stay free, and so do those of indices. No name is
+    /// hidden in a number, and none gets another meaning when the model is written. A propagator can
+    /// have a number without a value, because a mass in the denominator of its numerator can become
+    /// zero.
     pub(super) fn validate_names(&self) -> Result<(), ModelError> {
         use EntityKind::{
             Coupling, FormFactor, LorentzStructure, ModelFunction, Parameter, Propagator,
@@ -307,6 +316,7 @@ impl Model {
         } else {
             self.declared_names()?
         };
+        let epsilon = self.regularization().map(|stated| stated.epsilon.as_str());
         self.try_for_each_expression(|kind, entry, field, expression| {
             let tensors = matches!(kind, LorentzStructure | VertexRule | Propagator);
             let mut found = None;
@@ -344,6 +354,7 @@ impl Model {
             };
             for (target, form) in names_in(expression.as_view(), tensors) {
                 let declared_kind = declared.get(target.as_str()).copied();
+                let regulator = Some(target.as_str()) == epsilon;
                 let reason = match form {
                     Form::Undefined if kind == Propagator => continue,
                     Form::Undefined => "a number needs a value, unlike `1/0` and `0/0`",
@@ -352,6 +363,10 @@ impl Model {
                     Form::Index if declared_kind == Some(Coupling) => {
                         "an index cannot have the name of a coupling: rename it"
                     }
+                    _ if regulator && kind != Coupling => {
+                        "only the `expression` of a coupling can have the regulator"
+                    }
+                    Form::Variable if regulator => continue,
                     _ if declared_kind == Some(Coupling) => {
                         "no expression can have a coupling, because nothing would see its orders \
                          there: write out its expression, and check that the orders of the \

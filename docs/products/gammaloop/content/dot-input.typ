@@ -206,7 +206,8 @@ and vetoed particles, the coupling orders or the loops of the forward graph.
 
 The vertices of an imported graph stay as they are, counterterms included, whatever the process says
 about their order, here called `CT`. A counterterm makes no particle unresolved, even if the process
-names `CT`.
+names `CT`. A graph with a rule of role `ct_singular`, with its coupling or with the regulator of the
+model in a numerator, a projector, a factor or a mass is refused.
 
 `just draw` renders DOT files directly, without this physics import: it draws a split pair as
 given and opens each sewn initial-state edge, tagged by `is_cut` or, at the full level, by the
@@ -271,7 +272,9 @@ export are refused.
 == Numerators and loop bases
 
 A graph, vertex, or edge `num` is parsed as a Symbolica expression, as are `projector` and
-`overall_factor`. Quote expressions containing punctuation or spaces. Unqualified symbols resolve
+`overall_factor`. Quote expressions containing punctuation or spaces. The unqualified name of a
+parameter, a coupling or the regulator of the model stands for it unless it is shadowed, see
+below. Other unqualified symbols resolve
 in the `gammalooprs` namespace, where `Q`, `K`, `P`, `hedge`, `edge` and the polarization heads
 live; qualify the others, as in `spenso::mink(4, hedge(3, 1))`. Keep vertex and edge numerators
 attached to their owning statement when editing an exported graph. In an edge numerator, `eid`,
@@ -324,7 +327,7 @@ updates both the denominator and the model numerator, or as
 explicit `num` replaces only the numerator, so the denominator needs the `mass`
 too.
 Bare scalar names resolve `dim` (`gammalooprs::dim`), `Nc`
-(`spenso::Nc`), and parameters or couplings of the loaded model unless shadowed
+(`spenso::Nc`), and parameters, couplings or the regulator of the loaded model unless shadowed
 by a graph-local `params` declaration or an edge-local `eid`, `source`, or
 `sink`. An explicit namespace such as `example::GC_11` or `UFO::MT` always
 selects that exact symbol. CLI generation prefactors and projectors resolve the

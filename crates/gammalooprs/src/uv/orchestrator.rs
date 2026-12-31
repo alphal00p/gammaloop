@@ -182,6 +182,8 @@ impl Graph {
         };
         let settings = &generation_settings.uv;
         let cuts = CutStructure::empty(self);
+        // Also without a subtraction, where the next check returns at once.
+        self.validate_counterterm_scheme()?;
         validate_local_counterterm_schemes(self, &cuts, settings)?;
         let mut forest = Wood::new(cuts, self, model, &generation_settings)?.unfold();
         forest.integrate(self, model, utils::vakint()?, settings)?;
@@ -315,14 +317,19 @@ impl Display for MixedOnShellPolicyRejection {
 
 /// A UV wood that local counterterm generation cannot represent.
 ///
-/// Every rejection names the graph, the cut and the spinney labels of the
-/// offending components so that the run card's prescription can be adjusted.
+/// A rejection of components names the graph, the cut and the spinney labels of
+/// the offending ones so that the run card's prescription can be adjusted. That
+/// of a counterterm of a stated scheme names the graph, the place of the
+/// counterterm in it and the coupling.
 #[derive(Debug, Error)]
 pub(crate) enum LocalCountertermValidationError {
     /// The configured OS subtraction velocity is not an exact unit timelike
     /// rational vector.
     #[error(transparent)]
     InvalidOnShellVelocity(Report),
+    /// See [`Graph::validate_counterterm_scheme`].
+    #[error(transparent)]
+    CountertermScheme(Report),
     /// The UV components of a cut could not be classified.
     #[error("graph '{graph}' cut {cut_index}: failed to classify UV counterterm components")]
     Classification {
@@ -419,6 +426,9 @@ pub(crate) fn validate_local_counterterm_schemes(
     if !settings.subtract_uv {
         return Ok(false);
     }
+    graph
+        .validate_counterterm_scheme()
+        .map_err(LocalCountertermValidationError::CountertermScheme)?;
     let _ = settings
         .on_shell_velocity()
         .map_err(LocalCountertermValidationError::InvalidOnShellVelocity)?;

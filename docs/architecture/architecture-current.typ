@@ -372,8 +372,17 @@ Counterterms are vertex rules with a `role` other than `tree` and a `loop_order`
 At most one coupling order has the kind `loop_counterterm`, and its power in every coupling of a
 rule is the loop order of the rule. `Model` checks this when it is built, so the power of the
 order in a graph is the sum of the loop orders in it, and the coupling orders remain the only
-selection of a request. A `BuiltDiagramSet` keeps the power of this order as the class that grouping
-never mixes. `CouplingBounds` of the generator owns the default: it binds the order to
+selection of a request. `laurent` of a coupling holds the coefficients of the powers of the
+regulator, which `regularization` of the model names. `Coupling::validate_laurent` compares them
+with the expression, and `VertexRole::regulator_powers` is the table of the powers that a rule can
+have. `Model::validate_names` refuses the regulator in every place but the expression of a coupling,
+so that the powers of the couplings are those of the rule. `Model::numeric_couplings` are the
+couplings that an evaluation knows. A `BuiltDiagramSet` has a class that grouping never mixes: the
+power of the counterterm order or, if an amplitude has bounds on squared orders, all its coupling
+orders. GammaLoop asks `Graph::validate_regulator` for every graph that it builds or loads, and
+`Graph::validate_counterterm_scheme` before every subtraction, renormalization part and evaluation
+of a vacuum graph; both look for a coupling in the vertex rules and by its symbol, because a DOT
+vertex can have either. `CouplingBounds` of the generator owns the default: it binds the order to
 0 if the request does not name it, and derives a maximum from the bounds on squared orders or on
 the cut amplitudes. A graph may hold the maximum of both sides of a cut, a single rule only that of
 one. The vertex signatures, the notice `GenerationReport::omitted_counterterms` and
@@ -388,8 +397,9 @@ counterterms: the unresolved particles of a cut, the electric charge, and the in
 short DOT infers. So a counterterm diagram is cut like the loop diagrams that it belongs to. The
 unresolved particles are the massless ones in any rule of role `tree` that states an order named in
 the perturbative block, also with power 0, and even if the request excludes the rule.
-Loop order and number of loops are separate; nothing adds them, and nothing compares a finite
-counterterm with the subtraction in use.
+Loop order and number of loops are separate; nothing adds them. Nothing compares a finite
+counterterm with the subtraction in use if the file states no scheme, or if GammaLoop computes the
+integrand without a subtraction.
 
 A model of either version refuses `Bar(...)` and `Hat(...)` in Lorentz structures, propagators
 and colour structures, unless it declares a function or form factor of that name. This is not

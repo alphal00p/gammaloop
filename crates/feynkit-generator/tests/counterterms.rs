@@ -376,6 +376,81 @@ fn a_counterterm_does_not_become_a_factor() {
     assert!(found.iter().all(one_power), "{found:?}");
 }
 
+/// A pole and a finite counterterm of one loop order stay two diagrams, and a factor between two
+/// poles is the quotient of their coefficients.
+#[test]
+fn a_pole_does_not_become_a_factor() {
+    let mut definition = definition(Place::Last);
+    definition["regularization"] = json!({"epsilon": "eps"});
+    let mut take = |list: &str, name: &str| {
+        let entries = definition[list].as_array_mut().unwrap();
+        let index = entries.iter().position(|entry| entry["name"] == name);
+        entries.remove(index.unwrap())
+    };
+    let (coupling, rule) = (take("couplings", "GC_ONE"), take("vertex_rules", "ONE"));
+    let counterterm = |rule: &Value| !rule["role"].is_null();
+    let rules = definition["vertex_rules"].as_array_mut().unwrap();
+    rules.retain(|rule| !counterterm(rule));
+    for (name, pole, coefficient) in [
+        ("FINITE", false, "3𝑖*ee^3"),
+        ("POLE", true, "1𝑖*ee^3"),
+        ("HALF", true, "1𝑖/2*ee^3"),
+    ] {
+        let (mut coupling, mut rule) = (coupling.clone(), rule.clone());
+        coupling["name"] = json!(name);
+        coupling["expression"] = json!(coefficient);
+        if pole {
+            coupling["expression"] = json!(format!("{coefficient}/eps"));
+            coupling["laurent"] = json!({"variable": "eps", "terms": {"-1": coefficient}});
+            rule["role"] = json!("ct_singular");
+        }
+        rule["name"] = json!(name);
+        rule["couplings"] = json!([[name]]);
+        for (list, entry) in [("couplings", coupling), ("vertex_rules", rule)] {
+            definition[list].as_array_mut().unwrap().push(entry);
+        }
+    }
+    let run = single_threaded();
+    for fully_numerical_substitution in [false, true] {
+        let grouped = |request: Request, diagrams: usize| {
+            let built = (request.with_orders(orders("CT", 1)))
+                .generate(read(&definition), &run)
+                .unwrap()
+                .build(&NumeratorOptions::default(), &run)
+                .unwrap();
+            assert_eq!(built.len(), diagrams);
+            let grouping = Grouping::UpToScalar(GraphGroupingOptions {
+                fully_numerical_substitution,
+                ..Default::default()
+            });
+            let grouped = built.group(&grouping, &run).unwrap();
+            let mut ratios: Vec<Vec<_>> = (grouped.groups().iter())
+                .map(|group| {
+                    (group.members.iter())
+                        .map(|member| member.ratio.to_string())
+                        .collect()
+                })
+                .collect();
+            for group in &mut ratios {
+                group.sort_unstable();
+            }
+            ratios.sort_unstable_by_key(Vec::len);
+            ratios
+        };
+        let ratios = grouped(amplitude(0), 3);
+        assert_eq!(ratios[0], ["1"]);
+        assert!(
+            ratios[1] == ["1", "2"] || ratios[1] == ["1", "1/2"],
+            "{ratios:?}"
+        );
+        assert_eq!(ratios.len(), 2);
+        // The counterterm is on one of the two sides of the cut: two finite ones, four poles.
+        let ratios = grouped(cross_section(1), 6);
+        assert!(ratios.iter().flatten().all(|ratio| !ratio.contains("eps")));
+        assert_eq!(ratios.iter().map(Vec::len).collect::<Vec<_>>(), [2, 4]);
+    }
+}
+
 #[test]
 fn an_amplitude_with_counterterms() {
     let run = single_threaded();
@@ -841,22 +916,29 @@ fn with_counterterms(mut version_1: Value) -> [Arc<Model>; 3] {
     [version_1, version_2, trees].map(|definition| read(&definition))
 }
 
-/// The exchange of the two sides maps a counterterm to that of the conjugate rule. The two rules
-/// of the charged current of the electron are conjugate to each other.
-#[test]
-fn left_right_symmetrization_with_conjugate_counterterms() {
+/// The two rules of the charged current of the electron, which are conjugate to each other.
+fn charged_currents() -> Value {
     let sm = Model::standard_model().to_json().unwrap();
     let mut definition: Value = serde_json::from_str(&sm).unwrap();
     let rules = definition["vertex_rules"].as_array_mut().unwrap();
     let kept = [json!(["ve~", "e-", "W+"]), json!(["e+", "ve", "W-"])];
     rules.retain(|rule| kept.contains(&rule["particles"]));
     assert_eq!(rules.len(), 2);
-    let [version_1, version_2, trees] = with_counterterms(definition);
+    definition
+}
 
-    let run = single_threaded();
-    let request = Process::new(["ve", "e+"], ["ve", "e+"])
+fn charged_scattering() -> Request {
+    Process::new(["ve", "e+"], ["ve", "e+"])
         .cross_section(Loops::forward(1..=1))
-        .with_topology(TopologyRules::new().with_self_loops(false));
+        .with_topology(TopologyRules::new().with_self_loops(false))
+}
+
+/// The exchange of the two sides maps a counterterm to that of the conjugate rule.
+#[test]
+fn left_right_symmetrization_with_conjugate_counterterms() {
+    let [version_1, version_2, trees] = with_counterterms(charged_currents());
+    let run = single_threaded();
+    let request = charged_scattering();
     // Two spellings of the tree rules with a coupling each: one of the two states the power 0.
     let mut stated: Value = serde_json::from_str(&version_2.to_json().unwrap()).unwrap();
     let rule = &mut stated["vertex_rules"][0];
@@ -896,6 +978,69 @@ fn left_right_symmetrization_with_conjugate_counterterms() {
         counts.push([default.len(), found.len()]);
     }
     assert_eq!(counts, [[1, 2], [1, 4]]);
+}
+
+/// The conjugate of a pole is a pole, though the finite counterterm has the same legs and orders.
+#[test]
+fn left_right_symmetrization_keeps_the_role() {
+    let [_, finite, _] = with_counterterms(charged_currents());
+    let mut both: Value = serde_json::from_str(&finite.to_json().unwrap()).unwrap();
+    both["regularization"] = json!({"epsilon": "eps"});
+    let renamed = |name: &Value| json!(name.as_str().unwrap().replace("CT_", "POLE_"));
+    let counterterm = |entry: &Value| entry["name"].as_str().unwrap().starts_with("CT_");
+    for mut coupling in both["couplings"].as_array().unwrap().clone() {
+        if counterterm(&coupling) {
+            let coefficient = coupling["expression"].as_str().unwrap().to_owned();
+            coupling["name"] = renamed(&coupling["name"]);
+            coupling["expression"] = json!(format!("({coefficient})/eps"));
+            coupling["laurent"] = json!({"variable": "eps", "terms": {"-1": coefficient}});
+            coupling["value"] = Value::Null;
+            both["couplings"].as_array_mut().unwrap().push(coupling);
+        }
+    }
+    let mut poles = both.clone();
+    for mut rule in both["vertex_rules"].as_array().unwrap().clone() {
+        if counterterm(&rule) {
+            rule["name"] = renamed(&rule["name"]);
+            rule["role"] = json!("ct_singular");
+            for row in rule["couplings"].as_array_mut().unwrap() {
+                for entry in row.as_array_mut().unwrap() {
+                    *entry = renamed(entry);
+                }
+            }
+            both["vertex_rules"].as_array_mut().unwrap().push(rule);
+        }
+    }
+    poles["vertex_rules"] = both["vertex_rules"].clone();
+    let rules = poles["vertex_rules"].as_array_mut().unwrap();
+    rules.retain(|rule| !counterterm(rule));
+
+    let run = single_threaded();
+    for (symmetrize, count) in [(true, 2), (false, 4)] {
+        let request = charged_scattering()
+            .with_cuts(cuts().with_symmetrize_left_right(symmetrize))
+            .with_orders(Orders::new().squared_exact("CT", 1));
+        let rules = |model: &Arc<Model>| {
+            let diagrams = described(model, &request, &run);
+            let mut rules: Vec<_> = diagrams.into_iter().map(|diagram| diagram.rules).collect();
+            rules.sort_unstable();
+            rules
+        };
+        let (finite, poles) = (rules(&finite), rules(&read(&poles)));
+        assert_eq!([finite.len(), poles.len()], [count; 2]);
+        // `CT_` comes before `POLE_`, but a tree rule can be the first of a diagram.
+        let mut expected = [finite, poles].concat();
+        expected.sort_unstable();
+        assert_eq!(rules(&read(&both)), expected);
+    }
+    // Two of the four vertices are counterterms, each finite or a pole: 24 diagrams. The mirror
+    // image of a diagram is another one, but for the 4 with the same role in mirrored places.
+    for (symmetrize, count) in [(true, 14), (false, 24)] {
+        let request = charged_scattering()
+            .with_cuts(cuts().with_symmetrize_left_right(symmetrize))
+            .with_orders(Orders::new().squared_exact("CT", 2));
+        assert_eq!(described(&read(&both), &request, &run).len(), count);
+    }
 }
 
 /// An order asks for no counterterm if a tree rule has it too, even one that a selection excludes.

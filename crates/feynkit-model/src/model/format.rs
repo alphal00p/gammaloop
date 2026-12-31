@@ -11,9 +11,9 @@ use serde::{Deserialize, Deserializer, Serialize, forward_to_deserialize_any};
 use serde_json::Deserializer as JsonDeserializer;
 
 use super::{
-    CouplingDefinition, LorentzStructureDefinition, ModelDefinition, ModelFormFactorDefinition,
-    ModelFunctionDefinition, OrderDefinition, ParameterDefinition, ParticleDefinition,
-    PropagatorDefinition, VertexRuleDefinition,
+    CouplingDefinition, LaurentDefinition, LorentzStructureDefinition, ModelDefinition,
+    ModelFormFactorDefinition, ModelFunctionDefinition, OrderDefinition, ParameterDefinition,
+    ParticleDefinition, PropagatorDefinition, Regularization, VertexRuleDefinition,
 };
 use crate::ModelError;
 
@@ -25,7 +25,14 @@ const LAST_VERSION: u32 = 2;
 
 /// The keys that a file has from version 2 on. Their definitions declare them last, and read them
 /// with [`key_of_version_2`]: a key with `null` or a default value is not a missing key.
-const KEYS_OF_VERSION_2: [&str; 4] = ["grassmann_order", "role", "loop_order", "kind"];
+const KEYS_OF_VERSION_2: [&str; 6] = [
+    "grassmann_order",
+    "role",
+    "loop_order",
+    "kind",
+    "laurent",
+    "regularization",
+];
 
 pub(super) const fn first_version() -> u32 {
     FIRST_VERSION
@@ -171,6 +178,8 @@ impl Level {
             (Self::Model, "form_factors") => {
                 Self::List(accepted_keys::<ModelFormFactorDefinition>())
             }
+            (Self::Model, "regularization") => Self::Entry(accepted_keys::<Regularization>()),
+            (Self::Entry(_), "laurent") => Self::Entry(accepted_keys::<LaurentDefinition>()),
             _ => Self::Value,
         }
     }
@@ -319,7 +328,7 @@ impl<'de> Deserializer<'de> for KeyList<'_> {
 mod tests {
     use super::*;
 
-    /// The keys of the model object that hold no list of definitions. Their values are skipped.
+    /// The keys of the model object that hold no definitions. Their values are skipped.
     const PLAIN_KEYS: [&str; 6] = [
         "name",
         "restriction",
@@ -417,34 +426,32 @@ mod tests {
             available_keys(accepted_keys::<ModelDefinition>(), FIRST_VERSION),
             model
         );
-        let mut later = 0;
+        let mut later: Vec<_> = accepted_keys::<ModelDefinition>()[model.len()..].to_vec();
         for (list, keys) in entries {
             let Level::List(accepted) = Level::Model.below(list) else {
                 panic!("`{list}` is not a checked list");
             };
             let available = available_keys(accepted, FIRST_VERSION);
             assert_eq!(available, keys, "{list}");
-            // Everything behind the names of version 1 needs a later version.
-            assert!(
-                accepted[available.len()..]
-                    .iter()
-                    .all(|key| KEYS_OF_VERSION_2.contains(key))
-            );
-            later += accepted.len() - available.len();
+            later.extend(&accepted[available.len()..]);
         }
-        assert_eq!(later, KEYS_OF_VERSION_2.len());
+        // Everything behind the names of version 1 needs a later version, and nothing else does.
+        later.sort_unstable();
+        let mut expected = KEYS_OF_VERSION_2;
+        expected.sort_unstable();
+        assert_eq!(later, expected);
     }
 
     #[test]
-    fn every_key_of_the_model_object_is_a_checked_list_or_a_plain_value() {
+    fn every_key_of_the_model_object_is_checked_or_a_plain_value() {
         let accepted = accepted_keys::<ModelDefinition>();
         for key in PLAIN_KEYS {
             assert!(accepted.contains(&key), "`{key}` is not a key of a model");
         }
         for key in accepted {
             let entry_keys = match Level::Model.below(key) {
-                Level::List(entry_keys) => entry_keys,
-                _ => &[],
+                Level::List(entry_keys) | Level::Entry(entry_keys) => entry_keys,
+                Level::Model | Level::Value => &[],
             };
             assert_ne!(
                 PLAIN_KEYS.contains(key),

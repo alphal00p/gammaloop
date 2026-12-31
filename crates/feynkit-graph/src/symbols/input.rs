@@ -114,8 +114,8 @@ fn leaves_chain_body(head: &str) -> bool {
 }
 
 /// Parse graph input using canonical graph and tensor heads in function position.
-/// Bare scalars can name parameters and couplings of the supplied model, or the
-/// standard constants `dim` and `Nc`. Inside `chain` and `trace` bodies, bare `in`
+/// Bare scalars can name parameters, couplings and the regulator of the supplied model,
+/// or the standard constants `dim` and `Nc`. Inside `chain` and `trace` bodies, bare `in`
 /// and `out` resolve to Spenso's chain placeholders unless shadowed by `local_scalars`.
 /// Qualified names, Symbolica built-ins (including one-argument Euler `gamma(z)`), and
 /// the caller's namespace for unknown symbols retain their ordinary Symbolica
