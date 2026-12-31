@@ -355,15 +355,7 @@ impl<'a> Chain for AtomView<'a> {
             }
             // Empty words and words consisting only of identity lines have
             // the physical endpoint metric, in every representation.
-            if factors.all(|factor| {
-                let AtomView::Fun(metric) = factor else { return false };
-                if metric.get_symbol() != ETS.metric || metric.get_nargs() != 2 {
-                    return false;
-                }
-                let mut endpoints = metric.iter();
-                matches!(endpoints.next(), Some(AtomView::Var(v)) if v.get_symbol() == T.chain_in)
-                    && matches!(endpoints.next(), Some(AtomView::Var(v)) if v.get_symbol() == T.chain_out)
-            }) {
+            if factors.all(is_identity_line) {
                 **out = function!(ETS.metric, start, end);
             }
         })
@@ -375,6 +367,29 @@ impl<'a> Chain for AtomView<'a> {
                 .replace_multiple_repeat(SINGLE_LENGTH_NORM.as_ref())
         })
     }
+}
+
+/// Whether `factor` is the identity line `g(in,out)` of a chain word.
+fn is_identity_line(factor: AtomView<'_>) -> bool {
+    let AtomView::Fun(metric) = factor else {
+        return false;
+    };
+    if metric.get_symbol() != ETS.metric || metric.get_nargs() != 2 {
+        return false;
+    }
+    let mut endpoints = metric.iter();
+    matches!(endpoints.next(), Some(AtomView::Var(v)) if v.get_symbol() == T.chain_in)
+        && matches!(endpoints.next(), Some(AtomView::Var(v)) if v.get_symbol() == T.chain_out)
+}
+
+/// Whether `chain` is a line whose word is empty or holds an identity line.
+/// The kernel of its algebra rewrites it by itself: an identity word closes
+/// to the endpoint metric, and the colour kernel drops a single identity line
+/// beside other matrices.
+pub(crate) fn has_reducible_word(chain: FunView<'_>) -> bool {
+    chain.get_symbol() == T.chain
+        && chain.get_nargs() >= 2
+        && (chain.get_nargs() == 2 || chain.iter().skip(2).any(is_identity_line))
 }
 
 /// Tests disable the prechecks to compare the original matcher and its

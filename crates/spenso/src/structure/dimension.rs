@@ -828,7 +828,7 @@ impl CompositeDimension {
 
     /// Whether every node of `value` is a sum, product or integer power of
     /// real rational numbers and plain variables. Integer exponents of any
-    /// size are admitted, as for portable dimension cooking.
+    /// size are admitted.
     fn is_algebraic(value: AtomView<'_>) -> bool {
         let mut algebraic = true;
         value.visitor(&mut |node| {
@@ -991,8 +991,8 @@ impl From<Symbol> for Dimension {
 /// slice.
 ///
 /// A bare variable becomes [`Dimension::Symbolic`] directly, whatever its tags,
-/// user data or callbacks, so encoded atomic dimension symbols are preserved.
-/// A sum, product or power becomes [`Dimension::Expr`] only as a
+/// user data or callbacks: it is stored as the symbol itself and never
+/// normalized. A sum, product or power becomes [`Dimension::Expr`] only as a
 /// [`CompositeDimension`], whose variables must be plain symbols without tags,
 /// user data or normalization callbacks. A `spenso::slice(root, offset, len)`
 /// becomes [`Dimension::Slice`], or its root when it selects every coordinate;

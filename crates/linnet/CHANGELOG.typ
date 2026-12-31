@@ -9,6 +9,10 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 === Fixed
 
+- Keep dangling edges apart from nodes named like their invisible endpoints: the DOT
+  writers name those endpoints `ext<edge>` as before, unless a node is already named
+  `ext<digits>`, and then lengthen the prefix with underscores (`ext_<edge>`) until it
+  is free. A node named `ext0` no longer turns external when the output is read back.
 - Keep node identity through the DOT writers: `DotGraph::write_fmt` and `write_io` now
   write `id=<index>` on every named node, so parsing the output keeps each node's index
   instead of reordering named nodes by name (`v10` before `v2`). With pending
@@ -23,6 +27,8 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 === Added
 
+- Add `parser::graph_sources`, the verbatim source text of each graph in a DOT input
+  with several, comments included.
 - Add half-edge graph canonization and isomorphism (`half_edge::canon`), including
   keyed `canonize_by`, `is_isomorphic_by`, automorphism group counts and generators,
   node/edge/half-edge orbits, and `CanonicalForm`.
@@ -35,6 +41,9 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 === Changed
 
+- *Breaking:* `HedgePairWithData::identity_dot_fmt`, `identity_dot_io`,
+  `dot_fmt_with_compass` and `dot_io_with_compass` take the name prefix of the invisible
+  endpoints of dangling edges; `dot_fmt` and `dot_io` keep writing `ext<edge>`.
 - Subset display symbols (`S_<label>`) return a structured Symbolica print fragment
   that binds as an atom, so their Typst call is never parenthesized inside sums,
   products or powers. Other print modes and file output are unchanged.

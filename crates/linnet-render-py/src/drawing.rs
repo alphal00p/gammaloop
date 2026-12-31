@@ -1,9 +1,16 @@
+#[cfg(feature = "python-stubs")]
+use std::any::TypeId;
 use std::collections::BTreeSet;
 
 use pyo3::class::gc::{PyTraverseError, PyVisit};
 use pyo3::exceptions::{PyReferenceError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyDictMethods};
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::StubInfo;
+
+#[cfg(feature = "python-stubs")]
+use crate::stub_docs;
 
 pub const NODE_FIELDS: &[&str] = &[
     "label",
@@ -177,9 +184,15 @@ macro_rules! drawing_class {
         $python:literal,
         $fields:ident,
         $text_signature:literal,
-        [$($getter:ident, $setter:ident, $property:ident, $name:literal, $stub_type:literal);+ $(;)?]
+        $new_doc:expr,
+        $reserved_extensions_doc:literal,
+        [$(
+            $getter:ident, $setter:ident, $property:ident, $name:literal, $stub_type:literal,
+            $field_doc:literal
+        );+ $(;)?]
     ) => {
         #[doc = $doc]
+        #[doc = concat!("\n", $new_doc)]
         #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
         #[pyclass(module = "symbolica.community.graph", unsendable, name = $python)]
         pub struct $rust {
@@ -252,6 +265,7 @@ macro_rules! drawing_class {
         #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
         impl $rust {
+            #[doc = $new_doc]
             #[new]
             #[pyo3(signature = (**values), text_signature = $text_signature)]
             #[gen_stub(skip)]
@@ -262,13 +276,24 @@ macro_rules! drawing_class {
                 })
             }
 
+            // One field description documents the getter, the setter and, in the
+            // `__new__` stub below, the matching keyword argument.
             $(
+                #[doc = $field_doc]
+                #[doc = ""]
+                #[doc = "Reads `INHERIT` while the field is unset."]
                 #[getter($property)]
                 #[gen_stub(override_return_type(type_repr=$stub_type))]
                 fn $getter(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
                     self.value(py, $name)
                 }
 
+                #[doc = $field_doc]
+                #[doc = ""]
+                #[doc = "Assigning validates and copies the value; `INHERIT` unsets the field."]
+                #[doc = "Raises `TypeError` or `ValueError` for a rejected value and"]
+                #[doc = "`ReferenceError` when a live element view is stale after a topology"]
+                #[doc = "transformation."]
                 #[setter($property)]
                 fn $setter(
                     slf: &Bound<'_, Self>,
@@ -279,6 +304,11 @@ macro_rules! drawing_class {
                 }
             )+
 
+            /// Template-specific drawing values keyed by name, returned as a detached copy.
+            ///
+            /// Extensions are copied into the element's Typst data beside the built-in fields,
+            /// for templates that read additional keys. An unset field reads as an empty
+            /// dictionary.
             #[getter]
             #[gen_stub(override_return_type(type_repr="builtins.dict[builtins.str, _NativeValue]", imports=("builtins")))]
             fn extensions(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
@@ -293,6 +323,11 @@ macro_rules! drawing_class {
                 Ok(output)
             }
 
+            /// Replace all template-specific drawing values with a copy of a dictionary.
+            ///
+            #[doc = $reserved_extensions_doc]
+            /// Raises `ValueError` for an invalid or reserved key, `TypeError` for an
+            /// unsupported value and `ReferenceError` when a live element view is stale.
             #[setter]
             fn set_extensions(
                 slf: &Bound<'_, Self>,
@@ -328,60 +363,164 @@ macro_rules! drawing_class {
 }
 
 drawing_class!(
-    "Mutable typed drawing metadata for a node.",
+    "Mutable typed drawing metadata for a node.\n\n\
+     Views read from live graph elements write through to their graph; constructed views are\n\
+     detached. Unset fields read `INHERIT` and leave the decision to `RenderSettings` and the\n\
+     renderer; `None` stores an explicit Typst `none`. Template-specific values belong in\n\
+     `extensions`.\n\n\
+     The native SVG renderer used by `render()` reads only `label`, `placement`, `style` and\n\
+     `label_style`; rendering raises `ValueError` when another field is set. Extension values\n\
+     are attached to the drawn element as JSON inspection details.",
     PyNodeDrawing,
     "NodeDrawing",
     NODE_FIELDS,
     "(*, label=..., placement=..., shift=..., rank=..., minimum_size=..., maximum_size=..., style=..., label_style=..., extensions=...)",
+    node_drawing_new_doc!(),
+    "Keys must be strings that name neither a built-in field (in its Python or Typst\n\
+     spelling), `statements` nor `extensions`; values must be native Typst values.",
     [
-        label, set_label, label, "label", "_OptionalStaticContent";
-        placement, set_placement, placement, "placement", "_PlacementValue";
-        shift, set_shift, shift, "shift", "_DrawingPoint";
-        rank, set_rank, rank, "rank", "_OptionalInteger";
-        minimum_size, set_minimum_size, minimum_size, "minimum_size", "_OptionalNumber";
-        maximum_size, set_maximum_size, maximum_size, "maximum_size", "_OptionalNumber";
-        style, set_style, style, "style", "_OptionalStyle";
-        label_style, set_label_style, label_style, "label_style", "_OptionalStyle";
+        label, set_label, label, "label", "_OptionalStaticContent",
+        "Visible label content for this node: text, a `TextLabel`, a `MathSymbol` or Typst\n\
+         module content. It takes precedence over the configured `node_label`; `None` draws the\n\
+         node without a label.";
+        placement, set_placement, placement, "placement", "_PlacementValue",
+        "Layout placement of the node. `Placement.Start` seeds the layout from the node's\n\
+         current position. A dictionary may set `x` and `y` (numbers, grouped-coordinate\n\
+         dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets, and\n\
+         the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates layout\n\
+         constraints and `Placement.Start` only seeds them. A bare `Placement.Pin` is rejected\n\
+         because it constrains no coordinate; module values pass through unchanged.";
+        shift, set_shift, shift, "shift", "_DrawingPoint",
+        "Offset added to the node's laid-out position, in graph-layout units, as an `(x, y)`\n\
+         pair, a dictionary with `x` and `y` keys or a module value.";
+        rank, set_rank, rank, "rank", "_OptionalInteger",
+        "Exact non-negative layer for the `LayoutAlgorithm.Dot` and\n\
+         `LayoutAlgorithm.StableLayered` layouts. Nodes with equal ranks share a layer, and\n\
+         larger ranks are placed further along the layout direction.";
+        minimum_size, set_minimum_size, minimum_size, "minimum_size", "_OptionalNumber",
+        "Non-negative lower bound, in graph-layout units, on the measured width and height that\n\
+         layered layouts reserve for this node.";
+        maximum_size, set_maximum_size, maximum_size, "maximum_size", "_OptionalNumber",
+        "Non-negative upper bound, in graph-layout units, on the measured width and height that\n\
+         layered layouts reserve for this node. It must not be smaller than `minimum_size`.";
+        style, set_style, style, "style", "_OptionalStyle",
+        "Node style dictionary, module value or module function, layered over the configured\n\
+         `node_style`.";
+        label_style, set_label_style, label_style, "label_style", "_OptionalStyle",
+        "Node-label style dictionary, module value or module function, merged over the\n\
+         configured `node_label_style` and forwarded to `cetz.draw.content`.";
     ]
 );
 
 drawing_class!(
-    "Mutable typed drawing metadata for an edge.",
+    "Mutable typed drawing metadata for an edge.\n\n\
+     Views read from live graph elements write through to their graph; constructed views are\n\
+     detached. Unset fields read `INHERIT` and leave the decision to `RenderSettings` and the\n\
+     renderer; `None` stores an explicit Typst `none`. Template-specific values belong in\n\
+     `extensions`.\n\n\
+     The native SVG renderer used by `render()` reads only `label`, `placement`, `style` and\n\
+     `label_style`; rendering raises `ValueError` when another field is set. Extension values\n\
+     are attached to the drawn element as JSON inspection details.",
     PyEdgeDrawing,
     "EdgeDrawing",
     EDGE_FIELDS,
     "(*, label=..., placement=..., label_position=..., label_offset=..., label_angle=..., bend=..., routing=..., minimum_length=..., same_rank=..., style=..., label_style=..., decoration=..., extensions=...)",
+    edge_drawing_new_doc!(),
+    "Keys must be strings that name neither a built-in field (in its Python or Typst\n\
+     spelling), `shift`, `statements` nor `extensions`; values must be native Typst values.",
     [
-        label, set_label, label, "label", "_OptionalStaticContent";
-        placement, set_placement, placement, "placement", "_PlacementValue";
-        label_position, set_label_position, label_position, "label_position", "_DrawingPoint";
-        label_offset, set_label_offset, label_offset, "label_offset", "_OptionalNumber";
-        label_angle, set_label_angle, label_angle, "label_angle", "_DrawingAngle";
-        bend, set_bend, bend, "bend", "_DrawingAngle";
-        routing, set_routing, routing, "routing", "_RoutingValue";
-        minimum_length, set_minimum_length, minimum_length, "minimum_length", "_OptionalInteger";
-        same_rank, set_same_rank, same_rank, "same_rank", "_OptionalBoolean";
-        style, set_style, style, "style", "_OptionalStyleLayers";
-        label_style, set_label_style, label_style, "label_style", "_OptionalStyle";
-        decoration, set_decoration, decoration, "decoration", "_DrawingDecoration";
+        label, set_label, label, "label", "_OptionalStaticContent",
+        "Visible label content for this edge: text, a `TextLabel`, a `MathSymbol` or Typst\n\
+         module content. It takes precedence over the configured `edge_label`.";
+        placement, set_placement, placement, "placement", "_PlacementValue",
+        "Layout placement of the edge's control point. `Placement.Start` seeds the layout from\n\
+         the current point. A dictionary may set `x` and `y` (numbers, grouped-coordinate\n\
+         dictionaries or module values), `ref` (a node index) with `dx` and `dy` offsets, and\n\
+         the modes `mode`, `x-mode` and `y-mode`: `Placement.Pin` makes coordinates layout\n\
+         constraints and `Placement.Start` only seeds them. A bare `Placement.Pin` is rejected\n\
+         because it constrains no coordinate; module values pass through unchanged.";
+        label_position, set_label_position, label_position, "label_position", "_DrawingPoint",
+        "Explicit edge-label position in graph-layout coordinates, as an `(x, y)` pair, a\n\
+         dictionary with `x` and `y` keys or a module value.";
+        label_offset, set_label_offset, label_offset, "label_offset", "_OptionalNumber",
+        "Signed distance, in graph-layout units, by which the placed label moves away from the\n\
+         edge layout point along their joining direction, or along the edge's left normal when\n\
+         they coincide.";
+        label_angle, set_label_angle, label_angle, "label_angle", "_DrawingAngle",
+        "Edge-label angle, an `Angle` or a number of radians, stored as the edge's\n\
+         `label-angle` statement.";
+        bend, set_bend, bend, "bend", "_DrawingAngle",
+        "Bend of the edge path at its layout point, an `Angle` or a number of radians. An\n\
+         explicit bend replaces the layout-derived one; it shapes dangling edges, while paired\n\
+         edges follow their endpoint nodes and layout point.";
+        routing, set_routing, routing, "routing", "_RoutingValue",
+        "Route construction written to the edge style's `route` key: `Routing.EdgePosition`,\n\
+         `Routing.Direct` (anchored cubic halves without the edge-position Hobby route),\n\
+         `Routing.HobbyThrough` (one Hobby spline through both anchors, their guides and the\n\
+         edge point) or `Routing.StraightThrough` (straight segments through the edge point).";
+        minimum_length, set_minimum_length, minimum_length, "minimum_length", "_OptionalInteger",
+        "Minimum rank span of the edge, a non-negative integer, for the `LayoutAlgorithm.Dot`\n\
+         and `LayoutAlgorithm.StableLayered` layouts.";
+        same_rank, set_same_rank, same_rank, "same_rank", "_OptionalBoolean",
+        "Whether the `LayoutAlgorithm.Dot` and `LayoutAlgorithm.StableLayered` layouts place the\n\
+         source and sink nodes of this paired edge on the same rank.";
+        style, set_style, style, "style", "_OptionalStyleLayers",
+        "Logical-edge style: a style dictionary, a list of style-layer dictionaries or a module\n\
+         function, patching the configured style of both halves. `None` hides the painted edge\n\
+         without changing the topology.";
+        label_style, set_label_style, label_style, "label_style", "_OptionalStyle",
+        "Edge-label style dictionary, module value or module function, merged over the\n\
+         configured `edge_label_style` and forwarded to `cetz.draw.content`.";
+        decoration, set_decoration, decoration, "decoration", "_DrawingDecoration",
+        "Decoration of the base style layer: a `Pattern` sets its `pattern`, a style dictionary\n\
+         patches it, and a list creates one patched layer per entry; `None` removes the\n\
+         pattern.";
     ]
 );
 
 drawing_class!(
-    "Mutable typed drawing metadata for one endpoint of an edge.",
+    "Mutable typed drawing metadata for one endpoint of an edge.\n\n\
+     Views read from live graph elements write through to their graph; constructed views are\n\
+     detached. Unset fields read `INHERIT` and leave the decision to `RenderSettings` and the\n\
+     renderer; `None` stores an explicit Typst `none`. Template-specific values belong in\n\
+     `extensions`.\n\n\
+     The native SVG renderer used by `render()` draws no half-edge metadata; rendering raises\n\
+     `ValueError` when a field or extension is set.",
     PyHalfEdgeDrawing,
     "HalfEdgeDrawing",
     HEDGE_FIELDS,
     "(*, label=..., statement=..., port_label=..., compass=..., route_points=..., anchor=..., routing=..., style=..., extensions=...)",
+    half_edge_drawing_new_doc!(),
+    "Keys must be strings that name neither a built-in field (in its Python or Typst\n\
+     spelling) nor `extensions`; unlike node and edge drawings, `statements` is allowed.\n\
+     Values must be native Typst values.",
     [
-        label, set_label, label, "label", "_OptionalStaticContent";
-        statement, set_statement, statement, "statement", "_DrawingString";
-        port_label, set_port_label, port_label, "port_label", "_DrawingString";
-        compass, set_compass, compass, "compass", "_CompassValue";
-        route_points, set_route_points, route_points, "route_points", "_DrawingPoints";
-        get_anchor, set_anchor, anchor, "anchor", "_AnchorValue";
-        routing, set_routing, routing, "routing", "_RoutingValue";
-        style, set_style, style, "style", "_OptionalStyleLayers";
+        label, set_label, label, "label", "_OptionalStaticContent",
+        "Label content drawn beside this endpoint near its node: text, a `TextLabel`, a\n\
+         `MathSymbol` or Typst module content.";
+        statement, set_statement, statement, "statement", "_DrawingString",
+        "Flat DOT endpoint statement, used for example to match dangling half-edges when graphs\n\
+         are joined; a string or module value.";
+        port_label, set_port_label, port_label, "port_label", "_DrawingString",
+        "DOT port name of this endpoint (the non-numeric port in `node:port`), a string or\n\
+         module value.";
+        compass, set_compass, compass, "compass", "_CompassValue",
+        "DOT compass point at which this endpoint attaches to its node, a `Compass` value.";
+        route_points, set_route_points, route_points, "route_points", "_DrawingPoints",
+        "Interior route points ordered from the node toward the edge layout point, as a sequence\n\
+         of `(x, y)` pairs or dictionaries with `x` and `y` keys, or a module value. The drawn\n\
+         route follows them with a Hobby spline; they are not graph vertices.";
+        get_anchor, set_anchor, anchor, "anchor", "_AnchorValue",
+        "Named node-box anchor from which this endpoint is routed, an `Anchor`; `AUTO` keeps the\n\
+         automatic attachment.";
+        routing, set_routing, routing, "routing", "_RoutingValue",
+        "Route construction written to the `route` key of this endpoint's half style:\n\
+         `Routing.EdgePosition`, `Routing.Direct`, `Routing.HobbyThrough` or\n\
+         `Routing.StraightThrough`.";
+        style, set_style, style, "style", "_OptionalStyleLayers",
+        "Style of this endpoint's half of the edge: a style dictionary, a list of style-layer\n\
+         dictionaries or a module function, applied over the edge-wide and configured endpoint\n\
+         styles.";
     ]
 );
 
@@ -391,7 +530,8 @@ pyo3_stub_gen::inventory::submit! {
         import typing
 
         class PyNodeDrawing:
-            def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., shift: _DrawingPoint = ..., rank: _OptionalInteger = ..., minimum_size: _OptionalNumber = ..., maximum_size: _OptionalNumber = ..., style: _OptionalStyle = ..., label_style: _OptionalStyle = ..., extensions: _NativeDict = ...) -> NodeDrawing: ...
+            def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., shift: _DrawingPoint = ..., rank: _OptionalInteger = ..., minimum_size: _OptionalNumber = ..., maximum_size: _OptionalNumber = ..., style: _OptionalStyle = ..., label_style: _OptionalStyle = ..., extensions: _NativeDict = ...) -> NodeDrawing:
+                ...
     "# }
 }
 
@@ -401,7 +541,8 @@ pyo3_stub_gen::inventory::submit! {
         import typing
 
         class PyEdgeDrawing:
-            def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., label_position: _DrawingPoint = ..., label_offset: _OptionalNumber = ..., label_angle: _DrawingAngle = ..., bend: _DrawingAngle = ..., routing: _RoutingValue = ..., minimum_length: _OptionalInteger = ..., same_rank: _OptionalBoolean = ..., style: _OptionalStyleLayers = ..., label_style: _OptionalStyle = ..., decoration: _DrawingDecoration = ..., extensions: _NativeDict = ...) -> EdgeDrawing: ...
+            def __new__(cls, *, label: _OptionalStaticContent = ..., placement: _PlacementValue = ..., label_position: _DrawingPoint = ..., label_offset: _OptionalNumber = ..., label_angle: _DrawingAngle = ..., bend: _DrawingAngle = ..., routing: _RoutingValue = ..., minimum_length: _OptionalInteger = ..., same_rank: _OptionalBoolean = ..., style: _OptionalStyleLayers = ..., label_style: _OptionalStyle = ..., decoration: _DrawingDecoration = ..., extensions: _NativeDict = ...) -> EdgeDrawing:
+                ...
     "# }
 }
 
@@ -411,8 +552,32 @@ pyo3_stub_gen::inventory::submit! {
         import typing
 
         class PyHalfEdgeDrawing:
-            def __new__(cls, *, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., route_points: _DrawingPoints = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeDrawing: ...
+            def __new__(cls, *, label: _OptionalStaticContent = ..., statement: _DrawingString = ..., port_label: _DrawingString = ..., compass: _CompassValue = ..., route_points: _DrawingPoints = ..., anchor: _AnchorValue = ..., routing: _RoutingValue = ..., style: _OptionalStyleLayers = ..., extensions: _NativeDict = ...) -> HalfEdgeDrawing:
+                ...
     "# }
+}
+
+/// Give the hand-written drawing constructor stubs their shared docstrings.
+#[cfg(feature = "python-stubs")]
+pub(crate) fn document_manual_stubs(info: &mut StubInfo) {
+    stub_docs::document_method(
+        info,
+        TypeId::of::<PyNodeDrawing>(),
+        "__new__",
+        node_drawing_new_doc!(),
+    );
+    stub_docs::document_method(
+        info,
+        TypeId::of::<PyEdgeDrawing>(),
+        "__new__",
+        edge_drawing_new_doc!(),
+    );
+    stub_docs::document_method(
+        info,
+        TypeId::of::<PyHalfEdgeDrawing>(),
+        "__new__",
+        half_edge_drawing_new_doc!(),
+    );
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

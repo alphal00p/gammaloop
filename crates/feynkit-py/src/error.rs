@@ -9,10 +9,11 @@ use feynkit_tensor::TensorReductionError as NativeTensorReductionError;
 #[cfg(feature = "ufo")]
 use feynkit_ufo::UfoLoadError as NativeUfoLoadError;
 use linnet_render_py::PyErrExt;
-use pyo3::exceptions::PyException;
+use pyo3::exceptions::{PyException, PyTypeError};
 use pyo3::{PyErr, create_exception};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::TypeInfo;
+use spenso::structure::dimension::DimensionError;
 use std::error::Error;
 use std::fmt::Display;
 
@@ -54,7 +55,7 @@ define_exception!(
     FeynkitError,
     PyException,
     TypeInfo::builtin("Exception"),
-    "Base exception for native HEP operations.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> try:\n...     model.particle_by_pdg(999999)\n... except hep.FeynkitError as error:\n...     message = str(error)"
+    "Base exception for errors raised by hepkit operations.\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> try:\n...     model.particle_by_pdg(999999)\n... except hep.FeynkitError as error:\n...     message = str(error)"
 );
 define_exception!(
     symbolica.community.hepkit.model,
@@ -117,6 +118,16 @@ define_exception!(
 
 pub(crate) fn amplitude(error: NativeAmplitudeError) -> PyErr {
     AmplitudeError::new_err(error.to_string())
+}
+
+/// Present an invalid amplitude dimension, keeping Spenso's reason as its cause.
+pub(crate) fn amplitude_dimension(error: DimensionError) -> PyErr {
+    AmplitudeError::new_err(format!("invalid dimension: {error}")).with_rust_cause(&error)
+}
+
+/// Present an invalid dimension argument, keeping Spenso's reason as its cause.
+pub(crate) fn dimension_argument(error: DimensionError) -> PyErr {
+    PyTypeError::new_err(format!("invalid dimension: {error}")).with_rust_cause(&error)
 }
 
 pub(crate) fn model(error: NativeModelError) -> PyErr {

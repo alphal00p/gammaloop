@@ -682,6 +682,41 @@ mod tests {
         assert!(format!("{error:?}").contains("hedge(h,k)"), "{error:?}");
     }
 
+    /// The rules of the model are plain here: only the numerator in the file is split.
+    #[test]
+    fn numerators_with_split_indices_are_refused() {
+        test_initialise().unwrap();
+        let model = load_generic_model("sm");
+        let slot = "spenso::mink(spenso::slice(gammalooprs::dim,4,gammalooprs::dim_hat),1)";
+        let split = format!("gammalooprs::Q(0,{slot})*gammalooprs::Q(1,{slot})");
+        let plain: Graph = EE_MUMU.into_graph(&model).unwrap();
+        let (_, _, vertex) = plain.underlying.iter_nodes().next().unwrap();
+        let rule = NumeratorInterface::export(&vertex.num.value).0;
+        let rule = rule.to_canonical_string();
+        for (statement, place) in [
+            (format!(r#"num="{split}";"#), "the numerator prefactor"),
+            (
+                format!(r#"overall_factor="{split}";"#),
+                "the overall factor",
+            ),
+            (
+                format!(r#"a [num="{split}*({rule})"];"#),
+                "the numerator of vertex 'a'",
+            ),
+        ] {
+            let dot = EE_MUMU.replace(
+                "ext [style=invis];",
+                &format!("{statement} ext [style=invis];"),
+            );
+            let Err(error) = Graph::from_dot(&dot, &model) else {
+                panic!("a numerator with hatted indices must not import");
+            };
+            let error = format!("{error:?}");
+            assert!(error.contains("a GammaLoop graph has no value"), "{error}");
+            assert!(error.contains(place), "{error}");
+        }
+    }
+
     #[test]
     fn amplitude_external_momenta_follow_the_dangling_half_edges() {
         test_initialise().unwrap();

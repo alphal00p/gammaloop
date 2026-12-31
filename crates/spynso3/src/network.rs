@@ -921,6 +921,18 @@ impl SpensoNet {
 impl SpensoNet {
     /// Create a network from tensor components or symbolic algebra.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> network.shape
+    /// (2, 2)
+    ///
     /// Parameters
     /// ----------
     /// expr : Tensor, TensorNetwork, TensorExpression, or scalar expression
@@ -934,18 +946,6 @@ impl SpensoNet {
     /// -------
     /// TensorNetwork
     ///     A new network with the corresponding external tensor interface.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> network.shape
-    /// (2, 2)
     #[new]
     #[pyo3(signature = (expr, library=None))]
     pub fn from_expression(
@@ -1026,6 +1026,12 @@ impl SpensoNet {
 
     /// Register a raw Symbolica function for elementwise tensor application.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> applied = TensorNetwork.broadcast("raw_function")(S("x"))
+    ///
     /// Parameters
     /// ----------
     /// str : str
@@ -1040,12 +1046,6 @@ impl SpensoNet {
     /// -----
     /// Prefer BroadcastFunction when applying the function to TensorExpression,
     /// Tensor, or TensorNetwork objects so the return type follows the operand.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> applied = TensorNetwork.broadcast("raw_function")(S("x"))
     #[staticmethod]
     pub fn broadcast(str: &str) -> PythonExpression {
         PythonExpression {
@@ -1095,6 +1095,12 @@ impl SpensoNet {
     /// >>> network = sp.TensorNetwork(sp.TensorExpression(x + 1))
     /// >>> replaced = network.replace(x, E("2"))
     ///
+    /// Replacing a symbol inside a dense component tensor:
+    ///
+    /// >>> values = sp.Tensor.dense(sp.TensorName.vector("eval_v")(sp.Representation.euc(2)), [x, x**2])
+    /// >>> sp.TensorNetwork(values).replace(x, 2).to_tensor()[0] == 2
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// pattern : scalar expression
@@ -1123,18 +1129,6 @@ impl SpensoNet {
     /// TensorNetwork
     ///     A copy with updated scalar/component expressions. Its external axes
     ///     and symbolic source descriptor are unchanged.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica import S
-    /// >>> from symbolica.community.tensor import Tensor, TensorName, Representation
-    /// >>> x = S("x")
-    /// >>> values = Tensor.dense(TensorName.vector("eval_v")(Representation.euc(2)), [x, x**2])
-    /// >>> evaluator = values.evaluator([x], iterations=1, n_cores=1)
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(values).replace(x, 2)
-    /// >>> network.to_tensor()[0] == 2
-    /// True
     #[pyo3(signature = (pattern, rhs, cond = None, non_greedy_wildcards = None, level_range = None, level_is_tree_depth = None, allow_new_wildcards_on_rhs = None, rhs_cache_size = None, repeat = None))]
     #[allow(clippy::too_many_arguments)]
     pub fn replace(
@@ -1253,20 +1247,6 @@ impl SpensoNet {
 
     /// Numerically evaluate symbolic component values in a network copy.
     ///
-    /// Parameters
-    /// ----------
-    /// constants : mapping of Expression to float
-    ///     Real values for symbolic parameters.
-    /// functions : mapping of Expression to callable
-    ///     Symbolica function heads and real-valued Python implementations.
-    ///     A callback receives one list of evaluated argument values and
-    ///     returns a float; for example, lambda args: args[0] ** 2.
-    ///
-    /// Returns
-    /// -------
-    /// TensorNetwork
-    ///     Network with evaluated component values; contractions are not executed.
-    ///
     /// Examples
     /// --------
     /// >>> from symbolica import S
@@ -1283,6 +1263,20 @@ impl SpensoNet {
     /// >>> network = TensorNetwork(data).evaluate({x: 2.0}, {f: lambda args: args[0] + 1})
     /// >>> network.to_tensor()[0]
     /// 3.0
+    ///
+    /// Parameters
+    /// ----------
+    /// constants : mapping of Expression to float
+    ///     Real values for symbolic parameters.
+    /// functions : mapping of Expression to callable
+    ///     Symbolica function heads and real-valued Python implementations.
+    ///     A callback receives one list of evaluated argument values and
+    ///     returns a float; for example, lambda args: args[0] ** 2.
+    ///
+    /// Returns
+    /// -------
+    /// TensorNetwork
+    ///     Network with evaluated component values; contractions are not executed.
     pub fn evaluate(
         &self,
         constants: HashMap<PythonExpression, f64>,
@@ -1328,6 +1322,19 @@ impl SpensoNet {
 
     /// Advance this network's computation in place.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> network.execute()
+    /// >>> network.result_tensor()[1, 0]
+    /// 3.0
+    ///
     /// Parameters
     /// ----------
     /// library : TensorLibrary, optional
@@ -1354,19 +1361,6 @@ impl SpensoNet {
     /// -----
     /// Use ``to_tensor()`` to evaluate a copy, or ``step()`` for an intermediate
     /// copy. ``result_tensor()`` extracts the result after execution.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> network.execute()
-    /// >>> network.result_tensor()[1, 0]
-    /// 3.0
     #[pyo3(signature = (library=None,function_library=None, n_steps=None, mode=ExecutionMode::All))]
     pub(crate) fn execute(
         &mut self,
@@ -1424,6 +1418,19 @@ impl SpensoNet {
     }
     /// Read the component tensor from a completed network.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> network.execute()
+    /// >>> network.result_tensor().shape
+    /// (2, 2)
+    ///
     /// Parameters
     /// ----------
     /// library : TensorLibrary, optional
@@ -1446,19 +1453,6 @@ impl SpensoNet {
     /// to_tensor() to execute a copy and extract the result in one operation.
     /// Existing component storage is preserved: exact Symbolica expressions
     /// are not converted to floating-point values.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> network.execute()
-    /// >>> network.result_tensor().shape
-    /// (2, 2)
     #[pyo3(signature = (library=None))]
     pub(crate) fn result_tensor(&self, library: Option<&SpensorLibrary>) -> PyResult<Spensor> {
         let lib = library.map(|l| &l.library).unwrap_or(HEP_LIB.deref());
@@ -1594,6 +1588,17 @@ impl SpensoNet {
 
     /// Export a self-contained Typst document embedding the native SVG graph.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> output = network.to_linnest()
+    ///
     /// Parameters
     /// ----------
     /// config : RenderSettings, optional
@@ -1610,6 +1615,14 @@ impl SpensoNet {
     /// symbolic computation in tensor notation, use formatted() or to_svg().
     /// Graph geometry is drawn in Rust. Static exports reuse completed measurements,
     /// otherwise use optional Typst or estimated MathML label sizes.
+    #[pyo3(signature = (*, config=None))]
+    fn to_linnest(&self, py: Python<'_>, config: Option<&PyRenderSettings>) -> PyResult<String> {
+        Ok(linnet_render_py::typst_export::svg_source(
+            &self.render_graph(py, config)?.outlined(py)?.to_svg()?,
+        ))
+    }
+
+    /// Render a displayable snapshot of the current network graph.
     ///
     /// Examples
     /// --------
@@ -1620,15 +1633,7 @@ impl SpensoNet {
     /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
     /// >>> from symbolica.community.tensor import TensorNetwork
     /// >>> network = TensorNetwork(tensor)
-    /// >>> output = network.to_linnest()
-    #[pyo3(signature = (*, config=None))]
-    fn to_linnest(&self, py: Python<'_>, config: Option<&PyRenderSettings>) -> PyResult<String> {
-        Ok(linnet_render_py::typst_export::svg_source(
-            &self.render_graph(py, config)?.outlined(py)?.to_svg()?,
-        ))
-    }
-
-    /// Render a displayable snapshot of the current network graph.
+    /// >>> output = network.render()
     ///
     /// Parameters
     /// ----------
@@ -1646,17 +1651,6 @@ impl SpensoNet {
     /// symbolic computation in tensor notation, use formatted() or to_svg().
     /// Graph geometry is drawn in Rust. Static exports reuse completed measurements,
     /// otherwise use optional Typst or estimated MathML label sizes.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> output = network.render()
     #[pyo3(signature = (*, config=None))]
     fn render(&self, py: Python<'_>, config: Option<&PyRenderSettings>) -> PyResult<PyDiagramView> {
         let drawing = self
@@ -1667,6 +1661,17 @@ impl SpensoNet {
     }
 
     /// Produce compact plain-text tensor notation.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> output = network.format_tensor()
     ///
     /// Parameters
     /// ----------
@@ -1688,17 +1693,6 @@ impl SpensoNet {
     ///
     /// This formats the symbolic source expression, independent of execution
     /// progress. Use render() or to_html() for the network graph.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> output = network.format_tensor()
     #[pyo3(signature = (show_dimensions = None, *, settings = None))]
     fn format_tensor(
         &self,
@@ -1714,6 +1708,17 @@ impl SpensoNet {
     }
 
     /// Produce static Typst math source.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> output = network.to_typst()
     ///
     /// Parameters
     /// ----------
@@ -1737,17 +1742,6 @@ impl SpensoNet {
     /// progress. Use render() or to_html() for the network graph.
     ///
     /// Static Typst output remains available independently of the HTML explorer.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> output = network.to_typst()
     #[pyo3(signature = (show_dimensions = None, *, settings = None))]
     fn to_typst(
         &self,
@@ -1763,6 +1757,17 @@ impl SpensoNet {
     }
 
     /// Create a lazy rich display value for a notebook.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> output = network.formatted()
     ///
     /// Parameters
     /// ----------
@@ -1786,17 +1791,6 @@ impl SpensoNet {
     /// This formats the symbolic source expression, independent of execution
     /// progress, retaining a snapshot of that source. Use render() or to_html()
     /// for the network graph.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> output = network.formatted()
     #[pyo3(signature = (show_dimensions = None, *, settings = None, notation_source = None))]
     fn formatted(
         &self,
@@ -1825,6 +1819,17 @@ impl SpensoNet {
 
     /// Display the current network graph and execution status.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> output = network.to_html()
+    ///
     /// Parameters
     /// ----------
     /// config : RenderSettings, optional
@@ -1841,17 +1846,6 @@ impl SpensoNet {
     /// symbolic computation in tensor notation, use formatted() or to_svg().
     /// Graph geometry is drawn in Rust. Static exports reuse completed measurements,
     /// otherwise use optional Typst or estimated MathML label sizes.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> output = network.to_html()
     #[pyo3(signature = (*, config=None, browser=None))]
     fn to_html(
         &self,
@@ -1865,6 +1859,17 @@ impl SpensoNet {
     /// Render static mathematical tensor notation to SVG.
     /// Requires the optional `typst` Python package. For the network diagram
     /// without that compiler, use `network.render().to_svg()` instead.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> output = network.to_svg()
     ///
     /// Parameters
     /// ----------
@@ -1891,17 +1896,6 @@ impl SpensoNet {
     ///
     /// This formats the symbolic source expression, independent of execution
     /// progress. Use render() or to_html() for the network graph.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> output = network.to_svg()
     #[pyo3(signature = (show_dimensions = None, *, settings = None, notation_source = None))]
     fn to_svg(
         &self,
@@ -2001,6 +1995,19 @@ impl SpensoNet {
 
     /// Assign labels to the unresolved external axes.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> indexed = network.index("i", "j")
+    /// >>> indexed.rank
+    /// 2
+    ///
     /// Parameters
     /// ----------
     /// *indices : int, str, Expression, Slot, or AUTO
@@ -2022,19 +2029,6 @@ impl SpensoNet {
     /// Notes
     /// -----
     /// Existing explicit labels are left in place. Use reindex to replace them.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> indexed = network.index("i", "j")
-    /// >>> indexed.rank
-    /// 2
     #[pyo3(signature = (*indices, intern = None))]
     fn index(
         &self,
@@ -2045,6 +2039,19 @@ impl SpensoNet {
     }
 
     /// Assign labels to all external axes.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> indexed = network.reindex("i", "j")
+    /// >>> indexed.rank
+    /// 2
     ///
     /// Parameters
     /// ----------
@@ -2067,19 +2074,6 @@ impl SpensoNet {
     /// Notes
     /// -----
     /// Existing labels are replaced as well as unresolved axes.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> indexed = network.reindex("i", "j")
-    /// >>> indexed.rank
-    /// 2
     #[pyo3(signature = (*indices, intern=None))]
     pub(crate) fn reindex(
         &self,
@@ -2098,6 +2092,20 @@ impl SpensoNet {
 
     /// Rename selected external labels without changing the tensor rank.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> indexed = network.index("i", "j")
+    /// >>> renamed = indexed.rename_indices({"i": "k"})
+    /// >>> renamed.rank
+    /// 2
+    ///
     /// Parameters
     /// ----------
     /// mapping : dict
@@ -2115,20 +2123,6 @@ impl SpensoNet {
     /// -------
     /// TensorNetwork
     ///     A new value with renamed axes; the original is unchanged.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> indexed = network.index("i", "j")
-    /// >>> renamed = indexed.rename_indices({"i": "k"})
-    /// >>> renamed.rank
-    /// 2
     #[pyo3(signature = (mapping, *, intern=None))]
     pub(crate) fn rename_indices(
         &self,
@@ -2148,6 +2142,19 @@ impl SpensoNet {
 
     /// Reorder the external axes in logical component order.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> transposed = network.permute_axes([1, 0])
+    /// >>> transposed.shape
+    /// (2, 2)
+    ///
     /// Parameters
     /// ----------
     /// axes : sequence of int
@@ -2163,19 +2170,6 @@ impl SpensoNet {
     /// Notes
     /// -----
     /// This permutes axes; it does not conjugate component values.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> transposed = network.permute_axes([1, 0])
-    /// >>> transposed.shape
-    /// (2, 2)
     pub(crate) fn permute_axes(&self, axes: Vec<usize>) -> PyResult<Self> {
         let structure = self.structure.permuted(&axes).map_err(composition_error)?;
         let new_slots = structure.structure().logical_slots();
@@ -2228,6 +2222,19 @@ impl SpensoNet {
 
     /// Assign labels to the unresolved external axes.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> indexed = network("i", "j")
+    /// >>> indexed.rank
+    /// 2
+    ///
     /// Parameters
     /// ----------
     /// *indices : int, str, Expression, Slot, or AUTO
@@ -2249,19 +2256,6 @@ impl SpensoNet {
     /// Notes
     /// -----
     /// Equivalent to ``index(*indices)``.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> indexed = network("i", "j")
-    /// >>> indexed.rank
-    /// 2
     #[pyo3(signature = (*indices, intern = None))]
     fn __call__(
         &self,
@@ -2296,6 +2290,17 @@ impl SpensoNet {
 
     /// Add tensors with compatible external interfaces.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> result = network + network
+    ///
     /// Parameters
     /// ----------
     /// rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -2310,23 +2315,23 @@ impl SpensoNet {
     /// -----
     /// Scalar zero acts as the additive identity. Other scalars can be added
     /// only to rank-zero tensors.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> result = network + network
     pub fn __add__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
         self.clone().add_network(rhs.to_net(), false)
     }
 
     /// Implement reflected addition.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> result = network + network
+    ///
     /// Parameters
     /// ----------
     /// rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -2341,23 +2346,23 @@ impl SpensoNet {
     /// -----
     /// Scalar zero acts as the additive identity. Other scalars can be added
     /// only to rank-zero tensors.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> result = network + network
     pub fn __radd__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
         self.__add__(rhs)
     }
 
     /// Subtract tensors with compatible external interfaces.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> result = network - network
+    ///
     /// Parameters
     /// ----------
     /// rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -2372,23 +2377,23 @@ impl SpensoNet {
     /// -----
     /// Subtraction requires matching tensor axes; a nonzero scalar cannot
     /// be subtracted from a tensor with external axes.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> result = network - network
     pub fn __sub__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
         self.clone().add_network(rhs.to_net(), true)
     }
 
     /// Implement reflected subtraction.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> result = network - network
+    ///
     /// Parameters
     /// ----------
     /// rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
@@ -2403,38 +2408,11 @@ impl SpensoNet {
     /// -----
     /// Subtraction requires matching tensor axes; a nonzero scalar cannot
     /// be subtracted from a tensor with external axes.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> result = network - network
     pub fn __rsub__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
         rhs.to_net().add_network(self.clone(), true)
     }
 
     /// Multiply tensors, contracting unambiguous compatible axes.
-    ///
-    /// Parameters
-    /// ----------
-    /// rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
-    ///     Other operand. Component data are retained in a lazy network.
-    ///
-    /// Returns
-    /// -------
-    /// TensorNetwork
-    ///     New lazy calculation; operands are unchanged.
-    ///
-    /// Notes
-    /// -----
-    /// Matching explicit labels contract. Compatible unresolved axes are
-    /// paired only when the choice is unambiguous. Use outer(), contract_ports(),
-    /// or compose() to make the intended pairing explicit.
     ///
     /// Examples
     /// --------
@@ -2446,11 +2424,6 @@ impl SpensoNet {
     /// >>> from symbolica.community.tensor import TensorNetwork
     /// >>> network = TensorNetwork(tensor)
     /// >>> result = network * 2
-    pub fn __mul__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
-        self.clone().multiply_network(rhs.to_net())
-    }
-
-    /// Implement reflected multiplication.
     ///
     /// Parameters
     /// ----------
@@ -2467,6 +2440,11 @@ impl SpensoNet {
     /// Matching explicit labels contract. Compatible unresolved axes are
     /// paired only when the choice is unambiguous. Use outer(), contract_ports(),
     /// or compose() to make the intended pairing explicit.
+    pub fn __mul__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
+        self.clone().multiply_network(rhs.to_net())
+    }
+
+    /// Implement reflected multiplication.
     ///
     /// Examples
     /// --------
@@ -2478,11 +2456,38 @@ impl SpensoNet {
     /// >>> from symbolica.community.tensor import TensorNetwork
     /// >>> network = TensorNetwork(tensor)
     /// >>> result = 2 * network
+    ///
+    /// Parameters
+    /// ----------
+    /// rhs : scalar expression, TensorExpression, Tensor, or TensorNetwork
+    ///     Other operand. Component data are retained in a lazy network.
+    ///
+    /// Returns
+    /// -------
+    /// TensorNetwork
+    ///     New lazy calculation; operands are unchanged.
+    ///
+    /// Notes
+    /// -----
+    /// Matching explicit labels contract. Compatible unresolved axes are
+    /// paired only when the choice is unambiguous. Use outer(), contract_ports(),
+    /// or compose() to make the intended pairing explicit.
     pub fn __rmul__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
         rhs.to_net().multiply_network(self.clone())
     }
 
     /// Divide tensor components by a scalar expression.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> result = network / 2
     ///
     /// Parameters
     /// ----------
@@ -2498,6 +2503,11 @@ impl SpensoNet {
     /// -----
     /// The denominator must be scalar. For scalar divided by tensor, the
     /// tensor must also have rank zero.
+    pub fn __truediv__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
+        self.clone().multiply_network(rhs.to_net().reciprocal()?)
+    }
+
+    /// Implement reflected division.
     ///
     /// Examples
     /// --------
@@ -2508,12 +2518,7 @@ impl SpensoNet {
     /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
     /// >>> from symbolica.community.tensor import TensorNetwork
     /// >>> network = TensorNetwork(tensor)
-    /// >>> result = network / 2
-    pub fn __truediv__(&self, rhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
-        self.clone().multiply_network(rhs.to_net().reciprocal()?)
-    }
-
-    /// Implement reflected division.
+    /// >>> result = 2 / TensorNetwork(3)
     ///
     /// Parameters
     /// ----------
@@ -2529,17 +2534,6 @@ impl SpensoNet {
     /// -----
     /// The denominator must be scalar. For scalar divided by tensor, the
     /// tensor must also have rank zero.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> result = 2 / TensorNetwork(3)
     pub fn __rtruediv__(&self, lhs: ConvertibleToSpensoNet) -> PyResult<SpensoNet> {
         if !lhs.0.structure.is_scalar() {
             return Err(PyTypeError::new_err(
@@ -2550,6 +2544,19 @@ impl SpensoNet {
     }
 
     /// Form an outer product without implicit contractions between the operands.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> product = network.outer(network)
+    /// >>> product.rank
+    /// 4
     ///
     /// Parameters
     /// ----------
@@ -2565,6 +2572,11 @@ impl SpensoNet {
     /// -----
     /// Use this when compatible unresolved axes should remain independent.
     /// Choose explicit distinct labels if you need to refer to them separately.
+    pub fn outer(&self, rhs: ConvertibleToSpensoNet) -> PyResult<Self> {
+        self.clone().apply_product(rhs.to_net(), ProductPlan::Outer)
+    }
+
+    /// Contract one chosen pair of axes between two tensors.
     ///
     /// Examples
     /// --------
@@ -2575,14 +2587,9 @@ impl SpensoNet {
     /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
     /// >>> from symbolica.community.tensor import TensorNetwork
     /// >>> network = TensorNetwork(tensor)
-    /// >>> product = network.outer(network)
-    /// >>> product.rank
-    /// 4
-    pub fn outer(&self, rhs: ConvertibleToSpensoNet) -> PyResult<Self> {
-        self.clone().apply_product(rhs.to_net(), ProductPlan::Outer)
-    }
-
-    /// Contract one chosen pair of axes between two tensors.
+    /// >>> contracted = network.contract_ports(network, left=1, right=0)
+    /// >>> contracted.rank
+    /// 2
     ///
     /// Parameters
     /// ----------
@@ -2600,19 +2607,6 @@ impl SpensoNet {
     /// Notes
     /// -----
     /// Other axes remain external. Axis numbers refer to ``axes``.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> contracted = network.contract_ports(network, left=1, right=0)
-    /// >>> contracted.rank
-    /// 2
     #[pyo3(signature = (rhs, *, left, right))]
     pub fn contract_ports(
         &self,
@@ -2628,6 +2622,19 @@ impl SpensoNet {
 
     /// Multiply two tensors along explicitly selected matrix channels.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> product = network.compose(network, left=(0, 1), right=(0, 1))
+    /// >>> product.rank
+    /// 2
+    ///
     /// Parameters
     /// ----------
     /// rhs : TensorExpression, Tensor, or TensorNetwork
@@ -2641,19 +2648,6 @@ impl SpensoNet {
     /// -------
     /// TensorNetwork
     ///     A lazy ordered matrix product retaining component data.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> product = network.compose(network, left=(0, 1), right=(0, 1))
-    /// >>> product.rank
-    /// 2
     #[pyo3(signature = (rhs, *, left, right))]
     pub fn compose(
         &self,
@@ -2678,6 +2672,13 @@ impl SpensoNet {
 
     /// Contract two rank-one tensors using their representation pairing.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import TensorName, Tensor, TensorNetwork, Representation
+    /// >>> vector = Tensor.dense(TensorName.vector("dot_v")(Representation.euc(2)), [1.0, 2.0])
+    /// >>> TensorNetwork(vector).dot(vector).to_tensor().scalar() == 5
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// rhs : TensorExpression, Tensor, or TensorNetwork
@@ -2687,13 +2688,6 @@ impl SpensoNet {
     /// -------
     /// TensorNetwork
     ///     A lazy scalar contraction, including the metric signs of the space.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import TensorName, Tensor, TensorNetwork, Representation
-    /// >>> vector = Tensor.dense(TensorName.vector("dot_v")(Representation.euc(2)), [1.0, 2.0])
-    /// >>> TensorNetwork(vector).dot(vector).to_tensor().scalar() == 5
-    /// True
     pub fn dot(&self, rhs: ConvertibleToSpensoNet) -> PyResult<Self> {
         if self.structure.rank() != 1 || rhs.0.structure.rank() != 1 {
             return Err(PyValueError::new_err(format!(
@@ -2707,18 +2701,6 @@ impl SpensoNet {
 
     /// Close a pair of matrix axes on this tensor.
     ///
-    /// Parameters
-    /// ----------
-    /// channel : tuple of int and int, optional
-    ///     (input_axis, output_axis) to contract. If omitted, the matrix channel
-    ///     must be uniquely determined by the representations. Specify it when
-    ///     more than one pairing is possible.
-    ///
-    /// Returns
-    /// -------
-    /// TensorNetwork
-    ///     The traced tensor; spectator axes remain external.
-    ///
     /// Examples
     /// --------
     /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -2730,6 +2712,18 @@ impl SpensoNet {
     /// >>> network = TensorNetwork(tensor)
     /// >>> network.trace(channel=(0, 1)).is_scalar
     /// True
+    ///
+    /// Parameters
+    /// ----------
+    /// channel : tuple of int and int, optional
+    ///     (input_axis, output_axis) to contract. If omitted, the matrix channel
+    ///     must be uniquely determined by the representations. Specify it when
+    ///     more than one pairing is possible.
+    ///
+    /// Returns
+    /// -------
+    /// TensorNetwork
+    ///     The traced tensor; spectator axes remain external.
     #[pyo3(signature = (*, channel = None))]
     pub fn trace(&self, channel: Option<(usize, usize)>) -> PyResult<Self> {
         let selected = match channel {

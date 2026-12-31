@@ -573,6 +573,36 @@
           ]
         },
         {
+          "id": "allow_thp",
+          "long": "allow-thp",
+          "short": null,
+          "aliases": [],
+          "action": "set_true",
+          "arity": {
+            "min": 0,
+            "max": 0
+          },
+          "takes_values": false,
+          "value_required": false,
+          "value_names": [],
+          "help": "Keep the kernel's Transparent Huge Page policy for this process. On Linux the gammaloop executable otherwise disables THP at startup, which avoids heavy kernel page-fault and compaction time on large runs. Setting GAMMALOOP_ALLOW_THP=1 has the same effect",
+          "required": false,
+          "positional": false,
+          "index": null,
+          "hidden": false,
+          "global": false,
+          "inherited": false,
+          "exclusive": false,
+          "require_equals": false,
+          "value_delimiter": null,
+          "value_terminator": null,
+          "conflicts_with": [],
+          "defaults": [
+            "false"
+          ],
+          "possible_values": []
+        },
+        {
           "id": "help",
           "long": "help",
           "short": "h",

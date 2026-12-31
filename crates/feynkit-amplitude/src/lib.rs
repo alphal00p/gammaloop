@@ -13,7 +13,7 @@ pub use color::{ColorRepresentation, ColorSum, ColorSumError};
 pub use spin::{AxialReference, SpinSum, SpinSumError};
 
 use feynkit_graph::expressions;
-use feynkit_graph::{DiagramError, ExternalState, FeynmanDiagram, symbols};
+use feynkit_graph::{DiagramError, DiagramFactor, ExternalState, FeynmanDiagram, symbols};
 use feynkit_kinematics::symbols as kinematics_symbols;
 use feynkit_model::{Model, ModelError, ParameterType, ParticleId};
 use idenso::dirac::{GammaOutput, GammaSimplifySettings};
@@ -37,6 +37,9 @@ use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use symbolica::id::{Pattern, Replacement};
 use symbolica::{function, symbol};
 use thiserror::Error;
+
+/// The step that [`FeynmanDiagram::refuse_split_indices`] names here.
+const STEP: &str = "an amplitude";
 
 /// Invalid diagram collection or unsupported external-state operation.
 #[derive(Debug, Error)]
@@ -367,9 +370,11 @@ impl Amplitude {
     /// # Errors
     ///
     /// Rejects an empty collection, a first diagram without a valid operator, and any
-    /// diagram which is sewn, selection-only, from another model, or has other external
-    /// states. Failures specific to the operator of a later diagram, such as incompatible
-    /// tensor ports, are reported when that term is read.
+    /// diagram which is sewn, selection-only, from another model, has other external
+    /// states, or has a barred or hatted index outside its projector; see
+    /// [`FeynmanDiagram::refuse_split_indices`]. Failures specific to the operator of a
+    /// later diagram, such as incompatible tensor ports or a barred or hatted index in the
+    /// definition of a coupling, are reported when that term is read.
     ///
     /// # Example
     ///
@@ -408,6 +413,7 @@ impl Amplitude {
         let externals = Self::external_states(first)?;
         for diagram in diagrams.iter() {
             Self::check_model(diagram, first)?;
+            diagram.refuse_split_indices(STEP, Some(DiagramFactor::Projector))?;
             if Self::external_states(diagram)? != externals {
                 return Err(AmplitudeError::DifferentExternals(
                     diagram.name().unwrap_or("<unnamed>").to_owned(),
@@ -900,6 +906,7 @@ impl Amplitude {
         options: &AmplitudeOptions,
     ) -> Result<(SymbolicTensor<PartialStructure>, Vec<AmplitudeLeg>), AmplitudeError> {
         Self::check_unsewn(diagram)?;
+        diagram.refuse_split_indices(STEP, Some(DiagramFactor::Projector))?;
         let numerator =
             Self::weighted_numerator(diagram)?.with_lorentz_dimension(options.dimension)?;
         let ports = numerator
@@ -916,9 +923,7 @@ impl Amplitude {
                 Ok(slot.rep().slot::<AbstractIndex, _>(index))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let mut legs = BTreeMap::new();
         let mut identified = 0;
         for (pair, _, edge) in diagram.underlying().iter_edges() {
@@ -1001,6 +1006,7 @@ impl Amplitude {
                 .model()
                 .expand_couplings(&(factor * numerator.expression() / denominator)),
         )?;
+        diagram.refuse_split_couplings(&numerator, STEP)?;
         let numerator = basis.route_tensor(&numerator)?;
         let numerator = numerator.map_produced_expression(&HashMap::new(), |node| {
             if !matches!(node, AtomView::Fun(function) if function.get_symbol() == kinematics_symbols::external_momentum()) {
@@ -1376,8 +1382,8 @@ mod pairing_tests {
 mod deferred_tests {
     use super::*;
     use feynkit_graph::{
-        DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, DiagramVertex,
-        ExternalLeg,
+        DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge, DiagramSpectatorCut,
+        DiagramVertex, ExternalLeg, NumeratorInterface,
     };
     use spenso::structure::representation::RepName;
     use std::ptr;
@@ -1757,6 +1763,76 @@ mod deferred_tests {
             deferred.term(1),
             Err(AmplitudeError::DifferentExternals(_))
         ));
+    }
+
+    #[test]
+    fn split_indices_are_refused() {
+        let hatted = Dimension::from(symbols::dimension())
+            .slice(4, symbol!("split_indices_test::dim_hat"))
+            .unwrap();
+        let slot = Minkowski {}.new_rep(hatted).to_symbolic([Atom::num(1)]);
+        let momentum = |edge: i64| kinematics_symbols::momentum().call((edge, slot.clone()));
+        let split = momentum(0) * momentum(1);
+        let numerator = SymbolicTensor::infer(split.clone()).unwrap();
+        // A zero whose only trace of the hatted space is its open port.
+        let port = NumeratorInterface(vec![slot.clone()]);
+        let zero = NumeratorInterface::admit(Atom::Zero, Some(port)).unwrap();
+        let plain = compton(&standard_model()).remove(0);
+        let diagram = || (*plain).clone();
+        // An amplitude does not read the projector.
+        let projected = diagram().with_projector(numerator.clone());
+        assert_eq!(
+            Amplitude::from_diagram(projected).unwrap().terms(),
+            Amplitude::from_diagram(diagram()).unwrap().terms()
+        );
+        for split in [
+            diagram().with_numerator_prefactor(numerator),
+            diagram().with_numerator_prefactor(zero),
+            diagram().with_overall_factor(split),
+        ] {
+            for refused in [
+                Amplitude::from_diagram(split.clone()),
+                Amplitude::new_deferred(
+                    [Arc::clone(&plain), Arc::new(split)],
+                    AmplitudeOptions::default(),
+                ),
+            ] {
+                assert!(matches!(
+                    refused,
+                    Err(AmplitudeError::Diagram(DiagramError::SplitIndices { .. }))
+                ));
+            }
+        }
+    }
+
+    /// The diagrams name the coupling, whose definition is a hatted scalar product.
+    #[test]
+    fn split_indices_in_couplings_are_refused() {
+        let momentum = "gammalooprs::Q(0,spenso::mink(spenso::slice(gammalooprs::dim,4,split_indices_test::dim_hat)))";
+        let json = include_str!("../../feynkit-model/tests/fixtures/sm.json");
+        let coupling = r#""expression": "1𝑖*UFO::{}::G","#;
+        assert_eq!(json.matches(coupling).count(), 1);
+        let json = json.replace(
+            coupling,
+            &format!(r#""expression": "UFO::{{}}::G*spenso::dot({momentum},{momentum})","#),
+        );
+        let diagrams = compton(&Arc::new(Model::from_json(&json).unwrap()));
+        for diagram in &diagrams {
+            diagram
+                .refuse_split_indices(STEP, None)
+                .expect("the coupling is a name");
+        }
+        for refused in [
+            Amplitude::from_diagram(Arc::clone(&diagrams[0])),
+            Amplitude::new(diagrams.clone(), AmplitudeOptions::default()),
+            Amplitude::new_deferred(diagrams.clone(), AmplitudeOptions::default()),
+        ] {
+            assert!(matches!(
+                refused,
+                Err(AmplitudeError::Diagram(DiagramError::SplitIndices { place, step: STEP, .. }))
+                    if place == "the expanded couplings"
+            ));
+        }
     }
 
     #[test]

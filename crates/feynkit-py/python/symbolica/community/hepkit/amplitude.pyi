@@ -399,6 +399,17 @@ class AmplitudeOptions:
     >>> mass = S("mass")
     >>> options = hep.amplitude.AmplitudeOptions(dimension=4, real=[mass])
     >>> assert options.real == [mass]
+
+    Parameters
+    ----------
+    dimension : Expression | int | None
+        Spacetime dimension for Lorentz indices: a non-negative integer such as ``4``, a
+        symbol such as ``D`` for dimensional regularization, or an expression such as
+        ``4 - 2*ep``. Defaults to ``None`` (uses ``4``).
+    real : sequence[Expression] | None
+        Additional expressions (such as masses or couplings) treated as real under complex
+        conjugation, for example in ``Amplitude.squared()``. Physical momenta and parameters
+        declared real in the model are always real. Defaults to ``None``.
     """
     @property
     def real(self) -> builtins.list[Expression]:
@@ -424,14 +435,18 @@ class AmplitudeOptions:
 
         Parameters
         ----------
-        dimension : int | Expression | None
-            Positive integer or symbol used as the Lorentz dimension; None uses the native default.
+        dimension : Expression | int | None
+            Spacetime dimension for Lorentz indices: a non-negative integer such as ``4``, a
+            symbol such as ``D`` for dimensional regularization, or an expression such as
+            ``4 - 2*ep``. Defaults to ``None`` (uses ``4``).
         real : sequence[Expression] | None
-            Additional expressions treated as real under conjugation.
+            Additional expressions (such as masses or couplings) treated as real under complex
+            conjugation, for example in ``Amplitude.squared()``. Physical momenta and parameters
+            declared real in the model are always real. Defaults to ``None``.
         """
     def __repr__(self) -> builtins.str:
         r"""
-        Return a compact representation of the configured options.
+        Show the spacetime dimension and the expressions treated as real.
 
         Examples
         --------
@@ -627,8 +642,11 @@ class SquaredAmplitude:
 
         Parameters
         ----------
-        include, exclude : list[str], optional
-            MIME types to include or exclude from the returned representations.
+        include : list[str], optional
+            MIME types to return, such as ``"text/html"``; None returns every supported
+            representation.
+        exclude : list[str], optional
+            MIME types to leave out of the returned representations; None leaves out none.
         """
     def _repr_html_(self) -> typing.Any:
         r"""

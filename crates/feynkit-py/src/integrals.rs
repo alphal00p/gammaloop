@@ -318,7 +318,7 @@ impl PyIntegralFamily {
 
     /// Display ordered inverse propagators and family metadata in a notebook.
     ///
-    /// Expressions use Symbolica's native HTML printer.
+    /// Expressions use Symbolica's HTML printer.
     ///
     /// Examples
     /// --------
@@ -580,7 +580,7 @@ impl PyIntegralFamily {
     /// Indices refer to the original list. Representatives map to themselves;
     /// every other mapping goes directly to a retained representative.
     /// The first compatible representative wins. Symbolica canonizes each
-    /// Symanzik pair once, then native affine-shift search verifies all merges.
+    /// Symanzik pair once, then an affine-shift search verifies all merges.
     /// A parametric equivalence without a verified loop map remains separate.
     ///
     /// Families need compatible external kinematics and nonsingular quadratic
