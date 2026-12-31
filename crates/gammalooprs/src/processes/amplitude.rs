@@ -1417,9 +1417,7 @@ impl AmplitudeGraph {
         let numerator = num.to_d_dim(GS.dim)?;
         let before_gamma = numerator.get_single_atom()?;
         let before_gamma_plain = before_gamma.to_plain_string();
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let simplified = numerator
             .state
             .expr

@@ -47,9 +47,7 @@ fn main() -> Result<()> {
     run_network("dim4_raw", &dim4_atom)?;
 
     let algebra_started = Instant::now();
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let simplified = SymbolicTensor::infer(cooking.try_cook(atom.as_view())?)?
         .simplify_algebra(&idenso::tensor::AlgebraSettings {
             color: Some(ColorSimplifySettings::default()),

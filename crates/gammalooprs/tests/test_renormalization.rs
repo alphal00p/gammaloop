@@ -56,9 +56,7 @@ fn pole_part_uv_settings() -> UVgenerationSettings {
 // Their ghost-gluon momentum and color conventions differ as well, so the net
 // graph sign cannot be inferred from the ghost-edge count or applied globally.
 pub fn align_to_rqft(atom: &Atom, model: &Model) -> Atom {
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let color = SymbolicTensor::infer(cooking.try_cook(atom.as_view()).unwrap())
         .unwrap()
         .simplify_algebra(&idenso::tensor::AlgebraSettings {
@@ -357,9 +355,7 @@ fn scalar_pole_part() {
             .unwrap();
 
         println!("ren part: {:>}", a);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let color = a
             .cooked_tensor()
             .unwrap()
@@ -498,9 +494,7 @@ fn finite_part_quark_lo() {
         // also covers equivalent forms such as log(mUV²/μ_R²), without imposing
         // a particular logarithm spelling or rewriting complex branches.
         let log_coefficient = Atom::var(GS.mu_r_sq) * muv.derivative(GS.mu_r_sq);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let contracted_log_coefficient =
             SymbolicTensor::infer(cooking.try_cook(log_coefficient.as_view()).unwrap())
                 .unwrap()
@@ -1001,9 +995,7 @@ fn finite_part_ghost_3loop_developed() {
     // The two remaining six-f terms have an odd signed graph automorphism and
     // vanish independently during tensor canonicalization.
     let aligned = align_to_rqft(&a, &model);
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let aligned = cooking
         .try_cook(aligned.as_view())
         .unwrap()

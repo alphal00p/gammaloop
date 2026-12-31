@@ -74,7 +74,7 @@ fn seven_generator_trace_with_three_structure_constants() {
     // Expand compact projector words before signed canonicalization. This
     // removes the zero odd-invariant remainder using the existing tensor
     // canonicalizer, without a separate color identity for that remainder.
-    let cooking = crate::CookSettings::reversible().with_representation_payloads(true, true);
+    let cooking = crate::CookSettings::reversible().with_index_payload_filter(None);
     let settings = crate::tensor::AlgebraSettings {
         color: Some(
             ColorSimplifySettings::default()
@@ -136,20 +136,7 @@ fn one_generator_trace_vanishes() {
         default_namespace = "spenso"
     );
 
-    // Strict representation dimensions are atomic. Restore the FORM dimension
-    // after the typed operation, before comparing with the original reference.
-    let dimension = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-    let atomic_dimension = TestReps::new().coad_da.dim.to_symbolic();
-    let admitted = expr
-        .replace(dimension.to_pattern())
-        .with(atomic_dimension.to_pattern());
-    assert_eq!(
-        admitted
-            .replace(atomic_dimension.to_pattern())
-            .with(dimension.to_pattern()),
-        expr
-    );
-    let result = crate::tensor::SymbolicTensor::infer(admitted)
+    let result = crate::tensor::SymbolicTensor::infer(expr)
         .unwrap()
         .simplify_algebra(&crate::tensor::AlgebraSettings {
             color: Some(crate::color::ColorSimplifySettings::default()),
@@ -162,9 +149,7 @@ fn one_generator_trace_vanishes() {
             ..Default::default()
         })
         .unwrap()
-        .into_expression()
-        .replace(atomic_dimension.to_pattern())
-        .with(dimension.to_pattern());
+        .into_expression();
 
     assert!(result.is_zero());
 }
@@ -178,20 +163,7 @@ fn two_generator_trace_normalizes_to_tr_metric() {
         default_namespace = "spenso"
     );
 
-    // Strict representation dimensions are atomic. Restore the FORM dimension
-    // after the typed operation, before comparing with the original reference.
-    let dimension = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-    let atomic_dimension = TestReps::new().coad_da.dim.to_symbolic();
-    let admitted = expr
-        .replace(dimension.to_pattern())
-        .with(atomic_dimension.to_pattern());
-    assert_eq!(
-        admitted
-            .replace(atomic_dimension.to_pattern())
-            .with(dimension.to_pattern()),
-        expr
-    );
-    let result = crate::tensor::SymbolicTensor::infer(admitted)
+    let result = crate::tensor::SymbolicTensor::infer(expr)
         .unwrap()
         .simplify_algebra(&crate::tensor::AlgebraSettings {
             color: Some(crate::color::ColorSimplifySettings::default()),
@@ -204,9 +176,7 @@ fn two_generator_trace_normalizes_to_tr_metric() {
             ..Default::default()
         })
         .unwrap()
-        .into_expression()
-        .replace(atomic_dimension.to_pattern())
-        .with(dimension.to_pattern());
+        .into_expression();
 
     assert_snapshot!(result.to_bare_ordered_string(), @"g(coad(-1+Nc^2,a),coad(-1+Nc^2,b))*idx(2,cof(Nc))");
 }
@@ -251,12 +221,12 @@ fn invariant_open_fundamental_chain_reduces_with_symbolic_nc() {
         assert_eq!(simplify_formal_color(&simplified, settings), simplified);
         assert_eq!(
             crate::CookSettings::reversible()
-                .with_representation_payloads(true, true)
+                .with_index_payload_filter(None)
                 .cook(simplified.as_view())
                 .list_dangling::<AbstractIndex>()
                 .expect("formal reference slots"),
             crate::CookSettings::reversible()
-                .with_representation_payloads(true, true)
+                .with_index_payload_filter(None)
                 .cook(metric.as_view())
                 .list_dangling::<AbstractIndex>()
                 .expect("formal reference slots"),
@@ -332,12 +302,12 @@ fn equivariant_open_fundamental_chain_keeps_its_adjoint_generator() {
         assert_eq!(simplify_formal_color(&simplified, settings), simplified);
         assert_eq!(
             crate::CookSettings::reversible()
-                .with_representation_payloads(true, true)
+                .with_index_payload_filter(None)
                 .cook(simplified.as_view())
                 .list_dangling::<AbstractIndex>()
                 .expect("formal reference slots"),
             crate::CookSettings::reversible()
-                .with_representation_payloads(true, true)
+                .with_index_payload_filter(None)
                 .cook(generator.as_view())
                 .list_dangling::<AbstractIndex>()
                 .expect("formal reference slots"),
@@ -384,12 +354,12 @@ fn equivariant_open_fundamental_chain_keeps_its_adjoint_generator() {
             assert_eq!(actual, expected);
             assert_eq!(
                 crate::CookSettings::reversible()
-                    .with_representation_payloads(true, true)
+                    .with_index_payload_filter(None)
                     .cook(actual.as_view())
                     .list_dangling::<AbstractIndex>()
                     .expect("formal reference slots"),
                 crate::CookSettings::reversible()
-                    .with_representation_payloads(true, true)
+                    .with_index_payload_filter(None)
                     .cook(expected.as_view())
                     .list_dangling::<AbstractIndex>()
                     .expect("formal reference slots"),
@@ -448,7 +418,7 @@ fn cubic_trace_contraction_preserves_two_open_color_lines() {
     // The adjoint joining the two open fundamental lines is summed. Compare
     // that internal label in one canonical chart; i,j,k,l remain free and ordered.
     let canonical = |expression: &Atom| {
-        let cooking = crate::CookSettings::reversible().with_representation_payloads(true, true);
+        let cooking = crate::CookSettings::reversible().with_index_payload_filter(None);
         let value = SymbolicTensor::infer(cooking.try_cook(expression.as_view()).unwrap())
             .unwrap()
             .canonize()
@@ -502,12 +472,12 @@ fn cubic_trace_contraction_preserves_two_open_color_lines() {
             assert_eq!(simplify_formal_color(&simplified, settings), simplified);
             assert_eq!(
                 crate::CookSettings::reversible()
-                    .with_representation_payloads(true, true)
+                    .with_index_payload_filter(None)
                     .cook(simplified.as_view())
                     .list_dangling::<AbstractIndex>()
                     .expect("formal reference slots"),
                 crate::CookSettings::reversible()
-                    .with_representation_payloads(true, true)
+                    .with_index_payload_filter(None)
                     .cook(tensor.as_view())
                     .list_dangling::<AbstractIndex>()
                     .expect("formal reference slots"),
@@ -716,7 +686,7 @@ fn cubic_trace_contraction_rejects_unowned_or_incompatible_slots() {
         default_namespace = "spenso"
     );
     let input = &symmetric * &open * &spectator * third_occurrence;
-    let cooking = crate::CookSettings::reversible().with_representation_payloads(true, true);
+    let cooking = crate::CookSettings::reversible().with_index_payload_filter(None);
     let admitted = cooking.try_cook(input.as_view()).unwrap();
     assert!(matches!(
         SymbolicTensor::infer(admitted),
@@ -794,20 +764,7 @@ fn fierz_generator_contraction() {
         default_namespace = "spenso"
     );
 
-    // Strict representation dimensions are atomic. Restore the FORM dimension
-    // after the typed operation, before comparing with the original reference.
-    let dimension = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-    let atomic_dimension = TestReps::new().coad_da.dim.to_symbolic();
-    let admitted = expr
-        .replace(dimension.to_pattern())
-        .with(atomic_dimension.to_pattern());
-    assert_eq!(
-        admitted
-            .replace(atomic_dimension.to_pattern())
-            .with(dimension.to_pattern()),
-        expr
-    );
-    let result = crate::tensor::SymbolicTensor::infer(admitted)
+    let result = crate::tensor::SymbolicTensor::infer(expr)
         .unwrap()
         .simplify_algebra(&crate::tensor::AlgebraSettings {
             color: Some(crate::color::ColorSimplifySettings::default()),
@@ -820,9 +777,7 @@ fn fierz_generator_contraction() {
             ..Default::default()
         })
         .unwrap()
-        .into_expression()
-        .replace(atomic_dimension.to_pattern())
-        .with(dimension.to_pattern());
+        .into_expression();
 
     assert_snapshot!(crate::tensor::SymbolicTensor::infer((result.expand()).as_atom_view().to_owned()).unwrap().contract(crate::tensor::ContractSettings::default().without_rank_one_tensors()).unwrap().into_expression().to_bare_ordered_string(), @"-1*Nc^(-1)*g(cof(Nc,i),dind(cof(Nc,j)))*g(cof(Nc,k),dind(cof(Nc,l)))*idx(2,cof(Nc))+g(cof(Nc,i),dind(cof(Nc,l)))*g(cof(Nc,k),dind(cof(Nc,j)))*idx(2,cof(Nc))");
 }
@@ -837,20 +792,7 @@ fn separated_generator_casimir_shortcut() {
         default_namespace = "spenso"
     );
 
-    // Strict representation dimensions are atomic. Restore the FORM dimension
-    // after the typed operation, before comparing with the original reference.
-    let dimension = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-    let atomic_dimension = TestReps::new().coad_da.dim.to_symbolic();
-    let admitted = expr
-        .replace(dimension.to_pattern())
-        .with(atomic_dimension.to_pattern());
-    assert_eq!(
-        admitted
-            .replace(atomic_dimension.to_pattern())
-            .with(dimension.to_pattern()),
-        expr
-    );
-    let result = crate::tensor::SymbolicTensor::infer(admitted)
+    let result = crate::tensor::SymbolicTensor::infer(expr)
         .unwrap()
         .simplify_algebra(&crate::tensor::AlgebraSettings {
             color: Some(crate::color::ColorSimplifySettings::default()),
@@ -863,9 +805,7 @@ fn separated_generator_casimir_shortcut() {
             ..Default::default()
         })
         .unwrap()
-        .into_expression()
-        .replace(atomic_dimension.to_pattern())
-        .with(dimension.to_pattern());
+        .into_expression();
 
     use crate::shorthands::UndoShorthands;
 
@@ -881,15 +821,9 @@ fn separated_generator_casimir_shortcut() {
         default_namespace = "spenso"
     );
     let coefficient = |expression: Atom| {
-        // The graph's slot grammar still uses atomic dimensions when undoing
-        // the chain. Restore the original dimension before scalar comparison.
         let factored = expression
-            .replace(dimension.to_pattern())
-            .with(atomic_dimension.to_pattern())
             .undo_chain::<AbstractIndex>()
             .unwrap()
-            .replace(atomic_dimension.to_pattern())
-            .with(dimension.to_pattern())
             .collect_factors();
         let scalar = factored
             .replace(generator.to_pattern())

@@ -1,18 +1,15 @@
-use crate::tensor::inference::InterfaceInference;
 use ahash::HashMap;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex, AbstractIndexError};
-use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 use symbolica::atom::representation::FunView;
 use symbolica::atom::{
     Atom, AtomCore, AtomView, FunctionBuilder, NamespacedSymbol, Symbol, SymbolBuilder, UserData,
 };
 use symbolica::coefficient::CoefficientView;
-use symbolica::parser::{ParseSettings, Token};
 use thiserror::Error;
 
-/// Failures when encoding symbolic function, dimension, or index payloads.
+/// Failures when encoding symbolic function or index payloads.
 ///
 /// See the [native-index example](CookSettings::indices).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Error)]
@@ -33,12 +30,6 @@ pub enum CookingError {
     Symbol,
     #[error("cannot create cooked symbol: {0}")]
     Symbolica(String),
-    #[error("cooking dimensions requires reversible encoding")]
-    DimensionRequiresReversibleEncoding,
-    #[error("cannot cook a dimension with a normalization callback")]
-    DimensionCallback,
-    #[error("unsupported dimension payload for reversible cooking")]
-    UnsupportedDimensionPayload,
     #[error("cyclic reversible index payload")]
     CyclicIndexPayload,
     #[error("invalid native index: {0}")]
@@ -109,14 +100,11 @@ pub enum CookSourceFilter {
     AnyFunction,
     /// Cook only functions whose head symbol passes this tag filter.
     FunctionTags(CookTagFilter),
-    /// Cook selected payloads of representation declarations and explicit slots.
-    /// The tag filter selects index function heads; dimension selection is explicit.
+    /// Cook non-native index payloads of explicit representation slots, optionally
+    /// selecting index function heads by tag. Representation dimensions, including
+    /// native composite and slice dimensions, are left unchanged.
     /// Scalar-tagged function containers remain opaque metadata.
-    RepresentationPayload {
-        indices: bool,
-        dimensions: bool,
-        filter: Option<CookTagFilter>,
-    },
+    IndexPayload(Option<CookTagFilter>),
 }
 
 /// Whether the function itself is an index identity or an ordinary payload.
@@ -131,7 +119,7 @@ impl CookSourceFilter {
         match self {
             CookSourceFilter::AnyFunction => Some(None),
             CookSourceFilter::FunctionTags(filter) => Some(Some(filter)),
-            CookSourceFilter::RepresentationPayload { .. } => None,
+            CookSourceFilter::IndexPayload(_) => None,
         }
     }
 
@@ -139,16 +127,13 @@ impl CookSourceFilter {
         match self {
             CookSourceFilter::AnyFunction => None,
             CookSourceFilter::FunctionTags(filter) => Some(filter),
-            CookSourceFilter::RepresentationPayload { filter, .. } => filter.as_ref(),
+            CookSourceFilter::IndexPayload(filter) => filter.as_ref(),
         }
     }
 
     fn with_tag_filter(&mut self, filter: CookTagFilter) {
         match self {
-            CookSourceFilter::RepresentationPayload {
-                filter: index_filter,
-                ..
-            } => {
+            CookSourceFilter::IndexPayload(index_filter) => {
                 *index_filter = Some(filter);
             }
             _ => {
@@ -352,11 +337,7 @@ impl CookSettings {
     pub fn indices() -> Self {
         Self {
             mode: CookMode::FlattenedSymbol,
-            source: CookSourceFilter::RepresentationPayload {
-                indices: true,
-                dimensions: false,
-                filter: None,
-            },
+            source: CookSourceFilter::IndexPayload(None),
             output_tags: CookOutputTags::PreserveTags,
         }
     }
@@ -427,26 +408,7 @@ impl CookSettings {
 
     /// Cook only representation index payloads, with an optional tag filter.
     pub fn with_index_payload_filter(mut self, filter: Option<CookTagFilter>) -> Self {
-        self.source = CookSourceFilter::RepresentationPayload {
-            indices: true,
-            dimensions: false,
-            filter,
-        };
-        self
-    }
-
-    /// Select representation payloads without changing the cooking mode or index tag filter.
-    ///
-    /// Dimension cooking leaves atomic dimensions unchanged and requires reversible mode
-    /// for compound dimensions. It supports exact rational arithmetic in ordinary symbols;
-    /// functions, callbacks, and symbol metadata are rejected rather than hidden from inference.
-    pub fn with_representation_payloads(mut self, indices: bool, dimensions: bool) -> Self {
-        let filter = self.source.index_payload_filter().cloned();
-        self.source = CookSourceFilter::RepresentationPayload {
-            indices,
-            dimensions,
-            filter,
-        };
+        self.source = CookSourceFilter::IndexPayload(filter);
         self
     }
 
@@ -482,15 +444,7 @@ impl CookSettings {
     /// Try to cook function-like subexpressions according to these settings.
     pub fn try_cook(&self, view: AtomView<'_>) -> Result<Atom, CookingError> {
         let Some(filter) = self.source.regular_filter() else {
-            let CookSourceFilter::RepresentationPayload {
-                indices,
-                dimensions,
-                filter,
-            } = &self.source
-            else {
-                unreachable!();
-            };
-            return self.cook_representation_payloads(view, *indices, *dimensions, filter.as_ref());
+            return self.try_cook_indices(view);
         };
 
         let error = ArcMutexOption::empty();
@@ -512,7 +466,7 @@ impl CookSettings {
     /// Restore reversible cooked symbols matching these settings.
     pub fn uncook(&self, view: AtomView<'_>) -> Atom {
         view.replace_map(|a, _, out| {
-            if matches!(&self.source, CookSourceFilter::RepresentationPayload { .. })
+            if matches!(&self.source, CookSourceFilter::IndexPayload(_))
                 && matches!(a, AtomView::Fun(function) if function.get_symbol().is_scalar())
             {
                 **out = a.to_owned();
@@ -520,11 +474,7 @@ impl CookSettings {
             }
             if let AtomView::Var(s) = a {
                 let symbol = s.get_symbol();
-                if self.mode == CookMode::ReversibleEncoding
-                    && let Some(payload) = Self::dimension_payload(symbol)
-                {
-                    **out = payload;
-                } else if self.should_uncook_symbol(symbol)
+                if self.should_uncook_symbol(symbol)
                     && let UserData::Atom(a) = symbol.get_data()
                 {
                     **out = a.clone();
@@ -599,7 +549,7 @@ impl CookSettings {
 
     /// Try to cook only the abstract-index payloads of recognized representation slots.
     pub fn try_cook_indices(&self, view: AtomView<'_>) -> Result<Atom, CookingError> {
-        self.cook_representation_payloads(view, true, false, self.source.index_payload_filter())
+        self.cook_representation_indices(view, self.source.index_payload_filter())
     }
 
     /// Cook one function call into an atom, or return it unchanged if skipped.
@@ -612,18 +562,18 @@ impl CookSettings {
     /// symbol creation failures.
     pub fn cook_function(&self, fun: FunView<'_>) -> Result<Atom, CookingError> {
         let context = match self.source {
-            CookSourceFilter::RepresentationPayload { indices: true, .. } => CookContext::Index,
-            _ => CookContext::Function,
+            CookSourceFilter::IndexPayload(_) => CookContext::Index,
+            CookSourceFilter::AnyFunction | CookSourceFilter::FunctionTags(_) => {
+                CookContext::Function
+            }
         };
         self.cook_function_atom(fun, self.source.index_payload_filter(), context)
             .map(|atom| atom.unwrap_or_else(|| fun.as_view().to_owned()))
     }
 
-    fn cook_representation_payloads(
+    fn cook_representation_indices(
         &self,
         view: AtomView<'_>,
-        indices: bool,
-        dimensions: bool,
         filter: Option<&CookTagFilter>,
     ) -> Result<Atom, CookingError> {
         let error = ArcMutexOption::empty();
@@ -638,169 +588,30 @@ impl CookSettings {
                 **out = a.to_owned();
                 return;
             }
-            if !rep.get_symbol().has_tag(&SPENSO_TAG.representation)
-                || !(1..=2).contains(&rep.get_nargs())
-            {
+            if !rep.get_symbol().has_tag(&SPENSO_TAG.representation) || rep.get_nargs() != 2 {
                 return;
             }
             let mut args = rep.iter();
             let dim = args.next().unwrap();
-            let index = args.next();
-            let cooked_dim = if dimensions {
-                match self.cook_dimension(dim) {
-                    Ok(value) => value,
-                    Err(e) => {
-                        error.set_once(e);
-                        return;
-                    }
-                }
-            } else {
-                None
+            let Some(AtomView::Fun(index)) = args.next() else {
+                return;
             };
-            let cooked_index = if indices && let Some(AtomView::Fun(index)) = index {
-                match cooked_indices
-                    .entry(index.as_view().to_owned())
-                    .or_insert_with(|| self.cook_function_atom(index, filter, CookContext::Index))
-                    .clone()
-                {
-                    Ok(value) => value,
-                    Err(e) => {
-                        error.set_once(e);
-                        return;
-                    }
+            match cooked_indices
+                .entry(index.as_view().to_owned())
+                .or_insert_with(|| self.cook_function_atom(index, filter, CookContext::Index))
+                .clone()
+            {
+                Ok(Some(index)) => {
+                    **out = FunctionBuilder::new(rep.get_symbol())
+                        .add_arg(dim)
+                        .add_arg(index)
+                        .finish();
                 }
-            } else {
-                None
-            };
-            if cooked_dim.is_some() || cooked_index.is_some() {
-                let mut builder = FunctionBuilder::new(rep.get_symbol())
-                    .add_arg(cooked_dim.as_ref().map_or(dim, Atom::as_view));
-                if let Some(index) = index {
-                    builder = builder.add_arg(cooked_index.as_ref().map_or(index, Atom::as_view));
-                }
-                **out = builder.finish();
+                Ok(None) => {}
+                Err(e) => error.set_once(e),
             }
         });
         error.into_result(cooked)
-    }
-
-    fn cook_dimension(&self, dimension: AtomView<'_>) -> Result<Option<Atom>, CookingError> {
-        if matches!(dimension, AtomView::Var(_) | AtomView::Num(_)) {
-            return Ok(None);
-        }
-        if self.mode != CookMode::ReversibleEncoding {
-            return Err(CookingError::DimensionRequiresReversibleEncoding);
-        }
-        if !InterfaceInference::normalization_is_intrinsic(dimension) {
-            return Err(CookingError::DimensionCallback);
-        }
-        if !Self::portable_dimension(dimension) {
-            return Err(CookingError::UnsupportedDimensionPayload);
-        }
-        // Unlike the existing hash/UserData function encoding, this identity survives
-        // plain-text export and a fresh process with no previously registered payload.
-        let text = dimension.to_canonical_string();
-        let mut name = String::from("idenso::cooked_dimension_v1_");
-        let mut tags = self.output_tags.explicit_tags().to_vec();
-        tags.sort_unstable();
-        tags.dedup();
-        for byte in text.bytes() {
-            write!(name, "{byte:02x}").unwrap();
-        }
-        if !tags.is_empty() {
-            name.push_str("_t");
-            for tag in &tags {
-                // 00 terminates each tag. FF cannot occur in UTF-8, so it can
-                // represent a literal NUL without colliding with a separator.
-                for byte in tag.bytes() {
-                    let byte = if byte == 0 { 0xff } else { byte };
-                    write!(name, "{byte:02x}").unwrap();
-                }
-                name.push_str("00");
-            }
-        }
-        self.build_symbol(name, None, &tags)
-            .map(Atom::var)
-            .map(Some)
-    }
-
-    fn portable_dimension(value: AtomView<'_>) -> bool {
-        let mut supported = true;
-        value.visitor(&mut |node| {
-            supported &= match node {
-                AtomView::Var(var) => {
-                    let symbol = var.get_symbol();
-                    matches!(symbol.get_data(), UserData::None)
-                        && symbol.get_tags().is_empty()
-                        // Nc is the existing symbolic color parameter. Its registered
-                        // numerical value is not evaluated by this algebraic boundary.
-                        && (symbol.get_evaluation_info().is_none() || symbol == crate::color::CS.nc)
-                }
-                AtomView::Num(number) => match number.get_coeff_view() {
-                    CoefficientView::Natural(_, _, imaginary, _) => imaginary == 0,
-                    CoefficientView::Large(_, imaginary) => imaginary.is_zero(),
-                    _ => false,
-                },
-                AtomView::Fun(_) => false,
-                AtomView::Pow(power) => matches!(power.get_exp(), AtomView::Num(exponent)
-                    if exponent.get_coeff_view().is_integer()),
-                _ => true,
-            };
-            supported
-        });
-        supported
-    }
-
-    fn decode_dimension_hex(hex: &str) -> Option<Vec<u8>> {
-        let (pairs, tail) = hex.as_bytes().as_chunks::<2>();
-        if !tail.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        pairs
-            .iter()
-            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
-            .collect()
-    }
-
-    /// Read a portable dimension encoded by this owner, without a process-local registry.
-    /// Returns `None` for ordinary symbols or invalid encodings. Consumers can
-    /// compare this scalar dimension while retaining native tensor slot syntax.
-    pub fn dimension_payload(symbol: Symbol) -> Option<Atom> {
-        let encoded = symbol
-            .get_name()
-            .strip_prefix("idenso::cooked_dimension_v1_")?;
-        let hex = if let Some((hex, tags)) = encoded.split_once("_t") {
-            let mut bytes = Self::decode_dimension_hex(tags)?;
-            if bytes.pop() != Some(0) {
-                return None;
-            }
-            for tag in bytes.split_mut(|byte| *byte == 0) {
-                for byte in tag.iter_mut().filter(|byte| **byte == 0xff) {
-                    *byte = 0;
-                }
-                if !std::str::from_utf8(tag).ok()?.contains("::") {
-                    return None;
-                }
-            }
-            hex
-        } else {
-            encoded
-        };
-        let text = String::from_utf8(Self::decode_dimension_hex(hex)?).ok()?;
-        // Tokenize without constructing products. Reject function calls before any
-        // normalization can invoke a callback on a forged or unsupported payload.
-        let token =
-            Token::parse(&text, ParseSettings::default().convert_mul_to_atom(false)).ok()?;
-        let mut pending = vec![&token];
-        while let Some(token) = pending.pop() {
-            match token {
-                Token::Number(_, false) | Token::ID(_) => {}
-                Token::Op(_, _, _, children) => pending.extend(children),
-                _ => return None,
-            }
-        }
-        let atom = Atom::parse(&text, "idenso", ParseSettings::default()).ok()?;
-        Self::portable_dimension(atom.as_view()).then_some(atom)
     }
 
     fn cook_function_atom(
@@ -1070,6 +881,7 @@ impl CookFunctionName {
 #[cfg(test)]
 mod tests {
     use super::{CookMode, CookSettings, CookingError};
+    use crate::representations::ColorAdjoint;
     use crate::tensor::SymbolicTensor;
     use crate::test_support::test_initialize;
     use crate::{Cookable, coad, test_support};
@@ -1087,7 +899,7 @@ mod tests {
         Atom, AtomCore, AtomView, FunctionBuilder, NamespacedSymbol, Symbol, SymbolBuilder,
         UserData,
     };
-    use symbolica::{function, parse_lit, symbol};
+    use symbolica::{function, parse, parse_lit, symbol};
 
     struct CookedIndex;
 
@@ -1353,22 +1165,6 @@ mod tests {
     }
 
     #[test]
-    fn reversible_dimension_cooking_restores_declarations_and_slots_only() {
-        test_initialize();
-        let settings = CookSettings::reversible().with_representation_payloads(false, true);
-        let expression = parse_lit!(trace(
-            spenso::coad(Nc ^ 2 - 1),
-            spectator(spenso::coad(Nc ^ 2 - 1, a))
-        )) * parse_lit!(f(g(1))).cook_with_settings(&settings);
-        let cooked = settings
-            .try_cook(expression.as_view())
-            .expect("formal dimensions should cook");
-
-        assert_ne!(cooked, expression);
-        assert_eq!(settings.uncook(cooked.as_view()), expression);
-    }
-
-    #[test]
     fn function_cooking_filters_by_input_tags() {
         let cook_tag = "idenso::cook_me";
         let tagged = CookedFunction::tagged_symbol("idenso::tagged_filter_function", &[cook_tag]);
@@ -1499,241 +1295,56 @@ mod tests {
     }
 
     #[test]
-    fn representation_dimensions_are_explicit_reversible_and_atomic_identity() {
-        use crate::{CookMode, CookingError, tensor::SymbolicTensor};
-        use symbolica::parse;
+    fn index_cooking_leaves_composite_and_slice_dimensions_native() {
         test_initialize();
-        let tensor = spenso::tensor_symbol!("dimension_cooking_tensor");
         let _ = symbol!("idenso::metadata"; Scalar);
-        let source = FunctionBuilder::new(tensor)
+        let adjoint = parse!("spenso::Nc^2-1");
+        let regulated = parse!("4-2*idenso::native_cook_eps");
+        let physical = parse!("spenso::slice(idenso::native_cook_d,0,4)");
+        let expected_dimensions = [&adjoint, &regulated, &physical]
+            .map(|dimension| Dimension::try_from(dimension.as_view()).unwrap());
+        let adjoint = ColorAdjoint {}.new_rep(expected_dimensions[0]);
+        let regulated = Minkowski {}.new_rep(expected_dimensions[1]);
+        let physical = Minkowski {}.new_rep(expected_dimensions[2]);
+        let tensor = FunctionBuilder::new(tensor_symbol!("native_dimension_cooking_tensor"))
             .add_arg(parse!("idenso::metadata(spenso::Nc^2-1)"))
-            .add_arg(parse!("spenso::coad(spenso::Nc^2-1,idenso::leg(0))"))
+            .add_arg(adjoint.to_symbolic([parse!("idenso::leg(0)")]))
+            .add_arg(regulated.to_symbolic([parse!("idenso::leg(1)")]))
+            .add_arg(physical.to_symbolic([parse!("idenso::leg(2)")]))
             .finish();
-        let indices = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
-        let dimensions = indices.clone().with_representation_payloads(true, true);
-        let cooked = dimensions.try_cook(source.as_view()).unwrap();
-        // Composite dimensions are native slot dimensions; only dimension
-        // cooking replaces them with portable atomic symbols.
-        let native = SymbolicTensor::infer(indices.cook(source.as_view()))
-            .expect("composite dimensions parse natively");
-        let adjoint = Dimension::try_from(parse!("spenso::Nc^2-1").as_view()).unwrap();
-        assert!(matches!(adjoint, Dimension::Expr(_)));
-        assert_eq!(
-            native
-                .structure()
-                .logical_slots()
-                .iter()
-                .map(|slot| slot.rep().dim)
-                .collect::<Vec<_>>(),
-            [adjoint]
-        );
-        SymbolicTensor::infer(cooked.clone())
-            .expect("cooked dimensions with declared scalar metadata");
-        assert_eq!(dimensions.uncook(cooked.as_view()), source);
-        assert_eq!(dimensions.cook(cooked.as_view()), cooked);
-        assert!(cooked.to_string().contains("metadata"));
-        let atomic = parse!("idenso::dimension_cooking_tensor(spenso::coad(8,a))");
-        assert_eq!(dimensions.cook(atomic.as_view()), atomic);
+        let declarations = [adjoint.to_lib(), regulated.to_lib(), physical.to_lib()]
+            .into_iter()
+            .map(|rep| rep.to_symbolic([]))
+            .fold(Atom::one(), |product, rep| product * rep);
+        assert!(matches!(expected_dimensions[0], Dimension::Expr(_)));
+        assert!(matches!(expected_dimensions[1], Dimension::Expr(_)));
+        assert!(matches!(expected_dimensions[2], Dimension::Slice(_)));
+        for settings in [
+            CookSettings::indices(),
+            CookSettings::indices().with_mode(CookMode::ReversibleEncoding),
+            CookSettings::reversible().with_index_payload_filter(None),
+        ] {
+            assert_eq!(settings.cook(declarations.as_view()), declarations);
+            let cooked = settings.try_cook(tensor.as_view()).unwrap();
+            assert_ne!(cooked, tensor);
+            let native = SymbolicTensor::infer(cooked.clone())
+                .expect("index cooking keeps native composite and slice dimensions");
+            assert_eq!(
+                native
+                    .structure()
+                    .logical_slots()
+                    .iter()
+                    .map(|slot| slot.rep().dim)
+                    .collect::<Vec<_>>(),
+                expected_dimensions
+            );
+            assert_eq!(settings.cook(cooked.as_view()), cooked);
+            if settings.mode() == CookMode::ReversibleEncoding {
+                assert_eq!(settings.uncook(cooked.as_view()), tensor);
+            }
+        }
         assert_eq!(CookSettings::default().mode(), CookMode::FlattenedSymbol);
         assert_eq!(CookSettings::indices().mode(), CookMode::FlattenedSymbol);
-        assert_eq!(
-            CookSettings::indices()
-                .with_representation_payloads(true, true)
-                .try_cook(source.as_view()),
-            Err(CookingError::DimensionRequiresReversibleEncoding)
-        );
-    }
-
-    #[test]
-    fn cooked_dimensions_distinguish_tag_sets_in_either_registration_order() {
-        test_initialize();
-        let plain = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
-        let tagged = CookSettings::reversible();
-        for (dimension, settings) in [
-            (parse_lit!(idenso::plain_first_n ^ 2 - 1), [&plain, &tagged]),
-            (
-                parse_lit!(idenso::tagged_first_n ^ 2 - 1),
-                [&tagged, &plain],
-            ),
-        ] {
-            let [first, second] = settings.map(|setting| {
-                let encoded = setting
-                    .cook_dimension(dimension.as_view())
-                    .unwrap()
-                    .unwrap();
-                let symbol = encoded.get_symbol().unwrap();
-                assert_eq!(symbol.get_tags(), setting.output_tags.explicit_tags());
-                assert_eq!(
-                    CookSettings::dimension_payload(symbol).as_ref(),
-                    Some(&dimension)
-                );
-                encoded
-            });
-            assert_ne!(first, second);
-        }
-        let dimension = parse_lit!(idenso::tag_order_n ^ 2);
-        let cook = |tags| {
-            plain
-                .clone()
-                .with_output_tags(tags)
-                .cook_dimension(dimension.as_view())
-                .unwrap()
-        };
-        assert_eq!(
-            cook(["idenso::one", "idenso::two"]),
-            cook(["idenso::two", "idenso::one"])
-        );
-        for invalid in [
-            symbol!("idenso::cooked_dimension_v1_31_tzz"),
-            symbol!("idenso::cooked_dimension_v1_31_t6100"),
-            symbol!("idenso::cooked_dimension_v1_31_t613a3a620000"),
-        ] {
-            assert_eq!(CookSettings::dimension_payload(invalid), None);
-        }
-    }
-
-    #[test]
-    fn dimension_cooking_refuses_callbacks_and_metadata_without_invoking_them() {
-        use crate::{CookMode, CookingError};
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
-        use symbolica::atom::AtomCore;
-        test_initialize();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let seen = calls.clone();
-        let hook = symbol!(
-            "dimension_cooking_hook",
-            norm = move |_, _| {
-                seen.fetch_add(1, Ordering::Relaxed);
-            }
-        );
-        let settings = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(false, true);
-        let callback = FunctionBuilder::new(hook).add_arg(1).finish();
-        let source = FunctionBuilder::new(crate::color::CS.adjoint_rep)
-            .add_arg(&callback)
-            .finish();
-        calls.store(0, Ordering::Relaxed);
-        assert_eq!(
-            settings.try_cook(source.as_view()),
-            Err(CookingError::DimensionCallback)
-        );
-        assert_eq!(calls.load(Ordering::Relaxed), 0);
-        let metadata = symbol!("dimension_metadata", data = UserData::Integer(17));
-        let source = FunctionBuilder::new(crate::color::CS.adjoint_rep)
-            .add_arg(Atom::var(metadata) + Atom::num(1))
-            .finish();
-        assert_eq!(
-            settings.try_cook(source.as_view()),
-            Err(CookingError::UnsupportedDimensionPayload)
-        );
-        let evaluated = symbol!(
-            "dimension_evaluated_parameter",
-            eval = symbolica::atom::EvaluationInfo::constant(|_tags, prec| {
-                Ok(symbolica::domains::rational::Rational::new(7, 1)
-                    .to_multi_prec_float(prec)
-                    .into())
-            })
-        );
-        let source = FunctionBuilder::new(crate::color::CS.adjoint_rep)
-            .add_arg(Atom::var(evaluated) + Atom::num(1))
-            .finish();
-        assert_eq!(
-            settings.try_cook(source.as_view()),
-            Err(CookingError::UnsupportedDimensionPayload)
-        );
-        for exponent in [
-            Atom::num(1) / Atom::num(2),
-            Atom::var(symbol!("dimension_exponent")),
-        ] {
-            let dimension = Atom::var(symbol!("dimension_base")).pow(exponent);
-            let source = FunctionBuilder::new(crate::color::CS.adjoint_rep)
-                .add_arg(dimension)
-                .finish();
-            assert_eq!(
-                settings.try_cook(source.as_view()),
-                Err(CookingError::UnsupportedDimensionPayload)
-            );
-        }
-        let function = parse_lit!(opaque(n));
-        let source = FunctionBuilder::new(crate::color::CS.adjoint_rep)
-            .add_arg(function)
-            .finish();
-        assert_eq!(
-            settings.try_cook(source.as_view()),
-            Err(CookingError::UnsupportedDimensionPayload)
-        );
-        // A forged payload must be rejected before a function can be normalized.
-        let text = callback.to_canonical_string();
-        let name = format!(
-            "idenso::cooked_dimension_v1_{}",
-            text.bytes().map(|x| format!("{x:02x}")).collect::<String>()
-        );
-        let forged = Atom::var(
-            SymbolBuilder::new(NamespacedSymbol::parse(&name))
-                .build()
-                .unwrap(),
-        );
-        calls.store(0, Ordering::Relaxed);
-        assert_eq!(settings.uncook(forged.as_view()), forged);
-        assert_eq!(calls.load(Ordering::Relaxed), 0);
-    }
-
-    #[test]
-    fn portable_dimension_plain_text_round_trips_in_a_fresh_process() {
-        use crate::CookMode;
-        use symbolica::parse;
-        const KEY: &str = "IDENSO_DIMENSION_PLAIN_TEST";
-        test_initialize();
-        let settings = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(false, true);
-        let tagged = settings.clone().with_output_tags(["idenso::cooked"]);
-        let expected = parse!("spenso::coad(spenso::Nc^2-1)");
-        if let Ok(text) = std::env::var(KEY) {
-            let (plain, canonical) = text.split_once('\n').unwrap();
-            for (text, cook) in [(plain, &settings), (canonical, &tagged)] {
-                let parsed = Atom::parse(text, "idenso", Default::default()).unwrap();
-                let AtomView::Fun(rep) = parsed.as_view() else {
-                    panic!("representation");
-                };
-                let AtomView::Var(dim) = rep.iter().next().unwrap() else {
-                    panic!("atomic dimension");
-                };
-                assert_eq!(dim.get_symbol().get_data(), &UserData::None);
-                assert_eq!(
-                    dim.get_symbol().get_tags(),
-                    cook.output_tags.explicit_tags()
-                );
-                assert_eq!(cook.uncook(parsed.as_view()), expected);
-                assert_eq!(cook.try_cook(expected.as_view()).unwrap(), parsed);
-            }
-            return;
-        }
-        let plain = settings
-            .cook(expected.as_view())
-            .as_view()
-            .to_plain_string();
-        let canonical = tagged.cook(expected.as_view()).to_canonical_string();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "cook::tests::portable_dimension_plain_text_round_trips_in_a_fresh_process",
-                "--nocapture",
-            ])
-            .env(KEY, format!("{plain}\n{canonical}"))
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     }
 
     #[test]
@@ -1801,11 +1412,9 @@ mod tests {
         assert_ne!(cooked, original);
         assert_eq!(settings.uncook(cooked.as_view()), original);
         let index = Atom::var(CookedIndex::first_index_symbol(&cooked));
-        let dimensions = settings.with_representation_payloads(true, true);
-        let dimension_source = parse_lit!(spenso::coad(cook_scalar_rank ^ 2 - 1));
-        let encoded_dimension = dimensions.cook(dimension_source.as_view());
-        let AtomView::Fun(rep) = encoded_dimension.as_view() else {
-            panic!("cooked representation");
+        let representation = parse_lit!(spenso::coad(cook_scalar_rank ^ 2 - 1));
+        let AtomView::Fun(rep) = representation.as_view() else {
+            panic!("representation declaration");
         };
         let dimension = rep.iter().next().unwrap().to_owned();
         let metadata = function!(
@@ -1813,18 +1422,15 @@ mod tests {
             index,
             dimension
         );
+        // The encoded index inside scalar metadata is literal data: neither
+        // cooking nor uncooking enters the scalar container.
         let source = function!(
             tensor_symbol!("cook_scalar_literal_spectator"),
-            &metadata,
-            &dimension_source
-        );
-        let expected_cooked = function!(
-            tensor_symbol!("cook_scalar_literal_spectator"),
             metadata,
-            encoded_dimension
+            representation
         );
-        assert_eq!(dimensions.cook(source.as_view()), expected_cooked);
-        assert_eq!(dimensions.uncook(expected_cooked.as_view()), source);
+        assert_eq!(settings.cook(source.as_view()), source);
+        assert_eq!(settings.uncook(source.as_view()), source);
     }
 
     #[test]

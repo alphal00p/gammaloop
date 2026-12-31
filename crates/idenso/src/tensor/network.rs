@@ -318,11 +318,7 @@ impl SymbolicTensor<PartialStructure> {
             settings.mode() != crate::CookMode::ReversibleEncoding
                 || !matches!(
                     settings.source_filter(),
-                    crate::CookSourceFilter::RepresentationPayload {
-                        indices: true,
-                        dimensions: false,
-                        ..
-                    }
+                    crate::CookSourceFilter::IndexPayload(_)
                 )
         }) {
             return Err(invalid(

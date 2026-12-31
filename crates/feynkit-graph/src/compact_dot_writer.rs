@@ -1195,16 +1195,17 @@ mod tests {
         Atom, DiagramEdge, DiagramVertex, DotDiagram, DotSetWriter, ExternalLeg, ExternalState,
         NumeratorInterface, symbols,
     };
-    use idenso::representations::ColorFundamental;
+    use idenso::representations::{ColorAdjoint, ColorFundamental};
     use idenso::{CookMode, CookSettings};
     use spenso::network::tags::SPENSO_TAG;
     use spenso::structure::abstract_index::AbstractIndex;
+    use spenso::structure::dimension::Dimension;
     use spenso::structure::representation::{Minkowski, RepName};
     use spenso::structure::slot::{IsAbstractSlot, ParseableAind};
     use spenso::tensor_symbol;
     use symbolica::atom::Symbol;
     use symbolica::coefficient::Coefficient;
-    use symbolica::{function, symbol};
+    use symbolica::{function, parse, symbol};
 
     /// The short DOT text of `diagram`, after checking that it reads back to `diagram`
     /// with unchanged indices.
@@ -1811,6 +1812,93 @@ mod tests {
         assert!(diagram.numerator().is_ok());
         assert!(diagram.to_compact_dot_graph(&explicit).is_err());
         assert!(diagram.to_dot().is_err());
+    }
+
+    #[test]
+    fn short_dot_round_trips_composite_and_slice_dimensions() {
+        let root = Dimension::from(symbol!("feynkit_graph::compact_dimension_d"));
+        let [regulated, adjoint] = [
+            parse!("4 - 2*feynkit_graph::compact_dimension_eps"),
+            parse!("feynkit_graph::compact_dimension_nc^2 - 1"),
+        ]
+        .map(|dimension| Dimension::try_from(dimension.as_view()).unwrap());
+        let physical = root.slice(0, 4).unwrap();
+        assert!(matches!(
+            [regulated, adjoint, physical],
+            [Dimension::Expr(_), Dimension::Expr(_), Dimension::Slice(_)]
+        ));
+        let index = |id: i64| function!(symbols::hedge_index(), id, 1);
+        let lorentz =
+            |dimension: Dimension, id| Minkowski {}.new_rep(dimension).to_symbolic([index(id)]);
+        // Vertices joined by a regulated Lorentz, a composite colour and a physical index.
+        let fragment = |head: Symbol, physical: Dimension| {
+            let expression = function!(
+                head,
+                lorentz(regulated, 50),
+                ColorAdjoint {}.new_rep(adjoint).to_symbolic([index(51)]),
+                lorentz(physical, 52)
+            );
+            Arc::new(NumeratorInterface::admit(expression, None).unwrap())
+        };
+        let [head_a, head_b, head_c] = [
+            tensor_symbol!("feynkit_graph::compact_dimension_a"),
+            tensor_symbol!("feynkit_graph::compact_dimension_b"),
+            tensor_symbol!("feynkit_graph::compact_dimension_c"),
+        ];
+        let [left, right] = [VertexId(0), VertexId(1)];
+        let edge = EdgeId(1);
+        // A private pair in the same subspace.
+        let pair = function!(head_c, lorentz(physical, 53)).pow(Atom::num(2));
+        let pair = Arc::new(NumeratorInterface::admit(pair, None).unwrap());
+        let explicit = ExplicitFactors {
+            vertices: BTreeSet::from([left, right]),
+            edges: BTreeSet::from([edge]),
+            projector: true,
+            ..ExplicitFactors::default()
+        };
+        // The cache is shared by diagrams that differ only in a dimension. An index of the
+        // subspace and one of its root are two indices, as in the product of the fragments.
+        let mut cache = SourceNotationCache::default();
+        for (other, open_ports) in [(physical, 0), (root, 2)] {
+            let projector = function!(head_c, lorentz(other, 54)).pow(Atom::num(2));
+            let diagram = one_loop()
+                .with_numerator_fragments(
+                    [
+                        (left, fragment(head_a, physical)),
+                        (right, fragment(head_b, other)),
+                    ],
+                    [(edge, Arc::clone(&pair))],
+                )
+                .unwrap()
+                .with_projector(NumeratorInterface::admit(projector, None).unwrap());
+            assert!(FeynmanDiagram::fragments_contract_pairwise(live_fragments(
+                &diagram
+            )));
+            assert_eq!(
+                diagram
+                    .numerator()
+                    .unwrap()
+                    .structure()
+                    .logical_slots()
+                    .len(),
+                open_ports
+            );
+            let text = diagram.to_compact_dot_with(&explicit, &mut cache).unwrap();
+            assert_eq!(
+                text,
+                diagram.to_compact_dot_graph(&explicit).unwrap().debug_dot()
+            );
+            assert!(!text.contains("cooked"), "{text}");
+            let restored = DotDiagram::from_dot(diagram.model_arc(), &text).unwrap();
+            assert_eq!(
+                restored.diagram.to_dot().unwrap(),
+                diagram.to_dot_with(&mut cache).unwrap()
+            );
+            assert!(matches!(
+                restored.diagram.refuse_split_indices("a test", None),
+                Err(DiagramError::SplitIndices { .. })
+            ));
+        }
     }
 
     /// The colour triplet slot `cof(3, name)`, or its dual `dind(cof(3, name))`.

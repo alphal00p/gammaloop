@@ -61,9 +61,7 @@ impl QcdMassReference {
             },
             ..Default::default()
         };
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let quadratic = |momentum: &Atom, mass_squared: &Atom| {
             let vector =
                 GS.indexed_momentum(momentum, &[Minkowski {}.new_rep(GS.dim).to_symbolic([])]);
@@ -469,9 +467,7 @@ impl QcdMassReference {
         let mut seen = BTreeSet::new();
         let mut light_density = None;
         let mut transferred = CertifiedMassPrefixes::new();
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         for record in self.certified_gluon_prefixes(&(1..=6).collect())? {
             let graph = &record.graph;
             let child = &record.child;
@@ -613,9 +609,7 @@ impl QcdMassReference {
         longitudinal_gluon_mass_trace_has_only_an_odd_vacuum_remainder()?;
         let records = self.certified_gluon_prefixes(&BTreeSet::from([21, 9000005]))?;
         ensure!(records.len() == 3);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let d = Atom::var(GS.dim);
         let epsilon = Atom::var(GS.dim_epsilon);
         let pi = Atom::var(symbolica::atom::Symbol::PI);

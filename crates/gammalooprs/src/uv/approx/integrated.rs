@@ -1170,9 +1170,7 @@ impl Integrated<'_> {
                 }
                 #[cfg(test)]
                 if let Some(observer) = self.angular_observer {
-                    let cooking = CookSettings::indices()
-                        .with_mode(CookMode::ReversibleEncoding)
-                        .with_representation_payloads(true, true);
+                    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                     for term in &integrand_vakint.0 {
                         let restored = Self::restore_numerator(term.numerator.clone())?;
                         let coefficient = integrand
@@ -1252,9 +1250,7 @@ impl Integrated<'_> {
         );
         let res = Self::restore_numerator(res)?;
 
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         // Close internal momentum pairs into completed scalar products. The
         // remaining private contractions, including cancelled ones, are owned
         // by this integration before independently integrated factors multiply.
@@ -4131,9 +4127,7 @@ mod tests {
         };
 
         test_initialise()?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let (graph, current, root) = fixture(false)?;
         for velocity in [
             ["1", "0", "0", "0"],
@@ -4321,9 +4315,7 @@ mod tests {
 
         test_initialise()?;
         let (graph, current, root) = fixture(false)?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let numerator_source = graph
             .numerator(current.subgraph(), root.subgraph())?
             .to_d_dim(GS.dim)?
