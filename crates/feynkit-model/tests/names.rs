@@ -319,6 +319,10 @@ fn a_built_in_name_with_a_prefix_is_refused() {
         (PROPAGATOR, "1𝑖*UFO::pi"),
         (FORM_FACTOR, "UFO::pi"),
         (STRUCTURE, "Gamma(3,1,2)*Metric(UFO::pi,4)"),
+        (COUPLING, "UFO::𝑖*ee"),
+        (PROPAGATOR, "1𝑖*UFO::𝑖"),
+        (FORM_FACTOR, "UFO::𝑖"),
+        (STRUCTURE, "Gamma(3,1,2)*Metric(UFO::𝑖,4)"),
     ] {
         let mut definition = with(place, text);
         push(&mut definition, "functions", function("gamma", "z", None));

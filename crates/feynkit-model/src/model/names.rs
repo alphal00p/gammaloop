@@ -192,7 +192,7 @@ enum Form {
     Index,
     /// Built in, but without a value in this form.
     BuiltIn,
-    /// A built-in name behind `UFO::`.
+    /// A built-in name behind `UFO::`, or `𝑖`, which is a number without it.
     Prefixed,
     /// In a number, `coeff(...)`.
     Hidden,
@@ -254,7 +254,7 @@ fn names_in(expression: AtomView, tensors: fn(&str) -> bool) -> BTreeSet<(String
                 }
                 Form::BuiltIn
             }
-            _ if State::is_builtin(name) => Form::Prefixed,
+            _ if State::is_builtin(name) || name == "𝑖" => Form::Prefixed,
             Some(count) => Form::Call(count),
             None => Form::Variable,
         };
