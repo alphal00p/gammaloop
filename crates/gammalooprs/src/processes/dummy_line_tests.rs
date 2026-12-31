@@ -271,9 +271,16 @@ fn integrand_of_a_bubble_with_an_index_outside_the_loop() -> Result<()> {
 /// The dummy line has no momentum: its square in the numerator is zero.
 #[test]
 fn momentum_of_a_dummy_line_is_zero() -> Result<()> {
-    let square = "spenso::g(spenso::mink(4,1),spenso::mink(4,2))\
-        *Q(4,spenso::mink(4,1))*Q(4,spenso::mink(4,2))";
-    for line in ["a -> b", "d [num=1]; a -> d"] {
+    let metric = "spenso::g(spenso::mink(4,1),spenso::mink(4,2))";
+    let squares = [
+        format!("{metric}*Q(4,spenso::mink(4,1))*Q(4,spenso::mink(4,2))"),
+        format!("{metric}*Q3(4,spenso::mink(4,1))*Q3(4,spenso::mink(4,2))"),
+        "Q3(4,spenso::cind(1))^2".to_owned(),
+    ];
+    for (line, square) in ["a -> b", "d [num=1]; a -> d"]
+        .into_iter()
+        .cartesian_product(&squares)
+    {
         let dummies = format!("{line} [id=4 is_dummy=true num=\"{square}\"];");
         for subtract_uv in [false, true] {
             let mut amplitude = amplitude(
@@ -281,9 +288,15 @@ fn momentum_of_a_dummy_line_is_zero() -> Result<()> {
                 &generation(subtract_uv),
                 &runtime(MOMENTA)?,
             )?;
-            assert_eq!(at(&mut amplitude, &[K])?, Complex::new(0.0, 0.0), "{line}");
+            let value = at(&mut amplitude, &[K])?;
+            assert_eq!(value, Complex::new(0.0, 0.0), "{dummies}");
         }
-        assert!(poles(graph(BUBBLE, &dummies)?)?.expression().is_zero());
+        let found = poles(graph(BUBBLE, &dummies)?)?;
+        assert!(
+            found.expression().is_zero(),
+            "{dummies}: {}",
+            found.expression()
+        );
     }
     Ok(())
 }

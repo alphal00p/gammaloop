@@ -36,13 +36,14 @@ use spenso::structure::representation::{Minkowski, RepName};
 use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure, TensorStructure};
 use symbolica::atom::{Atom, AtomCore, FunctionBuilder};
 use symbolica::function;
+use symbolica::id::Replacement;
 use tracing::debug;
 use vakint::Vakint;
 
 use crate::debug_tags;
 use crate::graph::cuts::CutSet;
 use crate::graph::parse::string_utils::{ToOrderedSimple, dot_attr_value};
-use crate::graph::{Graph, LMBext, LoopMomentumBasis};
+use crate::graph::{FeynmanGraph, Graph, LMBext, LoopMomentumBasis};
 use crate::model::Model;
 use crate::settings::global::GenerationSettings;
 use crate::utils::{GS, W_};
@@ -1614,8 +1615,16 @@ impl Forests {
 
         let wild = Atom::var(W_.x___);
 
-        let replacements =
-            graph.integrand_replacement(&graph.full_filter(), &graph.loop_momentum_basis, &[wild]);
+        let mut replacements = graph.integrand_replacement(
+            &graph.full_filter(),
+            &graph.loop_momentum_basis,
+            std::slice::from_ref(&wild),
+        );
+        // The momentum of a dummy line is zero, its spatial part too.
+        replacements.extend(graph.dummy_list().into_iter().map(|line| {
+            let vector = function!(GS.emr_vec, line.0, wild.clone());
+            Replacement::new(vector.to_pattern(), Atom::Zero)
+        }));
         let mut retained_prefactor = None;
         let contraction = ContractSettings {
             collect_chains: false,
