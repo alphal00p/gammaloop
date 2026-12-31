@@ -1456,6 +1456,28 @@ impl AmplitudeGraph {
 
         // println!("Four-dimensional integrand: {}", four_dimensional_integrand);
 
+        // `K(k, ...)` is the momentum of the line with `lmb_id=k`. Below, `K` stands for the loop
+        // momenta of this component, in an order of its own.
+        let loop_edges = &self.graph.loop_momentum_basis.loop_edges;
+        let loop_momenta = loop_edges.iter().enumerate().map(|(k, line)| {
+            Replacement::new(
+                function!(GS.loop_mom, k, W_.x___).to_pattern(),
+                function!(GS.emr_mom, line.0, W_.x___).to_pattern(),
+            )
+        });
+        let integrand = four_dimensional_integrand
+            .expression()
+            .replace_multiple(loop_momenta.collect_vec());
+        if integrand.contains_symbol(GS.loop_mom) {
+            return Err(eyre!(
+                "Graph named: {}: a numerator contains a loop momentum `K` other than the {} of the graph, which are counted from 0.",
+                self.graph.name,
+                loop_edges.len()
+            ));
+        }
+        four_dimensional_integrand =
+            four_dimensional_integrand.with_produced_expression(integrand)?;
+
         let component_lmb = self.graph.lmb_of(component);
         let mom_reps = self.graph.uv_wrapped_replacement(
             &self.graph.full_filter(),

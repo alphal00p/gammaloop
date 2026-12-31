@@ -218,19 +218,20 @@ mod tests {
     use gammalooprs::initialisation::test_initialise;
     use gammalooprs::settings::global::MediumMode;
     use gammalooprs::settings::RuntimeSettings;
+    use gammalooprs::utils::GS;
     use std::path::PathBuf;
+    use symbolica::atom::{Atom, AtomCore};
+    use symbolica::{parse, symbol};
 
     #[test]
     fn evaluate_vacuum_tensor_restores_numeric_ports_before_global_projection(
     ) -> color_eyre::Result<()> {
         use feynkit_graph::NumeratorInterface;
         use gammalooprs::processes::{AnalyticalEvaluationConfig, ProcessCollection};
-        use gammalooprs::utils::{vakint, GS};
+        use gammalooprs::utils::vakint;
         use idenso::tensor::ContractSettings;
         use spenso::structure::representation::{Minkowski, RepName};
         use spenso::structure::slot::IsAbstractSlot;
-        use symbolica::atom::{Atom, AtomCore};
-        use symbolica::parse;
 
         test_initialise()?;
         let temp = tempfile::tempdir()?;
@@ -357,6 +358,111 @@ mod tests {
                 .contract(ContractSettings::default())?
                 .expression(),
             &Atom::var(GS.dim)
+        );
+        Ok(())
+    }
+
+    /// The symbolic value of one vacuum graph of `scalar_1` with unit line and vertex factors where none
+    /// are given, at the masses 1 and 2 of `scalar_1` and `scalar_2` and mu_r^2 = 1/2.
+    fn vacuum_value(body: &str) -> color_eyre::Result<Atom> {
+        test_initialise()?;
+        let temp = tempfile::tempdir()?;
+        let mut state = State::new_test();
+        let mut cli_settings = CLISettings::default();
+        cli_settings.state.folder = temp.path().join("state");
+        ImportModel {
+            path: "scalars-default.json".into(),
+            simplify_model: true,
+        }
+        .run(&mut state)?;
+        Import::Graphs {
+            source: None,
+            inline_dot: Some(format!(
+                "digraph vacuum {{ projector=1; overall_factor=1; \
+                 node [num=1]; edge [particle=scalar_1 num=1]; {body} }}"
+            )),
+            process_spec: None,
+            process: None,
+            integrand_name: Some("vacuum".to_string()),
+            overwrite: false,
+            append: false,
+        }
+        .run(&mut state, &cli_settings)?;
+        let value = Evaluate {
+            process: None,
+            graphs_group_name: None,
+            result_path: None,
+            numerical: false,
+            number_of_terms_in_epsilon_expansion: None,
+        }
+        .run(&mut state, &cli_settings, &RuntimeSettings::default())?;
+        Ok(value
+            .replace(symbol!("UFO::mass_scalar_1"))
+            .with(Atom::one())
+            .replace(symbol!("UFO::mass_scalar_2"))
+            .with(Atom::num(2))
+            .replace(GS.mu_r_sq)
+            .with(Atom::num((1, 2))))
+    }
+
+    /// The square of the momentum `head(n, ...)`.
+    fn squared_momentum(head: &str, n: usize) -> String {
+        format!(
+            "spenso::g(spenso::mink(4,11),spenso::mink(4,12))\
+             *{head}({n},spenso::mink(4,11))*{head}({n},spenso::mink(4,12))"
+        )
+    }
+
+    /// `expression` with `eps` for the dimensional regulator.
+    fn series(expression: &str) -> Atom {
+        parse!(expression)
+            .replace(parse!("eps"))
+            .with(GS.dim_epsilon)
+    }
+
+    /// `K(k, ...)` is the momentum of the line with `lmb_id=k`. With the logarithm l of m^2/mu_r^2 and
+    /// F = exp(eps gamma) Gamma(eps) exp(-eps l), the integral of 1/(q^2-m^2) is i m^2 F/(16 pi^2 (1-eps)),
+    /// and that of 1/(q^2-m^2)^2 is i F/(16 pi^2). A factor q^2 is m^2 plus an inverse propagator.
+    #[test]
+    fn evaluate_takes_the_loop_momentum_from_lmb_id() -> color_eyre::Result<()> {
+        // A loop of two lines and one of a single line at the same vertex.
+        let two_loops = |ring: usize, tadpole: usize, k: usize| {
+            format!(
+                "a -> b [id=0 lmb_id={ring} num=\"{}\"]; b -> a [id=1]; a -> a [id=2 lmb_id={tadpole}];",
+                squared_momentum("K", k)
+            )
+        };
+        let f = "(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12))";
+        let on_ring = series(&format!("-1/(16*pi^2)^2*{f}^2*(2-eps)*(1+2*eps+3*eps^2)"));
+        let on_tadpole = series(&format!("-1/(16*pi^2)^2*{f}^2*(1+eps+eps^2)"));
+        for (ring, tadpole, k, expected) in [
+            (0, 1, 0, &on_ring),
+            (0, 1, 1, &on_tadpole),
+            (1, 0, 0, &on_tadpole),
+            (1, 0, 1, &on_ring),
+        ] {
+            let found = vacuum_value(&two_loops(ring, tadpole, k))?;
+            // The terms 1/eps^2 to eps^0.
+            let mut difference = ((found - expected) * Atom::var(GS.dim_epsilon).pow(2)).expand();
+            for _ in 0..3 {
+                assert!(
+                    (difference.replace(GS.dim_epsilon).with(Atom::Zero))
+                        .expand()
+                        .is_zero(),
+                    "lmb_id {ring} and {tadpole}, K({k}): {difference}"
+                );
+                difference = difference.derivative(GS.dim_epsilon);
+            }
+        }
+
+        let error = vacuum_value(&format!(
+            "a -> b [id=0 lmb_id=0 num=\"{}\"]; b -> a [id=1];",
+            squared_momentum("K", 1)
+        ))
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("a loop momentum `K` other than"),
+            "{error:#}"
         );
         Ok(())
     }
