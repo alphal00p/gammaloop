@@ -18,7 +18,7 @@ use eyre::{WrapErr, eyre};
 use gammaloop_tracing_filter::LogMessage;
 use idenso::color::ColorSimplifySettings;
 use idenso::representations::{ColorAdjoint, ColorFundamental, ColorSextet};
-use idenso::tensor::SymbolicTensor;
+use idenso::tensor::{ContractSettings, SymbolicTensor};
 use idenso::{CookMode, CookSettings};
 use itertools::Itertools;
 use linnet::half_edge::algorithms::DirectionBasis;
@@ -1612,6 +1612,16 @@ impl Forests {
         let replacements =
             graph.integrand_replacement(&graph.full_filter(), &graph.loop_momentum_basis, &[wild]);
         let mut retained_prefactor = None;
+        let contraction = ContractSettings {
+            collect_chains: false,
+            collect_traces: false,
+            ..Default::default()
+        };
+        let lorentz = Minkowski {}.new_rep(4).to_lib();
+        let has_lorentz_port = |tensor: &SymbolicTensor<IndexedStructure>| {
+            let structure = tensor.structure().canonical();
+            structure.external_reps_iter().contains(&lorentz)
+        };
         for (node, mut crown, key) in self.graph.iter_nodes() {
             if crown.any(|r| self.graph.flow(r).is_source()) {
                 continue;
@@ -1667,15 +1677,13 @@ impl Forests {
                 let mut prefactor = (graph.global_prefactor.scoped_product()?)
                     .try_mul(&overall)?
                     .try_mul(&loose)?;
-                // An index that `loose` shares with a region has `GS.dim` dimensions there.
-                let lorentz = Minkowski {}.new_rep(4).to_lib();
-                if loose
-                    .structure()
-                    .canonical()
-                    .external_reps_iter()
-                    .contains(&lorentz)
-                {
-                    prefactor = prefactor.with_lorentz_dimension(GS.dim.into())?;
+                // An index that `loose` shares with a region has `GS.dim` dimensions there. Those
+                // that are summed in the prefactor itself have four.
+                if has_lorentz_port(&loose) {
+                    prefactor = prefactor.contract(contraction)?;
+                    if has_lorentz_port(&prefactor) {
+                        prefactor = prefactor.with_lorentz_dimension(GS.dim.into())?;
+                    }
                 }
                 retained_prefactor = Some(prefactor);
             }
@@ -1690,11 +1698,7 @@ impl Forests {
                     color: Some(ColorSimplifySettings::default()),
                     ..Default::default()
                 })?
-                .contract(idenso::tensor::ContractSettings {
-                    collect_chains: false,
-                    collect_traces: false,
-                    ..Default::default()
-                })?
+                .contract(contraction)?
                 .to_dots()?;
             let atom = cooking.uncook(reduced.expression().as_view());
 

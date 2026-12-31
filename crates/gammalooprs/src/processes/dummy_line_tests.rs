@@ -469,6 +469,85 @@ fn counterterm_of_a_bubble_with_an_index_outside_the_loop() -> Result<()> {
     Ok(())
 }
 
+/// Metrics whose indices are all summed outside the loops give 4, not the dimension of the loops,
+/// beside an index that is shared with a loop too. So do momenta.
+#[test]
+fn closed_traces_outside_the_loops_stay_in_four_dimensions() -> Result<()> {
+    let metric = |i: u8, j: u8| format!("spenso::g(spenso::mink(4,{i}),spenso::mink(4,{j}))");
+    let [g, h, k] = [metric(11, 12), metric(12, 13), metric(13, 11)];
+    let p = "Q(0,spenso::mink(4,14))";
+    let shared = format!("a [num=\"{p}\"]; e [num=\"{p}\"];");
+    for (body, beside, trace) in [
+        (
+            BUBBLE,
+            "",
+            format!("graph [projector=\"{g}\"]; d [num=\"{g}\"];"),
+        ),
+        (BUBBLE, "", format!("graph [num=\"{g}\"]; d [num=\"{g}\"];")),
+        (
+            BUBBLE,
+            "",
+            format!("graph [num=\"{g}\"]; a -> b [id=4 is_dummy=true num=\"{g}\"];"),
+        ),
+        (BUBBLE, "", format!("d [num=\"{g}\"]; f [num=\"{g}\"];")),
+        (BUBBLE, &shared, format!("graph [projector=\"{g}*{g}\"];")),
+        (
+            BUBBLE,
+            &shared,
+            format!("graph [projector=\"{g}\"]; d [num=\"{g}\"];"),
+        ),
+        (
+            BUBBLE,
+            &shared,
+            format!("d [num=\"{g}\"]; f [num=\"{g}\"];"),
+        ),
+        (
+            CHAIN,
+            "",
+            format!("d [num=\"{g}\"]; f [num=\"{h}\"]; e [num=\"{k}\"];"),
+        ),
+        (
+            CHAIN,
+            "",
+            format!("d [num=\"{g}\"]; f [num=\"{h}\"]; graph [num=\"{k}\"];"),
+        ),
+        (
+            CHAIN,
+            "",
+            format!("d [num=\"{g}\"]; f [num=\"{h}\"]; graph [projector=\"{k}\"];"),
+        ),
+        (
+            CHAIN,
+            &shared,
+            format!("d [num=\"{g}\"]; f [num=\"{h}\"]; graph [num=\"{k}\"];"),
+        ),
+    ] {
+        let found = poles(graph(body, &format!("{beside} {trace}"))?)?;
+        let expected = poles(graph(body, beside)?)?.expression() * Atom::num(4);
+        assert!(!expected.is_zero());
+        assert!(
+            (found.expression() - &expected).expand().is_zero(),
+            "{beside} {trace}: {} instead of {expected}",
+            found.expression()
+        );
+    }
+    // The square of a momentum, with one factor in the `num` of the graph.
+    let square = |place: &str| {
+        let outside = format!("{place} [num=\"{p}\"]; e [num=\"{p}\"];");
+        poles(graph(BUBBLE, &outside)?)
+    };
+    let (found, expected) = (square("graph")?, square("d")?);
+    assert!(
+        (found.expression() - expected.expression())
+            .expand()
+            .is_zero(),
+        "{} instead of {}",
+        found.expression(),
+        expected.expression()
+    );
+    Ok(())
+}
+
 /// The inner loop of `CONE` has a numerator that vanishes after its indices are summed. The vertex
 /// `e` shares an index with the rest of the graph. All counterterms are zero.
 #[test]
