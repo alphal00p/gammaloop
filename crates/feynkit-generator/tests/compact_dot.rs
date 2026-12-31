@@ -10,7 +10,7 @@ use feynkit_graph::{
 };
 use feynkit_kinematics::symbols as kinematics;
 use feynkit_model::Model;
-use idenso::dirac::{AGS, BmhvSpaces, GammaScheme, GammaSimplifySettings};
+use idenso::dirac::{AGS, GammaScheme, GammaSimplifySettings};
 use idenso::tensor::AlgebraSettings;
 use idenso::{bis, cof};
 use spenso::network::library::symbolic::ETS;
@@ -232,8 +232,7 @@ fn split_indices_are_stored_and_simplified() {
     .unwrap();
 
     // Hatted slots at both ends of the photon. Its hedges are 4 and 5, those of the legs 0 and 1.
-    let hat_dimension = symbol!("split_indices_test::dim_hat");
-    let spaces = BmhvSpaces::new(symbols::dimension(), hat_dimension).unwrap();
+    let spaces = symbols::lorentz_spaces();
     let hedge = |id: i64| symbols::hedge_index().call((id, 1));
     let [i, j, mu, s, nu] = ["i__", "j__", "mu__", "s", "nu"].map(|name| Atom::var(symbol!(name)));
     let hatted = |numerator: &Atom, chiral: bool| {

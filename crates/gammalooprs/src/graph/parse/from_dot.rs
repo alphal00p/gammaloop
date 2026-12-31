@@ -687,8 +687,8 @@ mod tests {
     fn numerators_with_split_indices_are_refused() {
         test_initialise().unwrap();
         let model = load_generic_model("sm");
-        let slot = "spenso::mink(spenso::slice(gammalooprs::dim,4,gammalooprs::dim_hat),1)";
-        let split = format!("gammalooprs::Q(0,{slot})*gammalooprs::Q(1,{slot})");
+        let slot = "mink(slice(dim,4,dim_hat),1)";
+        let split = format!("Q(0,{slot})*Q(1,{slot})");
         let plain: Graph = EE_MUMU.into_graph(&model).unwrap();
         let (_, _, vertex) = plain.underlying.iter_nodes().next().unwrap();
         let rule = NumeratorInterface::export(&vertex.num.value).0;

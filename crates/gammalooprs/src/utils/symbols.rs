@@ -879,7 +879,7 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     vbar: feynkit_graph::symbols::vbar(),
     dot: symbol!("dot"),
     dim: feynkit_graph::symbols::dimension(),
-    dim_hat: symbol!("dim_hat"),
+    dim_hat: feynkit_graph::symbols::hat_dimension(),
     vakint_proj: spenso::tensor_symbol!("gammalooprs::uv::vakint_proj"; Symmetric, Real, Linear),
     v: feynkit_graph::symbols::v(),
     u: feynkit_graph::symbols::u(),
