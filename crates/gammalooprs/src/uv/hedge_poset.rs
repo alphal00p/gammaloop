@@ -1373,7 +1373,7 @@ impl Forests {
                             cached.clone()
                         } else {
                             let carrier = graph
-                                .numerator(&cover, &graph.empty_subgraph())?
+                                .region_numerator(&cover, &graph.empty_subgraph())?
                                 .to_d_dim(GS.dim)?
                                 .state
                                 .expr;

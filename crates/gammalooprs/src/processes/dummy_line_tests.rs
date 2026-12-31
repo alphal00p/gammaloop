@@ -593,13 +593,14 @@ fn counterterm_of_a_vanishing_loop_with_an_index_outside() -> Result<()> {
     Ok(())
 }
 
-/// Three loops in a chain of tree lines, without the integrals of the counterterms. A vertex of the
+/// Four loops in a chain of tree lines, without the integrals of the counterterms. A vertex of the
 /// first loop and the vertex `e` share an index of color, which gives a factor 3, or a Lorentz index.
 #[test]
 fn disjoint_loops_with_an_index_outside() -> Result<()> {
-    let body = "ext -> a [id=0]; f -> ext [id=1]; a -> b [id=2 lmb_id=0]; b -> a [id=3];
+    let body = "ext -> a [id=0]; h -> ext [id=1]; a -> b [id=2 lmb_id=0]; b -> a [id=3];
         b -> c [id=4]; c -> d [id=5 lmb_id=1]; d -> c [id=6];
-        d -> g [id=7]; g -> f [id=8 lmb_id=2]; f -> g [id=9];";
+        d -> g [id=7]; g -> f [id=8 lmb_id=2]; f -> g [id=9];
+        f -> j [id=10]; j -> h [id=11 lmb_id=3]; h -> j [id=12];";
     let color = |lower: u8, upper: u8| {
         format!("num=\"spenso::g(spenso::dind(spenso::cof(3,{lower})),spenso::cof(3,{upper}))\"")
     };
@@ -609,7 +610,7 @@ fn disjoint_loops_with_an_index_outside() -> Result<()> {
     let value = |outside: &str| {
         let graph = graph(body, outside)?;
         let mut amplitude = amplitude(graph, &settings, &runtime(MOMENTA)?)?;
-        at(&mut amplitude, &[K, L, [0.3, 0.1, 0.2]])
+        at(&mut amplitude, &[K, L, [0.3, 0.1, 0.2], [-0.1, 0.2, 0.4]])
     };
     let without = value("")?;
     for (outside, factor) in [

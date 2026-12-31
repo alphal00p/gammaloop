@@ -1132,7 +1132,7 @@ impl<'a> Direct3dApproximation<'a> {
         };
         let numerator = self
             .graph
-            .numerator(current.subgraph(), root.subgraph())?
+            .region_numerator(current.subgraph(), root.subgraph())?
             .state
             .expr;
         let coefficient = {
