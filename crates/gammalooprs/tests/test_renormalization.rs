@@ -365,6 +365,7 @@ fn scalar_pole_part() {
             )
             .unwrap();
         assert!(!poles.is_zero());
+        assert_eq!(poles.check_local(), Ok(()));
         assert!(poles.contains_symbol(GS.dim_epsilon));
         results.push((a.into_expression(), poles.into_expression()));
     }
@@ -826,6 +827,15 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-1)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
+
+    // The same poles with exact constants and the logarithm of mUV kept.
+    let mut exact = rqft_3loop_settings();
+    exact.vakint.normalization = "MSbar".to_owned();
+    for graph in &mut amp.graphs[..6] {
+        let poles = graph.renormalization_part(&model, &exact).unwrap();
+        assert!(!poles.is_zero());
+        assert_eq!(poles.check_local(), Ok(()));
+    }
 }
 
 #[test]

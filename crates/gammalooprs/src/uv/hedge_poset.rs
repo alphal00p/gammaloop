@@ -58,6 +58,7 @@ use crate::uv::export::{
     UVForestLocalProvenance, UVForestNodeExpression, UVForestNodeProvenance, UVForestProvenance,
 };
 use crate::uv::marker::UvMarker;
+use crate::uv::renormalization::{PartOrigin, PartOrigins};
 use crate::uv::{
     ApproximationType, ParametricIntegrands, RenormalizationPart, Spinney, UVgenerationSettings,
     UltravioletGraph,
@@ -171,14 +172,18 @@ impl Wood {
         (current, given)
     }
 
+    /// The part of an uncut graph in which the wood looks for divergent subgraphs.
+    pub(crate) fn filter(graph: &Graph) -> SuBitGraph {
+        graph.full_filter().subtract(&graph.initial_state_cut.left)
+    }
+
     pub(crate) fn new(
         cuts: CutStructure,
         graph: &Graph,
         model: &Model,
         settings: &GenerationSettings,
     ) -> Result<Self> {
-        let mut subgraph = graph.full_filter();
-        subgraph.subtract_with(&graph.initial_state_cut.left);
+        let subgraph = Self::filter(graph);
         let mut spinneys = Vec::new();
 
         for (cut_index, cut) in cuts.cuts.iter().enumerate() {
@@ -1602,13 +1607,19 @@ impl Forests {
         &self,
         graph: &Graph,
         settings: &UVgenerationSettings,
+        origins: &PartOrigins<'_>,
     ) -> Result<RenormalizationPart> {
         let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
         let prefactor = graph.global_prefactor.scoped_product()?.try_mul(&overall)?;
-        let ends = self.graph.iter_nodes().filter_map(|(node, mut crown, _)| {
-            (!crown.any(|hedge| self.graph.flow(hedge).is_source())).then_some(node)
-        });
-        self.sum_of_nodes(ends, Some(&prefactor), graph, settings)
+        let ends = self
+            .graph
+            .iter_nodes()
+            .filter_map(|(node, mut crown, _)| {
+                (!crown.any(|hedge| self.graph.flow(hedge).is_source())).then_some(node)
+            })
+            .collect::<Vec<_>>();
+        let origin = origins.graph(ends.iter().map(|&node| self.support(node, graph)));
+        self.sum_of_nodes(ends, Some(&prefactor), origin, graph, settings)
     }
 
     /// The internal edges of the subgraph at which the history of `node` ends.
@@ -1621,7 +1632,7 @@ impl Forests {
 
     /// The nodes of every subgraph in the wood, one for each history of
     /// subtractions that ends there.
-    fn histories(&self, graph: &Graph) -> BTreeMap<BTreeSet<EdgeIndex>, Vec<NodeIndex>> {
+    pub(crate) fn histories(&self, graph: &Graph) -> BTreeMap<BTreeSet<EdgeIndex>, Vec<NodeIndex>> {
         let mut histories = BTreeMap::<_, Vec<_>>::new();
         for (node, _, _) in self.graph.iter_nodes() {
             histories
@@ -1641,19 +1652,25 @@ impl Forests {
         &self,
         graph: &Graph,
         settings: &UVgenerationSettings,
+        origins: &PartOrigins<'_>,
     ) -> Result<BTreeMap<BTreeSet<EdgeIndex>, RenormalizationPart>> {
         self.histories(graph)
             .into_iter()
-            .map(|(edges, nodes)| Ok((edges, self.sum_of_nodes(nodes, None, graph, settings)?)))
+            .map(|(edges, nodes)| {
+                let origin = origins.subgraph(&edges);
+                let part = self.sum_of_nodes(nodes, None, origin, graph, settings)?;
+                Ok((edges, part))
+            })
             .collect()
     }
 
     /// The sum of the counterterms of `nodes`, written in the loop momenta of
     /// `graph`. A `prefactor` completes each term to a term of the whole graph.
-    fn sum_of_nodes(
+    pub(crate) fn sum_of_nodes(
         &self,
         nodes: impl IntoIterator<Item = NodeIndex>,
         prefactor: Option<&SymbolicTensor<IndexedStructure>>,
+        origin: PartOrigin,
         graph: &Graph,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
@@ -1756,6 +1773,7 @@ impl Forests {
                 .with(GS.m_uv_vacuum),
             sum.structure().clone(),
             self.graph.n_live(),
+            origin,
         ))
     }
 
@@ -3364,8 +3382,9 @@ mod tests {
             .replace_multiple(&replacements)
             .replace(GS.m_uv_expansion)
             .with(GS.m_uv_vacuum);
+        let origins = PartOrigins::new(&graph, &settings.uv)?;
         let actual = forests
-            .renormalization_part_of_ends(&graph, &settings.uv)?
+            .renormalization_part_of_ends(&graph, &settings.uv, &origins)?
             .expression;
         assert_eq!(actual.expand(), expected.expand());
 

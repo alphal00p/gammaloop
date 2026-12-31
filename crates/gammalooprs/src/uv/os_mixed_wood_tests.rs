@@ -579,8 +579,9 @@ fn projected_logarithmic_muv_vertex_over_os_self_energy_has_local_parent_poles()
     );
     wood.assert_parent_poles_are_auxiliary_scale_free(&parent, true)?;
     // The completed wood is exported once through its terminal projections.
+    let origins = PartOrigins::new(&wood.graph, &wood.settings.uv)?;
     wood.forests
-        .renormalization_part_of_ends(&wood.graph, &wood.settings.uv)?;
+        .renormalization_part_of_ends(&wood.graph, &wood.settings.uv, &origins)?;
     Ok(())
 }
 
