@@ -648,7 +648,8 @@ class TypstPackage:
     def manual_command(self) -> str:
         """The command that compiles the committed manual from the repository root."""
         return (
-            "typst compile --ignore-system-fonts --creation-timestamp 0 --root . "
+            "typst compile --ignore-system-fonts --font-path docs/assets/fonts "
+            "--creation-timestamp 0 --root . "
             f"{self.source / self.manual}"
         )
 

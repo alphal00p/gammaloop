@@ -197,7 +197,7 @@ class RegistryTests(unittest.TestCase):
         )
         readme = (directory / "README.md").read_text()
         self.assertNotIn("CeTZ is optional", readme)
-        self.assertIn("Typst fetches its CeTZ dependency automatically", readme)
+        self.assertIn("Typst downloads CeTZ automatically", readme)
 
 
 class ValidateTests(FixtureTestCase):
@@ -319,7 +319,8 @@ class ValidateTests(FixtureTestCase):
             re.escape(
                 "crates/kurvst/typst/docs/manual.pdf has the title "
                 "'Kurvst Manual 0.1.0', not 'Kurvst Manual 0.1.1'; run `typst compile "
-                "--ignore-system-fonts --creation-timestamp 0 --root . "
+                "--ignore-system-fonts --font-path docs/assets/fonts "
+                "--creation-timestamp 0 --root . "
                 "crates/kurvst/typst/docs/manual.typ`"
             ),
         )

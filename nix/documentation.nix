@@ -294,7 +294,14 @@ let
     '';
   };
 
-  docsFontPath = "${docsPkgs.roboto}/share/fonts/truetype";
+  docsFontPath = "${docsPkgs.symlinkJoin {
+    # One directory, since the documentation cells take a single font path.
+    name = "alphal00p-docs-fonts";
+    paths = map (font: "${font}/share/fonts/truetype") [
+      docsPkgs.roboto
+      docsPkgs.hanken-grotesk
+    ];
+  }}";
 
   docsGraphSources = map (path: workspaceRoot + "/${path}") [
     "examples/cli/aa_aa/2L/graphs/GL00.dot"
@@ -695,6 +702,7 @@ let
     nativeBuildInputs = (ciArgs.nativeBuildInputs or [ ]) ++ [
       docsTypst
       pkgs.roboto
+      pkgs.hanken-grotesk
     ];
     TYPST_FONT_PATHS = docsFontPath;
     TYPST_PACKAGE_CACHE_PATH = "${docsTypst}/lib/typst/packages";
@@ -735,6 +743,7 @@ let
       pkgs.gitMinimal
       pkgs.jujutsu
       docsPkgs.roboto
+      docsPkgs.hanken-grotesk
       pkgs.uv
     ];
     TYPST_FONT_PATHS = docsFontPath;

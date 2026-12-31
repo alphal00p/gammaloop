@@ -195,9 +195,9 @@ in the document title. `Prepare release` does not install Typst, so recompile
 the manual of each bumped package from the repository root with Typst 0.15.1:
 
 ```sh
-typst compile --ignore-system-fonts --creation-timestamp 0 --root . crates/kurvst/typst/docs/manual.typ
-typst compile --ignore-system-fonts --creation-timestamp 0 --root . crates/linnest/typst/docs/manual.typ
-typst compile --ignore-system-fonts --creation-timestamp 0 --root . tydenso/typst/manual.typ
+typst compile --ignore-system-fonts --font-path docs/assets/fonts --creation-timestamp 0 --root . crates/kurvst/typst/docs/manual.typ
+typst compile --ignore-system-fonts --font-path docs/assets/fonts --creation-timestamp 0 --root . crates/linnest/typst/docs/manual.typ
+typst compile --ignore-system-fonts --font-path docs/assets/fonts --creation-timestamp 0 --root . tydenso/typst/manual.typ
 ```
 
 `typst_packages.py validate` reads the title from the metadata of each PDF and

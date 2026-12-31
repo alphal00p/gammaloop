@@ -300,6 +300,7 @@
           # any other interpreter, e.g. a uv-managed Python, would read it.
           (linnetPython.withPackages (ps: [ps.virtualenv]))
           docsPkgs.roboto
+          docsPkgs.hanken-grotesk
           cargo-nextest
           pkg-config
           cargo-deny

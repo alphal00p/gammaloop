@@ -3408,7 +3408,10 @@ end_anchor = "\nin\n{\n  inherit"
 # publication check take their snapshot tag from the gammaloop-api version instead of a
 # fixed v0.3.4, so a version bump cannot fail the builder's tag check; producer ownership
 # and publication policy are unchanged.
-digest = "6413964f733b1025bc7589dc1b3970b4bf748904"
+# No-impact review 2026-12-31 (pending owner confirmation): the terminal derivation
+# lists Hanken Grotesk beside Roboto, as the shared font directory does. Compiled
+# producers, cache boundaries and runtime licensing are unchanged.
+digest = "4167c2e9acac91d984cc70c43fee8bda6e1f7cfc"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
