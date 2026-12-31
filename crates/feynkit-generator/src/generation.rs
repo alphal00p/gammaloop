@@ -248,7 +248,9 @@ pub enum GenerationError {
         leg: i64,
         legs: usize,
     },
-    #[error("the {owner} numerator contains an invalid UFO index '{index}'")]
+    #[error(
+        "in the {owner} numerator, '{index}' is not a UFO index (a non-zero integer, idx(shift,leg), dummy(n) or a plain name)"
+    )]
     InvalidNumeratorIndex { owner: String, index: String },
     #[error("the {owner} numerator has an invalid UFO tensor {tensor}: {message}")]
     InvalidNumeratorTensor {
@@ -279,6 +281,22 @@ pub enum GenerationError {
         interaction: String,
         candidates: Vec<String>,
     },
+}
+
+impl GenerationError {
+    /// Most rules are checked as a template before they are bound to a vertex or an
+    /// edge, so the errors name the rule.
+    fn in_numerator_of(mut self, rule: String) -> Self {
+        if let Self::InvalidNumeratorLeg { owner, .. }
+        | Self::InvalidNumeratorIndex { owner, .. }
+        | Self::InvalidNumeratorTensor { owner, .. }
+        | Self::UnsupportedNumeratorTensor { owner, .. }
+        | Self::MissingNumeratorMomentum { owner } = &mut self
+        {
+            *owner = rule;
+        }
+        self
+    }
 }
 
 impl From<TensorInferenceError> for GenerationError {
@@ -513,10 +531,12 @@ impl<'legs> NumeratorInstantiation<'legs> {
     fn propagator_expression(
         &self,
         propagator: &Atom,
-        color: i64,
+        particle: &Particle,
     ) -> Result<Atom, GenerationError> {
-        let spin = self.instantiate(propagator, NumeratorSector::Spin)?;
-        Ok(match self.edge_color_identity(color)? {
+        let spin = self
+            .instantiate(propagator, NumeratorSector::Spin)
+            .map_err(|error| error.in_numerator_of(format!("'{}' propagator", particle.name)))?;
+        Ok(match self.edge_color_identity(particle.color)? {
             None => spin,
             Some(color) => spin * color,
         })
@@ -665,15 +685,15 @@ impl<'legs> NumeratorInstantiation<'legs> {
                         let (leg, reversed) = self.implicit_momentum_leg()?;
                         let index = arguments
                             .first()
-                            .map(|index| self.localize_index_argument(*index))
+                            .map(|index| self.localize_momentum_index(*index))
                             .transpose()?;
                         let momentum = self.momentum(leg, index)?;
                         if reversed { -momentum } else { momentum }
                     }
                     [index, momentum_leg] => {
-                        let leg = self.leg(self.local_leg_number(*momentum_leg)?)?;
+                        let leg = self.leg(self.local_leg_number(term, *momentum_leg)?)?;
                         let momentum =
-                            self.momentum(leg, Some(self.localize_index_argument(*index)?))?;
+                            self.momentum(leg, Some(self.localize_momentum_index(*index)?))?;
                         // The UFO all-incoming convention reverses momentum on
                         // the source half-edge of an interaction.
                         if leg.flow == Flow::Source {
@@ -682,7 +702,12 @@ impl<'legs> NumeratorInstantiation<'legs> {
                             momentum
                         }
                     }
-                    _ => return Err(self.invalid_index(term)),
+                    _ => {
+                        return Err(self.invalid_tensor(
+                            term,
+                            &format!("expected at most 2 arguments, found {}", arguments.len()),
+                        ));
+                    }
                 };
                 Ok(Some(momentum))
             }
@@ -691,11 +716,14 @@ impl<'legs> NumeratorInstantiation<'legs> {
             {
                 let arguments = function.iter().collect::<Vec<_>>();
                 if !(2..=3).contains(&arguments.len()) {
-                    return Err(self.invalid_index(term));
+                    return Err(self.invalid_tensor(
+                        term,
+                        &format!("expected 2 or 3 arguments, found {}", arguments.len()),
+                    ));
                 }
                 // An explicit leg follows the same all-incoming rule as P(mu, N).
                 let (leg, reversed) = if let Some(momentum_leg) = arguments.get(2) {
-                    let leg = self.leg(self.local_leg_number(*momentum_leg)?)?;
+                    let leg = self.leg(self.local_leg_number(term, *momentum_leg)?)?;
                     (leg, leg.flow == Flow::Source)
                 } else {
                     self.implicit_momentum_leg()?
@@ -1425,6 +1453,34 @@ impl<'legs> NumeratorInstantiation<'legs> {
         }
     }
 
+    // A momentum may carry its own Minkowski slot, which `lower_spin` keeps. A
+    // non-zero integer in this slot is refused: it is an index in a UFO tensor and a
+    // label in a Spenso tensor, and with either reading the contraction with the
+    // other kind could be lost without an error.
+    fn localize_momentum_index(&self, index: AtomView<'_>) -> Result<Atom, GenerationError> {
+        let slot = match index {
+            AtomView::Fun(slot) if Self::is_representation(index, "mink") => slot,
+            _ => return self.localize_index_argument(index),
+        };
+        let mut localized = FunctionBuilder::new(slot.get_symbol());
+        for (place, argument) in slot.iter().enumerate() {
+            localized = if place == 0 {
+                localized.add_arg(argument)
+            } else if i64::try_from(argument).is_ok_and(|integer| integer != 0) {
+                return Err(self.invalid_tensor(
+                    index,
+                    "an integer in the slot of a momentum is ambiguous; for a contraction write the same unused dummy(n) or plain name in both places, for a leg idx(shift,leg); without the slot the dimension is 4",
+                ));
+            } else {
+                localized.add_arg(self.localize_index_argument(argument)?)
+            };
+        }
+        Ok(localized.finish())
+    }
+
+    // The lowering gives every index the representation that its tensor asks for.
+    // It would take a slot or any other function for the name of an index and lose
+    // what the function says, so only a plain name passes unchanged.
     fn localize_index_argument(&self, argument: AtomView<'_>) -> Result<Atom, GenerationError> {
         if let Ok(index) = i64::try_from(argument) {
             return if index > 0 {
@@ -1447,25 +1503,31 @@ impl<'legs> NumeratorInstantiation<'legs> {
                 return self.localize_dummy_function(argument);
             }
         }
-        Ok(argument.to_owned())
+        if matches!(argument, AtomView::Var(_)) {
+            Ok(argument.to_owned())
+        } else {
+            Err(self.invalid_index(argument))
+        }
+    }
+
+    /// The shift and the leg of `idx(shift, leg)`.
+    fn shift_and_leg(index: AtomView<'_>) -> Option<(i64, i64)> {
+        let AtomView::Fun(function) = index else {
+            return None;
+        };
+        if !Self::is_model_symbol(function.get_symbol(), "idx") {
+            return None;
+        }
+        let arguments = function.iter().map(i64::try_from).collect::<Vec<_>>();
+        match arguments.as_slice() {
+            [Ok(shift), Ok(leg)] if *shift > 0 => Some((*shift, *leg)),
+            _ => None,
+        }
     }
 
     fn localize_index_function(&self, index: AtomView<'_>) -> Result<Atom, GenerationError> {
-        let AtomView::Fun(function) = index else {
-            return Err(self.invalid_index(index));
-        };
-        let arguments = function.iter().collect::<Vec<_>>();
-        let [shift, leg] = arguments.as_slice() else {
-            return Err(self.invalid_index(index));
-        };
-        let shift = i64::try_from(*shift).map_err(|_| self.invalid_index(index))?;
-        if shift <= 0 {
-            return Err(self.invalid_index(index));
-        }
-        self.index(
-            self.leg(i64::try_from(*leg).map_err(|_| self.invalid_index(index))?)?,
-            shift,
-        )
+        let (shift, leg) = Self::shift_and_leg(index).ok_or_else(|| self.invalid_index(index))?;
+        self.index(self.leg(leg)?, shift)
     }
 
     fn localize_dummy_function(&self, dummy: AtomView<'_>) -> Result<Atom, GenerationError> {
@@ -1486,21 +1548,21 @@ impl<'legs> NumeratorInstantiation<'legs> {
         )
     }
 
-    fn local_leg_number(&self, argument: AtomView<'_>) -> Result<i64, GenerationError> {
-        if let Ok(leg) = i64::try_from(argument) {
-            return Ok(leg);
-        }
-        let AtomView::Fun(function) = argument else {
-            return Err(self.invalid_index(argument));
-        };
-        if !Self::is_model_symbol(function.get_symbol(), "idx") {
-            return Err(self.invalid_index(argument));
-        }
-        let arguments = function.iter().collect::<Vec<_>>();
-        let [_, leg] = arguments.as_slice() else {
-            return Err(self.invalid_index(argument));
-        };
-        i64::try_from(*leg).map_err(|_| self.invalid_index(argument))
+    /// The leg of a momentum, written as its number or as `idx(shift, leg)`.
+    fn local_leg_number(
+        &self,
+        tensor: AtomView<'_>,
+        argument: AtomView<'_>,
+    ) -> Result<i64, GenerationError> {
+        i64::try_from(argument)
+            .ok()
+            .or_else(|| Self::shift_and_leg(argument).map(|(_, leg)| leg))
+            .ok_or_else(|| {
+                self.invalid_tensor(
+                    tensor,
+                    "the momentum leg must be an integer or idx(shift,leg) with a positive shift",
+                )
+            })
     }
 
     fn leg(&self, one_based: i64) -> Result<NumeratorHalfEdge, GenerationError> {
@@ -3674,8 +3736,15 @@ impl Generator {
                             &conserved
                         }
                     };
-                    let color = instantiation.instantiate(color, NumeratorSector::Color)?;
-                    let lorentz = instantiation.instantiate(lorentz, NumeratorSector::Spin)?;
+                    let named = |error: GenerationError| {
+                        error.in_numerator_of(format!("'{}' vertex", rule.name))
+                    };
+                    let color = instantiation
+                        .instantiate(color, NumeratorSector::Color)
+                        .map_err(named)?;
+                    let lorentz = instantiation
+                        .instantiate(lorentz, NumeratorSector::Spin)
+                        .map_err(named)?;
                     terms.push(coupling * color * lorentz);
                 }
             }
@@ -3746,8 +3815,7 @@ impl Generator {
                     owner: NumeratorOwner::Edge(0),
                     legs: &canonical,
                 };
-                let expression =
-                    instantiation.propagator_expression(&propagator, particle.color)?;
+                let expression = instantiation.propagator_expression(&propagator, particle)?;
                 NumeratorTemplate::admitted(NumeratorInterface::admit(expression, None)?)?
             } else {
                 NumeratorTemplate::Dynamic
@@ -3767,7 +3835,7 @@ impl Generator {
         };
         let numerator = match &*template {
             NumeratorTemplate::Dynamic => NumeratorInterface::admit(
-                instantiation.propagator_expression(&propagator, particle.color)?,
+                instantiation.propagator_expression(&propagator, particle)?,
                 None,
             )?,
             NumeratorTemplate::Admitted { .. } => template.instantiate(&instantiation)?,
@@ -9845,6 +9913,220 @@ mod tests {
     }
 
     #[test]
+    fn index_places_refuse_everything_but_an_index() {
+        let legs = tensor_test_legs();
+        let vertex = NumeratorInstantiation::new(NumeratorOwner::Vertex(7), &legs);
+        let edge = NumeratorInstantiation::new(NumeratorOwner::Edge(10), &legs[..2]);
+        // The number of index places stands between what is written before and after them.
+        let tensors = [
+            (&vertex, NumeratorSector::Spin, "Identity(", 2, ")"),
+            (&vertex, NumeratorSector::Spin, "IdentityL(", 2, ")"),
+            (&vertex, NumeratorSector::Spin, "Gamma(", 3, ")"),
+            (&vertex, NumeratorSector::Spin, "Gamma5(", 2, ")"),
+            (&vertex, NumeratorSector::Spin, "ProjM(", 2, ")"),
+            (&vertex, NumeratorSector::Spin, "ProjP(", 2, ")"),
+            (&vertex, NumeratorSector::Spin, "Sigma(", 4, ")"),
+            (&vertex, NumeratorSector::Spin, "C(", 2, ")"),
+            (&vertex, NumeratorSector::Spin, "Metric(", 2, ")"),
+            (&vertex, NumeratorSector::Spin, "Epsilon(", 4, ")"),
+            (&vertex, NumeratorSector::Spin, "PSlash(", 2, ",3)"),
+            (&vertex, NumeratorSector::Spin, "P(", 1, ",3)"),
+            (
+                &vertex,
+                NumeratorSector::Spin,
+                "P(spenso::mink(4,",
+                1,
+                "),3)",
+            ),
+            (&edge, NumeratorSector::Spin, "PSlash(", 2, ")"),
+            (&edge, NumeratorSector::Spin, "P(", 1, ")"),
+            (&edge, NumeratorSector::Spin, "P(spenso::mink(4,", 1, "))"),
+            (&vertex, NumeratorSector::Color, "Identity(", 2, ")"),
+            (&vertex, NumeratorSector::Color, "T(", 3, ")"),
+            (&vertex, NumeratorSector::Color, "f(", 3, ")"),
+            (&vertex, NumeratorSector::Color, "d(", 3, ")"),
+            (&vertex, NumeratorSector::Color, "Epsilon(", 3, ")"),
+            (&vertex, NumeratorSector::Color, "EpsilonBar(", 3, ")"),
+            (&vertex, NumeratorSector::Color, "T6(", 3, ")"),
+            (&vertex, NumeratorSector::Color, "K6(", 3, ")"),
+            (&vertex, NumeratorSector::Color, "K6Bar(", 3, ")"),
+        ];
+        let invalid = [
+            "spenso::mink(4,-1)",
+            "spenso::mink(spenso::slice(gammalooprs::dim,4,gammalooprs::dim_hat),-1)",
+            "spenso::bis(4,-1)",
+            "spenso::coad(8,-1)",
+            "spenso::dind(spenso::cof(3,-1))",
+            "Hat(dummy(1))",
+            "Hat(idx(1,1))",
+            "1/2",
+            "0",
+        ];
+        for (instantiation, sector, before, places, after) in tensors {
+            for (place, index) in (0..places).flat_map(|place| invalid.map(|index| (place, index)))
+            {
+                // A momentum may carry its own Minkowski slot.
+                if before == "P(" && index.starts_with("spenso::mink") {
+                    continue;
+                }
+                let mut arguments = vec!["-2"; places];
+                arguments[place] = index;
+                let tensor = format!("{before}{}{after}", arguments.join(","));
+                let error = instantiation
+                    .instantiate(&test_atom(&tensor), sector)
+                    .expect_err(&tensor);
+                assert!(
+                    matches!(
+                        &error,
+                        GenerationError::InvalidNumeratorIndex { index: found, .. }
+                            if *found == test_atom(index).to_string()
+                    ),
+                    "{tensor}: {error}"
+                );
+            }
+        }
+        assert_eq!(
+            vertex
+                .instantiate(&test_atom("Gamma(Hat(3),2,1)"), NumeratorSector::Spin)
+                .unwrap_err()
+                .to_string(),
+            "in the vertex 7 numerator, 'Hat(3)' is not a UFO index (a non-zero integer, idx(shift,leg), dummy(n) or a plain name)"
+        );
+    }
+
+    #[test]
+    fn index_places_accept_every_writing_of_an_index() {
+        let legs = tensor_test_legs();
+        let instantiation = NumeratorInstantiation::new(NumeratorOwner::Vertex(7), &legs);
+        for (expression, lowered) in [
+            (
+                "Gamma(3,1,-1)",
+                "spenso::gamma(spenso::bis(4,gammalooprs::hedge(20,1)),spenso::bis(4,gammalooprs::vertex(7,1)),spenso::mink(4,gammalooprs::hedge(60,1)))",
+            ),
+            (
+                "Gamma(idx(2,3),idx(1,1),dummy(1))",
+                "spenso::gamma(spenso::bis(4,gammalooprs::hedge(20,1)),spenso::bis(4,gammalooprs::vertex(7,1)),spenso::mink(4,gammalooprs::hedge(60,2)))",
+            ),
+            (
+                "Metric(3,mu)*P(mu,4)",
+                "spenso::g(spenso::mink(4,gammalooprs::hedge(60,1)),spenso::mink(4,UFO::mu))*gammalooprs::Q(40,spenso::mink(4,UFO::mu))",
+            ),
+            ("P(spenso::mink(4),4)", "gammalooprs::Q(40,spenso::mink(4))"),
+            (
+                "P(spenso::mink(gammalooprs::dim,mu),4)",
+                "gammalooprs::Q(40,spenso::mink(gammalooprs::dim,UFO::mu))",
+            ),
+            // An index inside the slot of a momentum is the one that `Gamma` or `Metric` has.
+            (
+                "Metric(3,-1)*P(spenso::mink(4,dummy(1)),4)",
+                "spenso::g(spenso::mink(4,gammalooprs::hedge(60,1)),spenso::mink(4,gammalooprs::vertex(7,1)))*gammalooprs::Q(40,spenso::mink(4,gammalooprs::vertex(7,1)))",
+            ),
+            (
+                "P(spenso::mink(4,idx(1,3)),idx(2,4))",
+                "gammalooprs::Q(40,spenso::mink(4,gammalooprs::hedge(60,1)))",
+            ),
+        ] {
+            assert_eq!(
+                instantiation
+                    .instantiate(&test_atom(expression), NumeratorSector::Spin)
+                    .unwrap(),
+                test_atom(lowered),
+                "{expression}"
+            );
+        }
+    }
+
+    #[test]
+    fn momenta_refuse_a_wrong_leg_slot_or_number_of_arguments() {
+        let legs = tensor_test_legs();
+        let vertex = NumeratorInstantiation::new(NumeratorOwner::Vertex(7), &legs);
+        let leg = "the momentum leg must be an integer or idx(shift,leg) with a positive shift";
+        for (tensor, reason) in [
+            ("P(-1,mu)", leg),
+            ("P(-1,dummy(1))", leg),
+            ("P(-1,Hat(3))", leg),
+            ("P(-1,idx(Hat(1),3))", leg),
+            ("P(-1,idx(0,3))", leg),
+            ("PSlash(1,2,idx(Hat(1),3))", leg),
+            ("P(1,2,3)", "expected at most 2 arguments, found 3"),
+            ("PSlash(1)", "expected 2 or 3 arguments, found 1"),
+            ("PSlash(1,2,3,4)", "expected 2 or 3 arguments, found 4"),
+        ] {
+            let error = vertex
+                .instantiate(&test_atom(tensor), NumeratorSector::Spin)
+                .expect_err(tensor);
+            assert!(
+                matches!(
+                    &error,
+                    GenerationError::InvalidNumeratorTensor { tensor: found, message, .. }
+                        if *found == test_atom(tensor).to_string() && message == reason
+                ),
+                "{tensor}: {error}"
+            );
+        }
+        let edge = NumeratorInstantiation::new(NumeratorOwner::Edge(10), &legs[..2]);
+        for (instantiation, leg) in [(&vertex, ",2"), (&edge, "")] {
+            for integer in ["-1", "3"] {
+                let slot = format!("spenso::mink(4,{integer})");
+                let error = instantiation
+                    .instantiate(
+                        &test_atom(&format!("P({slot}{leg})")),
+                        NumeratorSector::Spin,
+                    )
+                    .expect_err(&slot);
+                assert!(
+                    matches!(
+                        &error,
+                        GenerationError::InvalidNumeratorTensor { tensor, message, .. }
+                            if *tensor == test_atom(&slot).to_string()
+                                && message == "an integer in the slot of a momentum is ambiguous; for a contraction write the same unused dummy(n) or plain name in both places, for a leg idx(shift,leg); without the slot the dimension is 4"
+                    ),
+                    "P({slot}{leg}): {error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn generation_refuses_a_slice_in_the_place_of_an_index() {
+        let build = |lorentz: &str, propagator: &str| {
+            let mut definition = serde_json::to_value(fermion_model()).unwrap();
+            definition["lorentz_structures"][0]["structure"] = json!(lorentz);
+            definition["propagators"][0]["numerator"] = json!(propagator);
+            photon_process()
+                .amplitude(Loops::total(1..=1))
+                .generate(
+                    Arc::new(Model::from_json(&definition.to_string()).unwrap()),
+                    &Run::default().threads(1),
+                )
+                .unwrap()
+                .build(&NumeratorOptions::default(), &Run::default().threads(1))
+        };
+        let vertex = |index: &str| format!("Gamma({index},2,1)*Metric({index},3)");
+        assert!(!build(&vertex("-1"), "PSlash(2,1)").unwrap().is_empty());
+        let slice = "spenso::mink(spenso::slice(gammalooprs::dim,4,gammalooprs::dim_hat),-1)";
+        for (lorentz, propagator, rule, argument) in [
+            (
+                vertex(slice),
+                "PSlash(2,1)",
+                "'V' vertex",
+                "mink(slice(dim,4,dim_hat),-1)",
+            ),
+            (vertex("-1"), "PSlash(Hat(2),1)", "'f' propagator", "Hat(2)"),
+        ] {
+            let error = build(&lorentz, propagator).unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    GenerationError::InvalidNumeratorIndex { owner, index }
+                        if owner == rule && index == argument
+                ),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn lowers_ufo_charge_conjugation_and_rejects_invalid_arity() {
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation::new(NumeratorOwner::Vertex(7), &legs);
@@ -13208,7 +13490,7 @@ mod tests {
                 };
                 let expected = NumeratorInterface::admit(
                     instantiation
-                        .propagator_expression(&propagator, particle.color)
+                        .propagator_expression(&propagator, particle)
                         .unwrap(),
                     None,
                 )
@@ -13260,7 +13542,7 @@ mod tests {
                 };
                 let expected = NumeratorInterface::admit(
                     instantiation
-                        .propagator_expression(&propagator, particle.color)
+                        .propagator_expression(&propagator, particle)
                         .unwrap(),
                     None,
                 )
