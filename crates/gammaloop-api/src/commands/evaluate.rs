@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -16,10 +17,11 @@ use serde::{Deserialize, Serialize};
 use color_eyre::Result;
 use colored::Colorize;
 use gammalooprs::settings::RuntimeSettings;
+use gammalooprs::utils::GS;
 use idenso::tensor::SymbolicTensor;
 use linnet::half_edge::subgraph::SubSetLike;
 use spenso::structure::IndexedStructure;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::{Atom, AtomCore, Symbol};
 use tracing::{info, warn};
 
 use crate::completion::CompletionArgExt;
@@ -106,6 +108,22 @@ impl Evaluate {
         let mut full_evaluation: Option<SymbolicTensor<IndexedStructure>> = None;
 
         for graph_term in amplitude.graphs.iter() {
+            // A momentum in the projector or the overall factor is integrated over, as one in the
+            // global numerator. Without a momentum they are multiplied after the integration.
+            let (integrated, constant): (Vec<_>, Vec<_>) = [
+                graph_term.graph.global_prefactor.scoped_projector()?,
+                SymbolicTensor::infer_indexed(graph_term.graph.overall_factor.clone())?,
+            ]
+            .into_iter()
+            .partition(|factor| {
+                let has = |&head: &Symbol| factor.expression().contains_symbol(head);
+                [GS.emr_mom, GS.emr_vec, GS.loop_mom].iter().any(has)
+            });
+            let mut graph_term = Cow::Borrowed(graph_term);
+            for factor in &integrated {
+                let prefactor = &mut graph_term.to_mut().graph.global_prefactor;
+                prefactor.num = prefactor.num.try_mul(factor)?;
+            }
             let g = &graph_term.graph;
             // A dummy line carries no momentum: it is no propagator and connects nothing.
             let lines = g.no_dummy();
@@ -157,10 +175,10 @@ impl Evaluate {
                 complete_evaluation_for_this_graph =
                     complete_evaluation_for_this_graph.try_mul(&component)?;
             }
-            let overall_factor = SymbolicTensor::infer_indexed(g.overall_factor.clone())?;
-            let complete = complete_evaluation_for_this_graph
-                .try_mul(&g.global_prefactor.scoped_projector()?)?
-                .try_mul(&overall_factor)?;
+            let mut complete = complete_evaluation_for_this_graph;
+            for factor in &constant {
+                complete = complete.try_mul(factor)?;
+            }
             full_evaluation = Some(match full_evaluation {
                 Some(sum) => sum.try_add(&complete)?,
                 None => complete,
@@ -684,6 +702,97 @@ mod tests {
             (
                 format!("{RINGS} e [num=5]; a -> c [id=4 is_dummy=true];"),
                 "a vertex without any line has a numerator",
+            ),
+        ] {
+            let error = match vacuum_value(&graph) {
+                Ok(value) => panic!("{graph}: {value} instead of a refusal"),
+                Err(error) => format!("{error:#}"),
+            };
+            assert!(error.contains(message), "{graph}: {error}");
+        }
+    }
+
+    /// A momentum in `projector` or `overall_factor` is integrated over, as one in the `num` of the graph.
+    #[test]
+    fn evaluate_integrates_the_momenta_of_the_projector_and_the_overall_factor(
+    ) -> color_eyre::Result<()> {
+        // With m = 1 and x = q^2-1, (q^2)^n/x^2 = 1/x^2 + n/x + ..., and the integral of 1/x is that of
+        // 1/x^2 divided by 1-eps: the factor q^2 to the power n multiplies the ring by 1 + n/(1-eps).
+        let ring = |n: usize| series(&format!("1i/(16*pi^2)*(({n}+1)*(1/eps-log(2))+{n})"));
+        let two_squared = series(
+            "1i/(16*pi^2)*(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12))\
+             *1i/(16*pi^2)*(2/eps-2*log(2)+1+eps*(log(2)^2-log(2)+1+pi^2/6))",
+        );
+        let (q, k) = (squared_momentum("Q", 0), squared_momentum("K", 0));
+        let vector = "Q(0,spenso::mink(4,11))";
+        for (graph, factor, value) in [
+            (
+                format!("{RING} projector=3; overall_factor=5;"),
+                15,
+                &ring(0),
+            ),
+            (format!("{RING} num=\"{q}\";"), 1, &ring(1)),
+            (
+                format!("{RING} projector=\"{q}\"; overall_factor=5;"),
+                5,
+                &ring(1),
+            ),
+            (format!("{RING} projector=\"{k}\";"), 1, &ring(1)),
+            (
+                format!("{RING} projector=3; overall_factor=\"{q}\";"),
+                3,
+                &ring(1),
+            ),
+            (format!("{RING} overall_factor=\"{k}\";"), 1, &ring(1)),
+            (
+                format!("{RING} num=\"{vector}\"; projector=\"{vector}\";"),
+                1,
+                &ring(1),
+            ),
+            // The summed indices of each factor are its own.
+            (
+                format!("{RING} num=\"{q}\"; projector=\"{q}\"; overall_factor=\"{q}\";"),
+                1,
+                &ring(3),
+            ),
+            // They are evaluated with the first component, as the `num` of the graph.
+            (format!("{RINGS} projector=\"{q}\";"), 1, &two_squared),
+        ] {
+            let found = vacuum_value(&graph)?;
+            assert!(
+                (&found - value * Atom::num(factor)).expand().is_zero(),
+                "{graph}: {found}, not {factor} times {value}"
+            );
+        }
+        Ok(())
+    }
+
+    /// These are not integrated: the result was zero, or kept a part of the numerator.
+    #[test]
+    fn evaluate_refuses_spatial_momenta_and_single_components() {
+        let dot = |a: &str, b: &str| {
+            format!("spenso::dot({a}(0,spenso::mink(4)),{b}(0,spenso::mink(4)))")
+        };
+        let on_line = |num: &str| RING.replacen("[id=0 ", &format!("[id=0 num=\"{num}\" "), 1);
+        let spatial = "a spatial momentum `Q3` or a single component of a momentum";
+        for (graph, message) in [
+            (on_line(&dot("Q3", "Q3")), spatial),
+            (on_line(&dot("Q3", "Q")), spatial),
+            (on_line("Q(0,spenso::cind(0))^2"), spatial),
+            (on_line("K(0,spenso::cind(3))^2"), spatial),
+            (on_line("Q3(0,spenso::cind(1))^2"), spatial),
+            (format!("{RING} num=\"{}\";", dot("Q3", "Q")), spatial),
+            (
+                format!("{RING} projector=\"{}\";", dot("Q3", "Q3")),
+                spatial,
+            ),
+            (
+                format!("{RING} overall_factor=\"{}\";", dot("Q3", "Q")),
+                spatial,
+            ),
+            (
+                format!("{RINGS} projector=\"{}\";", squared_momentum("Q", 2)),
+                "contains the momentum of line 2, which belongs to another one",
             ),
         ] {
             let error = match vacuum_value(&graph) {

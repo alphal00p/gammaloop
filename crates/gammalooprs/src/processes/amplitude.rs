@@ -22,6 +22,7 @@ use rayon::ThreadPool;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 use spenso::algebra::complex::Complex;
 use spenso::structure::IndexedStructure;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
 use tracing::{info_span, instrument};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 use tracing_indicatif::style::ProgressStyle;
@@ -1509,6 +1510,17 @@ impl AmplitudeGraph {
                 "Graph named: {}: the numerator of one connected component contains the momentum of line {}, which belongs to another one. Move separable factors to their own components, or split the expression into separate graphs.",
                 self.graph.name,
                 line.0
+            ));
+        }
+        // The integration knows no direction of time: these would stay in the result, or vanish.
+        let one_component =
+            function!(GS.emr_mom, W_.x_, function!(AIND_SYMBOLS.cind, W_.y_)).to_pattern();
+        if integrand.contains_symbol(GS.emr_vec)
+            || (integrand.pattern_match(&one_component, None, None).next()).is_some()
+        {
+            return Err(eyre!(
+                "Graph named: {}: a numerator contains a spatial momentum `Q3` or a single component of a momentum. Analytical evaluation integrates scalar products of `Q` and `K` only.",
+                self.graph.name
             ));
         }
         // A vertex without any line is in the numerator of every component.
