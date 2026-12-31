@@ -447,6 +447,21 @@ fn a_name_without_its_own_symbol_is_refused() {
             cases.push(("form_factors", "form factor", factor, target, reason));
         }
     }
+    let conjugate = "is that of the conjugate: only a function can have it";
+    for (name, reason) in [
+        ("Slash", "is read as a matrix in `Slash(P)`"),
+        ("complex", "is read as a complex number"),
+        ("complexconjugate", conjugate),
+    ] {
+        let body = function(name, "x", Some("2*x"));
+        cases.push(("functions", "model function", body, name, reason));
+        let factor = factor(name, Some("2"));
+        cases.push(("form_factors", "form factor", factor, name, reason));
+    }
+    let mut pair = function("complexconjugate", "x", None);
+    pair["arguments"] = json!(["x", "y"]);
+    let name = "complexconjugate";
+    cases.push(("functions", "model function", pair, name, conjugate));
     for (name, target) in [
         ("gamma", "gamma"),
         ("symbolica::gamma", "gamma"),
@@ -522,6 +537,53 @@ fn a_name_without_its_own_symbol_is_refused() {
     }
 }
 
+/// A line with the mass `UFO::ZERO` is massless, whatever the model declares.
+#[test]
+fn only_a_parameter_has_the_name_zero() {
+    let text = definition().to_string().replace("\"ZERO\"", "\"W0\"");
+    let definition: Value = serde_json::from_str(&text).unwrap();
+    read(&definition).unwrap();
+    let coupling = json!({"name": "ZERO", "expression": "7", "orders": [], "value": null});
+    let factor = json!({"name": "ZERO", "type": "real", "value": "1"});
+    let zero = "is that of the parameter that is zero";
+    for (list, owner, new) in [
+        ("couplings", "coupling 'ZERO'", coupling),
+        ("form_factors", "form factor 'ZERO'", factor),
+        (
+            "functions",
+            "model function 'ZERO'",
+            function("UFO::ZERO", "x", Some("x")),
+        ),
+        (
+            "functions",
+            "model function 'g'",
+            function("g", "ZERO", Some("2*ZERO")),
+        ),
+    ] {
+        let mut definition = definition.clone();
+        push(&mut definition, list, new);
+        assert_refused(definition, &[&format!("{owner}: the name 'ZERO' {zero}")]);
+    }
+}
+
+/// `P` is the momentum in a propagator, and anywhere else a parameter as others.
+#[test]
+fn a_parameter_with_the_name_of_the_momentum_is_not_in_a_propagator() {
+    for (place, text) in [
+        (DENOMINATOR, "P^2-ee^2"),
+        (DENOMINATOR, "P(1)^2-P"),
+        (PROPAGATOR, "1𝑖*(1+P)*Metric(1,2)"),
+        (PROPAGATOR, "1𝑖*Slash(P)"),
+    ] {
+        let mut definition = with(place, text);
+        // Without the parameter, it is the momentum.
+        read(&definition).unwrap();
+        push(&mut definition, "parameters", external("P", 3.0));
+        let reason = "'P', but a propagator has its momentum in this name";
+        assert_refused(definition, &[place[1], reason]);
+    }
+}
+
 /// One built-in function in two entries, or with the name of another entry.
 #[test]
 fn a_built_in_function_has_one_entry() {
@@ -561,6 +623,8 @@ fn a_declared_name_is_accepted() {
         (STRUCTURE, "double(ee)*half*Gamma(3,1,2)"),
         (STRUCTURE, "sqrt(2)*pi*Gamma(3,1,2)"),
         (STRUCTURE, "Gamma(mu,1,2)*Metric(mu,3)"),
+        (STRUCTURE, "P*cos(P)*double(P)*P(-1,1)*P(-1,2)*P(3,1)"),
+        (COUPLING, "1𝑖*P*ee"),
         (STRUCTURE, "Gamma(mu(7),1,2)*Metric(mu(7),3)"),
         (STRUCTURE, "Gamma(gamma,1,2)*Metric(gamma,3)"),
         (STRUCTURE, "FF*FF(P(1,3)*P(1,3))*Gamma(3,1,2)"),
@@ -596,7 +660,7 @@ fn a_declared_name_is_accepted() {
         }
         let function = function("UFO::myF", "UFO::z", Some("2*z"));
         push(&mut definition, "functions", function);
-        for name in ["f", "C", "T", "e"] {
+        for name in ["f", "C", "T", "e", "P"] {
             push(&mut definition, "parameters", external(name, 1.0));
         }
         let model = read(&definition).unwrap_or_else(|error| panic!("{text}: {error}"));

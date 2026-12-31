@@ -44,6 +44,32 @@ pub(super) fn is_indexed(name: &str) -> bool {
     is_tensor(name) || ["idx", "dummy"].contains(&name)
 }
 
+/// The function of UFO for the conjugate.
+const CONJUGATE: &str = "complexconjugate";
+
+/// Why an entry of this kind cannot have this name, although the name is plain: other code reads it
+/// as something else, whatever the model declares.
+fn read_elsewhere(kind: EntityKind, name: &str) -> Option<&'static str> {
+    match name {
+        // A line with the mass `ZERO` has the mass 0, and GammaLoop replaces `ZERO(...)` by 0.
+        "ZERO" if kind != EntityKind::Parameter => {
+            Some("is that of the parameter that is zero: choose another one")
+        }
+        _ if !is_callable(kind) => None,
+        // The generator puts a momentum in the place of `P`.
+        "Slash" => Some("is read as a matrix in `Slash(P)`: choose another one"),
+        // GammaLoop replaces `complex(1,2)` by a number.
+        "complex" => Some("is read as a complex number: choose another one"),
+        // The reader replaces it in parameters and couplings, and GammaLoop everywhere.
+        CONJUGATE => Some(
+            "is that of the conjugate: only a function can have it, with one argument and with \
+             `expression` set to null",
+        ),
+        _ if is_indexed(name) => Some("is that of a tensor or an index: choose another one"),
+        _ => None,
+    }
+}
+
 fn bare(name: &str) -> &str {
     name.strip_prefix("UFO::").unwrap_or(name)
 }
@@ -266,19 +292,22 @@ impl Model {
                 return Err(ModelValidationError::NameOfTwoEntries { kind, other, name }.into());
             }
             let mut functions = self.functions.iter();
-            let library = functions.find(|it| {
-                kind == EntityKind::ModelFunction
-                    && it.name == name
-                    && is_built_in_function(name, it.arguments.len())
+            let function =
+                functions.find(|it| kind == EntityKind::ModelFunction && it.name == name);
+            let library = function.filter(|it| is_built_in_function(name, it.arguments.len()));
+            // UFO defines it with an expression of Python.
+            let is_conjugate = function.is_some_and(|it| {
+                name == CONJUGATE && it.arguments.len() == 1 && it.expression.is_none()
             });
             let reason = match library {
                 Some(function) if function.expression.is_none() => continue,
                 Some(_) => "is built in: set `expression` to null, or choose another one",
                 None if !is_symbol_name(name) => not_plain,
-                None if is_callable(kind) && is_indexed(name) => {
-                    "is that of a tensor or an index: choose another one"
-                }
-                None => continue,
+                None if is_conjugate => continue,
+                None => match read_elsewhere(kind, name) {
+                    Some(reason) => reason,
+                    None => continue,
+                },
             };
             return refused(kind, name, name, reason);
         }
@@ -291,6 +320,9 @@ impl Model {
                     not_plain
                 } else if names.get(name) == Some(&EntityKind::Coupling) {
                     "of an argument is that of a coupling: choose another one"
+                } else if let Some(reason) = read_elsewhere(EntityKind::Coupling, name) {
+                    // An argument stands without arguments, as a coupling does.
+                    reason
                 } else {
                     continue;
                 };
@@ -411,6 +443,12 @@ impl Model {
                          couplings count it"
                     }
                     Form::Index => continue,
+                    // Grouping takes `P^2-M^2` for the pole.
+                    Form::Variable
+                        if kind == Propagator && target == "P" && declared_kind.is_some() =>
+                    {
+                        "a propagator has its momentum in this name: rename the parameter"
+                    }
                     _ if matches!(kind, Propagator | FormFactor) => continue,
                     Form::BuiltIn => "this built-in name has no value in this form",
                     Form::Variable if is_argument(&target) => continue,
@@ -423,7 +461,7 @@ impl Model {
                         "it is declared in another form: a function needs its arguments, and a \
                          parameter has none"
                     }
-                    _ if target == "complexconjugate" => {
+                    _ if target == CONJUGATE => {
                         "only a parameter or a coupling can have this function of UFO, with one \
                          argument: write `conj(...)`"
                     }
