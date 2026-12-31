@@ -1,19 +1,24 @@
-//! The numerator of a vertex that no line touches is a factor of the graph. These tests compare with
-//! closed formulas or with the same graph without such a vertex.
+//! A line marked `is_dummy` has no momentum and no propagator and closes no
+//! loop; only its numerator counts. These tests put such lines into graphs and
+//! compare with closed formulas or with the same graph without them.
 
 use std::f64::consts::PI;
 
 use color_eyre::Result;
+use feynkit_generator::GenerationType;
 use itertools::Itertools;
+use linnet::half_edge::involution::EdgeIndex;
 use spenso::algebra::complex::Complex;
 use symbolica::atom::{Atom, AtomCore};
 use symbolica::parse;
 
+use crate::cff::PhaseQuenchedDifference;
 use crate::graph::Graph;
+use crate::graph::lmb::LMBwithEdges;
 use crate::initialisation::test_initialise;
 use crate::integrands::process::MomentumSpaceEvaluationInput;
 use crate::momentum::ThreeMomentum;
-use crate::processes::{Amplitude, AmplitudeGraph};
+use crate::processes::{Amplitude, AmplitudeGraph, CrossSection, ProcessDefinition};
 use crate::settings::global::GenerationSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::utils::{F, GS, load_generic_model};
@@ -22,30 +27,46 @@ use crate::uv::{ApproximationType, RenormalizationPrescriptionSettings, UVgenera
 /// One loop between `a` and `b`, with lines of mass 1.
 const BUBBLE: &str = "ext -> a [id=0]; b -> ext [id=1];
     a -> b [id=2 lmb_id=0]; b -> a [id=3];";
+/// The same loop behind the tree line `c -> a`.
+const TAIL: &str = "ext -> c [id=0]; b -> ext [id=1];
+    a -> b [id=2 lmb_id=0]; b -> a [id=3]; c -> a [id=4];";
 /// Two such loops in a chain.
 const CHAIN: &str = "ext -> a [id=0]; c -> ext [id=1]; a -> b [id=2 lmb_id=0]; b -> a [id=3];
     b -> c [id=4 lmb_id=1]; c -> b [id=5];";
 /// Two loops without external legs.
 const SUNRISE: &str = "a -> b [id=0 lmb_id=0]; a -> b [id=1 lmb_id=1]; b -> a [id=2];";
 
-/// The energy that flows through `BUBBLE`, below the threshold.
+/// Two nested loops through which an external momentum with a spatial part flows.
+const CONE: &str = "ext -> a [id=0]; b -> ext [id=1]; a -> b [id=2]; c -> a [id=3 lmb_id=0];
+    b -> c [id=4 lmb_id=1]; b -> c [id=5];";
+const CONE_MOMENTA: &str = r#"[[0.5, 0.1, -0.2, 0.3], "dependent"]"#;
+
+/// The energy that flows through `BUBBLE` and `TAIL`, below the threshold.
 const ENERGY: f64 = 0.5;
 const MOMENTA: &str = r#"[[0.5, 0.0, 0.0, 0.0], "dependent"]"#;
 
-/// A vertex without any line, whose numerator is a factor.
+/// Dummy lines for `BUBBLE`. The vertex `d` has no other line; its numerator is a factor.
+const ACROSS: &str = "a -> b [id=4 is_dummy=true];";
+const ON_ONE_VERTEX: &str = "a -> a [id=4 is_dummy=true];";
+const WITH_NUMERATOR: &str = "a -> b [id=4 is_dummy=true num=3];";
+const TO_ANOTHER_VERTEX: &str = "d [num=5]; a -> d [id=4 is_dummy=true];";
+/// A vertex without any line, whose numerator is a factor too.
 const LONE_VERTEX: &str = "e [num=5];";
+const CYCLES: &str = "a -> a [id=4 is_dummy=true]; a -> a [id=5 is_dummy=true];
+    a -> b [id=6 is_dummy=true]; b -> a [id=7 is_dummy=true];";
+
 const K: [f64; 3] = [0.2, -0.3, 0.1];
 const L: [f64; 3] = [0.1, 0.4, -0.2];
 
 const M_UV: f64 = 3.0;
 const LOCALIZATION_SCALE: f64 = 2.0;
 
-/// `body` with the further vertices `vertices`. Numerators are 1 unless given.
-fn graph(body: &str, vertices: &str) -> Result<Graph> {
+/// `body` with the dummy lines `dummies`. Numerators are 1 unless given.
+fn graph(body: &str, dummies: &str) -> Result<Graph> {
     test_initialise()?;
     let source = format!(
         "digraph g {{ projector=1; num=1; ext [style=invis]; node [num=1];
-            edge [particle=scalar_1 num=1]; {body} {vertices} }}"
+            edge [particle=scalar_1 num=1]; {body} {dummies} }}"
     );
     let mut graphs = Graph::from_dot(&source, &load_generic_model("scalars"))?;
     assert_eq!(graphs.len(), 1);
@@ -178,9 +199,9 @@ fn bubble(subtract_uv: bool, integrated: bool) -> f64 {
     bare - local + integral * weight
 }
 
-fn check_bubble(vertices: &str, factor: f64) -> Result<()> {
+fn check_bubble(dummies: &str, factor: f64) -> Result<()> {
     for (subtract_uv, integrated) in [(false, false), (true, false), (true, true)] {
-        let graph = graph(BUBBLE, vertices)?;
+        let graph = graph(BUBBLE, dummies)?;
         let mut generation = generation(subtract_uv);
         generation.uv.generate_integrated = integrated;
         let mut amplitude = amplitude(graph, &generation, &runtime(MOMENTA)?)?;
@@ -188,15 +209,35 @@ fn check_bubble(vertices: &str, factor: f64) -> Result<()> {
             at(&mut amplitude, &[K])?,
             Complex::new(0.0, factor * bubble(subtract_uv, integrated)),
             1e-10,
-            &format!("vertices '{vertices}', UV subtraction {subtract_uv}, {integrated}"),
+            &format!("dummy lines '{dummies}', UV subtraction {subtract_uv}, {integrated}"),
         );
     }
     Ok(())
 }
 
 #[test]
-fn integrand_of_a_bubble() -> Result<()> {
+fn integrand_of_a_bubble_without_dummy_lines() -> Result<()> {
     check_bubble("", 1.0)
+}
+
+#[test]
+fn integrand_of_a_bubble_with_a_dummy_line_across() -> Result<()> {
+    check_bubble(ACROSS, 1.0)
+}
+
+#[test]
+fn integrand_of_a_bubble_with_a_dummy_line_on_one_vertex() -> Result<()> {
+    check_bubble(ON_ONE_VERTEX, 1.0)
+}
+
+#[test]
+fn integrand_of_a_bubble_with_the_numerator_of_a_dummy_line() -> Result<()> {
+    check_bubble(WITH_NUMERATOR, 3.0)
+}
+
+#[test]
+fn integrand_of_a_bubble_with_a_dummy_line_to_another_vertex() -> Result<()> {
+    check_bubble(TO_ANOTHER_VERTEX, 5.0)
 }
 
 #[test]
@@ -204,18 +245,73 @@ fn integrand_of_a_bubble_beside_a_vertex_without_lines() -> Result<()> {
     check_bubble(LONE_VERTEX, 5.0)
 }
 
-/// An index summed between a vertex of the loop and a vertex without lines: here it gives
-/// the square of the external momentum.
+#[test]
+fn integrand_of_a_bubble_with_cycles_of_dummy_lines() -> Result<()> {
+    check_bubble(CYCLES, 1.0)
+}
+
+/// An index summed between a vertex of the loop and a dummy line, or a vertex without lines: here it
+/// gives the square of the external momentum.
 #[test]
 fn integrand_of_a_bubble_with_an_index_outside_the_loop() -> Result<()> {
     let p = "num=\"Q(0,spenso::mink(4,11))\"";
+    check_bubble(
+        &format!("a [{p}]; a -> b [id=4 is_dummy=true {p}];"),
+        ENERGY.powi(2),
+    )?;
     check_bubble(&format!("a [{p}]; e [{p}];"), ENERGY.powi(2))
 }
 
-/// The pole of the loop is that of `1/((k^2 - 1) ((k + p)^2 - 1))`, `i/(16 pi^2 eps)`, and the
-/// counterterm its negative; that of `CHAIN` is the product of two of them.
+/// The dummy line has no momentum: its square in the numerator is zero.
 #[test]
-fn counterterm_of_loops_beside_a_vertex_without_lines() -> Result<()> {
+fn momentum_of_a_dummy_line_is_zero() -> Result<()> {
+    let square = "spenso::g(spenso::mink(4,1),spenso::mink(4,2))\
+        *Q(4,spenso::mink(4,1))*Q(4,spenso::mink(4,2))";
+    for line in ["a -> b", "d [num=1]; a -> d"] {
+        let dummies = format!("{line} [id=4 is_dummy=true num=\"{square}\"];");
+        let mut amplitude = amplitude(
+            graph(BUBBLE, &dummies)?,
+            &generation(false),
+            &runtime(MOMENTA)?,
+        )?;
+        assert_eq!(at(&mut amplitude, &[K])?, Complex::new(0.0, 0.0), "{line}");
+    }
+    Ok(())
+}
+
+/// The line `c -> a` has the propagator `1/(ENERGY^2 - 1)`, with a dummy line beside it or not.
+#[test]
+fn a_tree_line_beside_dummy_lines_keeps_its_propagator() -> Result<()> {
+    for dummies in [
+        "",
+        "c -> a [id=5 is_dummy=true]; c -> b [id=6 is_dummy=true];",
+    ] {
+        for subtract_uv in [false, true] {
+            let mut amplitude = amplitude(
+                graph(TAIL, dummies)?,
+                &generation(subtract_uv),
+                &runtime(MOMENTA)?,
+            )?;
+            assert_close(
+                at(&mut amplitude, &[K])?,
+                Complex::new(
+                    0.0,
+                    bubble(subtract_uv, subtract_uv) / (ENERGY.powi(2) - 1.0),
+                ),
+                1e-10,
+                &format!("dummy lines '{dummies}', UV subtraction {subtract_uv}"),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The pole of the loop is that of `1/((k^2 - 1) ((k + p)^2 - 1))`, `i/(16 pi^2 eps)`, and the
+/// counterterm its negative; that of `CHAIN` is the product of two of them. The propagator outside
+/// the loop does not enter. The numerators of dummy lines, and of vertices without another line,
+/// are factors of the graph.
+#[test]
+fn counterterm_of_loops_with_dummy_lines() -> Result<()> {
     let settings = UVgenerationSettings {
         generate_integrated: true,
         renormalization_prescription: RenormalizationPrescriptionSettings {
@@ -224,20 +320,34 @@ fn counterterm_of_loops_beside_a_vertex_without_lines() -> Result<()> {
         },
         ..Default::default()
     };
-    for (body, vertices, factor, loops) in [
+    for (body, dummies, factor, loops) in [
         (BUBBLE, "", 1, 1),
+        (BUBBLE, ACROSS, 1, 1),
+        (BUBBLE, ON_ONE_VERTEX, 1, 1),
+        (BUBBLE, WITH_NUMERATOR, 3, 1),
+        (BUBBLE, TO_ANOTHER_VERTEX, 5, 1),
         (BUBBLE, LONE_VERTEX, 5, 1),
+        (BUBBLE, CYCLES, 1, 1),
+        (TAIL, "", 1, 1),
+        (
+            TAIL,
+            "c -> a [id=5 is_dummy=true]; c -> b [id=6 is_dummy=true];",
+            1,
+            1,
+        ),
         (CHAIN, "", 1, 2),
+        (CHAIN, "a -> c [id=6 is_dummy=true num=3];", 3, 2),
+        (CHAIN, "d [num=5]; a -> d [id=6 is_dummy=true];", 5, 2),
         (CHAIN, LONE_VERTEX, 5, 2),
     ] {
-        let graph = graph(body, vertices)?;
+        let graph = graph(body, dummies)?;
         let model = graph.model.clone();
         let found = AmplitudeGraph::new(graph).renormalization_part(&model, &settings)?;
         let pole = parse!("-1i/(16*pi^2)") / Atom::var(GS.dim_epsilon);
         let expected = pole.pow(loops) * Atom::num(factor);
         assert!(
             (found.expression() - &expected).expand().is_zero(),
-            "{body} {vertices}: {}",
+            "{body} {dummies}: {}",
             found.expression()
         );
     }
@@ -245,11 +355,11 @@ fn counterterm_of_loops_beside_a_vertex_without_lines() -> Result<()> {
 }
 
 /// With UV subtraction, in each way to build the local counterterms, with their integrals or not,
-/// the vertices give the factor `factor` only.
-fn check_nested(body: &str, momenta: &str, vertices: &str, factor: f64) -> Result<()> {
-    let value = |vertices: &str, generation: &GenerationSettings| {
+/// the dummy lines give the factor `factor` only.
+fn check_nested(body: &str, momenta: &str, dummies: &str, factor: f64) -> Result<()> {
+    let value = |dummies: &str, generation: &GenerationSettings| {
         at(
-            &mut amplitude(graph(body, vertices)?, generation, &runtime(momenta)?)?,
+            &mut amplitude(graph(body, dummies)?, generation, &runtime(momenta)?)?,
             &[K, L],
         )
     };
@@ -259,38 +369,98 @@ fn check_nested(body: &str, momenta: &str, vertices: &str, factor: f64) -> Resul
         settings.uv.local_uv_cts_from_expanded_4d_integrands = from_4d;
         settings.explicit_orientation_sum_only = from_4d;
         let without = value("", &settings)?;
-        let case = format!("vertices '{vertices}', from 4D {from_4d}, integrated {integrated}");
+        let case = format!("dummy lines '{dummies}', from 4D {from_4d}, integrated {integrated}");
         let expected = Complex::new(factor * without.re, factor * without.im);
-        assert_close(value(vertices, &settings)?, expected, 1e-10, &case);
+        assert_close(value(dummies, &settings)?, expected, 1e-10, &case);
     }
     Ok(())
 }
 
 /// The integrand of `SUNRISE` without UV subtraction is `1/(4 E1 E2 E3 (E1 + E2 + E3))`.
-fn check_sunrise(vertices: &str, factor: f64) -> Result<()> {
+fn check_sunrise(dummies: &str, factor: f64) -> Result<()> {
     let sum = [K[0] + L[0], K[1] + L[1], K[2] + L[2]];
     let [e1, e2, e3] = [K, L, sum].map(|k| (square(k) + 1.0).sqrt());
     let bare = (2.0 * PI).powi(-6) / (4.0 * e1 * e2 * e3 * (e1 + e2 + e3));
     let mut plain = amplitude(
-        graph(SUNRISE, vertices)?,
+        graph(SUNRISE, dummies)?,
         &generation(false),
         &runtime("[]")?,
     )?;
     let expected = Complex::new(factor * bare, 0.0);
-    assert_close(at(&mut plain, &[K, L])?, expected, 1e-10, vertices);
-    check_nested(SUNRISE, "[]", vertices, factor)
+    assert_close(at(&mut plain, &[K, L])?, expected, 1e-10, dummies);
+    check_nested(SUNRISE, "[]", dummies, factor)
+}
+
+#[test]
+fn nested_loops_with_a_dummy_line_across() -> Result<()> {
+    check_sunrise("a -> b [id=3 is_dummy=true];", 1.0)
+}
+
+#[test]
+fn nested_loops_with_cycles_of_dummy_lines() -> Result<()> {
+    check_sunrise(
+        "a -> a [id=3 is_dummy=true]; b -> b [id=4 is_dummy=true]; a -> b [id=5 is_dummy=true]; b -> a [id=6 is_dummy=true];",
+        1.0,
+    )
 }
 
 /// These numerators count once, not once for each operation of the forest.
 #[test]
-fn nested_loops_beside_two_vertices_without_lines() -> Result<()> {
-    check_sunrise("d [num=5]; e [num=7];", 35.0)
+fn nested_loops_with_the_numerators_of_a_dummy_line_and_two_vertices() -> Result<()> {
+    check_sunrise(
+        "d [num=5]; e [num=7]; a -> d [id=3 is_dummy=true num=3];",
+        105.0,
+    )
 }
 
-/// The values of the on-shell self-energy `source` as it is and with the DOT statements `vertices`.
+#[test]
+fn nested_loops_with_external_momentum_and_dummy_lines() -> Result<()> {
+    for dummies in [
+        "a -> b [id=6 is_dummy=true];",
+        "b -> a [id=6 is_dummy=true]; c -> a [id=7 is_dummy=true];",
+        "b -> c [id=6 is_dummy=true];",
+    ] {
+        check_nested(CONE, CONE_MOMENTA, dummies, 1.0)?;
+    }
+    Ok(())
+}
+
+/// Two massless lines at the total energy 3: the integrand has the pole `|k| = 1.5`, and the
+/// threshold counterterm takes it away. Its power of the radius comes from the number of loops.
+#[test]
+fn threshold_counterterm_with_dummy_lines() -> Result<()> {
+    let body = "ext -> a [id=0 particle=scalar_2]; b -> ext [id=1 particle=scalar_2];
+        a -> b [id=2 lmb_id=0 particle=scalar_0]; b -> a [id=3 particle=scalar_0];";
+    let mut generation = generation(false);
+    generation.threshold_subtraction.enable_thresholds = true;
+    let runtime = runtime(r#"[[3.0, 0.0, 0.0, 0.0], "dependent"]"#)?;
+    let mut plain = amplitude(graph(body, "")?, &generation, &runtime)?;
+    let mut with = amplitude(graph(body, CYCLES)?, &generation, &runtime)?;
+    for radius in [0.6_f64, 1.5 + 1e-5, 1.7] {
+        let k = [0.36 * radius, 0.48 * radius, 0.8 * radius];
+        let bare = (2.0 * PI).powi(-3) / (radius * (4.0 * radius.powi(2) - 9.0));
+        let value = at(&mut with, &[k])?;
+        assert_close(
+            value,
+            at(&mut plain, &[k])?,
+            1e-9,
+            &format!("|k| = {radius}"),
+        );
+        if radius > 1.5 && radius < 1.6 {
+            assert!(
+                value.re.hypot(value.im) < 1e-2 * bare,
+                "{value} beside {bare}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The values of the on-shell self-energy `source` as it is and with the DOT statements `dummies`.
 fn on_shell_values(
     source: &str,
-    vertices: &str,
+    dummies: &str,
+    soft_carriers: &[EdgeIndex],
     loop_momenta: &[[f64; 3]],
 ) -> Result<[Complex<f64>; 2]> {
     test_initialise()?;
@@ -301,24 +471,103 @@ fn on_shell_values(
     prescription.massless_power_divergent = ApproximationType::IR;
     let runtime = runtime_with(r#"[[180.0, 0.0, 0.0, 0.0], "dependent"]"#, "[1, 1]")?;
     let source = source.trim_end().trim_end_matches('}');
-    let value = |vertices: &str| {
-        let source = format!("{source} {vertices} }}");
+    let value = |dummies: &str| {
+        let source = format!("{source} {dummies} }}");
         let graph = Graph::from_dot(&source, &load_generic_model("sm"))?.remove(0);
         let mut amplitude = amplitude(graph, &generation, &runtime)?;
+        let channels = &amplitude.graphs[0].derived_data.multi_channeling_setup;
+        let carriers = &channels.as_ref().unwrap().os_soft_carrier_edges;
+        assert_eq!(carriers.iter().copied().collect_vec(), soft_carriers);
         at(&mut amplitude, loop_momenta)
     };
-    Ok([value("")?, value(vertices)?])
+    Ok([value("")?, value(dummies)?])
 }
 
-/// The on-shell counterterm counts the numerators outside the loop once.
+/// The massive line of an on-shell self-energy is found as the one that carries the soft gluon, and
+/// the on-shell counterterm counts the numerators outside the loop once.
 #[test]
-fn on_shell_self_energy_beside_two_vertices_without_lines() -> Result<()> {
+fn on_shell_self_energy_with_dummy_lines() -> Result<()> {
     let [without, with] = on_shell_values(
         include_str!("../../../../tests/resources/graphs/local_os_top_self_energy.dot"),
-        "d [num=5]; e [num=7];",
+        "v1 -> v2 [id=4 particle=H is_dummy=true]; d [num=5]; e [num=7];
+            v1 -> d [id=5 particle=H is_dummy=true num=3];",
+        &[EdgeIndex(2)],
         &[K],
     )?;
-    let expected = Complex::new(35.0 * without.re, 35.0 * without.im);
+    let expected = Complex::new(105.0 * without.re, 105.0 * without.im);
     assert_close(with, expected, 1e-8, "on-shell self-energy");
+    Ok(())
+}
+
+/// An on-shell self-energy of two loops is subtracted as a whole, with or without a dummy line. Its
+/// soft gluon is a loop momentum itself, so that no massive line carries it.
+#[test]
+fn nested_on_shell_self_energy_with_a_dummy_line() -> Result<()> {
+    let [without, with] = on_shell_values(
+        include_str!("../../../../tests/resources/graphs/local_soft_gluon_in_top_self_energy.dot"),
+        "v1 -> v4 [id=7 particle=H is_dummy=true];",
+        &[],
+        &[K, L],
+    )?;
+    assert_close(with, without, 1e-8, "nested on-shell self-energy");
+    Ok(())
+}
+
+#[test]
+fn a_loop_momentum_basis_has_no_dummy_line() -> Result<()> {
+    for dummies in ["", ACROSS, ON_ONE_VERTEX, TO_ANOTHER_VERTEX, CYCLES] {
+        let graph = graph(BUBBLE, dummies)?;
+        let lmb = graph.lmb_with_loop_edges([EdgeIndex(3)].as_slice())?;
+        assert_eq!(lmb.loop_edges.raw, [EdgeIndex(3)], "{dummies}");
+        for (_, edge, data) in graph.iter_edges() {
+            let internal = &lmb.edge_signatures[edge].internal;
+            assert_eq!(
+                internal.iter().any(|sign| sign.is_sign()),
+                edge == EdgeIndex(2) || edge == EdgeIndex(3),
+                "{dummies}: line {edge}, dummy {}",
+                data.data.is_dummy
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_process_counts_no_loop_of_dummy_lines() -> Result<()> {
+    for dummies in ["", ACROSS, ON_ONE_VERTEX, TO_ANOTHER_VERTEX, CYCLES] {
+        let graph = graph(BUBBLE, dummies)?;
+        let model = graph.model.clone();
+        let definition =
+            ProcessDefinition::from_graph_list(&[graph], GenerationType::Amplitude, &model)?;
+        assert_eq!(definition.request.loops().range(), 1..=1, "{dummies}");
+    }
+    Ok(())
+}
+
+#[test]
+fn phase_quenching_does_not_connect_loops_by_a_dummy_line() -> Result<()> {
+    let two = "a -> b [id=0 lmb_id=0]; b -> a [id=1]; c -> d [id=2 lmb_id=1]; d -> c [id=3];";
+    let error = PhaseQuenchedDifference::new(&graph(two, "a -> c [id=4 is_dummy=true];")?)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("found 2 components"), "{error}");
+    PhaseQuenchedDifference::new(&graph(BUBBLE, TO_ANOTHER_VERTEX)?)?;
+    Ok(())
+}
+
+#[test]
+fn cross_sections_refuse_a_dummy_line_between_two_vertices() -> Result<()> {
+    let body = "ext -> a [id=0 is_cut=0]; b -> ext [id=1 is_cut=0];
+        a -> b [id=2 lmb_id=0]; b -> a [id=3];";
+    CrossSection::from_graph_list("without".to_owned(), vec![graph(body, "")?])?;
+    let graph = graph(body, ACROSS)?;
+    let error = CrossSection::from_graph_list("with".to_owned(), vec![graph])
+        .err()
+        .expect("a dummy line between two vertices")
+        .to_string();
+    assert!(
+        error.contains("a dummy line between two vertices"),
+        "{error}"
+    );
     Ok(())
 }

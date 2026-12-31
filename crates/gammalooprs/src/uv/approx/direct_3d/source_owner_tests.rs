@@ -7,7 +7,7 @@ use crate::graph::parse::NumeratorInterface;
 use crate::initialisation::test_initialise;
 use crate::settings::global::OrientationPattern;
 use crate::uv::approx::local_4d::on_shell_forest_tests::{
-    disjoint_quark_fixture, nested_quark_fixture, three_loop_quark_fixture_with,
+    disjoint_quark_fixture, nested_quark_fixture, three_loop_quark_fixture_with, three_loop_whole,
 };
 use crate::uv::approx::local_4d::{Full4dCts, Local4dCts, uv_limit};
 use crate::uv::approx::{OrientationProjection, Rooted};
@@ -346,6 +346,53 @@ fn on_shell_components_leave_out_a_vertex_without_lines() -> Result<()> {
     for (cut, counterterm) in counterterm.iter() {
         assert!(!counterterm.is_zero());
         assert!(!counterterm.contains_symbol(loose), "{cut:?}");
+    }
+    Ok(())
+}
+
+/// `atom` with its summed indices numbered in the order of their names.
+fn with_numbered_dummies(atom: &Atom) -> Atom {
+    let mut names = BTreeSet::new();
+    atom.visitor(&mut |view| {
+        let dummy = matches!(view, AtomView::Fun(f) if f.get_symbol() == GS.dummyaind);
+        if dummy {
+            names.insert(view.to_owned());
+        }
+        !dummy
+    });
+    let number = |(number, name): (usize, &Atom)| {
+        Replacement::new(name.to_pattern(), function!(GS.dummyaind, number))
+    };
+    atom.replace_multiple(names.iter().enumerate().map(number))
+}
+
+/// Beside a dummy line, a component with two of the three loops is a part of the graph, and one with
+/// all loops is the whole graph: for a part, the operation after one on a component inside is refused.
+#[test]
+fn a_dummy_line_is_no_part_of_the_graph_outside_an_on_shell_component() -> Result<()> {
+    test_initialise()?;
+    let counterterm = |extra: &str, all_loops: bool| {
+        let (mut graph, parent, _, root) = three_loop_quark_fixture_with(extra)?;
+        let whole = three_loop_whole(&graph)?;
+        in_direct_3d(&mut graph, |direct, source| {
+            if all_loops {
+                let source = source.branches()?;
+                direct.on_shell_source(&whole, &parent, whole.lmb(), &source, whole.subgraph())
+            } else {
+                (direct.run_local(source, &parent, &root, &parent, &root)?).branches()
+            }
+        })
+    };
+    for all_loops in [false, true] {
+        let without = counterterm("", all_loops)?;
+        let with = counterterm("v_mu -> v_nu [id=10 particle=H is_dummy=true];", all_loops)?;
+        assert_eq!(without.iter().count(), with.iter().count());
+        for ((cut, without), (other_cut, with)) in without.iter().zip(with.iter()) {
+            assert!(!without.is_zero());
+            assert_eq!(cut, other_cut);
+            let equal = with_numbered_dummies(without) == with_numbered_dummies(with);
+            assert!(equal, "all loops: {all_loops}");
+        }
     }
     Ok(())
 }

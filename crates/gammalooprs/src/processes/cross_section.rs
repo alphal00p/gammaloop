@@ -1284,6 +1284,16 @@ impl CrossSection {
     }
 
     fn add_supergraph(&mut self, supergraph: Graph) -> Result<()> {
+        // The loop momentum bases and loop counts of a cross section would include a dummy line.
+        if let Some((_, edge, _)) = supergraph
+            .iter_edges()
+            .find(|(pair, _, data)| pair.is_paired() && data.data.is_dummy)
+        {
+            return Err(eyre!(
+                "graph '{}' has a dummy line between two vertices (edge {edge}), which cross sections do not support",
+                supergraph.name
+            ));
+        }
         if self.external_particles.is_empty() {
             let external_particles = supergraph.get_external_partcles();
             if !external_particles.len().is_multiple_of(2) {

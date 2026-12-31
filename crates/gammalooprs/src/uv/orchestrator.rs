@@ -15,9 +15,9 @@ use three_dimensional_reps::RepresentationMode;
 use vakint::Vakint;
 
 use crate::GammaLoopContext;
-use crate::graph::Graph;
 use crate::graph::cuts::CutSet;
 use crate::graph::edge::EdgeMass;
+use crate::graph::{FeynmanGraph, Graph};
 use crate::model::Model;
 use crate::momentum::sample::LoopIndex;
 use crate::processes::GraphGenerationStats;
@@ -425,9 +425,8 @@ pub(crate) fn validate_local_counterterm_schemes(
     let direct_three_d = matches!(settings.final_integrand, FinalIntegrandDimension::ThreeD)
         && !settings.local_uv_cts_from_expanded_4d_integrands;
 
-    let mut uncut = graph.full_filter();
+    let uncut = graph.integrated_lines();
     let mut has_massive_on_shell_component = false;
-    uncut.subtract_with(&graph.initial_state_cut.left);
     for (cut_index, cut) in cuts.cuts.iter().enumerate() {
         let subgraph = uncut.subtract(&cut.union);
         let spinneys = graph
@@ -660,7 +659,7 @@ pub(crate) fn validate_local_counterterm_schemes(
                 && (loops == 0
                     || (loops > 1
                         && graph.paired_edges(component.filter())
-                            != graph.paired_edges(&graph.full_filter())
+                            != graph.paired_edges(&graph.no_dummy())
                         && !certified_proper_history))
             {
                 return Err(

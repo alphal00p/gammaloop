@@ -177,8 +177,7 @@ impl Wood {
         model: &Model,
         settings: &GenerationSettings,
     ) -> Result<Self> {
-        let mut subgraph = graph.full_filter();
-        subgraph.subtract_with(&graph.initial_state_cut.left);
+        let subgraph = graph.integrated_lines();
         let mut spinneys = Vec::new();
 
         for (cut_index, cut) in cuts.cuts.iter().enumerate() {

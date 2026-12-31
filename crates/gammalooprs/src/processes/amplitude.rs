@@ -1235,7 +1235,7 @@ impl AmplitudeGraph {
             generation_progress::enter_detailed_progress_span("Building Multi-Channeling Channels");
         let os_soft_carrier_edges = uv::on_shell_soft_carrier_edges(
             &self.graph,
-            &self.graph.full_filter(),
+            &self.graph.integrated_lines(),
             model,
             &settings.uv,
         )?;
@@ -2437,7 +2437,7 @@ impl AmplitudeGraph {
             for ((variant_id, variant), expr) in
                 resolved.variants.iter_enumerated().zip(exprs.into_iter())
             {
-                let loop_number = self.graph.n_loops(&self.graph.underlying.full_filter());
+                let loop_number = self.graph.n_loops(&self.graph.integrated_lines());
                 let jacobian_factor =
                     Atom::var(GS.radius_star_left).pow(loop_number as i32 * 3 - 1);
 

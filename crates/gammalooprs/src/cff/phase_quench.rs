@@ -9,7 +9,7 @@ use thiserror::Error;
 use three_dimensional_reps::ThermalDistributionCall;
 use three_dimensional_reps::thermal::{OCCUPATION_FORM, ThermalDistributionCallError};
 
-use crate::graph::Graph;
+use crate::graph::{FeynmanGraph, Graph};
 use crate::model::ParticleIdGammaLoopExt;
 use crate::utils::GS;
 use crate::uv::uv_graph::UVE;
@@ -68,7 +68,7 @@ impl PhaseQuenchedDifference {
     /// couplings); axial and pseudoscalar couplings are accepted unchanged.
     pub(crate) fn new(graph: &Graph) -> Result<Self, PhaseQuenchedDifferenceError> {
         let model = &*graph.model;
-        let components = graph.count_connected_components(&graph.full_filter());
+        let components = graph.count_connected_components(&graph.no_dummy());
         if components != 1 {
             return Err(PhaseQuenchedDifferenceError::DisconnectedGraph { components });
         }

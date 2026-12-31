@@ -1080,6 +1080,13 @@ pub(crate) fn three_loop_quark_fixture_with(
     Ok((oracle.graph, parent, child, root))
 }
 
+/// The on-shell component with all three loops of that graph.
+pub(crate) fn three_loop_whole(graph: &Graph) -> Result<OwnedForestNode> {
+    let mut whole = THREE_LOOP_WHOLE.node(graph)?;
+    whole.topo_order = 3;
+    Ok(whole)
+}
+
 pub(crate) fn disjoint_quark_fixture()
 -> Result<(Graph, OwnedForestNode, OwnedForestNode, OwnedForestNode)> {
     let oracle = ForestOracle::new(include_str!(
