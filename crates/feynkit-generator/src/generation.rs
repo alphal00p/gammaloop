@@ -1240,7 +1240,7 @@ impl<'legs> NumeratorInstantiation<'legs> {
     }
 
     fn edge_color_identity(&self, color: i64) -> Result<Option<Atom>, GenerationError> {
-        let Some(source_representation) = ColorRepresentation::from_ufo(color) else {
+        let Some(representation) = ColorRepresentation::from_ufo(color) else {
             return Ok(None);
         };
         let source = self
@@ -1259,16 +1259,8 @@ impl<'legs> NumeratorInstantiation<'legs> {
             .ok_or_else(|| GenerationError::MissingNumeratorMomentum {
                 owner: self.owner.to_string(),
             })?;
-        let identity = ETS.metric(
-            source_representation
-                .representation()
-                .to_symbolic([self.index(source, 1)?]),
-            source_representation
-                .dual()
-                .representation()
-                .to_symbolic([self.index(sink, 1)?]),
-        );
-        Ok(Some(identity))
+        let [source, sink] = [self.index(source, 1)?, self.index(sink, 1)?];
+        Ok(Some(representation.identity(source, sink)))
     }
 
     fn maximum_local_dummy(&self, atom: &Atom) -> Result<usize, GenerationError> {

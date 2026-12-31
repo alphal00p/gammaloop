@@ -935,7 +935,9 @@ anchor = "pub struct FeynmanDiagram {"
 # No-impact attestation 2026-12-31 (pending owner confirmation): global initialization also
 # registers `symbols::hat_dimension`, so parsing its name first cannot claim it with other
 # attributes. Graph ownership, serialization and fingerprints are unchanged.
-digest = "12f37a87e2348a4d0a654cc5b89257066f21fff7"
+# Reviewed 2026-12-30 (pending owner confirmation): ColorRepresentation comes unchanged from feynkit-amplitude, which
+# still exports it. Graph ownership, validation of a diagram and serialization are unchanged.
+digest = "ccad2018496becdf3abf56ef5e35b180b012bb3c"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"

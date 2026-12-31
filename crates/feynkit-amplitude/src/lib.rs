@@ -9,7 +9,8 @@
 mod color;
 mod spin;
 
-pub use color::{ColorRepresentation, ColorSum, ColorSumError};
+pub use color::{ColorSum, ColorSumError};
+pub use feynkit_graph::ColorRepresentation;
 pub use spin::{AxialReference, SpinSum, SpinSumError};
 
 use feynkit_graph::expressions;

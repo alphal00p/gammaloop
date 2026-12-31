@@ -21,6 +21,7 @@
 
 use linnet::half_edge::subgraph::ModifySubSet;
 mod canonical_form;
+mod color;
 mod compact_dot;
 mod compact_dot_writer;
 mod display;
@@ -42,6 +43,7 @@ pub mod symbols;
 pub mod thresholds;
 mod uv;
 
+pub use color::ColorRepresentation;
 pub use dot::{
     DotAttributes, DotDiagram, DotDialect, DotEntity, DotKey, DotKeyInference, DotKeys,
     DotNumerator, DotSetWriter, DotSpelling, ExplicitFactors,
