@@ -65,6 +65,16 @@ impl PyTensorRule {
 
     /// Construct a checked whole-tensor replacement rule.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import TensorRule
+    /// >>> indexed = A("i", "j")
+    /// >>> rule = TensorRule(indexed, 2 * indexed)
+    /// >>> result = indexed.replace(rule)
+    ///
     /// Parameters
     /// ----------
     /// pattern : TensorExpression, scalar expression, or HeldExpression
@@ -88,16 +98,6 @@ impl PyTensorRule {
     /// -----
     /// Right-hand-side wildcards must be bound by the pattern. Index multiplicity
     /// and external representations must remain valid after substitution.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import TensorRule
-    /// >>> indexed = A("i", "j")
-    /// >>> rule = TensorRule(indexed, 2 * indexed)
-    /// >>> result = indexed.replace(rule)
     #[new]
     #[pyo3(signature = (pattern, rhs, *, cond=None, rhs_cache_size=100))]
     pub(crate) fn new(

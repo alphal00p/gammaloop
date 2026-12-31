@@ -489,7 +489,8 @@ fn projections_translate_fixed_coordinate_vectors() {
     let slash = |space| open(vec![gamma!(compact_basis(2, space))]);
     assert_eq!(declared(&slash(Full)), slash(Bar));
     let mixed = ETS.metric(vector("k", Hat), compact_basis(1, Full));
-    let embedding = MomentumEmbedding::new(&spaces, [vector("k", Full)], &infer(&Atom::one()));
+    let one = infer(&Atom::one());
+    let embedding = MomentumEmbedding::new(&spaces, [vector("k", Full)], &one);
     assert_eq!(embedding.rewrite(mixed.as_view()).unwrap(), Atom::Zero);
 }
 

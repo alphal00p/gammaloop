@@ -2,7 +2,8 @@ use crate::state_metadata::{StateMetadata, StateMetadataReader, StateReadGuard, 
 #[cfg(test)]
 use gammalooprs::integrands::process::EvaluationTarget;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::io::IsTerminal;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, IsTerminal, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -22,6 +23,7 @@ use linnet::half_edge::subgraph::{SuBitGraph, SubGraphLike, SubSetLike};
 use schemars::{schema_for, JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
 use spenso::algebra::complex::Complex;
+use symbolica::state::State as SymbolicaState;
 #[cfg(not(target_os = "linux"))]
 use sysinfo::{get_current_pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use toml::Value as TomlValue;
@@ -1869,8 +1871,23 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // Version 31 stores process layout 6, whose topology rules add the leg_insertions
 // veto (QGRAF's onshell), and keeps version 30's `integrand/format.toml` helper
 // layout tag. States through version 30 require regeneration.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 31;
+// Version 32 stores in each graph parameter builder which model parameters its
+// evaluators accept as complex inputs, including declared-real parameters that
+// were complex at generation, and in each `EvaluatorStack` which residue maps
+// (`reachable_residue_maps`) can be nonzero. Version 32 keeps version 31's
+// `integrand/format.toml` helper layout tag. States through version 31 require
+// regeneration.
+// Version 33 moves to tensor archive v5, which retires the
+// `idenso::cooked_dimension_v1_*` encodings of representation dimensions and
+// persists native `Dimension::Expr` and `Dimension::Slice` slots, keeping
+// version 32's `integrand/format.toml` helper layout tag. States through
+// version 32 can hold encoded dimensions, which would load as opaque symbols,
+// and require regeneration.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 33;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
+/// Buffer size for reading and writing `symbolica_state.bin`: Symbolica's state
+/// (de)serialisation issues many small reads and writes.
+const SYMBOLICA_STATE_IO_BUFFER_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -2016,14 +2033,14 @@ fn load_state_manifest(save_path: &Path) -> Result<StateManifest> {
 fn save_state_manifest(save_path: &Path) -> Result<()> {
     // Symbolica exports the entire symbol registry, including couplings removed from the
     // active model by restrictions. Its archive cannot serialize their print callbacks.
-    let mut ufo_print_symbols: Vec<_> = symbolica::state::State::symbol_iter()
+    let mut ufo_print_symbols: Vec<_> = SymbolicaState::symbol_iter()
         .filter(|(symbol, _)| {
             symbol.get_namespace() == "UFO" && symbol.get_print_function().is_some()
         })
         .map(|(symbol, _)| symbol.get_stripped_name().to_owned())
         .collect();
     ufo_print_symbols.sort_unstable();
-    let mut linnet_subgraph_print_labels: Vec<_> = symbolica::state::State::symbol_iter()
+    let mut linnet_subgraph_print_labels: Vec<_> = SymbolicaState::symbol_iter()
         .filter(|(symbol, _)| {
             symbol.get_namespace() == "linnet" && symbol.get_print_function().is_some()
         })
@@ -2342,14 +2359,7 @@ impl State {
                     integrand.get_settings(),
                 )?;
                 integrand
-                    .graphs()
-                    .into_iter()
-                    .try_for_each(|graph| {
-                        graph
-                            .param_builder
-                            .ensure_model_values(&effective)
-                            .wrap_err_with(|| format!("graph '{}'", graph.name))
-                    })
+                    .ensure_model_values(&effective)
                     .wrap_err_with(|| {
                         format!("integrand '{name}' of process '{folder}' cannot use the new model")
                     })?;
@@ -4020,11 +4030,23 @@ impl State {
                 model.default_param_card()
             };
 
-            let symbolica_state = symbolica::state::State::import(
-                &mut fs::File::open(save_path.join("symbolica_state.bin"))
-                    .context("Trying to open symbolica state binary")?,
-                None,
-            )?;
+            let symbolica_state_path = save_path.join("symbolica_state.bin");
+            let mut state_reader = BufReader::with_capacity(
+                SYMBOLICA_STATE_IO_BUFFER_BYTES,
+                File::open(&symbolica_state_path).with_context(|| {
+                    format!(
+                        "Trying to open Symbolica state file {}",
+                        symbolica_state_path.display()
+                    )
+                })?,
+            );
+            let symbolica_state =
+                SymbolicaState::import(&mut state_reader, None).with_context(|| {
+                    format!(
+                        "Trying to import Symbolica state file {}",
+                        symbolica_state_path.display()
+                    )
+                })?;
 
             // Every decoded graph binds to this one shared model.
             let model = Arc::new(model);
@@ -4184,11 +4206,27 @@ impl State {
         let metadata = StateMetadata::capture(self, CURRENT_STATE_MANIFEST_VERSION)?;
         publication.start_mutation()?;
 
-        let mut state_file =
-        // info!("Hi");
-            fs::File::create(selected_root_folder.join("symbolica_state.bin"))?;
-
-        symbolica::state::State::export(&mut state_file)?;
+        {
+            let symbolica_state_path = selected_root_folder.join("symbolica_state.bin");
+            let mut state_file = BufWriter::with_capacity(
+                SYMBOLICA_STATE_IO_BUFFER_BYTES,
+                File::create(&symbolica_state_path).with_context(|| {
+                    format!(
+                        "Trying to create Symbolica state file {}",
+                        symbolica_state_path.display()
+                    )
+                })?,
+            );
+            // Late write errors such as a full disk may only surface in the flush.
+            SymbolicaState::export(&mut state_file)
+                .and_then(|()| state_file.flush())
+                .with_context(|| {
+                    format!(
+                        "Trying to write Symbolica state file {}",
+                        symbolica_state_path.display()
+                    )
+                })?;
+        }
         self.process_list
             .save(&selected_root_folder, override_state_file)?;
         self.save_generation_summaries(&selected_root_folder)?;
@@ -4446,7 +4484,7 @@ mod tests {
         let manifest = load_state_manifest(temp.path()).unwrap();
         // The load guard accepts only the current constant; pin its value so a
         // layout bump must revisit this replay fixture.
-        assert_eq!(manifest.version, 31);
+        assert_eq!(manifest.version, 33);
         assert!(manifest
             .ufo_print_symbols
             .contains(&"orphan_ufo_printer".to_owned()));
@@ -6900,6 +6938,81 @@ helicities = [0, 0]
             &evaluate_first_sample(&mut loaded, "overlaid")?,
             &overlaid_after
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn saved_integrand_keeps_its_generated_complex_inputs() -> Result<()> {
+        let _guard = crate::LOG_TEST_MUTEX
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        test_initialise()?;
+        let runtime: RuntimeSettings = toml::from_str(
+            r#"
+[kinematics]
+e_cm = 2.0
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[0.5, 0.2, 0.3, 0.1], "dependent"]
+helicities = [0, 0]
+"#,
+        )?;
+        // The model declares `lam` real; its generation value may still be complex.
+        let real = Complex::new_re(F(2.0));
+        let complex = Complex::new(F(0.5), F(0.75));
+        let lam = UFOSymbol::from("lam");
+        let set_lam = |state: &mut State, value: Complex<F<f64>>| {
+            let mut card = state.model_parameters.clone();
+            card.insert(lam, value);
+            state.replace_model(state.model.clone(), card)
+        };
+        for generated in [complex, real] {
+            let temp = tempdir()?;
+            let mut state = State::new_test();
+            state.model = load_generic_model("scalars");
+            state.model_parameters = state.model.default_param_card();
+            set_lam(&mut state, generated)?;
+            let graphs = Graph::from_dot(
+                &include_str!("../../../tests/resources/graphs/scalar_bubble.dot").replacen(
+                    r#"num = "1";"#,
+                    r#"num = "UFO::lam";"#,
+                    1,
+                ),
+                &state.model,
+            )?;
+            import_into(&mut state, graphs, "scalar_bubble", "default")?;
+            state.generate_integrands(&cheap_generation_settings(false)?, (&runtime).into())?;
+            let at_generation = evaluate_first_sample(&mut state, "default")?;
+
+            set_lam(&mut state, real)?;
+            let at_real = evaluate_first_sample(&mut state, "default")?;
+            let folder = temp.path().join("state");
+            state.save(&folder, true, false)?;
+            let mut loaded = State::load(folder, None, None)?;
+            loaded.activate_loaded_integrand_backends(false)?;
+            assert!(close(
+                &evaluate_first_sample(&mut loaded, "default")?,
+                &at_real
+            ));
+
+            let restored = set_lam(&mut loaded, complex);
+            if generated == complex {
+                restored?;
+                assert!(!close(&at_generation, &at_real));
+                assert!(close(
+                    &evaluate_first_sample(&mut loaded, "default")?,
+                    &at_generation
+                ));
+            } else {
+                let error = format!("{:?}", restored.unwrap_err());
+                assert!(error.contains("Regenerate the state"), "{error}");
+                assert!(close(
+                    &evaluate_first_sample(&mut loaded, "default")?,
+                    &at_real
+                ));
+            }
+        }
         Ok(())
     }
 

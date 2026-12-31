@@ -1,9 +1,11 @@
-//! Typed stub overloads that share one docstring with their runtime method.
+//! Typed stub methods and overloads that share one docstring with their runtime method.
 //!
 //! `gen_methods_from_python!` needs the overload signatures and docstrings as one literal per
 //! class. The request classes share their methods, and several methods return a different
 //! class depending on a literal argument, so these macros build the overload metadata from
-//! the same docstring macros the runtime methods use.
+//! the same docstring macros the runtime methods use. The derived stubs read only literal
+//! docstrings, so a method whose docstring is composed from the shared parameter entries of
+//! `parameter_docs.rs` registers its single stub signature here too.
 
 use pyo3_stub_gen::{PyStubType, TypeInfo};
 
@@ -56,9 +58,12 @@ macro_rules! stub_param {
     };
 }
 
-/// One instance-method overload returning `$ret`.
-macro_rules! stub_overload {
+/// One instance method returning `$ret`, the only stub signature of its name.
+macro_rules! stub_method {
     ($name:literal, $doc:expr, $ret:ty, $parameters:expr $(,)?) => {
+        stub_method!(@overload false, $name, $doc, $ret, $parameters)
+    };
+    (@overload $overload:literal, $name:literal, $doc:expr, $ret:ty, $parameters:expr) => {
         ::pyo3_stub_gen::type_info::MethodInfo {
             name: $name,
             parameters: $parameters,
@@ -68,8 +73,15 @@ macro_rules! stub_overload {
             is_async: false,
             deprecated: None,
             type_ignored: None,
-            is_overload: true,
+            is_overload: $overload,
         }
+    };
+}
+
+/// One instance-method overload returning `$ret`.
+macro_rules! stub_overload {
+    ($name:literal, $doc:expr, $ret:ty, $parameters:expr $(,)?) => {
+        stub_method!(@overload true, $name, $doc, $ret, $parameters)
     };
 }
 

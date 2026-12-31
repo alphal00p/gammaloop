@@ -509,9 +509,7 @@ impl PyDiagramEdge {
                 .expr
                 .as_view()
                 .try_into()
-                .map_err(|_| {
-                    PyTypeError::new_err("dimension must be a positive integer or a symbol")
-                })?,
+                .map_err(error::dimension_argument)?,
             None => feynkit_graph::symbols::dimension().into(),
         };
         let symbols = PropagatorSymbols {
@@ -2469,7 +2467,7 @@ struct DiagramSelection {
     isolated: BTreeSet<usize>,
 }
 
-/// A particle-line endpoint using the diagram's native half-edge numbering.
+/// A particle-line endpoint identified by its half-edge index in the diagram.
 ///
 /// Examples
 /// --------
@@ -2488,7 +2486,7 @@ struct DiagramSelection {
 )]
 #[derive(Clone)]
 pub struct PyDiagramHalfEdge {
-    /// Native half-edge ID, also used in symbolic hedge annotations.
+    /// Half-edge ID, also used in symbolic hedge annotations.
     ///
     /// Examples
     /// --------
@@ -2603,7 +2601,7 @@ impl PyCutPartition {
     }
 }
 
-/// A native DFS or BFS result retaining the immutable physics diagram.
+/// The result of a depth-first (DFS) or breadth-first (BFS) traversal, together with the diagram it traversed.
 ///
 /// Examples
 /// --------
@@ -2793,7 +2791,7 @@ impl PyTraversalTree {
     /// Parameters
     /// ----------
     /// half_edge : int
-    ///     Native diagram half-edge ID whose endpoints are in this traversal.
+    ///     Diagram half-edge ID whose endpoints are in this traversal.
     fn fundamental_cycle(
         &self,
         py: Python<'_>,
@@ -3181,7 +3179,7 @@ impl PyFeynmanDiagram {
 #[spenso_macros::track_usage(crate::record_usage)]
 #[pymethods]
 impl PyFeynmanDiagram {
-    /// Select graph elements using native diagram IDs or an existing physics region.
+    /// Select graph elements by diagram ID or from an existing physics region.
     /// Nested selections intersect this region and retain its immutable original diagram.
     ///
     /// Examples
@@ -3201,7 +3199,7 @@ impl PyFeynmanDiagram {
     /// edges : list[int] or None, optional
     ///     Diagram edge IDs to include.
     /// half_edges : list[int] or None, optional
-    ///     Native diagram half-edge IDs to include.
+    ///     Diagram half-edge IDs to include.
     #[pyo3(signature = (selection=None, *, nodes=None, edges=None, half_edges=None))]
     fn subgraph(
         &self,
@@ -3537,7 +3535,7 @@ impl PyFeynmanDiagram {
     /// root : int
     ///     Diagram vertex ID at which traversal starts.
     /// include : int or None, optional
-    ///     Native diagram half-edge ID to prioritize at the root.
+    ///     Diagram half-edge ID to prioritize at the root.
     #[pyo3(signature = (root, *, include=None))]
     fn depth_first_traverse(
         &self,
@@ -3560,7 +3558,7 @@ impl PyFeynmanDiagram {
     /// root : int
     ///     Diagram vertex ID at which traversal starts.
     /// include : int or None, optional
-    ///     Native diagram half-edge ID to prioritize at the root.
+    ///     Diagram half-edge ID to prioritize at the root.
     #[pyo3(signature = (root, *, include=None))]
     fn breadth_first_traverse(
         &self,
@@ -3727,7 +3725,7 @@ impl PyFeynmanDiagram {
     /// Return the diagram-wide multiplicative factor as Symbolica source text.
     ///
     /// This string form is useful for serialization. For algebra or notebook
-    /// display, prefer ``overall_factor_expression()`` so Symbolica's native
+    /// display, prefer ``overall_factor_expression()`` so Symbolica's
     /// rich formatting is preserved.
     ///
     /// Examples
@@ -3840,9 +3838,11 @@ impl PyFeynmanDiagram {
         let denominator = match dimension {
             Some(dimension) => {
                 let dimension = dimension.to_expression();
-                let dimension = dimension.expr.as_view().try_into().map_err(|_| {
-                    PyTypeError::new_err("dimension must be a positive integer or a symbol")
-                })?;
+                let dimension = dimension
+                    .expr
+                    .as_view()
+                    .try_into()
+                    .map_err(error::dimension_argument)?;
                 self.inner
                     .denominator_of_in_dimension(&selected, &powers, dimension)
             }
@@ -4253,7 +4253,7 @@ impl PyFeynmanDiagram {
 
     /// Reduce the finalized numerator and projector with a tensor reducer.
     ///
-    /// The result is a native Symbolica expression using ``spenso::dot`` and
+    /// The result is a Symbolica ``Expression`` using ``spenso::dot`` and
     /// ``spenso::g``. For a fully projected vacuum numerator, all Lorentz
     /// indices disappear and only scalar invariants remain. Residual free
     /// projector indices are preserved as metric tensors; use
@@ -4644,7 +4644,7 @@ impl PyFeynmanDiagram {
             .collect()
     }
 
-    /// Return diagram half-edges with native diagram IDs and physics edge objects.
+    /// Return diagram half-edges with their IDs and physics edge objects.
     ///
     /// Examples
     /// --------
@@ -4897,10 +4897,12 @@ impl PyFeynmanDiagram {
 
     /// Prepare a browser-measured view using the shared physics renderer.
     ///
-    /// The notebook browser measures MathML labels and titles, then Rust draws
+    /// The notebook browser measures MathML labels and titles before rendering
     /// graph geometry. ``LayoutSettings(impred_labels=True)`` refines the layout
-    /// around those measurements. Scripts must supply measurements or explicitly
-    /// select a browser with ``drawing.measured(browser="chromium")`` before export.
+    /// around those measurements. Outside a notebook, ``to_svg()`` and ``save()``
+    /// use Typst outlines (when installed) or estimated label sizes; pass
+    /// ``drawing.measured(browser="chromium")`` or explicit measurements for
+    /// browser-measured output.
     ///
     /// Examples
     /// --------
@@ -5264,7 +5266,7 @@ impl PyFeynmanDiagram {
         Ok(PyDiagramGallery { inner: gallery })
     }
 
-    /// Export a self-contained interactive HTML gallery string (shorthand for ``gallery(...).to_html()``).
+    /// Export a self-contained interactive HTML gallery string.
     ///
     /// Examples
     /// --------
@@ -5428,8 +5430,8 @@ impl PyFeynmanDiagram {
         Ok(PyDiagramGallery { inner: gallery })
     }
 
-    /// Start an interactive, crossing-free live `linnet::ImpredLayoutSession`
-    /// stream bound to this diagram's geometry.
+    /// Start an interactive, crossing-free live ImPrEd layout stream
+    /// bound to this diagram's geometry.
     ///
     /// Returns an `ImpredStream` with `.frame()`, `.step(iterations=1)`,
     /// `.set_drag(node, x, y)`, `.clear_drag()`, `.set_pinned(node, pinned)`,
@@ -5595,7 +5597,7 @@ impl PyFeynmanDiagram {
     }
 }
 
-/// A physics region retaining its immutable original Feynman diagram.
+/// A selected region (subgraph) within a ``FeynmanDiagram``.
 ///
 /// Construct with ``diagram.subgraph(...)`` or ``diagram.filter(...)``. Inherited
 /// physics operations use this selection, with original edge IDs and momentum
@@ -5637,7 +5639,7 @@ impl PySubgraph {
         slf.into_super().whole()
     }
 
-    /// Materialize an independent diagram with dangling legs at the region boundary.
+    /// Extract this selected region as an independent ``FeynmanDiagram`` with external legs along its boundary.
     ///
     /// Complete interaction crowns are retained. Only selected internal pairs stay
     /// paired; remaining incident halves become boundary legs. Proper regions get
@@ -5667,7 +5669,7 @@ impl PySubgraph {
             .map_err(error::diagram)
     }
 
-    /// Return native diagram half-edge IDs of this region.
+    /// Return the diagram half-edge IDs in this region.
     ///
     /// Examples
     /// --------
@@ -6380,7 +6382,7 @@ impl PyDiagramImpredStream {
         frame_to_py_dict(py, self.inner.frame())
     }
 
-    /// Advance the live `linnet::ImpredLayoutSession` by `iterations` crossing-free steps.
+    /// Advance the live ImPrEd layout solver by `iterations` crossing-free steps.
     ///
     /// Examples
     /// --------

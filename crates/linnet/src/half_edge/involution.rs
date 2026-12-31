@@ -153,9 +153,12 @@ impl HedgeData<DotHedgeEnd> {
 
 #[allow(clippy::too_many_arguments)]
 impl<H> HedgePairWithData<H> {
+    /// Writes a dangling edge, its missing endpoint an invisible node named
+    /// `{external}{edge_id}`.
     pub fn identity_dot_io<W: std::io::Write>(
         writer: &mut W,
         edge_id: EdgeIndex,
+        external: &str,
         hedge: HedgeData<DotHedgeEnd>,
         map: impl Fn(NodeIndex) -> String,
         attr: &GVEdgeAttrs,
@@ -165,18 +168,18 @@ impl<H> HedgePairWithData<H> {
         //we interpret this node as the hidden one. so the flow is reversed.
         match flow {
             Flow::Sink => {
-                writeln!(writer, "\text{edge_id}\t [style=invis];",)?;
+                writeln!(writer, "\t{external}{edge_id}\t [style=invis];")?;
                 write!(
                     writer,
-                    "\text{edge_id}\t-> {}\t [",
+                    "\t{external}{edge_id}\t-> {}\t [",
                     hedge.dot_node_map(&map)
                 )?;
             }
             Flow::Source => {
-                writeln!(writer, "\text{edge_id}\t [style=invis];")?;
+                writeln!(writer, "\t{external}{edge_id}\t [style=invis];")?;
                 write!(
                     writer,
-                    "\t{}\t-> ext{edge_id}\t [",
+                    "\t{}\t-> {external}{edge_id}\t [",
                     hedge.dot_node_map(&map)
                 )?;
             }
@@ -201,9 +204,12 @@ impl<H> HedgePairWithData<H> {
         Ok(())
     }
 
+    /// Writes a dangling edge, its missing endpoint an invisible node named
+    /// `{external}{edge_id}`.
     pub fn identity_dot_fmt<W: std::fmt::Write>(
         writer: &mut W,
         edge_id: EdgeIndex,
+        external: &str,
         hedge: HedgeData<DotHedgeEnd>,
         map: impl Fn(NodeIndex) -> String,
         attr: &GVEdgeAttrs,
@@ -213,12 +219,12 @@ impl<H> HedgePairWithData<H> {
         //we interpret this node as the hidden one. so the flow is reversed.
         let estr = match flow {
             Flow::Sink => {
-                write!(writer, "\next{}\t [style=invis];", edge_id.0)?;
-                format!("ext{}\t-> {}", edge_id.0, hedge.dot_node_map(&map))
+                write!(writer, "\n{external}{}\t [style=invis];", edge_id.0)?;
+                format!("{external}{}\t-> {}", edge_id.0, hedge.dot_node_map(&map))
             }
             Flow::Source => {
-                write!(writer, "\next{}\t [style=invis];", edge_id.0)?;
-                format!("{}\t-> ext{}", hedge.dot_node_map(&map), edge_id.0,)
+                write!(writer, "\n{external}{}\t [style=invis];", edge_id.0)?;
+                format!("{}\t-> {external}{}", hedge.dot_node_map(&map), edge_id.0)
             }
         };
 
@@ -327,6 +333,7 @@ impl<H> HedgePairWithData<&H> {
             writer,
             graph,
             eid,
+            "ext",
             labeler,
             |_| None,
             ider,
@@ -336,13 +343,15 @@ impl<H> HedgePairWithData<&H> {
     }
 
     /// [`Self::dot_fmt`], writing after each half-edge the compass point that
-    /// `compass` gives it, as in the example on [`DotHedgeEnd`].
+    /// `compass` gives it, as in the example on [`DotHedgeEnd`], and naming the
+    /// missing endpoint of a dangling edge `{external}{eid}`.
     #[allow(clippy::too_many_arguments)]
     pub fn dot_fmt_with_compass<W: std::fmt::Write, E, V, N: Topology>(
         &self,
         writer: &mut W,
         graph: &HedgeGraph<E, V, H, N>,
         eid: EdgeIndex,
+        external: &str,
         labeler: impl Fn(&H) -> Option<String>,
         compass: impl Fn(&H) -> Option<CompassPt>,
         ider: impl Fn(NodeIndex) -> String,
@@ -358,6 +367,7 @@ impl<H> HedgePairWithData<&H> {
             } => Self::identity_dot_fmt(
                 writer,
                 eid,
+                external,
                 graph
                     .node_id(*hedge)
                     .add_data(DotHedgeEnd {
@@ -447,6 +457,7 @@ impl<H> HedgePairWithData<&H> {
             writer,
             graph,
             eid,
+            "ext",
             labeler,
             |_| None,
             ider,
@@ -456,13 +467,15 @@ impl<H> HedgePairWithData<&H> {
     }
 
     /// [`Self::dot_io`], writing after each half-edge the compass point that
-    /// `compass` gives it, as in the example on [`DotHedgeEnd`].
+    /// `compass` gives it, as in the example on [`DotHedgeEnd`], and naming the
+    /// missing endpoint of a dangling edge `{external}{eid}`.
     #[allow(clippy::too_many_arguments)]
     pub fn dot_io_with_compass<W: std::io::Write, E, V, N: Topology>(
         &self,
         writer: &mut W,
         graph: &HedgeGraph<E, V, H, N>,
         eid: EdgeIndex,
+        external: &str,
         labeler: impl Fn(&H) -> Option<String>,
         compass: impl Fn(&H) -> Option<CompassPt>,
         ider: impl Fn(NodeIndex) -> String,
@@ -478,6 +491,7 @@ impl<H> HedgePairWithData<&H> {
             } => Self::identity_dot_io(
                 writer,
                 eid,
+                external,
                 graph
                     .node_id(*hedge)
                     .add_data(DotHedgeEnd {

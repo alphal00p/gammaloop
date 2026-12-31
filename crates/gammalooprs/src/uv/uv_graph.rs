@@ -1,4 +1,6 @@
 use feynkit_graph::DOD;
+use feynkit_graph::expressions::{GraphExpressions, PropagatorSymbols};
+use std::convert::Infallible;
 use std::{cell::RefCell, collections::BTreeSet, ops::Deref};
 
 use ahash::{AHashMap, AHashSet};
@@ -306,7 +308,11 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         Self: AsRef<HedgeGraph<E, V, H>>,
         S: SubGraphLike<Base = SuBitGraph> + SubSetOps,
     {
-        self.compute_dod(subgraph) - 3 * self.n_loops(subgraph) as i32
+        i32::try_from(self.n_loops(subgraph))
+            .ok()
+            .and_then(|loops| loops.checked_mul(3))
+            .and_then(|shift| self.compute_dod(subgraph).checked_sub(shift))
+            .expect("loop-energy degree of divergence overflowed i32")
     }
 
     fn local_dod<S: SubGraphLike>(&self, subgraph: &S) -> i32;
@@ -387,32 +393,48 @@ impl Graph {
         if numerator.is_zero() {
             return Ok(());
         }
-        let mut failures = self
-            .all_cycle_unions(domain)
-            .into_iter()
-            .filter(|cycle| !cycle.is_empty())
-            .filter_map(|cycle| {
-                let loop_count = self.n_loops(&cycle.filter);
-                // `compute_dod` deliberately covers only the edge and vertex
-                // rules used by UV classification. Source convergence instead
-                // sees the complete factorized production numerator, including
-                // graph-global factors and momentum dependence stored outside
-                // this cycle. The production helper excludes initial-cut
-                // factors without changing UV DOD semantics or expanding the
-                // numerator.
-                let lmb = self.lmb_of(&cycle.filter);
-                let integrand = &numerator / self.denominator(&cycle.filter, &self.model, |_| 1);
-                let four_d_dod = self
-                    .uv_rescaled(cycle.filter.included(), loop_count, &lmb, &lmb, &integrand)
-                    .trailing_exponent(GS.rescale)
-                    .expect("UV momentum power counting failed");
-                // The rescaled source already contains the four-dimensional
-                // loop measure; retain one energy measure per loop instead.
-                let energy_dod = four_d_dod - 3 * loop_count as i32;
-                (energy_dod >= 0)
-                    .then(|| (cycle.string_label(), loop_count, four_d_dod, energy_dod))
-            })
-            .collect::<Vec<_>>();
+        let mut failures = Vec::new();
+        for cycle in self.all_cycle_unions(domain) {
+            if cycle.is_empty() {
+                continue;
+            }
+            let loop_count = self.n_loops(&cycle.filter);
+            // `compute_dod` deliberately covers only the edge and vertex
+            // rules used by UV classification. Source convergence instead
+            // sees the complete factorized production numerator, including
+            // graph-global factors and momentum dependence stored outside
+            // this cycle. The production helper excludes initial-cut
+            // factors without changing UV DOD semantics or expanding the
+            // numerator.
+            let lmb = self.lmb_of(&cycle.filter);
+            let integrand = &numerator / self.denominator(&cycle.filter, &self.model, |_| 1);
+            let label = cycle.string_label();
+            let four_d_dod = self
+                .uv_rescaled(cycle.filter.included(), loop_count, &lmb, &lmb, &integrand)
+                .trailing_exponent(GS.rescale)
+                .map_err(|error| {
+                    eyre!(
+                        "graph `{}`: UV momentum power counting of cycle {label} failed: {error}",
+                        self.name,
+                    )
+                })?;
+            // The rescaled source already contains the four-dimensional
+            // loop measure; retain one energy measure per loop instead.
+            let energy_dod = i32::try_from(loop_count)
+                .ok()
+                .and_then(|loops| loops.checked_mul(3))
+                .and_then(|energy_shift| four_d_dod.checked_sub(energy_shift))
+                .ok_or_else(|| {
+                    eyre!(
+                        "graph `{}`: loop-energy degree of cycle {label} overflowed i32 \
+                         (DOD_4D={four_d_dod}, L={loop_count})",
+                        self.name,
+                    )
+                })?;
+            if energy_dod >= 0 {
+                failures.push((label, loop_count, four_d_dod, energy_dod));
+            }
+        }
         failures.sort();
 
         if failures.is_empty() {
@@ -430,6 +452,125 @@ impl Graph {
             "graph `{}` contains a loop-energy nonconvergent integral ({details}); expected DOD_E < 0 for every cycle union",
             self.name,
         ))
+    }
+
+    /// The loop-momentum basis, loop count and scalar `d`-dimensional
+    /// numerator from which the UV degree of `subgraph` is counted.
+    fn power_counting_numerator<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+        &self,
+        subgraph: &S,
+    ) -> (LoopMomentumBasis, usize, Atom) {
+        let lmb = self.lmb_of(subgraph);
+        let empty = self.underlying.empty_subgraph();
+        let mut numerator = self
+            .numerator(subgraph, &empty)
+            .expect("graph numerator must have a valid tensor interface");
+        numerator.state.expr =
+            numerator.state.expr.undo_shorthands().expect(
+                "UV power-counting shorthand materialization must preserve tensor interfaces",
+            );
+        let numerator = numerator
+            .to_d_dim(GS.dim)
+            .expect("UV power-counting dimension conversion must preserve tensor interfaces")
+            .get_single_atom()
+            .expect("UV power-counting numerator must reduce to a single scalar atom");
+        (lmb, self.n_loops(subgraph), numerator)
+    }
+
+    /// Both UV power-counting routes of `subgraph`: the numerator-only degree,
+    /// if it applies, and the degree with the explicit denominator.
+    #[cfg(test)]
+    fn compute_dod_routes<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+        &self,
+        subgraph: &S,
+    ) -> (Option<i32>, i32) {
+        let (lmb, n_loops, numerator) = self.power_counting_numerator(subgraph);
+        (
+            self.numerator_only_dod(subgraph, n_loops, &lmb, &numerator),
+            self.explicit_denominator_dod(subgraph, n_loops, &lmb, numerator),
+        )
+    }
+
+    /// UV degree of `subgraph` counted on its numerator alone, without
+    /// building the power-counting denominator.
+    ///
+    /// [`Self::uv_rescaled`] is a local substitution, so the rescaled
+    /// integrand factorizes into the rescaled numerator times one rescaled
+    /// factor per paired edge. Each zero-mass power-counting denominator
+    /// `den(e, Q, 0, Q^2)` becomes `den'/t^2` with `den'` regular and nonzero
+    /// at `t = 0` (its propagator argument has the constant `Q_hard^2 -
+    /// mUV^2` or `-mUV^2`), so each paired edge lowers the degree by exactly
+    /// 2, whether or not the edge carries loop momentum. A numerator that
+    /// vanishes identically has degree 0, like `0 / denominator`.
+    ///
+    /// Returns `None` if the numerator contains `GS.den` itself, which may
+    /// cancel against the power-counting denominator, if power counting the
+    /// rescaled numerator fails, or if the degree overflows;
+    /// [`Self::explicit_denominator_dod`] then decides. In particular, the
+    /// numerator degree may exceed `i32::MAX` while the full degree, lowered
+    /// by the denominator, still fits.
+    fn numerator_only_dod<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+        &self,
+        subgraph: &S,
+        n_loops: usize,
+        lmb: &LoopMomentumBasis,
+        numerator: &Atom,
+    ) -> Option<i32> {
+        if numerator.contains_symbol(GS.den) {
+            return None;
+        }
+        if numerator.is_zero() {
+            return Some(0);
+        }
+        let Some(numerator_dod) = self
+            .uv_rescaled(subgraph.included(), n_loops, lmb, lmb, numerator)
+            .leading_scaling(GS.rescale)
+            .ok()?
+        else {
+            return Some(0);
+        };
+        let paired_edges = self
+            .underlying
+            .iter_edges_of(subgraph)
+            .filter(|(pair, _, _)| pair.is_paired())
+            .count();
+        let denominator_dod = i32::try_from(paired_edges).ok()?.checked_mul(2)?;
+        numerator_dod.checked_sub(denominator_dod)
+    }
+
+    /// One zero-mass propagator denominator per paired edge of `subgraph`.
+    ///
+    /// Mass terms do not affect the leading UV degree. Building the power-
+    /// counting denominator with zero masses keeps this structural query
+    /// independent of model resolution while the physical denominator
+    /// remains explicitly model-aware.
+    fn power_counting_denominator<S: SubGraphLike>(&self, subgraph: &S) -> Atom {
+        let symbols = PropagatorSymbols {
+            momentum: GS.emr_mom,
+            denominator: GS.den,
+        };
+        let mut denominator = Atom::one();
+        for (pair, edge_id, _) in self.underlying.iter_edges_of(subgraph) {
+            if pair.is_paired() {
+                denominator *= symbols.denominator(edge_id, &Atom::Zero, GS.dim);
+            }
+        }
+        denominator
+    }
+
+    /// UV degree from the series of the complete rescaled integrand, with the
+    /// explicit [`Graph::power_counting_denominator`].
+    fn explicit_denominator_dod<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+        &self,
+        subgraph: &S,
+        n_loops: usize,
+        lmb: &LoopMomentumBasis,
+        numerator: Atom,
+    ) -> i32 {
+        let integrand = numerator / self.power_counting_denominator(subgraph);
+        self.uv_rescaled(subgraph.included(), n_loops, lmb, lmb, &integrand)
+            .trailing_exponent(GS.rescale)
+            .expect("UV momentum power counting failed")
     }
 }
 
@@ -481,15 +622,15 @@ impl UltravioletGraph for Graph {
         model: &Model,
         edge_powers: T,
     ) -> Atom {
-        let symbols = feynkit_graph::expressions::PropagatorSymbols {
+        let symbols = PropagatorSymbols {
             momentum: GS.emr_mom,
             denominator: GS.den,
         };
-        let result = feynkit_graph::expressions::GraphExpressions::denominator_of(
+        let result = GraphExpressions::denominator_of(
             &self.underlying,
             subgraph,
             |edge_id, edge| {
-                Ok::<_, std::convert::Infallible>(symbols.denominator(
+                Ok::<_, Infallible>(symbols.denominator(
                     edge_id,
                     &edge.mass_atom(model).pow(2),
                     GS.dim,
@@ -513,40 +654,25 @@ impl UltravioletGraph for Graph {
         num.fill_in_reduced(self, subgraph, without)
     }
 
+    /// Counts the degree on the numerator alone
+    /// (`Graph::numerator_only_dod`) and builds the explicit denominator
+    /// (`Graph::explicit_denominator_dod`) only when that does not apply.
+    /// Test builds compute both degrees whenever the numerator-only degree
+    /// applies, and assert that they agree.
     fn compute_dod<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(&self, subgraph: &S) -> i32 {
-        let lmb = self.lmb_of(subgraph);
-        let empty = self.underlying.empty_subgraph();
-        // Mass terms do not affect the leading UV degree. Building the power-
-        // counting denominator with zero masses keeps this structural query
-        // independent of model resolution while the physical denominator
-        // remains explicitly model-aware.
-        let mut denominator = Atom::one();
-        for (pair, edge_id, _) in self.underlying.iter_edges_of(subgraph) {
-            if pair.is_paired() {
-                denominator *= feynkit_graph::expressions::PropagatorSymbols {
-                    momentum: GS.emr_mom,
-                    denominator: GS.den,
-                }
-                .denominator(edge_id, &Atom::Zero, GS.dim);
-            }
-        }
-        let mut numerator = self
-            .numerator(subgraph, &empty)
-            .expect("graph numerator must have a valid tensor interface");
-        numerator.state.expr =
-            numerator.state.expr.undo_shorthands().expect(
-                "UV power-counting shorthand materialization must preserve tensor interfaces",
+        let (lmb, n_loops, numerator) = self.power_counting_numerator(subgraph);
+        let numerator_only = self.numerator_only_dod(subgraph, n_loops, &lmb, &numerator);
+        #[cfg(test)]
+        if let Some(numerator_only) = numerator_only {
+            let explicit = self.explicit_denominator_dod(subgraph, n_loops, &lmb, numerator);
+            assert_eq!(
+                numerator_only, explicit,
+                "numerator-only and explicit-denominator UV power counting disagree"
             );
-        let integrand = numerator
-            .to_d_dim(GS.dim)
-            .expect("UV power-counting dimension conversion must preserve tensor interfaces")
-            .get_single_atom()
-            .unwrap()
-            / denominator;
-        let nloops: usize = self.n_loops(subgraph);
-        self.uv_rescaled(subgraph.included(), nloops, &lmb, &lmb, &integrand)
-            .trailing_exponent(GS.rescale)
-            .expect("UV momentum power counting failed")
+            return numerator_only;
+        }
+        numerator_only
+            .unwrap_or_else(|| self.explicit_denominator_dod(subgraph, n_loops, &lmb, numerator))
     }
 
     fn local_dod<S: SubGraphLike>(&self, subgraph: &S) -> i32 {
@@ -571,6 +697,314 @@ pub trait UVE {
     fn is_massive(&self, model: &crate::model::Model) -> bool;
     fn is_fermion(&self, model: &Model) -> bool;
     fn chemical_potential_atom(&self, model: &Model) -> Option<Atom>;
+}
+
+#[cfg(test)]
+mod power_counting_tests {
+    use super::*;
+    use crate::graph::parse::IntoGraph;
+    use crate::initialisation;
+    use crate::utils;
+    use idenso::tensor::SymbolicTensor;
+    use linnet::half_edge::involution::EdgeIndex;
+    use spenso::network::tags::SPENSO_TAG;
+
+    const DOD2_BUBBLE: &str =
+        include_str!("../../../../tests/resources/graphs/scalar/dod2_bubble.dot");
+    const DOD2_BUBBLE_EDGE_3: &str = "(Q(0,spenso::mink(4,edge(3,1)))+Q(3,spenso::mink(4,edge(3,1))))*-1𝑖*Q(0,spenso::mink(4,edge(3,1)))";
+    const RQFT_GHOST_3L: &str =
+        include_str!("../../../../tests/resources/graphs/uv_tests/rqft_ghG_3l.dot");
+    const DOD2_BUBBLE_EDGE_2: &str =
+        "1𝑖*Q(0,spenso::mink(4,edge(2,1)))*Q(2,spenso::mink(4,edge(2,1)))";
+    const Q2: &str = "Q(2,spenso::cind(0))";
+    const Q3: &str = "Q(3,spenso::cind(0))";
+
+    /// The dod2 bubble with the numerators of edges 2 and 3 replaced by
+    /// `edge_2` and `edge_3`.
+    fn bubble_with_numerators(edge_2: &str, edge_3: &str) -> Graph {
+        assert!(DOD2_BUBBLE.contains(DOD2_BUBBLE_EDGE_2));
+        assert!(DOD2_BUBBLE.contains(DOD2_BUBBLE_EDGE_3));
+        DOD2_BUBBLE
+            .replacen(DOD2_BUBBLE_EDGE_2, edge_2, 1)
+            .replacen(DOD2_BUBBLE_EDGE_3, edge_3, 1)
+            .into_graph(&utils::load_generic_model("scalars"))
+            .unwrap()
+    }
+
+    /// The dod2 bubble with the numerator of edge 2 replaced by `numerator`.
+    fn bubble_with_edge_2(numerator: &str) -> Graph {
+        bubble_with_numerators(numerator, DOD2_BUBBLE_EDGE_3)
+    }
+
+    /// The dod2 bubble with the numerator of edge 3 replaced by `numerator`.
+    fn bubble_with_edge_3(numerator: &str) -> Graph {
+        bubble_with_numerators(DOD2_BUBBLE_EDGE_2, numerator)
+    }
+
+    /// The dod2 bubble with the numerator of edge 3 multiplied by `factor`.
+    fn bubble_with_edge_3_factor(factor: &str) -> Graph {
+        bubble_with_edge_3(&format!("({DOD2_BUBBLE_EDGE_3})*({factor})"))
+    }
+
+    fn loop_cycle(graph: &Graph) -> SuBitGraph {
+        graph
+            .spinneys(&graph.no_dummy())
+            .into_iter()
+            .find(|cycle| !cycle.is_empty())
+            .expect("the scalar bubble has one loop-active cycle union")
+            .filter
+    }
+
+    /// The explicit-denominator degree read off a series truncated at the
+    /// absolute order `t^1`, as counted before [`DOD::leading_scaling`].
+    ///
+    /// A convergent integrand truncates to an empty series whose trailing
+    /// exponent still records its leading order. A vanishing integrand also
+    /// truncates to an empty series, but its trailing exponent is then a
+    /// truncation artifact rather than a degree.
+    fn explicit_absolute_series_dod(graph: &Graph, subgraph: &SuBitGraph) -> i32 {
+        let (lmb, n_loops, numerator) = graph.power_counting_numerator(subgraph);
+        let integrand = numerator / graph.power_counting_denominator(subgraph);
+        let mut rescaled = graph.uv_rescaled(subgraph.included(), n_loops, &lmb, &lmb, &integrand);
+        if rescaled.contains_symbol(SPENSO_TAG.bracket) {
+            rescaled = SymbolicTensor::infer(rescaled)
+                .unwrap()
+                .expose_scale_from_brackets(GS.rescale)
+                .unwrap()
+                .into_expression();
+        }
+        let degree = rescaled
+            .series(GS.rescale, Atom::Zero, 1)
+            .unwrap()
+            .get_trailing_exponent();
+        assert!(degree.is_integer(), "{degree}");
+        i32::try_from(-degree.numerator().to_i64().unwrap()).unwrap()
+    }
+
+    /// Check that every power-counting route of `subgraph` yields `expected`,
+    /// and that the numerator-only route applies exactly when `numerator_only`.
+    fn assert_power_counting(
+        graph: &Graph,
+        subgraph: &SuBitGraph,
+        expected: i32,
+        numerator_only: bool,
+        label: &str,
+    ) {
+        let routes = graph.compute_dod_routes(subgraph);
+        assert_eq!(
+            routes,
+            (numerator_only.then_some(expected), expected),
+            "{label}"
+        );
+        assert_eq!(
+            explicit_absolute_series_dod(graph, subgraph),
+            expected,
+            "{label}: absolute series"
+        );
+        assert_eq!(graph.compute_dod(subgraph), expected, "{label}");
+    }
+
+    #[test]
+    fn numerator_only_power_counting_matches_the_explicit_denominator() {
+        initialisation::test_initialise().unwrap();
+        let marginal = bubble_with_edge_2(&format!("({DOD2_BUBBLE_EDGE_2})*{Q2}"));
+        let hidden_zero = "(sin(MU)^2+cos(MU)^2-1)";
+        let propagator = PropagatorSymbols {
+            momentum: GS.emr_mom,
+            denominator: GS.den,
+        }
+        .denominator(EdgeIndex(3), &Atom::Zero, GS.dim)
+        .to_canonical_string();
+        let cases = [
+            ("bubble", bubble_with_edge_3(DOD2_BUBBLE_EDGE_3), 2, true),
+            ("marginal", marginal, 3, true),
+            // The leading powers of edge 3 cancel when its rule is unexpanded.
+            (
+                "cancelling",
+                bubble_with_edge_3(&format!("({Q3}+1)^2-{Q3}^2")),
+                2,
+                true,
+            ),
+            // The rescaled `Q3 = Q_hard/t - Q0` has a soft shift. The series
+            // does not expand its coefficients, so it misses that the `1/t`
+            // coefficient `2*Q_hard*(1-Q0) + 2*Q_hard*Q0 - 2*Q_hard` of this
+            // vanishing numerator vanishes, and every route reports the
+            // unexpanded degree. That degree is harmless, as the counterterm
+            // of a vanishing numerator vanishes too.
+            (
+                "cancelling to zero with a soft shift",
+                bubble_with_edge_3(&format!("({Q3}+1)^2-{Q3}^2-2*{Q3}-1")),
+                2,
+                true,
+            ),
+            // The squared coefficient of `Q^2` vanishes identically, so the
+            // inverse scales like `1/Q` rather than `1/Q^2`.
+            (
+                "hidden zero power",
+                bubble_with_edge_3_factor(&format!("1/({Q3}+((MU+1)^2-MU^2-2*MU-1)^2*{Q3}^2)")),
+                1,
+                true,
+            ),
+            // The coefficient of `Q` cancels only over a common denominator.
+            (
+                "rational cancellation",
+                bubble_with_edge_3_factor(&format!("1/(1+(MU/(MU+1)+1/(MU+1)-1)*{Q3})")),
+                2,
+                true,
+            ),
+            (
+                "built-in hidden zero",
+                bubble_with_edge_3_factor(&format!("1/({hidden_zero}+{Q3})")),
+                1,
+                true,
+            ),
+            (
+                "built-in hidden zero coefficient",
+                bubble_with_edge_3_factor(&format!("1/(1+{hidden_zero}*{Q3})")),
+                2,
+                true,
+            ),
+            // The rescaling parameter must be exposed from bracket payloads. A
+            // hard loop momentum scales like `1/t` ...
+            (
+                "bracket",
+                bubble_with_edge_3_factor(&format!("1/spenso::bracket({Q3})")),
+                1,
+                true,
+            ),
+            // ... while rescaling the integrated loop scale by `t` leaves the
+            // payload of order zero.
+            (
+                "bracket with loop scale",
+                bubble_with_edge_3_factor(&format!(
+                    "1/spenso::bracket({Q3}*uvIntegratedLoopScale)"
+                )),
+                2,
+                true,
+            ),
+            (
+                "convergent",
+                bubble_with_edge_3_factor(&format!("1/{Q3}^5")),
+                -3,
+                true,
+            ),
+            // A propagator in the numerator may cancel against the explicit
+            // denominator, so only the explicit route applies.
+            (
+                "propagator in numerator",
+                bubble_with_edge_3_factor(&propagator),
+                4,
+                false,
+            ),
+        ];
+        for (label, graph, expected, numerator_only) in cases {
+            let cycle = loop_cycle(&graph);
+            assert_power_counting(&graph, &cycle, expected, numerator_only, label);
+            // The empty subgraph has no loops and no paired edges.
+            let empty: SuBitGraph = graph.empty_subgraph();
+            assert_power_counting(&graph, &empty, 0, true, &format!("{label}: empty subgraph"));
+        }
+    }
+
+    /// A vanishing numerator has degree 0 on both routes, like `0 /
+    /// denominator`. The absolute series is not compared: it truncates the
+    /// vanishing integrand to an empty series whose trailing exponent is not
+    /// a degree.
+    #[test]
+    fn vanishing_numerators_count_as_degree_zero() {
+        initialisation::test_initialise().unwrap();
+        for (label, graph) in [
+            // The loop momentum of edge 2 rescales without a soft shift, so
+            // the cancellation survives the rescaling.
+            (
+                "cancelling to zero",
+                bubble_with_numerators(&format!("({Q2}+1)^2-{Q2}^2-2*{Q2}-1"), "1"),
+            ),
+            ("zero numerator", bubble_with_numerators("1", "0")),
+        ] {
+            let cycle = loop_cycle(&graph);
+            let (lmb, n_loops, numerator) = graph.power_counting_numerator(&cycle);
+            let rescaled = graph.uv_rescaled(cycle.included(), n_loops, &lmb, &lmb, &numerator);
+            assert_eq!(
+                rescaled.leading_scaling(GS.rescale).unwrap(),
+                None,
+                "{label}"
+            );
+            assert_eq!(graph.compute_dod_routes(&cycle), (Some(0), 0), "{label}");
+            assert_eq!(graph.compute_dod(&cycle), 0, "{label}");
+        }
+    }
+
+    /// The numerator and loop measure of this bubble scale like `t^-2^31`,
+    /// beyond `i32`, while its two propagators bring the full degree back into
+    /// `i32`. The numerator-only route then defers to the explicit denominator
+    /// instead of failing.
+    #[test]
+    fn numerator_degree_overflow_falls_back_to_the_explicit_denominator() {
+        initialisation::test_initialise().unwrap();
+        let graph = bubble_with_numerators(&format!("{Q2}^2147483644"), "1");
+        let cycle = loop_cycle(&graph);
+        assert_eq!(graph.compute_dod_routes(&cycle), (None, 2147483644));
+        assert_eq!(graph.compute_dod(&cycle), 2147483644);
+    }
+
+    /// The edge numerator `Q2^-2^31` has the edge degree `i32::MIN`, so
+    /// subtracting the two powers of its propagator must fail rather than
+    /// wrap.
+    #[test]
+    fn generated_dod_rejects_an_edge_degree_underflow() {
+        initialisation::test_initialise().unwrap();
+        let numerator = symbolica::parse!(&format!("{Q2}^-2147483648"));
+        assert_eq!(numerator.edge_dod(GS.emr_mom, 2).unwrap(), i32::MIN);
+        let numerator = SymbolicTensor::infer_indexed(numerator).unwrap();
+        let error = Edge::generated_dod(EdgeIndex(2), &numerator)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("underflowed i32"), "{error}");
+    }
+
+    /// The relative expansion of the edge-2 numerator gives up before its
+    /// lowest power `t^4096`. The source convergence check reports that
+    /// unresolved power counting as an error instead of panicking.
+    #[test]
+    fn energy_convergence_rejects_an_unresolved_empty_series() {
+        initialisation::test_initialise().unwrap();
+        let graph = bubble_with_numerators(&format!("1/(1+{Q2}^-4096)-1"), "1");
+        let error = graph
+            .ensure_energy_convergent_cycles(&graph.no_dummy())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("UV momentum power counting"), "{error}");
+        assert!(error.contains("not proven to vanish"), "{error}");
+    }
+
+    #[test]
+    fn numerator_only_power_counting_matches_three_loop_ghost_cycle_unions() {
+        initialisation::test_initialise().unwrap();
+        let model = utils::load_generic_model("sm");
+        let graphs = Graph::from_dot(RQFT_GHOST_3L, &model).unwrap();
+        assert_eq!(graphs.len(), 78);
+        let mut degrees = BTreeSet::new();
+        for graph in &graphs {
+            for cycle in graph.all_cycle_unions(&graph.no_dummy()) {
+                if cycle.is_empty() {
+                    continue;
+                }
+                let label = format!("{}: cycle union {}", graph.name, cycle.string_label());
+                let (numerator_only, explicit) = graph.compute_dod_routes(&cycle.filter);
+                assert_eq!(numerator_only, Some(explicit), "{label}");
+                assert_eq!(
+                    explicit_absolute_series_dod(graph, &cycle.filter),
+                    explicit,
+                    "{label}"
+                );
+                degrees.insert(explicit);
+            }
+        }
+        // Nested and overlapping QCD cycle unions cover every degree from
+        // convergent ones at -5 to divergent ones at 4.
+        assert_eq!(degrees, (-5..=4).collect::<BTreeSet<_>>());
+    }
 }
 
 #[cfg(test)]

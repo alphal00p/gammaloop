@@ -12,9 +12,10 @@ use linnet::half_edge::involution::EdgeIndex;
 use linnet::half_edge::subgraph::SubGraphLike;
 use linnet::half_edge::subgraph::{Inclusion, InternalSubGraph, SuBitGraph, SubSetLike, SubSetOps};
 use serde::{Deserialize, Serialize};
+use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::slot::{DummyAind, IsAbstractSlot};
 use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
-use symbolica::atom::{AtomCore, AtomView};
+use symbolica::atom::{AddView, AtomCore, AtomView};
 use symbolica::prelude::*;
 
 use crate::debug_tags;
@@ -553,9 +554,7 @@ impl CanonicalUvDenominatorClass {
             **output = (reference.finish() - GS.indexed_momentum(&remainder, &indices))
                 / Atom::num(*coefficient);
         });
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let polynomial = SymbolicTensor::from_produced_indexed_parts(
             cooking.try_cook(polynomial.as_view())?,
             IndexedStructure::identity(OrderedStructure::scalar_structure()),
@@ -587,9 +586,7 @@ impl CanonicalUvDenominatorClass {
                 .collect::<Vec<_>>();
             **output = self.momentum_with_indices(&indices);
         });
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let collapsed = SymbolicTensor::from_produced_indexed_parts(
             cooking.try_cook(collapsed.as_view())?,
             IndexedStructure::identity(OrderedStructure::scalar_structure()),
@@ -860,6 +857,14 @@ impl FourDSector {
             canonical.terms.push(term);
         }
         canonical.merge_terms()?;
+        // Each source term was certified above. Merging adds the numerators,
+        // and separately the source numerators, of terms that share one
+        // common denominator and one on-shell frame. Projection onto the
+        // neutral component frame is linear in the numerator there, so a
+        // merged bucket reproduces the sum of its certified sources:
+        // production skips this second certificate; tests keep checking
+        // every merged bucket.
+        #[cfg(test)]
         for term in &canonical.terms {
             let projected_neutral =
                 canonical.neutral_numerator(&term.numerator, graph, &term.on_shell_points)?;
@@ -1069,41 +1074,7 @@ impl CanonicalUvSector {
         // bases of integer powers. Choose one literal base without expanding
         // numerator products or powers. Power bases are handled at the power
         // node so fractional powers retain their branch-sensitive original form.
-        let mut result = result;
-        loop {
-            let normalized = result.replace_map_bottom_up(|view, context, output| {
-                if matches!(view, AtomView::Add(_))
-                    && context.parent_type != Some(symbolica::atom::AtomType::Pow)
-                {
-                    let base = view.to_owned().expand_num();
-                    let opposite = (-&base).expand_num();
-                    **output = if opposite < base { -opposite } else { base };
-                    return;
-                }
-                let AtomView::Pow(power) = view else {
-                    return;
-                };
-                let Ok(exponent) = i64::try_from(power.get_exp()) else {
-                    return;
-                };
-                if !matches!(power.get_base(), AtomView::Add(_)) {
-                    return;
-                }
-                let base = power.get_base().to_owned().expand_num();
-                let opposite = (-&base).expand_num();
-                if opposite < base {
-                    **output =
-                        Atom::num(if exponent % 2 == 0 { 1 } else { -1 }) * opposite.pow(exponent);
-                }
-            });
-            // An extracted sign can expose numerical content to its parent on
-            // the next pass. Stop at structural equality, retaining products
-            // and compressed powers throughout normalization.
-            if normalized == result {
-                break;
-            }
-            result = normalized;
-        }
+        let result = Self::canonicalize_additive_signs(result);
         // Sign normalization can regroup a split shell term, e.g. cancel the
         // projector branches of a completed OS child that an enclosing
         // degree-zero operation evaluated at a vanishing point. Account for
@@ -1112,6 +1083,139 @@ impl CanonicalUvSector {
             Some(error) => Err(error),
             None => Ok(atom.with_materialized_expression("canonical UV numerator", result)?),
         }
+    }
+
+    /// Choose one literal sign and numeric distribution for every sum of
+    /// `result`, bottom-up in a single pass.
+    ///
+    /// Representation arguments identify slots: `mink(4-2*eps, mu)` and
+    /// `mink(-(2*eps-4), mu)` are different interfaces. They are never entered,
+    /// at any nesting depth, and unchanged subtrees are not rebuilt.
+    fn canonicalize_additive_signs(result: Atom) -> Atom {
+        fn negate_add_terms(add: AddView<'_>) -> Atom {
+            let mut sum = Atom::Zero;
+            for term in add.iter() {
+                sum -= term;
+            }
+            sum
+        }
+
+        /// Distributes numerical coefficients of additive summands, `c (a + b)`
+        /// to `c a + c b`, as `expand_num` does, without opening other products.
+        fn distribute_numeric_add_summands(add: AddView<'_>) -> Atom {
+            let mut sum = Atom::Zero;
+            for term in add.iter() {
+                if let AtomView::Mul(product) = term {
+                    let mut factors = product.iter();
+                    if let (Some(first), Some(second), None) =
+                        (factors.next(), factors.next(), factors.next())
+                        && let (coeff @ AtomView::Num(_), AtomView::Add(inner))
+                        | (AtomView::Add(inner), coeff @ AtomView::Num(_)) = (first, second)
+                    {
+                        for inner_term in inner.iter() {
+                            sum += coeff.to_owned() * inner_term.to_owned();
+                        }
+                        continue;
+                    }
+                }
+                sum += term;
+            }
+            sum
+        }
+
+        /// Rewrites one node whose children are already canonical, or returns
+        /// `None` if it is unchanged. Sums below a power belong to the power node.
+        fn canonicalize_node(view: AtomView<'_>, parent: Option<AtomType>) -> Option<Atom> {
+            let canonical = match view {
+                AtomView::Add(add) if parent != Some(AtomType::Pow) => {
+                    let base = distribute_numeric_add_summands(add);
+                    if let AtomView::Add(base_add) = base.as_view() {
+                        let opposite = negate_add_terms(base_add);
+                        if opposite < base { -opposite } else { base }
+                    } else {
+                        base
+                    }
+                }
+                AtomView::Pow(power) => {
+                    let exponent = i64::try_from(power.get_exp()).ok()?;
+                    let AtomView::Add(base_add) = power.get_base() else {
+                        return None;
+                    };
+                    let base = distribute_numeric_add_summands(base_add);
+                    let opposite = match base.as_view() {
+                        AtomView::Add(base_add) => {
+                            Some(negate_add_terms(base_add)).filter(|opposite| *opposite < base)
+                        }
+                        _ => None,
+                    };
+                    match opposite {
+                        Some(opposite) => {
+                            let sign = if exponent % 2 == 0 { 1 } else { -1 };
+                            Atom::num(sign) * opposite.pow(exponent)
+                        }
+                        None => base.pow(exponent),
+                    }
+                }
+                _ => return None,
+            };
+            (canonical.as_view() != view).then_some(canonical)
+        }
+
+        /// Returns `None`, without allocating a list, if no child changes.
+        fn canonicalize_children<'a>(
+            children: impl Iterator<Item = AtomView<'a>> + Clone,
+            parent: AtomType,
+        ) -> Option<Vec<AtomOrView<'a>>> {
+            let mut rest = children.clone();
+            let (unchanged, first) = rest.by_ref().enumerate().find_map(|(position, child)| {
+                Some((position, canonicalize(child, Some(parent))?))
+            })?;
+            Some(
+                children
+                    .take(unchanged)
+                    .map(AtomOrView::from)
+                    .chain([first.into()])
+                    .chain(rest.map(|child| {
+                        canonicalize(child, Some(parent)).map_or(child.into(), AtomOrView::from)
+                    }))
+                    .collect(),
+            )
+        }
+
+        /// Returns `None` if the whole subtree is unchanged.
+        fn canonicalize(view: AtomView<'_>, parent: Option<AtomType>) -> Option<Atom> {
+            let rebuilt = match view {
+                AtomView::Num(_) | AtomView::Var(_) => return None,
+                AtomView::Fun(function) => {
+                    let head = function.get_symbol();
+                    if head.has_tag(&SPENSO_TAG.representation) {
+                        return None;
+                    }
+                    canonicalize_children(function.iter(), AtomType::Fun)
+                        .map(|arguments| FunctionBuilder::new(head).add_args(arguments).finish())
+                }
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    let new_base = canonicalize(base, Some(AtomType::Pow));
+                    let new_exponent = canonicalize(exponent, Some(AtomType::Pow));
+                    (new_base.is_some() || new_exponent.is_some()).then(|| {
+                        new_base
+                            .as_ref()
+                            .map_or(base, Atom::as_view)
+                            .pow(new_exponent.as_ref().map_or(exponent, Atom::as_view))
+                    })
+                }
+                AtomView::Mul(product) => {
+                    canonicalize_children(product.iter(), AtomType::Mul).map(Atom::product)
+                }
+                AtomView::Add(sum) => {
+                    canonicalize_children(sum.iter(), AtomType::Add).map(Atom::sum)
+                }
+            };
+            canonicalize_node(rebuilt.as_ref().map_or(view, Atom::as_view), parent).or(rebuilt)
+        }
+
+        canonicalize(result.as_view(), None).unwrap_or(result)
     }
 
     fn normalize_numerator(
@@ -1739,9 +1843,7 @@ impl FourDTerm {
 
     #[cfg(test)]
     fn admit_test_shell(term: FourDTerm<Atom>) -> Result<Self> {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         Ok(Self {
             numerator: SymbolicTensor::infer_indexed(cooking.try_cook(term.numerator.as_view())?)?,
             denominators: term.denominators,
@@ -1944,9 +2046,7 @@ impl FourDDenominator {
         }
         // Only the small denominator polynomial is expanded. Graph numerator
         // sums and products never pass through this denominator certificate.
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let normalized = SymbolicTensor::from_produced_indexed_parts(
             cooking.try_cook(normalized.as_view())?,
             IndexedStructure::identity(OrderedStructure::scalar_structure()),
@@ -2075,9 +2175,7 @@ impl Graph {
         if atom.is_zero() {
             return Ok([atom.clone(), atom.clone()]);
         }
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let port = cooking.try_cook(port.as_view())?;
         if atom
             .expression()
@@ -7566,9 +7664,7 @@ mod tests {
         // scalar function of those words. Complete its shared Dirac algebra
         // before literal differentiation; the Taylor oracle stays independent
         // of the production series and U/S/US construction.
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let reduced = SymbolicTensor::infer_indexed(cooking.try_cook(atom.as_view()).unwrap())
             .unwrap()
             .simplify_algebra(&idenso::tensor::AlgebraSettings {
@@ -10409,9 +10505,7 @@ mod tests {
         let open = idenso::gamma5!(&start, &end);
         let closed = spenso::trace!(Bispinor {}.new_rep(4).to_symbolic([]), idenso::gamma5!());
         let pair = spenso::chain!(&start, &end, idenso::gamma5!(), idenso::gamma5!());
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let simplified_pair = SymbolicTensor::infer_indexed(cooking.try_cook(pair.as_view())?)?
             .simplify_algebra(&idenso::tensor::AlgebraSettings {
                 gamma: Some(GammaSimplifySettings::default()),
@@ -10831,9 +10925,7 @@ mod tests {
                 .to_atom()
                 .replace(GS.rescale)
                 .with(Atom::one());
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let rescaled = SymbolicTensor::infer_indexed(cooking.try_cook(rescaled.as_view())?)?
                 .contract(ContractSettings {
                     collect_chains: false,
@@ -11044,9 +11136,7 @@ mod tests {
             .series(GS.rescale, Atom::Zero, 0)?
             .coefficient(Rational::from(0))
             .expect("requested coefficient is within series precision");
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let expanded = SymbolicTensor::infer_indexed(cooking.try_cook(expanded.as_view())?)?
             .contract(ContractSettings {
                 collect_chains: false,
@@ -11269,9 +11359,7 @@ mod tests {
             .to_atom()
             .replace(GS.rescale)
             .with(Atom::one());
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let scalar_series_oracle =
             SymbolicTensor::infer_indexed(cooking.try_cook(scalar_series_oracle.as_view())?)?
                 .contract(ContractSettings {
@@ -11521,9 +11609,7 @@ mod tests {
             .to_atom()
             .replace(GS.rescale)
             .with(Atom::one());
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let independent = SymbolicTensor::infer_indexed(cooking.try_cook(independent.as_view())?)?
             .contract(ContractSettings {
                 collect_chains: false,
@@ -12006,9 +12092,7 @@ mod tests {
         let inner_input = Full4dCts(FourDSectors::active_atom(grown_inner));
         let nested = grow(&inner_input, &ctx, outer, inner)?.expression()
             * graph.denominator(outer.subgraph(), &graph.model, |_| 1);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let simplify_color = |expression: &Atom| -> Result<Atom> {
             let simplified =
                 SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view())?)?
@@ -12024,9 +12108,7 @@ mod tests {
             Ok(cooking.uncook(simplified.expression().as_view()))
         };
         let late = simplify_color(&raw_full)?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let late = SymbolicTensor::infer_indexed(cooking.try_cook(late.as_view())?)?.contract(
             ContractSettings {
                 rank_one: false,
@@ -12209,6 +12291,137 @@ mod tests {
         );
         let combined = outer_direct.atom().try_add(outer_from_zero.atom())?;
         assert_eq!(combined.structure(), outer_direct.atom().structure());
+        Ok(())
+    }
+
+    #[test]
+    fn canonicalize_additive_signs_normalizes_factorizations_in_single_pass() {
+        let a = Atom::var(symbol!("local_4d_sign_test::a"));
+        let b = Atom::var(symbol!("local_4d_sign_test::b"));
+        let c = Atom::var(symbol!("local_4d_sign_test::c"));
+        let d = Atom::var(symbol!("local_4d_sign_test::d"));
+        let e = Atom::var(symbol!("local_4d_sign_test::e"));
+
+        // Products of sums with a leading minus sign (which previously oscillated
+        // under repeated `expand_num`) must canonicalize identically and idempotently.
+        let prod_lhs = -(&a - &b) * (&c - &d) + &e;
+        let prod_rhs = (-&a + &b) * (&c - &d) + &e;
+        let canon_prod_lhs = CanonicalUvSector::canonicalize_additive_signs(prod_lhs.clone());
+        let canon_prod_rhs = CanonicalUvSector::canonicalize_additive_signs(prod_rhs);
+        assert_eq!(canon_prod_lhs, canon_prod_rhs);
+        assert_eq!(
+            CanonicalUvSector::canonicalize_additive_signs(canon_prod_lhs.clone()),
+            canon_prod_lhs
+        );
+        assert_eq!((&canon_prod_lhs - &prod_lhs).expand(), Atom::Zero);
+
+        // Negated additive summands flatten cleanly inside sums.
+        let flat_lhs = &a - &b + &c;
+        let flat_rhs = -(-&a + &b) + &c;
+        assert_eq!(
+            CanonicalUvSector::canonicalize_additive_signs(flat_lhs),
+            CanonicalUvSector::canonicalize_additive_signs(flat_rhs)
+        );
+
+        // Numerical coefficients of additive summands distribute, so a factored
+        // sum and its expansion share one canonical form.
+        let factored = Atom::num(2) * (&a - &b) * &c + Atom::num(-3) * (&d - &e) + &a;
+        let expanded = Atom::num(2) * (&a - &b) * &c + Atom::num(3) * &e - Atom::num(3) * &d + &a;
+        assert_eq!(
+            CanonicalUvSector::canonicalize_additive_signs(factored),
+            CanonicalUvSector::canonicalize_additive_signs(expanded)
+        );
+
+        // Opposite additive factorizations and odd/even powers map to identical
+        // canonical forms without expanding products.
+        let lhs = (&a - &b) * (&c - &d).pow(3) + (&a + &c).pow(2);
+        let rhs = -(-&a + &b) * (-&c + &d).pow(3) * Atom::num(-1) + (-&a - &c).pow(2);
+        let canon_lhs = CanonicalUvSector::canonicalize_additive_signs(lhs.clone());
+        let canon_rhs = CanonicalUvSector::canonicalize_additive_signs(rhs);
+        assert_eq!(canon_lhs, canon_rhs);
+        assert_eq!(
+            CanonicalUvSector::canonicalize_additive_signs(canon_lhs.clone()),
+            canon_lhs
+        );
+        assert_eq!((&canon_lhs - &lhs).expand(), Atom::Zero);
+    }
+
+    #[test]
+    fn canonicalize_additive_signs_keeps_representation_arguments() {
+        let a = Atom::var(symbol!("local_4d_sign_test::a"));
+        let b = Atom::var(symbol!("local_4d_sign_test::b"));
+        let eps = Atom::var(symbol!("local_4d_sign_test::eps"));
+        let head = symbol!("local_4d_sign_test::f");
+        let dimension = Atom::num(4) - Atom::num(2) * &eps;
+        let sum = &a - &b;
+
+        // Outside a slot, the composite dimension changes its literal form.
+        let flipped = CanonicalUvSector::canonicalize_additive_signs(dimension.clone());
+        assert_eq!(flipped, -(Atom::num(2) * &eps - Atom::num(4)));
+        assert_ne!(flipped, dimension);
+        // Exactly one of two opposite sums is rewritten.
+        let canonical_sum = CanonicalUvSector::canonicalize_additive_signs(sum.clone());
+        let other = if canonical_sum == sum { -&a + &b } else { sum };
+        let canonical_other = CanonicalUvSector::canonicalize_additive_signs(other.clone());
+        assert_ne!(canonical_other, other);
+
+        let slot = Minkowski {}.to_symbolic([dimension.clone(), Atom::from(Aind::Normal(1))]);
+        let other_slot = Minkowski {}.to_symbolic([dimension.clone(), Atom::from(Aind::Normal(2))]);
+        let compact = Minkowski {}.to_symbolic([dimension.clone()]);
+        for protected in [
+            slot.clone(),
+            compact.clone(),
+            GS.emr_mom(EdgeIndex(0), &slot),
+            function!(
+                SPENSO_TAG.dot,
+                GS.emr_mom(EdgeIndex(0), &compact),
+                GS.emr_mom(EdgeIndex(1), &compact)
+            ),
+            function!(head, function!(head, &slot, &other_slot)),
+        ] {
+            assert_eq!(
+                CanonicalUvSector::canonicalize_additive_signs(protected.clone()),
+                protected
+            );
+            // Ordinary sums beside the slot are still canonicalized, both as
+            // factors and as arguments of the function which holds the slot.
+            assert_eq!(
+                CanonicalUvSector::canonicalize_additive_signs(
+                    &other * &protected * function!(head, &other, &protected, &dimension)
+                ),
+                &canonical_other
+                    * &protected
+                    * function!(head, &canonical_other, &protected, &flipped)
+            );
+        }
+    }
+
+    #[test]
+    fn canonicalize_additive_signs_keeps_composite_slot_interface() -> Result<()> {
+        test_initialise()?;
+        let a = Atom::var(symbol!("local_4d_sign_test::a"));
+        let b = Atom::var(symbol!("local_4d_sign_test::b"));
+        let eps = Atom::var(symbol!("local_4d_sign_test::eps"));
+        let slot = Minkowski {}.to_symbolic([
+            Atom::num(4) - Atom::num(2) * &eps,
+            Atom::from(Aind::Normal(1)),
+        ]);
+        let momentum = GS.emr_mom(EdgeIndex(0), &slot);
+
+        // One of the two opposite factors changes, so the canonical numerator
+        // is validated against the interface of its source.
+        let mut changed = 0;
+        for factor in [&a - &b, &b - &a] {
+            let numerator = SymbolicTensor::<IndexedStructure>::infer_indexed(&factor * &momentum)?;
+            let canonical =
+                CanonicalUvSector::canonicalize_additive_signs(numerator.expression().clone());
+            changed += usize::from(canonical != *numerator.expression());
+            let materialized =
+                numerator.with_materialized_expression("canonical UV numerator", canonical)?;
+            assert_eq!(materialized.structure(), numerator.structure());
+            assert!(materialized.expression().contains(&slot));
+        }
+        assert_eq!(changed, 1);
         Ok(())
     }
 }

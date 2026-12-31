@@ -164,6 +164,11 @@ impl<'a> RenamedLeafPorts<'a> {
         }
     }
 
+    /// Whether no rebuilt leaf carries raw ports.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.renamed.is_empty()
+    }
+
     /// Carry a fact through the exact rebuild, including a normalized argument
     /// permutation and its possible sign. Declared ports keep their own order.
     pub(crate) fn observe(
@@ -313,11 +318,7 @@ impl SymbolicTensor<PartialStructure> {
             settings.mode() != crate::CookMode::ReversibleEncoding
                 || !matches!(
                     settings.source_filter(),
-                    crate::CookSourceFilter::RepresentationPayload {
-                        indices: true,
-                        dimensions: false,
-                        ..
-                    }
+                    crate::CookSourceFilter::IndexPayload(_)
                 )
         }) {
             return Err(invalid(

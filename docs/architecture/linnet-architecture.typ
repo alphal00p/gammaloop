@@ -170,9 +170,15 @@ indices: every named node carries `id=`, edges carry their ids and half-edges th
 compass points (`a:3:w`), so
 parsing the output restores each node, edge and half-edge at its index instead of ordering named
 nodes by name (`v10` before `v2`); with pending identifications, live nodes are written at their
-rank. Applications layer their own attributes onto one `DotGraph` by these indices. DOT parsing separately
+rank. The invisible endpoints of dangling edges are named `ext<edge>`, unless a node is
+already named `ext<digits>`: the writers then lengthen the prefix (`ext_<edge>`, `ext__<edge>`,
+...) until no node name collides with them, so such a node does not turn external on reparse.
+Applications layer their own attributes onto one `DotGraph` by these indices. DOT parsing separately
 offers string- and file-based entry points. `DotGraph` requires exactly one graph and rejects
-trailing input; `DotGraphSet` accepts multiple graphs. Invalid DOT is a `DotSyntaxError` with
+trailing input; `DotGraphSet` accepts multiple graphs, and `parser::graph_sources` slices a
+multi-graph input into the verbatim source text of each graph, comments included, with
+Linnet's own lexer, so callers can show or reparse one graph exactly as written. Invalid DOT
+is a `DotSyntaxError` with
 its line and column; the in-tree reader limits subgraph nesting to 256 levels, because the
 Typst plugin parses user-supplied DOT. Malformed direction, endpoint, and explicit-ID data
 produce `DotParseError` without publishing a partially constructed graph. Later graph-attribute

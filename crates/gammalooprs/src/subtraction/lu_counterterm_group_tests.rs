@@ -8,7 +8,8 @@ use crate::momentum::sample::{BareMomentumSample, ExternalThreeMomenta};
 use crate::momentum::{FourMomentum, RotationMethod};
 use crate::processes::{
     CrossSectionGraph, ResolvedCutGroupThresholdCounterterms, ResolvedThresholdCountertermVariant,
-    ResolvedThresholdCounterterms, ThresholdCountertermVariantStatus,
+    ResolvedThresholdCounterterms, ThresholdCountertermPrograms, ThresholdCountertermVariantStatus,
+    build_derivative_structure, params_for_derivative_order,
 };
 use crate::subtraction::generate_rstar_t_dependence_evaluator;
 use crate::utils::DEFAULT_ESURFACE_EXISTENCE_THRESHOLD;
@@ -84,6 +85,55 @@ fn metadata_registry(
     .unwrap()
 }
 
+/// A sample with the active and fixed loop momenta `(active, 0, 0)` and `(fixed, 0, 0)` and the
+/// back-to-back externals of energy `energy`.
+fn make_sample<T: FloatLike>(active: f64, fixed: f64, energy: f64) -> MomentumSample<T> {
+    MomentumSample {
+        sample: BareMomentumSample {
+            loop_moms: LoopMomenta::from_iter(
+                [active, fixed].map(|px| {
+                    ThreeMomentum::new(F::from_f64(px), F::from_f64(0.0), F::from_f64(0.0))
+                }),
+            ),
+            dual_loop_moms: None,
+            loop_mom_cache_id: 0,
+            loop_mom_base_cache_id: 0,
+            external_moms: [
+                FourMomentum::from_args(
+                    F::from_f64(energy),
+                    F::from_f64(0.0),
+                    F::from_f64(0.0),
+                    F::from_f64(0.0),
+                ),
+                FourMomentum::from_args(
+                    F::from_f64(-energy),
+                    F::from_f64(0.0),
+                    F::from_f64(0.0),
+                    F::from_f64(0.0),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            external_mom_cache_id: 0,
+            external_mom_base_cache_id: 0,
+            external_rotations: Vec::new(),
+            jacobian: F::from_f64(1.0),
+            orientation: None,
+            parameterization_branch: None,
+        },
+    }
+}
+
+/// A kinematic point at `sample` without LU cut data.
+fn make_point<T: FloatLike>(sample: MomentumSample<T>) -> LUCTKinematicPoint<T> {
+    LUCTKinematicPoint {
+        unrescaled_sample: sample.clone(),
+        dualized_momentum_sample_cache: vec![sample],
+        lu_cut_parameter_cache: vec![],
+        lu_cut_esurface_values: vec![],
+    }
+}
+
 #[test]
 fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
     test_initialise().unwrap();
@@ -113,48 +163,6 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
         subspaces[1].solve_signature(&lmbs)
     );
     let masses = graph.underlying.new_edgevec(|_, _, _| F(0.0));
-    fn make_sample<T: FloatLike>(active: f64, fixed: f64, energy: f64) -> MomentumSample<T> {
-        MomentumSample {
-            sample: BareMomentumSample {
-                loop_moms: LoopMomenta::from_iter([active, fixed].map(|px| {
-                    ThreeMomentum::new(F::from_f64(px), F::from_f64(0.0), F::from_f64(0.0))
-                })),
-                dual_loop_moms: None,
-                loop_mom_cache_id: 0,
-                loop_mom_base_cache_id: 0,
-                external_moms: [
-                    FourMomentum::from_args(
-                        F::from_f64(energy),
-                        F::from_f64(0.0),
-                        F::from_f64(0.0),
-                        F::from_f64(0.0),
-                    ),
-                    FourMomentum::from_args(
-                        F::from_f64(-energy),
-                        F::from_f64(0.0),
-                        F::from_f64(0.0),
-                        F::from_f64(0.0),
-                    ),
-                ]
-                .into_iter()
-                .collect(),
-                external_mom_cache_id: 0,
-                external_mom_base_cache_id: 0,
-                external_rotations: Vec::new(),
-                jacobian: F::from_f64(1.0),
-                orientation: None,
-                parameterization_branch: None,
-            },
-        }
-    }
-    fn make_point<T: FloatLike>(sample: MomentumSample<T>) -> LUCTKinematicPoint<T> {
-        LUCTKinematicPoint {
-            unrescaled_sample: sample.clone(),
-            dualized_momentum_sample_cache: vec![sample],
-            lu_cut_parameter_cache: vec![],
-            lu_cut_esurface_values: vec![],
-        }
-    }
     let surface_a = Esurface {
         energies: vec![selected],
         external_shift: vec![(external, -1)],
@@ -840,6 +848,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
         active_iterated_thresholds: ti_vec![IteratedCtCollection::new(vec![true], 1, 1)],
         rstar_dependence_calculator: ti_vec![generate_rstar_t_dependence_evaluator(0).unwrap()],
         threshold_plan: RuntimeCache::default(),
+        damped_threshold_orders: RuntimeCache::default(),
     };
     let [unrecorded, recorded] = [false, true].map(|record_components| {
         counterterm
@@ -1144,6 +1153,7 @@ fn empty_overlaps_keep_the_raised_cut_packet_validation() {
         active_iterated_thresholds: ti_vec![IteratedCtCollection::new(vec![true], 1, 1)],
         rstar_dependence_calculator: ti_vec![generate_rstar_t_dependence_evaluator(0).unwrap()],
         threshold_plan: RuntimeCache::default(),
+        damped_threshold_orders: RuntimeCache::default(),
     };
     let zero = ThreeMomentum::new(F(0.0), F(0.0), F(0.0));
     let sample = MomentumSample {
@@ -1247,4 +1257,296 @@ fn empty_overlaps_keep_the_raised_cut_packet_validation() {
             }
         }
     }
+}
+
+/// A helper of the original layout reads no raised-pole dampers: its raised pole stays undamped
+/// and its simple pole keeps the damper of the layout, of edge order `N = n`, which is the
+/// Gaussian `exp(-u²R²)` at `n = 0`. A current helper of the same order-two threshold damps its
+/// raised pole and shares the edge order `N = n + p_max - 1 = 1` of the side instead. Both reach
+/// the helper through the damped threshold orders of the counterterm and its projection at a
+/// runtime point with `R = 1` and `u = 1/2`.
+#[test]
+fn original_layout_helpers_keep_the_legacy_simple_pole_damper() {
+    use crate::settings::runtime::UVLocalisationSettings;
+    use crate::utils::GS;
+    use symbolica::evaluate::{FunctionMap, OptimizationSettings};
+
+    test_initialise().unwrap();
+    let graph = sunset_graph();
+    let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
+    let lmb = &lmbs[LmbIndex::from(0)];
+    let selected = lmb.loop_edges[LoopIndex(0)];
+    let subspace = SubspaceData::new_from_parent_basis_edges(
+        &[selected],
+        &graph.full_filter(),
+        LmbIndex::from(0),
+        &graph,
+        &lmbs,
+    )
+    .unwrap();
+    let threshold = Esurface {
+        energies: vec![selected],
+        external_shift: vec![(lmb.ext_edges[ExternalIndex(0)], -1)],
+        vertex_set: VertexSet::dummy(),
+    };
+    let masses = graph.underlying.new_edgevec(|_, _, _| F(0.0));
+    let point = make_point(make_sample::<f64>(3.0, 17.0, 4.0));
+    let overlap = OverlapStructure {
+        existing_esurfaces: ti_vec![EsurfaceID(0)],
+        overlap_groups: vec![OverlapGroup {
+            existing_esurfaces: vec![ExistingEsurfaceId::from(0)],
+            complement: vec![],
+            center: LoopMomenta::from_iter(
+                [0.0; 2].map(|px| ThreeMomentum::new(F(px), F(0.0), F(0.0))),
+            ),
+        }],
+    };
+    let contexts = [(
+        Arc::new(ThresholdSolveGroup::new(
+            vec![threshold.clone()].into(),
+            subspace.clone(),
+            vec![point.representative_sample().clone()],
+            vec![GlobalOverlapRecord {
+                cut_group_id: CutGroupId(0),
+                side: ThresholdCountertermSide::Left,
+                local_threshold_id: 0,
+                variant_id: None,
+            }],
+            overlap.clone(),
+            2,
+        )),
+        0,
+    )];
+    // A hard sliver of width W = 1 at e_cm = 1, as wide as its Gaussian: R = 1.
+    let mut settings = RuntimeSettings::default();
+    settings.kinematics.e_cm = 1.0;
+    settings.subtraction.local_ct_settings.uv_localisation = UVLocalisationSettings {
+        sliver_width: 1.0,
+        gaussian_width: 1.0,
+        ..Default::default()
+    };
+    let rotation = Rotation::new(RotationMethod::Identity);
+    let thresholds: EsurfaceCollection = vec![threshold.clone()].into();
+    let builder = CounterTermBuilder::new(
+        &graph,
+        &settings,
+        &thresholds,
+        &point,
+        &overlap,
+        &masses,
+        &lmbs,
+        &subspace,
+        None,
+        &rotation,
+        CutGroupId(0),
+        &contexts,
+    );
+    let overlap_builder = builder.new_overlap_builder(0, EsurfaceID(0));
+    let radius = overlap_builder.radius;
+    assert!(radius > F(1.0), "{radius}");
+    // The threshold half a sliver width below the radius: u = 1/2.
+    let radius_star = radius - F(0.5);
+    let solution = RstarSolution {
+        esurface_ct_builder: overlap_builder.new_esurface_builder(ExistingEsurfaceId::from(0)),
+        solution: NewtonIterationResult {
+            solution: radius_star,
+            derivative_at_solution: F(1.0),
+            error_of_function: F(0.0),
+            num_iterations_used: 0,
+        },
+        alpha: radius_star / radius,
+        alpha_t_dependence: None,
+        leading_star: OnceCell::new(),
+    };
+
+    let index = CutCFFIndex {
+        left_threshold_order: Some(2),
+        right_threshold_order: None,
+        lu_cut_order: Some(1),
+    };
+    let threshold_result = DualOrNot::Dual(HyperDual::from_values(
+        shape_from_cut_cff_index(&index).unwrap(),
+        vec![Complex::new_re(F(2.0)), Complex::new_re(F(7.0))],
+    ));
+    let gaussian = (-0.25_f64).exp();
+    let edge = (-1.0_f64).exp();
+    for (layout, expected_orders, expected_damper) in [
+        (LUThresholdHelperLayout::Original, (1, 1), gaussian),
+        (
+            LUThresholdHelperLayout::DividedDifferenceRaisedDampers,
+            (2, 1),
+            (gaussian - edge) / (1.0 - edge),
+        ),
+    ] {
+        // The helper returns the simple-pole damper it receives.
+        let helper = GenericEvaluator::new_from_raw_params(
+            [Atom::var(GS.uv_damp_plus_left)],
+            &layout
+                .helper_parameters(LUThresholdHelperKind::Left, &index)
+                .unwrap(),
+            &FunctionMap::new(),
+            vec![],
+            OptimizationSettings::default(),
+            None,
+            &Default::default(),
+        )
+        .unwrap()
+        .into_eager_only();
+        let mut counterterm = LUCounterTerm {
+            evaluators: ti_vec![LUCounterTermEvaluators {
+                integrands: BTreeMap::new(),
+                threshold_helpers: LUThresholdHelperEvaluators {
+                    left_thresholds: ti_vec![BTreeMap::from([(index, helper)])],
+                    right_thresholds: TiVec::new(),
+                    iterated: IteratedCtCollection::new(Vec::new(), 1, 0),
+                },
+                threshold_multipliers: None,
+                residue_from_e_surface_evaluators: Vec::new(),
+            }],
+            thresholds: ti_vec![(ti_vec![threshold.clone()], TiVec::new())],
+            subspaces: ti_vec![(subspace.clone(), subspace.clone())],
+            variant_subspaces: None,
+            metadata_registry: None,
+            active_cut_groups: ti_vec![true],
+            active_left_thresholds: ti_vec![ti_vec![true]],
+            active_right_thresholds: ti_vec![TiVec::new()],
+            active_iterated_thresholds: ti_vec![IteratedCtCollection::new(Vec::new(), 1, 0)],
+            rstar_dependence_calculator: ti_vec![generate_rstar_t_dependence_evaluator(0).unwrap()],
+            threshold_plan: RuntimeCache::default(),
+            damped_threshold_orders: RuntimeCache::default(),
+        };
+        counterterm.ensure_damped_threshold_orders();
+        let orders = counterterm.damped_threshold_orders(CutGroupId(0), 1);
+        assert_eq!(orders, expected_orders, "{layout:?}");
+
+        let sample = solution.rstar_sample_for_cut_cff_index(
+            &index,
+            variable_indices_from_cut_cff_index(&index).left_threshold,
+            orders.0,
+        );
+        let projected = match &sample.threshold_parameters().uv_damp_plus {
+            DualOrNot::Dual(damper) => damper.values[0].0,
+            DualOrNot::NonDual(damper) => damper.0,
+        };
+        let helper = counterterm.evaluators[CutGroupId(0)]
+            .threshold_helpers
+            .left_thresholds[LeftThresholdId(0)]
+        .get_mut(&index)
+        .unwrap();
+        let received = evaluate_threshold_helper_single(
+            ThresholdHelperEvaluationContext {
+                helper,
+                cut_cff_index: &index,
+                threshold_result: &threshold_result,
+                outputs: LUThresholdHelperOutputs::Legacy,
+                evaluation_meta_data: &mut EvaluationMetaData::new_empty(),
+            },
+            sample.helper_side(),
+        )
+        .into_legacy()
+        .unwrap_real();
+        for (name, value) in [("projected", projected), ("received", received.re.0)] {
+            assert!(
+                (value - expected_damper).abs() < 1e-12,
+                "{layout:?} {name} damper {value}, expected {expected_damper}"
+            );
+        }
+    }
+}
+
+#[test]
+fn threshold_counterterm_programs_share_identical_helper_programs() {
+    test_initialise().unwrap();
+    let graph: Graph = dot!(digraph shared_helper_programs {
+            graph [projector=1]
+        ext [style=invis]
+        edge [num=1 mass=0]
+        node [num=1]
+        ext->a:0 [particle=H id=0]
+        a->b [particle=H id=1 lmb_id=0]
+        b->a [particle=H id=2]
+        a->b [particle=H id=3 lmb_id=1]
+        ext->b:1 [particle=H id=4]
+    })
+    .unwrap();
+    let cross_section_graph = CrossSectionGraph::new(graph);
+    let settings = GlobalSettings::default().generation.evaluator;
+    let outputs = LUThresholdHelperOutputs::LegacyAndPieces;
+    let mut programs =
+        ThresholdCountertermPrograms::new(&cross_section_graph, true, outputs, &settings);
+
+    let shared_single = [
+        programs.single(2, 1, true, None).unwrap(),
+        programs.single(2, 1, true, None).unwrap(),
+    ];
+    let other_side = programs.single(2, 1, false, None).unwrap();
+    let shared_iterated = [
+        programs.iterated(2, 1, 1, 1, None).unwrap(),
+        programs.iterated(2, 1, 1, 1, None).unwrap(),
+    ];
+    let pass_two = programs.pass_two(2);
+    let lower_pass_two = programs.pass_two(1);
+    assert_eq!(pass_two.len(), 2);
+    assert_eq!(lower_pass_two.len(), 1);
+    // Two single helpers, one iterated helper and two pass-two orders are built;
+    // the repeated single, iterated and lower-order pass-two requests are shared.
+    assert_eq!(programs.built(), 5);
+    assert_eq!(programs.hits(), 3);
+
+    let evaluate = |mut program: GenericEvaluator, parameter_count: usize| {
+        let params = (0..parameter_count)
+            .map(|position| Complex::new_re(F(0.75 + 0.5 * position as f64)))
+            .collect::<Vec<_>>();
+        let mut metadata = EvaluationMetaData::new_empty();
+        format!(
+            "{:?}",
+            evaluate_evaluator::<f64>(&mut program, &params, &mut metadata)
+        )
+    };
+    let single_parameters = CrossSectionGraph::single_th_prefactor_helper_params(2, true).len();
+    let direct_single = cross_section_graph
+        .single_th_helper(
+            2,
+            1,
+            true,
+            true,
+            outputs,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+    let expected_single = evaluate(direct_single, single_parameters);
+    for program in shared_single {
+        assert_eq!(evaluate(program, single_parameters), expected_single);
+    }
+    assert_ne!(evaluate(other_side, single_parameters), expected_single);
+
+    let iterated_parameters = CrossSectionGraph::iterated_th_prefactor_helper_params(2, 1).len();
+    let direct_iterated = cross_section_graph
+        .iterated_th_helper(
+            2,
+            1,
+            1,
+            1,
+            true,
+            outputs,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+    let expected_iterated = evaluate(direct_iterated, iterated_parameters);
+    for program in shared_iterated {
+        assert_eq!(evaluate(program, iterated_parameters), expected_iterated);
+    }
+
+    let pass_two_parameters = params_for_derivative_order(1).len();
+    assert_eq!(
+        evaluate(lower_pass_two[0].clone(), pass_two_parameters),
+        evaluate(
+            build_derivative_structure(1, -1, &settings),
+            pass_two_parameters
+        )
+    );
 }

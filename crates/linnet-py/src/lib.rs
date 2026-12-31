@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 use pyo3::prelude::*;
 
+#[macro_use]
+mod stub_docs;
 mod dot;
 mod graph;
 mod mutations;
@@ -42,7 +44,10 @@ pub fn stub_info() -> StubResult<StubInfo> {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
     // Dependency classes without an explicit module belong to Symbolica;
     // Linnet declarations explicitly name their own module.
-    StubInfo::from_project_root("symbolica".to_owned(), project_root)
+    let mut info = StubInfo::from_project_root("symbolica".to_owned(), project_root)?;
+    linnet_render_py::document_manual_stubs(&mut info);
+    stub_docs::document_manual_stubs(&mut info);
+    Ok(info)
 }
 
 // Rust's `PyAny` boundary is intentionally wider than the Python API: values
@@ -339,5 +344,31 @@ impl symbolica::api::python::SymbolicaCommunityModule for GraphModule {
     }
     fn register_module(module: &Bound<'_, PyModule>) -> PyResult<()> {
         register(module)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hand_stubbed_functions_expose_their_shared_docstrings_at_runtime() {
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            let module = PyModule::new(py, "symbolica.community.graph")?;
+            register(&module)?;
+            for (function, expected) in [
+                ("node", node_function_doc!()),
+                ("source", source_function_doc!()),
+                ("sink", sink_function_doc!()),
+                ("edge", edge_function_doc!()),
+                ("build", build_function_doc!()),
+            ] {
+                let doc: String = module.getattr(function)?.getattr("__doc__")?.extract()?;
+                assert_eq!(doc, expected, "{function}");
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 }
