@@ -133,6 +133,18 @@
 #let composed = math($#shown-open-chain + #shown-product$)
 #assert.eq(inspect(composed), inspect(add(open-chain, product)))
 
+// A rendered sum remains one factor of the expression around it.
+#let momentum-sum = add(p(mu), q(mu))
+#for shown in (to-typst(momentum-sum), to-typst(momentum-sum, block: true)) {
+  assert.eq(inspect(math($2 #shown$)), inspect(mul(2, momentum-sum)))
+  assert.eq(inspect(math($#shown^2$)), inspect(pow(momentum-sum, 2)))
+}
+
+// An inline result keeps the spacing around its operators in running text.
+#for sum in (add(p(mu), q(mu)), sub(p(mu), q(mu)), sub(q(mu), mul(2, p(mu)))) {
+  let shown = to-typst(sum)
+  context assert.eq(measure(shown), measure($#shown$))
+}
 #let shown-block = to-typst(open-chain, block: true)
 #assert(shown-block.fields().block)
 #assert.eq(inspect(math(shown-block)), inspect(open-chain))

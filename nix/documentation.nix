@@ -297,9 +297,13 @@ let
   docsFontPath = "${docsPkgs.symlinkJoin {
     # One directory, since the documentation cells take a single font path.
     name = "alphal00p-docs-fonts";
-    paths = map (font: "${font}/share/fonts/truetype") [
-      docsPkgs.roboto
-      docsPkgs.hanken-grotesk
+    paths = [
+      "${docsPkgs.roboto}/share/fonts/truetype"
+      # Only the weights in `docs/assets/fonts`: the cells download every face.
+      (docsPkgs.linkFarm "hanken-grotesk-title-weights" (map (weight: rec {
+        name = "HankenGrotesk-${weight}.ttf";
+        path = "${docsPkgs.hanken-grotesk}/share/fonts/truetype/${name}";
+      }) [ "Regular" "Medium" "SemiBold" "Bold" "ExtraBold" ]))
     ];
   }}";
 

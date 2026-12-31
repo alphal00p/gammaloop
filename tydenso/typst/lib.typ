@@ -113,9 +113,12 @@
   fn(..positional, ..fields)
 }
 
-#let _trim-math(value) = {
+// Parsely unwraps the outer equation, but none within a larger expression. Such
+// an equation, like a result of `to-typst`, becomes an attachment without
+// scripts, which keeps its terms together as one factor.
+#let _trim-math(value, outer: false) = {
   let trim-array(values) = {
-    let values = values.map(_trim-math)
+    let values = values.map(value => _trim-math(value))
     while values.len() > 0 and _is-space(values.first()) {
       values = values.slice(1)
     }
@@ -129,6 +132,9 @@
   if type(value) != content { return value }
 
   let kind = repr(value.func())
+  if kind == "equation" and not outer {
+    return _typst-math.attach(_trim-math(value.body))
+  }
   if kind != "sequence" and kind not in _content-positional-fields {
     return value
   }
@@ -141,7 +147,7 @@
 }
 
 #let _ast-bytes(equation, grammar) = {
-  let parsed = parsely.parse(_trim-math(equation), _with-semantic-metadata(grammar))
+  let parsed = parsely.parse(_trim-math(equation, outer: true), _with-semantic-metadata(grammar))
   let tree = parsely.walk(parsed.tree, post: _node-to-ast, leaf: _leaf)
   cbor.encode(tree)
 }
@@ -158,7 +164,7 @@
 }
 
 #let _display-ast-bytes(equation, grammar) = {
-  let parsed = parsely.parse(_trim-math(equation), _with-semantic-metadata(grammar))
+  let parsed = parsely.parse(_trim-math(equation, outer: true), _with-semantic-metadata(grammar))
   let tree = parsely.walk(parsed.tree, post: _node-to-ast, leaf: _display-leaf)
   cbor.encode(tree)
 }
@@ -690,7 +696,7 @@
 ) = {
   let atom = _payload(engine, expression)
   let tree = cbor(engine.plugin.render_tree(atom))
-  tensor-notation.render(
+  let body = tensor-notation.render(
     tree,
     notation: _resolve-notation(
       engine,
@@ -702,8 +708,10 @@
       visual,
       _render-semantic(node),
     ),
-    block: block,
   )
+  // In running text, a bare math body would become one equation per factor,
+  // with the operators between them set as text.
+  _typst-math.equation(body, block: block)
 }
 
 #let _to-string(engine, expression, settings: _print-settings(preset: "compact")) = str(
@@ -1341,8 +1349,8 @@
 /// #let R = representation("R", 3, namespace: "dual", is-dual: true)
 /// #let S = representation("S", 3, namespace: "lab", self-dual: true)
 /// #let v(space) = p(slot(space, 1))
-/// >>>#let compare(R) = change(to-typst(v(R)), to-typst(v(dual-representation(R))))
-/// >>>#pair("is-dual", compare(R), "self-dual", compare(S))
+/// >>>#let compare(R) = (to-typst(v(R)), to-typst(v(dual-representation(R))))
+/// >>>#changes("is-dual", compare(R), "self-dual", compare(S))
 /// ```
 ///
 /// -> dictionary
@@ -1616,8 +1624,8 @@
 /// ```example
 /// #let v(R) = p(slot(R, 1))
 /// #let dual(R) = v(dual-representation(R))
-/// >>>#let compare(R) = change(to-typst(v(R)), to-typst(dual(R)))
-/// >>>#pair("Lorentz", compare(lor(4)), "Euclidean", compare(euc(3)))
+/// >>>#let compare(R) = (to-typst(v(R)), to-typst(dual(R)))
+/// >>>#changes("Lorentz", compare(lor(4)), "Euclidean", compare(euc(3)))
 /// ```
 ///
 /// -> dictionary
@@ -2142,8 +2150,8 @@
 ///   trace(cof(3), cyclic(T(1), T(2))),
 /// )
 /// #let reduce(e) = to-typst(simplify-algebra(e))
-/// >>>#pair("traces", change(to-typst(loops), reduce(loops)),
-/// >>>  "chain", change(to-typst(line), reduce(line)))
+/// >>>#changes("traces", (to-typst(loops), reduce(loops)),
+/// >>>  "chain", (to-typst(line), reduce(line)))
 /// ```
 ///
 /// `contract` controls the contractions performed in addition to those
@@ -2184,8 +2192,8 @@
 /// )
 /// #let line = chain(a, b, gamma(slot(M, 2)), gamma(slot(M, 1)))
 /// #let sorted = simplify-algebra(line, gamma-ordering: "canonical")
-/// >>>#pair("invariants", change(to-typst(loop), to-typst(explicit)),
-/// >>>  "ordering", change(to-typst(line), to-typst(sorted)))
+/// >>>#changes("invariants", (to-typst(loop), to-typst(explicit)),
+/// >>>  "ordering", (to-typst(line), to-typst(sorted)))
 /// ```
 ///
 /// `gamma-scheme` selects the treatment of $gamma_5$ outside four
@@ -2205,8 +2213,8 @@
 /// #let naive = simplify-algebra(
 ///   word, gamma-scheme: "anticommuting-gamma5-pairs",
 /// )
-/// >>>#pair("bmhv", change(to-typst(word), to-typst(bmhv)),
-/// >>>  "anticommuting", change(to-typst(word), to-typst(naive)))
+/// >>>#changes("bmhv", (to-typst(word), to-typst(bmhv)),
+/// >>>  "anticommuting", (to-typst(word), to-typst(naive)))
 /// ```
 ///
 /// A vector listed in `bmhv-four-dimensional` has no components in the
@@ -2220,8 +2228,8 @@
 ///   bmhv-dimension: "D", bmhv-hat-dimension: "Dh",
 /// )
 /// #let restricted = reduce(bmhv-four-dimensional: (p,))
-/// >>>#pair("general", change(to-typst(e), to-typst(reduce())),
-/// >>>  "restricted", change(to-typst(e), to-typst(restricted)))
+/// >>>#changes("general", (to-typst(e), to-typst(reduce())),
+/// >>>  "restricted", (to-typst(e), to-typst(restricted)))
 /// ```
 ///
 /// `epsilon: true` contracts pairs of Levi-Civita tensors.
@@ -2239,8 +2247,8 @@
 /// )
 /// #let style = notation(heads: ("spenso::epsilon": $epsilon$))
 /// >>>#let show-it = to-typst.with(notation: style)
-/// >>>#pair("pair", change(show-it(e), show-it(contracted)),
-/// >>>  "trace", change(show-it(axial), show-it(real)))
+/// >>>#changes("pair", (show-it(e), show-it(contracted)),
+/// >>>  "trace", (show-it(axial), show-it(real)))
 /// ```
 ///
 /// `collect-factors` groups the terms of the result.
@@ -2328,7 +2336,7 @@
   ///   $gamma^0$ and four-dimensional gamma matrices.
   /// - `"anticommuting-gamma5-pairs"` anticommutes $gamma_5$ with every
   ///   gamma matrix to cancel a pair in a trace.
-  /// - `"bmhv"` is the scheme of Breitenlohner, Maison, 't Hooft, and
+  /// - `"bmhv"` is the scheme of Breitenlohner, Maison, ’t Hooft, and
   ///   Veltman. It requires `bmhv-dimension` and `bmhv-hat-dimension`.
   /// - `"ndr"` uses an anticommuting $gamma_5$ in open chains and for pairs
   ///   in traces. Odd axial traces remain unevaluated.
@@ -2347,7 +2355,8 @@
   /// -> str | content | bytes | none
   bmhv-hat-dimension: none,
   /// Vectors restricted to the four-dimensional slice in the `"bmhv"`
-  /// scheme. Pass the functions returned by `vector`.
+  /// scheme. Pass the functions returned by `vector`. Other functions and
+  /// tensors are errors.
   /// -> array | none
   bmhv-four-dimensional: none,
   /// Evaluate closed color chains. The default is `true`.
@@ -2358,7 +2367,9 @@
   /// -> bool | none
   color-expand-fierz: none,
   /// Write the color invariants in terms of the fundamental dimension with
-  /// $T_R = 1 slash 2$. The default is `false`.
+  /// $T_R = 1 slash 2$. This replaces $C_A$ only if the adjoint dimension is
+  /// written in terms of the fundamental dimension, as in
+  /// `coad(sub(pow("N", 2), 1))`. The default is `false`.
   /// -> bool | none
   color-substitute-cof-dimension-invariants: none,
   /// Component $epsilon^(0 1 2 3)$ of the Levi-Civita tensor in Minkowski
@@ -2374,8 +2385,9 @@
   /// -> str | none
   epsilon-convention: none,
   /// The maximum number of transformations in each independent part of the
-  /// expression. With `none`, there is no limit. A partially reduced result
-  /// remains exact and can be passed to `simplify-algebra` again.
+  /// expression, a non-negative integer of at most 4294967295. With `none`,
+  /// there is no limit. A partially reduced result remains exact and can be
+  /// passed to `simplify-algebra` again.
   /// -> int | none
   max-steps-per-domain: none,
 ) = (_default-engine().simplify-algebra)(

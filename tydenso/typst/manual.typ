@@ -33,6 +33,7 @@
 #let body-size = 10.5pt
 #set text(font: body-font, size: body-size)
 #set par(justify: true, leading: 0.65em)
+#show table: set par(justify: false)
 #set heading(numbering: "1.1.1")
 #show heading: set text(font: title-font, fill: accent)
 #show heading: set block(above: 1.5em, below: 0.8em)
@@ -70,12 +71,15 @@
   columns: 3, align: center + horizon, column-gutter: 0.7em,
   before, text(fill: muted, $arrow.r.long$), text(fill: result-ink, after),
 )
-#let pair(label, one, other, two) = grid(
+#let labelled(label, one, other, two) = grid(
   columns: 2, align: (left + horizon, center + horizon),
   column-gutter: 1em, row-gutter: 0.7em,
   text(size: 8.5pt, fill: muted, label), one,
-  text(size: 8.5pt, fill: muted, other), text(fill: result-ink, two),
+  text(size: 8.5pt, fill: muted, other), two,
 )
+#let pair(label, one, other, two) = labelled(label, one, other, text(fill: result-ink, two))
+// Each row is a `(before, after)` array, and only its result is tinted.
+#let changes(label, one, other, two) = labelled(label, change(..one), other, change(..two))
 // Keep column headings, baseline alignment and result colors consistent
 // across comparisons, including those evaluated by Tidy.
 #let comparison(headings, ..rows) = {
@@ -95,7 +99,9 @@
   )
 }
 #let variants(cases, render) = grid(
-  columns: 2, gutter: 7pt, align: (right + horizon, center + horizon),
+  columns: 2, align: (right + horizon, center + horizon),
+  // Representation names extend beyond the line box of the index row.
+  column-gutter: 7pt, row-gutter: 12pt,
   ..cases.map(args => (
     text(size: 8.5pt, fill: muted, args.map(repr).join(" · ")), render(..args),
   )).flatten(),
@@ -124,7 +130,7 @@
 #let docs = tidy.parse-module(
   read("lib.typ"),
   name: "tydenso",
-  scope: (tydenso: tydenso, change: change, pair: pair, variants: variants),
+  scope: (tydenso: tydenso, change: change, pair: pair, changes: changes, variants: variants),
   preamble: example-preamble + reference-inputs.text + "\n",
 )
 #let reference-style = {
@@ -643,14 +649,14 @@ while the bispinor representation stays fixed at `bis(4)`.
   (loop, line).map(simplify-algebra)
 }
 >>>#comparison((
->>>  "Space", $tr(std.sym.gamma^mu std.sym.gamma_mu)$,
+>>>  "Space", $op("Tr")(std.sym.gamma^mu std.sym.gamma_mu)$,
 >>>  $[std.sym.gamma^mu std.sym.gamma^nu std.sym.gamma_mu]_(a b)$,
 >>>),
 >>>  ..(4, "D").map(d => (raw("mink(" + repr(d) + ")"), ..compare(d).map(to-typst))),
 >>>)
 ```
 
-In $tr(gamma^mu gamma_mu)$, the trace of the bispinor identity contributes
+In $op("Tr")(gamma^mu gamma_mu)$, the trace of the bispinor identity contributes
 a factor of four. The Lorentz contraction contributes a factor of $D$,
 giving $4D$ in symbolic dimension.
 
@@ -662,7 +668,7 @@ slot, a fundamental slot, and a dual fundamental slot in that order.
 The structure constants have three adjoint slots.
 
 ```worked
-#let A = coad("Nadj")
+#let A = coad(sub(pow("N", 2), 1))
 #let F = cof("N")
 #let (a, b, c, d) = range(1, 5).map(n => slot(A, n))
 #let upper(n) = slot(F, n)
@@ -674,21 +680,24 @@ The structure constants have three adjoint slots.
 #let loop = mul(t(a, upper(1), lower(2)), t(b, upper(2), lower(1)))
 #let gluon = mul(f(a, c, d), f(b, c, d))
 
-#let reduce(e) = to-typst(simplify-algebra(e))
->>>#comparison(("Color structure", "Before", "After"),
->>>  ("Open line", to-typst(line), reduce(line)),
->>>  ("Closed line", to-typst(loop), reduce(loop)),
->>>  ("Two structure constants", to-typst(gluon), reduce(gluon)),
+#let reduce(e, explicit) = to-typst(simplify-algebra(
+  e, color-substitute-cof-dimension-invariants: explicit,
+))
+>>>#comparison(("Color structure", "Before", "Invariants", [In terms of $N$]),
+>>>  ..(("Open line", line), ("Closed line", loop), ("Structure constants", gluon))
+>>>    .map(((label, e)) => (label, to-typst(e), reduce(e, false), $ #reduce(e, true) $)),
 >>>)
 ```
 
-Here `"Nadj"` denotes the adjoint dimension $N^2 - 1$. On the open line,
-the quadratic Casimir $C_F$ multiplies the fundamental identity. The
-other two contractions leave an adjoint metric, with coefficient $T_R$
-for the generator trace and $C_A$ for the structure constants. All three
-invariants remain symbolic. The option
-`color-substitute-cof-dimension-invariants: true` writes them in terms of
-$N$, with $T_R = 1 slash 2$.
+On the open line, the quadratic Casimir $C_F$ multiplies the fundamental
+identity. The other two contractions leave an adjoint metric with
+coefficient $T_R$ or $C_A$. By default, these invariants remain symbolic.
+The option `color-substitute-cof-dimension-invariants: true` writes them in
+terms of $N$, with $T_R = 1 slash 2$.
+
+The substitution $C_A = N$ applies only if the adjoint dimension is written
+in terms of $N$, here as `coad(sub(pow("N", 2), 1))`. With an independent
+symbol, as in `coad("Nadj")`, $C_A$ remains symbolic.
 
 == Combined Dirac and color reduction
 
@@ -757,7 +766,7 @@ Euclidean and color Levi-Civita tensors unchanged.
 In the default scheme, $gamma_5$ anticommutes only with $gamma^0$ and
 four-dimensional gamma matrices. The option `gamma-scheme` selects a
 prescription for other dimensions. The `"bmhv"` scheme of Breitenlohner,
-Maison, 't Hooft, and Veltman splits `mink("D")` into a four-dimensional
+Maison, ’t Hooft, and Veltman splits `mink("D")` into a four-dimensional
 slice and a hatted slice of dimension $hat(D) = D - 4$. The matrix $gamma_5$
 anticommutes with the gamma matrices of the first slice and commutes with
 those of the second.
@@ -968,7 +977,7 @@ over a shared tag rule.
   tags: ("model::field": ctx => $bold(W)(#ctx.visual-arguments.first())$),
   classes: ("antisymmetric": ctx => text(blue, (ctx.default)())),
 )
->>>#comparison(("Rule", "Original", "With our notation"),
+>>>#comparison(("Rule", "Original", "Custom notation"),
 >>>  ..(("Head", x), ("Call", f(x)), ("Tag", h(x)),
 >>>    ("Class", F(slot(euc(3), 1), slot(euc(3), 2)))).map(((label, e)) =>
 >>>    (label, to-typst(e), to-typst(e, notation: style))

@@ -85,6 +85,8 @@ jobs:
               - 'crates/spenso-macros/**'
               - 'crates/spynso3/**'
               - 'crates/symbolica-utils/**'
+              # The committed manual embeds these fonts.
+              - 'docs/assets/fonts/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'justfile'

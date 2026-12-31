@@ -427,7 +427,7 @@
   #let L = kurvst.length(base)
   #let decorated = kurvst.pattern(
     base, pattern: kurvst.coil(), amplitude: 0.14, wavelength: 0.4,
-    split-at: (L / 2 - 0.15, L / 2 + 0.15),
+    split-at: (L / 2 - 0.32, L / 2 + 0.32),
   )
   #let (left, gap, right) = decorated.parts
   >>>#gallery(("Whole coil", "Three colors", "Leave a gap"), name => cetz.canvas(length: 14mm, {
@@ -439,7 +439,7 @@
   >>>    if name == "Three colors" {
   >>>      kurvst.to-cetz(gap, stroke: inks.last() + 1.2pt)
   >>>    } else {
-  >>>      cetz.draw.content((1.5, 1), [$k$])
+  >>>      cetz.draw.content((1.63, 1), [$k$])
   >>>    }
   >>>  }
   >>>}))
@@ -450,7 +450,7 @@
   subdivision of that fit. The complete path remains in `decorated.path`.
 
   #tip[Cut positions.][
-    The gap spans `0.3` units along the carrier. The corresponding section
+    The gap spans `0.64` units along the carrier. The corresponding section
     of the coil is longer. Kurvst maps each carrier distance to the fitted
     pattern by linear interpolation between sample positions.
   ]
@@ -641,7 +641,7 @@
 
   #manual-example(```typ
   #let base = kurvst.path(
-    kurvst.line((0, 1), (0, 0)),
+    kurvst.line((-0.6, 0), (0, 0)),
     kurvst.cubic((0, 0), (1, 0), (2, 1), (3, 0)),
   )
   #let solid = kurvst.outline(
@@ -672,14 +672,16 @@
   >>>#gallery(("miter · butt", "round · round", "bevel · square"), label => {
   >>>  let (join, cap) = label.split(" · ")
   >>>  cetz.canvas(length: 14mm, {
-  >>>    kurvst.to-cetz(ribbon(join, cap), fill: rgb("#d5ebe4"), stroke: inks.first() + 0.9pt)
+  >>>    kurvst.to-cetz(ribbon(join, cap), fill: rgb("#a9d8c6"), stroke: none)
   >>>    kurvst.to-cetz(corner, stroke: (paint: inks.at(1), thickness: 0.7pt, dash: "dashed"))
   >>>  })
   >>>})
   ```)
 
   Kurbo produces one contour for each open subpath and an outer and inner
-  contour for each closed subpath. Use the default non-zero fill rule.
+  contour for each closed subpath. Use the default non-zero fill rule. At a
+  sharp corner the contour crosses itself inside the shape. The fill covers
+  this fold, but a boundary stroke would show it.
   For a complete drawing, see `examples/outline-logo.typ`.
 
   #tip[Stroking separate contours.][

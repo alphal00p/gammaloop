@@ -1,6 +1,9 @@
 //! Tydenso tensor construction, printing, inspection, and Idenso transforms.
 
-use std::{io::Cursor, sync::Once};
+use std::collections::HashSet;
+use std::io::Cursor;
+use std::sync::Once;
+
 use symbolica_notation::IndexDisplay;
 
 use ciborium::value::Value;
@@ -176,14 +179,12 @@ impl InputContext {
         Ok(())
     }
 
-    /// Register every declaration only after every input has been inspected and
-    /// merged. This must precede `Atom::import`, otherwise Symbolica can intern a
-    /// representation head without its local callback.
-    fn register_representations(&self) -> Result<(), String> {
+    /// Check every declaration against the registries without installing any.
+    ///
+    /// A bad math-display declaration must not leave representation state
+    /// behind when the complete input is rejected.
+    fn preflight_registration(&self) -> Result<(), String> {
         initialize_tydenso();
-        // Validate both registries before either one installs custom symbols.
-        // A bad math-display declaration must not leave representation state
-        // behind when the complete input is rejected.
         self.representations
             .preflight_registration()
             .map_err(|error| error.to_string())?;
@@ -192,7 +193,14 @@ impl InputContext {
             .map_err(|error| error.to_string())?;
         self.notation
             .preflight_registration()
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())
+    }
+
+    /// Register every declaration only after every input has been inspected and
+    /// merged. This must precede `Atom::import`, otherwise Symbolica can intern a
+    /// representation head without its local callback.
+    fn register_representations(&self) -> Result<(), String> {
+        self.preflight_registration()?;
         self.representations
             .register_before_atom_import()
             .map_err(|error| error.to_string())?;
@@ -223,19 +231,7 @@ fn decode_atom(input: &[u8], label: &str) -> Result<Atom, String> {
     decode_atom_with_context(input, label).map(|(atom, _)| atom)
 }
 
-fn decode_cbor(input: &[u8], label: &str) -> Result<Value, String> {
-    ciborium::from_reader::<Value, _>(Cursor::new(input))
-        .map_err(|error| format!("{label} must be CBOR-encoded: {error}"))
-}
-
-fn encode_cbor(value: Value) -> Result<Vec<u8>, String> {
-    let mut output = Vec::new();
-    ciborium::into_writer(&value, &mut output)
-        .map_err(|error| format!("could not encode Tydenso data: {error}"))?;
-    Ok(output)
-}
-
-#[cfg(test)]
+/// Decode the single CBOR item which makes up the whole of `input`.
 fn decode_cbor_exact(input: &[u8], label: &str) -> Result<Value, String> {
     let mut cursor = Cursor::new(input);
     let value = ciborium::from_reader::<Value, _>(&mut cursor)
@@ -244,6 +240,13 @@ fn decode_cbor_exact(input: &[u8], label: &str) -> Result<Value, String> {
         return Err(format!("{label} has trailing bytes"));
     }
     Ok(value)
+}
+
+fn encode_cbor(value: Value) -> Result<Vec<u8>, String> {
+    let mut output = Vec::new();
+    ciborium::into_writer(&value, &mut output)
+        .map_err(|error| format!("could not encode Tydenso data: {error}"))?;
+    Ok(output)
 }
 
 fn output_attachments(atom: &Atom, context: &InputContext) -> Result<AttachmentSet, String> {
@@ -631,7 +634,7 @@ fn index_ast_from_bytes(input: &[u8]) -> Result<Value, String> {
             "manual index AST exceeds the {MAX_DISPLAY_INDEX_AST_BYTES}-byte limit"
         ));
     }
-    decode_cbor(input, "manual index AST")
+    decode_cbor_exact(input, "manual index AST")
 }
 
 fn index_display_from_bytes(input: &[u8]) -> Result<IndexDisplay, String> {
@@ -1319,7 +1322,7 @@ fn print_settings(
 }
 
 fn render_string_request(input: &[u8]) -> Result<Vec<u8>, String> {
-    let value = decode_cbor(input, "request")?;
+    let value = decode_cbor_exact(input, "request")?;
     let map = value_map(&value, "request")?;
     let expr = match map_get(map, "expr") {
         Some(Value::Bytes(bytes)) => decode_atom(bytes, "expr")?,
@@ -1350,15 +1353,46 @@ fn symbol_from_atom(atom: &Atom, label: &str) -> Result<Symbol, String> {
     }
 }
 
-/// A symbol, or a rank-one tensor head applied to no arguments as `p()`.
+/// The head of a vector: a symbol, or a rank-one tensor applied to no
+/// arguments as `p()`.
 ///
 /// A vector's tags belong to its symbol's identity, so a bare name spelled
-/// without them does not denote the same head in a fresh engine.
-fn head_symbol_from_atom(atom: &Atom, label: &str) -> Result<Symbol, String> {
-    match atom.as_view() {
-        AtomView::Fun(function) if function.get_nargs() == 0 => Ok(function.get_symbol()),
-        _ => symbol_from_atom(atom, label),
+/// without them does not denote the same head in a fresh engine. A function
+/// without the rank-one tag, or a tensor of another rank, names no vector.
+fn vector_head_from_atom(atom: &Atom, label: &str) -> Result<Symbol, String> {
+    let (head, is_symbol) = match atom.as_view() {
+        AtomView::Var(variable) => (variable.get_symbol(), true),
+        AtomView::Fun(function) if function.get_nargs() == 0 => (function.get_symbol(), false),
+        _ => return Err(format!("{label} must be a symbol or a vector")),
+    };
+    let is_plain_symbol = is_symbol && !head.has_tag(&SPENSO_TAG.tensor);
+    if is_plain_symbol || head.has_tag(&SPENSO_TAG.rank1) {
+        Ok(head)
+    } else {
+        Err(format!(
+            "{label} must be a symbol or a vector, but {} is not a vector",
+            head.get_name()
+        ))
     }
+}
+
+/// Largest value of `max-steps-per-domain`, which fits the pointers of the Wasm
+/// engine. Native builds share it, so that they accept the same options.
+const MAX_STEPS_PER_DOMAIN: u32 = u32::MAX;
+
+fn step_limit(value: &Value) -> Result<usize, String> {
+    let steps = value
+        .as_integer()
+        .map(i128::from)
+        .filter(|steps| *steps >= 0)
+        .ok_or_else(|| {
+            format!("max-steps-per-domain must be a non-negative integer, got {value:?}")
+        })?;
+    u32::try_from(steps)
+        .map(|steps| steps as usize)
+        .map_err(|_| {
+            format!("max-steps-per-domain must be at most {MAX_STEPS_PER_DOMAIN}, got {steps}")
+        })
 }
 
 /// Options shared by every identity family of [`simplify_algebra`].
@@ -1461,7 +1495,7 @@ impl<'a> SymbolOption<'a> {
     }
 }
 
-/// The symbols of the `"bmhv"` scheme.
+/// The symbols of the `"bmhv"` scheme, still unimported.
 #[derive(Clone, Debug)]
 struct BmhvOptions<'a> {
     dimension: SymbolOption<'a>,
@@ -1490,18 +1524,52 @@ impl<'a> BmhvOptions<'a> {
         })
     }
 
-    fn spaces(&self) -> Result<BmhvSpaces, String> {
+    /// Merge the attachments of the symbols.
+    fn collect_declarations(&self, context: &mut InputContext) -> Result<(), String> {
+        for option in [&self.dimension, &self.hat_dimension]
+            .into_iter()
+            .chain(&self.four_dimensional)
+        {
+            context.inspect_payload(option.payload, option.label)?;
+        }
+        Ok(())
+    }
+
+    /// Register the declarations of these options alone, and import the symbols.
+    ///
+    /// Symbolica cannot read an exported symbol without interning it. Resolving
+    /// the options before the declarations of the expression are registered
+    /// keeps the latter out of the state if a symbol is invalid.
+    fn import(&self) -> Result<BmhvSymbols, String> {
+        let mut context = InputContext::default();
+        self.collect_declarations(&mut context)?;
+        context.register_representations()?;
         let [full, hat] = [self.dimension, self.hat_dimension]
             .map(|option| symbol_from_atom(&option.import()?, option.label));
-        BmhvSpaces::new(full?, hat?).map_err(|error| error.to_string())
+        Ok(BmhvSymbols {
+            spaces: BmhvSpaces::new(full?, hat?).map_err(|error| error.to_string())?,
+            four_dimensional: self
+                .four_dimensional
+                .iter()
+                .map(|option| vector_head_from_atom(&option.import()?, option.label))
+                .collect::<Result<_, _>>()?,
+        })
     }
+}
+
+/// The validated symbols of [`BmhvOptions`].
+#[derive(Clone, Debug)]
+struct BmhvSymbols {
+    spaces: BmhvSpaces,
+    four_dimensional: Vec<Symbol>,
 }
 
 /// Decoded options of [`simplify_algebra`].
 ///
 /// Decoding needs no registered symbol, so an invalid option is rejected before
-/// any payload changes the Symbolica state. [`Self::simplify`] fills in the
-/// representations and BMHV symbols once their declarations are registered.
+/// any payload changes the Symbolica state. [`BmhvOptions::import`] then checks
+/// the BMHV symbols, and [`Self::simplify`] fills them in together with the
+/// representations once the declarations of every input are registered.
 #[derive(Clone, Debug)]
 struct AlgebraOptions<'a> {
     settings: AlgebraSettings,
@@ -1513,6 +1581,7 @@ struct AlgebraOptions<'a> {
 
 impl<'a> AlgebraOptions<'a> {
     fn from_map(map: &'a [(Value, Value)]) -> Result<Self, String> {
+        let mut names = HashSet::new();
         for (key, _) in map {
             let Value::Text(key) = key else {
                 return Err(format!(
@@ -1526,6 +1595,9 @@ impl<'a> AlgebraOptions<'a> {
                 .any(|name| name == key)
             {
                 return Err(format!("unknown simplify-algebra option {key:?}"));
+            }
+            if !names.insert(key.as_str()) {
+                return Err(format!("duplicate simplify-algebra option {key:?}"));
             }
         }
 
@@ -1562,16 +1634,7 @@ impl<'a> AlgebraOptions<'a> {
         let (gamma_settings, bmhv) = Self::gamma(map)?;
         let color_settings = Self::color(map)?;
         let max_passes = map_optional(map, "max-steps-per-domain")
-            .map(|value| {
-                value
-                    .as_integer()
-                    .and_then(|steps| usize::try_from(steps).ok())
-                    .ok_or_else(|| {
-                        format!(
-                            "max-steps-per-domain must be a non-negative integer, got {value:?}"
-                        )
-                    })
-            })
+            .map(step_limit)
             .transpose()?;
 
         Ok(Self {
@@ -1702,21 +1765,16 @@ impl<'a> AlgebraOptions<'a> {
             }
             collect_construct_value(value, "spenso", context)?;
         }
-        if let Some(bmhv) = &self.bmhv {
-            for option in [&bmhv.dimension, &bmhv.hat_dimension]
-                .into_iter()
-                .chain(&bmhv.four_dimensional)
-            {
-                context.inspect_payload(option.payload, option.label)?;
-            }
-        }
-        Ok(())
+        self.bmhv
+            .as_ref()
+            .map_or(Ok(()), |bmhv| bmhv.collect_declarations(context))
     }
 
     /// Reduce `source`, whose context must include [`Self::collect_declarations`]
-    /// and be registered.
+    /// and be registered. `bmhv` holds the symbols of [`Self::bmhv`].
     fn simplify(
         mut self,
+        bmhv: Option<BmhvSymbols>,
         mut source: SymbolicTensor<PartialStructure>,
     ) -> Result<SymbolicTensor<PartialStructure>, String> {
         if let AlgebraContraction::Selected(selected) = &mut self.settings.contract {
@@ -1729,17 +1787,12 @@ impl<'a> AlgebraOptions<'a> {
                 )?);
             }
         }
-        if let (Some(gamma), Some(bmhv)) = (&mut self.settings.gamma, &self.bmhv) {
-            let spaces = bmhv.spaces()?;
-            gamma.scheme = GammaScheme::Bmhv(spaces);
+        if let (Some(gamma), Some(bmhv)) = (&mut self.settings.gamma, bmhv) {
+            gamma.scheme = GammaScheme::Bmhv(bmhv.spaces);
             if !bmhv.four_dimensional.is_empty() {
-                let vectors = bmhv
-                    .four_dimensional
-                    .iter()
-                    .map(|option| head_symbol_from_atom(&option.import()?, option.label))
-                    .collect::<Result<Vec<_>, _>>()?;
-                source = spaces
-                    .declare_four_dimensional(&source, vectors)
+                source = bmhv
+                    .spaces
+                    .declare_four_dimensional(&source, bmhv.four_dimensional)
                     .map_err(|error| error.to_string())?;
             }
         }
@@ -1762,14 +1815,14 @@ fn encode_atom_array(atoms: Vec<Atom>, context: &InputContext) -> Result<Vec<u8>
 
 #[wasm_func]
 pub fn construct(value: &[u8]) -> Result<Vec<u8>, String> {
-    let value = decode_cbor(value, "value")?;
+    let value = decode_cbor_exact(value, "value")?;
     let (atom, context) = atom_from_value_with_context(&value, "spenso")?;
     encode_atom_with_context(&atom, &context)
 }
 
 #[wasm_func]
 pub fn from_ast(ast: &[u8], namespace: &[u8]) -> Result<Vec<u8>, String> {
-    let namespace = match decode_cbor(namespace, "namespace")? {
+    let namespace = match decode_cbor_exact(namespace, "namespace")? {
         Value::Text(namespace) => namespace,
         other => return Err(format!("namespace must be text, got {other:?}")),
     };
@@ -1841,17 +1894,18 @@ pub fn list_dangling(expr: &[u8]) -> Result<Vec<u8>, String> {
 /// omitted keys take the defaults of Spynso's `simplify_algebra`.
 #[wasm_func]
 pub fn simplify_algebra(expr: &[u8], options: &[u8]) -> Result<Vec<u8>, String> {
-    let options = decode_cbor(options, "options")?;
+    let options = decode_cbor_exact(options, "options")?;
     let options = AlgebraOptions::from_map(value_map(&options, "options")?)?;
     let mut context = InputContext::default();
     let expr = context.inspect_payload(expr, "expr")?;
     options.collect_declarations(&mut context)?;
+    context.preflight_registration()?;
+    // A rejected symbol must not leave the declarations of `expr` behind.
+    let bmhv = options.bmhv.as_ref().map(BmhvOptions::import).transpose()?;
     context.register_representations()?;
-    // Import the expression first: it carries the tags of the vectors which
-    // `bmhv-four-dimensional` names.
     let source =
         SymbolicTensor::infer(import_payload(&expr, "expr")?).map_err(|error| error.to_string())?;
-    let result = options.simplify(source)?;
+    let result = options.simplify(bmhv, source)?;
     encode_atom_with_context(result.expression(), &context)
 }
 
@@ -3105,7 +3159,7 @@ mod tests {
         }
 
         let fanout = list_dangling(&payload).unwrap();
-        let Value::Array(outputs) = decode_cbor(&fanout, "fanout").unwrap() else {
+        let Value::Array(outputs) = decode_cbor_exact(&fanout, "fanout").unwrap() else {
             panic!("list_dangling should return an array");
         };
         assert_eq!(outputs.len(), 2);
@@ -3750,13 +3804,34 @@ mod tests {
             let vector = Value::Bytes(encode_atom(&vector).unwrap());
             algebra(&product, with(Value::Array(vec![vector]))).unwrap_err()
         };
+        for expression in [full.clone(), Atom::var(head) + 1] {
+            assert_eq!(
+                error(expression),
+                "bmhv-four-dimensional must be a symbol or a vector"
+            );
+        }
+        // The empty calls by which Typst names a function and a tensor.
+        let empty_call = |head: Symbol| head.call_args(Vec::<Atom>::new());
+        let function = parse_symbol("notavector", namespace, None).unwrap();
+        let tensor = parse_tensor_symbol("T", namespace, &[], false).unwrap();
+        for (vector, name) in [
+            (empty_call(function), "notavector"),
+            (empty_call(tensor), "T"),
+            (Atom::var(tensor), "T"),
+        ] {
+            assert_eq!(
+                error(vector),
+                format!(
+                    "bmhv-four-dimensional must be a symbol or a vector, but \
+                     {namespace}::{name} is not a vector"
+                )
+            );
+        }
+        // A plain symbol is a valid name, here of a vector which does not occur.
+        let absent = symbol_payload("absent", namespace);
         assert_eq!(
-            error(full.clone()),
-            "bmhv-four-dimensional must be a symbol"
-        );
-        assert_eq!(
-            error(Atom::var(head) + 1),
-            "bmhv-four-dimensional must be a symbol"
+            algebra(&product, with(Value::Array(vec![absent]))).unwrap(),
+            algebra(&product, scheme.clone()).unwrap()
         );
     }
 
@@ -3789,6 +3864,7 @@ mod tests {
         };
         assert_eq!(steps(0), dirac);
         assert_eq!(steps(100), dirac_value);
+        assert_eq!(steps(MAX_STEPS_PER_DOMAIN.into()), dirac_value);
     }
 
     #[test]
@@ -3947,6 +4023,14 @@ mod tests {
                 vec![("max-steps-per-domain", Value::Float(1.0))],
                 "max-steps-per-domain must be a non-negative integer",
             ),
+            (
+                vec![("max-steps-per-domain", Value::Integer((1u64 << 32).into()))],
+                "max-steps-per-domain must be at most 4294967295, got 4294967296",
+            ),
+            (
+                vec![("max-steps-per-domain", Value::Integer(u64::MAX.into()))],
+                "max-steps-per-domain must be at most 4294967295, got 18446744073709551615",
+            ),
         ] {
             let error = simplify_algebra(&payload, &value_bytes(&cbor_map(options.clone())))
                 .expect_err(&format!("{options:?} should be rejected"));
@@ -3973,6 +4057,24 @@ mod tests {
                 .unwrap_err()
                 .contains("options must be a dictionary")
         );
+        // An empty map, and a map which is valid by itself.
+        let trailing = |mut options: Vec<u8>| {
+            options.push(0xff);
+            simplify_algebra(&payload, &options).unwrap_err()
+        };
+        assert_eq!(trailing(vec![0xa0]), "options has trailing bytes");
+        assert_eq!(
+            trailing(value_bytes(&cbor_map([("gamma", off.clone())]))),
+            "options has trailing bytes"
+        );
+        // Neither value of a repeated option is preferred, even if they agree.
+        for repeated in [&on, &off] {
+            let options = cbor_map([("gamma", off.clone()), ("gamma", repeated.clone())]);
+            assert_eq!(
+                simplify_algebra(&payload, &value_bytes(&options)).unwrap_err(),
+                "duplicate simplify-algebra option \"gamma\""
+            );
+        }
         let numeric_key = Value::Map(vec![(Value::Integer(1.into()), on)]);
         assert!(
             simplify_algebra(&payload, &value_bytes(&numeric_key))
@@ -4005,6 +4107,71 @@ mod tests {
         assert_eq!(
             algebra(&dirac, options(&(&d - 4))).unwrap_err(),
             "bmhv-hat-dimension must be a symbol"
+        );
+    }
+
+    #[test]
+    fn simplify_algebra_rejects_bmhv_symbols_before_registering_the_expression() {
+        let namespace = "tydenso_algebra_bmhv_registry_test";
+        let (payload, representation_name, display_name) = unregistered_registry_payload(namespace);
+        let symbol = |name| Atom::var(parse_symbol(name, namespace, None).unwrap());
+        let options = |hat: &Atom, vectors: &[Atom]| {
+            let bytes = |atom: &Atom| Value::Bytes(encode_atom(atom).unwrap());
+            value_bytes(&cbor_map([
+                ("gamma-scheme", text("bmhv")),
+                ("bmhv-dimension", bytes(&symbol("d"))),
+                ("bmhv-hat-dimension", bytes(hat)),
+                (
+                    "bmhv-four-dimensional",
+                    Value::Array(vectors.iter().map(bytes).collect()),
+                ),
+            ]))
+        };
+        let call = parse_symbol("notavector", namespace, None)
+            .unwrap()
+            .call_args(Vec::<Atom>::new());
+        for (hat, vectors, expected) in [
+            (symbol("d"), vec![], "must be different symbols"),
+            (
+                symbol("d") - 4,
+                vec![],
+                "bmhv-hat-dimension must be a symbol",
+            ),
+            (symbol("dh"), vec![call], "is not a vector"),
+            (
+                symbol("dh"),
+                vec![symbol("p"), symbol("p") + 1],
+                "bmhv-four-dimensional must be a symbol or a vector",
+            ),
+        ] {
+            let error = simplify_algebra(&payload, &options(&hat, &vectors)).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert_registry_symbols_absent(&representation_name, &display_name);
+        }
+
+        // The rejected calls leave the name free for a different declaration.
+        let declaration = RepresentationDeclaration {
+            class: PortableRepresentationClass::Dualizable,
+            index_palette: IndexPalette::Numeric,
+            index_row: IndexRow::Bottom,
+        };
+        let payload = symbolica_typst_plugin::payload::encode_atom_with_attachments(
+            &symbol("x"),
+            [representation_attachment(
+                &representation_name,
+                &declaration,
+            )],
+        )
+        .unwrap();
+        let output = simplify_algebra(&payload, &options(&symbol("dh"), &[symbol("p")])).unwrap();
+        assert_eq!(
+            decode_atom(&output, "simplify-algebra result").unwrap(),
+            symbol("x")
+        );
+        let registered = Symbol::get_symbol(NamespacedSymbol::parse(&representation_name)).unwrap();
+        assert_eq!(
+            RepresentationDeclaration::from_symbol(registered).unwrap(),
+            Some((representation_name, declaration))
         );
     }
 
