@@ -1192,10 +1192,9 @@ anchor = "impl Graph {"
 # main (with #414, #452, #457, #456 and #443, without #438); the legacy comparison code
 # that #457 moved to `try_*` arithmetic is removed with the legacy forest, and the
 # remaining hedge-poset paths are unchanged.
-# Reviewed 2026-12-31: subtraction and renormalization_part refuse a counterterm of the scheme that the model file
-# states, the subtraction with the variant CountertermScheme of LocalCountertermValidationError. The UV note names it;
-# other graphs are unchanged.
-digest = "0109eb2b3da6298e3d2d7ca7c934b050b0348c9b"
+# Reviewed 2026-12-31: renormalization_part refuses a pole that a program put into a graph, and a counterterm of the
+# scheme that the model file states. The architecture records it; other graphs are unchanged.
+digest = "6483f40512fa5467a96272c5a6fc59924f482d3e"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"

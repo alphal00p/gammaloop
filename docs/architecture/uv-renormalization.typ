@@ -814,10 +814,8 @@ For accepted tails, tables label the sparse terminal-zero evidence as `zero tail
   graphs satisfy the independent validation gates in the
   #link("on-shell-counterterms.typ")[OS design and validation note].
 - `validate_local_counterterm_schemes` reports each refusal as a typed
-  `LocalCountertermValidationError`. A refusal of components names the graph,
-  the cut and their spinney labels. That of a counterterm of the scheme that the
-  model file states names the graph, the place and the coupling. The other
-  variants separate an invalid
+  `LocalCountertermValidationError` that names the graph, the cut and the
+  spinney labels of the offending components. Its variants separate an invalid
   OS subtraction velocity, a classification failure (kept as the error
   source), a positive-degree MUV parent over IR, an IR/PolePart wood, an OS
   component that is not degree one, the direct 3D replay bounds above and a

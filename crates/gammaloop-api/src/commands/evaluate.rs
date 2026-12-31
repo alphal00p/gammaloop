@@ -106,8 +106,6 @@ impl Evaluate {
 
         for graph_term in amplitude.graphs.iter() {
             let g = &graph_term.graph;
-            // A graph without lines has no component below.
-            g.validate_counterterm_scheme()?;
             if self.number_of_terms_in_epsilon_expansion.is_none() {
                 true_settings.number_of_terms_in_epsilon_expansion =
                     g.n_loops(&g.no_dummy()) as i64 + 1;
@@ -121,6 +119,10 @@ impl Evaluate {
                 ));
             }
             let connected_components = g.connected_components(&g.full_filter());
+            // It is checked where a component is evaluated. A graph without lines has none.
+            if connected_components.is_empty() {
+                g.validate_counterterm_scheme()?;
+            }
             if connected_components.len() > 1 && !g.global_prefactor.num.expression().is_one() {
                 warn!(
                     "Graph named: {} has more than one ({}) connected components and its expression contains a global numerator ({}), which will only be applied to the first connected component. Make sure this is intended.",
@@ -371,18 +373,21 @@ mod tests {
         Ok(())
     }
 
-    /// The scheme of the model stays with a saved state, and with it the terms of the pole.
-    #[test]
-    fn a_counterterm_of_a_stated_scheme_is_refused() -> color_eyre::Result<()> {
-        use crate::commands::renormalize::Renormalize;
+    /// phi^4 with a finite counterterm and a pole, and these vacuum graphs.
+    fn state_with_counterterms(
+        scheme: Option<&str>,
+        graphs: [(&str, &str); 2],
+        cli_settings: &CLISettings,
+    ) -> color_eyre::Result<State> {
         use gammalooprs::model::{Model, ModelGammaLoopExt};
-        use gammalooprs::processes::ProcessCollection;
         use serde_json::json;
 
-        test_initialise()?;
         let mut file: serde_json::Value = serde_json::from_str(&Model::phi4().to_json()?)?;
         file["schema_version"] = json!(2);
-        file["regularization"] = json!({"scheme": "BMHV", "epsilon": "eps"});
+        file["regularization"] = json!({"epsilon": "eps"});
+        if let Some(scheme) = scheme {
+            file["regularization"]["scheme"] = json!(scheme);
+        }
         let mut push = |list: &str, entry: serde_json::Value| {
             file[list].as_array_mut().unwrap().push(entry);
         };
@@ -426,21 +431,7 @@ mod tests {
         let mut state = State::new_test();
         state.model = Model::from_json(&file.to_string())?;
         state.model_parameters = state.model.default_param_card();
-        let temp = tempfile::tempdir()?;
-        let folder = temp.path().join("state");
-        let mut cli_settings = CLISettings::default();
-        cli_settings.state.folder = folder.clone();
-        for (name, dot) in [
-            (
-                "vacuum",
-                r#"digraph vacuum {
-                    a [int_id=V_FINITE];
-                    a -> a [particle=phi, lmb_id=0]; a -> a [particle=phi, lmb_id=1];
-                }"#,
-            ),
-            // It has no line, and so no component to evaluate.
-            ("point", r#"digraph point { a [num="FINITE"]; }"#),
-        ] {
+        for (name, dot) in graphs {
             Import::Graphs {
                 source: None,
                 inline_dot: Some(dot.to_owned()),
@@ -450,41 +441,66 @@ mod tests {
                 overwrite: false,
                 append: false,
             }
-            .run(&mut state, &cli_settings)?;
+            .run(&mut state, cli_settings)?;
         }
-        let refused = |state: &mut State| {
-            let ProcessCollection::Amplitudes(amplitudes) =
-                &state.process_list.processes[0].collection
-            else {
-                unreachable!("vacuum graphs are amplitudes")
-            };
-            let graph = &amplitudes["vacuum"].graphs[0];
-            let mut results = vec![component(graph, &state.model, &cli_settings).map(|_| ())];
-            for name in ["vacuum", "point"] {
-                let evaluate = Evaluate {
-                    process: None,
-                    graphs_group_name: Some(name.into()),
-                    result_path: None,
-                    numerical: false,
-                    number_of_terms_in_epsilon_expansion: None,
-                };
-                let runtime = RuntimeSettings::default();
-                results.push(evaluate.run(state, &cli_settings, &runtime).map(|_| ()));
-            }
-            let renormalize = Renormalize {
-                integrand_name: Some("vacuum".into()),
-                ..Default::default()
-            };
-            results.push(renormalize.run(state, &cli_settings).map(|_| ()));
-            for result in results {
-                let error = format!("{:?}", result.unwrap_err());
-                assert!(
-                    error.contains("a counterterm of the scheme BMHV"),
-                    "{error}"
-                );
-            }
+        Ok(state)
+    }
+
+    /// Everything that computes the graphs "vacuum" and "point" gives this error.
+    fn assert_refused(state: &mut State, cli_settings: &CLISettings, expected: &str) {
+        use crate::commands::renormalize::Renormalize;
+        use gammalooprs::processes::ProcessCollection;
+
+        let ProcessCollection::Amplitudes(amplitudes) = &state.process_list.processes[0].collection
+        else {
+            unreachable!("vacuum graphs are amplitudes")
         };
-        refused(&mut state);
+        let graph = &amplitudes["vacuum"].graphs[0];
+        let mut results = vec![component(graph, &state.model, cli_settings).map(|_| ())];
+        for name in ["vacuum", "point"] {
+            let evaluate = Evaluate {
+                process: None,
+                graphs_group_name: Some(name.into()),
+                result_path: None,
+                numerical: false,
+                number_of_terms_in_epsilon_expansion: None,
+            };
+            let runtime = RuntimeSettings::default();
+            results.push(evaluate.run(state, cli_settings, &runtime).map(|_| ()));
+        }
+        let renormalize = Renormalize {
+            integrand_name: Some("vacuum".into()),
+            ..Default::default()
+        };
+        results.push(renormalize.run(state, cli_settings).map(|_| ()));
+        for result in results {
+            let error = format!("{:?}", result.unwrap_err());
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    /// The scheme of the model stays with a saved state, and with it the terms of the pole.
+    #[test]
+    fn a_counterterm_of_a_stated_scheme_is_refused() -> color_eyre::Result<()> {
+        test_initialise()?;
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("state");
+        let mut cli_settings = CLISettings::default();
+        cli_settings.state.folder = folder.clone();
+        let graphs = [
+            (
+                "vacuum",
+                r#"digraph vacuum {
+                    a [int_id=V_FINITE];
+                    a -> a [particle=phi, lmb_id=0]; a -> a [particle=phi, lmb_id=1];
+                }"#,
+            ),
+            // It has no line, and so no component to evaluate.
+            ("point", r#"digraph point { a [num="FINITE"]; }"#),
+        ];
+        let mut state = state_with_counterterms(Some("BMHV"), graphs, &cli_settings)?;
+        let expected = "a counterterm of the scheme BMHV";
+        assert_refused(&mut state, &cli_settings, expected);
         state.save(&folder, true, false)?;
         let mut loaded = State::load(folder, None, None)?;
         assert_eq!(loaded.model.regularization(), state.model.regularization());
@@ -496,7 +512,40 @@ mod tests {
         let pole = |state: &State| state.model.coupling("POLE").unwrap().laurent.clone();
         assert!(pole(&loaded).is_some());
         assert_eq!(pole(&loaded), pole(&state));
-        refused(&mut loaded);
+        assert_refused(&mut loaded, &cli_settings, expected);
+        Ok(())
+    }
+
+    /// The import saw a graph without a pole, and the model states no scheme.
+    #[test]
+    fn a_pole_that_a_program_puts_into_a_graph_is_refused() -> color_eyre::Result<()> {
+        use gammalooprs::processes::ProcessCollection;
+
+        test_initialise()?;
+        let temp = tempfile::tempdir()?;
+        let mut cli_settings = CLISettings::default();
+        cli_settings.state.folder = temp.path().join("state");
+        let graphs = [
+            (
+                "vacuum",
+                "digraph vacuum { a -> a [particle=phi, lmb_id=0]; a -> a [particle=phi, lmb_id=1]; }",
+            ),
+            ("point", r#"digraph point { a [num="1"]; }"#),
+        ];
+        let mut state = state_with_counterterms(None, graphs, &cli_settings)?;
+        let ProcessCollection::Amplitudes(amplitudes) =
+            &mut state.process_list.processes[0].collection
+        else {
+            unreachable!("vacuum graphs are amplitudes")
+        };
+        for amplitude in amplitudes.values_mut() {
+            amplitude.graphs[0].graph.overall_factor = symbolica::parse!("UFO::POLE");
+        }
+        assert_refused(
+            &mut state,
+            &cli_settings,
+            "GammaLoop has no value for graph",
+        );
         Ok(())
     }
 

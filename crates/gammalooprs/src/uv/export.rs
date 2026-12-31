@@ -299,6 +299,7 @@ fn export_graph(
     export_settings: &UVForestExportSettings,
     mut post_process: impl FnMut(usize, Atom) -> Atom,
 ) -> Result<UVForestExport> {
+    graph.validate_counterterms(generation_settings.uv.subtract_uv)?;
     orchestrator::validate_local_counterterm_schemes(
         graph,
         &cut_structure,

@@ -1135,6 +1135,7 @@ impl AmplitudeGraph {
     ) -> Result<GraphGenerationStats> {
         let _progress_guard = generation_progress::enter_detailed_progress_span("preprocessing");
         let preprocess_started = std::time::Instant::now();
+        self.graph.validate_counterterms(settings.uv.subtract_uv)?;
         let vk = crate::utils::vakint()?;
 
         let mut stats = self.generate_cff(settings)?;

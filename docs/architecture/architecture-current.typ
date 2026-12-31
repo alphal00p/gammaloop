@@ -379,10 +379,11 @@ have. `Model::validate_names` refuses the regulator in every place but the expre
 so that the powers of the couplings are those of the rule. `Model::numeric_couplings` are the
 couplings that an evaluation knows. A `BuiltDiagramSet` has a class that grouping never mixes: the
 power of the counterterm order or, if an amplitude has bounds on squared orders, all its coupling
-orders. GammaLoop asks `Graph::validate_regulator` for every graph that it builds or loads, and
-`Graph::validate_counterterm_scheme` before every subtraction, renormalization part and evaluation
-of a vacuum graph; both look for a coupling in the vertex rules and by its symbol, because a DOT
-vertex can have either. `CouplingBounds` of the generator owns the default: it binds the order to
+orders. GammaLoop asks `Graph::validate_regulator` for every graph that it builds or loads.
+`Graph::validate_counterterm_scheme` asks the same and looks at the scheme, before every
+renormalization part and evaluation of a vacuum graph. The generation of an integrand and the export
+of its UV forests start with the second or, without a subtraction, with the first. Both look for a coupling in the vertex rules and by its symbol, because a DOT vertex can have
+either. `CouplingBounds` of the generator owns the default: it binds the order to
 0 if the request does not name it, and derives a maximum from the bounds on squared orders or on
 the cut amplitudes. A graph may hold the maximum of both sides of a cut, a single rule only that of
 one. The vertex signatures, the notice `GenerationReport::omitted_counterterms` and

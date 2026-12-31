@@ -4,15 +4,20 @@ use std::collections::HashSet;
 
 use color_eyre::Result;
 use eyre::eyre;
-use feynkit_model::Coupling;
+use feynkit_model::{Coupling, Regularization};
 use symbolica::atom::{AtomCore, Symbol};
 
 use super::Graph;
+use super::edge::EdgeMass;
+
+/// Where [`Graph::symbols`] finds a symbol.
+const IN_AN_EXPRESSION: &str =
+    "a numerator, a projector, a factor, a mass or an entry of `params` has";
 
 impl Graph {
-    /// The symbols of the numerators, the factors and the masses, which a DOT file can state. The
-    /// reader of such a file refuses a number with names in it, `coeff(...)`. A program can put one
-    /// into a graph, so they are searched too.
+    /// The symbols of the numerators, the factors, the masses and the entries of `params`, which a
+    /// DOT file can state. The reader of such a file refuses a number with names in it, `coeff(...)`.
+    /// A program can put one into a graph, so they are searched too.
     fn symbols(&self) -> HashSet<Symbol> {
         let vertices = self.underlying.iter_nodes();
         let edges = self.underlying.iter_edges();
@@ -24,10 +29,16 @@ impl Graph {
                 self.global_prefactor.projector.expression(),
                 &self.overall_factor,
             ])
+            .chain(&self.param_builder.pairs.additional_params.params)
             .flat_map(|expression| expression.get_all_symbols(true))
             .chain(masses.flat_map(|(_, _, edge)| {
                 let mass = edge.data.particle.mass_atom(&self.model);
-                mass.get_all_symbols(true)
+                let mut symbols = mass.get_all_symbols(true);
+                // The numbers of an evaluation come from the second mass of a line.
+                if let EdgeMass::ModelVar(symbol) = edge.data.mass {
+                    symbols.insert(symbol);
+                }
+                symbols
             }))
             .collect()
     }
@@ -54,23 +65,28 @@ impl Graph {
                 }
             }
         }
-        let place = "a numerator, a projector, a factor or a mass has the symbol of a coupling";
+        let place = format!("{IN_AN_EXPRESSION} the symbol of a coupling");
         let symbol = |coupling: &Coupling| self.model.scalar_symbol(&coupling.name);
         Ok((self.model.couplings().iter())
             .filter(|coupling| property(coupling))
             .find(|coupling| symbol(coupling).is_some_and(|symbol| symbols.contains(&symbol)))
-            .map(|coupling| (place.to_owned(), coupling)))
+            .map(|coupling| (place, coupling)))
     }
 
     /// Refuse a graph with a power of the regulator other than 0. Such a coupling has no number, and
     /// the pole part of a loop is taken before the couplings are put in: of (a/ε + b)(c/ε), the
-    /// product b c/ε would be lost.
-    pub(super) fn validate_regulator(&self) -> Result<()> {
+    /// product b c/ε would be lost. A graph is checked when it is read, and again where a computation
+    /// starts, because a program can change it in between.
+    pub(crate) fn validate_regulator(&self) -> Result<()> {
         let Some(stated) = self.model.regularization() else {
             return Ok(());
         };
-        let (graph, epsilon, symbols) = (&self.name, &stated.epsilon, self.symbols());
-        let pole = self.find_coupling(&symbols, Coupling::depends_on_regulator)?;
+        self.refuse_regulator(stated, &self.symbols())
+    }
+
+    fn refuse_regulator(&self, stated: &Regularization, symbols: &HashSet<Symbol>) -> Result<()> {
+        let (graph, epsilon) = (&self.name, &stated.epsilon);
+        let pole = self.find_coupling(symbols, Coupling::depends_on_regulator)?;
         if let Some((place, coupling)) = pole {
             let powers = coupling.laurent.iter().flat_map(|terms| terms.keys());
             let powers: Vec<_> = powers.map(ToString::to_string).collect();
@@ -81,24 +97,31 @@ impl Graph {
         }
         if symbols.contains(&stated.symbol()) {
             return Err(eyre!(
-                "GammaLoop has no value for graph '{graph}': a numerator, a projector, a factor or a mass has the regulator '{epsilon}'"
+                "GammaLoop has no value for graph '{graph}': {IN_AN_EXPRESSION} the regulator '{epsilon}'"
             ));
         }
         Ok(())
     }
 
-    /// Refuse a counterterm whose model states the scheme of its finite part. Its value belongs to
-    /// loop diagrams with that treatment of γ5 and of the indices, and with the subtraction of its
-    /// author. No setting of GammaLoop is known to give the same, also not the one of the same name:
-    /// for a loop with γ5 it adds a finite renormalization of its own.
+    /// Refuse a pole, as [`Self::validate_regulator`] does, and a counterterm whose model states the
+    /// scheme of its finite part. Its value belongs to loop diagrams with that treatment of γ5 and of
+    /// the indices, and with the subtraction of its author. The file does not say enough to match them
+    /// to a setting of GammaLoop, also not to the one of the same name: of the analytically integrated
+    /// UV subgraphs with γ5, that one accepts only a one-loop insertion of a non-singlet axial
+    /// current, and there it adds a finite renormalization of its own.
     pub fn validate_counterterm_scheme(&self) -> Result<()> {
-        let scheme = self.model.regularization().and_then(|stated| stated.scheme);
-        let (Some(scheme), Some(order)) = (scheme, self.model.loop_counterterm_order()) else {
+        let Some(stated) = self.model.regularization() else {
+            return Ok(());
+        };
+        let symbols = self.symbols();
+        self.refuse_regulator(stated, &symbols)?;
+        let (Some(scheme), Some(order)) = (stated.scheme, self.model.loop_counterterm_order())
+        else {
             return Ok(());
         };
         let counterterm =
             |coupling: &Coupling| coupling.orders.get(&order.name).is_some_and(|&n| n > 0);
-        let Some((place, coupling)) = self.find_coupling(&self.symbols(), counterterm)? else {
+        let Some((place, coupling)) = self.find_coupling(&symbols, counterterm)? else {
             return Ok(());
         };
         Err(eyre!(
@@ -110,13 +133,27 @@ impl Graph {
             order.name
         ))
     }
+
+    /// The check before an integrand is generated from the graph, or its forest exported. Without a
+    /// subtraction, a counterterm of a stated scheme is accepted.
+    pub(crate) fn validate_counterterms(&self, subtract_uv: bool) -> Result<()> {
+        if subtract_uv {
+            self.validate_counterterm_scheme()
+        } else {
+            self.validate_regulator()
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use feynkit_generator::{GraphGroupingOptions, Grouping, Loops, Orders, Process, Request};
+    use feynkit_generator::{
+        GenerationType, GraphGroupingOptions, Grouping, Loops, Orders, Request,
+    };
+    use linnet::half_edge::involution::EdgeIndex;
+    use rayon::ThreadPoolBuilder;
     use serde_json::{Value, json};
     use spenso::algebra::complex::Complex;
     use symbolica::state::State;
@@ -124,13 +161,15 @@ mod tests {
     use super::*;
     use crate::GammaLoopContextContainer;
     use crate::initialisation::test_initialise;
+    use crate::integrands::process::ProcessIntegrand;
     use crate::model::{InputParamCard, Model, ModelGammaLoopExt, UFOSymbol};
-    use crate::processes::{GraphGenerationStats, ProcessDefinition};
-    use crate::settings::GlobalSettings;
+    use crate::processes::{GraphGenerationStats, Process, ProcessDefinition};
     use crate::settings::global::GenerationSettings;
+    use crate::settings::{GlobalSettings, RuntimeSettings};
     use crate::utils::{F, vakint};
     use crate::uv::UVgenerationSettings;
     use crate::uv::approx::CutStructure;
+    use crate::uv::export::UVForestExportSettings;
     use crate::uv::lorentz::UvLorentzScheme;
 
     /// phi^4 and its one-loop counterterm: the pole of minimal subtraction, and a finite part. The
@@ -249,8 +288,12 @@ mod tests {
         test_initialise().unwrap();
         let model = read(&phi4(None, 0));
         let rule = "vertex 'a' has the rule 'V_POLE' of role \"ct_singular\"";
-        let symbol = "a numerator, a projector, a factor or a mass has the symbol of a coupling";
-        let regulator = "a numerator, a projector, a factor or a mass has the regulator 'eps'";
+        let place = "a numerator, a projector, a factor, a mass or an entry of `params` has the";
+        let (symbol, regulator) = (
+            format!("{place} symbol of a"),
+            format!("{place} regulator 'eps'"),
+        );
+        let (symbol, regulator) = (symbol.as_str(), regulator.as_str());
         let powers = "the coupling 'POLE' has the powers -1 of the regulator 'eps'";
         for (text, expected) in [
             (tree("int_id=V_POLE", ""), vec![rule, powers]),
@@ -268,6 +311,9 @@ mod tests {
             (tree("", r#"num="eps";"#), vec![regulator]),
             (tree("", r#"projector="eps";"#), vec![regulator]),
             (tree("", r#"overall_factor="UFO::eps";"#), vec![regulator]),
+            // A name without `UFO::` is one of the graph there.
+            (tree("", r#"params="UFO::POLE";"#), vec![symbol, powers]),
+            (tree("", r#"params="k;UFO::eps";"#), vec![regulator]),
             (inner(r#"num="POLE""#), vec![symbol, powers]),
             (inner(r#"num="1/eps""#), vec![regulator]),
             (inner(r#"mass="POLE""#), vec![symbol, powers]),
@@ -292,6 +338,7 @@ mod tests {
                 import(&text, &model).unwrap();
             }
         }
+        import(&tree("", r#"params="eps;UFO::FINITE";"#), &model).unwrap();
         // A name of the user, in a model that has no regulator.
         import(&tree(r#"num="eps""#, ""), &Model::phi4()).unwrap();
     }
@@ -325,13 +372,142 @@ mod tests {
         }
     }
 
+    /// The errors of the renormalization part and of the integrand, if there are any.
+    fn compute(graph: &mut Graph, model: &Model, uv: UVgenerationSettings) -> [Option<String>; 2] {
+        let part = graph.renormalization_part(model, &uv).err();
+        let cuts = CutStructure::empty(graph);
+        let settings = GenerationSettings {
+            uv,
+            ..Default::default()
+        };
+        let mut stats = GraphGenerationStats::default();
+        let vakint = vakint().unwrap();
+        // As a generation does.
+        let integrands = (graph.validate_counterterms(settings.uv.subtract_uv))
+            .and_then(|_| {
+                graph.parametric_integrands(model, cuts, vakint, &[], &settings, &mut stats)
+            })
+            .err();
+        [part, integrands].map(|error| error.map(|error| format!("{error:?}")))
+    }
+
+    /// The import saw a graph without a pole.
+    #[test]
+    fn a_pole_that_a_program_puts_into_a_graph_is_refused() {
+        test_initialise().unwrap();
+        let model = read(&phi4(None, 0));
+        for text in [tree("", ""), bubble("")] {
+            for factor in ["UFO::POLE", "UFO::eps", "UFO::FINITE"] {
+                for subtract_uv in [true, false] {
+                    let mut graph = import(&text, &model).unwrap();
+                    graph.overall_factor = symbolica::parse!(factor);
+                    let uv = UVgenerationSettings {
+                        subtract_uv,
+                        ..Default::default()
+                    };
+                    for error in compute(&mut graph, &model, uv) {
+                        let refused = error.as_ref().is_some_and(|error| {
+                            error.contains("GammaLoop has no value for graph")
+                        });
+                        assert_eq!(
+                            refused,
+                            factor != "UFO::FINITE",
+                            "{text} {factor} {error:?}"
+                        );
+                        assert_eq!(refused, error.is_some(), "{text} {factor} {error:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The same at the start of a generation, and of an export of the UV forests. A line has two
+    /// masses: that of its particle, and the source of the number.
+    #[test]
+    fn a_generation_starts_with_the_check() {
+        test_initialise().unwrap();
+        let model = read(&phi4(None, 0));
+        let pool = ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let runtime = RuntimeSettings::default();
+        let factor = |graph: &mut Graph| graph.overall_factor = symbolica::parse!("UFO::POLE");
+        let mass = |graph: &mut Graph| {
+            let pole = EdgeMass::ModelVar(symbolica::symbol!("UFO::POLE"));
+            graph.underlying[EdgeIndex::from(0)].mass = pole;
+        };
+        let decay = r#"digraph decay {
+            ext [style=invis]; final_state="phi,phi,phi";
+            ext -> a [particle=phi is_cut=0]; b -> ext [particle=phi is_cut=0];
+            a -> b [particle=phi]; a -> b [particle=phi]; a -> b [particle=phi];
+        }"#;
+        let refused = |result: Result<()>| match result {
+            Ok(()) => false,
+            Err(error) => {
+                let error = format!("{error:?}");
+                assert!(
+                    error.contains("GammaLoop has no value for graph"),
+                    "{error}"
+                );
+                true
+            }
+        };
+        for (kind, text) in [
+            (GenerationType::Amplitude, tree("", "")),
+            (GenerationType::CrossSection, decay.to_owned()),
+        ] {
+            for subtract_uv in [true, false] {
+                let mut settings = GlobalSettings::default();
+                settings.generation.uv.subtract_uv = subtract_uv;
+                settings.generation.evaluator.compile = false;
+                let prepare = |change: &dyn Fn(&mut Graph)| {
+                    let mut graph = import(&text, &model).unwrap();
+                    change(&mut graph);
+                    let (name, graphs) = ("counterterms".to_owned(), vec![graph]);
+                    let mut process = Process::from_graph_list(
+                        name.clone(),
+                        name,
+                        graphs,
+                        kind,
+                        None,
+                        None,
+                        &model,
+                    )
+                    .unwrap();
+                    let started = process.preprocess(&model, &settings, &(&runtime).into(), &pool);
+                    (process, refused(started.map(|_| ())))
+                };
+                assert!(prepare(&factor).1, "{kind:?} {subtract_uv}");
+                assert!(prepare(&mass).1, "{kind:?} {subtract_uv}");
+                let (mut process, clean) = prepare(&|_| {});
+                assert!(!clean, "{kind:?} {subtract_uv}");
+                (process.generate_integrands(&model, &settings, (&runtime).into(), &pool)).unwrap();
+                let export = |process: &Process| {
+                    let settings = UVForestExportSettings { computed: false };
+                    refused(
+                        (process.export_uv_forest_graph(&model, "counterterms", 0, &settings))
+                            .map(|_| ()),
+                    )
+                };
+                assert!(!export(&process), "{kind:?} {subtract_uv}");
+                factor(match process.get_integrand_mut("counterterms").unwrap() {
+                    ProcessIntegrand::Amplitude(integrand) => {
+                        &mut integrand.data.graph_terms[0].graph
+                    }
+                    ProcessIntegrand::CrossSection(integrand) => {
+                        &mut integrand.data.graph_terms[0].graph
+                    }
+                });
+                assert!(export(&process), "{kind:?} {subtract_uv}");
+            }
+        }
+    }
+
     fn generated(
         model: &Model,
         loops: usize,
         orders: Orders,
         grouping: Grouping,
     ) -> Result<Vec<Graph>, String> {
-        let process = Process::new(["phi", "phi"], ["phi", "phi"]);
+        let process = feynkit_generator::Process::new(["phi", "phi"], ["phi", "phi"]);
         let request = Request::amplitude(process, Loops::total(loops..=loops)).with_orders(orders);
         let mut definition = ProcessDefinition::new(request);
         definition.grouping = grouping;
@@ -392,34 +568,18 @@ mod tests {
                             subtract_uv,
                             ..Default::default()
                         };
-                        let part = graph.renormalization_part(&model, &uv).err();
-                        let cuts = CutStructure::empty(&graph);
-                        let settings = GenerationSettings {
-                            uv,
-                            ..Default::default()
-                        };
-                        let mut stats = GraphGenerationStats::default();
-                        let integrands = graph
-                            .parametric_integrands(
-                                &model,
-                                cuts,
-                                vakint().unwrap(),
-                                &[],
-                                &settings,
-                                &mut stats,
-                            )
-                            .err();
+                        let settings = format!("{uv:?}");
+                        let [part, integrands] = compute(&mut graph, &model, uv);
                         for (error, refused) in
                             [(part, refused), (integrands, refused && subtract_uv)]
                         {
-                            let error = error.map(|error| format!("{error:?}"));
                             let reason = "has a counterterm of the scheme BMHV";
                             assert!(
                                 match &error {
                                     Some(error) => refused && error.contains(reason),
                                     None => !refused,
                                 },
-                                "{scheme:?} {text} {settings:?}\n{error:?}"
+                                "{scheme:?} {text} {settings}\n{error:?}"
                             );
                         }
                     }
