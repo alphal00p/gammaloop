@@ -111,6 +111,18 @@ class Symbols:
         >>> reference = hep.Symbols.dimension()
         """
     @staticmethod
+    def hat_dimension() -> Expression:
+        r"""
+        Dimension of the hatted subspace of the Lorentz dimension in the BMHV scheme.
+
+        Examples
+        --------
+        >>> from symbolica.community import hepkit as hep
+        >>> from symbolica.community.tensor import Representation
+        >>> full, hat = hep.Symbols.dimension(), hep.Symbols.hat_dimension()
+        >>> hatted = Representation.mink(full).slice(4, hat)
+        """
+    @staticmethod
     def half_edge() -> Expression:
         r"""
         Half-edge index family used to match external tensor slots.
