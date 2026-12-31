@@ -53,6 +53,33 @@ const BUBBLE: &str = r#"import graphs --inline-dot """digraph bubble {
     a -> b [id=0 lmb_id=0]; b -> a [id=1];
 }""" -p bubble -i i -o"#;
 
+/// The loop with two lines of `phi` between external lines of `phi`.
+const LOOP: &str = r#"import graphs --inline-dot """digraph hh {
+    projector=1; overall_factor=1; ext [style=invis]; node [int_id=V_SCALAR];
+    ext -> a:0 [particle=phi id=0]; b:1 -> ext [particle=phi id=1];
+    a -> b [particle=phi id=2 lmb_id=0]; a -> b [particle=phi id=3];
+}""" -p hh -i i -o"#;
+
+/// Its external momenta.
+const LOOP_AT_REST: &str = r#"[[5.1,0.0,0.0,0.0],"dependent"]"#;
+
+/// [`BUBBLE`] behind another graph `plain` of the amplitude, whose lines have the mass `mass`.
+fn with_a_graph_before(mass: &str) -> String {
+    let start = "digraph bubble {";
+    let bubble = &BUBBLE[BUBBLE.find(start).unwrap()..BUBBLE.find("\"\"\" -p").unwrap()];
+    let plain = (bubble.replace("bubble", "plain"))
+        .replace("particle=phi", &format!(r#"particle=phi mass="{mass}""#));
+    BUBBLE.replace(start, &format!("{plain}\n{start}"))
+}
+
+/// Warm up as a run of the first process does, and return the fingerprint of the integrand.
+fn warm_up(cli: &mut CLIState) -> Result<(Result<()>, String)> {
+    let model = cli.state.resolve_model_for_integrand(0, "i")?;
+    let integrand = cli.state.process_list.get_integrand_mut(0, "i")?;
+    let result = integrand.warm_up(&model);
+    Ok((result, integrand.resume_fingerprint()?))
+}
+
 fn vacuum_bubble(name: &str, model: &JsonValue) -> Result<CLIState> {
     let mut cli = session(name, model, "[]", "[]")?;
     cli.run_command(BUBBLE)?;
@@ -206,6 +233,7 @@ fn a_three_dimensional_run_refuses_a_negative_squared_mass() -> Result<()> {
     let generate = "generate existing -p bubble -i i";
     let line = "edge [particle=phi num=1";
     let root = BUBBLE.replace(line, &format!(r#"{line} mass="UFO::m2^(1/2)""#));
+    let [decimal, whole] = ["2.0", "1"].map(with_a_graph_before);
     let mut value = None;
     for (graph, mass, session, run) in [
         (BUBBLE, "'mass'", -1.0, None),
@@ -214,6 +242,9 @@ fn a_three_dimensional_run_refuses_a_negative_squared_mass() -> Result<()> {
         (BUBBLE, "'mass'", 2.0, Some(-1.0)),
         // The check needs the value of the run for an expression too.
         (&root, "m2^(1/2)'", 2.0, Some(-1.0)),
+        // A graph before it does not have the mass on its lines, but the parameter `mass`.
+        (&decimal, "'mass'", 2.0, Some(-1.0)),
+        (&whole, "'mass'", 2.0, Some(-1.0)),
     ] {
         // `set model` looks at the values that are set for a process, too.
         cli.run_command("remove processes")?;
@@ -233,9 +264,18 @@ fn a_three_dimensional_run_refuses_a_negative_squared_mass() -> Result<()> {
         }
     }
 
-    // A mass with the UV scale has its value at the scale of the run, which is 3.
+    // A run that was accepted before changes nothing.
     cli.run_command("remove processes")?;
     cli.run_command("set model m2=2")?;
+    cli.run_command(BUBBLE)?;
+    cli.run_command(generate)?;
+    inspect(&mut cli, "bubble", K)?;
+    cli.run_command("set process -p bubble -i i kv model.m2=-1.0")?;
+    let refused = inspect(&mut cli, "bubble", K).unwrap_err();
+    assert_negative_square_is_refused(&refused, "'bubble'", "'mass'");
+
+    // A mass with the UV scale has its value at the scale of the run, which is 3.
+    cli.run_command("remove processes")?;
     for (mass, squared) in [
         ("2+𝑖*(gammalooprs::mUV-3)", Some(4.0)),
         ("1+𝑖*gammalooprs::mUV", None),
@@ -276,6 +316,13 @@ fn the_information_about_an_amplitude_refuses_a_negative_squared_mass() -> Resul
     ] {
         assert_negative_square_is_refused(&refused, "'bubble'", "'mass'");
     }
+    // An expression has its value at the generation.
+    cli.run_command("remove processes")?;
+    cli.run_command("set model m2=-1")?;
+    let line = "edge [particle=phi num=1";
+    cli.run_command(&BUBBLE.replace(line, &format!(r#"{line} mass="UFO::m2^(1/2)""#)))?;
+    cli.run_command("generate existing -p bubble -i i")?;
+    assert_negative_square_is_refused(&info(&cli).unwrap_err(), "'bubble'", "m2^(1/2)'");
     clean_test(&cli.cli_settings.state.folder);
     Ok(())
 }
@@ -290,13 +337,6 @@ fn a_run_checks_a_mass_with_its_values_of_the_graph_parameters() -> Result<()> {
         cli.run_command(&format!(
             "set process -p bubble -i i kv general.additional_param_values={values}"
         ))
-    };
-    // Warm up as a run does, and return the fingerprint of the integrand.
-    let warm_up = |cli: &mut CLIState| -> Result<(Result<()>, String)> {
-        let model = cli.state.resolve_model_for_integrand(0, "i")?;
-        let integrand = cli.state.process_list.get_integrand_mut(0, "i")?;
-        let result = integrand.warm_up(&model);
-        Ok((result, integrand.resume_fingerprint()?))
     };
     for (mass, accepted, refused) in [
         ("m1^(1/2)", "[2.0]", "[-1.0]"),
@@ -339,21 +379,56 @@ fn a_run_checks_a_mass_with_its_values_of_the_graph_parameters() -> Result<()> {
     Ok(())
 }
 
+/// All masses are checked before the first graph stores a value of the run.
+#[test]
+fn a_refused_run_leaves_the_stored_values_of_every_graph() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    let mut cli = session("squared_mass_graphs", &internal_mass(2.0)?, "[]", "[]")?;
+    let phi = "edge [particle=phi num=1]";
+    let last = phi.replace(']', " mass=\"1+𝑖*(UFO::m2-gammalooprs::mUV+1)\"]");
+    cli.run_command(&with_a_graph_before("UFO::m2+gammalooprs::mUV").replace(phi, &last))?;
+    cli.run_command("generate existing -p bubble -i i")?;
+    let (result, fingerprint) = warm_up(&mut cli)?;
+    result?;
+    for change in ["model.m2=5.0", "model.m2=2.0 general.m_uv=9.0"] {
+        cli.run_command(&format!("set process -p bubble -i i kv {change}"))?;
+        let (result, after_refusal) = warm_up(&mut cli)?;
+        let error = format!("{:#}", result.unwrap_err());
+        assert!(error.contains("'bubble'"), "{error}");
+        assert_eq!(after_refusal, fingerprint, "{change}");
+    }
+    cli.run_command("set process -p bubble -i i kv model.m2=5.0 general.m_uv=6.0")?;
+    let (result, accepted) = warm_up(&mut cli)?;
+    result?;
+    assert_ne!(accepted, fingerprint);
+    clean_test(&cli.cli_settings.state.folder);
+    Ok(())
+}
+
+/// A mass can be written with the external momenta. The check comes before they are stored.
+#[test]
+fn a_run_checks_a_mass_with_its_external_momenta() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    let model = internal_mass(2.0)?;
+    let mut cli = session("squared_mass_externals", &model, LOOP_AT_REST, "[0,0]")?;
+    let mass = "1+𝑖*gammalooprs::Q(0,spenso::cind(0))";
+    cli.run_command(&LOOP.replace("phi id=3]", &format!("phi id=3 mass=\"{mass}\"]")))?;
+    cli.run_command("generate existing -p hh -i i")?;
+    let error = format!("{:#}", warm_up(&mut cli)?.0.unwrap_err());
+    assert!(error.contains("(1+5.1i) on edge e3"), "{error}");
+    clean_test(&cli.cli_settings.state.folder);
+    Ok(())
+}
+
 /// Two places of a generation take numbers: the existence of thresholds, when it is asked for,
 /// and the masses of the external lines.
 #[test]
 fn a_generation_refuses_a_negative_squared_mass_where_it_takes_numbers() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
-    const LOOP: &str = r#"import graphs --inline-dot """digraph hh {
-    projector=1; overall_factor=1; ext [style=invis]; node [int_id=V_SCALAR];
-    ext -> a:0 [particle=phi id=0]; b:1 -> ext [particle=phi id=1];
-    a -> b [particle=phi id=2 lmb_id=0]; a -> b [particle=phi id=3];
-}""" -p hh -i i -o"#;
-    let at_rest = r#"[[5.1,0.0,0.0,0.0],"dependent"]"#;
     let mut cli = session(
         "squared_mass_generation",
         &internal_mass(-1.0)?,
-        at_rest,
+        LOOP_AT_REST,
         "[0,0]",
     )?;
     let generate = "generate existing -p hh -i i";

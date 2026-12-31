@@ -41,6 +41,7 @@ use crate::momentum::sample::{ExternalFourMomenta, MomentumSample};
 use crate::momentum::{Helicity, PolType};
 use crate::momentum::{PolDef, Polarization, RotationMethod, SignOrZero};
 use crate::numerator::ParsingNet;
+use crate::settings::runtime::GeneralSettings;
 use crate::utils::hyperdual_utils::DualOrNot;
 use crate::utils::symbolica_ext::LOGPRINTOPTS;
 use crate::utils::tracing::StatusRenderable;
@@ -1607,6 +1608,18 @@ impl<T: FloatLike> ParamBuilder<T> {
         new.initialize_model_values(model)?;
         //panic!();
         Ok(new)
+    }
+
+    /// Set the scales of a run.
+    pub(crate) fn scale_values(&mut self, general: &GeneralSettings) {
+        let real = |value| Complex::new_re(F(T::from_f64(value)));
+        self.m_uv_value(real(general.m_uv));
+        self.renormalization_localization_scale_value(real(
+            general.renormalization_localization_scale,
+        ));
+        self.mu_r_sq_value(real(general.mu_r_sq()));
+        self.inverse_temperature_value(real(general.inverse_temperature));
+        self.numerator_sampling_scale_value(real(general.numerator_sampling_scale));
     }
 
     #[inline]
