@@ -786,7 +786,8 @@
 #let rule-color = rgb("#cfe0d8")
 #let muted = rgb("#5d6863")
 
-#set document(title: "Kurvst Manual", author: "GammaLoop contributors")
+// `typst_packages.py validate` compares the title's version with `typst.toml`.
+#set document(title: "Kurvst Manual " + package-version, author: "GammaLoop contributors")
 #set page(
   paper: "a4",
   margin: (x: 20mm, top: 19mm, bottom: 18mm),

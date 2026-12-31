@@ -184,8 +184,10 @@
   fetches the Kurvst package that Linnest draws with:
 
   #raw(
-    "#import \"@preview/linnest:" + package-version + "\": *\n"
-      + "#import graph: *",
+    "#import \"@preview/cetz:0.5.1\" as cetz\n"
+      + "#import \"@preview/linnest:" + package-version + "\": *\n"
+      + "#import graph: *\n"
+      + "#let options = layouts.options",
     lang: "typ",
     block: true,
   )
@@ -193,7 +195,9 @@
   The first wildcard exposes the modules and top-level functions. It replaces
   Typst's own `layout` and `curve`, so import selected names in a document that
   needs those functions. The second exposes every graph constructor and query, such
-  as `build`, `parse`, `info`, and `edges`, by its bare name.
+  as `build`, `parse`, `info`, and `edges`, by its bare name. The other two lines
+  serve some of the examples: `options` is the layout option builder
+  `layouts.options`, and `cetz` draws custom overlays.
 
   Every example in this guide and in the Typst API reference runs after an
   equivalent prelude, so the examples show only the code that matters. In a
@@ -208,9 +212,6 @@
   #import graph: *
   #let options = layouts.options
   ```
-
-  Here `options` is the layout option builder `layouts.options`, and `cetz` serves
-  the examples that draw their own overlays.
 
   A Clinnet run writes its bundled Linnest and Kurvst trees below
   `build/templates/`; from a custom template in that directory, import Linnest from
@@ -761,14 +762,19 @@
   )
   ```)
 
-  The Feynman example style in `crates/linnest/typst/examples/map-style.typ` is
-  configured before layout. `graph-style` is a function returning options for
-  `graph.style`; `draw-style` remains a dictionary of drawing callbacks and
-  defaults. Edges carry a `particle` name and `momentum` content as ordinary
-  edge data:
+  The Feynman example style in `examples/map-style.typ` is not part of the download
+  from Typst Universe. To use it, copy
+  `crates/linnest/typst/examples/map-style.typ` from the GammaLoop repository beside
+  your document and import `"map-style.typ"`; the examples below run in the
+  package's `docs/` directory and import `"../examples/map-style.typ"` instead.
+
+  The style is configured before layout. `graph-style` is a function returning
+  options for `graph.style`; `draw-style` remains a dictionary of drawing
+  callbacks and defaults. Edges carry a `particle` name and `momentum` content as
+  ordinary edge data:
 
   #example(```typ
-  #import "/crates/linnest/typst/examples/map-style.typ" as feynman
+  #import "../examples/map-style.typ" as feynman
   #let g = build({
     node(<a>)
     node(<b>)
@@ -849,7 +855,7 @@
   nested label options independently:
 
   #example(```typ
-  #import "/crates/linnest/typst/examples/map-style.typ" as feynman: momentum
+  #import "../examples/map-style.typ" as feynman: momentum
   #let g = build({
     node(<a>)
     node(<b>)
@@ -2269,7 +2275,8 @@
 #let rule-color = rgb("#cdd8e6")
 #let muted = rgb("#5b6472")
 
-#set document(title: "Linnest Manual", author: "GammaLoop contributors")
+// `typst_packages.py validate` compares the title's version with `typst.toml`.
+#set document(title: "Linnest Manual " + package-version, author: "GammaLoop contributors")
 #set page(
   paper: "a4",
   margin: (x: 20mm, top: 19mm, bottom: 18mm),

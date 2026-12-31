@@ -436,6 +436,9 @@ depends = ["docs/products/linnet/content/quickstart-python.typ:1"]
 [cell."docs/products/linnet/content/quickstart-typst.typ:1"]
 depends = []
 contentPreview = true
+prefix = """
+#import "/crates/linnest/typst/src/lib.typ": draw, graph, layout
+"""
 
 [cell."docs/products/linnet/content/typst-reference.typ:1"]
 depends = []

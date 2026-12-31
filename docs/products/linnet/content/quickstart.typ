@@ -23,7 +23,7 @@ typed identifiers, and validated topology—carry across them.
 
 #boundary("Typst", [
   Use Linnest when a Typst document owns graph construction, layout, and the final CeTZ drawing.
-  The package is currently bundled with the repository rather than Typst Universe.
+  Import it from Typst Universe as `@preview/linnest`.
 
   #link("quickstart/typst/")[Use Linnet from Typst →]
 ])

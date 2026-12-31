@@ -21,6 +21,8 @@ FENCES = re.compile(r"```(python|py|typst|typ)\n([\s\S]*?)```", re.MULTILINE)
 LINNEST_MANUAL = "crates/linnest/typst/docs/manual.typ"
 # Manual and Tidy examples share the bindings the manual evaluates them with.
 LINNEST_EXAMPLE_PREFIX = '#import "/crates/linnest/typst/docs/example-scope.typ": *\n'
+# Manual cells run beside the manual, which resolves their relative imports.
+LINNEST_CELL_PATH = "crates/linnest/typst/docs/cell.typ"
 MANUAL_SECTIONS = re.compile(r"(?ms)^#let ([a-z][a-z0-9-]*) = \[\n(.*?)^\]$")
 MANUAL_IMPORTS = re.compile(
     r'#import "/' + re.escape(LINNEST_MANUAL) + r'":\s*([a-z0-9, -]+)$', re.MULTILINE
@@ -96,6 +98,7 @@ def linnest_manual_inventory(root, routes):
                     **cell,
                     **pages[0],
                     "prefix": LINNEST_EXAMPLE_PREFIX,
+                    "path": LINNEST_CELL_PATH,
                     "contentPreview": True,
                 }
             )

@@ -10,7 +10,8 @@
 #let pale-accent = rgb("#f5eef8")
 #let muted = rgb("#61616b")
 
-#set document(title: "Tydenso Manual", author: "Tydenso contributors")
+// `typst_packages.py validate` compares the title's version with `typst.toml`.
+#set document(title: "Tydenso Manual " + package-version, author: "Tydenso contributors")
 #set page(
   paper: "a4",
   margin: (x: 20mm, top: 19mm, bottom: 18mm),

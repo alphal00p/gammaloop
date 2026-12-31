@@ -23,7 +23,7 @@ Build a path, transform it, and draw the result:
 })
 ```
 
-CeTZ is optional. The same paths draw as native Typst curves:
+`to-native` draws the same paths as native Typst curves, without a CeTZ canvas:
 
 ```typ
 #import "@preview/kurvst:0.1.0" as kurvst
@@ -44,7 +44,7 @@ calls compose freely.
 | Transform | `trim`, `parallel`, `layer`, `outline` |
 | Decorate | `pattern` with `wave`, `zigzag`, `coil`, or your own points |
 | Measure | `length`, `intersections`, `frames` |
-| Draw | `to-native`, `to-cetz` |
+| Draw | `to-native`, `to-cetz`, `to-cetz-data` |
 
 - **Arc-length geometry:** trims, wavelengths, and shifts are distances along the curve,
   not Bezier parameters.
@@ -66,8 +66,9 @@ WebAssembly plugin.
 
 ## Compatibility and license
 
-Kurvst requires Typst 0.15.0 or newer and is available under the [MIT license](LICENSE).
+Kurvst requires Typst 0.15.0 or newer. Typst fetches its CeTZ dependency automatically.
 
-It is developed in [GammaLoop](https://github.com/alphal00p/gammaloop); see
+Kurvst is available under the [MIT license](LICENSE). It is developed in
+[GammaLoop](https://github.com/alphal00p/gammaloop); see
 [`CONTRIBUTING.typ`](https://github.com/alphal00p/gammaloop/blob/main/CONTRIBUTING.typ) to
 contribute.
