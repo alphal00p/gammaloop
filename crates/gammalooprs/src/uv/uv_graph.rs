@@ -8,10 +8,10 @@ use color_eyre::Result;
 use eyre::eyre;
 use linnet::half_edge::{
     HedgeGraph, PowersetIterator,
-    involution::Hedge,
+    involution::{EdgeIndex, Hedge},
     subgraph::{
-        Cycle, InternalSubGraph, ModifySubSet, PairwiseSubSetOps, SuBitGraph, SubGraphLike,
-        SubGraphOps, SubSetLike, SubSetOps, subset::SubSet,
+        Cycle, Inclusion, InternalSubGraph, ModifySubSet, PairwiseSubSetOps, SuBitGraph,
+        SubGraphLike, SubGraphOps, SubSetLike, SubSetOps, subset::SubSet,
     },
 };
 use symbolica::{
@@ -473,25 +473,26 @@ impl Graph {
         self.numerator(&self.full_filter(), &self.no_dummy())
     }
 
-    /// Refuse a loop momentum in [`Self::loose_numerator`]: the degree of a region would not count
-    /// it, and no counterterm would contain it.
-    pub(crate) fn ensure_loop_momenta_inside_regions(&self) -> Result<()> {
-        let loop_edges: Vec<_> = self
-            .iter_loop_edges()
-            .map(|(_, edge, _)| Atom::num(edge.0))
-            .collect();
+    /// Refuse the momentum or the energy of a line of `loops`, the loops that are left after the
+    /// cuts, in [`Self::loose_numerator`]: the degree of a region would not count it, and no
+    /// counterterm would contain it.
+    pub(crate) fn ensure_loop_momenta_inside_regions(&self, loops: &SuBitGraph) -> Result<()> {
+        let is_on_a_loop = |edge: EdgeIndex| loops.intersects(&self[&edge].1);
+        let basis = &self.loop_momentum_basis.loop_edges.raw;
         let mut found = None;
         let loose = self.loose_numerator()?.state.expr;
         loose.expression().visitor(&mut |view| {
             if let AtomView::Fun(momentum) = view {
                 let symbol = momentum.get_symbol();
-                let of_a_loop_edge = || {
-                    let edge = momentum.iter().next();
-                    edge.is_some_and(|edge| loop_edges.iter().any(|e| e.as_view() == edge))
+                let index = momentum.iter().next().and_then(|i| usize::try_from(i).ok());
+                let edge = if symbol == GS.loop_mom {
+                    index.and_then(|i| basis.get(i).copied())
+                } else if [GS.emr_mom, GS.emr_vec, GS.ose, GS.energy].contains(&symbol) {
+                    index.map(EdgeIndex)
+                } else {
+                    None
                 };
-                if symbol == GS.loop_mom
-                    || ([GS.emr_mom, GS.emr_vec].contains(&symbol) && of_a_loop_edge())
-                {
+                if edge.is_some_and(is_on_a_loop) {
                     found = Some(view.to_owned());
                 }
             }

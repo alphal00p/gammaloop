@@ -335,6 +335,28 @@ fn uv_subtraction_refuses_a_loop_momentum_outside_the_loops() -> Result<()> {
     Ok(())
 }
 
+/// `OSE(2)`, and `E(2)` on a line that is not cut, is the energy of the line 2 at `K`.
+#[test]
+fn uv_subtraction_refuses_an_energy_of_the_loop_outside_it() -> Result<()> {
+    for (energy, outside) in ["gammalooprs::OSE(2)^2", "gammalooprs::E(2)^2"]
+        .into_iter()
+        .cartesian_product(["a -> b [id=4 is_dummy=true", "e ["])
+    {
+        let outside = format!("{outside} num=\"{energy}\"];");
+        let with = |subtract_uv| {
+            let graph = graph(BUBBLE, &outside)?;
+            amplitude(graph, &generation(subtract_uv), &runtime(MOMENTA)?)
+        };
+        for error in [poles(graph(BUBBLE, &outside)?).err(), with(true).err()] {
+            let error = format!("{:?}", error.expect(&outside));
+            assert!(error.contains("a dummy line, or of a vertex"), "{error}");
+        }
+        let expected = Complex::new(0.0, (square(K) + 1.0) * bubble(false, false));
+        assert_close(at(&mut with(false)?, &[K])?, expected, 1e-10, &outside);
+    }
+    Ok(())
+}
+
 /// Without the numerator, the triangle converges. With it, there is a pole, `-i/(16 pi^2 eps)`.
 #[test]
 fn a_loop_momentum_outside_a_convergent_loop_is_refused_too() -> Result<()> {

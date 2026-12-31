@@ -178,10 +178,15 @@ impl Wood {
         model: &Model,
         settings: &GenerationSettings,
     ) -> Result<Self> {
-        if settings.uv.subtract_uv {
-            graph.ensure_loop_momenta_inside_regions()?;
-        }
         let subgraph = graph.integrated_lines();
+        if settings.uv.subtract_uv {
+            let mut loops: SuBitGraph = graph.empty_subgraph();
+            for cut in &cuts.cuts {
+                let lines = subgraph.subtract(&cut.union);
+                loops.union_with(&graph.underlying.non_bridges_of(&lines));
+            }
+            graph.ensure_loop_momenta_inside_regions(&loops)?;
+        }
         let mut spinneys = Vec::new();
 
         for (cut_index, cut) in cuts.cuts.iter().enumerate() {
@@ -2396,6 +2401,46 @@ mod tests {
                 let with = spinneys(dummies, &settings)?;
                 assert_eq!(with, without, "{dummies} {:?}", settings.medium);
             }
+        }
+        Ok(())
+    }
+
+    /// The momentum of a line is that of a loop if the line is on a loop after one of the cuts.
+    #[test]
+    fn a_momentum_that_every_cut_fixes_is_allowed_outside_the_loops() -> Result<()> {
+        let wood = |symbol: &str, line: usize, cuts: &[&[usize]]| {
+            let momentum = format!("{symbol}({line},spenso::mink(4,1))");
+            let graph = scalar_graph(&format!(
+                "ext -> a [id=0]; c -> ext [id=1]; a -> b [id=2 lmb_id=0]; b -> a [id=3];
+                b -> c [id=4 lmb_id=1]; c -> b [id=5];
+                e [num=\"{momentum}*{momentum}\"];"
+            ))?;
+            let cuts = cuts.iter().map(|edges| {
+                let mut cut = CutSet::empty(graph.n_hedges());
+                for &edge in *edges {
+                    cut.union.add(graph[&EdgeIndex(edge)].1);
+                }
+                cut
+            });
+            let cuts = CutStructure {
+                cuts: cuts.collect(),
+            };
+            let settings = GenerationSettings::default();
+            Wood::new(cuts, &graph, &graph.model, &settings).map(|_| ())
+        };
+        let (first, second): (&[_], &[_]) = (&[2, 3], &[4, 5]);
+        for (symbol, line, cuts, allowed) in [
+            ("Q", 2, vec![[].as_slice()], false),
+            ("Q", 2, vec![first], true),
+            ("Q3", 3, vec![first], true),
+            ("K", 0, vec![first], true),
+            ("Q", 4, vec![first], false),
+            ("K", 1, vec![first], false),
+            ("Q", 2, vec![first, second], false),
+        ] {
+            let found = wood(symbol, line, &cuts);
+            let case = format!("{symbol} of {line}, cuts {cuts:?}: {found:?}");
+            assert_eq!(found.is_ok(), allowed, "{case}");
         }
         Ok(())
     }
