@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
 
-use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::atom::{Atom, AtomCore, AtomView, NamespacedSymbol, Symbol};
 use symbolica::coefficient::CoefficientView;
 use symbolica::state::State;
 
@@ -81,6 +81,15 @@ fn is_symbol_name(name: &str) -> bool {
 /// read as the symbol.
 fn is_built_in(symbol: Symbol) -> bool {
     symbol.is_builtin() && State::is_builtin(symbol.get_stripped_name())
+}
+
+/// Whether this is the name of a built-in function that has a value with this number of arguments.
+/// The name is compared as text, because `1*sec` and `(sec)` have the symbol of `sec` too.
+fn is_built_in_function(name: &str, arguments: usize) -> bool {
+    arguments > 0
+        && State::is_builtin(name)
+        && Symbol::get_symbol(NamespacedSymbol::parse(&format!("symbolica::{name}")))
+            .is_some_and(|symbol| has_value(symbol, arguments))
 }
 
 fn is_callable(kind: EntityKind) -> bool {
@@ -227,8 +236,9 @@ impl Model {
             }
             let mut functions = self.functions.iter();
             let library = functions.find(|it| {
-                let own = |symbol| is_built_in(symbol) && has_value(symbol, it.arguments.len());
-                it.name == name && symbol_of(name).is_some_and(own)
+                kind == EntityKind::ModelFunction
+                    && it.name == name
+                    && is_built_in_function(name, it.arguments.len())
             });
             let reason = match library {
                 Some(function) if function.expression.is_none() => continue,

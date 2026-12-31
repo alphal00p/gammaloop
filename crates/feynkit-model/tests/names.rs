@@ -370,6 +370,41 @@ fn a_name_without_its_own_symbol_is_refused() {
         let body = function(name, "x", Some("1/cos(x)"));
         cases.push(("functions", "model function", body, target, library));
     }
+    // The same symbol, but not the name.
+    for name in [
+        "(sec)",
+        " sec",
+        "sec ",
+        "1*sec",
+        "sec^1",
+        "0+sec",
+        "sec+0*GC",
+        "math.sqrt",
+        "symbolica::{}::sec",
+        "symbolica::symbolica::sec",
+        "symbolica::UFO::sec",
+    ] {
+        let library = function(name, "x", None);
+        cases.push(("functions", "model function", library, name, not_plain));
+    }
+    let library = function("UFO::symbolica::sec", "x", None);
+    let name = "symbolica::sec";
+    cases.push(("functions", "model function", library, name, not_plain));
+    // A constant is no function, and `sec` needs its argument.
+    for (name, target) in [
+        ("pi", "pi"),
+        ("symbolica::pi", "pi"),
+        ("𝜋", "𝜋"),
+        ("math.pi", "math.pi"),
+        ("euler_gamma", "euler_gamma"),
+        ("sec", "sec"),
+    ] {
+        for body in [None, Some("3")] {
+            let mut constant = function(name, "x", body);
+            constant["arguments"] = json!([]);
+            cases.push(("functions", "model function", constant, target, not_plain));
+        }
+    }
     let coupling = function("g", "GC", Some("2*GC"));
     let reason = "of an argument is that of a coupling";
     cases.push(("functions", "model function", coupling, "GC", reason));
@@ -396,6 +431,37 @@ fn a_name_without_its_own_symbol_is_refused() {
         let mut definition = definition();
         push(&mut definition, list, new);
         assert_refused(definition, &[&expected]);
+    }
+}
+
+/// One built-in function in two entries, or with the name of another entry.
+#[test]
+fn a_built_in_function_has_one_entry() {
+    for (list, first, second, expected) in [
+        (
+            "functions",
+            function("sec", "z", None),
+            function("symbolica::sec", "z", None),
+            "duplicate model function name 'sec'",
+        ),
+        (
+            "functions",
+            function("UFO::sec", "z", None),
+            function("sec", "z", None),
+            "duplicate model function name 'sec'",
+        ),
+        (
+            "couplings",
+            json!({"name": "sec", "expression": "7", "orders": [], "value": null}),
+            function("sec", "z", Some("1/cos(z)")),
+            "coupling 'sec': the name 'sec' is built in, such as `pi`",
+        ),
+    ] {
+        let mut definition = definition();
+        push(&mut definition, list, first);
+        push(&mut definition, "functions", second);
+        let error = read(&definition).unwrap_err().to_string();
+        assert!(error.contains(expected), "{expected}: {error}");
     }
 }
 
