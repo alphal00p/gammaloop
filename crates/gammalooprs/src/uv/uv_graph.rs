@@ -454,6 +454,16 @@ impl Graph {
         ))
     }
 
+    /// The numerator of a region on which an operation of the UV forest acts. A vertex that no line
+    /// of the region touches, only dummy lines or none, counts once, with the rest of the graph.
+    pub(crate) fn region_numerator<S: SubGraphLike + SubSetOps>(
+        &self,
+        region: &S,
+        without: &S,
+    ) -> Result<Numerator<AppliedFeynmanRule>> {
+        Numerator::default().fill_in_reduced(self, region, without, false)
+    }
+
     /// The loop-momentum basis, loop count and scalar `d`-dimensional
     /// numerator from which the UV degree of `subgraph` is counted.
     fn power_counting_numerator<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
@@ -651,7 +661,7 @@ impl UltravioletGraph for Graph {
     ) -> Result<Numerator<AppliedFeynmanRule>> {
         let num = Numerator::default();
 
-        num.fill_in_reduced(self, subgraph, without)
+        num.fill_in_reduced(self, subgraph, without, true)
     }
 
     /// Counts the degree on the numerator alone

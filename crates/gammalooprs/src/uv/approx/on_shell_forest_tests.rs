@@ -1059,8 +1059,19 @@ pub(crate) fn nested_quark_fixture(
 
 pub(crate) fn three_loop_quark_fixture()
 -> Result<(Graph, OwnedForestNode, OwnedForestNode, OwnedForestNode)> {
-    let oracle = ForestOracle::new(include_str!(
+    three_loop_quark_fixture_with("")
+}
+
+/// The same graph with the further DOT statements `extra`.
+pub(crate) fn three_loop_quark_fixture_with(
+    extra: &str,
+) -> Result<(Graph, OwnedForestNode, OwnedForestNode, OwnedForestNode)> {
+    let source = include_str!(
         "../../../../../tests/resources/graphs/local_os_three_loop_top_self_energy.dot"
+    );
+    let oracle = ForestOracle::new(&format!(
+        "{} {extra} }}",
+        source.trim_end().trim_end_matches('}')
     ))?;
     let mut parent = THREE_LOOP_PARENT.node(&oracle.graph)?;
     parent.topo_order = 2;

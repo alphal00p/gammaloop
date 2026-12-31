@@ -2652,7 +2652,7 @@ fn grow_factor<S: super::ForestNodeLike>(
 
     let numerator = ctx
         .graph
-        .numerator(&reduced, given.subgraph())?
+        .region_numerator(&reduced, given.subgraph())?
         .to_d_dim(GS.dim)?
         .color_simplify()?
         .state

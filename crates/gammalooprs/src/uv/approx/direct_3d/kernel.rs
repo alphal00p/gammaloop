@@ -394,7 +394,11 @@ pub(super) fn apply_taylor<S: ForestNodeLike>(
         .as_ref()
         .map(|active| active.intersection(current.subgraph()));
     let reduced = current.reduced_subgraph(given);
-    let numerator = ctx.graph.numerator(&reduced, given.subgraph())?.state.expr;
+    let numerator = ctx
+        .graph
+        .region_numerator(&reduced, given.subgraph())?
+        .state
+        .expr;
     let numerator = numerator.simplify_algebra(&AlgebraSettings {
         color: Some(ColorSimplifySettings::default()),
         // Match numerator and cograph preparation: color prerequisites only.

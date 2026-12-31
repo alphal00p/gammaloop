@@ -339,7 +339,7 @@ impl DirectOnShellPreparation {
     ) -> Result<Self> {
         let reduced = current.reduced_subgraph(given);
         let numerator = graph
-            .numerator(&reduced, given.subgraph())?
+            .region_numerator(&reduced, given.subgraph())?
             .state
             .expr
             .simplify_algebra(&idenso::tensor::AlgebraSettings {
