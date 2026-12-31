@@ -765,14 +765,41 @@
   let edges = graph-api.edges(solved-graph)
   let boundaries = _seam-endpoints(solved-graph)
 
+  let is-boundary(node) = nodes.at(node).at("boundary", default: none) != none
   let internal-nodes = nodes.filter(n => n.at("boundary", default: none) == none)
   let left-xs = boundaries.filter(b => b.side == "left").map(b => b.pos.x)
   let right-xs = boundaries.filter(b => b.side == "right").map(b => b.pos.x)
   let seam-ys = boundaries.map(b => b.pos.y)
   let all-pts = nodes.map(n => (n.pos.x, n.pos.y)) + edges.map(e => (e.pos.x, e.pos.y)) + boundaries.map(b => (b.pos.x, b.pos.y))
+
+  // Sample per-half-edge interior route points so `linnest.draw` traces the
+  // exact mapped annulus curves and runs its native WASM label optimizer. The
+  // samples between internal nodes also widen the unstretched core and keep
+  // the seam clear of them.
+  let per-half = calc.max(4, int(calc.ceil(samples / 3)))
+  let source-samples = (:)
+  let sink-samples = (:)
+  let internal-edge-pts = ()
+  for e in edges {
+    if e.source != none and e.sink != none {
+      let halves = draw-api.edge-halves(e, nodes)
+      // Give full-wrap seam-to-seam transit edges (e.g. winding >= 2) denser knots.
+      let both-boundary = is-boundary(e.source.node) and is-boundary(e.sink.node)
+      let k = if both-boundary { calc.max(6, int(calc.ceil(samples / 2))) } else { per-half }
+      let source-pts = _sample-interior(halves.source, k)
+      let sink-pts = _sample-interior(halves.sink, k)
+      source-samples.insert(str(e.source.hedge), source-pts)
+      sink-samples.insert(str(e.sink.hedge), sink-pts)
+      if not is-boundary(e.source.node) and not is-boundary(e.sink.node) {
+        internal-edge-pts += source-pts + sink-pts + ((e.pos.x, e.pos.y),)
+      }
+    }
+  }
+
   let tr-resp = json(_plugin.overlays_annulus_transform(bytes(json.encode((
     all-points: all-pts,
     internal-nodes: internal-nodes.map(n => (n.pos.x, n.pos.y)),
+    internal-edge-points: internal-edge-pts,
     left-seam-xs: left-xs,
     right-seam-xs: right-xs,
     seam-ys: seam-ys,
@@ -826,39 +853,74 @@
     base-mapper((stretch-x(x), y))
   }
 
-  // Sample per-half-edge interior route points so `linnest.draw` traces the
-  // exact mapped annulus curves and runs its native WASM label optimizer.
-  let per-half = calc.max(4, int(calc.ceil(samples / 3)))
+  // The seam may lie beyond the seam endpoints on a side: an internal edge
+  // bulging toward it moves it out, and so do vertices that it would otherwise
+  // cross. Each seam endpoint then moves onto the seam of its side, with the
+  // routes that end on it, so both copies of each leg meet on the seam ray.
+  // Endpoints already on the seam do not move.
+  let (seam-left, seam-right) = tr-resp.seam-xs
+  let seam-x = (left: seam-left, right: seam-right)
+  let node-shifts = (:)
+  let tip-shifts = (:)
+  for b in boundaries {
+    let shift = seam-x.at(b.side, default: b.pos.x) - b.pos.x
+    if b.node != none {
+      node-shifts.insert(str(b.node), shift)
+    } else if b.edge != none {
+      tip-shifts.insert(str(b.edge), shift)
+    }
+  }
+  let node-shift(node) = node-shifts.at(str(node), default: 0.0)
+  let shifted(p, dx) = {
+    let (x, y) = _point-xy(p)
+    (x + dx, y)
+  }
+  // The `count` evenly spaced samples of a half edge, ordered from the end
+  // that moves by `start-shift` toward the edge's middle, which moves halfway
+  // to `end-shift`, the shift of the edge's other end.
+  let shift-toward(points, start-shift, end-shift, count) = points
+    .enumerate()
+    .map(((k, p)) => {
+      let t = (k + 1) / (2 * (count + 1))
+      shifted(p, start-shift + t * (end-shift - start-shift))
+    })
+
   let source-routes = (:)
   let sink-routes = (:)
   for e in edges {
     if e.source != none and e.sink != none {
-      let halves = draw-api.edge-halves(e, nodes)
-      // Give full-wrap seam-to-seam transit edges (e.g. winding >= 2) denser knots.
-      let both-boundary = (
-        nodes.at(e.source.node).at("boundary", default: none) != none
-          and nodes.at(e.sink.node).at("boundary", default: none) != none
-      )
-      let k = if both-boundary { calc.max(6, int(calc.ceil(samples / 2))) } else { per-half }
-      source-routes.insert(str(e.source.hedge), _sample-interior(halves.source, k).map(mapper))
-      sink-routes.insert(str(e.sink.hedge), _sample-interior(halves.sink, k).map(mapper).rev())
+      let (a, b) = (node-shift(e.source.node), node-shift(e.sink.node))
+      let source-pts = source-samples.at(str(e.source.hedge))
+      let sink-pts = sink-samples.at(str(e.sink.hedge))
+      source-routes.insert(str(e.source.hedge), shift-toward(source-pts, a, b, source-pts.len()).map(mapper))
+      // Sink samples run from the middle to the sink: shift them sink first.
+      sink-routes.insert(str(e.sink.hedge), shift-toward(sink-pts.rev(), b, a, sink-pts.len()).map(mapper))
     } else if e.source != none {
-      let sp = _dangling-strip-path(_point-xy(nodes.at(e.source.node).pos), _point-xy(e.pos), false, dangling-tangent)
+      let start = _point-xy(nodes.at(e.source.node).pos)
+      let tip = shifted(e.pos, tip-shifts.at(str(e.edge), default: 0.0))
+      let sp = _dangling-strip-path(start, tip, false, dangling-tangent)
       source-routes.insert(str(e.source.hedge), _sample-interior(sp, per-half).map(mapper))
     } else if e.sink != none {
-      let sp = _dangling-strip-path(_point-xy(e.pos), _point-xy(nodes.at(e.sink.node).pos), true, dangling-tangent)
+      let tip = shifted(e.pos, tip-shifts.at(str(e.edge), default: 0.0))
+      let end = _point-xy(nodes.at(e.sink.node).pos)
+      let sp = _dangling-strip-path(tip, end, true, dangling-tangent)
       sink-routes.insert(str(e.sink.hedge), _sample-interior(sp, per-half).map(mapper).rev())
     }
+  }
+  let edge-shift(e) = if e.source != none and e.sink != none {
+    (node-shift(e.source.node) + node-shift(e.sink.node)) / 2
+  } else {
+    tip-shifts.at(str(e.edge), default: 0.0)
   }
 
   let mapped = graph-api.map(
     solved-graph,
     node: n => {
-      let (nx, ny) = mapper(n.pos)
+      let (nx, ny) = mapper(shifted(n.pos, node-shift(n.node)))
       (pos: graph-api.pos(x: nx, y: ny))
     },
     edge: e => {
-      let (ex, ey) = mapper(e.pos)
+      let (ex, ey) = mapper(shifted(e.pos, edge-shift(e)))
       let base = (pos: graph-api.pos(x: ex, y: ey), label-pos: none, label-anchor: none)
       if (e.source == none) != (e.sink == none) {
         base + (annulus-seam: true)
@@ -876,7 +938,7 @@
     },
   )
 
-  let mapped-nodes = nodes.map(n => n + (ring-pos: mapper(n.pos)))
+  let mapped-nodes = nodes.map(n => n + (ring-pos: mapper(shifted(n.pos, node-shift(n.node)))))
   (
     graph: mapped,
     info: (

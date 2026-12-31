@@ -49,8 +49,11 @@ impl SymbolicTensor<PartialStructure> {
                 {
                     return Ok(None);
                 }
+                // The payload is an intermediate result of the outer reduction,
+                // which alone collects factors.
                 let local = AlgebraSettings {
                     max_passes: settings.max_passes.map(|_| usize::from(!exhausted)),
+                    collect_factors: false,
                     ..settings.clone()
                 };
                 let value = source.simplify_algebra(&local)?;

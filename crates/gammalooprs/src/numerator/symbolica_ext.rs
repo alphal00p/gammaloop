@@ -1,4 +1,4 @@
-use std::{ops::Deref, sync::Arc};
+use std::{collections::HashMap, ops::Deref, sync::Arc};
 
 use color_eyre::eyre::{bail, ensure};
 use spenso::{
@@ -65,7 +65,7 @@ pub trait NumeratorAtomExt {
     /// outside other functions and inverses. Their definitions and all dependent
     /// energy arguments remain the caller's responsibility; this method never
     /// makes a Taylor-dependent numerator opaque. Dirac reduction preserves the
-    /// caller's existing index and dimension encoding.
+    /// caller's existing index encoding and native slot dimensions.
     fn series_preserving_factors(
         &self,
         variable: Symbol,
@@ -237,6 +237,107 @@ impl ScalarRationalSize {
     }
 }
 
+type ZeroVanishingCache<'a> = HashMap<AtomView<'a>, (Option<ProtectedScalarBound>, Option<Atom>)>;
+
+/// Distribute a product's literal number into its first sum.
+fn distribute_number_into_first_sum(view: AtomView<'_>) -> Option<Atom> {
+    let AtomView::Mul(product) = view else {
+        return None;
+    };
+    let number = product.get_coefficient()?;
+    let (position, sum) =
+        product
+            .iter()
+            .enumerate()
+            .find_map(|(position, factor)| match factor {
+                AtomView::Add(sum) => Some((position, sum)),
+                _ => None,
+            })?;
+    // Children are already visited. Distribute only this product's number
+    // into its first sum, without walking the rebuilt subtree again or
+    // opening other factors.
+    let mut factors = product
+        .iter()
+        .enumerate()
+        .filter(|(index, factor)| *index != position && !matches!(factor, AtomView::Num(_)))
+        .map(|(_, factor)| factor.to_owned())
+        .collect::<Vec<_>>();
+    factors.push(Atom::sum(sum.iter().map(|term| term * number)));
+    Some(Atom::product(factors))
+}
+
+fn sum_numeric_content(view: AtomView<'_>) -> Option<Atom> {
+    let AtomView::Add(_) = view else {
+        return None;
+    };
+    // An unchanged sum must not force its parents to be rebuilt.
+    Some(view.collect_numeric_content()).filter(|collected| collected.as_view() != view)
+}
+
+/// Bottom-up map at function level zero with nested normalization, as
+/// `replace_map_bottom_up` with a map that ignores function arguments, but
+/// memoized on equal input subtrees. Function arguments are never entered.
+fn bottom_up_level_zero<'a>(
+    view: AtomView<'a>,
+    map: &impl Fn(AtomView<'_>) -> Option<Atom>,
+    cache: &mut HashMap<AtomView<'a>, Option<Atom>>,
+) -> Option<Atom> {
+    match view {
+        AtomView::Num(_) | AtomView::Var(_) | AtomView::Fun(_) => return map(view),
+        _ => {}
+    }
+    if let Some(hit) = cache.get(&view) {
+        return hit.clone();
+    }
+    let rebuilt = match view {
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            let new_base = bottom_up_level_zero(base, map, cache);
+            let new_exponent = bottom_up_level_zero(exponent, map, cache);
+            (new_base.is_some() || new_exponent.is_some()).then(|| {
+                new_base
+                    .as_ref()
+                    .map_or(base, Atom::as_view)
+                    .pow(new_exponent.as_ref().map_or(exponent, Atom::as_view))
+            })
+        }
+        AtomView::Mul(product) => {
+            let children = product
+                .iter()
+                .map(|child| bottom_up_level_zero(child, map, cache))
+                .collect::<Vec<_>>();
+            children.iter().any(Option::is_some).then(|| {
+                Atom::product(
+                    product
+                        .iter()
+                        .zip(&children)
+                        .map(|(child, new)| new.as_ref().map_or(child, Atom::as_view)),
+                )
+            })
+        }
+        AtomView::Add(sum) => {
+            let children = sum
+                .iter()
+                .map(|child| bottom_up_level_zero(child, map, cache))
+                .collect::<Vec<_>>();
+            children.iter().any(Option::is_some).then(|| {
+                Atom::sum(
+                    sum.iter()
+                        .zip(&children)
+                        .map(|(child, new)| new.as_ref().map_or(child, Atom::as_view)),
+                )
+            })
+        }
+        AtomView::Num(_) | AtomView::Var(_) | AtomView::Fun(_) => unreachable!(),
+    };
+    let result = match rebuilt {
+        Some(normalized) => Some(map(normalized.as_view()).unwrap_or(normalized)),
+        None => map(view),
+    };
+    cache.insert(view, result.clone());
+    result
+}
+
 #[derive(Clone, Copy)]
 struct ProtectedScalarBound {
     terms: usize,
@@ -338,7 +439,30 @@ impl ProtectedScalarBound {
     /// Collapse bounded exact scalar polynomial zeros among already-protected
     /// sums without entering any opaque function/power wrapper or modifying any
     /// surviving expression.
-    fn zero_vanishing_sums(view: AtomView<'_>, tensorial: bool) -> (Option<Self>, Option<Atom>) {
+    /// Memoized on equal protected subtrees of one collection scope: the
+    /// result is a pure function of the subtree, and contracted components
+    /// repeat the same sums many times.
+    fn zero_vanishing_sums<'a>(
+        view: AtomView<'a>,
+        tensorial: bool,
+        cache: &mut ZeroVanishingCache<'a>,
+    ) -> (Option<Self>, Option<Atom>) {
+        if !matches!(view, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_)) {
+            return Self::zero_vanishing_sums_uncached(view, tensorial, cache);
+        }
+        if let Some(hit) = cache.get(&view) {
+            return hit.clone();
+        }
+        let result = Self::zero_vanishing_sums_uncached(view, tensorial, cache);
+        cache.insert(view, result.clone());
+        result
+    }
+
+    fn zero_vanishing_sums_uncached<'a>(
+        view: AtomView<'a>,
+        tensorial: bool,
+        cache: &mut ZeroVanishingCache<'a>,
+    ) -> (Option<Self>, Option<Atom>) {
         let leaf = Self {
             terms: 1,
             degree: 1,
@@ -370,7 +494,8 @@ impl ProtectedScalarBound {
             },
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
-                let (base_bound, rewritten_base) = Self::zero_vanishing_sums(base, tensorial);
+                let (base_bound, rewritten_base) =
+                    Self::zero_vanishing_sums(base, tensorial, cache);
                 if rewritten_base.as_ref().is_some_and(Atom::is_zero)
                     && i64::try_from(exponent).is_ok_and(|exp| exp > 0)
                 {
@@ -397,7 +522,8 @@ impl ProtectedScalarBound {
                 let mut bound = Some(Self::ZERO);
                 let mut changed: Option<Vec<Atom>> = None;
                 for (index, factor) in product.iter().enumerate() {
-                    let (f_bound, f_rewritten) = Self::zero_vanishing_sums(factor, tensorial);
+                    let (f_bound, f_rewritten) =
+                        Self::zero_vanishing_sums(factor, tensorial, cache);
                     if f_rewritten.as_ref().is_some_and(Atom::is_zero) {
                         return (Some(Self::ZERO), Some(Atom::Zero));
                     }
@@ -439,7 +565,7 @@ impl ProtectedScalarBound {
                 });
                 let mut changed: Option<Vec<Atom>> = None;
                 for (index, term) in sum.iter().enumerate() {
-                    let (t_bound, t_rewritten) = Self::zero_vanishing_sums(term, tensorial);
+                    let (t_bound, t_rewritten) = Self::zero_vanishing_sums(term, tensorial, cache);
                     bound = bound.zip(t_bound).and_then(|(acc, t)| {
                         let terms = acc.terms.checked_add(t.terms)?;
                         let degree = acc.degree.max(t.degree);
@@ -835,7 +961,31 @@ impl NumeratorAtomExt for AtomView<'_> {
                 });
             }
             let mut occurrence = 0usize;
+            // A wrapper that is not occurrence-local is a pure function of its
+            // Pow or Fun subtree within this scope: share it across equal copies.
+            // `None` marks an occurrence-local wrapper: it takes a fresh
+            // occurrence, but its payload need not be scanned again.
+            let mut wrapped = HashMap::<Vec<u8>, Option<Atom>>::new();
             let mut protected = atom.replace_map(|view, context, out| {
+                let shareable = matches!(view, AtomView::Pow(_) | AtomView::Fun(_));
+                match wrapped.get(view.get_data()).filter(|_| shareable) {
+                    Some(Some(hit)) => {
+                        **out = hit.clone();
+                        return;
+                    }
+                    Some(None) => {
+                        let (number, body) = split_number(&view.to_owned());
+                        occurrence += 1;
+                        **out = number * function!(opaque, body, occurrence);
+                        return;
+                    }
+                    None => {}
+                }
+                let mut remember = |out: Option<&Atom>| {
+                    if shareable {
+                        wrapped.insert(view.get_data().to_vec(), out.cloned());
+                    }
+                };
                 // Sharing a summed vector across contractions can distribute a
                 // vanishing contracted factor across separately evaluated terms.
                 // Keep these tensor sums local to their original occurrences.
@@ -854,6 +1004,7 @@ impl NumeratorAtomExt for AtomView<'_> {
                             let (number, base) = split_number(&numeric_content(power.get_base()));
                             if powered_sums.contains(&base) {
                                 **out = (number * function!(opaque, base)).pow(power.get_exp());
+                                remember(Some(&**out));
                                 return;
                             }
                         }
@@ -923,54 +1074,31 @@ impl NumeratorAtomExt for AtomView<'_> {
                         } else {
                             function!(opaque, body)
                         };
+                    remember((!branch_local).then_some(&**out));
                 }
             });
             // Original functions and powers are opaque before numeric distribution.
             // This pass can cancel k - (k-p), but cannot enter a denominator or a
             // fractional-power body. The same boundary restores canonical signs
             // after Horner collection introduces new scalar sums.
+            // Memoized on equal subtrees: contracted components repeat the
+            // same sums many times, and both maps act at function level zero.
             let normalize = |value: Atom| {
                 if guarded {
                     return value;
                 }
-                value
-                    .replace_map_bottom_up(|view, context, out| {
-                        if context.function_level != 0 {
-                            return;
-                        }
-                        let AtomView::Mul(product) = view else {
-                            return;
-                        };
-                        let Some(number) = product.get_coefficient() else {
-                            return;
-                        };
-                        let Some((position, sum)) = product.iter().enumerate().find_map(
-                            |(position, factor)| match factor {
-                                AtomView::Add(sum) => Some((position, sum)),
-                                _ => None,
-                            },
-                        ) else {
-                            return;
-                        };
-                        // Children are already visited. Distribute only this
-                        // product's number into its first sum, without walking
-                        // the rebuilt subtree again or opening other factors.
-                        let mut factors = product
-                            .iter()
-                            .enumerate()
-                            .filter(|(index, factor)| {
-                                *index != position && !matches!(factor, AtomView::Num(_))
-                            })
-                            .map(|(_, factor)| factor.to_owned())
-                            .collect::<Vec<_>>();
-                        factors.push(Atom::sum(sum.iter().map(|term| term * number)));
-                        **out = Atom::product(factors);
-                    })
-                    .replace_map_bottom_up(|view, context, out| {
-                        if context.function_level == 0 && matches!(view, AtomView::Add(_)) {
-                            **out = numeric_content(view);
-                        }
-                    })
+                let distributed = bottom_up_level_zero(
+                    value.as_view(),
+                    &distribute_number_into_first_sum,
+                    &mut HashMap::new(),
+                );
+                let distributed = distributed.unwrap_or(value);
+                bottom_up_level_zero(
+                    distributed.as_view(),
+                    &sum_numeric_content,
+                    &mut HashMap::new(),
+                )
+                .unwrap_or(distributed)
             };
             protected = normalize(protected);
             loop {
@@ -987,8 +1115,11 @@ impl NumeratorAtomExt for AtomView<'_> {
             }
             if !guarded
                 && !protected.is_zero()
-                && let (_, Some(vanished)) =
-                    ProtectedScalarBound::zero_vanishing_sums(protected.as_view(), tensorial)
+                && let (_, Some(vanished)) = ProtectedScalarBound::zero_vanishing_sums(
+                    protected.as_view(),
+                    tensorial,
+                    &mut HashMap::new(),
+                )
             {
                 protected = vanished;
             }
@@ -1058,9 +1189,8 @@ impl NumeratorAtomExt for AtomView<'_> {
         .into_iter()
         .any(|head| dependent.contains_symbol(head))
         {
-            let cooking = idenso::CookSettings::indices()
-                .with_mode(idenso::CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking =
+                idenso::CookSettings::indices().with_mode(idenso::CookMode::ReversibleEncoding);
             let cooked = cooking.try_cook(dependent.as_view())?;
             let already_native = cooked == dependent;
             let reduced = idenso::tensor::SymbolicTensor::infer_indexed(cooked)?.simplify_algebra(
@@ -1249,7 +1379,7 @@ mod tests {
         },
     };
     use symbolica::{
-        atom::{Atom, AtomCore},
+        atom::{Atom, AtomCore, AtomView},
         function, parse_lit, symbol,
     };
 
@@ -1264,29 +1394,34 @@ mod tests {
         let variable = Atom::var(t);
         let spectator = parse_lit!((dirac_index_a + dirac_index_b) ^ 7);
         let dimension = parse_lit!(4 - 2 * dirac_index_epsilon);
-        let raw_left = Minkowski {}.to_symbolic([dimension.clone(), Atom::from(Aind::Hedge(7, 1))]);
-        let raw_right = Minkowski {}.to_symbolic([dimension, Atom::from(Aind::Hedge(9, 1))]);
-        let cooking = idenso::CookSettings::indices()
-            .with_mode(idenso::CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        // An untagged function label is not a native index, so reversible
+        // cooking replaces it by an encoded index variable.
+        let label = |hedge: i64| function!(symbol!("dirac_index_series_label"), hedge, 1);
+        let raw_left = Minkowski {}.to_symbolic([dimension.clone(), label(7)]);
+        let raw_right = Minkowski {}.to_symbolic([dimension, label(9)]);
+        let cooking =
+            idenso::CookSettings::indices().with_mode(idenso::CookMode::ReversibleEncoding);
         let native_left = cooking.try_cook(raw_left.as_view()).unwrap();
         let native_right = cooking.try_cook(raw_right.as_view()).unwrap();
-        let symbolica::atom::AtomView::Fun(native_slot) = native_right.as_view() else {
-            panic!("cooked Minkowski slot")
-        };
-        let native_dimension = native_slot.iter().next().unwrap().to_owned();
-        let mixed_left =
-            Minkowski {}.to_symbolic([native_dimension.clone(), Atom::from(Aind::Hedge(7, 1))]);
-        let mixed_right =
-            Minkowski {}.to_symbolic([native_dimension, Atom::from(Aind::Hedge(9, 1))]);
+        for (raw, native) in [(&raw_left, &native_left), (&raw_right, &native_right)] {
+            let (AtomView::Fun(raw_slot), AtomView::Fun(native_slot)) =
+                (raw.as_view(), native.as_view())
+            else {
+                panic!("Minkowski slots")
+            };
+            // The native composite dimension is kept; only the label is encoded.
+            assert_eq!(native_slot.get(0), raw_slot.get(0));
+            assert!(matches!(native_slot.get(1), AtomView::Var(_)));
+            assert_ne!(native_slot.get(1), raw_slot.get(1));
+            assert_eq!(&cooking.uncook(native.as_view()), raw);
+        }
 
         for (left, right, native) in [
             (&raw_left, &raw_right, false),
             (&native_left, &native_right, true),
-            (&native_left, &mixed_right, false),
-            (&mixed_left, &mixed_right, false),
+            (&native_left, &raw_right, false),
         ] {
-            let symbolica::atom::AtomView::Fun(right_slot) = right.as_view() else {
+            let AtomView::Fun(right_slot) = right.as_view() else {
                 panic!("Minkowski slot")
             };
             let compact = Minkowski {}.to_symbolic([right_slot.iter().next().unwrap()]);

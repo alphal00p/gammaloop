@@ -46,7 +46,7 @@ from .tensor import TensorReducer as TensorReducer
 
 class FeynkitError(builtins.Exception):
     r"""
-    Base exception for native HEP operations.
+    Base exception for errors raised by hepkit operations.
 
     Examples
     --------
@@ -109,6 +109,18 @@ class Symbols:
         --------
         >>> from symbolica.community import hepkit as hep
         >>> reference = hep.Symbols.dimension()
+        """
+    @staticmethod
+    def hat_dimension() -> Expression:
+        r"""
+        Dimension of the hatted subspace of the Lorentz dimension in the BMHV scheme.
+
+        Examples
+        --------
+        >>> from symbolica.community import hepkit as hep
+        >>> from symbolica.community.tensor import Representation
+        >>> full, hat = hep.Symbols.dimension(), hep.Symbols.hat_dimension()
+        >>> hatted = Representation.mink(full).slice(4, hat)
         """
     @staticmethod
     def half_edge() -> Expression:

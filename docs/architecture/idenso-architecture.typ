@@ -399,9 +399,9 @@ materializes indices; the compact-vector recognizer keeps its existing grammar.
 `map_representation_dimensions` maps representation dimensions in the payload,
 logical interface and retained scoped index usage, including ports carried only
 by a ranked zero and indices absent after cancellation. Its callback receives
-the representation kind and the decoded dimension; portable dimension payloads
-are decoded and encoded individually; native composite and slice dimensions, and slice
-results, are read natively. It does not substitute unrelated scalar
+the representation kind and the native slot dimension, and its result is read
+natively: algebraic results become `Dimension::Expr` and slice results
+`Dimension::Slice`. It does not substitute unrelated scalar
 coefficients. `with_lorentz_dimension` delegates to this owner for its
 physical-four-dimensional Lorentz replacement. Newly coincident compatible
 explicit ports contract; invalid dimensions, incompatible internal pairs and
@@ -411,8 +411,9 @@ triggered while rebuilding must preserve that mapped tensor meaning. This
 operation does not provide component tables for a new formal dimension.
 
 `rename_symbols` applies an injective simultaneous map to the native payload,
-logical interface and retained scoped index usage, including encoded dimensions
-and labels absent from the simplified payload. Swaps are allowed; collisions
+logical interface and retained scoped index usage, including symbols inside
+native composite dimensions and labels absent from the simplified payload.
+Swaps are allowed; collisions
 with existing targets that are not themselves renamed are rejected. Mapped
 metadata establishes the result's interface and index roles; normalizers
 triggered while rebuilding must preserve that mapped tensor meaning.
@@ -448,16 +449,13 @@ The consuming `SymbolicTensor<PartialStructure>::into_network` specialization
 hands off to the existing Spenso component parser. It validates the retained
 interface, materializes unresolved ports, and releases its own planning-cache
 references before parsing components. Other shared owners can still retain the
-same caches. The optional configuration must select reversible index capture;
-its `dimensions=false` source filter controls cooking, not inverse restoration.
-`uncook` also restores portable dimension payloads outside Scalar metadata,
-including dimensions that have become scalar coefficients. Reversible dimension
-symbols encode the compound dimension and its explicit output tags in their
-names. Tagged and untagged cooking can coexist in one Symbolica registry.
-Untagged symbols retain their original spelling, and earlier dimension names
-still decode. Actual representation dimensions must be
+same caches. The optional configuration must select reversible index-payload
+capture (`CookSourceFilter::IndexPayload`). Representation dimensions are never
+cooked: Spenso parses composite dimensions (`Dimension::Expr`, such as
+`Nc^2 - 1` or `4 - 2*eps`) and subspace slices (`Dimension::Slice`, such as
+`slice(d, 0, 4)`) natively in slot syntax. Actual representation dimensions must be
 specialized through the checked dimension owner before finite component
-execution. Restoring a symbolic dimension does not provide a component table.
+execution. A symbolic dimension does not provide a component table.
 This handoff still parses and materializes component tensors. The result includes
 `CanonicalLayout`, which downstream code must use
 for component coordinates and shadow axes; matching only the port multiset does
@@ -465,11 +463,14 @@ not preserve logical axis order. A ranked zero becomes an empty sparse tensor
 with its original ports. Concrete components and contraction execution remain
 Spenso responsibilities.
 
-With the `RepresentationPayload` source filter, cooking and inverse restoration
+With the `IndexPayload` source filter, cooking and inverse restoration
 treat Scalar-tagged function containers as opaque metadata. Their nested labels
-and encoded dimensions remain literal, preserving the metadata passed to enclosing
-normalization callbacks. `AnyFunction` selection retains its broader traversal
-and inverse-decoding behavior.
+remain literal, preserving the metadata passed to enclosing
+normalization callbacks. Index cooking rewrites only non-native function-valued
+index payloads of explicit slots; native `AbstractIndex` forms and every slot
+dimension, including composite and slice dimensions, are left unchanged.
+`AnyFunction` selection retains its broader traversal and inverse-decoding
+behavior.
 
 The indexed `into_network` entry point consumes the same retained carrier and
 uses this handoff with an already explicit public interface. Its logical layout,
@@ -513,19 +514,16 @@ inference; `FourDTerm::from_tensor` checks each completed numerator against the
 original carrier to restore its logical interface. That residual conversion is
 an API limitation, not a claim that all tensor work now avoids parsing.
 
-`CookSettings::dimension_payload` exposes the existing portable dimension
-decoder to consumers of retained tensors. It returns `None` for ordinary
-symbols and index encodings. A reducer can compare the decoded scalar dimension
-while retaining the original native slots; a scalar-ratio validator can expose
-`Nc^2 - 1` after all tensor factors cancel. Neither use requires decoding the
-complete tensor. Mapping represented dimensions and interpreting an encoded
-dimension that has become a scalar coefficient are distinct boundaries.
+Because slot dimensions are native, consumers of retained tensors read them
+directly: a reducer compares the slot dimension with its own, and a
+scalar-ratio validator sees `Nc^2 - 1` as an ordinary scalar after all tensor
+factors cancel. Neither use requires decoding the tensor.
 
 Exact compact vector selectors have their own authored-source boundary. FeynKit's
 `with_integrated_vector` and `with_external_vector` admit each small selector once
 through the shared source codec and return a fallible result. The retained
-numerator goes directly to `reduce`; matching must not compare a raw compound
-dimension against its encoded native spelling. Graph reduction promotes source
+numerator goes directly to `reduce`, and selectors match it by exact Atom
+equality, composite dimensions included. Graph reduction promotes source
 Lorentz dimensions through `map_representation_dimensions`, retaining ordered
 ports and ranked zero, while projector coefficients use the supplied scalar
 dimension. This selector admission is distinct from numerator re-inference and
@@ -544,6 +542,23 @@ still authorize their own prerequisites. `Minimal` and `ContractSettings.expand 
 retain independent sum alternatives while allowing existing-branch substitutions;
 they do not suppress distribution required by an enabled identity. Exact generated
 coefficients are collected by default, independently of expanding unrelated input sums.
+Opt-in `collect_factors` applies Symbolica's `collect_factors` once to the finished
+result of the outer reduction. Collection moves a factor common to every term of a
+sum into the enclosing product, so a closed pair of that sum which an enclosing
+factor also writes first takes a fresh dummy, the same in every term, and
+tensor-bearing powers stay whole rather than raising each base factor. They are
+held by placeholder functions whose head has no registered callback, and function
+arguments stay opaque, as in Symbolica's collector, so no placeholder reruns a
+normalization callback. The result is validated and published as expansion
+publishes its separated scopes.
+Intermediate passes, isolated BMHV words and typed scalar power payloads keep the
+uncollected form, so the scheduler's identity and contraction work is unchanged;
+the completion record is attached to the collected result. On every twentieth
+graph of the four-loop gluon propagator showcase (249 graphs, `contract="dots"`,
+measured 2026-12-26 on a loaded host), final collection added about 6% to the
+summed reduction time and removed 8% of the printed output. Collecting after
+every intermediate pass instead added about 21%, and its forms differed from
+collecting the finished result.
 Both settings types have an optional `max_passes`; `None` is unlimited. Completion
 is relative to the requested policy.
 
@@ -571,7 +586,15 @@ Each family retains its internal kernel:
   generic contraction can consume a full Dirac word. Each change consumes the same pass budget
   as other reductions. The rules evaluate pure-full traces in `4 + dh` via `split_full_word`
   and `full_cycles` when trace evaluation is enabled, contract embeddings, and project the
-  Levi-Civita tensor when epsilon identities are enabled. `BmhvSpaces::physical_projection`,
+  Levi-Civita tensor when epsilon identities are enabled. When an embedding and a partner that
+  exports its full slot meet across a nested sum, only the factors of such pairs are
+  distributed. Each distributed sum keeps its private pairs apart under fresh dummies, from the
+  other distributed sums and from every slot of the spectators, and each fresh dummy keeps the
+  producer owner of the pair it renames and the raw ports of the leaf it rebuilds. The two
+  copies of a raised rewritten base rename their pairs into the same record, so the square of
+  a distributed sum keeps both. A pair that a summand closes under the name of the slot, or a
+  bare scalar slot, is no partner; other factors, such as a scalar color sum, stay spectators.
+  `BmhvSpaces::physical_projection`,
   `BmhvSpaces::declare_four_dimensional`, and `BmhvSpaces::embed_in_full_space` are separate
   explicit operations;
 - `ColorSimplifier` collects fundamental color lines, closes traces, applies generator,
@@ -695,8 +718,9 @@ contraction and coefficient collection cannot alternate equivalent nonzero forms
 Formal SU(N) color reduction recognizes complete invariant fundamental networks
 with zero or one external adjoint. Singlet/adjoint projection and the local
 cubic symmetric-trace contractions retain other open lines and scalar factors.
-Known dimension relations are decoded from portable representation payloads
-only for identity selection; the original port payloads remain intact. An
+Known dimension relations, such as an adjoint dimension `Nc^2 - 1`, are read
+from native slot dimensions only for identity selection; the original port
+payloads remain intact. An
 adjoint generator contracted with its incident chain endpoint vanishes by
 structure-constant antisymmetry before network materialization. Trace evaluation
 and cross-line Fierz expansion are independent settings.
@@ -751,9 +775,22 @@ same summed-index guards without distributing sums.
 
 Settings objects are part of the semantics. Gamma ordering and trace evaluation, color Fierz and
 invariant substitutions, contraction budgets, and cooking source/tag filters can all
-change the result form. Reproducible callers record the exact settings; the
-planner chooses eligible work using candidate counts, prerequisites and estimated
-growth. The expression receives one initial candidate scan. Regional replacements
+change the result form. Reproducible callers record the exact settings. Color
+indices are disjoint from the Dirac, Lorentz and epsilon ones, and a closed color
+contraction typically leaves only scalar invariants or zero, so the planner runs
+eligible color work first: a color-zero product vanishes before its Dirac words
+are evaluated. Open color lines, traces retained by the color policy and words
+left unexpanded with Fierz expansion disabled remain color tensors instead. The
+planner chooses other eligible work using candidate counts, prerequisites and
+estimated growth. Scalar `gram`, `cas` and `idx` invariants are color work only
+when the color policy evaluates them for their dimension, and so is a line of
+opaque adjoint or sextet matrices beside them, which no color rule reaches,
+unless the line lies in the base of an integer power of a sum: the color power
+rule distributes that power into products of its terms, which settle again. A
+color trace, a color chain whose word is empty or holds an identity line, a
+fundamental line, which the color kernel's line collection can join or close, a
+literal color metric, and any other color tensor beside them is still color
+work. The expression receives one initial candidate scan. Regional replacements
 update occurrence counts; unchanged regions are not rescanned. Per-family settled
 regions and explicit change flags drive local fixed points.
 Completed identical scope observations share immutable storage even during the
@@ -888,7 +925,16 @@ crossing a callback boundary invalidates unsupported facts. Exact syntax
 observations are shared across regional updates, and changed representations
 conservatively identify identity families that must run again. A certified color
 fixed point survives another intrinsic or notation-only rewrite only when the
-retained head counts prove that it introduces no color work. Each settled-region cache
+retained head counts prove that it introduces no color work. Traces and chains
+are counted by the algebra of their representation, so evaluating a Dirac trace,
+even beside color slots, keeps a color fixed point. Only a bispinor trace or a
+bispinor chain whose word is empty or holds an identity line is gamma work
+without a gamma matrix, so a color or Lorentz trace beside an open bispinor port
+is none. Such a bispinor chain counts only when the gamma collector reads it,
+through an endpoint or word factor that carries a bispinor representation: a
+line between two supplied rank-one vectors reaches no gamma rule while its word
+writes only other representations. The color kernel rewrites
+the lines of its rows whatever their endpoints. Each settled-region cache
 limits retained entries to 64 MiB; that bounds memoization, not reduction or frontier work.
 
 Epsilon simplification uses the same selected collector. It exposes epsilon
@@ -944,11 +990,10 @@ simplification therefore recognize these slots without encoding them, and
 canonicalization relabels their contractions while preserving the formal
 dimension and the factorized graph numerator. Within a composite dimension,
 functions, tagged or user-data symbols, normalization callbacks and non-integer
-powers are rejected; a bare symbol is a symbolic dimension whatever its tags,
-which preserves encoded atomic dimension symbols.
-Explicit reversible dimension cooking remains available to callers that need
-portable atomic dimension symbols; dimension mapping keeps a native source
-dimension native.
+powers are rejected; a bare symbol is a symbolic dimension whatever its tags.
+Representation dimensions are never cooked: composite and slice dimensions
+survive index cooking, source export and re-admission in their native slot
+syntax, and dimension mapping reads its results natively.
 
 `UndoShorthands` selects Spenso `ShorthandParsing::Expand` modes, parses a symbolic network, and
 executes it to reconstruct explicit tensor products with fresh parse-local dummies. The
@@ -1064,10 +1109,12 @@ decoder, which is not safe for untrusted bytes. A fixed eight-byte magic
 (`d9 49 44 45 4e 53 4f 00`) precedes the format version. Version 2 added the
 retained regional interfaces and raw leaf ports. Version 3 added native composite
 slot dimensions (`Dimension::Expr`), producer-scoped private indices, and factored
-branch occurrence histories. Version 4, the current format, removes the persisted
+branch occurrence histories. Version 4 removed the persisted
 occurrence-history section while retaining interfaces, regional facts, raw leaf ports
-and product readiness. Legacy or unknown formats, including
-versions 1, 2 and 3, are rejected before their bytes can become an Atom allocation
+and product readiness. Version 5, the current format, retires the
+`idenso::cooked_dimension_v1_*` encodings, so that composite and slice slot dimensions
+are always native. Legacy or unknown formats, including
+versions 1 to 4, are rejected before their bytes can become an Atom allocation
 length. Explicit indexed
 slots were introduced in GammaLoop full-state version 21. Other runtime fields
 can require later state versions;
@@ -1080,13 +1127,10 @@ source atom in Symbolica symbol user data and derives a stable-looking hash name
 still depends on the matching Symbolica registry and cooking settings. Printed or binary names
 alone are not a portable physics-result archive.
 
-Explicit representation-dimension cooking is a narrower exception: reversible
-mode encodes supported exact rational arithmetic in ordinary symbols into a
-portable name. Atomic dimensions remain unchanged, and decoding checks the
-payload before normalization. Function calls, callback-bearing expressions and
-unsupported symbol metadata are rejected. Index/function cooking keeps its
-existing registry-dependent behavior; construction and cooking remain separate
-from reduction.
+Representation dimensions need no such registry: composite and slice
+dimensions are plain slot syntax that Spenso parses natively. Index/function
+cooking keeps its registry-dependent behavior; construction and cooking remain
+separate from reduction.
 
 Index-only cooking preserves validated native named, Open and scoped index forms
 in both flattened and reversible modes. Tagged named heads accept `head(owner)`

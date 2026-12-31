@@ -253,9 +253,7 @@ impl QcdMassReference {
         let physical_master = epsilon.pow(-1) + pi.pow(2) * &epsilon / Atom::num(12);
         let j0 = Atom::one() / (Atom::one() - Atom::num(2) * &epsilon);
         let j1 = &j0 / (Atom::num(2) - Atom::num(2) * &epsilon);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         // This acts only on a certified analytic projection copy. Source ownership
         // and denominator routing are checked before the provenance is removed.
         let evaluate_vector = |tensor: &SymbolicTensor<IndexedStructure>,
@@ -1886,9 +1884,7 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
         },
         ..Default::default()
     };
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let exact_zero = |label: &str, difference: &SymbolicTensor<IndexedStructure>| -> Result<()> {
         let tensor = super::super::simplify(difference, &LorentzCtx::Conventional)?;
         ensure!(

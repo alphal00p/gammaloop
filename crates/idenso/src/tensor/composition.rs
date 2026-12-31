@@ -52,10 +52,11 @@ mod written;
 pub(super) use bindings::{IndexBindings, OuterBindings};
 pub use counts::validate_explicit_index_occurrences;
 pub(crate) use counts::{ExplicitIndexCounts, compare_slot_key};
-pub(crate) use expansion::rewritten_power;
 pub(super) use expansion::{
-    CollectionRenaming, FreshDummies, ScopeRenaming, WrapTarget, separate_expansion_scopes,
+    CollectionRenaming, FreshDummies, ScopeRenaming, WrapTarget, separate_collection_scopes,
+    separate_expansion_scopes,
 };
+pub(crate) use expansion::{SeparatedDummies, distributed_factors, rewritten_power};
 #[cfg(test)]
 pub(crate) use written::WRITTEN_SLOT_VISITS;
 #[cfg(test)]

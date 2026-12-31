@@ -1047,7 +1047,7 @@ class Kinematics:
     @property
     def dimension(self) -> Expression:
         r"""
-        Lorentz dimension as a Symbolica integer or symbol.
+        Lorentz dimension as a Symbolica integer, symbol or composite expression.
 
         Examples
         --------
@@ -1119,7 +1119,8 @@ class Kinematics:
         Parameters
         ----------
         dimension : Expression | None
-            Integer or symbolic Lorentz dimension; defaults to four.
+            Integer, symbolic or composite Lorentz dimension, such as
+            ``4 - 2*eps``; defaults to four.
         momenta : list[Expression] | None
             Momentum names used in linear combinations with scalar coefficients.
         """
@@ -1268,9 +1269,16 @@ class Kinematics:
 
         Parameters
         ----------
-        first, second, third : Expression
-            Final-state on-shell momenta. Their scalar products determine the
-            total invariant mass squared through this kinematic context.
+        first : Expression
+            On-shell momentum of the first final-state particle. It enters the Dalitz
+            invariants ``s12=(first+second)**2`` and, through ``P=first+second+third``,
+            the total invariant mass squared ``P**2`` evaluated in this kinematic context.
+        second : Expression
+            On-shell momentum of the second final-state particle, shared by both Dalitz
+            invariants ``s12=(first+second)**2`` and ``s23=(second+third)**2``.
+        third : Expression
+            On-shell momentum of the third final-state particle. It enters the Dalitz
+            invariant ``s23=(second+third)**2`` and the total momentum ``P``.
         """
     @overload
     def apply(self, expression: TensorExpression) -> TensorExpression:
@@ -1843,7 +1851,7 @@ class Wavefunction:
     @property
     def components(self) -> builtins.list[complex]:
         r"""
-        Return a copy of the numerical components as native Python complex values.
+        Return a copy of the numerical components as Python ``complex`` values.
 
         Examples
         --------

@@ -198,19 +198,6 @@ impl SpensorFunctionLibrary {
 
     /// Register a numerical implementation for an elementwise function.
     ///
-    /// Parameters
-    /// ----------
-    /// function : BroadcastFunction
-    ///     Function to implement; an existing implementation is replaced.
-    /// callback : callable
-    ///     Receives one float or complex value and returns a float or complex
-    ///     value. Results determine the numerical output type.
-    ///
-    /// Returns
-    /// -------
-    /// None
-    ///     Updates this function library.
-    ///
     /// Examples
     /// --------
     /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -224,6 +211,19 @@ impl SpensorFunctionLibrary {
     /// >>> functions.register(square, lambda value: value * value)
     /// >>> square(tensor).to_tensor(function_library=functions)[0, 1]
     /// 4.0
+    ///
+    /// Parameters
+    /// ----------
+    /// function : BroadcastFunction
+    ///     Function to implement; an existing implementation is replaced.
+    /// callback : callable
+    ///     Receives one float or complex value and returns a float or complex
+    ///     value. Results determine the numerical output type.
+    ///
+    /// Returns
+    /// -------
+    /// None
+    ///     Updates this function library.
     pub fn register(
         &mut self,
         function: &SpensoBroadcastFunction,
@@ -585,6 +585,19 @@ impl SpensorLibrary {
 
     /// Display stored tensors with on-demand component and construction details.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorLibrary
+    /// >>> library = TensorLibrary()
+    /// >>> library.register(tensor)
+    /// >>> value = library
+    /// >>> html = value.to_html()
+    ///
     /// Parameters
     /// ----------
     /// settings : DisplaySettings, optional
@@ -599,19 +612,6 @@ impl SpensorLibrary {
     /// -----
     /// Stored entries can be selected to inspect the same component explorer
     /// as a standalone Tensor. On-demand factories are listed separately.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorLibrary
-    /// >>> library = TensorLibrary()
-    /// >>> library.register(tensor)
-    /// >>> value = library
-    /// >>> html = value.to_html()
     #[pyo3(signature = (*, settings=None))]
     fn to_html(
         &self,
@@ -687,6 +687,8 @@ impl SpensorLibrary {
     /// >>> library = sp.TensorLibrary()
     /// >>> library.register(tensor)
     /// >>> stored = library[A]
+    /// >>> len(library)
+    /// 1
     ///
     /// Parameters
     /// ----------
@@ -704,19 +706,6 @@ impl SpensorLibrary {
     /// -----
     /// Changing the original tensor afterward does not change this library.
     /// Register a modified tensor again to update its stored definition.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorLibrary
-    /// >>> library = TensorLibrary()
-    /// >>> library.register(tensor)
-    /// >>> len(library)
-    /// 1
     pub fn register(&mut self, tensor: PyRef<'_, Spensor>) -> PyResult<()> {
         let name = tensor.descriptor_name.ok_or_else(|| {
             exceptions::PyValueError::new_err(
@@ -741,6 +730,20 @@ impl SpensorLibrary {
 
     /// Retrieve a tensor by exact signature or unambiguous name.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorLibrary
+    /// >>> library = TensorLibrary()
+    /// >>> library.register(tensor)
+    /// >>> stored = library[A]
+    /// >>> stored[0, 1]
+    /// 2.0
+    ///
     /// Parameters
     /// ----------
     /// key : TensorExpression, TensorName, Expression, or str
@@ -760,20 +763,6 @@ impl SpensorLibrary {
     /// ------
     /// KeyError
     ///     The key is missing or the name matches more than one stored signature.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorLibrary
-    /// >>> library = TensorLibrary()
-    /// >>> library.register(tensor)
-    /// >>> stored = library[A]
-    /// >>> stored[0, 1]
-    /// 2.0
     pub fn __getitem__(
         &self,
         py: Python<'_>,
@@ -793,6 +782,19 @@ impl SpensorLibrary {
 
     /// Check whether a stored signature or factory can resolve a key.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorLibrary
+    /// >>> library = TensorLibrary()
+    /// >>> library.register(tensor)
+    /// >>> A in library
+    /// True
+    ///
     /// Parameters
     /// ----------
     /// key : TensorExpression, TensorName, Expression, or str
@@ -811,6 +813,11 @@ impl SpensorLibrary {
     /// Notes
     /// -----
     /// An ambiguous name or invalid key raises the same error as lookup.
+    fn __contains__(&self, key: ConvertibleToLibraryReference) -> PyResult<bool> {
+        Ok(self.resolve_reference(key.0)?.is_some())
+    }
+
+    /// Retrieve a tensor, returning a default when its signature is absent.
     ///
     /// Examples
     /// --------
@@ -822,13 +829,8 @@ impl SpensorLibrary {
     /// >>> from symbolica.community.tensor import TensorLibrary
     /// >>> library = TensorLibrary()
     /// >>> library.register(tensor)
-    /// >>> A in library
+    /// >>> library.get("missing_tensor") is None
     /// True
-    fn __contains__(&self, key: ConvertibleToLibraryReference) -> PyResult<bool> {
-        Ok(self.resolve_reference(key.0)?.is_some())
-    }
-
-    /// Retrieve a tensor, returning a default when its signature is absent.
     ///
     /// Parameters
     /// ----------
@@ -849,19 +851,6 @@ impl SpensorLibrary {
     /// Notes
     /// -----
     /// Ambiguous names and invalid keys still raise; they do not select the default.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorLibrary
-    /// >>> library = TensorLibrary()
-    /// >>> library.register(tensor)
-    /// >>> library.get("missing_tensor") is None
-    /// True
     #[pyo3(signature = (key, default=None))]
     fn get(
         &self,

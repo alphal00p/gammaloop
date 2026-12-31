@@ -446,9 +446,9 @@ loader does when `UfoLoader.load` reads a JSON file, and it refuses a `raw_ufo` 
 version or layout.
 
 In a file of either version, a Lorentz structure, a propagator or a colour structure must not
-contain `Bar(...)` or `Hat(...)`, which other programs write for a part of an index. A model
-file has no split indices, and `Metric(Bar(-1), 3)` would be read as a metric with an index
-named `Bar(-1)`. A function or form factor of that name in the file is not affected.
+contain `Bar(...)` or `Hat(...)`, which other programs write for a part of an index. This is not
+the notation for a part of an index here, so `Metric(Bar(-1), 3)` would be read as a metric with an
+index named `Bar(-1)`. A function or form factor of that name in the file is not affected.
 
 The names `P` and `UFO::P` are reserved for the momentum in propagators and vertices. A
 parameter, coupling, function or form factor of the file cannot have either of them.

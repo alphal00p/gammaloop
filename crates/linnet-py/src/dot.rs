@@ -46,6 +46,25 @@ impl Default for PyGlobalData {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyGlobalData {
+    /// Create DOT graph metadata.
+    ///
+    /// Parameters
+    /// ----------
+    /// name : str, optional
+    ///     DOT graph identifier. `Graph.to_dot()` stores it in a Linnet metadata attribute and
+    ///     DOT import restores it; it is independent of `Graph.name`. Defaults to `""`.
+    /// payload : collections.abc.Sequence[int] or None, optional
+    ///     Opaque byte values (0-255) that `Graph.to_dot()` stores in a Linnet metadata
+    ///     attribute and DOT import restores. Defaults to None.
+    /// statements : dict[str, str] or None, optional
+    ///     Graph-level DOT attributes keyed by attribute name. Defaults to None, meaning no
+    ///     attributes.
+    /// edge_statements : dict[str, str] or None, optional
+    ///     Default edge attributes, as written in a DOT `edge [...]` statement. Defaults to None,
+    ///     meaning no defaults.
+    /// node_statements : dict[str, str] or None, optional
+    ///     Default node attributes, as written in a DOT `node [...]` statement. Defaults to None,
+    ///     meaning no defaults.
     #[new]
     #[pyo3(signature = (name="", *, payload=None, statements=None, edge_statements=None, node_statements=None))]
     fn new(
@@ -66,51 +85,70 @@ impl PyGlobalData {
         }
     }
 
+    /// DOT graph identifier, preserved across `Graph.to_dot()` and DOT import and independent of
+    /// `Graph.name`.
     #[getter]
     fn name(&self) -> &str {
         &self.inner.name
     }
 
+    /// Replace the DOT graph identifier with any string.
     #[setter]
     fn set_name(&mut self, name: String) {
         self.inner.name = name;
     }
 
+    /// Opaque byte values carried through `Graph.to_dot()` and DOT import, or None.
     #[getter]
     fn payload(&self) -> Option<Vec<u8>> {
         self.inner.payload.clone()
     }
 
+    /// Replace the opaque payload with a sequence of byte values (0-255), or clear it with None.
     #[setter]
     fn set_payload(&mut self, payload: Option<Vec<u8>>) {
         self.inner.payload = payload;
     }
 
+    /// Graph-level DOT attributes keyed by attribute name.
+    ///
+    /// The property returns a copy; assign a new dictionary to change it. The key
+    /// `linnet_codec_global_metadata` is reserved: `Graph.to_dot()` raises `ValueError` when
+    /// it is present.
     #[getter]
     fn statements(&self) -> BTreeMap<String, String> {
         self.inner.statements.clone()
     }
 
+    /// Replace the graph-level DOT attributes with a string-to-string dictionary.
     #[setter]
     fn set_statements(&mut self, value: BTreeMap<String, String>) {
         self.inner.statements = value;
     }
 
+    /// Default edge attributes, as written in a DOT `edge [...]` statement.
+    ///
+    /// The property returns a copy; assign a new dictionary to change it.
     #[getter]
     fn edge_statements(&self) -> BTreeMap<String, String> {
         self.inner.edge_statements.clone()
     }
 
+    /// Replace the default edge attributes with a string-to-string dictionary.
     #[setter]
     fn set_edge_statements(&mut self, value: BTreeMap<String, String>) {
         self.inner.edge_statements = value;
     }
 
+    /// Default node attributes, as written in a DOT `node [...]` statement.
+    ///
+    /// The property returns a copy; assign a new dictionary to change it.
     #[getter]
     fn node_statements(&self) -> BTreeMap<String, String> {
         self.inner.node_statements.clone()
     }
 
+    /// Replace the default node attributes with a string-to-string dictionary.
     #[setter]
     fn set_node_statements(&mut self, value: BTreeMap<String, String>) {
         self.inner.node_statements = value;
@@ -134,6 +172,24 @@ pub struct PyDotVertexData {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyDotVertexData {
+    /// Create the DOT record of one node.
+    ///
+    /// Parameters
+    /// ----------
+    /// name : str or None, optional
+    ///     Codec-level node name, carried through `Graph.to_dot()` in a Linnet metadata
+    ///     attribute and returned to `decode_node`. The graph node's own name travels
+    ///     separately. Defaults to None.
+    /// index : int or None, optional
+    ///     Explicit node index. `Graph.to_dot()` reorders nodes so that each record with an
+    ///     index lands at that position; indices must be in range and unique. Defaults to None.
+    /// payload : collections.abc.Sequence[int] or None, optional
+    ///     Opaque byte values (0-255) that `Graph.to_dot()` stores in a Linnet metadata
+    ///     attribute and DOT import restores. Defaults to None.
+    /// statements : dict[str, str] or None, optional
+    ///     DOT node attributes keyed by attribute name. The keys `id`, `linnet_name` and
+    ///     `linnet_codec_node_metadata` are reserved for the transport. Defaults to None,
+    ///     meaning no attributes.
     #[new]
     #[pyo3(signature = (*, name=None, index=None, payload=None, statements=None))]
     fn new(
@@ -152,21 +208,27 @@ impl PyDotVertexData {
         }
     }
 
+    /// Codec-level node name; for DOT text not written by `Graph.to_dot()`, the DOT node
+    /// identifier.
     #[getter]
     fn name(&self) -> Option<&str> {
         self.inner.name.as_deref()
     }
 
+    /// Explicit node index, or None. On import it comes from the node's `id` attribute or a
+    /// numeric node identifier.
     #[getter]
     fn index(&self) -> Option<usize> {
         self.inner.index.map(|index| index.0)
     }
 
+    /// Opaque byte values carried through `Graph.to_dot()` and DOT import, or None.
     #[getter]
     fn payload(&self) -> Option<Vec<u8>> {
         self.inner.payload.clone()
     }
 
+    /// DOT node attributes keyed by attribute name, as a copy.
     #[getter]
     fn statements(&self) -> BTreeMap<String, String> {
         self.inner.statements.clone()
@@ -186,6 +248,25 @@ pub struct PyDotEdgeData {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyDotEdgeData {
+    /// Create the DOT record of one edge.
+    ///
+    /// Parameters
+    /// ----------
+    /// edge_id : int or None, optional
+    ///     Explicit edge index. `Graph.to_dot()` reorders edges so that each record with an
+    ///     index lands at that position; indices must be in range and unique. Defaults to None.
+    /// payload : collections.abc.Sequence[int] or None, optional
+    ///     Opaque byte values (0-255) that `Graph.to_dot()` stores in a Linnet metadata
+    ///     attribute and DOT import restores. Defaults to None.
+    /// statements : dict[str, str] or None, optional
+    ///     DOT edge attributes keyed by attribute name. The keys `id`, `linnet_name`,
+    ///     `linnet_codec_edge_metadata`, `linnet_codec_source_half_edge` and
+    ///     `linnet_codec_sink_half_edge` are reserved for the transport. Defaults to None,
+    ///     meaning no attributes.
+    /// local_statements : dict[str, str] or None, optional
+    ///     The attributes written on the edge statement itself, without inherited `edge [...]`
+    ///     defaults; carried through `Graph.to_dot()` in a Linnet metadata attribute. Defaults
+    ///     to None, meaning none.
     #[new]
     #[pyo3(signature = (*, edge_id=None, payload=None, statements=None, local_statements=None))]
     fn new(
@@ -204,21 +285,30 @@ impl PyDotEdgeData {
         }
     }
 
+    /// Explicit edge index, or None. On import it comes from the edge's `id` attribute.
     #[getter]
     fn edge_id(&self) -> Option<usize> {
         self.inner.edge_id.map(|index| index.0)
     }
 
+    /// Opaque byte values carried through `Graph.to_dot()` and DOT import, or None.
     #[getter]
     fn payload(&self) -> Option<Vec<u8>> {
         self.inner.payload.clone()
     }
 
+    /// Effective DOT edge attributes, as a copy.
+    ///
+    /// On import they include the `edge [...]` defaults and the edge's own attributes, except
+    /// `dir`, `source`, `sink` and `id`, which DOT parsing turns into the orientation, endpoint
+    /// statements and edge index.
     #[getter]
     fn statements(&self) -> BTreeMap<String, String> {
         self.inner.statements.clone()
     }
 
+    /// The attributes written on the edge statement itself, without inherited defaults, as a
+    /// copy.
     #[getter]
     fn local_statements(&self) -> BTreeMap<String, String> {
         self.inner.local_statements.clone()
@@ -247,6 +337,30 @@ pub struct PyDotHalfEdgeData {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyDotHalfEdgeData {
+    /// Create the DOT record of one half-edge.
+    ///
+    /// Parameters
+    /// ----------
+    /// statement : str or None, optional
+    ///     Endpoint statement: the value of the edge's DOT `source=` or `sink=` attribute for
+    ///     this endpoint. Defaults to None.
+    /// index : int or None, optional
+    ///     Explicit half-edge index. `Graph.to_dot()` reorders half-edges so that each record
+    ///     with an index lands at that position; indices must be in range and unique. Defaults
+    ///     to None.
+    /// payload : collections.abc.Sequence[int] or None, optional
+    ///     Opaque byte values (0-255) that `Graph.to_dot()` stores in a Linnet metadata
+    ///     attribute and DOT import restores. Defaults to None.
+    /// port_label : str or None, optional
+    ///     DOT port name of the endpoint, as in `node:port`. Defaults to None.
+    /// compass : str or None, optional
+    ///     DOT compass point of the endpoint: one of `"n"`, `"ne"`, `"e"`, `"se"`, `"s"`,
+    ///     `"sw"`, `"w"`, `"nw"`, `"c"` or `"_"`, matched case-insensitively. Defaults to None.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If `compass` is not a DOT compass point.
     #[new]
     #[pyo3(signature = (*, statement=None, index=None, payload=None, port_label=None, compass=None))]
     fn new(
@@ -267,26 +381,32 @@ impl PyDotHalfEdgeData {
         })
     }
 
+    /// Endpoint statement from the edge's DOT `source=` or `sink=` attribute, or None.
     #[getter]
     fn statement(&self) -> Option<&str> {
         self.inner.statement.as_deref()
     }
 
+    /// Explicit half-edge index, or None. On import it comes from a numeric port name.
     #[getter]
     fn index(&self) -> Option<usize> {
         self.inner.id.map(|index| index.0)
     }
 
+    /// Opaque byte values carried through `Graph.to_dot()` and DOT import, or None.
     #[getter]
     fn payload(&self) -> Option<Vec<u8>> {
         self.inner.payload.clone()
     }
 
+    /// DOT port name of the endpoint, or None.
     #[getter]
     fn port_label(&self) -> Option<&str> {
         self.inner.port_label.as_deref()
     }
 
+    /// Lowercase DOT compass point of the endpoint (`"n"`, `"ne"`, `"e"`, `"se"`, `"s"`, `"sw"`,
+    /// `"w"`, `"nw"`, `"c"` or `"_"`), or None.
     #[getter]
     fn compass(&self) -> Option<&'static str> {
         self.inner.compasspt.map(CompassPt::as_str)
@@ -294,7 +414,14 @@ impl PyDotHalfEdgeData {
 }
 
 macro_rules! value_class {
-    ($doc:literal, $rust:ident, $python:literal, $drawing:ident, $fields:ident) => {
+    (
+        $doc:literal,
+        $rust:ident,
+        $python:literal,
+        $drawing:ident,
+        $fields:ident,
+        $drawing_parameter:literal $(,)?
+    ) => {
         #[doc = $doc]
         #[cfg_attr(feature = "python-stubs", pyo3_stub_gen::derive::gen_stub_pyclass)]
         #[pyclass(unsendable, name = $python)]
@@ -321,6 +448,15 @@ macro_rules! value_class {
         #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
         #[pymethods]
         impl $rust {
+            /// Create a detached value for a `DotCodec` callback.
+            ///
+            /// Parameters
+            /// ----------
+            /// data : typing.Any, optional
+            ///     The element's arbitrary Python data, kept by identity. Defaults to None.
+            #[doc = $drawing_parameter]
+            ///     Drawing metadata copied into the value. Defaults to None, meaning no
+            ///     drawing fields are set.
             #[new]
             #[pyo3(signature = (*, data=None, drawing=None))]
             fn new(
@@ -339,6 +475,7 @@ macro_rules! value_class {
                 })
             }
 
+            /// The element's arbitrary Python data, kept by identity.
             #[getter]
             fn data(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
                 self.data
@@ -347,11 +484,13 @@ macro_rules! value_class {
                     .ok_or_else(|| PyReferenceError::new_err("detached value has been cleared"))
             }
 
+            /// Replace the element's Python data with any object.
             #[setter]
             fn set_data(&mut self, value: Py<PyAny>) {
                 self.data = Some(value);
             }
 
+            /// A view of this value's drawing metadata; edits through it change this value.
             #[getter]
             fn drawing(&self, py: Python<'_>) -> PyResult<$drawing> {
                 self.drawing
@@ -380,21 +519,24 @@ value_class!(
     PyNodeValue,
     "NodeValue",
     PyNodeDrawing,
-    NODE_FIELDS
+    NODE_FIELDS,
+    "drawing : NodeDrawing or None, optional",
 );
 value_class!(
     "Detached edge data and drawing metadata passed across a `DotCodec` boundary.",
     PyEdgeValue,
     "EdgeValue",
     PyEdgeDrawing,
-    EDGE_FIELDS
+    EDGE_FIELDS,
+    "drawing : EdgeDrawing or None, optional",
 );
 value_class!(
     "Detached half-edge data and drawing metadata passed across a `DotCodec` boundary.",
     PyHalfEdgeValue,
     "HalfEdgeValue",
     PyHalfEdgeDrawing,
-    HEDGE_FIELDS
+    HEDGE_FIELDS,
+    "drawing : HalfEdgeDrawing or None, optional",
 );
 
 enum CodecKind {
@@ -422,6 +564,33 @@ pub struct PyDotCodec {
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[pymethods]
 impl PyDotCodec {
+    /// Create a codec from six conversion callbacks.
+    ///
+    /// `Graph.to_dot()` calls the encoders once per element with a detached snapshot of its data
+    /// and drawing metadata. DOT import (`Graph.from_dot()`, `Graph.from_dot_set()` and
+    /// `Graph.from_dot_file()`) calls the decoders once per element with its parsed record.
+    /// Node and edge names travel independently of the codec.
+    ///
+    /// Parameters
+    /// ----------
+    /// encode_node : typing.Callable[[NodeValue], DotVertexData]
+    ///     Convert one node's data and drawing into its DOT record.
+    /// decode_node : typing.Callable[[DotVertexData], NodeValue]
+    ///     Convert one parsed DOT node record into the node's data and drawing.
+    /// encode_edge : typing.Callable[[EdgeValue], DotEdgeData]
+    ///     Convert one edge's data and drawing into its DOT record.
+    /// decode_edge : typing.Callable[[DotEdgeData], EdgeValue]
+    ///     Convert one parsed DOT edge record into the edge's data and drawing.
+    /// encode_half_edge : typing.Callable[[HalfEdgeValue], DotHalfEdgeData]
+    ///     Convert one half-edge's data and drawing into its DOT record.
+    /// decode_half_edge : typing.Callable[[DotHalfEdgeData], HalfEdgeValue]
+    ///     Convert one parsed DOT half-edge record into the half-edge's data and drawing.
+    ///
+    /// Raises
+    /// ------
+    /// TypeError
+    ///     If an argument is not callable. A callback returning the wrong type raises
+    ///     `TypeError` when the codec is used.
     #[new]
     #[pyo3(signature = (*, encode_node, decode_node, encode_edge, decode_edge, encode_half_edge, decode_half_edge))]
     fn new(
@@ -465,6 +634,14 @@ impl PyDotCodec {
         })
     }
 
+    /// Return the codec that round-trips Linnet drawing metadata through DOT.
+    ///
+    /// Node and edge drawing fields are stored as hex-encoded Linnest values in
+    /// `linnet_node_*` and `linnet_edge_*` attributes, and each half-edge drawing in the
+    /// half-edge payload, whose literal `statement`, `port_label` and `compass` strings are
+    /// also copied into the half-edge record. Element data is not transported: decoded values
+    /// carry None. Decoding DOT without these attributes leaves drawing fields unset, except
+    /// half-edge statements, port names and compass points read from the DOT endpoint.
     #[classmethod]
     fn linnest(_cls: &Bound<'_, PyType>) -> Self {
         Self {
@@ -472,6 +649,10 @@ impl PyDotCodec {
         }
     }
 
+    /// Return the codec that transports only topology, element indices and names.
+    ///
+    /// Drawing metadata and element data are dropped: decoded values carry None data and no
+    /// drawing fields.
     #[classmethod]
     fn topology(_cls: &Bound<'_, PyType>) -> Self {
         Self {

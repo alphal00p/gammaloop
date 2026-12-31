@@ -203,9 +203,7 @@ impl PhysicalOverlapInput {
                 .clone()
                 .into_integrands()
                 .fallible_map(|atom| {
-                    let cooking = CookSettings::indices()
-                        .with_mode(CookMode::ReversibleEncoding)
-                        .with_representation_payloads(true, true);
+                    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                     // Raw scalar roots have no retained tensor carrier. Shared
                     // numerator bodies below already have one and never re-enter admission.
                     let collected =

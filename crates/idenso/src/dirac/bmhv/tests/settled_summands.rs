@@ -192,6 +192,7 @@ fn unchanged_power_that_touches_split_labels_is_not_cached() {
     let pass1 = sp.tensor_rule_pass_cached(
         expression.as_view(),
         || &labels,
+        &RefCell::new(SeparatedDummies::default()),
         rules,
         None,
         Some(&mut settled),
@@ -213,6 +214,7 @@ fn unchanged_power_that_touches_split_labels_is_not_cached() {
     let pass2 = sp.tensor_rule_pass_cached(
         expression.as_view(),
         || &labels,
+        &RefCell::new(SeparatedDummies::default()),
         rules,
         None,
         Some(&mut settled),
@@ -322,11 +324,15 @@ fn uncached_fixed_point(
     let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
     let free = sp.free_full_slots(tensor);
     let labels = SplitLabels::new(&dummies, &free);
+    let separated = RefCell::new(SeparatedDummies::of(tensor));
     let mut expression = tensor.expression.clone();
     loop {
-        let next = sp.tensor_rule_pass(expression.as_view(), &labels, rules, None);
+        let next = sp.tensor_rule_pass(expression.as_view(), &labels, &separated, rules, None);
         if next == expression {
-            return tensor.with_identity_result(expression, None).unwrap();
+            return separated
+                .into_inner()
+                .identity_result(tensor, expression, None)
+                .unwrap();
         }
         dummies.reserve_indices(next.as_view());
         expression = next;
@@ -516,6 +522,7 @@ fn settled_summands_are_discarded_when_the_pass_context_changes() {
             spaces.tensor_rule_pass_cached(
                 expression.as_view(),
                 || &labels,
+                &RefCell::new(SeparatedDummies::default()),
                 rules,
                 memo.as_ref(),
                 Some(settled),
@@ -574,6 +581,7 @@ fn settled_summands_beyond_the_byte_limit_are_evaluated_again() {
             let next = sp.tensor_rule_pass_cached(
                 expression.as_view(),
                 || &labels,
+                &RefCell::new(SeparatedDummies::default()),
                 reduce_rules(),
                 None,
                 Some(&mut settled),
@@ -693,10 +701,11 @@ fn callbacks_within_the_index_of_a_hidden_slot_are_never_settled() {
         .unwrap();
     let reference = uncached_fixed_point(&tensor("hidden_reference"), reduce_rules());
     assert_same(reduced.expression(), reference.expression());
-    assert!(BmhvSpaces::contains(
-        reduced.expression().as_view(),
-        hidden(Atom::num(7)).as_view()
-    ));
+    assert!(
+        reduced
+            .expression()
+            .contains(hidden(Atom::num(7)).as_view())
+    );
 }
 
 /// Check that one [`BmhvSpaces::tensor_step`] on `input` runs the normalization
@@ -717,7 +726,14 @@ fn assert_step_keeps_callback_order(
     let free = sp.free_full_slots(&tensor);
     let labels = SplitLabels::new(&dummies, &free);
     calls.store(0, Ordering::Relaxed);
-    let whole = sp.tensor_rule_pass(tensor.expression.as_view(), &labels, reduce_rules(), None);
+    let separated = RefCell::new(SeparatedDummies::of(&tensor));
+    let whole = sp.tensor_rule_pass(
+        tensor.expression.as_view(),
+        &labels,
+        &separated,
+        reduce_rules(),
+        None,
+    );
     assert_eq!(&whole, expected);
 
     let mut settled = SettledSummands::default();

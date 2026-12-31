@@ -230,7 +230,7 @@ class IntegralFamily:
         r"""
         Display ordered inverse propagators and family metadata in a notebook.
 
-        Expressions use Symbolica's native HTML printer.
+        Expressions use Symbolica's HTML printer.
 
         Examples
         --------
@@ -382,7 +382,7 @@ class IntegralFamily:
         Indices refer to the original list. Representatives map to themselves;
         every other mapping goes directly to a retained representative.
         The first compatible representative wins. Symbolica canonizes each
-        Symanzik pair once, then native affine-shift search verifies all merges.
+        Symanzik pair once, then an affine-shift search verifies all merges.
         A parametric equivalence without a verified loop map remains separate.
 
         Families need compatible external kinematics and nonsingular quadratic
@@ -595,7 +595,7 @@ class IntegralFamily:
 
         Examples
         --------
-        For a numerical family, with powers in native denominator order:
+        For a numerical family, with powers in denominator order:
 
         >>> from symbolica import E, S
         >>> from symbolica.community import hepkit as hep
@@ -626,12 +626,12 @@ class IntegralFamily:
         max_order : int
             Largest signed epsilon power retained.
         coefficient_expansion : str
-            Native physical or package coefficient convention.
+            Coefficient expansion convention (``"physical"`` or package convention).
         observer : callable or None
-            Native generation events; False cancels at an event boundary.
+            Callback receiving generation events; returning ``False`` cancels at an event boundary.
         progress : "auto", callable or None
-            Automatic marimo display unless observer is supplied; None disables it.
-            A callable receives every native event after observer and may cancel.
+            Automatic marimo display unless ``observer`` is supplied; ``None`` disables it.
+            A callable receives every generation event after ``observer`` and may cancel.
         """
 
 class IntegralFamilyError(FeynkitError):

@@ -14,6 +14,7 @@ use crate::overlays::{
 };
 use crate::{TypstDotEdge, TypstPoint};
 
+use super::curves::ACCURACY;
 use super::drawn::{DrawnGraph, Half};
 use super::energy::EnergyLayerConfig;
 use super::labels::{Bounds, Stroke as CollisionStroke};
@@ -873,8 +874,10 @@ pub(super) fn transform_laid_to_annulus(
     laid: &Laid,
     ann: &AnnulusOverlay,
 ) -> Result<(Laid, AnnulusTransform), String> {
-    let transform = resolve_annulus(laid, ann);
-    let embedded = embed_laid(laid, ann, 1.0, |point| transform.map_point(point))?;
+    let transform = resolve_annulus(laid, ann)?;
+    let embedded = embed_laid(laid, ann, transform.seam_xs(), 1.0, |point| {
+        transform.map_point(point)
+    })?;
     Ok((embedded, transform))
 }
 
@@ -883,16 +886,35 @@ fn anchor(edge: &TypstDotEdge) -> Option<[f64; 2]> {
     edge.pos.as_ref().map(|pos| [pos.x, pos.y])
 }
 
-/// Tips of the legs that end on the left and right seam of a flat strip.
+/// Whether a dangling leg comes into its vertex, or `None` for an edge
+/// between two vertices or a free one.
+fn dangling_incoming(edge: &TypstDotEdge) -> Option<bool> {
+    match (&edge.source, &edge.sink) {
+        (None, Some(_)) => Some(true),
+        (Some(_), None) => Some(false),
+        _ => None,
+    }
+}
+
+/// The legs that end on the left and right seam of a flat strip, by edge index.
 ///
 /// Declared `pairs` fix the seam on their own, so other dangling legs cannot
-/// pull it away from the tips that must meet. Without any, every leg ends on
-/// the seam at its side of its vertex, incoming legs straight above it left.
-fn seam_tips(laid: &Laid, pairs: &[[usize; 2]]) -> [Vec<[f64; 2]>; 2] {
+/// pull it away from the tips that must meet. A pair of an incoming and an
+/// outgoing leg ends incoming on the left, as the Typst overlay does; only a
+/// pair that direction does not tell apart goes by where its tips lie.
+/// Without any, every leg ends on the seam at its side of its vertex, incoming
+/// legs straight above it left.
+pub(super) fn seam_legs(laid: &Laid, pairs: &[[usize; 2]]) -> [Vec<usize>; 2] {
     let [mut left, mut right] = [Vec::new(), Vec::new()];
-    for pair in pairs {
-        if let [Some(a), Some(b)] = pair.map(|edge| laid.edges.get(edge).and_then(anchor)) {
-            let (first, last) = if a[0] <= b[0] { (a, b) } else { (b, a) };
+    for &[a, b] in pairs {
+        if let [Some(tip_a), Some(tip_b)] = [a, b].map(|edge| laid.edges.get(edge).and_then(anchor))
+        {
+            let (first, last) = match [a, b].map(|edge| dangling_incoming(&laid.edges[edge])) {
+                [Some(true), Some(false)] => (a, b),
+                [Some(false), Some(true)] => (b, a),
+                _ if tip_a[0] <= tip_b[0] => (a, b),
+                _ => (b, a),
+            };
             left.push(first);
             right.push(last);
         }
@@ -900,7 +922,7 @@ fn seam_tips(laid: &Laid, pairs: &[[usize; 2]]) -> [Vec<[f64; 2]>; 2] {
     if !left.is_empty() {
         return [left, right];
     }
-    for edge in &laid.edges {
+    for (index, edge) in laid.edges.iter().enumerate() {
         let (vertex, incoming) = match (&edge.source, &edge.sink) {
             (None, Some(sink)) => (sink.node, true),
             (Some(source), None) => (source.node, false),
@@ -911,45 +933,108 @@ fn seam_tips(laid: &Laid, pairs: &[[usize; 2]]) -> [Vec<[f64; 2]>; 2] {
         };
         let x = laid.node(vertex)[0];
         if point[0] < x || (incoming && point[0] == x) {
-            left.push(point);
+            left.push(index);
         } else {
-            right.push(point);
+            right.push(index);
         }
     }
     [left, right]
 }
 
-/// The annulus transform fitted to a strip's current vertices and seam tips.
-pub(super) fn resolve_annulus(laid: &Laid, ann: &AnnulusOverlay) -> AnnulusTransform {
+/// Tips of the legs that end on the left and right seam of a flat strip.
+fn seam_tips(laid: &Laid, pairs: &[[usize; 2]]) -> [Vec<[f64; 2]>; 2] {
+    seam_legs(laid, pairs).map(|legs| {
+        (legs.into_iter())
+            .filter_map(|edge| anchor(&laid.edges[edge]))
+            .collect()
+    })
+}
+
+/// Interior samples per half of an edge in an annulus embedding.
+fn samples_per_half(ann: &AnnulusOverlay) -> usize {
+    ann.options.samples.div_ceil(3).max(4)
+}
+
+/// Interior samples of an edge between two vertices in an annulus embedding.
+fn internal_samples(ann: &AnnulusOverlay) -> usize {
+    (samples_per_half(ann) * 2).max(8)
+}
+
+/// `count` points evenly spaced along the routed curve of `carrier`, strictly
+/// between its ends, or none if the route has no length.
+fn route_interior(carrier: &[[f64; 2]], count: usize) -> Result<Vec<[f64; 2]>, String> {
+    let route = curves::routed_curve(carrier)?;
+    let total = curves::length(&route);
+    if total <= ACCURACY {
+        return Ok(Vec::new());
+    }
+    let distances = (1..=count)
+        .map(|index| total * index as f64 / (count + 1) as f64)
+        .collect();
+    Ok((curves::frames(&route, distances)?.into_iter())
+        .map(|frame| frame.point)
+        .collect())
+}
+
+/// The annulus transform fitted to a strip's current vertices, the routes
+/// between them and its seam tips.
+///
+/// The routes are sampled where [`embed_laid`] samples them, so the core
+/// holds every point that the embedding maps and the seam stays clear of them.
+pub(super) fn resolve_annulus(
+    laid: &Laid,
+    ann: &AnnulusOverlay,
+) -> Result<AnnulusTransform, String> {
     let internal_nodes: Vec<_> = laid.nodes.iter().map(|node| laid.node(node.node)).collect();
     let mut all_points = internal_nodes.clone();
     all_points.extend(laid.edges.iter().filter_map(anchor));
+    let mut internal_edge_points = Vec::new();
+    for (edge, carrier) in laid.edges.iter().zip(&laid.carriers) {
+        if edge.source.is_some() && edge.sink.is_some() {
+            internal_edge_points.extend(anchor(edge));
+            internal_edge_points.extend(route_interior(carrier, internal_samples(ann))?);
+        }
+    }
     let [left, right] = seam_tips(laid, &ann.seam_pairs);
     let xs = |tips: &[[f64; 2]]| tips.iter().map(|tip| tip[0]).collect::<Vec<_>>();
     let ys: Vec<_> = left.iter().chain(&right).map(|tip| tip[1]).collect();
 
-    AnnulusTransform::resolve(
+    Ok(AnnulusTransform::resolve_with_internal_edges(
         &all_points,
         &internal_nodes,
+        &internal_edge_points,
         &xs(&left),
         &xs(&right),
         &ys,
         &ann.options,
-    )
+    ))
 }
 
 /// Resample every carrier of a flat strip and send it through `map`.
 ///
 /// `glue` in `[0, 1]` blends dangling legs from their solved routes to the
-/// tangent-continuous legs that join smoothly across the annulus seam.
+/// tangent-continuous legs that join smoothly across the annulus seam. It
+/// also carries each seam leg's tip toward the strip end `seam` on its side,
+/// where it may not have ended: on its own displacement, so that every tip
+/// reaches the seam ray at `glue = 1` and both copies of a glued pair meet.
+/// Tips that already end there do not move.
 pub(super) fn embed_laid(
     laid: &Laid,
     ann: &AnnulusOverlay,
+    seam: [f64; 2],
     glue: f64,
     map: impl Fn([f64; 2]) -> [f64; 2],
 ) -> Result<Laid, String> {
     let horizontal = ann.options.dangling_tangent == "horizontal";
-    let per_half = (ann.options.samples.div_ceil(3)).max(4);
+    let per_half = samples_per_half(ann);
+    let mut tip_shift = vec![0.0; laid.edges.len()];
+    for (legs, end) in seam_legs(laid, &ann.seam_pairs).into_iter().zip(seam) {
+        for edge in legs {
+            if let Some([x, _]) = anchor(&laid.edges[edge]) {
+                tip_shift[edge] = glue * (end - x);
+            }
+        }
+    }
 
     let nodes = laid
         .nodes
@@ -965,27 +1050,19 @@ pub(super) fn embed_laid(
     let mut edges = Vec::with_capacity(laid.edges.len());
     let mut carriers = Vec::with_capacity(laid.carriers.len());
 
-    for (edge, carrier) in laid.edges.iter().zip(&laid.carriers) {
+    for ((edge, carrier), shift) in laid.edges.iter().zip(&laid.carriers).zip(tip_shift) {
         let mut copy = edge.clone();
-        let anchor = edge.pos.as_ref().map_or([0.0; 2], |p| [p.x, p.y]);
+        let anchor = edge.pos.as_ref().map_or([0.0; 2], |p| [p.x + shift, p.y]);
         let [mx, my] = map(anchor);
         copy.pos = Some(TypstPoint { x: mx, y: my });
         copy.label_pos = None;
 
         let mapped_carrier: Vec<[f64; 2]> = match (&edge.source, &edge.sink) {
             (Some(src), Some(snk)) => {
-                let curve = curves::routed_curve(carrier)?;
-                let total = curves::length(&curve);
-                let n = (per_half * 2).max(8);
-                let mut pts = Vec::with_capacity(n + 2);
+                let interior = route_interior(carrier, internal_samples(ann))?;
+                let mut pts = Vec::with_capacity(interior.len() + 2);
                 pts.push(map(laid.node(src.node)));
-                if total > curves::ACCURACY {
-                    let dists: Vec<f64> =
-                        (1..=n).map(|k| total * k as f64 / (n + 1) as f64).collect();
-                    for frame in curves::frames(&curve, dists)? {
-                        pts.push(map(frame.point));
-                    }
-                }
+                pts.extend(interior.into_iter().map(&map));
                 pts.push(map(laid.node(snk.node)));
                 pts
             }
@@ -1028,21 +1105,12 @@ fn blend_leg(carrier: &[[f64; 2]], leg: Vec<[f64; 2]>, glue: f64) -> Result<Vec<
     if glue >= 1.0 {
         return Ok(leg);
     }
-    let route = curves::routed_curve(carrier)?;
-    let total = curves::length(&route);
-    if total <= curves::ACCURACY {
+    let route = route_interior(carrier, leg.len())?;
+    if route.is_empty() {
         return Ok(leg);
     }
-    let count = leg.len();
-    let distances = (1..=count)
-        .map(|index| total * index as f64 / (count + 1) as f64)
-        .collect();
-    Ok(curves::frames(&route, distances)?
-        .into_iter()
-        .zip(leg)
-        .map(|(frame, leg)| {
-            [0, 1].map(|axis| frame.point[axis] + glue * (leg[axis] - frame.point[axis]))
-        })
+    Ok((route.into_iter().zip(leg))
+        .map(|(route, leg)| [0, 1].map(|axis| route[axis] + glue * (leg[axis] - route[axis])))
         .collect())
 }
 
