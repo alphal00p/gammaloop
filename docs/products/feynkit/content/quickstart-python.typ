@@ -661,6 +661,10 @@ assert [vertex.interaction for vertex in counterterms[0].vertices] == ["V_CT"]
   a `select` hook.
 - FeynKit does not check that a finite counterterm belongs to the subtraction in use, and
   `expansion_order` of an order has no effect on a request.
+- Grouping never puts diagrams with different powers of the order that counts the loops of
+  counterterms into one group. The vertex of a counterterm can be a multiple of that of a tree
+  rule, and the sum of the two diagrams would be a diagram of the tree rules times a factor, in
+  which nothing shows the counterterm.
 - A run has the same name and settings for a file with and without counterterm rules. Keep the
   file with the results.
 

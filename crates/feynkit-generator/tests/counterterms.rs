@@ -320,6 +320,62 @@ fn grouping_does_not_see_the_counterterms() {
     assert_eq!(groups(&model()), expected);
 }
 
+/// A diagram with a counterterm is not grouped with one without it. The vertices `ONE` and `TWO`
+/// are multiples of the tree vertex, so that one of the two diagrams would be left, with the factor
+/// 1 + ... or its inverse. If it is the one of the tree rules, as with these rules at the end of
+/// the model, nothing shows that a counterterm is in it.
+#[test]
+fn a_counterterm_does_not_become_a_factor() {
+    let run = single_threaded();
+    // The powers of `CT` in the diagrams of each group.
+    let groups = |model: &Arc<Model>, request: &Request| {
+        let prepared = request.generate(Arc::clone(model), &run).unwrap();
+        let powers: Vec<_> = (prepared.iter())
+            .map(|diagram| diagram.orders().get("CT").copied().unwrap_or(0))
+            .collect();
+        let grouping = Grouping::UpToScalar(GraphGroupingOptions::default());
+        let grouped = (prepared.build(&NumeratorOptions::default(), &run).unwrap())
+            .group(&grouping, &run)
+            .unwrap();
+        let mut groups = (grouped.groups().iter())
+            .map(|group| {
+                (group.members.iter())
+                    .map(|member| powers[member.source_diagram])
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        groups.sort_unstable();
+        groups
+    };
+    // Every order of the rules, and with a relation between the orders of two amplitudes too.
+    let one = Orders::new().max("CT", 1);
+    let requests = [one.clone(), one.squared_max("CT", 2)];
+    let requests = requests.map(|orders| amplitude(0).with_orders(orders));
+    // Counterterms of one power still form a group, here the vertex `ONE` on either side of the cut.
+    // The groups are those of version 1, where nothing keeps two diagrams apart.
+    let cut = cross_section(1).with_restrict(Restrict::new().exclude_vertices(["LINE"]));
+    let alone = (cut.clone()).with_orders(Orders::new().squared_exact("CT", 1));
+    assert_eq!(groups(&version_1(), &alone), [vec![1], vec![1], vec![1, 1]]);
+    let sides = cut.with_orders(Orders::new().squared_max("CT", 1));
+    let found = [Place::First, Place::Last].map(|place| {
+        let model = read(&definition(place));
+        let amplitudes = requests.each_ref().map(|request| groups(&model, request));
+        (amplitudes, groups(&model, &sides))
+    });
+    let single = vec![vec![0], vec![1], vec![1], vec![1], vec![1]];
+    let sides = vec![vec![0], vec![1], vec![1], vec![1, 1]];
+    let expected = ([single.clone(), single], sides);
+    assert_eq!(found, [expected.clone(), expected]);
+    // With a loop, the numerators can agree after a change of the loop momentum too.
+    let request = amplitude(1)
+        .with_restrict(Restrict::new().exclude_vertices(["LINE", "PHOTON"]))
+        .with_orders(Orders::new().max("CT", 1));
+    let found = groups(&model(), &request);
+    assert!(found.iter().any(|powers| powers[0] == 1));
+    let one_power = |powers: &Vec<usize>| powers.iter().all(|power| *power == powers[0]);
+    assert!(found.iter().all(one_power), "{found:?}");
+}
+
 #[test]
 fn an_amplitude_with_counterterms() {
     let run = single_threaded();

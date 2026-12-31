@@ -690,7 +690,9 @@ anchor = "impl Request {"
 # stage ownership and canonical order are unchanged.
 # Reviewed 2026-12-28: the report, the counts and explain name the counterterm rules that a request leaves out by not naming
 # their coupling order. The architecture records the default; the stages are unchanged.
-digest = "9f334dc8443a8a1482629c37ecc550e914d578c6"
+# Reviewed 2026-12-31: without a relation between orders, the class that grouping never mixes is the power of the order
+# that counts the loops of counterterms. The architecture records it; the stages are unchanged.
+digest = "066fd19b25abb280d538ff735dfdd4a049f529a6"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"

@@ -372,7 +372,8 @@ Counterterms are vertex rules with a `role` other than `tree` and a `loop_order`
 At most one coupling order has the kind `loop_counterterm`, and its power in every coupling of a
 rule is the loop order of the rule. `Model` checks this when it is built, so the power of the
 order in a graph is the sum of the loop orders in it, and the coupling orders remain the only
-selection of a request. `CouplingBounds` of the generator owns the default: it binds the order to
+selection of a request. A `BuiltDiagramSet` keeps the power of this order as the class that grouping
+never mixes. `CouplingBounds` of the generator owns the default: it binds the order to
 0 if the request does not name it, and derives a maximum from the bounds on squared orders or on
 the cut amplitudes. A graph may hold the maximum of both sides of a cut, a single rule only that of
 one. The vertex signatures, the notice `GenerationReport::omitted_counterterms` and

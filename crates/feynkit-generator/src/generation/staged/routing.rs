@@ -231,12 +231,16 @@ impl RoutedSet {
         let (diagrams, sources) = retained(run.in_pool(|| run.map_ordered(items, build))?)?;
         let mut report = self.report.clone();
         report.completed &= !run.cancellation_requested();
+        let model = &self.prepared.context.generator.model;
+        let counterterms = model.loop_counterterm_order().map(|order| &order.name);
         let classes = sources
             .iter()
             .map(|&source| {
-                self.prepared.classes.as_ref().map_or(0, |classes| {
-                    classes.class(&self.prepared.diagrams[source].orders)
-                })
+                let orders = &self.prepared.diagrams[source].orders;
+                match &self.prepared.classes {
+                    Some(classes) => classes.class(orders),
+                    None => counterterms.map_or(0, |name| orders.get(name).copied().unwrap_or(0)),
+                }
             })
             .collect();
         let mut result = BuiltDiagramSet {
