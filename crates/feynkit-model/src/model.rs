@@ -1197,14 +1197,16 @@ impl Model {
             Ok::<_, ModelError>(expression)
         };
         // Match the UFO importer's standard helper lowering for scalar data.
-        // Explicit model functions and customized symbol definitions keep their
-        // own semantics; tensor/form-factor expressions are outside this boundary.
-        let declared_conjugate = definition.functions.iter().any(|function| {
-            matches!(
-                function.name.as_str(),
-                "complexconjugate" | "UFO::complexconjugate"
-            )
-        });
+        // In version 1, explicit model functions and customized symbol definitions
+        // keep their own semantics. In version 2, a function of this name is always
+        // the helper. Tensor/form-factor expressions are outside this boundary.
+        let declared_conjugate = is_first_version
+            && definition.functions.iter().any(|function| {
+                matches!(
+                    function.name.as_str(),
+                    "complexconjugate" | "UFO::complexconjugate"
+                )
+            });
         let parse_scalar =
             |kind, name: &str, field: &'static str, source: &str| -> Result<Atom, ModelError> {
                 let expression = parse(kind, name, field, source)?;
@@ -1723,9 +1725,9 @@ impl Model {
         Ok(expanded.into_iter().collect())
     }
 
-    /// Load a validated native model, lowering the undeclared standard unary
+    /// Load a validated native model, lowering the standard unary
     /// `UFO::complexconjugate` helper in parameter and coupling expressions to
-    /// builtin conjugation. Declared functions and customized symbols are retained.
+    /// builtin conjugation. In version 1, declared functions and customized symbols are retained.
     ///
     /// The file may name the version of its format with `"schema_version"`. Versions 1 and 2 are
     /// read, and a file without the key has version 1. The model keeps its version, and

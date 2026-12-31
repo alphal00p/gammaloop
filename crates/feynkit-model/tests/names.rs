@@ -740,6 +740,30 @@ fn the_conjugate_does_not_depend_on_an_earlier_model() {
     assert_eq!(expression(&model), expression(&expected));
 }
 
+/// The UFO importer writes the function without an expression, so the call would have no value.
+#[test]
+fn a_declared_conjugate_is_the_conjugate() {
+    for name in ["complexconjugate", "UFO::complexconjugate"] {
+        for (place, text) in [
+            (COUPLING, "1𝑖*CALL(ee)*double(CALL(half))"),
+            (PARAMETER, "CALL(ee)/2"),
+        ] {
+            let mut definition = with(place, &text.replace("CALL", "complexconjugate"));
+            push(&mut definition, "functions", function(name, "z", None));
+            let model = read(&definition).unwrap();
+            let expected = read(&with(place, &text.replace("CALL", "conj"))).unwrap();
+            let expressions = |model: &Model| {
+                let coupling = model.coupling("GC").unwrap().expression.clone();
+                (
+                    coupling,
+                    model.parameter("half").unwrap().expression.clone(),
+                )
+            };
+            assert_eq!(expressions(&model), expressions(&expected), "{name} {text}");
+        }
+    }
+}
+
 /// Then the file has no function of this name.
 #[test]
 fn a_parameter_can_have_the_name_of_the_conjugate() {
