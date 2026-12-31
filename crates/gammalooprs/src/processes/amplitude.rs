@@ -976,6 +976,7 @@ impl AmplitudeGraph {
         model: &Model,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
+        self.graph.validate_denominators()?;
         if self.derived_data.representations.is_empty() {
             // Preserve the source-energy gate formerly run by generate_cff,
             // without requiring energy integration for this 4D-only operation.
@@ -1140,6 +1141,7 @@ impl AmplitudeGraph {
         let preprocess_started = std::time::Instant::now();
         let vk = crate::utils::vakint()?;
 
+        self.graph.validate_denominators()?;
         let mut stats = self.generate_cff(settings)?;
 
         // UV orchestration can extend the graph surface cache, while raised IDs
@@ -1327,6 +1329,7 @@ impl AmplitudeGraph {
                 self.graph.param_builder.medium_mode
             ));
         }
+        self.graph.validate_denominators()?;
         let mut true_settings = config.true_settings.clone();
         let pysec_dec_enabled_in_vakint = true_settings.evaluation_order.0.iter().find_map(|o| {
             if let EvaluationMethod::PySecDec(opts) = o {

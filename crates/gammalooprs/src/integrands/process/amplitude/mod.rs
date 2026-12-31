@@ -3087,6 +3087,7 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
         // negative square that ends here too.
         for term in &self.data.graph_terms {
             term.validate_squared_masses(&self.settings, model)?;
+            term.graph.validate_denominators()?;
         }
 
         self.data.rotations = Some(

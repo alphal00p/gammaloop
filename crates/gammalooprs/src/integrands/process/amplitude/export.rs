@@ -489,6 +489,10 @@ impl AmplitudeIntegrand {
         path: impl AsRef<Path>,
         settings: &StandaloneExportSettings,
     ) -> Result<()> {
+        // An integrand that was saved is not warmed up on this way.
+        for term in &self.data.graph_terms {
+            term.graph.validate_denominators()?;
+        }
         validate_process_runtime_settings(
             &self.settings,
             self.data.explicit_orientation_sum_only,
