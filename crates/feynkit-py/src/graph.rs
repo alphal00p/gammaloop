@@ -509,9 +509,7 @@ impl PyDiagramEdge {
                 .expr
                 .as_view()
                 .try_into()
-                .map_err(|_| {
-                    PyTypeError::new_err("dimension must be a positive integer or a symbol")
-                })?,
+                .map_err(error::dimension_argument)?,
             None => feynkit_graph::symbols::dimension().into(),
         };
         let symbols = PropagatorSymbols {
@@ -3840,9 +3838,11 @@ impl PyFeynmanDiagram {
         let denominator = match dimension {
             Some(dimension) => {
                 let dimension = dimension.to_expression();
-                let dimension = dimension.expr.as_view().try_into().map_err(|_| {
-                    PyTypeError::new_err("dimension must be a positive integer or a symbol")
-                })?;
+                let dimension = dimension
+                    .expr
+                    .as_view()
+                    .try_into()
+                    .map_err(error::dimension_argument)?;
                 self.inner
                     .denominator_of_in_dimension(&selected, &powers, dimension)
             }

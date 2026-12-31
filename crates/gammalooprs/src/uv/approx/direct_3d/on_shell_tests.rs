@@ -1729,9 +1729,7 @@ impl ForestTensorEvaluator {
                 })?
                 .simple_execute::<()>()?)
         };
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let expressions = expressions
             .resolved_scalars()?
             .fallible_map(&prepare)?
@@ -2088,9 +2086,7 @@ impl ForestTensorEvaluator {
         let (physical, _, physical_labels) = Self::bind(graph, &physical).wrap_err_with(|| {
             format!("forest shared binding: fixture={fixture:?}, route={route}, source=physical output interface")
         })?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let mut slots = physical.numerators()[0]
             .rhs
             .structure()
@@ -2680,9 +2676,7 @@ fn shared_forest_oracle_keeps_output_frame_across_matrix_and_state_families() ->
         .find(|entry| entry.tags == entries[1].tags)
         .expect("retained state family")
         .rhs;
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let state_ports = state_body
         .structure()
         .canonical()
@@ -2867,9 +2861,7 @@ fn shared_forest_oracle_preserves_factored_matrix_functions() -> Result<()> {
         },
     )])?;
     let (physical, _, output_labels) = ForestTensorEvaluator::bind(&graph, &physical)?;
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let ports = physical.numerators()[0]
         .rhs
         .structure()
@@ -3002,9 +2994,7 @@ fn shared_forest_oracle_preserves_kinematic_parameter_order() -> Result<()> {
         },
     )])?;
     let (physical, _, output_labels) = ForestTensorEvaluator::bind(&graph, &physical)?;
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let ports = physical.numerators()[0]
         .rhs
         .structure()
@@ -3581,9 +3571,7 @@ fn primitive_direct_massless_os_equals_soft_refined_operation() -> Result<()> {
                 .with(4)
                 .replace(GS.m_uv_expansion)
                 .with(GS.m_uv_vacuum);
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let value = numerator
                 .with_checked_expression(cooking.try_cook(value.as_view())?)?
                 .simplify_algebra(&idenso::tensor::AlgebraSettings {
@@ -3725,9 +3713,7 @@ fn primitive_direct_os_matches_projected_four_d_in_both_orientation_modes() -> R
                     .erase_uv_momentum_provenance(value)
                     .replace(function!(GS.tree_denom_wrapper, W_.x_))
                     .with(W_.x_);
-                let cooking = CookSettings::indices()
-                    .with_mode(CookMode::ReversibleEncoding)
-                    .with_representation_payloads(true, true);
+                let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                 let value = bare_numerator
                     .with_checked_expression(cooking.try_cook(value.as_view())?)?
                     .simplify_algebra(&idenso::tensor::AlgebraSettings {

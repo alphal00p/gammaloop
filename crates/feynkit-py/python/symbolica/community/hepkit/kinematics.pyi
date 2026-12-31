@@ -1047,7 +1047,7 @@ class Kinematics:
     @property
     def dimension(self) -> Expression:
         r"""
-        Lorentz dimension as a Symbolica integer or symbol.
+        Lorentz dimension as a Symbolica integer, symbol or composite expression.
 
         Examples
         --------
@@ -1119,7 +1119,8 @@ class Kinematics:
         Parameters
         ----------
         dimension : Expression | None
-            Integer or symbolic Lorentz dimension; defaults to four.
+            Integer, symbolic or composite Lorentz dimension, such as
+            ``4 - 2*eps``; defaults to four.
         momenta : list[Expression] | None
             Momentum names used in linear combinations with scalar coefficients.
         """

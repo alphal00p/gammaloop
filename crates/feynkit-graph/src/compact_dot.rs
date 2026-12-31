@@ -1670,8 +1670,9 @@ mod tests {
             adjoint.to_symbolic([Atom::num(8)])
         );
 
-        // Every piece is retained as written. Admission encodes composite
-        // dimensions portably, so compare source notation and admitted ports.
+        // Every piece is retained as written, and composite dimensions remain
+        // native slot dimensions. Compare source notation, which restores
+        // index aliases, and admitted ports.
         let source_of =
             |tensor: &SymbolicTensor<PartialStructure>| NumeratorInterface::export(tensor).0;
         let vertex = |name: &str| {

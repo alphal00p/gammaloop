@@ -113,7 +113,7 @@ pub enum ModelValidationError {
         actual: usize,
     },
     #[error(
-        "{kind} '{name}' contains `{function}(...)`, which has no meaning in a model file: an index cannot be split there, and the file declares no function or form factor '{function}'"
+        "{kind} '{name}' contains `{function}(...)`, which has no meaning in a model file: it would be read as the name of an index, and the file declares no function or form factor '{function}'"
     )]
     SplitIndex {
         kind: EntityKind,

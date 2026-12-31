@@ -1573,8 +1573,9 @@ impl Model {
     }
 
     /// Refuse `Bar(...)` and `Hat(...)` in structures and propagators. Other programs write the
-    /// four-dimensional and the remaining part of an index in this way. A model file has no split
-    /// indices, so the call would be read as the name of one, and contracted without a split.
+    /// four-dimensional and the remaining part of an index in this way. This is not the notation for
+    /// a part of an index here, so the call would be read as the name of an index, and contracted
+    /// without a split.
     fn validate_split_indices(&self) -> Result<(), ModelError> {
         let declared = (self.functions.iter().map(|function| &function.name))
             .chain(self.form_factors.iter().map(|factor| &factor.name))

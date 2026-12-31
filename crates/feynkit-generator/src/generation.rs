@@ -1844,7 +1844,7 @@ impl NumeratorTemplate {
                         Err(_) => collectable_indices = false,
                     }
                 }
-                fixed_dimensions &= Self::supports(&cooking.uncook(slot.dimension()));
+                fixed_dimensions &= Self::supports(&slot.dimension().to_owned());
             }
             collectable_indices
         });
@@ -3696,7 +3696,6 @@ impl Generator {
             self.interaction_expression(rule_id, instantiation, InteractionMomenta::Conserved)?;
         let expression = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true)
             .try_cook(expression.as_view())
             .map_err(|source| DiagramError::TensorCooking {
                 operation: "encoding the momentum-conserved interaction",
