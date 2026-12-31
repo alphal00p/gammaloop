@@ -27,9 +27,12 @@ use std::mem;
 use cgmath::{Point2, Vector2, Zero};
 use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair};
 use linnet::half_edge::layout::impred::ImpredConfig;
-use linnet::half_edge::NodeIndex;
+use linnet::half_edge::{HedgeGraph, NodeIndex};
+use linnet::parser;
 use linnet::parser::set::DotGraphSet;
-use linnet::parser::{DotGraph, HedgeParseError};
+use linnet::parser::{
+    DotEdgeData, DotGraph, DotHedgeData, DotVertexData, GlobalData, HedgeParseError,
+};
 use serde::de::Error as DeError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -38,9 +41,8 @@ use thiserror::Error;
 use crate::overlays::{AnnulusOptions, AnnulusTransform};
 use crate::streaming::{ImpredStream, LayoutFrame, SteeredLayoutStream};
 use crate::svg::labels::{LabelError, LabelSource, Typeset};
-use crate::svg::overlays::{
-    resolve_annulus, AnnulusOverlay, CutOverlay, SceneOverlays, SeamOverlay,
-};
+use crate::svg::overlays as svg_overlays;
+use crate::svg::overlays::{AnnulusOverlay, CutOverlay, SceneOverlays, SeamOverlay};
 use crate::svg::{Laid, Scene, UNIT};
 use crate::{
     Constraint, LayoutConfig, PointConstraint, TypstDotEdge, TypstGraph, TypstGraphSpec, TypstPoint,
@@ -90,9 +92,9 @@ pub(crate) enum PlaygroundError {
     /// The editor text is not DOT, or its records are inconsistent.
     #[error("{0}")]
     Dot(#[from] HedgeParseError<(), (), (), ()>),
-    /// The editor must hold exactly one graph.
-    #[error("the playground draws one graph at a time, but the source contains {0}")]
-    GraphCount(usize),
+    /// The editor holds no graph at all.
+    #[error("the source holds no graph: write one such as `digraph {{ a -> b; }}`")]
+    NoGraph,
     /// Nothing would be drawn.
     #[error("the graph is empty: add an edge such as `a -> b;`")]
     Empty,
@@ -915,6 +917,10 @@ impl SolverOptions {
 #[serde(deny_unknown_fields)]
 struct Request {
     dot: String,
+    /// Which graph of a source with several to draw, counted from 0. Past the
+    /// last one, the last one is drawn.
+    #[serde(default)]
+    graph: usize,
     #[serde(default)]
     solver: SolverKind,
     #[serde(default)]
@@ -1028,9 +1034,88 @@ struct Cut {
     final_state: Vec<usize>,
 }
 
+/// A graph of the DOT source, as the graph switcher lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct GraphInfo {
+    index: usize,
+    /// The graph's DOT name, if it has one.
+    name: Option<String>,
+    nodes: usize,
+    edges: usize,
+}
+
+impl GraphInfo {
+    fn new(
+        index: usize,
+        global: &GlobalData,
+        graph: &HedgeGraph<DotEdgeData, DotVertexData, DotHedgeData>,
+    ) -> Self {
+        let name = global.name.trim().trim_matches('"').trim();
+        Self {
+            index,
+            name: (!name.is_empty()).then(|| name.to_owned()),
+            nodes: graph.n_live(),
+            edges: graph.n_edges(),
+        }
+    }
+}
+
+/// Every graph of a DOT source, and the one a drawing shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct Outline {
+    graph_index: usize,
+    graphs: Vec<GraphInfo>,
+}
+
+impl Outline {
+    /// The graphs of `dot`, read whole, and the one of them that `graph`
+    /// selects, the last one if `graph` is past it.
+    fn read(dot: &str, graph: usize) -> Result<Self> {
+        let set = DotGraphSet::from_string(dot)?;
+        let last = set
+            .set
+            .len()
+            .checked_sub(1)
+            .ok_or(PlaygroundError::NoGraph)?;
+        let graphs = (set.set.iter().zip(&set.global_data).enumerate())
+            .map(|(index, (graph, global))| GraphInfo::new(index, global, graph))
+            .collect();
+        Ok(Self {
+            graph_index: graph.min(last),
+            graphs,
+        })
+    }
+
+    /// The graphs of the source in a drawing `request`, even if the drawing
+    /// itself fails, so that the reader can still switch to another graph.
+    pub(crate) fn of_request(request: &[u8]) -> Option<Self> {
+        let request: Request = serde_json::from_slice(request).ok()?;
+        Self::read(&request.dot, request.graph).ok()
+    }
+}
+
+/// The DOT source of the graph that `graph` selects in `dot`, and the outline
+/// of all its graphs. The graph keeps its source as typed, comments included;
+/// of a source with several, only its own text is kept.
+fn select_graph(dot: String, graph: usize) -> Result<(String, Outline)> {
+    let outline = Outline::read(&dot, graph)?;
+    if outline.graphs.len() == 1 {
+        return Ok((dot, outline));
+    }
+    let selected = (parser::graph_sources(&dot).map_err(HedgeParseError::from)?)
+        .get(outline.graph_index)
+        .map(|&source| source.to_owned())
+        .expect("the outline selects one of the graphs of the source");
+    Ok((selected, outline))
+}
+
 /// One live drawing.
 pub(crate) struct Playground {
+    /// The DOT source of the drawn graph alone, without the other graphs of a
+    /// source that has several.
     dot: String,
+    /// The graphs of the source, and which of them is drawn.
+    outline: Outline,
     /// Solver settings under the option names Linnest's solvers read.
     layout: Value,
     /// The settings as the request gave them, to solve the same graph again.
@@ -1117,6 +1202,8 @@ pub(crate) struct Description<'a> {
     seams: &'a [[usize; 2]],
     cuts: &'a [Cut],
     annulus_radii: Option<[f64; 2]>,
+    #[serde(flatten)]
+    outline: &'a Outline,
 }
 
 /// The presets, solver defaults and stylesheet shared with the page.
@@ -1135,15 +1222,19 @@ pub(crate) fn catalog() -> Value {
 }
 
 impl Playground {
-    /// Open a drawing from `{"dot", "solver", "options", "pins"}` JSON.
+    /// Open a drawing from `{"dot", "graph", "solver", "options", "pins"}` JSON.
     ///
     /// # Errors
     /// Returns the first problem with the request, the DOT source or the layout.
     pub(crate) fn from_json(request: &[u8]) -> Result<Self> {
         let request: Request = serde_json::from_slice(request).map_err(PlaygroundError::Request)?;
         let options = SolverOptions::parse(request.solver, &request.options)?;
-        let dot = with_edge_attributes(request.dot, &request.edge_attributes)?;
-        Self::new(dot, options, &request.pins, request.start.as_ref())
+        let (dot, outline) = select_graph(request.dot, request.graph)?;
+        let dot = with_edge_attributes(dot, &request.edge_attributes)?;
+        Ok(Self {
+            outline,
+            ..Self::new(dot, options, &request.pins, request.start.as_ref())?
+        })
     }
 
     fn new(
@@ -1153,6 +1244,10 @@ impl Playground {
         start: Option<&Start>,
     ) -> Result<Self> {
         let mut parsed = parse_dot(&dot)?;
+        let outline = Outline {
+            graph_index: 0,
+            graphs: vec![GraphInfo::new(0, &parsed.global_data, &parsed.graph)],
+        };
         let seams = seam_pairs(&parsed);
         glue_seams(&mut parsed, &seams);
         let mut layout = options.layout_options();
@@ -1285,6 +1380,7 @@ impl Playground {
             }
         };
         let mut playground = Self {
+            outline,
             dot,
             layout,
             arguments: options.typst_arguments(),
@@ -1397,6 +1493,7 @@ impl Playground {
             supports_annulus: self.annulus().is_some(),
             seams: &self.seams,
             cuts: &self.cuts,
+            outline: &self.outline,
             annulus_radii: self
                 .annulus()
                 .map(|annulus| [annulus.options.r_in, annulus.options.r_out]),
@@ -1466,7 +1563,7 @@ impl Playground {
     /// # Errors
     /// Fails if the geometry cannot be drawn.
     pub(crate) fn frame(&mut self) -> Result<Frame> {
-        let settling = self.follow_transform();
+        let settling = self.follow_transform()?;
         View::new(self)?.frame(settling)
     }
 
@@ -1519,7 +1616,7 @@ impl Playground {
     /// Keep the annulus fitted to the strip. It holds still during a drag, so
     /// the point under the pointer does not move its own coordinate system.
     /// Returns whether the fit is still catching up.
-    fn follow_transform(&mut self) -> bool {
+    fn follow_transform(&mut self) -> Result<bool> {
         let Some(annulus) = self
             .scene
             .overlays
@@ -1528,18 +1625,18 @@ impl Playground {
             .filter(|_| self.roll > 0.0)
         else {
             self.transform = None;
-            return false;
+            return Ok(false);
         };
-        let target = resolve_annulus(&self.strip, annulus);
+        let target = svg_overlays::resolve_annulus(&self.strip, annulus)?;
         let Some(current) = &mut self.transform else {
             self.transform = Some(target);
-            return false;
+            return Ok(false);
         };
         if self.dragging {
-            return false;
+            return Ok(false);
         }
-        let [mut left, mut right] = roll::strip_ends(current);
-        let [target_left, target_right] = roll::strip_ends(&target);
+        let [mut left, mut right] = current.seam_xs();
+        let [target_left, target_right] = target.seam_xs();
         let mut distance = 0.0_f64;
         for (value, goal) in [
             (&mut current.bounds.bottom, target.bounds.bottom),
@@ -1559,7 +1656,7 @@ impl Playground {
         current.x_left = left;
         current.bounds.left = current.stretch_x(left);
         current.bounds.right = current.stretch_x(right);
-        distance > FOLLOWED
+        Ok(distance > FOLLOWED)
     }
 
     /// The strip point under a displayed point.
@@ -1771,13 +1868,11 @@ fn with_edge_attributes(
     Ok(graph.debug_dot())
 }
 
+/// The graph of a drawing's own source, which holds only that graph (see
+/// [`select_graph`]), if it is neither empty nor too large to lay out live.
 fn parse_dot(dot: &str) -> Result<DotGraph> {
-    let graphs: DotGraphSet = DotGraphSet::from_string(dot)?;
-    let count = graphs.set.len();
-    let mut graphs = graphs.into_iter();
-    let (Some(graph), None) = (graphs.next(), graphs.next()) else {
-        return Err(PlaygroundError::GraphCount(count));
-    };
+    let graph =
+        (DotGraphSet::from_string(dot)?.into_iter().next()).ok_or(PlaygroundError::NoGraph)?;
     let elements = graph.graph.n_live() + graph.graph.n_edges();
     match elements {
         0 => Err(PlaygroundError::Empty),

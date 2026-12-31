@@ -31,6 +31,14 @@ use crate::error;
 /// in ``D`` until afterward: at fixed positive integer dimension below half
 /// the rank, dimension-specific identities make the universal metric basis
 /// singular. The all-equal isotropic fast path remains well defined.
+/// An average needs a positive number of components: a fixed dimension, or the
+/// length of a slice, that is zero or negative raises ``TensorReductionError``.
+/// If ``D`` or the dimension of a loop momentum is a slice, that momentum must be
+/// a factor with an index or stand in a scalar product of two vectors without one.
+/// Inside a slash, another tensor, a function, an exponent or a negative or
+/// fractional power it raises ``TensorReductionError``; only its scalar product with
+/// a loop momentum or an ``external`` vector, in the space of the reducer, may stand
+/// in a function, an exponent or such a power.
 /// For denominators depending on external momenta, add an independent basis
 /// with the ``external`` constructor keyword. Only the transverse components are then
 /// rotationally averaged; odd total ranks need not vanish.
@@ -86,8 +94,10 @@ impl PyTensorReducer {
     ///
     /// Bare symbols and ``TensorName`` entries in ``integrated`` select every
     /// vector with that head. Compact vector expressions select one exact
-    /// momentum, including its scalar arguments. External entries are compact
-    /// vectors and take precedence over integrated-head selections.
+    /// momentum, including its scalar arguments. A compact vector of another
+    /// Lorentz dimension raises ``TensorReductionError``; a vector with an index
+    /// selects nothing. External entries are compact vectors and take precedence
+    /// over integrated-head selections.
     ///
     /// Examples
     /// --------
@@ -99,7 +109,8 @@ impl PyTensorReducer {
     /// Parameters
     /// ----------
     /// dimension : Expression
-    ///     Lorentz-space dimension used by every ``spenso::mink`` slot.
+    ///     Lorentz-space dimension of every indexed vector and scalar product in the
+    ///     input; metrics and other tensors may have slots in other spaces.
     /// integrated : sequence of TensorName or Expression or TensorExpression, optional
     ///     Whole vector heads or exact compact vectors to integrate.
     /// external : sequence of Expression or TensorExpression, optional
@@ -147,7 +158,7 @@ impl PyTensorReducer {
     /// Construct a reducer that selects every ``gammalooprs::Q`` tensor.
     ///
     /// This is the convenient constructor for vacuum numerators produced by
-    /// HEP native Feynman-rule generator. It selects the entire
+    /// the hepkit Feynman-rule generator. It selects the entire
     /// ``gammalooprs::Q`` head and is therefore intended for pure vacuum
     /// numerators, where every such momentum is integrated. If a graph still
     /// contains external ``gammalooprs::Q`` tensors, construct a reducer
@@ -168,8 +179,8 @@ impl PyTensorReducer {
     /// Parameters
     /// ----------
     /// dimension : Expression
-    ///     Lorentz-space dimension used by every ``spenso::mink`` slot. It
-    ///     must match the dimension carried by the input expression.
+    ///     Lorentz-space dimension of every indexed vector and scalar product in the
+    ///     input; metrics and other tensors may have slots in other spaces.
     #[staticmethod]
     fn feynkit(dimension: &PythonExpression) -> Self {
         Self {
@@ -250,7 +261,7 @@ impl PyTensorReducer {
     /// Parameters
     /// ----------
     /// limit : int
-    ///     Maximum compact contraction classes to materialize.
+    ///     Maximum number of contraction classes to build.
     fn with_output_term_limit(&self, limit: usize) -> Self {
         Self {
             inner: Box::new(self.inner.as_ref().clone().with_output_term_limit(limit)),

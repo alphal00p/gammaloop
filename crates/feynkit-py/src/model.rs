@@ -202,10 +202,10 @@ impl PyParticle {
     ///     Divide by two for Dirac fermions, D-2 for massless vectors, or D-1
     ///     for massive vectors. Scalars have one state.
     /// dimension : Expression | int | None
-    ///     Integer or symbolic Lorentz dimension; defaults to four. Dirac
-    ///     spinor slots and their trace dimension stay four. To use a fixed
-    ///     two-state vector average at symbolic D, leave average=False and
-    ///     divide the result by two.
+    ///     Integer, symbolic or composite Lorentz dimension, such as
+    ///     ``4 - 2*eps``; defaults to four. Dirac spinor slots and their trace
+    ///     dimension stay four. To use a fixed two-state vector average at
+    ///     symbolic D, leave average=False and divide the result by two.
     /// reference : Expression | None
     ///     Axial reference momentum for a massless vector; need not be null.
     /// covariant : bool
@@ -220,7 +220,8 @@ impl PyParticle {
     ///     If ``spin_vector`` is used with averaging, a massless particle, or
     ///     a particle other than a Dirac fermion, non-four-dimensional Lorentz
     ///     slots, or is not an unindexed name. Also raised for an invalid
-    ///     dimension or a concrete dimension with no physical vector states.
+    ///     dimension, a concrete dimension with no physical vector states, or
+    ///     ``average=True`` for a vector particle in a subspace ``slice(D, offset, length)``.
     #[pyo3(signature = (momentum, left, right, *, average=false, reference=None, covariant=false, spin_vector=None, dimension=None))]
     #[allow(clippy::too_many_arguments)]
     fn spin_sum(
@@ -291,10 +292,10 @@ impl PyParticle {
     ///     Divide by two for Dirac fermions, D-2 for massless vectors, or D-1
     ///     for massive vectors. Scalars have one state.
     /// dimension : Expression | int | None
-    ///     Integer or symbolic Lorentz dimension; defaults to four. Dirac
-    ///     spinor slots and their trace dimension stay four. To use a fixed
-    ///     two-state vector average at symbolic D, leave average=False and
-    ///     divide the result by two.
+    ///     Integer, symbolic or composite Lorentz dimension, such as
+    ///     ``4 - 2*eps``; defaults to four. Dirac spinor slots and their trace
+    ///     dimension stay four. To use a fixed two-state vector average at
+    ///     symbolic D, leave average=False and divide the result by two.
     /// reference : Expression | None
     ///     Axial reference for a massless vector; need not be null.
     /// covariant : bool
@@ -309,7 +310,8 @@ impl PyParticle {
     ///     If ``spin_vector`` is used with averaging, a massless particle, or
     ///     a particle other than a Dirac fermion, non-four-dimensional Lorentz
     ///     slots, or is not an unindexed name. Also raised for an invalid
-    ///     dimension or a concrete dimension with no physical vector states.
+    ///     dimension, a concrete dimension with no physical vector states, or
+    ///     ``average=True`` for a vector particle in a subspace ``slice(D, offset, length)``.
     #[pyo3(signature = (expression, momentum, *, edge, average=false, reference=None, covariant=false, spin_vector=None, dimension=None))]
     #[allow(clippy::too_many_arguments)]
     fn sum_spins(
@@ -343,7 +345,7 @@ impl PyParticle {
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    /// Native Typst math label without dollar delimiters, or None if not supplied.
+    /// Typst math label without dollar delimiters, or None if not supplied.
     ///
     /// Examples
     /// --------
@@ -355,7 +357,7 @@ impl PyParticle {
         self.inner().typstname.as_deref()
     }
 
-    /// Native Typst math label of the antiparticle without dollar delimiters,
+    /// Typst math label of the antiparticle without dollar delimiters,
     /// or None if not supplied.
     ///
     /// Examples
@@ -880,7 +882,7 @@ impl PyParameter {
         self.inner().mathmlname.as_ref().map(|label| label.as_str())
     }
 
-    /// Native Typst math label without dollar delimiters, or None if not supplied.
+    /// Typst math label without dollar delimiters, or None if not supplied.
     ///
     /// Examples
     /// --------
@@ -905,7 +907,7 @@ impl PyParameter {
     }
 
     /// The model's LaTeX display label, or None when no label was supplied.
-    /// Native Typst output uses ``typstname`` independently.
+    /// Typst output uses ``typstname`` independently.
     ///
     /// >>> hep.Model.standard_model().parameter("ee").texname
     /// 'e'
@@ -977,7 +979,7 @@ impl PyParameter {
         self.inner().parameter_type.clone().into()
     }
 
-    /// Return the evaluated value as a native Python complex number.
+    /// Return the evaluated value as a Python ``complex`` number.
     ///
     /// Raises :class:`ModelError` when this parameter has not been evaluated.
     ///
@@ -1199,7 +1201,7 @@ impl PyCoupling {
         self.inner().orders.clone()
     }
 
-    /// Return the evaluated coupling as a native Python complex number.
+    /// Return the evaluated coupling as a Python ``complex`` number.
     ///
     /// Raises :class:`ModelError` when this coupling has not been evaluated.
     ///
@@ -3627,7 +3629,7 @@ impl PyModel {
     /// Returns
     /// -------
     /// dict[Expression, Expression]
-    ///     Native exact expressions keyed by model and additional override symbols.
+    ///     Exact symbolic expressions keyed by model and additional override symbols.
     #[pyo3(signature = (card=None, *, overrides=None))]
     #[gen_stub(override_return_type(type_repr="typing.Dict[symbolica.Expression, symbolica.Expression]", imports=("typing", "symbolica")))]
     fn scalar_bindings<'py>(

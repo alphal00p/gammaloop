@@ -183,7 +183,7 @@ class NetworkDisplayTests(unittest.TestCase):
         self.assertCountEqual(labels, ["$a$", "$b$", "$mu$", "$γ$"])
         ET.fromstring(external_metrics_snapshot(gamma.render()).to_svg())
 
-        # Compound graph indices keep the letters of their half-edges.
+        # Primary half-edges hedge(0..3, 1) take the four letters without subscripts.
         rep = Representation.mink(4)
         p = TensorName("network_slot_labels::p")(rep)
         q = TensorName("network_slot_labels::q")(rep)
@@ -191,8 +191,8 @@ class NetworkDisplayTests(unittest.TestCase):
             p(E("gammalooprs::hedge(2,1)")) * q(E("gammalooprs::hedge(3,1)"))
         ).to_network()
         labels = graph_labels(network)
-        self.assertIn("$attach(nu,b:1)$", labels)
-        self.assertIn("$attach(rho,b:2)$", labels)
+        self.assertIn("$rho$", labels)
+        self.assertIn("$sigma$", labels)
         ET.fromstring(external_metrics_snapshot(network.render()).to_svg())
 
     def test_registered_names_and_typed_inspection(self):

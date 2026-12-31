@@ -121,10 +121,11 @@ implicitly. The checked `rename_symbols` operation uses one simultaneous
 injective map, permits swaps,
 and rejects collisions with unmapped existing names, including ports retained
 only by ranked zero metadata. `map_representation_dimensions` changes representation
-dimensions in the payload, interface and admitted proofs, decoding portable
-dimension payloads individually.
-Ordinary Atom substitution cannot update dimensions hidden inside encoded
-symbols or ports stored only in metadata. These operations derive their result
+dimensions in the payload, interface and admitted proofs, presenting each native
+slot dimension to the mapper and reading its result natively as a concrete,
+symbolic, composite (`Dimension::Expr`) or slice (`Dimension::Slice`) dimension.
+Ordinary Atom substitution cannot update ports stored only in metadata.
+These operations derive their result
 metadata from the admitted source; normalizers triggered while rebuilding must
 preserve that mapped tensor meaning. Arbitrary replacements still require a
 checked raw-expression boundary.
@@ -139,14 +140,14 @@ The consuming `into_network` handoff returns the existing component network with
 its `CanonicalLayout`. Consumers must apply that layout to component coordinates
 and shadow axes. A ranked zero becomes an empty sparse tensor with the declared
 ports. The parser still materializes component tensors; this is not a parse-free
-handoff. The optional configuration selects reversible index capture; that
-source filter controls cooking, while inverse restoration also exposes portable
-dimension payloads such as scalar dimension coefficients outside Scalar metadata.
-Representation-payload cooking and restoration preserve Scalar-tagged function
-containers, including their literal encoded payloads; `AnyFunction` selection
-retains its broader traversal. Representation
+handoff. The optional configuration selects reversible index-payload capture.
+Index-payload cooking rewrites only non-native function-valued index labels of
+explicit slots; slot dimensions, including composite and slice dimensions, are
+never cooked. Index-payload cooking and restoration preserve Scalar-tagged
+function containers, including their literal encoded payloads; `AnyFunction`
+selection retains its broader traversal. Representation
 dimensions need their own checked specialization before finite component
-execution; formal dimensions do not acquire component tables through decoding.
+execution; formal dimensions do not acquire component tables.
 
 The carrier does not implement Symbolica's sealed `AtomCore` trait. Checked
 `TensorRule` replacement, fallible tensor arithmetic and explicit expression

@@ -321,6 +321,19 @@ impl SpensoNet {
 
     /// Run one execution round on a copy of this network.
     ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> intermediate = network.step()
+    /// >>> intermediate.shape
+    /// (2, 2)
+    ///
     /// Parameters
     /// ----------
     /// library : TensorLibrary, optional
@@ -339,19 +352,6 @@ impl SpensoNet {
     /// -----
     /// The round uses ExecutionMode.Single and includes the usual preprocessing;
     /// it is not a promise to remove exactly one graph node.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> intermediate = network.step()
-    /// >>> intermediate.shape
-    /// (2, 2)
     #[pyo3(signature=(library=None, *, function_library=None))]
     fn step(
         &self,
@@ -364,6 +364,18 @@ impl SpensoNet {
     }
 
     /// Evaluate an independent copy of this network and return its components.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
+    /// >>> space = Representation.euc(2)
+    /// >>> A = TensorName("M")(space, space)
+    /// >>> from symbolica.community.tensor import Tensor
+    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
+    /// >>> from symbolica.community.tensor import TensorNetwork
+    /// >>> network = TensorNetwork(tensor)
+    /// >>> network.to_tensor().shape
+    /// (2, 2)
     ///
     /// Parameters
     /// ----------
@@ -382,18 +394,6 @@ impl SpensoNet {
     /// Notes
     /// -----
     /// The original network and its execution progress and the supplied libraries are unchanged.
-    ///
-    /// Examples
-    /// --------
-    /// >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
-    /// >>> space = Representation.euc(2)
-    /// >>> A = TensorName("M")(space, space)
-    /// >>> from symbolica.community.tensor import Tensor
-    /// >>> tensor = Tensor.dense(A, [1.0, 2.0, 3.0, 4.0])
-    /// >>> from symbolica.community.tensor import TensorNetwork
-    /// >>> network = TensorNetwork(tensor)
-    /// >>> network.to_tensor().shape
-    /// (2, 2)
     #[pyo3(signature=(library=None, *, function_library=None))]
     fn to_tensor(
         &self,

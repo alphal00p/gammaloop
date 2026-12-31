@@ -5,9 +5,8 @@
 //! See the [admission example](SymbolicTensor).
 use super::composition::{
     ExplicitIndexCounts, FreshDummies, IndexBindings, OuterBindings, ScopeRenaming,
-    TensorCompositionError, WrapTarget, WrittenSlot, compare_slot_key,
+    SeparatedDummies, TensorCompositionError, WrapTarget, WrittenSlot, compare_slot_key,
 };
-use super::network::RenamedLeafPorts;
 use super::raw_leaves::RawLeafInterfaces;
 use super::regions::AdmittedInterfaces;
 use super::simplification::observation::DomainObservations;
@@ -21,7 +20,7 @@ use crate::reference_cases::timing;
 use crate::reference_cases::timing::Phase;
 use crate::representations::{Bispinor, ColorAdjoint, ColorAntiFundamental, ColorFundamental};
 use crate::shorthands::schoonschip::{DotNormalizer, SlotContraction};
-use crate::{CookMode, CookSettings, CookingError, NetworkToolingError};
+use crate::{CookSettings, CookingError, NetworkToolingError};
 use ahash::{AHashMap, AHashSet};
 use spenso::network::TensorNetworkError;
 use spenso::network::library::DummyKey;
@@ -90,8 +89,6 @@ pub enum TensorInferenceError {
     Planning(Box<TensorNetworkError<DummyKey, Symbol>>),
     #[error(transparent)]
     Cooking(#[from] CookingError),
-    #[error("cannot encode mapped dimension: {0}")]
-    MappedDimensionEncoding(#[source] CookingError),
     #[error("{operation}: {source}")]
     Slot {
         operation: &'static str,
@@ -114,6 +111,7 @@ impl TensorInferenceError {
 
 type InferenceResult<T> = Result<T, TensorInferenceError>;
 
+mod factor_collection;
 mod observation;
 mod summand_owners;
 pub(super) use observation::ObservationScope;
@@ -2149,10 +2147,14 @@ impl SymbolicTensor<PartialStructure> {
     }
 
     /// A plain scalar symbol absent from `payload` and `selected`, which marks
-    /// selected occurrences during one expansion. Each candidate is requested
-    /// without attributes through the fallible builder: a name which another
-    /// owner registered differently is refused and skipped instead of
-    /// panicking, and a free plain candidate is reused by later expansions.
+    /// selected occurrences during one expansion or heads the placeholders of
+    /// one factor collection. Each candidate is requested without attributes
+    /// through the fallible builder: a name which another owner registered
+    /// differently is refused and skipped instead of panicking, and a free
+    /// plain candidate is reused by later calls. The builder accepts a
+    /// registered callback when it supplies none, so a candidate registered
+    /// with a normalization, derivative, series or evaluation callback is
+    /// skipped too: a placeholder built on it would run that callback.
     fn expansion_carrier(payload: AtomView<'_>, selected: AtomView<'_>) -> InferenceResult<Symbol> {
         let mut reserved = payload.get_all_symbols(true);
         reserved.extend(selected.get_all_symbols(true));
@@ -2163,6 +2165,7 @@ impl SymbolicTensor<PartialStructure> {
             )))
             .with_attributes(Vec::<SymbolAttribute>::new())
             .build()
+                && !symbol.has_semantic_callbacks()
                 && !reserved.contains(&symbol)
             {
                 return Ok(symbol);
@@ -2350,19 +2353,19 @@ impl SymbolicTensor<PartialStructure> {
             (None, None)
         };
         let reserved = OnceCell::new();
-        let mut dummies = FreshDummies::new(
-            || {
-                reserved
-                    .get_or_init(|| Self::reserved_dummies([self]))
-                    .fresh_index()
-            },
-            RenamedLeafPorts::new(&self.proofs),
-        );
+        let mut record = SeparatedDummies::of(self);
         let separated = composition::separate_expansion_scopes(
             marked.as_ref().unwrap_or(&self.expression).as_view(),
             marker.as_ref().map(Atom::as_view).or(var),
             via_poly,
-            &mut dummies,
+            &mut FreshDummies::new(
+                || {
+                    reserved
+                        .get_or_init(|| Self::reserved_dummies([self]))
+                        .fresh_index()
+                },
+                &mut record,
+            ),
         );
         // If no scope changed, retain the backend's exact original input and
         // selector, including its usual coefficient factorization.
@@ -2400,10 +2403,10 @@ impl SymbolicTensor<PartialStructure> {
             source.expand_via_poly::<i32, Atom>(None)
         } else {
             if self.structure.open_positions().is_empty()
-                && !dummies.had_hidden_bare()
+                && !record.had_hidden_bare()
                 && let Some(expression) = SlotContraction::expand_scalar_sum(source.as_view())
             {
-                let expression = dummies.compact_expanded(expression);
+                let expression = record.compact_expanded(expression);
                 if expression == self.expression {
                     return Ok(self.clone());
                 }
@@ -2411,31 +2414,23 @@ impl SymbolicTensor<PartialStructure> {
                 // before cancellation, and emitted only its normalized original.
                 // This is the same successful scalar-algebra interface proof.
                 let mut result = self.with_produced_expression(expression)?;
-                result.proofs.private_owners =
-                    dummies.transported_owners(result.proofs.private_owners.as_ref());
-                dummies
-                    .into_leaf_ports()
-                    .retain(result.expression.as_view(), &result.proofs)?;
+                record.transport(&mut result)?;
                 return Ok(result);
             }
             source.expand()
         };
-        let expression = dummies.compact_expanded(expression);
+        let expression = record.compact_expanded(expression);
         // Cancellation can leave one term whose formerly closed pairs now
         // belong to the outermost product, and distributing a hidden bare slot
         // can expose a third use beside public ports. Check them there.
-        if (!matches!(expression.as_view(), AtomView::Add(_)) || dummies.had_hidden_bare())
+        if (!matches!(expression.as_view(), AtomView::Add(_)) || record.had_hidden_bare())
             && !expression.is_zero()
         {
             ExplicitIndexCounts::from_atom(expression.as_view(), &mut SlotMatcher::default())
                 .validate()?;
         }
         let mut result = self.expansion_result(self.borrowed_parts(), expression)?;
-        result.proofs.private_owners =
-            dummies.transported_owners(result.proofs.private_owners.as_ref());
-        dummies
-            .into_leaf_ports()
-            .retain(result.expression.as_view(), &result.proofs)?;
+        record.transport(&mut result)?;
         Ok(result)
     }
 
@@ -2827,11 +2822,10 @@ impl SymbolicTensor<PartialStructure> {
     }
 
     /// Map representation dimensions in both the payload and its logical ports.
-    /// Portable encoded dimensions are presented to the mapper in source notation,
-    /// and a composite result is encoded again unless its source is a native
-    /// [`Dimension::Expr`] or [`Dimension::Slice`]: native composite dimensions are
-    /// presented and read natively, so an identity map leaves them unchanged. A
-    /// slice result is always read natively. Index identities are untouched.
+    /// The mapper receives each dimension in its native slot notation, and its
+    /// result is read natively: algebraic results become [`Dimension::Expr`] and
+    /// slice results [`Dimension::Slice`], so an identity map leaves every
+    /// dimension unchanged. Index identities are untouched.
     /// Each distinct representation/dimension pair is mapped once, including ports
     /// carried only by a ranked zero. Scalar coefficients outside representations
     /// are not substituted by this operation.
@@ -2839,33 +2833,18 @@ impl SymbolicTensor<PartialStructure> {
     ///
     /// # Errors
     ///
-    /// Rejects invalid source metadata, dimensions that cannot be encoded reversibly,
-    /// invalid mapped slots, or newly incompatible index multiplicities.
+    /// Rejects invalid source metadata, mapped results that are not valid slot
+    /// dimensions, or newly incompatible index multiplicities.
     pub fn map_representation_dimensions(
         &self,
         mut map: impl FnMut(LibraryRep, AtomView<'_>) -> Atom,
     ) -> InferenceResult<Self> {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(false, true);
         self.map_dimensions(|representation| {
-            let encoded = representation.dim.to_symbolic();
-            let source = encoded
-                .get_symbol()
-                .and_then(CookSettings::dimension_payload)
-                .unwrap_or(encoded);
-            let dimension = map(representation.rep, source.as_view());
-            let native = matches!(representation.dim, Dimension::Expr(_) | Dimension::Slice(_))
-                || matches!(dimension.as_view(), AtomView::Fun(function)
-                if function.get_symbol() == DIMENSION_SYMBOLS.slice);
+            let dimension = map(
+                representation.rep,
+                representation.dim.to_symbolic().as_view(),
+            );
             let mapped = representation.rep.to_symbolic([dimension]);
-            let mapped = if native {
-                mapped
-            } else {
-                cooking
-                    .try_cook(mapped.as_view())
-                    .map_err(TensorInferenceError::MappedDimensionEncoding)?
-            };
             Ok(Representation::<LibraryRep>::try_from(mapped.as_view())
                 .map_err(|error| TensorInferenceError::Slot {
                     operation: "invalid mapped dimension",
@@ -11561,7 +11540,7 @@ pub(crate) mod tests {
                         allocations += 1;
                         AbstractIndex::Normal(0)
                     },
-                    RenamedLeafPorts::default(),
+                    &mut SeparatedDummies::of(&source),
                 ),
             );
             assert!(separated.is_none());
@@ -13009,7 +12988,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn mapped_color_dimensions_keep_encoded_ports_and_ranked_zero() {
+    fn mapped_color_dimensions_keep_native_ports_and_ranked_zero() {
         crate::test_support::test_initialize();
         let adjoint = ColorAdjoint {}.new_rep(8);
         let fundamental = ColorFundamental {}.new_rep(3);
@@ -13049,45 +13028,39 @@ pub(crate) mod tests {
             if !source.is_zero() {
                 // Compact representation metadata must follow indexed and AUTO
                 // ports alike; the old Atom color helper only matched indexed slots.
-                // Dimension mapping encodes each representation before rebuilding
-                // its Scalar container, which representation cooking leaves opaque.
-                let expected_representation =
-                    ColorAdjoint {}.to_symbolic([Atom::var(CS.nc).pow(2) - 1]);
-                let expected_representation = CookSettings::indices()
-                    .with_mode(CookMode::ReversibleEncoding)
-                    .with_representation_payloads(true, true)
-                    .try_cook(expected_representation.as_view())
-                    .unwrap();
+                // Dimension mapping rebuilds Scalar containers with the native
+                // composite representation.
                 let expected = FunctionBuilder::new(metadata)
-                    .add_arg(expected_representation)
+                    .add_arg(ColorAdjoint {}.to_symbolic([Atom::var(CS.nc).pow(2) - 1]))
                     .finish();
                 assert!(parametric.expression.contains(&expected));
             }
+            let adjoint_dimension =
+                Dimension::try_from((Atom::var(CS.nc).pow(2) - 1).as_view()).unwrap();
+            assert!(matches!(adjoint_dimension, Dimension::Expr(_)));
             assert!(
                 parametric
                     .structure
                     .logical_slots()
                     .iter()
                     .filter(|slot| slot.rep().rep == (ColorAdjoint {}).into())
-                    .all(|slot| {
-                        crate::CookSettings::dimension_payload(
-                            slot.rep().dim.to_symbolic().get_symbol().unwrap(),
-                        ) == Some(Atom::var(CS.nc).pow(2) - 1)
-                    })
+                    .all(|slot| slot.rep().dim == adjoint_dimension)
             );
             let concrete = parametric
                 .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
                 .unwrap();
             assert!(concrete.same_value(&source));
-            assert!(
-                source
-                    .map_representation_dimensions(|_, _| {
-                        FunctionBuilder::new(symbolica::symbol!("invalid_dimension_function"))
-                            .add_arg(1)
-                            .finish()
-                    })
-                    .is_err()
-            );
+            assert!(matches!(
+                source.map_representation_dimensions(|_, _| {
+                    FunctionBuilder::new(symbolica::symbol!("invalid_dimension_function"))
+                        .add_arg(1)
+                        .finish()
+                }),
+                Err(TensorInferenceError::Slot {
+                    operation: "invalid mapped dimension",
+                    ..
+                })
+            ));
         }
     }
 
@@ -13127,7 +13100,7 @@ pub(crate) mod tests {
             .rename_symbols(&HashMap::from([(epsilon, renamed_epsilon)]))
             .unwrap();
         assert!(renamed.same_value(&tensor(dimension(renamed_epsilon))));
-        // Native dimensions stay unencoded under an identity map, and mapped
+        // Native dimensions are unchanged by an identity map, and mapped
         // results are read back natively.
         let identity = source
             .map_representation_dimensions(|_, current| current.to_owned())

@@ -2,7 +2,8 @@
 use super::{ExplicitIndexCounts, PortRewriteState, compare_slot_key, written};
 use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
 use crate::tensor::network::RenamedLeafPorts;
-use crate::tensor::{PrivateIndexOwners, SymbolicTensor};
+use crate::tensor::simplification::observation::DomainObservations;
+use crate::tensor::{PrivateIndexOwners, SymbolicTensor, TensorProofs};
 use ahash::{AHashMap, AHashSet};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
@@ -85,25 +86,54 @@ impl CollectionRenaming<'_> {
     }
 }
 
-/// Fresh dummy names for scope separation. Each renamed leaf occurrence
-/// carries the raw ports which its syntax cannot reproduce, so a producer can
-/// publish them for exactly the leaves that the renamings rebuilt.
-pub(in crate::tensor) struct FreshDummies<'a, F> {
-    next: F,
+/// The fresh dummies which scope separation allocated for one producer: the
+/// binding each dummy replaced, and the raw ports which a renamed leaf
+/// occurrence carries because its syntax cannot reproduce them. The producer
+/// [transports](Self::transport) both onto its published result, so a dummy
+/// keeps the producer owner of its binding and every rebuilt leaf keeps its
+/// facts. A producer which separates several expansions before publishing
+/// keeps one record, so a later renaming of an already rebuilt leaf starts
+/// from the ports that the record carries. The default record has no source
+/// proofs, for a producer of raw syntax.
+#[derive(Default)]
+pub(crate) struct SeparatedDummies<'a> {
     leaves: RenamedLeafPorts<'a>,
     origins: AHashMap<Slot<LibraryRep, AbstractIndex>, Slot<LibraryRep, AbstractIndex>>,
     candidates: AHashMap<Slot<LibraryRep, AbstractIndex>, Vec<AbstractIndex>>,
     had_hidden_bare: bool,
 }
 
-impl<'a, F: FnMut() -> AbstractIndex> FreshDummies<'a, F> {
-    pub(in crate::tensor) fn new(next: F, leaves: RenamedLeafPorts<'a>) -> Self {
+/// Fresh dummy names for scope separation, recorded in [`SeparatedDummies`].
+pub(in crate::tensor) struct FreshDummies<'r, 'a, F> {
+    next: F,
+    record: &'r mut SeparatedDummies<'a>,
+}
+
+impl<'r, 'a, F: FnMut() -> AbstractIndex> FreshDummies<'r, 'a, F> {
+    pub(in crate::tensor) fn new(next: F, record: &'r mut SeparatedDummies<'a>) -> Self {
+        Self { next, record }
+    }
+
+    fn allocate(&mut self, slot: Slot<LibraryRep, AbstractIndex>) -> AbstractIndex {
+        let fresh = (self.next)();
+        self.record.allocated(slot, fresh)
+    }
+}
+
+impl<'a> SeparatedDummies<'a> {
+    /// An empty record whose renamings read the raw ports of the leaves that
+    /// `tensor` admitted.
+    pub(crate) fn of(tensor: &'a SymbolicTensor<PartialStructure>) -> Self {
+        Self::of_proofs(&tensor.proofs)
+    }
+
+    /// An empty record whose renamings read the raw ports of the leaves that
+    /// `proofs` record, for a producer which rewrites a payload prepared in a
+    /// producer context of its own.
+    pub(crate) fn of_proofs(proofs: &'a TensorProofs) -> Self {
         Self {
-            next,
-            leaves,
-            origins: AHashMap::new(),
-            candidates: AHashMap::new(),
-            had_hidden_bare: false,
+            leaves: RenamedLeafPorts::new(proofs),
+            ..Self::default()
         }
     }
 
@@ -111,8 +141,12 @@ impl<'a, F: FnMut() -> AbstractIndex> FreshDummies<'a, F> {
         self.had_hidden_bare
     }
 
-    fn allocate(&mut self, slot: Slot<LibraryRep, AbstractIndex>) -> AbstractIndex {
-        let fresh = (self.next)();
+    /// Record the `fresh` dummy which replaces the binding of `slot`.
+    fn allocated(
+        &mut self,
+        slot: Slot<LibraryRep, AbstractIndex>,
+        fresh: AbstractIndex,
+    ) -> AbstractIndex {
         let root = self.origins.get(&slot).copied().unwrap_or(slot);
         let temp_slot = root.rep().slot(fresh);
         self.origins.insert(temp_slot, root);
@@ -126,18 +160,68 @@ impl<'a, F: FnMut() -> AbstractIndex> FreshDummies<'a, F> {
         fresh
     }
 
+    /// Publish the record onto `result`, the producer's output: its owners
+    /// gain the [transported owners](Self::transported_owners) and every
+    /// rebuilt leaf which survives in its payload keeps its raw ports.
+    ///
+    /// # Errors
+    /// Returns an admission error if a carried leaf fact is invalid.
+    pub(crate) fn transport(
+        self,
+        result: &mut SymbolicTensor<PartialStructure>,
+    ) -> Result<(), TensorInferenceError> {
+        result.proofs.private_owners =
+            Self::transported_owners(&self.origins, result.proofs.private_owners.as_ref());
+        self.leaves
+            .retain(result.expression.as_view(), &result.proofs)
+    }
+
+    /// Publish `expression`, an identity rewrite of `source`, as
+    /// [`SymbolicTensor::with_identity_result`] does. That derives the
+    /// regional interfaces of the rewrite, so every rebuilt leaf whose syntax
+    /// cannot reproduce its raw ports first carries them in a producer
+    /// context of `source`. The result gains the
+    /// [transported owners](Self::transported_owners), and the producer's
+    /// `observations` as [`SymbolicTensor::with_identity_result`] takes them.
+    ///
+    /// # Errors
+    /// Returns an admission error if a carried leaf fact is invalid or the
+    /// rewrite does not publish.
+    pub(crate) fn identity_result(
+        self,
+        source: &SymbolicTensor<PartialStructure>,
+        expression: Atom,
+        observations: Option<DomainObservations>,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
+        let Self {
+            leaves, origins, ..
+        } = self;
+        let mut result = if leaves.is_empty() {
+            source.with_identity_result(expression, observations)?
+        } else {
+            // Stage the carried facts in this producer's own proofs, so that
+            // they cannot accumulate on the retained source.
+            let mut staged = source.clone();
+            staged.proofs = source.producer_context().0;
+            leaves.retain(expression.as_view(), &staged.proofs)?;
+            staged.with_identity_result(expression, observations)?
+        };
+        result.proofs.private_owners =
+            Self::transported_owners(&origins, result.proofs.private_owners.as_ref());
+        Ok(result)
+    }
+
     /// `owners` with an explicit slot entry for every temporary dummy whose
     /// origin has one, so a binding which separation moved apart, as the pair
     /// of the second summand in a cross term of `bracket(A_i B_i + C_i D_i)^2`,
     /// keeps the producer of the binding it replaced. A default owner already
     /// covers every other dummy.
-    pub(in crate::tensor) fn transported_owners(
-        &self,
+    fn transported_owners(
+        origins: &AHashMap<Slot<LibraryRep, AbstractIndex>, Slot<LibraryRep, AbstractIndex>>,
         owners: Option<&Arc<PrivateIndexOwners>>,
     ) -> Option<Arc<PrivateIndexOwners>> {
         let owners = owners?;
-        let added = self
-            .origins
+        let added = origins
             .iter()
             .filter_map(|(&temporary, &origin)| {
                 let owner = owners.slots.get(&origin.rep().base().slot(origin.aind()))?;
@@ -383,11 +467,6 @@ impl<'a, F: FnMut() -> AbstractIndex> FreshDummies<'a, F> {
             }
         }
     }
-
-    /// The facts carried by the renamed leaves so far.
-    pub(in crate::tensor) fn into_leaf_ports(self) -> RenamedLeafPorts<'a> {
-        self.leaves
-    }
 }
 
 impl SymbolicTensor<PartialStructure> {
@@ -518,10 +597,16 @@ impl SymbolicTensor<PartialStructure> {
 /// Raise a rewritten tensor base without sharing its internal sums between
 /// copies. Ports exported by the base retain their names and contract across
 /// the power. The original scalar boundary keeps closed powers compact.
+///
+/// Each copy renames the pairs which the base binds with `fresh` dummies,
+/// recorded in `record` with the raw ports of every leaf they rebuild. A
+/// dummy which an earlier separation of the same producer allocated keeps
+/// that origin, so the producer's one record transports every final name.
 pub(crate) fn rewritten_power(
     original: AtomView<'_>,
     rewritten: Atom,
     exponent: AtomView<'_>,
+    record: &mut SeparatedDummies<'_>,
     fresh: &mut impl FnMut() -> AbstractIndex,
 ) -> Result<Atom, TensorInferenceError> {
     let mut slots = SlotMatcher::default();
@@ -549,7 +634,7 @@ pub(crate) fn rewritten_power(
     let square = if bound.is_empty() {
         rewritten.pow(2)
     } else {
-        let mut dummies = FreshDummies::new(fresh, RenamedLeafPorts::default());
+        let mut dummies = FreshDummies::new(fresh, record);
         let copies = (0..2).map(|_| renamed(base, &bound, &mut slots, &mut dummies));
         Atom::product(copies)
     };
@@ -559,6 +644,74 @@ pub(crate) fn rewritten_power(
         Ok(SymbolicTensor::<PartialStructure>::scalar_power_expression(square, None).pow(-1))
     } else {
         Ok(square)
+    }
+}
+
+/// The product of `factors` with only the factors at the sorted `selected`
+/// positions fully expanded; every other factor stays an undistributed
+/// spectator.
+///
+/// Each closed scope which the expansion distributes keeps its own pairs, as
+/// in [`separate_expansion_scopes`]: a closed pair of a distributed sum that
+/// collides with a name written anywhere in the product, spectators and their
+/// bare scalar slots included, takes a `fresh` dummy before the backend
+/// multiplies it out. Cancellation can leave one term of the selected factors,
+/// whose pairs then meet the spectators directly. The fresh dummies and the
+/// raw ports of the leaves they rebuild are recorded in `record`, which the
+/// producer transports onto its result.
+pub(crate) fn distributed_factors(
+    factors: &[AtomView<'_>],
+    selected: &[usize],
+    record: &mut SeparatedDummies<'_>,
+    fresh: impl FnMut() -> AbstractIndex,
+) -> Atom {
+    let mut dummies = FreshDummies::new(fresh, record);
+    let mut slots = SlotMatcher::default();
+    let mut position = 0;
+    let mut rewritten = written::renamed_children(factors.iter().copied(), |factor| {
+        let inner = selected
+            .contains(&position)
+            .then(|| separate_scopes(factor, None, None, &mut slots, &mut dummies))
+            .flatten();
+        position += 1;
+        inner
+    });
+    let distributing = (0..factors.len())
+        .map(|position| {
+            selected.contains(&position)
+                && distributes(factor_at(factors, &rewritten, position), None)
+        })
+        .collect::<Vec<_>>();
+    separate_product_factors(
+        factors,
+        &mut rewritten,
+        &distributing,
+        &mut slots,
+        &mut dummies,
+    );
+    let (chosen, spectators): (Vec<_>, Vec<_>) =
+        (0..factors.len()).partition(|position| selected.contains(position));
+    let expanded = Atom::product(
+        chosen
+            .into_iter()
+            .map(|position| factor_at(factors, &rewritten, position)),
+    )
+    .expand();
+    spectators.into_iter().fold(expanded, |product, position| {
+        product * factor_at(factors, &rewritten, position)
+    })
+}
+
+/// The factor at `position` of a product whose factors scope separation may
+/// have `rewritten`.
+fn factor_at<'a>(
+    factors: &[AtomView<'a>],
+    rewritten: &'a Option<Vec<Atom>>,
+    position: usize,
+) -> AtomView<'a> {
+    match rewritten {
+        Some(rewritten) => rewritten[position].as_view(),
+        None => factors[position],
     }
 }
 
@@ -580,7 +733,7 @@ pub(in crate::tensor) fn separate_expansion_scopes(
     value: AtomView<'_>,
     var: Option<AtomView<'_>>,
     via_poly: bool,
-    dummies: &mut FreshDummies<'_, impl FnMut() -> AbstractIndex>,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
 ) -> Option<Atom> {
     let mut slots = SlotMatcher::default();
     if via_poly {
@@ -596,7 +749,7 @@ fn separate_polynomial_scopes(
     value: AtomView<'_>,
     var: Option<AtomView<'_>>,
     slots: &mut SlotMatcher,
-    dummies: &mut FreshDummies<'_, impl FnMut() -> AbstractIndex>,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
 ) -> Option<Atom> {
     if let AtomView::Add(sum) = value {
         return separate_terms(sum.iter(), |term| {
@@ -657,7 +810,7 @@ fn separate_scopes(
     var: Option<AtomView<'_>>,
     preserve: Option<AtomView<'_>>,
     slots: &mut SlotMatcher,
-    dummies: &mut FreshDummies<'_, impl FnMut() -> AbstractIndex>,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
 ) -> Option<Atom> {
     if !expands_in(value, var) {
         return None;
@@ -689,7 +842,7 @@ fn separate_scopes(
                     });
                     let mut open_renamed = None;
                     if !hidden_bare.is_empty() {
-                        dummies.had_hidden_bare = true;
+                        dummies.record.had_hidden_bare = true;
                         let colliding_open = ports
                             .iter()
                             .copied()
@@ -732,111 +885,112 @@ fn separate_scopes(
             )
         }
         AtomView::Mul(product) => {
+            let factors = product.iter().collect::<Vec<_>>();
             let mut rewritten = written::renamed_children(product.iter(), |factor| {
                 separate_scopes(factor, var, preserve, slots, dummies)
             });
-            let any_distributes = match &rewritten {
-                Some(factors) => factors
-                    .iter()
-                    .any(|factor| distributes(factor.as_view(), var)),
-                None => product.iter().any(|factor| distributes(factor, var)),
-            };
-            if !any_distributes {
-                return rewritten.map(Atom::product);
-            }
-            let views: Vec<AtomView<'_>> = match &rewritten {
-                Some(factors) => factors.iter().map(Atom::as_view).collect(),
-                None => product.iter().collect(),
-            };
-            let distributing: Vec<bool> = views
-                .iter()
-                .map(|&factor| distributes(factor, var))
-                .collect();
-            if distributing.iter().filter(|&&flag| flag).count() == 1 {
-                let sole = distributing
-                    .iter()
-                    .position(|&flag| flag)
-                    .expect("counted one distributing factor");
-                let mut sibling_slots = HashSet::new();
-                for (index, &factor) in views.iter().enumerate() {
-                    if index != sole {
-                        written::visit_written_slots(factor, slots, &mut |slot| {
-                            sibling_slots.insert(slot);
-                        });
-                    }
-                }
-                if sibling_slots.is_empty() {
-                    return rewritten.map(Atom::product);
-                }
-                let sole_view = views[sole];
-                let mut shared = HashSet::new();
-                written::visit_written_slots(sole_view, slots, &mut |slot| {
-                    if sibling_slots.contains(&slot) {
-                        shared.insert(slot);
-                    }
-                });
-                if shared.is_empty() {
-                    return rewritten.map(Atom::product);
-                }
-                let closed = written::closed_slots(sole_view, slots);
-                let mut closed_shared = shared.clone();
-                closed_shared.retain(|slot| closed.contains(slot));
-                if !closed_shared.is_empty() {
-                    let renamed_sole = renamed(sole_view, &closed_shared, slots, dummies);
-                    let factors = rewritten.get_or_insert_with(|| {
-                        product.iter().map(|factor| factor.to_owned()).collect()
-                    });
-                    factors[sole] = renamed_sole;
-                }
-                separate_bare_sibling_pairs(product, &mut rewritten, &distributing, slots, dummies);
-                return rewritten.map(Atom::product);
-            }
-            let mut written: Vec<HashSet<Slot<LibraryRep, AbstractIndex>>> = views
-                .iter()
-                .map(|&factor| written::written_slots(factor, slots))
-                .collect();
-            let factor_count = views.len();
-            for position in 0..factor_count {
-                if !distributing[position] {
-                    continue;
-                }
-                let mut shared = written[position]
-                    .iter()
-                    .filter(|slot| {
-                        written
-                            .iter()
-                            .enumerate()
-                            .any(|(other, names)| other != position && names.contains(slot))
-                    })
-                    .copied()
-                    .collect::<HashSet<_>>();
-                if shared.is_empty() {
-                    continue;
-                }
-                let current = match &rewritten {
-                    Some(factors) => factors[position].as_view(),
-                    None => product
-                        .iter()
-                        .nth(position)
-                        .expect("position within product length"),
-                };
-                let closed = written::closed_slots(current, slots);
-                shared.retain(|slot| closed.contains(slot));
-                if shared.is_empty() {
-                    continue;
-                }
-                let renamed_factor = renamed(current, &shared, slots, dummies);
-                written[position] = written::written_slots(renamed_factor.as_view(), slots);
-                let factors = rewritten.get_or_insert_with(|| {
-                    product.iter().map(|factor| factor.to_owned()).collect()
-                });
-                factors[position] = renamed_factor;
-            }
-            separate_bare_sibling_pairs(product, &mut rewritten, &distributing, slots, dummies);
+            let distributing = (0..factors.len())
+                .map(|position| distributes(factor_at(&factors, &rewritten, position), var))
+                .collect::<Vec<_>>();
+            separate_product_factors(&factors, &mut rewritten, &distributing, slots, dummies);
             rewritten.map(Atom::product)
         }
         _ => None,
     }
+}
+
+/// Keep each closed scope of the `distributing` factors of a product apart
+/// from the names which the other factors write. A closed pair of a
+/// distributing factor that collides with a name written by another factor,
+/// as a port or as a bare scalar slot, takes a fresh dummy, and so does a
+/// contracted pair which a bare slot hidden in a distributing factor would
+/// meet, see [`separate_bare_sibling_pairs`]. Any other factor keeps its own
+/// pairs. Once one factor changes, `rewritten` holds every factor.
+fn separate_product_factors(
+    factors: &[AtomView<'_>],
+    rewritten: &mut Option<Vec<Atom>>,
+    distributing: &[bool],
+    slots: &mut SlotMatcher,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
+) {
+    if !distributing.contains(&true) {
+        return;
+    }
+    let views: Vec<AtomView<'_>> = (0..factors.len())
+        .map(|position| factor_at(factors, rewritten, position))
+        .collect();
+    if distributing.iter().filter(|&&flag| flag).count() == 1 {
+        let sole = distributing
+            .iter()
+            .position(|&flag| flag)
+            .expect("counted one distributing factor");
+        let mut sibling_slots = HashSet::new();
+        for (index, &factor) in views.iter().enumerate() {
+            if index != sole {
+                written::visit_written_slots(factor, slots, &mut |slot| {
+                    sibling_slots.insert(slot);
+                });
+            }
+        }
+        if sibling_slots.is_empty() {
+            return;
+        }
+        let sole_view = views[sole];
+        let mut shared = HashSet::new();
+        written::visit_written_slots(sole_view, slots, &mut |slot| {
+            if sibling_slots.contains(&slot) {
+                shared.insert(slot);
+            }
+        });
+        if shared.is_empty() {
+            return;
+        }
+        let closed = written::closed_slots(sole_view, slots);
+        let mut closed_shared = shared.clone();
+        closed_shared.retain(|slot| closed.contains(slot));
+        if !closed_shared.is_empty() {
+            let renamed_sole = renamed(sole_view, &closed_shared, slots, dummies);
+            rewritten.get_or_insert_with(|| owned_factors(factors))[sole] = renamed_sole;
+        }
+        separate_bare_sibling_pairs(factors, rewritten, distributing, slots, dummies);
+        return;
+    }
+    let mut written: Vec<HashSet<Slot<LibraryRep, AbstractIndex>>> = views
+        .iter()
+        .map(|&factor| written::written_slots(factor, slots))
+        .collect();
+    for position in 0..factors.len() {
+        if !distributing[position] {
+            continue;
+        }
+        let mut shared = written[position]
+            .iter()
+            .filter(|slot| {
+                written
+                    .iter()
+                    .enumerate()
+                    .any(|(other, names)| other != position && names.contains(slot))
+            })
+            .copied()
+            .collect::<HashSet<_>>();
+        if shared.is_empty() {
+            continue;
+        }
+        let current = factor_at(factors, rewritten, position);
+        let closed = written::closed_slots(current, slots);
+        shared.retain(|slot| closed.contains(slot));
+        if shared.is_empty() {
+            continue;
+        }
+        let renamed_factor = renamed(current, &shared, slots, dummies);
+        written[position] = written::written_slots(renamed_factor.as_view(), slots);
+        rewritten.get_or_insert_with(|| owned_factors(factors))[position] = renamed_factor;
+    }
+    separate_bare_sibling_pairs(factors, rewritten, distributing, slots, dummies);
+}
+
+fn owned_factors(factors: &[AtomView<'_>]) -> Vec<Atom> {
+    factors.iter().map(|factor| factor.to_owned()).collect()
 }
 
 /// When a distributing factor hides a bare scalar slot (such as `mink(4, i)`
@@ -846,24 +1000,18 @@ fn separate_scopes(
 /// `(mink(4, i) + x)(P_i + R_i) Q_i`, while never touching public ports or bare
 /// literals) so every expanded summand stays valid.
 fn separate_bare_sibling_pairs(
-    product: symbolica::atom::MulView<'_>,
+    factors: &[AtomView<'_>],
     rewritten: &mut Option<Vec<Atom>>,
     distributing: &[bool],
     slots: &mut SlotMatcher,
-    dummies: &mut FreshDummies<'_, impl FnMut() -> AbstractIndex>,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
 ) {
     let mut hidden_bare = HashSet::new();
     for (position, &is_distributing) in distributing.iter().enumerate() {
         if !is_distributing {
             continue;
         }
-        let factor = match rewritten.as_ref() {
-            Some(factors) => factors[position].as_view(),
-            None => product
-                .iter()
-                .nth(position)
-                .expect("position within product length"),
-        };
+        let factor = factor_at(factors, rewritten, position);
         written::visit_written_slot_uses(factor, slots, &mut |slot, kind| {
             if kind == written::WrittenSlot::Bare {
                 hidden_bare.insert(slot);
@@ -873,17 +1021,13 @@ fn separate_bare_sibling_pairs(
     if hidden_bare.is_empty() {
         return;
     }
-    dummies.had_hidden_bare = true;
+    dummies.record.had_hidden_bare = true;
     let mut port_counts = ExplicitIndexCounts::default();
-    for position in 0..distributing.len() {
-        let factor = match rewritten.as_ref() {
-            Some(factors) => factors[position].as_view(),
-            None => product
-                .iter()
-                .nth(position)
-                .expect("position within product length"),
-        };
-        port_counts.append(&ExplicitIndexCounts::from_atom_ports(factor, slots));
+    for position in 0..factors.len() {
+        port_counts.append(&ExplicitIndexCounts::from_atom_ports(
+            factor_at(factors, rewritten, position),
+            slots,
+        ));
     }
     let mut renaming = ScopeRenaming::new();
     for (slot, total, base, dual) in port_counts.oriented_entries() {
@@ -897,20 +1041,15 @@ fn separate_bare_sibling_pairs(
     if renaming.is_empty() {
         return;
     }
-    for position in 0..distributing.len() {
-        let factor = match rewritten.as_ref() {
-            Some(factors) => factors[position].as_view(),
-            None => product
-                .iter()
-                .nth(position)
-                .expect("position within product length"),
-        };
-        if let Some(updated) =
-            written::rename_index_arguments(factor, &renaming, slots, &mut dummies.leaves, None)
-        {
-            let factors = rewritten
-                .get_or_insert_with(|| product.iter().map(|factor| factor.to_owned()).collect());
-            factors[position] = updated;
+    for position in 0..factors.len() {
+        if let Some(updated) = written::rename_index_arguments(
+            factor_at(factors, rewritten, position),
+            &renaming,
+            slots,
+            &mut dummies.record.leaves,
+            None,
+        ) {
+            rewritten.get_or_insert_with(|| owned_factors(factors))[position] = updated;
         }
     }
 }
@@ -926,7 +1065,7 @@ fn separate_raised_terms<'a>(
     var: Option<AtomView<'_>>,
     preserve: Option<AtomView<'_>>,
     slots: &mut SlotMatcher,
-    dummies: &mut FreshDummies<'_, impl FnMut() -> AbstractIndex>,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
 ) -> Option<Atom> {
     let closed = written::closed_slots(base, slots);
     if closed.is_empty() || closed != written::written_port_slots(base, slots) {
@@ -972,7 +1111,7 @@ fn raised_scalar_expression(
     term: AtomView<'_>,
     preserve: Option<AtomView<'_>>,
     slots: &mut SlotMatcher,
-    dummies: &mut FreshDummies<'_, impl FnMut() -> AbstractIndex>,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
 ) -> Atom {
     if let (AtomView::Mul(product), Some(selected)) = (term, preserve) {
         let mut coefficients = Vec::new();
@@ -983,7 +1122,7 @@ fn raised_scalar_expression(
                 && (written.is_empty()
                     || written::closed_slots(factor, slots) == written
                     || (matches!(factor, AtomView::Fun(_))
-                        && dummies.leaves.is_closed_leaf(factor)))
+                        && dummies.record.leaves.is_closed_leaf(factor)))
             {
                 // This closed sum is raised with its term, not as the base
                 // of a power, so the backend does not keep its terms
@@ -1016,11 +1155,106 @@ fn raised_scalar_expression(
     SymbolicTensor::<PartialStructure>::scalar_power_expression(term.to_owned(), Some(true))
 }
 
+/// Keep each closed scope which factor collection opens apart from the
+/// factors it joins.
+///
+/// [`AtomCore::collect_factors`] moves a factor common to every term of a sum
+/// into the enclosing product, and on through each enclosing sum whose terms
+/// all share it. A sum binds its internal pairs, so a factor of an enclosing
+/// product may write the same name, as `V_i` of `V_i (x A_i B_i + y A_i B_i)`,
+/// where collecting `A_i B_i` would write `i` three times. Each closed pair of
+/// a sum which a factor of an enclosing product also writes is renamed with
+/// fresh `dummies`, the same in every term, so the terms still share their
+/// factors. A pair which no enclosing factor writes stays: extracting it keeps
+/// both of its uses in the product that replaces the sum. A bare scalar slot
+/// binds nothing and keeps its name, so when a sum factor writes one, as `b`
+/// of `A_i B_i (b C_j D_j + b E_j F_j)` with `b = mink(4, i)`, the pair which
+/// the product contracts under that name is renamed instead, as expansion
+/// renames it beside a distributing factor. Functions and powers are not
+/// entered: collection keeps functions whole, and its caller
+/// keeps tensor-bearing powers whole. Returns `None` when nothing can collide.
+pub(in crate::tensor) fn separate_collection_scopes(
+    value: AtomView<'_>,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
+) -> Option<Atom> {
+    separate_collected(value, &HashSet::new(), &mut SlotMatcher::default(), dummies)
+}
+
+/// [`separate_collection_scopes`] for `value`, whose enclosing products
+/// write the keys of `enclosing` beside it.
+fn separate_collected(
+    value: AtomView<'_>,
+    enclosing: &HashSet<Slot<LibraryRep, AbstractIndex>>,
+    slots: &mut SlotMatcher,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
+) -> Option<Atom> {
+    match value {
+        AtomView::Add(_) => {
+            let mut colliding = written::closed_slots(value, slots);
+            colliding.retain(|slot| enclosing.contains(slot));
+            let renamed_sum =
+                (!colliding.is_empty()).then(|| renamed(value, &colliding, slots, dummies));
+            let AtomView::Add(sum) = renamed_sum.as_ref().map_or(value, Atom::as_view) else {
+                // Renaming merged the terms into one.
+                return renamed_sum;
+            };
+            separate_terms(sum.iter(), |term| {
+                separate_collected(term, enclosing, slots, dummies)
+            })
+            .or(renamed_sum)
+        }
+        AtomView::Mul(product) => {
+            // A bare scalar slot which every term of a sum factor writes moves
+            // beside the other factors, so a pair which this product contracts
+            // under its name takes a fresh dummy first, as in expansion.
+            let original = product.iter().collect::<Vec<_>>();
+            let distributing = original
+                .iter()
+                .map(|factor| matches!(factor, AtomView::Add(_)))
+                .collect::<Vec<_>>();
+            let mut freshened = None;
+            separate_bare_sibling_pairs(&original, &mut freshened, &distributing, slots, dummies);
+            let mut changed = freshened.is_some();
+            let mut factors = match freshened {
+                Some(factors) => factors.into_iter().map(AtomOrView::Atom).collect(),
+                None => original
+                    .into_iter()
+                    .map(AtomOrView::from)
+                    .collect::<Vec<_>>(),
+            };
+            for position in 0..factors.len() {
+                if !matches!(
+                    factors[position].as_view(),
+                    AtomView::Add(_) | AtomView::Mul(_)
+                ) {
+                    continue;
+                }
+                let mut beside = enclosing.clone();
+                for (other, factor) in factors.iter().enumerate() {
+                    if other != position {
+                        written::visit_written_slots(factor.as_view(), slots, &mut |slot| {
+                            beside.insert(slot);
+                        });
+                    }
+                }
+                if let Some(separated) =
+                    separate_collected(factors[position].as_view(), &beside, slots, dummies)
+                {
+                    factors[position] = AtomOrView::Atom(separated);
+                    changed = true;
+                }
+            }
+            changed.then(|| Atom::product(factors))
+        }
+        _ => None,
+    }
+}
+
 fn renamed(
     value: AtomView<'_>,
     closed: &HashSet<Slot<LibraryRep, AbstractIndex>>,
     slots: &mut SlotMatcher,
-    dummies: &mut FreshDummies<'_, impl FnMut() -> AbstractIndex>,
+    dummies: &mut FreshDummies<'_, '_, impl FnMut() -> AbstractIndex>,
 ) -> Atom {
     let mut ordered = closed.iter().copied().collect::<Vec<_>>();
     ordered.sort_by(compare_slot_key);
@@ -1028,6 +1262,6 @@ fn renamed(
         .into_iter()
         .map(|slot| (slot, dummies.allocate(slot)))
         .collect::<ScopeRenaming>();
-    written::rename_index_arguments(value, &renaming, slots, &mut dummies.leaves, None)
+    written::rename_index_arguments(value, &renaming, slots, &mut dummies.record.leaves, None)
         .unwrap_or_else(|| value.to_owned())
 }

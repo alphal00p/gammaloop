@@ -26,7 +26,7 @@ use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Sym
 use thiserror::Error;
 
 use crate::epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass};
-use crate::tensor::composition;
+use crate::tensor::composition::{self, ExplicitIndexCounts, SeparatedDummies};
 use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
 use crate::tensor::{AlgebraSettings, ContractSettings, SymbolicTensor};
 
@@ -948,14 +948,16 @@ impl BmhvSpaces {
         };
         let setup = LabelSetup::new(tensor);
         let labels = OnceCell::new();
+        let separated = RefCell::new(SeparatedDummies::of(tensor));
         let next = self.tensor_rule_pass_cached(
             tensor.expression.as_view(),
             || labels.get_or_init(|| setup.labels(self, None)),
+            &separated,
             rules,
             memo,
             tensor.normalization_is_intrinsic().then_some(settled),
         );
-        tensor.with_identity_result(next, None)
+        separated.into_inner().identity_result(tensor, next, None)
     }
 
     /// The free full Minkowski slots of the interface of `tensor`. Each one
@@ -994,6 +996,9 @@ impl BmhvSpaces {
         let mut settled = tensor
             .normalization_is_intrinsic()
             .then(SettledSummands::default);
+        // One record for every round, so that a later round renames an already
+        // rebuilt leaf from its carried ports.
+        let separated = RefCell::new(SeparatedDummies::of(tensor));
         let mut expression = tensor.expression.clone();
         let mut rewritten = false;
         loop {
@@ -1001,6 +1006,7 @@ impl BmhvSpaces {
             let next = self.tensor_rule_pass_cached(
                 current,
                 || labels.get_or_init(|| setup.labels(self, rewritten.then_some(current))),
+                &separated,
                 rules,
                 None,
                 settled.as_mut(),
@@ -1012,7 +1018,9 @@ impl BmhvSpaces {
             expression = next;
             rewritten = true;
         }
-        tensor.with_identity_result(expression, None)
+        separated
+            .into_inner()
+            .identity_result(tensor, expression, None)
     }
 
     /// Apply [`Self::tensor_rule_pass`] term-by-term on a top-level sum,
@@ -1024,16 +1032,20 @@ impl BmhvSpaces {
     /// expression and settles nothing. That pass normalizes the summands only
     /// after visiting all of them, so evaluating them one at a time would run
     /// stateful normalization callbacks in another order.
+    ///
+    /// The fresh dummies which distributing an embedding over a sum allocates
+    /// are recorded in `separated`, which the caller transports onto its result.
     fn tensor_rule_pass_cached<'a>(
         &self,
         expression: AtomView<'_>,
         mut labels: impl FnMut() -> &'a SplitLabels<'a>,
+        separated: &RefCell<SeparatedDummies<'_>>,
         rules: TensorRules,
         memo: Option<&WordMemo<'_>>,
         settled: Option<&mut SettledSummands>,
     ) -> Atom {
         let Some(settled) = settled else {
-            return self.tensor_rule_pass(expression, labels(), rules, memo);
+            return self.tensor_rule_pass(expression, labels(), separated, rules, memo);
         };
         settled.prepare(SettledContext {
             spaces: *self,
@@ -1041,11 +1053,17 @@ impl BmhvSpaces {
             word_memo: WordMemoMode::of(memo),
         });
         if !settled.covers(expression) {
-            return self.tensor_rule_pass(expression, labels(), rules, memo);
+            return self.tensor_rule_pass(expression, labels(), separated, rules, memo);
         }
         let AtomView::Add(sum) = expression else {
-            return match self.rewrite_top_level_term(expression, &mut labels, rules, memo, settled)
-            {
+            return match self.rewrite_top_level_term(
+                expression,
+                &mut labels,
+                separated,
+                rules,
+                memo,
+                settled,
+            ) {
                 TermOutcome::Unchanged => expression.to_owned(),
                 TermOutcome::Rewritten(rewritten) => rewritten,
             };
@@ -1053,7 +1071,7 @@ impl BmhvSpaces {
         // Summands that this pass leaves alone stay borrowed from `expression`.
         let mut terms: Option<Vec<AtomOrView<'_>>> = None;
         for (index, term) in sum.iter().enumerate() {
-            match self.rewrite_top_level_term(term, &mut labels, rules, memo, settled) {
+            match self.rewrite_top_level_term(term, &mut labels, separated, rules, memo, settled) {
                 TermOutcome::Rewritten(rewritten) => {
                     let out = terms.get_or_insert_with(|| {
                         let mut prefix = Vec::with_capacity(sum.get_nargs());
@@ -1082,6 +1100,7 @@ impl BmhvSpaces {
         &self,
         term: AtomView<'_>,
         labels: &mut impl FnMut() -> &'a SplitLabels<'a>,
+        separated: &RefCell<SeparatedDummies<'_>>,
         rules: TensorRules,
         memo: Option<&WordMemo<'_>>,
         settled: &mut SettledSummands,
@@ -1095,7 +1114,7 @@ impl BmhvSpaces {
         BMHV_SUMMAND_EVALUATIONS.with(|count| count.set(count.get() + 1));
         let labels = labels();
         let before = labels.touch_count();
-        let rewritten = self.tensor_rule_pass(term, labels, rules, memo);
+        let rewritten = self.tensor_rule_pass(term, labels, separated, rules, memo);
         if rewritten.as_view() != term {
             return TermOutcome::Rewritten(rewritten);
         }
@@ -1112,6 +1131,7 @@ impl BmhvSpaces {
         &self,
         expression: AtomView<'_>,
         labels: &SplitLabels<'_>,
+        separated: &RefCell<SeparatedDummies<'_>>,
         rules: TensorRules,
         memo: Option<&WordMemo<'_>>,
     ) -> Atom {
@@ -1141,8 +1161,10 @@ impl BmhvSpaces {
                         // Visiting a power's base just once would otherwise reuse
                         // the same generated projector indices in every copy.
                         let scoped = labels.scoped();
-                        let rewritten = self.tensor_rule_pass(base, &scoped, rules, memo);
-                        let exponent = self.tensor_rule_pass(exponent, &scoped, rules, memo);
+                        let rewritten =
+                            self.tensor_rule_pass(base, &scoped, separated, rules, memo);
+                        let exponent =
+                            self.tensor_rule_pass(exponent, &scoped, separated, rules, memo);
                         **out = if rewritten.as_view() == base {
                             rewritten.pow(exponent)
                         } else {
@@ -1150,6 +1172,7 @@ impl BmhvSpaces {
                                 base,
                                 rewritten,
                                 exponent.as_view(),
+                                &mut separated.borrow_mut(),
                                 &mut || labels.fresh_index(),
                             )
                             // Powers inside scalar metadata can be outside Idenso's
@@ -1160,7 +1183,9 @@ impl BmhvSpaces {
                 }
                 AtomView::Mul(product) => {
                     let factors = product.iter().collect::<Vec<_>>();
-                    if let Some(rewritten) = self.rewrite_factors(&factors, labels, rules, memo) {
+                    if let Some(rewritten) =
+                        self.rewrite_factors(&factors, labels, separated, rules, memo)
+                    {
                         **out = rewritten;
                     }
                 }
@@ -1169,7 +1194,7 @@ impl BmhvSpaces {
                         .reduce_gammas
                         .then(|| self.split_full_word(node, labels, rules.evaluate_traces))
                         .flatten()
-                        .or_else(|| self.rewrite_factors(&[node], labels, rules, memo))
+                        .or_else(|| self.rewrite_factors(&[node], labels, separated, rules, memo))
                     {
                         **out = rewritten;
                     }
@@ -1184,6 +1209,7 @@ impl BmhvSpaces {
         &self,
         factors: &[AtomView<'_>],
         labels: &SplitLabels<'_>,
+        separated: &RefCell<SeparatedDummies<'_>>,
         rules: TensorRules,
         memo: Option<&WordMemo<'_>>,
     ) -> Option<Atom> {
@@ -1234,39 +1260,84 @@ impl BmhvSpaces {
             }
         }
         // An embedding and its partner in different factors of this product, at
-        // least one of them inside a nested sum: distribute the product so that
-        // they meet in one term.
-        if factors.len() > 1 && self.embedding_meets_across_sum(factors) {
-            let product = factors
-                .iter()
-                .fold(Atom::one(), |acc, factor| acc * *factor);
-            return Some(product.expand());
+        // least one of them inside a nested sum: distribute their factors so
+        // that they meet in one term. Each distributed sum keeps its private
+        // pairs: a dummy colliding with a name written anywhere in the product,
+        // undistributed spectators included, takes a fresh label which keeps
+        // the producer owner and leaf facts of the binding it replaces.
+        let meeting = self.embedding_factors_meeting_across_sum(factors);
+        if !meeting.is_empty() {
+            return Some(composition::distributed_factors(
+                factors,
+                &meeting,
+                &mut separated.borrow_mut(),
+                || labels.fresh_index(),
+            ));
         }
         None
     }
 
-    /// Whether the full slot of an embedding inside one factor occurs in another
-    /// factor, one of the two being a sum.
-    fn embedding_meets_across_sum(&self, factors: &[AtomView<'_>]) -> bool {
-        let mut slots = Vec::new();
-        for (position, factor) in factors.iter().enumerate() {
+    /// The factors to distribute when the full slot of an embedding inside one
+    /// factor is also exported by another, one of the two being a sum: every
+    /// factor of such a meeting pair. A slot counts only where its factor
+    /// exports it as a tensor port, so a pair which a summand closes
+    /// internally, even under the name of the embedding's slot, never selects
+    /// its sum, and neither does a bare scalar slot such as `mink(d, mu)`,
+    /// which reserves the name but supplies no structural partner. The other
+    /// factors, such as a scalar colour sum, take no part in an embedding rule
+    /// and stay undistributed spectators. Empty if no embedding meets across a
+    /// sum.
+    fn embedding_factors_meeting_across_sum(&self, factors: &[AtomView<'_>]) -> Vec<usize> {
+        if factors.len() < 2
+            || !factors
+                .iter()
+                .any(|factor| matches!(factor, AtomView::Add(_)))
+        {
+            return Vec::new();
+        }
+        let mut embedded = Vec::new();
+        for (holder, factor) in factors.iter().enumerate() {
             factor.visitor(&mut |node| {
                 if let Some((_, full, _)) = self.embedding_parts(node)
                     && let Some((Some(LorentzSpace::Full), _)) = self.slot_parts(full)
                 {
-                    slots.push((position, full.to_owned()));
+                    embedded.push((holder, full.to_owned()));
                 }
                 true
             });
         }
-        slots.iter().any(|(position, full)| {
-            factors.iter().enumerate().any(|(other, factor)| {
-                other != *position
-                    && (matches!(factor, AtomView::Add(_))
-                        || matches!(factors[*position], AtomView::Add(_)))
-                    && Self::contains(*factor, full.as_view())
-            })
-        })
+        // Most products of a settled sum hold no embedding: count their
+        // exported slots only when a full slot can meet a partner.
+        if embedded.is_empty() {
+            return Vec::new();
+        }
+        let mut matcher = SlotMatcher::default();
+        let exported = factors
+            .iter()
+            .map(|factor| ExplicitIndexCounts::from_atom_ports(*factor, &mut matcher))
+            .collect::<Vec<_>>();
+        let mut selected = vec![false; factors.len()];
+        for (holder, full) in &embedded {
+            let Ok(slot) = matcher.parse::<LibraryRep, AbstractIndex>(full.as_view()) else {
+                continue;
+            };
+            if exported[*holder].count(slot) != 1 {
+                continue;
+            }
+            for (partner, other) in factors.iter().enumerate() {
+                if partner != *holder
+                    && (matches!(other, AtomView::Add(_))
+                        || matches!(factors[*holder], AtomView::Add(_)))
+                    && exported[partner].count(slot) == 1
+                {
+                    selected[*holder] = true;
+                    selected[partner] = true;
+                }
+            }
+        }
+        (0..factors.len())
+            .filter(|&position| selected[position])
+            .collect()
     }
 
     /// The product of `factors` with the factors at `positions` replaced by `rewritten`.
@@ -1276,15 +1347,6 @@ impl BmhvSpaces {
             .enumerate()
             .filter(|(position, _)| !positions.contains(position))
             .fold(rewritten, |acc, (_, factor)| acc * *factor)
-    }
-
-    fn contains(atom: AtomView<'_>, needle: AtomView<'_>) -> bool {
-        let mut found = false;
-        atom.visitor(&mut |node| {
-            found |= node == needle;
-            !found
-        });
-        found
     }
 
     /// `(space, full port, subspace port)` of an embedding tensor: a projection
@@ -1701,7 +1763,9 @@ impl BmhvSpaces {
     ) -> Result<SymbolicTensor<PartialStructure>, BmhvError> {
         let embedding = MomentumEmbedding::new(self, vectors, tensor);
         let expression = embedding.rewrite(tensor.expression.as_view())?;
-        Ok(tensor.with_identity_result(expression, None)?)
+        Ok(embedding
+            .into_separated()
+            .identity_result(tensor, expression, None)?)
     }
 
     /// The physical projection `P`, the four-dimensional limit of an

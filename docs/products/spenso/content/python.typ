@@ -528,6 +528,8 @@ and applying `expand_num()` numerical distribution inside those generated
 coefficients while preserving unrelated input sums and scalar prefactors. Set it to `False`
 to retain nested identity output; free traces remain factorized in either mode.
 Other identity kernels keep their existing coefficient normalization.
+`collect_factors=True` also pulls common factors out of the sums of the finished
+result, as `collect_factors()` does; it defaults to `False`.
 The result is a `TensorExpression` and reports `Complete`, `Deferred`, or `Capped` through
 `reduction_status`. A `max_steps_per_domain` budget caps work while retaining the exact
 remaining expression. Explicit `expand()` requests polynomial materialization.
@@ -822,7 +824,9 @@ layouts with vector arguments or vectors in index positions.
 `to_dots()` converts the compact metric form without evaluating component data.
 Compound graph indices and generated dummy indices use each representation's alphabet by default: Lorentz indices
 render as $mu, nu, rho, sigma$, fundamental color as $i, j, k, l$, and bispinor or adjoint
-color as $a, b, c, d$. The alphabet repeats with subscripts when needed. The kind and number
+color as $a, b, c, d$. The primary half-edge indices `hedge(0, 1)` to `hedge(3, 1)` take these
+four letters without subscripts; every other graph index takes a letter from the later
+cycles, which repeat the alphabet with subscripts. The kind and number
 of a graph index determine its letter, so `hedge(2, 1)` ordinarily has the same label in every
 expression and differs from `edge(2, 1)` and `hedge(2, 2)`. An explicit index that already uses
 the label in the same expression shifts it. Very large numbers and custom index heads enter
