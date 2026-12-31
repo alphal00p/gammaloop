@@ -321,6 +321,9 @@ let
         (workspaceRoot + "/scripts/check-docs-typst-examples.sh")
         (lib.fileset.fileFilter (file: file.hasExt "typ") (workspaceRoot + "/crates/kurvst/typst"))
         (lib.fileset.fileFilter (file: file.hasExt "typ") (workspaceRoot + "/crates/linnest/typst"))
+        # Both manuals read their package version from the manifest.
+        (workspaceRoot + "/crates/kurvst/typst/typst.toml")
+        (workspaceRoot + "/crates/linnest/typst/typst.toml")
       ];
     };
   } ''

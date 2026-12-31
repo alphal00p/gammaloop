@@ -2,6 +2,8 @@
 #import "example-scope.typ" as _prelude
 #import _prelude: build, draw, edge, layout, legend, node, sink, source
 
+#let package-version = toml("../typst.toml").package.version
+
 // Static output for HTML is a framed SVG; documentation cells replace it with
 // their live output after a run.
 #let _output(body) = context if target() == "html" {
@@ -30,36 +32,21 @@
 // the prelude bindings. Browser cells import the same prelude before running
 // it, so the displayed source is the complete runnable program.
 #let example(code) = {
+  let output = eval(code.text, mode: "markup", scope: dictionary(_prelude))
   code
-  _output(eval(code.text, mode: "markup", scope: dictionary(_prelude)))
+  context if target() == "html" { _output(output) } else {
+    block(
+      width: 100%,
+      inset: 8pt,
+      radius: 3pt,
+      stroke: 0.5pt + luma(215),
+      above: 4pt,
+      below: 1.4em,
+      align(center, output),
+    )
+  }
 }
 
-
-#set document(title: "Linnest Typst API")
-#set page(margin: 22mm)
-#set text(size: 10pt, font: "Roboto")
-#show raw.where(block: true): it => context if target() == "html" { it } else {
-  block(width: 100%, fill: luma(247), inset: 7pt, radius: 3pt, it)
-}
-
-#align(center)[
-  #set text(size: 3em, font: "Roboto")
-  linnest
-  #set text(size: 0.3em, font: "Roboto")
-
-  _a typst interface to the `linnet` crate_
-
-  `linnet` is a Rust crate that provides a graph data structure, graph algorithms,
-  several layout algorithms, and a DOT parser.
-
-
-
-]
-
-= Linnest Typst API
-
-#outline(depth: 3)
-#let crown = $star$
 
 #let linnest-guide = [
   == Linnet
@@ -130,39 +117,89 @@
   Typst stays in Typst and is merged back into query records.
 
   The main use case is to place nodes and edges on a canvas with the `layout`
-  function and render the result with `draw`.
+  function and render the result with `draw`. Domain-specific styles are ordinary
+  Typst data and callbacks composed with `graph.style` and `draw`; Linnest does
+  not reserve a domain or export a physics module.
 
-  - `graph` for construction, parsing, inspection, directed cuts, joins, and graph
-    algorithms.
-  - `subgraph` for half-edge selection, annotations, and inspection.
-  - `layout` for the separate layout pass (including `impred-external-length` for
-    uniform external half-edge scaling).
-  - `draw` for rendering a laid-out graph object with CeTZ and collision-free
-    label and momentum-arrow optimization.
-  - `overlays` for declarative cut curves, initial-state seam rays, bare-split
-    cut edges, standalone half-edge ticks, punctures, UV counterterm insertions,
-    and strip-to-annulus conformal embeddings.
-  - `legend` for data-driven visual-alphabet keys (`legend.key`, `legend.swatch`,
-    `legend.edge-swatch`, `legend.under-crossing-swatch`).
+  === Quick reference
 
-  Domain-specific styles are ordinary Typst data and callbacks composed with
-  `graph.style` and `draw`; Linnest does not reserve a domain or export a physics
-  module.
+  Linnest exports six modules or function groups:
+
+  #table(
+    columns: (auto, 1fr, 1fr),
+    table.header([*Module*], [*Use it to*], [*Start with*]),
+    [`graph`],
+    [Build, parse, inspect, cut, and join graphs.],
+    [`build`, `parse`, `node`, `edge`, `map`, `style`, `cut`],
+    [`layout`],
+    [Place nodes, edges, and labels in a separate pass.],
+    [`layout(g, layout-algo: ..)`, `layouts.options`],
+    [`draw`],
+    [Render a laid-out graph with CeTZ, placing labels and momentum arrows clear
+      of each other.],
+    [`draw(g, edge-label: ..)`, `edge-style`, `draw-after`],
+    [`subgraph`],
+    [Select, annotate, and inspect half-edges.],
+    [`select`, `compass`, `with-data`, `complement`],
+    [`overlays`],
+    [Add cut curves, seam rays, half-edge ticks, punctures, counterterms, and
+      annulus embeddings.],
+    [`cut-through`, `cut-edge-style`, `draw-annulus`],
+    [`legend`],
+    [Build diagram keys from the figure's own styles.],
+    [`key`, `swatch`, `edge-swatch`],
+  )
+
+  `layout-algo` selects how `layout` places the graph:
+
+  #table(
+    columns: (auto, 1fr, 1fr),
+    table.header([*Algorithm*], [*Choose it for*], [*How it works*]),
+    [`"force"` (default)],
+    [General graphs, pins, and partial layouts.],
+    [Deterministic spring and repulsion forces.],
+    [`"impred"`],
+    [Diagrams with external legs and few crossings.],
+    [Planarization, then relaxation that preserves the crossings.],
+    [`"anneal"`],
+    [Small graphs that `"force"` leaves crossed.],
+    [Basin hopping between relaxed force layouts.],
+    [`"stochastic-fire"`],
+    [Untangling within one force run.],
+    [Forces with thermal kicks that cool away.],
+    [`"tree"`],
+    [Trees and selected spanning forests.],
+    [Traversal levels, without iteration.],
+    [`"dot"`],
+    [Directed acyclic graphs.],
+    [Ranked layers in the style of Graphviz.],
+    [`"stable-layered"`],
+    [Flowcharts whose input order matters.],
+    [Ranked layers that keep the input order.],
+  )
 
   === Choose an import path
 
-  Linnest and Kurvst are currently bundled source packages, not Typst Universe
-  packages. A Clinnet run writes both package trees below `build/templates/`;
-  from a custom template in that directory, import Linnest from
-  `"crates/linnest/typst/src/lib.typ"`. When the repository root is the Typst
-  project root (`typst compile --root .`), the root-absolute path
-  `"/crates/linnest/typst/src/lib.typ"` works from every directory. Keep the
-  package directory and its `linnest.wasm` file together when copying it
-  elsewhere.
+  Import Linnest from Typst Universe. It needs Typst 0.15.0 or newer, and Typst
+  fetches the Kurvst package that Linnest draws with:
 
-  Every example in this guide and in the Typst API reference runs after the
-  following prelude, so the examples show only the code that matters. The
-  website's live cells and this manual import it from
+  #raw(
+    "#import \"@preview/linnest:" + package-version + "\": *\n"
+      + "#import graph: *",
+    lang: "typ",
+    block: true,
+  )
+
+  The first wildcard exposes the modules and top-level functions. It replaces
+  Typst's own `layout` and `curve`, so import selected names in a document that
+  needs those functions. The second exposes every graph constructor and query, such
+  as `build`, `parse`, `info`, and `edges`, by its bare name.
+
+  Every example in this guide and in the Typst API reference runs after an
+  equivalent prelude, so the examples show only the code that matters. In a
+  GammaLoop checkout, with the repository root as the Typst project root
+  (`typst compile --root .`), the same prelude reads as follows. The website's live
+  cells and this manual import it from
   `crates/linnest/typst/docs/example-scope.typ`:
 
   ```typ
@@ -172,9 +209,13 @@
   #let options = layouts.options
   ```
 
-  The wildcard import exposes every graph constructor and query, such as
-  `build`, `parse`, `info`, and `edges`, by its bare name; `options` is the
-  layout option builder `layouts.options`.
+  Here `options` is the layout option builder `layouts.options`, and `cetz` serves
+  the examples that draw their own overlays.
+
+  A Clinnet run writes its bundled Linnest and Kurvst trees below
+  `build/templates/`; from a custom template in that directory, import Linnest from
+  `"crates/linnest/typst/src/lib.typ"`. Keep both package directories and their
+  `.wasm` files together when copying them elsewhere.
 
   === Minimal Build Example
 
@@ -1578,15 +1619,14 @@
 
   The force solvers `"force"`, `"anneal"`, and `"stochastic-fire"` minimize one energy:
 
-  $ E =
-  sum_(i < j) 1/2 c_("vv") / (d(v_i, v_j) + epsilon)
+  $ E = &sum_(i < j) 1/2 c_("vv") / (d(v_i, v_j) + epsilon)
   + sum_(i, e) c_("ev") / (d(v_i, e) + epsilon)
-  + sum_((v, e) " incident") 1/2 k (ell_e - d(v, e))^2
-  \ + sum_("local edge pairs") 1/2 c_("ee") / (d(e_i, e_j) + epsilon)
-  + sum_("dangling pairs") 1/2 c_("dangling") / (d(e_i, e_j) + epsilon)
-  + sum_("dangling" e) c_("dangling-centroid") / (d(e, overline(v)) + epsilon)
+  + sum_((v, e) " incident") 1/2 k (ell_e - d(v, e))^2 \
+  &+ sum_("local edge pairs") 1/2 c_("ee") / (d(e_i, e_j) + epsilon)
+  + sum_("dangling pairs") 1/2 c_("dangling") / (d(e_i, e_j) + epsilon) \
+  &+ sum_("dangling" e) c_("dangling-centroid") / (d(e, overline(v)) + epsilon)
   + sum_(i) 1/2 c_("center") d(v_i, 0)^2
-  + E_("pull") + p_("cross") N_("cross") $.
+  + E_("pull") + p_("cross") N_("cross"). $
 
   Here $overline(v)$ is the mean node position. The centroid term pushes every
   dangling endpoint away from that mean; its equal-and-opposite reaction is
@@ -1734,8 +1774,8 @@
 
   Repulsion considers edge layout points, and box correction considers nodes
   and labels; neither guarantees clearance from complete edge curves or drawing
-  layers such as momentum arrows. Attached path labels may also be positioned
-  again during drawing, as described above.
+  layers such as momentum arrows. `draw` may move attached path labels again to
+  keep them clear of those layers.
 ]
 
 #let subgraph-concepts = [
@@ -2092,12 +2132,13 @@
     .join("\n")
   block(raw(displayed-code, lang: "typ", block: true))
 }
-#import "example-scope.typ": scope as _tidy-scope
 
+// Online, each reference has its own titled page. In print, `print-name` tells
+// the references of top-level functions apart.
 #let _show-reference(
   source,
   name,
-  preamble: "",
+  print-name: none,
   function-aliases: (:),
 ) = context {
   // Typst 0.15 drops Tidy's print layout from HTML. Preserve signatures and
@@ -2108,13 +2149,32 @@
   } else { it }
   show h: it => if target() == "html" { " " } else { it }
   show v: it => if target() == "html" { parbreak() } else { it }
-  let style = dictionary(tidy.styles.default)
+  // Tighten Tidy's gap between functions.
+  show v.where(amount: 4.8em): it => if target() == "html" { parbreak() } else {
+    v(2.4em, weak: true)
+  }
+  let style = tidy.utilities.get-style-functions(tidy.styles.default)
   let _ = style.insert("show-example", _show-example-source)
+  if target() == "paged" {
+    let _ = style.insert("show-outline", (module, ..) => grid(
+      columns: (1fr,) * 3,
+      row-gutter: 0.7em,
+      ..module.functions.map(function => raw(function.name + "()")),
+    ))
+    // Signatures may break across pages, but parameters stay in one piece, except
+    // the only one that is longer than a page.
+    let parameter-block = style.show-parameter-block
+    let _ = style.insert("show-parameter-block", (name, ..args) => block(
+      breakable: name == "source-style",
+      parameter-block(name, ..args),
+    ))
+  }
+  // Examples are printed, not evaluated, so descriptions need no other binding.
+  // Tidy hashes its scope and style on every call: modules in them slow it down.
   let docs = tidy.parse-module(
     source,
-    name: name,
-    preamble: preamble,
-    scope: _tidy-scope,
+    name: if target() == "paged" and print-name != none { print-name } else { name },
+    scope: (api-link: _prelude.api-link),
   )
   for (index, function-doc) in docs.functions.enumerate() {
     if function-doc.name in function-aliases {
@@ -2127,20 +2187,27 @@
     style: style,
     sort-functions: none,
     enable-cross-references: false,
+    omit-private-parameters: true,
+    // The signature of `layout` is longer than a page.
+    break-param-descriptions: true,
   )
 }
 
 #let graph-reference = _show-reference(
   read("../src/graph.typ"),
   "graph",
-  preamble: "#import graph: *\n",
 )
 #let layout-reference = _show-reference(
   read("../src/layout.typ"),
   "Reference",
+  print-name: "Layout functions",
   function-aliases: (sequence: "layout-sequence"),
 )
-#let drawing-reference = _show-reference(read("../src/draw.typ"), "Reference")
+#let drawing-reference = _show-reference(
+  read("../src/draw.typ"),
+  "Reference",
+  print-name: "Drawing functions",
+)
 #let subgraph-reference = _show-reference(
   read("../src/subgraph.typ"),
   "subgraph",
@@ -2155,19 +2222,35 @@
 )
 
 #let manual = [
+  = User guide
+
   #linnest-guide
+
+  == Building and querying graphs
   #graph-objects
   #graph-concepts
+  #graph-query-concepts
+
+  == Laying out graphs
   #placement-concepts
+  #layout-concepts
+
+  == Drawing graphs
   #drawing-concepts
   #domain-style-concepts
-  #graph-query-concepts
-  #layout-concepts
+
+  == Subgraphs and cuts
   #subgraph-concepts
+
+  == Overlays and legends
   #overlays-concepts
   #legend-concepts
 
-  == Generated Reference
+  = Generated Reference
+
+  The entries below come from the documentation comments in Linnest's sources, one
+  section per module. Each function starts with its description and examples,
+  followed by its signature and parameters.
 
   #graph-reference
   #layout-reference
@@ -2176,5 +2259,109 @@
   #overlays-reference
   #legend-reference
 ]
+
+// Standalone PDF. Importers such as the website take only the bindings above:
+// everything from here on styles and lays out this file when compiled itself.
+#let repository = "https://github.com/alphal00p/gammaloop"
+#let online-docs = "https://alphal00p.github.io/gammaloop/products/linnet/latest/"
+#let accent = rgb("#2e4f7e")
+#let pale-accent = rgb("#eef3fa")
+#let rule-color = rgb("#cdd8e6")
+#let muted = rgb("#5b6472")
+
+#set document(title: "Linnest Manual", author: "GammaLoop contributors")
+#set page(
+  paper: "a4",
+  margin: (x: 20mm, top: 19mm, bottom: 18mm),
+  header: context if counter(page).get().first() > 1 {
+    set text(size: 8pt, fill: muted)
+    grid(columns: (1fr, auto), [Linnest], [Version #package-version])
+    line(length: 100%, stroke: 0.35pt + rule-color)
+  },
+  footer: context if counter(page).get().first() > 1 {
+    align(center, text(size: 8pt, fill: muted, counter(page).display("1")))
+  },
+)
+#set text(font: "Libertinus Serif", size: 10.5pt)
+#set par(justify: true, leading: 0.65em)
+#set table(
+  inset: 6pt,
+  stroke: 0.4pt + rule-color,
+  fill: (_, y) => if y == 0 { pale-accent },
+)
+#show table: set par(justify: false)
+#show link: set text(fill: accent)
+#show raw: set text(font: "DejaVu Sans Mono")
+#show raw.where(block: true): set block(
+  width: 100%,
+  fill: luma(250),
+  inset: 8pt,
+  radius: 3pt,
+)
+
+// Two parts hold chapters: 1, 2, ... in the guide and A, B, ... in the reference.
+#set heading(numbering: (part, ..levels) => if levels.pos().len() > 0 {
+  numbering(if part == 1 { "1.1" } else { "A.1" }, ..levels)
+})
+#show heading: set text(fill: accent)
+#show heading.where(level: 1): it => {
+  pagebreak(weak: true)
+  block(
+    width: 100%,
+    inset: (x: 14pt, y: 18pt),
+    radius: 3pt,
+    fill: pale-accent,
+    stroke: (left: 2.2pt + accent),
+    below: 1.6em,
+    text(size: 1.5em, it.body),
+  )
+}
+#show heading.where(level: 2): set text(size: 1.15em)
+#show heading.where(level: 2): set block(above: 1.8em, below: 0.9em)
+// Tidy sets every function, "Parameters" line and parameter as a heading: number
+// the functions only, and keep the parameters out of the PDF bookmarks.
+#show selector.or(
+  heading.where(level: 4),
+  heading.where(level: 5),
+): set heading(numbering: none, outlined: false, bookmarked: false)
+
+#align(center)[
+  #v(25mm)
+  #text(size: 35pt, weight: "bold", fill: accent)[Linnest]
+  #v(5mm)
+  #text(size: 16pt, fill: muted)[Graph layout and diagrams inside Typst]
+  #v(13mm)
+  #text(size: 11pt)[User manual · version #package-version]
+  #v(14mm)
+  #block(width: 76%, inset: 14pt, radius: 5pt, fill: pale-accent)[
+    Build half-edge graphs or parse DOT, lay them out automatically, and draw them
+    with CeTZ, complete with cuts, overlays, and legends.
+  ]
+  #v(25mm)
+  #link(repository)[Repository] ·
+  #link(repository + "/blob/main/crates/linnest/typst/LICENSE")[License] ·
+  #link(online-docs + "guides/linnest/")[Online guide] ·
+  #link(online-docs + "reference/typst/")[API reference]
+]
+
+#pagebreak()
+#text(size: 22pt, weight: "bold", fill: accent)[Contents]
+#v(5mm)
+#{
+  show outline.entry.where(level: 1): set text(weight: "bold", fill: accent)
+  show outline.entry.where(level: 1): set block(above: 1.4em)
+  // The reference lists its modules; their functions appear in each section.
+  outline(
+    title: none,
+    indent: auto,
+    target: selector.or(
+      heading.where(level: 1),
+      heading.where(level: 2),
+      selector(heading.where(level: 3)).before(
+        heading.where(level: 1, body: [Generated Reference]),
+      ),
+    ),
+  )
+}
 
 #manual

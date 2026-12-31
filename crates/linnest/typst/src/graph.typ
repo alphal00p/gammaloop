@@ -91,7 +91,7 @@
   /// #let g = build(default-edge-data: (a:1,b:[$m_mu$]), {
   ///    node(<a>,id:0)
   ///    edge(source(<a>),id:1)
-  ///    edge(sink(<a>),<e>,id:0,b:[#set text(font:"Reforma")
+  ///    edge(sink(<a>),<e>,id:0,b:[#set text(font: "DejaVu Sans Mono")
   ///    This is a test: ])
   /// })
   /// #edges(g).map(e=>e.data.b).join()

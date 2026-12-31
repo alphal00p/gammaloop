@@ -97,11 +97,10 @@
 
 /// Draw a graph object with CeTZ.
 ///
-/// The graph must already have positions, either from `layout` or from explicit
-/// `pos` values passed to graph node or edge items. Paired
-/// edges without an explicit edge position use the midpoint of their endpoint
-/// nodes. Node and edge Typst style dictionaries or callbacks are evaluated and
-/// forwarded to CeTZ.
+/// The graph needs positions, either from `layout` or from explicit `pos` values on
+/// its nodes and edges. A paired edge without a position uses the midpoint of its
+/// endpoint nodes. Style nodes and edges with dictionaries, or with callbacks that
+/// receive each record.
 ///
 /// ```example
 /// #let positioned = graph.build({
@@ -255,40 +254,40 @@
 /// #draw(layout(g), unit: 1.4, source-style: oriented-arrow, sink-style: oriented-arrow)
 /// ```
 ///
-/// A style layer may set `crossing-under` to a visible edge's integer id or
-/// Typst label name and `crossing-gap` (default `0.55`) to the total arc length
-/// hidden around each proper centerline intersection. References are resolved
-/// independently of edge order. The current layer is split with Kurvst, so
-/// patterned phases continue across the hidden spans. A mark on the same layer
-/// is emitted once on its uncut carrier, so splitting the painted path neither
-/// removes nor duplicates it. Dangling layers and paired layers with one
-/// continuous source/sink paint style are supported. On a
-/// paired layer both half styles must specify the same target and gap. The cut
-/// layer cannot participate in a subgraph underlay. References to self,
-/// unknown, or invisible edges are errors.
-/// A valid pair with no proper interior intersection is left unchanged.
+/// *Crossings.* Set these on the style layer that should be interrupted:
 ///
-/// SVG inspection normally uses the drawn graph's IDs. Display transformations
-/// may also supply `title`, `summary`, and `properties` in `inspection` data.
-/// `summary` supplies the hover text; `title` names the click inspector and
-/// `properties` is an array of `(label, value)` string pairs shown as detail rows.
-/// A hovered or pinned card shows `chip`, such as an index or a name, and `badge`,
-/// such as its representation, beside the ID, and `"context"`, which Typst reserves
-/// and which therefore needs its quotes as a key, on the line below.
-/// `expanded-properties` are further rows like `properties`, for exact or long
-/// values, which only the pinned card shows.
-/// These fields augment the standard topology and selection information.
-/// Display transformations can retain a source graph's identities with native `inspection` data:
-/// nodes accept `(node, edges)` and edges accept `(edge, source, sink,
-/// source-hedge, sink-hedge)`. These override inspection and selection only;
-/// layout, drawing callbacks, and subgraphs still use the drawn graph's IDs.
-/// Edges also accept `source-details` and `sink-details`, dictionaries that
-/// extend the inspection data of that half-edge alone, for example with its own
-/// `summary` and `properties`. The latter follow the `properties` of the edge
-/// and replace those with the same label, while every other field replaces that
-/// of the edge. They describe the half-edge but never
-/// rename it: the topology fields `edge`, `source`, `sink`, `orientation`,
-/// `source-hedge`, `sink-hedge`, `half-edge`, `node`, `flow` and `pair` are ignored.
+/// - `crossing-under` names the visible edge that passes over it, by integer id or
+///   Typst label. References are resolved independently of edge order; self,
+///   unknown, and invisible edges are errors.
+/// - `crossing-gap` (default `0.55`) is the total arc length hidden around each
+///   proper centerline intersection. A pair without one is left unchanged.
+///
+/// Patterns keep their phase across the hidden spans, and a mark on the layer is
+/// drawn once, on its uncut carrier. Dangling layers work, as do paired layers with
+/// one continuous source/sink paint style whose halves name the same target and
+/// gap. A cut layer cannot take part in a subgraph underlay.
+///
+/// *Inspection.* Links in SVG output use the drawn graph's IDs. Nodes and edges may
+/// carry an `inspection` dictionary that changes what a reader sees:
+///
+/// - `summary` is the hover text, `title` names the click inspector, and
+///   `properties` is an array of `(label, value)` string pairs shown as detail rows.
+/// - `(node, edges)` on nodes and `(edge, source, sink, source-hedge, sink-hedge)`
+///   on edges keep the identities of a source graph after a display transformation.
+/// - `chip`, such as an index or a name, and `badge`, such as its representation,
+///   appear beside the ID on a hovered or pinned card. `"context"` appears on the
+///   line below. Typst reserves this word, so the key needs its quotes.
+/// - `expanded-properties` lists further rows like `properties`, for exact or
+///   long values. Only the pinned card shows them.
+/// - `source-details` and `sink-details` on an edge are dictionaries that extend
+///   the inspection data of that half-edge alone. Their `properties` follow those
+///   of the edge and replace rows with the same label. Every other field
+///   replaces that of the edge. Details never rename a half-edge, so the
+///   topology fields `edge`, `source`, `sink`, `orientation`, `source-hedge`,
+///   `sink-hedge`, `half-edge`, `node`, `flow`, and `pair` are ignored.
+///
+/// These fields affect inspection and selection only. Layout, drawing callbacks, and
+/// subgraphs still use the drawn graph's IDs.
 /// -> content
 #let draw(
   /// Graph object with positions from `layout` or explicit graph API `pos` fields. -> dictionary
@@ -318,13 +317,17 @@
   /// Debug level. `1` enables CeTZ canvas debug; `2` also marks edge positions.
   /// -> bool | int
   debug: false,
-  /// Show the padded boxes used by label placement: dashed purple for
-  /// label–label clearance, cyan for label–obstacle clearance, and orange for
-  /// node/edge obstacles. Base pair padding is shared equally; label boxes also
-  /// include `label-collision-padding`. Ordinary painted edges penalize only
-  /// intersections with the unpadded text box; self-loop bends retain clearance
-  /// boxes. Green boxes show momentum shafts and arrowheads. Floating
-  /// overlays do not affect placement, canvas bounds, or interaction targets.
+  /// Show the padded boxes used by label placement:
+  ///
+  /// - dashed purple for label–label clearance,
+  /// - cyan for label–obstacle clearance,
+  /// - orange for node and edge obstacles,
+  /// - green for momentum shafts and arrowheads.
+  ///
+  /// Base pair padding is shared equally; label boxes also include
+  /// `label-collision-padding`. Ordinary painted edges penalize only intersections
+  /// with the unpadded text box; self-loop bends retain clearance boxes. The boxes
+  /// do not affect placement, canvas bounds, or interaction targets.
   /// -> bool
   debug-label-collisions: false,
   /// Extra padding on every side of label collision boxes, in canvas units.
@@ -423,16 +426,15 @@
   /// they retain a named position and zero-size anchor box for incident edges.
   /// -> auto | function
   draw-node: auto,
-  /// Additional CeTZ elements drawn after the edges, labels, and nodes in the
-  /// same canvas. A callback receives `(graph, bounds)` and returns CeTZ
-  /// elements. `bounds` contains numeric `left`, `right`, `top`, `bottom`,
-  /// `width`, and `height` in graph units, enclosing the rendered graph before
-  /// overlays and canvas padding. It includes shapes, curves, and label boxes;
-  /// CeTZ does not add stroke thickness to path bounds. `top` is the greatest
-  /// y coordinate, and all fields are zero for an empty drawing.
-  /// Use `graph.nodes` / `graph.edges` to inspect the positioned graph.
-  /// These elements share `unit` and contribute to canvas bounds, but do not
-  /// participate in graph layout.
+  /// Additional CeTZ elements drawn after the edges, labels, and nodes in the same
+  /// canvas, or a callback `(graph, bounds) => ...` returning them. They share `unit`
+  /// and contribute to canvas bounds, but do not take part in graph layout.
+  ///
+  /// Inspect the positioned graph with `graph.nodes` and `graph.edges`. `bounds` holds
+  /// numeric `left`, `right`, `top`, `bottom`, `width`, and `height` in graph units. It
+  /// encloses shapes, curves, and label boxes before overlays and canvas padding,
+  /// without stroke thickness. `top` is the greatest y coordinate, and all fields are
+  /// zero for an empty drawing.
   /// -> none | array | function
   draw-after: none,
   /// Optional overlay geometry avoided during automatic label placement.
@@ -445,12 +447,15 @@
   label-avoid: none,
   /// Default CeTZ edge stroke. -> any
   edge-stroke: 0.1em,
-  /// Default logical-edge style dictionary, layers, or callback. An edge's
-  /// `style:` value patches this default; `auto` delegates and `none` hides the
-  /// edge without changing its topology. Stored `graph.style` edge and endpoint
-  /// defaults are composed first, followed by this style, record edge style,
-  /// draw endpoint style, and endpoint-local style. Shared logical-edge callbacks
-  /// run once before the two halves are composed.
+  /// Default style of the whole edge: a dictionary, an array of layers, or a callback
+  /// receiving edge data. It accepts the options of `source-style`. An edge's own
+  /// `style:` value patches this default; `auto` delegates to it, and `none` hides the
+  /// edge without changing its topology.
+  ///
+  /// Styles compose in this order, later ones winning: stored `graph.style` edge and
+  /// endpoint defaults, this style, the edge's own style, `source-style` or
+  /// `sink-style`, and the endpoint's own style. A callback shared by both halves runs
+  /// once.
   /// -> dictionary | array | function | none
   edge-style: (:),
   /// Default normal offset for edge paths. Applied to the base edge geometry
@@ -480,114 +485,124 @@
   /// tangent exact. A per-layer `dangling-tangent` overrides this value.
   /// -> auto | string
   edge-dangling-tangent: auto,
-  /// Source half-edge style dictionary, array of layer dictionaries, or
-  /// callback. A `"center"` or numeric mark on a common source/sink paint layer
-  /// is placed once on the complete derived layer, so it follows `shift`.
-  /// `mark-position` also accepts a numeric path-length ratio from `0` to `1`;
-  /// `mark-shift` moves a centered or numeric mark by signed arc length, with
-  /// positive values moving toward the derived path's end. This also works on
-  /// patterned dangling and asymmetric paired layers without resetting pattern
-  /// phase. `mark-position: "center-if-dangling"` centers dangling marks while
-  /// retaining the paired-edge split point selected by `mark-orientation`.
-  /// `mark-orientation: "edge"` makes a mark follow `edge.orientation` instead
-  /// of raw path direction; reversed edges move the mark to the sink half and
-  /// flip it, while undirected edges suppress it. Heads span a chord between
-  /// two points on the full carrier: triangle and straight heads use their
-  /// geometric tip and back; other marks use their declared tip/base anchors.
-  /// Centered heads straddle the requested arc position, so their chord center
-  /// can lie off the curve. Near endpoints the interval moves inward; the head
-  /// fits the chord longitudinally while keeping its width. Interior marks
-  /// overlay the unshortened curve; end shafts meet the appropriate head contact.
-  /// `source-anchor` may be a CeTZ anchor name such as `"north"` or `"south"`
-  /// to route this endpoint from a measured node-box anchor. By default,
-  /// anchored paired edges use two smooth cubic halves through the edge layout
-  /// point while preserving the endpoint anchor tangents. Set
-  /// `route: "hobby-through"` to instead build a single Hobby spline through
-  /// the source anchor, source guide, edge point, sink guide, and sink anchor,
-  /// then split source/sink styling at the edge point. `route: "direct"` keeps
-  /// the same anchored cubic routing but suppresses the default edge-position
-  /// Hobby route.
-  /// Half-edge `route-points` are followed by default on ordinary, anchored,
-  /// and dangling edges using a Hobby spline. They are ordered from each node
-  /// toward the edge layout point. Set `route-points: "ignore"` on both halves
-  /// to suppress them. The source/sink style split remains at the edge point.
-  /// `route: "straight-through"` draws the two straight force springs from
-  /// source to edge position and from edge position to sink.
-  /// `pattern-natural-endpoints` defaults to `false`. For built-in coil strings
-  /// (`"coil"`, `"helix"`, `"spring"`) on complete continuous paths with both
-  /// endpoints anchored, `true` constructs a fitted `kurvst.coil` dictionary in
-  /// Typst and applies it once via ordinary `kurvst.pattern`: full-amplitude
-  /// inward endpoint phases and half-integer coil periods, with exact endpoints
-  /// and no taper, straight stubs, or connectors. This overrides `pattern-phase`,
-  /// bypasses `pattern-fit` integer fitting, and ignores `pattern-endpoint-slope`
-  /// (`endpoint-ramp: false`). Fitted dictionaries also work directly as
-  /// `pattern` without this flag; see the Kurvst manual's Path Patterns section
-  /// for the fitting formula and one-pass application settings. Other patterns
-  /// ignore this flag. Without it, anchored coils use the 75%-wavelength
-  /// endpoint taper (capped at half the path length), with a squared
-  /// longitudinal envelope.
-  /// Without automatic fitting, `pattern-fit: true` adjusts the wavelength to the
-  /// nearest whole number of periods on a complete, unbroken edge.
-  /// `pattern-phase` is in radians; `calc.pi / 2` gives coils matching,
-  /// gently tapered endpoint phases without straight end sections.
-  /// `pattern-endpoint-slope` sets the taper's initial slope, from 0 to 3.
-  /// Zero (default) keeps tangential ends; positive values allow angled ends
-  /// without detaching them. The angle also depends on phase, amplitude, and
-  /// wavelength.
-  /// When `source-style` and `sink-style` share a pattern and differ only in
-  /// stroke (for example colour), the whole edge is patterned once, fitted like
-  /// a single edge, and cut at the edge layout point, so each half keeps its own
-  /// stroke while the coil runs continuously through the split.
-  /// Other split-style halves and partially anchored paths, such as crossing-gap
-  /// fragments, keep the requested wavelength, taper only anchored endpoints,
-  /// and preserve phase continuity across hidden spans. Neither automatic coil
-  /// construction nor integer fitting applies. A path with gaps is patterned
-  /// per continuous run, carrying the phase across each gap.
-  /// A finite layer can set `shift` to move along the logical edge, with
-  /// positive values moving toward its end. `label` attaches content near the
-  /// layer midpoint; `label-shift` (default `0`) moves its reference point by
-  /// signed arc length on that derived path, clamped to the path's endpoints.
-  /// Positive values move toward its end without moving or trimming the layer.
-  /// Automatic labels slide along the path and may switch sides to reduce
-  /// overlaps while preserving `label-gap`; `label-shift` sets their preferred
-  /// position. Set `label-slide: false` to keep that exact position and side.
-  /// Explicit anchors also stay fixed. `label-path` can attach a short path
-  /// (for example a momentum arrow) to a full-length invisible label carrier.
-  /// Its dictionary uses ordinary path style options: offset, length, ratio,
-  /// shift, stroke and mark. Arrow and label share the chosen arc displacement
-  /// and side; their configured relative shift is preserved. Automatic choices
-  /// keep the complete arrow inside the carrier. Disabling label sliding pins
-  /// both; hiding the label leaves the arrow at its configured position.
-  /// `label-side` is `auto`, `"left"`, `"right"`, or a signed number; `auto`
-  /// prefers the layout's original side but can flip to avoid overlaps. Explicit
-  /// side choices stay fixed while the label slides. If a label-side
-  /// offset has no layout direction yet, both offset and label follow the sign
-  /// of `offset` (positive means left).
-  /// With `label-style.anchor` omitted or set to `auto` (also `"auto"`), the
-  /// centered label's actual CeTZ box clears the local tangent line by
-  /// `label-gap`, accounting for text bounds, wrapping, padding and rotation.
-  /// This is not minimum distance to the finite curved shaft. An explicit
-  /// anchor, including `"center"`, instead sits at the shifted reference point
-  /// plus `label-gap` along the chosen normal, without box correction.
-  /// Negative gaps are clamped to zero. Other `label-style` fields are forwarded
-  /// to `cetz.draw.content`. An attached
-  /// label replaces the ordinary painted edge label, which may still provide
-  /// its pre-layout measurement and side. Attached labels do not add separate
-  /// pre-layout collision constraints. `label: auto` reuses the ordinary edge
-  /// label and its content style. `label-only: true` makes the layer an invisible
-  /// label carrier: strokes, fills, patterns, marks, crossings and subgraph edge
-  /// styling cannot paint it. Its geometry still controls label placement. If no
-  /// visible endpoint layer carries a label, the ordinary edge label is drawn.
+  /// Source half-edge style: a dictionary, an array of layer dictionaries drawn in
+  /// order, or a callback receiving edge data. Every layer accepts CeTZ's `stroke`,
+  /// `fill`, and `mark`, and the options below.
+  ///
+  /// *Marks and orientation*
+  ///
+  /// - `mark-position` is `"center"`, a ratio of the path length from `0` to `1`, or
+  ///   `"center-if-dangling"`, which centers the marks of dangling edges and keeps
+  ///   those of paired edges at the source/sink split point.
+  /// - `mark-shift` moves a centered or numeric mark by signed arc length, positive
+  ///   toward the end of the derived path, without resetting the pattern phase.
+  /// - `mark-orientation: "edge"` follows `edge.orientation` instead of the raw path
+  ///   direction: reversed edges carry the flipped mark on the sink half, and
+  ///   undirected edges carry none.
+  /// - A `"center"` or numeric mark shared by the source and sink layers is drawn
+  ///   once on the complete derived layer, so it follows `shift`.
+  /// - Heads span a chord between two points of the full carrier. Triangle and
+  ///   straight heads use their geometric tip and back; other marks use their
+  ///   declared tip and base anchors. A centered head straddles its arc position, so
+  ///   its chord center can lie off the curve.
+  /// - Near endpoints the chord moves inward, and the head fits it lengthwise while
+  ///   keeping its width. Interior marks overlay the unshortened curve; end shafts
+  ///   meet the head at its contact point.
+  ///
+  /// *Anchors and routing*
+  ///
+  /// - `source-anchor` routes this endpoint from a CeTZ anchor of the measured node
+  ///   box, such as `"north"` or `"south"`.
+  /// - By default, anchored paired edges use two smooth cubic halves through the edge
+  ///   layout point that keep the tangents at the anchors.
+  /// - `route: "hobby-through"` builds one Hobby spline through the source anchor,
+  ///   source guide, edge point, sink guide, and sink anchor instead.
+  /// - `route: "direct"` keeps the anchored cubics but suppresses the default Hobby
+  ///   route through the edge position.
+  /// - `route: "straight-through"` draws the two straight force springs from the
+  ///   source to the edge position and on to the sink.
+  /// - Half-edge `route-points`, ordered from each node toward the edge layout point,
+  ///   are followed with a Hobby spline on ordinary, anchored, and dangling edges.
+  ///   Set `route-points: "ignore"` on both halves to suppress them.
+  /// - `anchor-control-distance` overrides this endpoint's automatic guide distance,
+  ///   in graph units. Set it in `edge-style` to supply both ends; `auto` is resolved
+  ///   for each end independently.
+  ///
+  /// Every route splits its source and sink styles at the edge point.
+  ///
+  /// *Patterns and fitted coils*
+  ///
+  /// - `pattern` is a Kurvst pattern name or dictionary, sized by `pattern-amplitude`
+  ///   and `pattern-wavelength`.
+  /// - `pattern-phase` is in radians; `calc.pi / 2` gives coils matching, gently
+  ///   tapered endpoint phases without straight end sections.
+  /// - `pattern-fit: true` adjusts the wavelength to the nearest whole number of
+  ///   periods on a complete, unbroken edge.
+  /// - `pattern-endpoint-slope` sets the initial slope of the endpoint taper, from `0`
+  ///   (default, tangential ends) to `3`. Positive values allow angled ends that stay
+  ///   attached; the angle also depends on phase, amplitude, and wavelength.
+  /// - `pattern-natural-endpoints: true` fits a built-in coil (`"coil"`, `"helix"`, or
+  ///   `"spring"`) to a complete continuous path anchored at both ends. It keeps full
+  ///   amplitude, half-integer periods, and exact endpoints, without a taper, stubs, or
+  ///   connectors. It overrides `pattern-phase`, `pattern-fit`, and
+  ///   `pattern-endpoint-slope`; other patterns ignore it. The default is `false`.
+  /// - A fitted `kurvst.coil` dictionary also works directly as `pattern`, without that
+  ///   flag. The Path Patterns section of the Kurvst manual gives its settings.
+  ///
+  /// Without a fit, anchored coils taper over 75% of a wavelength, capped at half the
+  /// path length, with a squared longitudinal envelope.
+  ///
+  /// Source and sink styles that share a pattern and differ only in stroke are
+  /// patterned once, fitted like a single edge, and cut at the edge layout point, so
+  /// the coil runs continuously through the split. Other split-style halves and
+  /// partially anchored paths, such as crossing-gap fragments, keep the requested
+  /// wavelength and taper only anchored endpoints; neither kind of fit applies. A path
+  /// with gaps is patterned per continuous run, carrying the phase across each gap.
+  ///
+  /// *Offsets and shifts*
+  ///
+  /// - `offset` draws the layer on a fitted parallel path, positive to the left.
+  ///   `offset-side: "label"` chooses the side of the edge label instead. If the layout
+  ///   gives no label direction yet, offset and label both follow the sign of `offset`.
+  /// - `length`, `ratio`, and `resolve-length` shorten the layer around its midpoint, as
+  ///   `edge-length`, `edge-ratio`, and `edge-resolve-length` do for every edge.
+  /// - `shift` moves a shortened layer along the logical edge, positive toward its end.
+  /// - `split-gap` and `dangling-tangent` override `edge-split-gap` and
+  ///   `edge-dangling-tangent` for this layer.
+  ///
+  /// *Path-attached labels and `label-path`*
+  ///
+  /// - `label` attaches content near the layer's midpoint and replaces the ordinary
+  ///   painted edge label, which may still provide the size and side used by layout.
+  ///   `label: auto` reuses the ordinary label and its style. Attached labels add no
+  ///   collision constraints before layout.
+  /// - `label-shift` (default `0`) moves the label's reference point by signed arc
+  ///   length on the derived path, clamped to its endpoints. The layer itself stays put.
+  /// - `label-side` is `auto`, `"left"`, `"right"`, or a signed number. `auto` prefers
+  ///   the layout's side but can flip to avoid overlaps; an explicit side stays fixed
+  ///   while the label slides.
+  /// - `label-gap` is the clearance between the path and the label's measured box,
+  ///   including wrapping, padding, and rotation. Negative gaps count as zero.
+  /// - `label-style` is forwarded to `cetz.draw.content`. With an explicit `anchor`, even
+  ///   `"center"`, the label sits at its reference point plus `label-gap` along the
+  ///   chosen normal, without box correction.
+  /// - `label-slide: false` pins the label. Otherwise automatic labels slide along the
+  ///   path, and may switch sides, to reduce overlaps; `label-shift` sets their
+  ///   preferred position. Explicit anchors also stay fixed.
+  /// - `label-only: true` makes the layer an invisible label carrier. Strokes, fills,
+  ///   patterns, marks, crossings, and subgraph styling cannot paint it.
+  /// - `label-path` attaches a short path, for example a momentum arrow, to such a
+  ///   carrier. Its dictionary takes the ordinary `offset`, `length`, `ratio`, `shift`,
+  ///   `stroke`, and `mark`. Arrow and label move together, keep their relative shift,
+  ///   and share a side; the complete arrow stays inside the carrier. Pinning the
+  ///   label pins both, and hiding it leaves the arrow at its configured position.
+  ///
+  /// The ordinary edge label is drawn when no visible endpoint layer carries a label.
   /// -> dictionary | array | function | none
   source-style: (:),
-  /// Sink half-edge style dictionary, array of layer dictionaries, or callback.
-  /// A callback receives edge data. `mark-position: "center-if-dangling"` has
-  /// the same dangling-edge behavior as for `source-style`, and
-  /// `mark-orientation: "edge"` participates in the same orientation-aware mark
-  /// placement.
-  /// `sink-anchor` may be a CeTZ anchor name such as `"north"` or `"south"`
-  /// to route this endpoint into a measured node-box anchor.
-  /// `route: "direct"` has the same meaning as in `source-style`.
+  /// Sink half-edge style: a dictionary, an array of layer dictionaries, or a callback
+  /// receiving edge data. It accepts the options of `source-style`, with
+  /// `sink-anchor` routing this endpoint into a measured node-box anchor.
   /// -> dictionary | array | function | none
   sink-style: (:),
   /// Edge label content or callback. A callback receives edge data.
@@ -600,12 +615,6 @@
   edge-label-style: (:),
   /// Hobby curl used at the endpoints of paired edge curves. -> float
   edge-omega: 1.0,
-  /// Optional style key for anchored source/sink routes. Set
-  /// `anchor-control-distance` in `source-style` or `sink-style` to override
-  /// that endpoint's automatic guide distance in graph units. Per-edge endpoint
-  /// styles control each end independently; `auto` is resolved independently.
-  /// Set it in `edge-style` to supply a shared distance for both ends.
-  /// -> auto | int | float
   /// Arc-length accuracy for trimming edge curves at node outsets. -> float
   edge-trim-accuracy: 0.001,
   /// CeTZ canvas padding. -> none | int | float | array | dictionary

@@ -347,18 +347,6 @@
 /// -> dictionary
 #let path(..parts) = from-elements(_append-elements((), parts.pos()))
 
-/// Return a path with additional fragments or elements appended.
-///
-/// If an appended fragment starts with a `move` at the current endpoint (up to
-/// floating-point noise), the `move` is skipped. If it starts elsewhere, the
-/// `move` begins a new subpath.
-///
-/// -> dictionary
-#let append(path, ..parts) = from-elements(_append-elements(
-  _elements(path),
-  parts.pos(),
-))
-
 /// Build a straight-line path fragment.
 ///
 /// -> dictionary
@@ -485,6 +473,18 @@
 /// `move`, `line`, `quad`, `cubic`, and `close`.
 /// -> array
 #let elements(path) = _elements(path)
+
+/// Return a path with additional fragments or elements appended.
+///
+/// If an appended fragment starts with a `move` at the current endpoint (up to
+/// floating-point noise), the `move` is skipped. If it starts elsewhere, the
+/// `move` begins a new subpath.
+///
+/// -> dictionary
+#let append(path, ..parts) = from-elements(_append-elements(
+  _elements(path),
+  parts.pos(),
+))
 
 /// Return the points visited by a Kurvst path's command stream.
 ///

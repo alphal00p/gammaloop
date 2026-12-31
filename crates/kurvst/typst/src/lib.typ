@@ -108,9 +108,10 @@
   /// Horizontal scale of the coil before it is mapped onto a path. -> int | float
   longitudinal-scale: 1.25,
   /// Fit a complete coil between inward-facing natural endpoints, without tapering.
-  /// A positive path length fits half-integer periods using wavelength as nominal spacing.
-  /// Apply once with pattern wavelength equal to fit-length, phase zero, and
-  /// samples-per-period equal to the returned points.len() - 1. -> none | int | float
+  /// A positive path length fits half-integer periods using `wavelength` as nominal
+  /// spacing. Apply once with a pattern `wavelength` equal to `fit-length`, `phase: 0`,
+  /// and `samples-per-period` equal to the returned `points.len() - 1`.
+  /// -> none | int | float
   fit-length: none,
   /// Amplitude used for longitudinal fitting; pass the same amplitude to pattern. -> int | float
   amplitude: 0.1,
