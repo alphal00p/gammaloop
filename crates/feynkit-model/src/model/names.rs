@@ -86,10 +86,9 @@ fn is_built_in(symbol: Symbol) -> bool {
 /// Whether this is the name of a built-in function that has a value with this number of arguments.
 /// The name is compared as text, because `1*sec` and `(sec)` have the symbol of `sec` too.
 fn is_built_in_function(name: &str, arguments: usize) -> bool {
-    arguments > 0
-        && State::is_builtin(name)
+    State::is_builtin(name)
         && Symbol::get_symbol(NamespacedSymbol::parse(&format!("symbolica::{name}")))
-            .is_some_and(|symbol| has_value(symbol, arguments))
+            .is_some_and(|symbol| has_value(symbol, Some(arguments)))
 }
 
 fn is_callable(kind: EntityKind) -> bool {
@@ -102,18 +101,19 @@ fn fixed_arguments(symbol: Symbol) -> usize {
     (symbol.get_evaluation_info()).map_or(0, |info| info.get_tag_count())
 }
 
-/// Whether a built-in symbol has a value with this number of arguments, as `pi`, `exp(x)` and
-/// `polylog(2,x)` do.
-fn has_value(symbol: Symbol, arguments: usize) -> bool {
+/// Whether a built-in symbol has a value with this number of arguments, as `exp(x)` and
+/// `polylog(2,x)` do, or without a call, as `pi` does. `pi()` is not the constant.
+fn has_value(symbol: Symbol, arguments: Option<usize>) -> bool {
     let name = symbol.get_stripped_name();
     if let Some(info) = symbol.get_evaluation_info() {
         let last = usize::from(!info.has_constant_evaluator());
+        let count = fixed_arguments(symbol) + last;
         // `atan(x,y)` is the angle of the point (x, y).
-        return arguments == fixed_arguments(symbol) + last || name == "atan" && arguments == 2;
+        return arguments == (count > 0).then_some(count) || name == "atan" && arguments == Some(2);
     }
     match name {
-        "exp" | "log" | "sin" | "cos" | "sqrt" | "conj" | "abs" => arguments == 1,
-        "if" => arguments == 3,
+        "exp" | "log" | "sin" | "cos" | "sqrt" | "conj" | "abs" => arguments == Some(1),
+        "if" => arguments == Some(3),
         _ => false,
     }
 }
@@ -170,19 +170,20 @@ fn names_in(expression: AtomView, tensors: bool) -> BTreeSet<(String, Form)> {
         }
         let form = match arguments {
             _ if is_built_in(symbol) => {
-                if has_value(symbol, arguments.unwrap_or(0)) {
+                if has_value(symbol, arguments) {
                     let AtomView::Fun(function) = atom else {
                         return true;
                     };
                     for (position, argument) in function.iter().enumerate() {
-                        let mut below = names_in(argument, tensors);
-                        if position < fixed_arguments(symbol) {
-                            // It can have built-in names without a value, but no other name.
-                            below.retain(|(_, form)| *form != Form::BuiltIn);
+                        let below = if position < fixed_arguments(symbol) {
+                            let below = names_in_fixed(symbol, position, argument);
                             if !below.is_empty() {
                                 names.insert((name.to_owned(), Form::BuiltIn));
                             }
-                        }
+                            below
+                        } else {
+                            names_in(argument, tensors)
+                        };
                         names.extend(below);
                     }
                     return false;
@@ -197,6 +198,36 @@ fn names_in(expression: AtomView, tensors: bool) -> BTreeSet<(String, Form)> {
         true
     });
     names
+}
+
+/// The names in a fixed argument, which has to be a number. Three functions have something of their
+/// own as the first one: a polynomial in `root_var`, or a list of numbers in `hpl_indices(...)` or
+/// `gpl_letters(...)`.
+fn names_in_fixed(
+    function: Symbol,
+    position: usize,
+    argument: AtomView,
+) -> BTreeSet<(String, Form)> {
+    let list = match (function.get_stripped_name(), position) {
+        ("root", 0) => {
+            let mut names = names_in(argument, false);
+            names.remove(&("symbolica::ξ".to_owned(), Form::BuiltIn));
+            return names;
+        }
+        ("hpl_at_sixth_root", 0) => "symbolica::hpl_indices",
+        ("gpl_at_one", 0) => "symbolica::gpl_letters",
+        _ => return names_in(argument, false),
+    };
+    match argument {
+        AtomView::Fun(call) if call.get_symbol().get_name() == list => {
+            call.iter().flat_map(|it| names_in(it, false)).collect()
+        }
+        _ => {
+            let mut names = names_in(argument, false);
+            names.insert((function.get_name().to_owned(), Form::BuiltIn));
+            names
+        }
+    }
 }
 
 impl Model {
