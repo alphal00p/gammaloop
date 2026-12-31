@@ -180,9 +180,9 @@ package's plugin, or of Tydenso's nested Cargo workspace. After release-plz
 updates the release pull request, `Prepare release` runs
 `typst_packages.py sync-versions` on its branch and commits the changed files.
 Besides the manifests, the command updates the files that import a package by
-its own version, such as Tydenso's `examples/local-package.typ`, which
-`just tydenso::check` compiles against Tydenso installed under its manifest
-version. Validation rejects a mismatch, so run the same command after bumping
+its own version: every package's `README.md`, and Tydenso's
+`examples/local-package.typ`, which `just tydenso::check` compiles against
+Tydenso installed under its manifest version. Validation rejects a mismatch, so run the same command after bumping
 Tydenso by hand. Linnest's playground exports import `@preview/linnest` at the
 `linnest` crate version, which a unit test checks against its `typst.toml`.
 
@@ -190,7 +190,10 @@ Tydenso by hand. Linnest's playground exports import `@preview/linnest` at the
 manifest fields, a `README.md` and `LICENSE` that `exclude` keeps in the
 bundle, non-empty plugin assets below 10 MiB, of which raw `.wasm` files start
 with the WebAssembly header, a bundle below 15 MiB, an archive below 30 MiB, and
-Linnest's sibling import of Kurvst. Typst Universe rejects symbolic links, so a
+Linnest's sibling import of Kurvst. Each `README.md` must show a Typst code
+block that imports the current `@preview` version, and its relative links must
+resolve within the submitted archive, which keeps the files that `exclude`
+lists but not `tests` or `benches`. Typst Universe rejects symbolic links, so a
 package tree must contain none, broken links included. Every command also
 refuses to read or write through a link, such as a linked `typst.toml`, Cargo
 manifest, self-importing file, repository root or staging target. The script
@@ -210,7 +213,8 @@ with the packages they import: Kurvst for `kurvst`, and Kurvst and Linnest for
 The `Gate Typst packages` job stages those packages for the `@local` and
 `@preview` namespaces, builds their plugin crates for `wasm32-unknown-unknown`,
 and compiles, with Typst 0.15.1, a document per package and namespace that
-imports the staged package and calls its plugin. Each document compiles twice:
+imports the staged package and calls its plugin, along with every quickstart in
+the package's `README.md`. Each document compiles twice:
 against the staged files, as submitted, and against the bundle alone, without
 the files that `exclude` leaves out of the download, so that excluding a file
 that the package imports fails the gate. The release tag waits for this gate,
