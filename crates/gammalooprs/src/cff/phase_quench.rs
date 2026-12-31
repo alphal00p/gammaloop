@@ -68,14 +68,15 @@ impl PhaseQuenchedDifference {
     /// couplings); axial and pseudoscalar couplings are accepted unchanged.
     pub(crate) fn new(graph: &Graph) -> Result<Self, PhaseQuenchedDifferenceError> {
         let model = &*graph.model;
-        let components = graph.count_connected_components(&graph.no_dummy());
+        let lines = graph.no_dummy();
+        let components = graph.count_connected_components(&lines);
         if components != 1 {
             return Err(PhaseQuenchedDifferenceError::DisconnectedGraph { components });
         }
 
         let mut quarks: SuBitGraph = graph.empty_subgraph();
         let mut edge_loops = BTreeMap::new();
-        for (pair, edge, data) in graph.underlying.iter_edges() {
+        for (pair, edge, data) in graph.underlying.iter_edges_of(&lines) {
             match pair {
                 HedgePair::Paired { .. } => {}
                 // External legs carry no thermal weight. A quark leg would open
@@ -648,6 +649,35 @@ mod tests {
             projection.apply(&wrap(distribution(0, 0, 1, 1)))?,
             Atom::Zero
         );
+        Ok(())
+    }
+
+    /// A dummy line does not close an open quark line and is no quark loop itself.
+    #[test]
+    fn dummy_lines_are_no_quark_lines() -> EyreResult<()> {
+        initialisation::test_initialise()?;
+        let model = utils::load_generic_model("sm");
+        let projection = |lines: &str| {
+            let source = format!("digraph g {{ node [num=1]; edge [num=1]; {lines} }}");
+            Ok::<_, eyre::Report>(PhaseQuenchedDifference::new(&unit_graph(&source, &model)?))
+        };
+        let open = r#"A -> B [id=0 particle="d"]; B -> A [id=1 particle="g"];"#;
+        for dummy in ["", r#"B -> A [id=2 particle="d" is_dummy=true];"#] {
+            let error = projection(&format!("{open} {dummy}"))?.unwrap_err();
+            assert!(error.to_string().contains("1 quark half-edges"), "{error}");
+        }
+        let quarks = r#"A -> B [id=0 particle="d"]; B -> A [id=1 particle="d"];"#;
+        let gluons = r#"A -> B [id=0 particle="g"]; B -> A [id=1 particle="g"];"#;
+        for (lines, loops) in [(quarks, 1), (gluons, 0)] {
+            for dummy in [
+                "",
+                r#"A -> A [id=2 particle="u" is_dummy=true];"#,
+                r#"A -> B [id=2 particle="d" is_dummy=true];"#,
+            ] {
+                let projection = projection(&format!("{lines} {dummy}"))??;
+                assert_eq!(projection.loop_count, loops, "{lines} {dummy}");
+            }
+        }
         Ok(())
     }
 

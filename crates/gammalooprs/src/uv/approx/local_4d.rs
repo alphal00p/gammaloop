@@ -3429,7 +3429,7 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                     Some(co_graph) => co_graph.structure().clone(),
                     None => {
                         ctx.graph
-                            .numerator(&reduced_subgraph, given.subgraph())?
+                            .region_numerator(&reduced_subgraph, given.subgraph())?
                             .to_d_dim(GS.dim)?
                             .state
                             .expr

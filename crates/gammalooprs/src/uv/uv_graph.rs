@@ -101,7 +101,8 @@ pub trait UltravioletGraph: LMBext + FeynmanGraph + ParamBuilderGraph {
         Self: AsRef<HedgeGraph<E, V, H>>,
     {
         let graph = self.as_ref();
-        graph.full_crown(subgraph).included_iter().any(|hedge| {
+        let boundary = self.dummy_less_full_crown(subgraph);
+        boundary.included_iter().any(|hedge| {
             let edge_id = graph[&hedge];
             graph[edge_id].is_massive(model)
         })
@@ -473,7 +474,7 @@ impl Graph {
         let lmb = self.lmb_of(subgraph);
         let empty = self.underlying.empty_subgraph();
         let mut numerator = self
-            .numerator(subgraph, &empty)
+            .region_numerator(subgraph, &empty)
             .expect("graph numerator must have a valid tensor interface");
         numerator.state.expr =
             numerator.state.expr.undo_shorthands().expect(

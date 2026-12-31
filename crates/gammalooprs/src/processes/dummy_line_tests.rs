@@ -8,6 +8,7 @@ use color_eyre::Result;
 use feynkit_generator::GenerationType;
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeIndex;
+use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph};
 use spenso::algebra::complex::Complex;
 use symbolica::atom::{Atom, AtomCore};
 use symbolica::parse;
@@ -22,7 +23,10 @@ use crate::processes::{Amplitude, AmplitudeGraph, CrossSection, ProcessDefinitio
 use crate::settings::global::GenerationSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::utils::{F, GS, load_generic_model};
-use crate::uv::{ApproximationType, RenormalizationPrescriptionSettings, UVgenerationSettings};
+use crate::uv::{
+    ApproximationType, RenormalizationPart, RenormalizationPrescriptionSettings,
+    UVgenerationSettings, UltravioletGraph,
+};
 
 /// One loop between `a` and `b`, with lines of mass 1.
 const BUBBLE: &str = "ext -> a [id=0]; b -> ext [id=1];
@@ -269,12 +273,15 @@ fn momentum_of_a_dummy_line_is_zero() -> Result<()> {
         *Q(4,spenso::mink(4,1))*Q(4,spenso::mink(4,2))";
     for line in ["a -> b", "d [num=1]; a -> d"] {
         let dummies = format!("{line} [id=4 is_dummy=true num=\"{square}\"];");
-        let mut amplitude = amplitude(
-            graph(BUBBLE, &dummies)?,
-            &generation(false),
-            &runtime(MOMENTA)?,
-        )?;
-        assert_eq!(at(&mut amplitude, &[K])?, Complex::new(0.0, 0.0), "{line}");
+        for subtract_uv in [false, true] {
+            let mut amplitude = amplitude(
+                graph(BUBBLE, &dummies)?,
+                &generation(subtract_uv),
+                &runtime(MOMENTA)?,
+            )?;
+            assert_eq!(at(&mut amplitude, &[K])?, Complex::new(0.0, 0.0), "{line}");
+        }
+        assert!(poles(graph(BUBBLE, &dummies)?)?.expression().is_zero());
     }
     Ok(())
 }
@@ -306,20 +313,28 @@ fn a_tree_line_beside_dummy_lines_keeps_its_propagator() -> Result<()> {
     Ok(())
 }
 
+/// The counterterm that `renormalize` gives, with the poles only.
+fn poles(graph: Graph) -> Result<RenormalizationPart> {
+    let settings = UVgenerationSettings {
+        generate_integrated: true,
+        renormalization_prescription: RenormalizationPrescriptionSettings {
+            log_divergent: ApproximationType::PolePart,
+            massive_power_divergent: ApproximationType::PolePart,
+            massless_power_divergent: ApproximationType::PolePart,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let model = graph.model.clone();
+    AmplitudeGraph::new(graph).renormalization_part(&model, &settings)
+}
+
 /// The pole of the loop is that of `1/((k^2 - 1) ((k + p)^2 - 1))`, `i/(16 pi^2 eps)`, and the
 /// counterterm its negative; that of `CHAIN` is the product of two of them. The propagator outside
 /// the loop does not enter. The numerators of dummy lines, and of vertices without another line,
 /// are factors of the graph.
 #[test]
 fn counterterm_of_loops_with_dummy_lines() -> Result<()> {
-    let settings = UVgenerationSettings {
-        generate_integrated: true,
-        renormalization_prescription: RenormalizationPrescriptionSettings {
-            log_divergent: ApproximationType::PolePart,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
     for (body, dummies, factor, loops) in [
         (BUBBLE, "", 1, 1),
         (BUBBLE, ACROSS, 1, 1),
@@ -340,9 +355,7 @@ fn counterterm_of_loops_with_dummy_lines() -> Result<()> {
         (CHAIN, "d [num=5]; a -> d [id=6 is_dummy=true];", 5, 2),
         (CHAIN, LONE_VERTEX, 5, 2),
     ] {
-        let graph = graph(body, dummies)?;
-        let model = graph.model.clone();
-        let found = AmplitudeGraph::new(graph).renormalization_part(&model, &settings)?;
+        let found = poles(graph(body, dummies)?)?;
         let pole = parse!("-1i/(16*pi^2)") / Atom::var(GS.dim_epsilon);
         let expected = pole.pow(loops) * Atom::num(factor);
         assert!(
@@ -350,6 +363,109 @@ fn counterterm_of_loops_with_dummy_lines() -> Result<()> {
             "{body} {dummies}: {}",
             found.expression()
         );
+    }
+    Ok(())
+}
+
+/// The inner loop of `CONE` has a numerator that vanishes after its indices are summed. The vertex
+/// `e` shares an index with the rest of the graph. All counterterms are zero.
+#[test]
+fn counterterm_of_a_vanishing_loop_with_an_index_outside() -> Result<()> {
+    let product = |index: u8| format!("Q(4,spenso::mink(4,{index}))*Q(0,spenso::mink(4,{index}))");
+    let zero = format!("id=4 num=\"{}-{}\"", product(21), product(22));
+    let body = CONE.replace("id=4", &zero);
+    let p = "num=\"Q(0,spenso::mink(4,11))\"";
+    for outside in [
+        "".to_owned(),
+        format!("a [{p}]; e [{p}];"),
+        format!("c [{p}]; e [{p}];"),
+    ] {
+        let found = poles(graph(&body, &outside)?)?;
+        assert!(
+            found.expression().is_zero(),
+            "{outside}: {}",
+            found.expression()
+        );
+    }
+    Ok(())
+}
+
+/// Three loops in a chain of tree lines, without the integrals of the counterterms. A vertex of the
+/// first loop and the vertex `e` share an index of color, which gives a factor 3, or a Lorentz index.
+#[test]
+fn disjoint_loops_with_an_index_outside() -> Result<()> {
+    let body = "ext -> a [id=0]; f -> ext [id=1]; a -> b [id=2 lmb_id=0]; b -> a [id=3];
+        b -> c [id=4]; c -> d [id=5 lmb_id=1]; d -> c [id=6];
+        d -> g [id=7]; g -> f [id=8 lmb_id=2]; f -> g [id=9];";
+    let color = |lower: u8, upper: u8| {
+        format!("num=\"spenso::g(spenso::dind(spenso::cof(3,{lower})),spenso::cof(3,{upper}))\"")
+    };
+    let p = "num=\"Q(0,spenso::mink(4,11))\"";
+    let mut settings = generation(true);
+    settings.uv.generate_integrated = false;
+    let value = |outside: &str| {
+        let graph = graph(body, outside)?;
+        let mut amplitude = amplitude(graph, &settings, &runtime(MOMENTA)?)?;
+        at(&mut amplitude, &[K, L, [0.3, 0.1, 0.2]])
+    };
+    let without = value("")?;
+    for (outside, factor) in [
+        (
+            format!("a [{}]; e [{}];", color(11, 12), color(12, 11)),
+            3.0,
+        ),
+        (format!("a [{p}]; e [{p}];"), ENERGY.powi(2)),
+    ] {
+        let expected = Complex::new(factor * without.re, factor * without.im);
+        assert_close(value(&outside)?, expected, 1e-10, &outside);
+    }
+    Ok(())
+}
+
+/// The degree of divergence of a loop counts its own numerators, and the masses at its boundary are
+/// those of the external lines.
+#[test]
+fn a_loop_is_classified_without_its_surroundings() -> Result<()> {
+    let square = "num=\"Q(2,spenso::mink(4,1))*Q(2,spenso::mink(4,1))\"";
+    let massless = BUBBLE
+        .replace("id=0", "id=0 particle=scalar_0")
+        .replace("id=1", "id=1 particle=scalar_0");
+    for outside in [
+        "",
+        ACROSS,
+        ON_ONE_VERTEX,
+        TO_ANOTHER_VERTEX,
+        &format!("e [{square}];"),
+    ] {
+        let graph = graph(&massless, outside)?;
+        let mut bubble: SuBitGraph = graph.empty_subgraph();
+        bubble.add(graph[&EdgeIndex(2)].1);
+        bubble.add(graph[&EdgeIndex(3)].1);
+        assert_eq!(graph.compute_dod(&bubble), 0, "{outside}");
+        let massive = graph.has_massive_boundary_external(&bubble, &graph.model);
+        assert!(!massive, "{outside}");
+    }
+    Ok(())
+}
+
+/// The table of the tropical sampler depends on the lines of the integral only.
+#[test]
+fn tropical_sampling_without_dummy_lines() -> Result<()> {
+    let mut settings = generation(false);
+    let tropical = &mut settings.tropical_subgraph_table;
+    tropical.disable_tropical_generation = false;
+    let table = |body: &str, momenta: &str, dummies: &str| {
+        let amplitude = amplitude(graph(body, dummies)?, &settings, &runtime(momenta)?)?;
+        let sampler = amplitude.graphs[0].derived_data.tropical_sampler.as_ref();
+        Ok::<_, color_eyre::Report>(format!("{:?}", sampler.expect("a tropical sampler")))
+    };
+    for (body, momenta, dummies) in [
+        (SUNRISE, "[]", "a -> b [id=3 is_dummy=true];"),
+        (SUNRISE, "[]", "a -> a [id=3 is_dummy=true];"),
+        (CONE, CONE_MOMENTA, "b -> c [id=6 is_dummy=true];"),
+    ] {
+        let without = table(body, momenta, "")?;
+        assert_eq!(table(body, momenta, dummies)?, without, "{dummies}");
     }
     Ok(())
 }
