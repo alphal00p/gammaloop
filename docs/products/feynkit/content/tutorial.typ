@@ -898,8 +898,9 @@ diagram's momentum basis and physical cuts. An invalid graph fails the whole imp
 In a DOT numerator, `Q(0,cind(0))` selects the time component of edge 0's
 momentum. FeynKit resolves `Q` to `gammalooprs::Q` and `cind` to
 `spenso::cind`. Parameters and couplings from the diagram's model, along with
-the spacetime dimension `dim` (`gammalooprs::dim`) and color count `Nc`
-(`spenso::Nc`), also have short names. For example, with the Standard Model
+the spacetime dimension `dim` (`gammalooprs::dim`), its hatted part `dim_hat`
+(`gammalooprs::dim_hat`) and color count `Nc` (`spenso::Nc`), also have short names.
+For example, with the Standard Model
 loaded, `num="GC_11*Q(0,cind(0))"` uses the model coupling `UFO::GC_11`.
 Use an explicit namespace such as `example::GC_11` to supply your own symbol
 with the same name. Diagram JSON expressions use the same notation.
@@ -908,7 +909,7 @@ Recognized function heads cover graph momenta and propagators (`Q`, `Q3`, `K`,
 `P`, `denom`), external wavefunctions (`u`, `ubar`, `v`, `vbar`, `ϵ`, `ϵbar`),
 attachment indices (`edge`, `vertex`, `hedge`), Spenso tensor, slot, and
 representation constructors (`g`, `dot`, `chain`, `trace`, `♭`, `δ`, `aind`,
-`uind`, `dind`, `sind`, `open_index`, `index_scope`, `cind`, `find`,
+`uind`, `dind`, `sind`, `open_index`, `index_scope`, `cind`, `find`, `slice`,
 `mink`, `lor`, `euc`, `bis`, `spf`, `cof`, `coad`), Dirac and Lorentz heads
 (`gamma`, `gammaconj`, `gammaadj`, `gamma0`, `gamma5`, `projp`, `projm`,
 `charge_conjugation`, `sigma`, `epsilon`), and color heads (`t`, `f`, `d`,

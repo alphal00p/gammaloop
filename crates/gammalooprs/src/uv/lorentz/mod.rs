@@ -51,6 +51,7 @@ use std::fmt;
 
 use bincode_trait_derive::{Decode, Encode};
 use eyre::Result;
+use feynkit_graph::symbols::lorentz_spaces;
 use idenso::dirac::{AGS, BmhvSpaces, GammaScheme, GammaSimplifySettings};
 use idenso::tensor::SymbolicTensor;
 use linnet::half_edge::NodeIndex;
@@ -401,7 +402,7 @@ impl LorentzCtx {
     /// The BMHV spaces of GammaLoop: full dimension `d` and hatted dimension `dh`.
     #[cfg(test)]
     pub(crate) fn bmhv_spaces() -> BmhvSpaces {
-        bmhv::spaces()
+        lorentz_spaces()
     }
 
     /// Resolve the algebra of `subgraph`, inspecting its original propagator
@@ -494,7 +495,7 @@ impl LorentzCtx {
             }),
             UvLorentzScheme::Bmhv => {
                 bmhv::admit(graph, subgraph, first, sources.len(), chiral_propagator)
-                    .map(|()| Self::BmhvAxial(bmhv::spaces()))
+                    .map(|()| Self::BmhvAxial(lorentz_spaces()))
                     .map_err(|reason| LorentzError::UnsupportedBmhvInsertion {
                         subgraph: subgraph.string_label(),
                         graph: graph.name.clone(),

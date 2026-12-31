@@ -8,6 +8,7 @@ use idenso::representations::{Bispinor, ColorAdjoint, ColorFundamental, SpinFund
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::dimension::DIMENSION_SYMBOLS;
 use spenso::structure::representation::{Euclidean, LibraryRep, Lorentz, Minkowski};
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -58,6 +59,7 @@ static HEADS: LazyLock<HashMap<String, Symbol>> = LazyLock::new(|| {
         AIND_SYMBOLS.scope,
         AIND_SYMBOLS.cind,
         AIND_SYMBOLS.find,
+        DIMENSION_SYMBOLS.slice,
         LibraryRep::from(Minkowski {}).symbol(),
         LibraryRep::from(Lorentz {}).symbol(),
         LibraryRep::from(Euclidean {}).symbol(),
@@ -115,7 +117,7 @@ fn leaves_chain_body(head: &str) -> bool {
 
 /// Parse graph input using canonical graph and tensor heads in function position.
 /// Bare scalars can name parameters and couplings of the supplied model, or the
-/// standard constants `dim` and `Nc`. Inside `chain` and `trace` bodies, bare `in`
+/// standard constants `dim`, `dim_hat` and `Nc`. Inside `chain` and `trace` bodies, bare `in`
 /// and `out` resolve to Spenso's chain placeholders unless shadowed by `local_scalars`.
 /// Qualified names, Symbolica built-ins (including one-argument Euler `gamma(z)`), and
 /// the caller's namespace for unknown symbols retain their ordinary Symbolica
@@ -221,6 +223,8 @@ pub fn parse_expression_in_scope(
                     *name = parameter.get_name().into();
                 } else if name.as_str() == symbols::dimension().get_stripped_name() {
                     *name = symbols::dimension().get_name().into();
+                } else if name.as_str() == symbols::hat_dimension().get_stripped_name() {
+                    *name = symbols::hat_dimension().get_name().into();
                 } else if name.as_str() == CS.nc.get_stripped_name() {
                     *name = CS.nc.get_name().into();
                 }
@@ -258,6 +262,13 @@ mod tests {
         let expected = Atom::parse(reference, "local", ParseSettings::default()).unwrap();
         let parsed = parse_expression(source, "local", None).unwrap();
         assert_eq!(parsed, expected);
+        let hatted = symbols::lorentz_spaces()
+            .hat_rep()
+            .to_symbolic([Atom::num(1)]);
+        assert_eq!(
+            parse_expression("mink(slice(dim,4,dim_hat),1)", "local", None).unwrap(),
+            hatted
+        );
         assert_eq!(
             parse_expression("Q3(0,cind(1))", "local", None).unwrap(),
             kinematics_symbols::momentum().call((0, AIND_SYMBOLS.cind.call(1)))
@@ -442,6 +453,7 @@ mod tests {
             "projp",
             "sigma",
             "sind",
+            "slice",
             "spf",
             "t",
             "trace",
