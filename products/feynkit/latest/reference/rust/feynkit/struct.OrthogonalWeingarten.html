@@ -23,7 +23,8 @@ pairs (rank 20) are accepted. Keep mixed high-rank projectors symbolic:
 at fixed positive integer dimension <code>d &lt; pair_count</code>, the labeled
 metric basis is redundant and this constructor returns
 <a href="enum.WeingartenError.html#variant.SingularDimension" title="variant feynkit::WeingartenError::SingularDimension"><code>WeingartenError::SingularDimension</code></a>. The all-equal isotropic formula
-does not require this inverse.</p>
+does not require this inverse. A fixed dimension <code>d &lt;= 0</code> is not
+admissible and returns <a href="enum.WeingartenError.html#variant.NonPositiveDimension" title="variant feynkit::WeingartenError::NonPositiveDimension"><code>WeingartenError::NonPositiveDimension</code></a>.</p>
 <h5 id="examples-1"><a class="doc-anchor" href="#examples-1">§</a>Examples</h5>
 <div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>feynkit_tensor::OrthogonalWeingarten;
 <span class="kw">use </span>symbolica::parse;

@@ -1377,7 +1377,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Lorentz dimension as a Symbolica integer or symbol.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> assert hep.Kinematics(S(\"D\")).dimension == S(\"D\")"
+                  "body": "Lorentz dimension as a Symbolica integer, symbol or composite expression.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> assert hep.Kinematics(S(\"D\")).dimension == S(\"D\")"
                 },
                 "signature": "def dimension(self) -> Expression:",
                 "default": null,
@@ -1443,7 +1443,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Start with no scalar-product assumptions in the chosen dimension.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> kin = hep.Kinematics()\n>>> dimensional = hep.Kinematics(S(\"D\"))\n\nParameters\n----------\ndimension : Expression | None\n    Integer or symbolic Lorentz dimension; defaults to four.\nmomenta : list[Expression] | None\n    Momentum names used in linear combinations with scalar coefficients."
+                  "body": "Start with no scalar-product assumptions in the chosen dimension.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> kin = hep.Kinematics()\n>>> dimensional = hep.Kinematics(S(\"D\"))\n\nParameters\n----------\ndimension : Expression | None\n    Integer, symbolic or composite Lorentz dimension, such as\n    ``4 - 2*eps``; defaults to four.\nmomenta : list[Expression] | None\n    Momentum names used in linear combinations with scalar coefficients."
                 },
                 "signature": "def __new__(cls, dimension: Optional[Expression] = None, *, momenta: Optional[Sequence[Expression]] = None) -> Kinematics:",
                 "default": null,
@@ -1453,7 +1453,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Integer or symbolic Lorentz dimension; defaults to four."
+                      "body": "Integer, symbolic or composite Lorentz dimension, such as ``4 - 2*eps``; defaults to four."
                     },
                     "signature": "Optional[Expression]",
                     "default": "None",
@@ -1798,7 +1798,7 @@
             "source": {
               "identifier": "hepkit-kinematics::KinematicsError",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1329,
+              "line": 1330,
               "column": 1
             }
           },
@@ -2000,7 +2000,7 @@
             "source": {
               "identifier": "hepkit-kinematics::Rotation",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1345,
+              "line": 1346,
               "column": 1
             }
           },
@@ -2449,7 +2449,7 @@
             "source": {
               "identifier": "hepkit-kinematics::ThreeMomentum",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1471,
+              "line": 1472,
               "column": 1
             }
           },
@@ -2558,7 +2558,7 @@
             "source": {
               "identifier": "hepkit-kinematics::Wavefunction",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1822,
+              "line": 1823,
               "column": 1
             }
           },
@@ -2613,7 +2613,7 @@
             "source": {
               "identifier": "hepkit-kinematics::Axis",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1913,
+              "line": 1914,
               "column": 1
             }
           },
@@ -2668,7 +2668,7 @@
             "source": {
               "identifier": "hepkit-kinematics::JetAlgorithm",
               "file": "docs/api/python/hepkit-kinematics.pyi",
-              "line": 1928,
+              "line": 1929,
               "column": 1
             }
           }

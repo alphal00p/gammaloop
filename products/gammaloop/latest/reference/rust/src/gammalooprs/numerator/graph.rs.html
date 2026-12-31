@@ -351,83 +351,81 @@
 <a href=#350 id=350 data-nosnippet>350</a>            .unwrap();
 <a href=#351 id=351 data-nosnippet>351</a>        <span class="macro">println!</span>(<span class="string">"{}"</span>, net.dot_pretty());
 <a href=#352 id=352 data-nosnippet>352</a>
-<a href=#353 id=353 data-nosnippet>353</a>        <span class="kw">let </span>cooking = CookSettings::indices()
-<a href=#354 id=354 data-nosnippet>354</a>            .with_mode(CookMode::ReversibleEncoding)
-<a href=#355 id=355 data-nosnippet>355</a>            .with_representation_payloads(<span class="bool-val">true</span>, <span class="bool-val">true</span>);
-<a href=#356 id=356 data-nosnippet>356</a>        <span class="kw">let </span>source =
-<a href=#357 id=357 data-nosnippet>357</a>            SymbolicTensor::infer_indexed(cooking.try_cook(expr.as_view()).unwrap()).unwrap();
-<a href=#358 id=358 data-nosnippet>358</a>        <span class="kw">let _ </span>= source
-<a href=#359 id=359 data-nosnippet>359</a>            .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
-<a href=#360 id=360 data-nosnippet>360</a>                gamma: <span class="prelude-val">Some</span>(GammaSimplifySettings::default()),
-<a href=#361 id=361 data-nosnippet>361</a>                epsilon: <span class="bool-val">true</span>,
-<a href=#362 id=362 data-nosnippet>362</a>                ..Default::default()
-<a href=#363 id=363 data-nosnippet>363</a>            })
-<a href=#364 id=364 data-nosnippet>364</a>            .unwrap()
-<a href=#365 id=365 data-nosnippet>365</a>            .contract(idenso::tensor::ContractSettings {
-<a href=#366 id=366 data-nosnippet>366</a>                collect_chains: <span class="bool-val">false</span>,
-<a href=#367 id=367 data-nosnippet>367</a>                collect_traces: <span class="bool-val">false</span>,
-<a href=#368 id=368 data-nosnippet>368</a>                ..Default::default()
-<a href=#369 id=369 data-nosnippet>369</a>            })
-<a href=#370 id=370 data-nosnippet>370</a>            .unwrap();
-<a href=#371 id=371 data-nosnippet>371</a>    }
-<a href=#372 id=372 data-nosnippet>372</a>    <span class="attr">#[test]
-<a href=#373 id=373 data-nosnippet>373</a>    </span><span class="kw">fn </span>user_numerator_tree_fixtures_match_ufo_tree_algebra() {
-<a href=#374 id=374 data-nosnippet>374</a>        test_initialise().unwrap();
-<a href=#375 id=375 data-nosnippet>375</a>        <span class="kw">let </span><span class="kw-2">mut </span>model = <span class="kw">crate</span>::utils::load_generic_model(<span class="string">"sm"</span>);
-<a href=#376 id=376 data-nosnippet>376</a>        <span class="kw">let </span><span class="kw-2">mut </span>parameters = <span class="kw">crate</span>::model::InputParamCard::from_str(
-<a href=#377 id=377 data-nosnippet>377</a>            <span class="macro">include_str!</span>(<span class="string">"../../../../assets/models/json/sm/restrict_light_quarks_massless.json"</span>)
-<a href=#378 id=378 data-nosnippet>378</a>                .to_owned(),
-<a href=#379 id=379 data-nosnippet>379</a>            <span class="string">"json"</span>,
-<a href=#380 id=380 data-nosnippet>380</a>        )
-<a href=#381 id=381 data-nosnippet>381</a>        .unwrap();
-<a href=#382 id=382 data-nosnippet>382</a>        model.simplify(<span class="kw-2">&amp;mut </span>parameters).unwrap();
-<a href=#383 id=383 data-nosnippet>383</a>        <span class="kw">let </span><span class="kw-2">mut </span>expected = <span class="prelude-val">None</span>;
-<a href=#384 id=384 data-nosnippet>384</a>        <span class="kw">for </span>source <span class="kw">in </span>[
-<a href=#385 id=385 data-nosnippet>385</a>            <span class="macro">include_str!</span>(<span class="string">"../../../../tests/resources/graphs/qqx_aaa_tree_unprocessed.dot"</span>),
-<a href=#386 id=386 data-nosnippet>386</a>            <span class="macro">include_str!</span>(
-<a href=#387 id=387 data-nosnippet>387</a>                <span class="string">"../../../../tests/resources/graphs/qqx_aaa_tree_user_numerator_unprocessed.dot"
-<a href=#388 id=388 data-nosnippet>388</a>            </span>),
-<a href=#389 id=389 data-nosnippet>389</a>            <span class="macro">include_str!</span>(<span class="string">"../../../../tests/resources/graphs/qqx_aaa_tree_user_numerator.dot"</span>),
-<a href=#390 id=390 data-nosnippet>390</a>            <span class="macro">include_str!</span>(<span class="string">"../../../../tests/resources/graphs/trees/qqx_aaa.dot"</span>),
-<a href=#391 id=391 data-nosnippet>391</a>        ] {
-<a href=#392 id=392 data-nosnippet>392</a>            <span class="kw">let </span>graph = Graph::from_dot(source, <span class="kw-2">&amp;</span>model).unwrap().remove(<span class="number">0</span>);
-<a href=#393 id=393 data-nosnippet>393</a>            <span class="kw">let </span>numerator = graph
-<a href=#394 id=394 data-nosnippet>394</a>                .numerator(<span class="kw-2">&amp;</span>graph.full_filter(), <span class="kw-2">&amp;</span>graph.empty_subgraph())
-<a href=#395 id=395 data-nosnippet>395</a>                .unwrap();
-<a href=#396 id=396 data-nosnippet>396</a>            <span class="kw">let </span>prefactor = graph.global_numerator().unwrap();
-<a href=#397 id=397 data-nosnippet>397</a>            <span class="kw">let </span>numerator = numerator
-<a href=#398 id=398 data-nosnippet>398</a>                .state
-<a href=#399 id=399 data-nosnippet>399</a>                .expr
-<a href=#400 id=400 data-nosnippet>400</a>                .try_mul(<span class="kw-2">&amp;</span>prefactor)
-<a href=#401 id=401 data-nosnippet>401</a>                .unwrap()
-<a href=#402 id=402 data-nosnippet>402</a>                .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
-<a href=#403 id=403 data-nosnippet>403</a>                    color: <span class="prelude-val">Some</span>(idenso::color::ColorSimplifySettings::default()),
-<a href=#404 id=404 data-nosnippet>404</a>                    ..Default::default()
-<a href=#405 id=405 data-nosnippet>405</a>                })
-<a href=#406 id=406 data-nosnippet>406</a>                .unwrap()
-<a href=#407 id=407 data-nosnippet>407</a>                .into_expression();
-<a href=#408 id=408 data-nosnippet>408</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(expected) = <span class="kw-2">&amp;</span>expected {
-<a href=#409 id=409 data-nosnippet>409</a>                <span class="macro">assert_eq!</span>(
-<a href=#410 id=410 data-nosnippet>410</a>                    <span class="kw-2">&amp;</span>numerator, expected,
-<a href=#411 id=411 data-nosnippet>411</a>                    <span class="string">"manual tree must include both UFO propagator phases"
-<a href=#412 id=412 data-nosnippet>412</a>                </span>);
-<a href=#413 id=413 data-nosnippet>413</a>            } <span class="kw">else </span>{
-<a href=#414 id=414 data-nosnippet>414</a>                expected = <span class="prelude-val">Some</span>(numerator);
-<a href=#415 id=415 data-nosnippet>415</a>            }
-<a href=#416 id=416 data-nosnippet>416</a>        }
-<a href=#417 id=417 data-nosnippet>417</a>    }
-<a href=#418 id=418 data-nosnippet>418</a>
-<a href=#419 id=419 data-nosnippet>419</a>    <span class="attr">#[test]
-<a href=#420 id=420 data-nosnippet>420</a>    </span><span class="kw">fn </span>user_pentabox_numerator_closes_all_external_indices() {
-<a href=#421 id=421 data-nosnippet>421</a>        test_initialise().unwrap();
-<a href=#422 id=422 data-nosnippet>422</a>        <span class="kw">let </span>model = <span class="kw">crate</span>::utils::load_generic_model(<span class="string">"sm"</span>);
-<a href=#423 id=423 data-nosnippet>423</a>        <span class="kw">let </span>graph = Graph::from_dot(
-<a href=#424 id=424 data-nosnippet>424</a>            <span class="macro">include_str!</span>(<span class="string">"../../../../tests/resources/graphs/qqx_aaa_pentabox_user_numerator.dot"</span>),
-<a href=#425 id=425 data-nosnippet>425</a>            <span class="kw-2">&amp;</span>model,
-<a href=#426 id=426 data-nosnippet>426</a>        )
-<a href=#427 id=427 data-nosnippet>427</a>        .unwrap()
-<a href=#428 id=428 data-nosnippet>428</a>        .remove(<span class="number">0</span>);
-<a href=#429 id=429 data-nosnippet>429</a>        graph.validate_full_numerator_tensor_network().unwrap();
-<a href=#430 id=430 data-nosnippet>430</a>    }
-<a href=#431 id=431 data-nosnippet>431</a>}
+<a href=#353 id=353 data-nosnippet>353</a>        <span class="kw">let </span>cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+<a href=#354 id=354 data-nosnippet>354</a>        <span class="kw">let </span>source =
+<a href=#355 id=355 data-nosnippet>355</a>            SymbolicTensor::infer_indexed(cooking.try_cook(expr.as_view()).unwrap()).unwrap();
+<a href=#356 id=356 data-nosnippet>356</a>        <span class="kw">let _ </span>= source
+<a href=#357 id=357 data-nosnippet>357</a>            .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
+<a href=#358 id=358 data-nosnippet>358</a>                gamma: <span class="prelude-val">Some</span>(GammaSimplifySettings::default()),
+<a href=#359 id=359 data-nosnippet>359</a>                epsilon: <span class="bool-val">true</span>,
+<a href=#360 id=360 data-nosnippet>360</a>                ..Default::default()
+<a href=#361 id=361 data-nosnippet>361</a>            })
+<a href=#362 id=362 data-nosnippet>362</a>            .unwrap()
+<a href=#363 id=363 data-nosnippet>363</a>            .contract(idenso::tensor::ContractSettings {
+<a href=#364 id=364 data-nosnippet>364</a>                collect_chains: <span class="bool-val">false</span>,
+<a href=#365 id=365 data-nosnippet>365</a>                collect_traces: <span class="bool-val">false</span>,
+<a href=#366 id=366 data-nosnippet>366</a>                ..Default::default()
+<a href=#367 id=367 data-nosnippet>367</a>            })
+<a href=#368 id=368 data-nosnippet>368</a>            .unwrap();
+<a href=#369 id=369 data-nosnippet>369</a>    }
+<a href=#370 id=370 data-nosnippet>370</a>    <span class="attr">#[test]
+<a href=#371 id=371 data-nosnippet>371</a>    </span><span class="kw">fn </span>user_numerator_tree_fixtures_match_ufo_tree_algebra() {
+<a href=#372 id=372 data-nosnippet>372</a>        test_initialise().unwrap();
+<a href=#373 id=373 data-nosnippet>373</a>        <span class="kw">let </span><span class="kw-2">mut </span>model = <span class="kw">crate</span>::utils::load_generic_model(<span class="string">"sm"</span>);
+<a href=#374 id=374 data-nosnippet>374</a>        <span class="kw">let </span><span class="kw-2">mut </span>parameters = <span class="kw">crate</span>::model::InputParamCard::from_str(
+<a href=#375 id=375 data-nosnippet>375</a>            <span class="macro">include_str!</span>(<span class="string">"../../../../assets/models/json/sm/restrict_light_quarks_massless.json"</span>)
+<a href=#376 id=376 data-nosnippet>376</a>                .to_owned(),
+<a href=#377 id=377 data-nosnippet>377</a>            <span class="string">"json"</span>,
+<a href=#378 id=378 data-nosnippet>378</a>        )
+<a href=#379 id=379 data-nosnippet>379</a>        .unwrap();
+<a href=#380 id=380 data-nosnippet>380</a>        model.simplify(<span class="kw-2">&amp;mut </span>parameters).unwrap();
+<a href=#381 id=381 data-nosnippet>381</a>        <span class="kw">let </span><span class="kw-2">mut </span>expected = <span class="prelude-val">None</span>;
+<a href=#382 id=382 data-nosnippet>382</a>        <span class="kw">for </span>source <span class="kw">in </span>[
+<a href=#383 id=383 data-nosnippet>383</a>            <span class="macro">include_str!</span>(<span class="string">"../../../../tests/resources/graphs/qqx_aaa_tree_unprocessed.dot"</span>),
+<a href=#384 id=384 data-nosnippet>384</a>            <span class="macro">include_str!</span>(
+<a href=#385 id=385 data-nosnippet>385</a>                <span class="string">"../../../../tests/resources/graphs/qqx_aaa_tree_user_numerator_unprocessed.dot"
+<a href=#386 id=386 data-nosnippet>386</a>            </span>),
+<a href=#387 id=387 data-nosnippet>387</a>            <span class="macro">include_str!</span>(<span class="string">"../../../../tests/resources/graphs/qqx_aaa_tree_user_numerator.dot"</span>),
+<a href=#388 id=388 data-nosnippet>388</a>            <span class="macro">include_str!</span>(<span class="string">"../../../../tests/resources/graphs/trees/qqx_aaa.dot"</span>),
+<a href=#389 id=389 data-nosnippet>389</a>        ] {
+<a href=#390 id=390 data-nosnippet>390</a>            <span class="kw">let </span>graph = Graph::from_dot(source, <span class="kw-2">&amp;</span>model).unwrap().remove(<span class="number">0</span>);
+<a href=#391 id=391 data-nosnippet>391</a>            <span class="kw">let </span>numerator = graph
+<a href=#392 id=392 data-nosnippet>392</a>                .numerator(<span class="kw-2">&amp;</span>graph.full_filter(), <span class="kw-2">&amp;</span>graph.empty_subgraph())
+<a href=#393 id=393 data-nosnippet>393</a>                .unwrap();
+<a href=#394 id=394 data-nosnippet>394</a>            <span class="kw">let </span>prefactor = graph.global_numerator().unwrap();
+<a href=#395 id=395 data-nosnippet>395</a>            <span class="kw">let </span>numerator = numerator
+<a href=#396 id=396 data-nosnippet>396</a>                .state
+<a href=#397 id=397 data-nosnippet>397</a>                .expr
+<a href=#398 id=398 data-nosnippet>398</a>                .try_mul(<span class="kw-2">&amp;</span>prefactor)
+<a href=#399 id=399 data-nosnippet>399</a>                .unwrap()
+<a href=#400 id=400 data-nosnippet>400</a>                .simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
+<a href=#401 id=401 data-nosnippet>401</a>                    color: <span class="prelude-val">Some</span>(idenso::color::ColorSimplifySettings::default()),
+<a href=#402 id=402 data-nosnippet>402</a>                    ..Default::default()
+<a href=#403 id=403 data-nosnippet>403</a>                })
+<a href=#404 id=404 data-nosnippet>404</a>                .unwrap()
+<a href=#405 id=405 data-nosnippet>405</a>                .into_expression();
+<a href=#406 id=406 data-nosnippet>406</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(expected) = <span class="kw-2">&amp;</span>expected {
+<a href=#407 id=407 data-nosnippet>407</a>                <span class="macro">assert_eq!</span>(
+<a href=#408 id=408 data-nosnippet>408</a>                    <span class="kw-2">&amp;</span>numerator, expected,
+<a href=#409 id=409 data-nosnippet>409</a>                    <span class="string">"manual tree must include both UFO propagator phases"
+<a href=#410 id=410 data-nosnippet>410</a>                </span>);
+<a href=#411 id=411 data-nosnippet>411</a>            } <span class="kw">else </span>{
+<a href=#412 id=412 data-nosnippet>412</a>                expected = <span class="prelude-val">Some</span>(numerator);
+<a href=#413 id=413 data-nosnippet>413</a>            }
+<a href=#414 id=414 data-nosnippet>414</a>        }
+<a href=#415 id=415 data-nosnippet>415</a>    }
+<a href=#416 id=416 data-nosnippet>416</a>
+<a href=#417 id=417 data-nosnippet>417</a>    <span class="attr">#[test]
+<a href=#418 id=418 data-nosnippet>418</a>    </span><span class="kw">fn </span>user_pentabox_numerator_closes_all_external_indices() {
+<a href=#419 id=419 data-nosnippet>419</a>        test_initialise().unwrap();
+<a href=#420 id=420 data-nosnippet>420</a>        <span class="kw">let </span>model = <span class="kw">crate</span>::utils::load_generic_model(<span class="string">"sm"</span>);
+<a href=#421 id=421 data-nosnippet>421</a>        <span class="kw">let </span>graph = Graph::from_dot(
+<a href=#422 id=422 data-nosnippet>422</a>            <span class="macro">include_str!</span>(<span class="string">"../../../../tests/resources/graphs/qqx_aaa_pentabox_user_numerator.dot"</span>),
+<a href=#423 id=423 data-nosnippet>423</a>            <span class="kw-2">&amp;</span>model,
+<a href=#424 id=424 data-nosnippet>424</a>        )
+<a href=#425 id=425 data-nosnippet>425</a>        .unwrap()
+<a href=#426 id=426 data-nosnippet>426</a>        .remove(<span class="number">0</span>);
+<a href=#427 id=427 data-nosnippet>427</a>        graph.validate_full_numerator_tensor_network().unwrap();
+<a href=#428 id=428 data-nosnippet>428</a>    }
+<a href=#429 id=429 data-nosnippet>429</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

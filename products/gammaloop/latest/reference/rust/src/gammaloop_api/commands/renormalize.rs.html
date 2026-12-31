@@ -118,84 +118,82 @@
 <a href=#117 id=117 data-nosnippet>117</a>        <span class="kw">for </span>(index, graph_term) <span class="kw">in </span>amplitude.graphs.iter_mut().enumerate() {
 <a href=#118 id=118 data-nosnippet>118</a>            <span class="kw">let </span>part = graph_term.renormalization_part(<span class="kw-2">&amp;</span>state.model, <span class="kw-2">&amp;</span>settings)<span class="question-mark">?</span>;
 <a href=#119 id=119 data-nosnippet>119</a>
-<a href=#120 id=120 data-nosnippet>120</a>            <span class="kw">let </span>cooking = CookSettings::indices()
-<a href=#121 id=121 data-nosnippet>121</a>                .with_mode(CookMode::ReversibleEncoding)
-<a href=#122 id=122 data-nosnippet>122</a>                .with_representation_payloads(<span class="bool-val">true</span>, <span class="bool-val">true</span>);
-<a href=#123 id=123 data-nosnippet>123</a>            <span class="kw">let </span>simplified = part
-<a href=#124 id=124 data-nosnippet>124</a>                .cooked_tensor()<span class="question-mark">?
-<a href=#125 id=125 data-nosnippet>125</a>                </span>.simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
-<a href=#126 id=126 data-nosnippet>126</a>                    color: <span class="prelude-val">Some</span>(ColorSimplifySettings::default()),
-<a href=#127 id=127 data-nosnippet>127</a>                    ..Default::default()
-<a href=#128 id=128 data-nosnippet>128</a>                })<span class="question-mark">?
-<a href=#129 id=129 data-nosnippet>129</a>                </span>.contract(idenso::tensor::ContractSettings {
-<a href=#130 id=130 data-nosnippet>130</a>                    collect_chains: <span class="bool-val">false</span>,
-<a href=#131 id=131 data-nosnippet>131</a>                    collect_traces: <span class="bool-val">false</span>,
-<a href=#132 id=132 data-nosnippet>132</a>                    ..Default::default()
-<a href=#133 id=133 data-nosnippet>133</a>                })<span class="question-mark">?
-<a href=#134 id=134 data-nosnippet>134</a>                </span>.to_dots()<span class="question-mark">?</span>;
-<a href=#135 id=135 data-nosnippet>135</a>            <span class="kw">let </span>simplified = cooking.uncook(simplified.expression().as_view());
-<a href=#136 id=136 data-nosnippet>136</a>            <span class="kw">let </span><span class="kw-2">mut </span>part = state
-<a href=#137 id=137 data-nosnippet>137</a>                .model
-<a href=#138 id=138 data-nosnippet>138</a>                .apply_parameter_replacement_rules(<span class="kw-2">&amp;</span>state.model.expand_couplings(<span class="kw-2">&amp;</span>simplified))
-<a href=#139 id=139 data-nosnippet>139</a>                .collect_factors();
-<a href=#140 id=140 data-nosnippet>140</a>
-<a href=#141 id=141 data-nosnippet>141</a>            <span class="kw">if </span><span class="self">self</span>.align_to_rqft {
-<a href=#142 id=142 data-nosnippet>142</a>                part = (part
-<a href=#143 id=143 data-nosnippet>143</a>                    .replace(<span class="macro">color_idx!</span>(<span class="number">2</span>, <span class="macro">cof!</span>(<span class="number">3</span>)))
-<a href=#144 id=144 data-nosnippet>144</a>                    .with(Atom::num((<span class="number">1</span>, <span class="number">2</span>)))
-<a href=#145 id=145 data-nosnippet>145</a>                    .replace(CS.nc)
-<a href=#146 id=146 data-nosnippet>146</a>                    .with(<span class="macro">color_cas!</span>(<span class="number">2</span>, <span class="macro">coad!</span>(<span class="number">8</span>)))
-<a href=#147 id=147 data-nosnippet>147</a>                    .replace(<span class="macro">parse!</span>(<span class="string">"UFO::aS"</span>))
-<a href=#148 id=148 data-nosnippet>148</a>                    .with(<span class="macro">parse!</span>(<span class="string">"gs"</span>).pow(<span class="number">2</span>) / (Atom::var(Symbol::PI) * <span class="number">4</span>))
-<a href=#149 id=149 data-nosnippet>149</a>                    / <span class="number">8</span>)
-<a href=#150 id=150 data-nosnippet>150</a>                .expand_num()
-<a href=#151 id=151 data-nosnippet>151</a>            }
-<a href=#152 id=152 data-nosnippet>152</a>
-<a href=#153 id=153 data-nosnippet>153</a>            <span class="kw">let </span>(expr_to_print, clipped) = clip_expr(<span class="kw-2">&amp;</span>part, <span class="self">self</span>.print_namespaces);
-<a href=#154 id=154 data-nosnippet>154</a>            <span class="kw">if </span>clipped {
-<a href=#155 id=155 data-nosnippet>155</a>                <span class="macro">info!</span>(
-<a href=#156 id=156 data-nosnippet>156</a>                    <span class="string">"Renormalization part for graph '{}' (clipped):\n{}"</span>,
-<a href=#157 id=157 data-nosnippet>157</a>                    graph_term.graph.name, expr_to_print
-<a href=#158 id=158 data-nosnippet>158</a>                );
-<a href=#159 id=159 data-nosnippet>159</a>            } <span class="kw">else </span>{
-<a href=#160 id=160 data-nosnippet>160</a>                <span class="macro">info!</span>(
-<a href=#161 id=161 data-nosnippet>161</a>                    <span class="string">"Renormalization part for graph '{}':\n{}"</span>,
-<a href=#162 id=162 data-nosnippet>162</a>                    graph_term.graph.name, expr_to_print
-<a href=#163 id=163 data-nosnippet>163</a>                );
-<a href=#164 id=164 data-nosnippet>164</a>            }
-<a href=#165 id=165 data-nosnippet>165</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(dir) = <span class="kw-2">&amp;</span>output_dir {
-<a href=#166 id=166 data-nosnippet>166</a>                <span class="kw">let </span>sanitized_name = graph_term
-<a href=#167 id=167 data-nosnippet>167</a>                    .graph
-<a href=#168 id=168 data-nosnippet>168</a>                    .name
-<a href=#169 id=169 data-nosnippet>169</a>                    .chars()
-<a href=#170 id=170 data-nosnippet>170</a>                    .map(|c| <span class="kw">if </span>c.is_ascii_alphanumeric() { c } <span class="kw">else </span>{ <span class="string">'_' </span>})
-<a href=#171 id=171 data-nosnippet>171</a>                    .collect::&lt;String&gt;();
-<a href=#172 id=172 data-nosnippet>172</a>                <span class="kw">let </span>file_name = <span class="macro">format!</span>(<span class="string">"{:03}_{}.txt"</span>, index + <span class="number">1</span>, sanitized_name);
-<a href=#173 id=173 data-nosnippet>173</a>                <span class="kw">let </span>typst_name = <span class="macro">format!</span>(<span class="string">"{:03}_{}.typ"</span>, index + <span class="number">1</span>, sanitized_name);
-<a href=#174 id=174 data-nosnippet>174</a>                <span class="kw">let </span><span class="kw-2">mut </span>path = File::create(dir.join(file_name))<span class="question-mark">?</span>;
-<a href=#175 id=175 data-nosnippet>175</a>                <span class="macro">write!</span>(path, <span class="string">"{}"</span>, part.render().file())<span class="question-mark">?</span>;
-<a href=#176 id=176 data-nosnippet>176</a>                <span class="kw">let </span><span class="kw-2">mut </span>path = File::create(dir.join(typst_name))<span class="question-mark">?</span>;
-<a href=#177 id=177 data-nosnippet>177</a>                <span class="macro">write!</span>(
-<a href=#178 id=178 data-nosnippet>178</a>                    path,
-<a href=#179 id=179 data-nosnippet>179</a>                    <span class="string">"$ {} $"</span>,
-<a href=#180 id=180 data-nosnippet>180</a>                    part.render().with(<span class="kw-2">&amp;</span>SpensoPrintSettings::typst_options())
-<a href=#181 id=181 data-nosnippet>181</a>                )<span class="question-mark">?</span>;
-<a href=#182 id=182 data-nosnippet>182</a>            }
-<a href=#183 id=183 data-nosnippet>183</a>            renormalization_part.push(part);
-<a href=#184 id=184 data-nosnippet>184</a>        }
-<a href=#185 id=185 data-nosnippet>185</a>
-<a href=#186 id=186 data-nosnippet>186</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(dir) = <span class="kw-2">&amp;</span>output_dir {
-<a href=#187 id=187 data-nosnippet>187</a>            <span class="macro">info!</span>(
-<a href=#188 id=188 data-nosnippet>188</a>                <span class="string">"Saved renormalization part per graph for process {} in directory: {}"</span>,
-<a href=#189 id=189 data-nosnippet>189</a>                state.process_list.processes[process_id]
-<a href=#190 id=190 data-nosnippet>190</a>                    .definition
-<a href=#191 id=191 data-nosnippet>191</a>                    .folder_name
-<a href=#192 id=192 data-nosnippet>192</a>                    .green(),
-<a href=#193 id=193 data-nosnippet>193</a>                dir.display()
-<a href=#194 id=194 data-nosnippet>194</a>            );
-<a href=#195 id=195 data-nosnippet>195</a>        }
-<a href=#196 id=196 data-nosnippet>196</a>
-<a href=#197 id=197 data-nosnippet>197</a>        <span class="prelude-val">Ok</span>(renormalization_part)
-<a href=#198 id=198 data-nosnippet>198</a>    }
-<a href=#199 id=199 data-nosnippet>199</a>}
+<a href=#120 id=120 data-nosnippet>120</a>            <span class="kw">let </span>cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+<a href=#121 id=121 data-nosnippet>121</a>            <span class="kw">let </span>simplified = part
+<a href=#122 id=122 data-nosnippet>122</a>                .cooked_tensor()<span class="question-mark">?
+<a href=#123 id=123 data-nosnippet>123</a>                </span>.simplify_algebra(<span class="kw-2">&amp;</span>idenso::tensor::AlgebraSettings {
+<a href=#124 id=124 data-nosnippet>124</a>                    color: <span class="prelude-val">Some</span>(ColorSimplifySettings::default()),
+<a href=#125 id=125 data-nosnippet>125</a>                    ..Default::default()
+<a href=#126 id=126 data-nosnippet>126</a>                })<span class="question-mark">?
+<a href=#127 id=127 data-nosnippet>127</a>                </span>.contract(idenso::tensor::ContractSettings {
+<a href=#128 id=128 data-nosnippet>128</a>                    collect_chains: <span class="bool-val">false</span>,
+<a href=#129 id=129 data-nosnippet>129</a>                    collect_traces: <span class="bool-val">false</span>,
+<a href=#130 id=130 data-nosnippet>130</a>                    ..Default::default()
+<a href=#131 id=131 data-nosnippet>131</a>                })<span class="question-mark">?
+<a href=#132 id=132 data-nosnippet>132</a>                </span>.to_dots()<span class="question-mark">?</span>;
+<a href=#133 id=133 data-nosnippet>133</a>            <span class="kw">let </span>simplified = cooking.uncook(simplified.expression().as_view());
+<a href=#134 id=134 data-nosnippet>134</a>            <span class="kw">let </span><span class="kw-2">mut </span>part = state
+<a href=#135 id=135 data-nosnippet>135</a>                .model
+<a href=#136 id=136 data-nosnippet>136</a>                .apply_parameter_replacement_rules(<span class="kw-2">&amp;</span>state.model.expand_couplings(<span class="kw-2">&amp;</span>simplified))
+<a href=#137 id=137 data-nosnippet>137</a>                .collect_factors();
+<a href=#138 id=138 data-nosnippet>138</a>
+<a href=#139 id=139 data-nosnippet>139</a>            <span class="kw">if </span><span class="self">self</span>.align_to_rqft {
+<a href=#140 id=140 data-nosnippet>140</a>                part = (part
+<a href=#141 id=141 data-nosnippet>141</a>                    .replace(<span class="macro">color_idx!</span>(<span class="number">2</span>, <span class="macro">cof!</span>(<span class="number">3</span>)))
+<a href=#142 id=142 data-nosnippet>142</a>                    .with(Atom::num((<span class="number">1</span>, <span class="number">2</span>)))
+<a href=#143 id=143 data-nosnippet>143</a>                    .replace(CS.nc)
+<a href=#144 id=144 data-nosnippet>144</a>                    .with(<span class="macro">color_cas!</span>(<span class="number">2</span>, <span class="macro">coad!</span>(<span class="number">8</span>)))
+<a href=#145 id=145 data-nosnippet>145</a>                    .replace(<span class="macro">parse!</span>(<span class="string">"UFO::aS"</span>))
+<a href=#146 id=146 data-nosnippet>146</a>                    .with(<span class="macro">parse!</span>(<span class="string">"gs"</span>).pow(<span class="number">2</span>) / (Atom::var(Symbol::PI) * <span class="number">4</span>))
+<a href=#147 id=147 data-nosnippet>147</a>                    / <span class="number">8</span>)
+<a href=#148 id=148 data-nosnippet>148</a>                .expand_num()
+<a href=#149 id=149 data-nosnippet>149</a>            }
+<a href=#150 id=150 data-nosnippet>150</a>
+<a href=#151 id=151 data-nosnippet>151</a>            <span class="kw">let </span>(expr_to_print, clipped) = clip_expr(<span class="kw-2">&amp;</span>part, <span class="self">self</span>.print_namespaces);
+<a href=#152 id=152 data-nosnippet>152</a>            <span class="kw">if </span>clipped {
+<a href=#153 id=153 data-nosnippet>153</a>                <span class="macro">info!</span>(
+<a href=#154 id=154 data-nosnippet>154</a>                    <span class="string">"Renormalization part for graph '{}' (clipped):\n{}"</span>,
+<a href=#155 id=155 data-nosnippet>155</a>                    graph_term.graph.name, expr_to_print
+<a href=#156 id=156 data-nosnippet>156</a>                );
+<a href=#157 id=157 data-nosnippet>157</a>            } <span class="kw">else </span>{
+<a href=#158 id=158 data-nosnippet>158</a>                <span class="macro">info!</span>(
+<a href=#159 id=159 data-nosnippet>159</a>                    <span class="string">"Renormalization part for graph '{}':\n{}"</span>,
+<a href=#160 id=160 data-nosnippet>160</a>                    graph_term.graph.name, expr_to_print
+<a href=#161 id=161 data-nosnippet>161</a>                );
+<a href=#162 id=162 data-nosnippet>162</a>            }
+<a href=#163 id=163 data-nosnippet>163</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(dir) = <span class="kw-2">&amp;</span>output_dir {
+<a href=#164 id=164 data-nosnippet>164</a>                <span class="kw">let </span>sanitized_name = graph_term
+<a href=#165 id=165 data-nosnippet>165</a>                    .graph
+<a href=#166 id=166 data-nosnippet>166</a>                    .name
+<a href=#167 id=167 data-nosnippet>167</a>                    .chars()
+<a href=#168 id=168 data-nosnippet>168</a>                    .map(|c| <span class="kw">if </span>c.is_ascii_alphanumeric() { c } <span class="kw">else </span>{ <span class="string">'_' </span>})
+<a href=#169 id=169 data-nosnippet>169</a>                    .collect::&lt;String&gt;();
+<a href=#170 id=170 data-nosnippet>170</a>                <span class="kw">let </span>file_name = <span class="macro">format!</span>(<span class="string">"{:03}_{}.txt"</span>, index + <span class="number">1</span>, sanitized_name);
+<a href=#171 id=171 data-nosnippet>171</a>                <span class="kw">let </span>typst_name = <span class="macro">format!</span>(<span class="string">"{:03}_{}.typ"</span>, index + <span class="number">1</span>, sanitized_name);
+<a href=#172 id=172 data-nosnippet>172</a>                <span class="kw">let </span><span class="kw-2">mut </span>path = File::create(dir.join(file_name))<span class="question-mark">?</span>;
+<a href=#173 id=173 data-nosnippet>173</a>                <span class="macro">write!</span>(path, <span class="string">"{}"</span>, part.render().file())<span class="question-mark">?</span>;
+<a href=#174 id=174 data-nosnippet>174</a>                <span class="kw">let </span><span class="kw-2">mut </span>path = File::create(dir.join(typst_name))<span class="question-mark">?</span>;
+<a href=#175 id=175 data-nosnippet>175</a>                <span class="macro">write!</span>(
+<a href=#176 id=176 data-nosnippet>176</a>                    path,
+<a href=#177 id=177 data-nosnippet>177</a>                    <span class="string">"$ {} $"</span>,
+<a href=#178 id=178 data-nosnippet>178</a>                    part.render().with(<span class="kw-2">&amp;</span>SpensoPrintSettings::typst_options())
+<a href=#179 id=179 data-nosnippet>179</a>                )<span class="question-mark">?</span>;
+<a href=#180 id=180 data-nosnippet>180</a>            }
+<a href=#181 id=181 data-nosnippet>181</a>            renormalization_part.push(part);
+<a href=#182 id=182 data-nosnippet>182</a>        }
+<a href=#183 id=183 data-nosnippet>183</a>
+<a href=#184 id=184 data-nosnippet>184</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(dir) = <span class="kw-2">&amp;</span>output_dir {
+<a href=#185 id=185 data-nosnippet>185</a>            <span class="macro">info!</span>(
+<a href=#186 id=186 data-nosnippet>186</a>                <span class="string">"Saved renormalization part per graph for process {} in directory: {}"</span>,
+<a href=#187 id=187 data-nosnippet>187</a>                state.process_list.processes[process_id]
+<a href=#188 id=188 data-nosnippet>188</a>                    .definition
+<a href=#189 id=189 data-nosnippet>189</a>                    .folder_name
+<a href=#190 id=190 data-nosnippet>190</a>                    .green(),
+<a href=#191 id=191 data-nosnippet>191</a>                dir.display()
+<a href=#192 id=192 data-nosnippet>192</a>            );
+<a href=#193 id=193 data-nosnippet>193</a>        }
+<a href=#194 id=194 data-nosnippet>194</a>
+<a href=#195 id=195 data-nosnippet>195</a>        <span class="prelude-val">Ok</span>(renormalization_part)
+<a href=#196 id=196 data-nosnippet>196</a>    }
+<a href=#197 id=197 data-nosnippet>197</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

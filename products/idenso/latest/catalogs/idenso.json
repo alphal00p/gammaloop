@@ -185,7 +185,7 @@
             "source": {
               "identifier": "idenso::cook::CookSettings",
               "file": "crates/idenso/src/cook.rs",
-              "line": 310,
+              "line": 295,
               "column": 1
             }
           },
@@ -306,7 +306,7 @@
             "source": {
               "identifier": "idenso::cook::Cookable",
               "file": "crates/idenso/src/cook.rs",
-              "line": 900,
+              "line": 711,
               "column": 1
             }
           },

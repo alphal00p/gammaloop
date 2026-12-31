@@ -21,9 +21,11 @@ physical legs. The remaining operators are built by <a href="struct.Amplitude.ht
 <a href="struct.Amplitude.html#method.try_terms" title="method feynkit::Amplitude::try_terms"><code>Self::try_terms</code></a>, and the methods that read the complete amplitude.</p>
 <h5 id="errors"><a class="doc-anchor" href="#errors">§</a>Errors</h5>
 <p>Rejects an empty collection, a first diagram without a valid operator, and any
-diagram which is sewn, selection-only, from another model, or has other external
-states. Failures specific to the operator of a later diagram, such as incompatible
-tensor ports, are reported when that term is read.</p>
+diagram which is sewn, selection-only, from another model, has other external
+states, or has a barred or hatted index outside its projector; see
+<a href="struct.FeynmanDiagram.html#method.refuse_split_indices" title="method feynkit::FeynmanDiagram::refuse_split_indices"><code>FeynmanDiagram::refuse_split_indices</code></a>. Failures specific to the operator of a
+later diagram, such as incompatible tensor ports or a barred or hatted index in the
+definition of a coupling, are reported when that term is read.</p>
 <h5 id="example"><a class="doc-anchor" href="#example">§</a>Example</h5>
 <div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>feynkit_amplitude::{Amplitude, AmplitudeOptions};
 <span class="kw">use </span>feynkit_graph::FeynmanDiagram;

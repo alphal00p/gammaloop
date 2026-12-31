@@ -5889,7 +5889,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Replace four-dimensional Minkowski index spaces by a supplied dimension.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community.tensor import TensorExpression\n>>> gamma = TensorExpression.dirac_gamma(4).with_lorentz_dimension(S(\"D\"))\n>>> gamma.shape[:2]\n(4, 4)\n\nParameters\n----------\ndimension : int, Expression, or str\n    New Lorentz dimension, such as a symbol D. An Expression must be\n    a single symbol.\n\nReturns\n-------\nTensorExpression\n    Updated explicit slots and compact representation arguments.\n\nNotes\n-----\nSpinor and color dimensions, scalar coefficients, and Minkowski spaces\nwith dimensions other than four are unchanged. Apply this before performing\ncontractions that have already replaced four-dimensional traces by numbers."
+                  "body": "Replace four-dimensional Minkowski index spaces by a supplied dimension.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community.tensor import TensorExpression\n>>> gamma = TensorExpression.dirac_gamma(4).with_lorentz_dimension(S(\"D\"))\n>>> gamma.shape[:2]\n(4, 4)\n\nParameters\n----------\ndimension : int, Expression, or str\n    New Lorentz dimension, such as a symbol D or the native composite\n    dimension 4 - 2*eps. An Expression must be a valid Spenso dimension.\n\nReturns\n-------\nTensorExpression\n    Updated explicit slots and compact representation arguments.\n\nNotes\n-----\nSpinor and color dimensions, scalar coefficients, and Minkowski spaces\nwith dimensions other than four are unchanged. Apply this before performing\ncontractions that have already replaced four-dimensional traces by numbers."
                 },
                 "signature": "def with_lorentz_dimension(self, dimension: int | Expression | str) -> TensorExpression:",
                 "default": null,
@@ -5899,7 +5899,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "New Lorentz dimension, such as a symbol D. An Expression must be a single symbol."
+                      "body": "New Lorentz dimension, such as a symbol D or the native composite dimension 4 - 2*eps. An Expression must be a valid Spenso dimension."
                     },
                     "signature": "int | Expression | str",
                     "default": null,

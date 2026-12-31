@@ -143,7 +143,7 @@
             "source": {
               "identifier": "vakint::Vakint",
               "file": "crates/vakint/src/lib.rs",
-              "line": 2383,
+              "line": 2384,
               "column": 1
             }
           },
@@ -352,7 +352,7 @@
             "source": {
               "identifier": "vakint::VakintSettings",
               "file": "crates/vakint/src/lib.rs",
-              "line": 2103,
+              "line": 2104,
               "column": 1
             }
           },
@@ -396,7 +396,7 @@
             "source": {
               "identifier": "vakint::VakintExpression",
               "file": "crates/vakint/src/lib.rs",
-              "line": 4008,
+              "line": 4036,
               "column": 1
             }
           },
@@ -440,7 +440,7 @@
             "source": {
               "identifier": "vakint::EvaluationOrder",
               "file": "crates/vakint/src/lib.rs",
-              "line": 1953,
+              "line": 1954,
               "column": 1
             }
           },
@@ -504,7 +504,7 @@
             "source": {
               "identifier": "vakint::VakintExpression::canonicalize",
               "file": "crates/vakint/src/lib.rs",
-              "line": 4059,
+              "line": 4087,
               "column": 1
             }
           },
@@ -561,7 +561,7 @@
             "source": {
               "identifier": "vakint::VakintExpression::tensor_reduce",
               "file": "crates/vakint/src/lib.rs",
-              "line": 4081,
+              "line": 4109,
               "column": 1
             }
           },
@@ -618,7 +618,7 @@
             "source": {
               "identifier": "vakint::VakintExpression::evaluate_integral",
               "file": "crates/vakint/src/lib.rs",
-              "line": 4098,
+              "line": 4126,
               "column": 1
             }
           },
@@ -662,7 +662,7 @@
             "source": {
               "identifier": "vakint::NumericalEvaluationResult",
               "file": "crates/vakint/src/lib.rs",
-              "line": 4182,
+              "line": 4210,
               "column": 1
             }
           }

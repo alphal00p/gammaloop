@@ -19,10 +19,10 @@ selects the massless completeness relation and its state count.</p>
 <span class="kw">let </span>z = model.particle_by_pdg(<span class="number">23</span>)<span class="question-mark">?</span>;
 <span class="comment">// In four dimensions a massless Z boson averages over two states instead of three.
 </span><span class="kw">let </span>massive = SpinSum::new(z, <span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>.averaged(<span class="bool-val">true</span>);
-<span class="macro">assert_eq!</span>(massive.averaging_factor(), Atom::num(<span class="number">1</span>) / Atom::num(<span class="number">3</span>));
+<span class="macro">assert_eq!</span>(massive.averaging_factor()<span class="question-mark">?</span>, Atom::num(<span class="number">1</span>) / Atom::num(<span class="number">3</span>));
 <span class="kw">let </span>massless = SpinSum::new(z, <span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>.with_mass(<span class="macro">parse!</span>(<span class="string">"UFO::ZERO"</span>))<span class="question-mark">?</span>.averaged(<span class="bool-val">true</span>);
 <span class="macro">assert!</span>(massless.is_massless());
-<span class="macro">assert_eq!</span>(massless.averaging_factor(), Atom::num(<span class="number">1</span>) / Atom::num(<span class="number">2</span>));
+<span class="macro">assert_eq!</span>(massless.averaging_factor()<span class="question-mark">?</span>, Atom::num(<span class="number">1</span>) / Atom::num(<span class="number">2</span>));
 <span class="comment">// A dimension already chosen must still admit the massless states.
 </span><span class="kw">let </span>two = SpinSum::new(z, <span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>.with_dimension(<span class="kw-2">&amp;</span>Atom::num(<span class="number">2</span>))<span class="question-mark">?</span>;
 <span class="macro">assert!</span>(two.with_mass(Atom::Zero).is_err());</code></pre></div><h5 id="errors"><a class="doc-anchor" href="#errors">§</a>Errors</h5>
@@ -35,7 +35,8 @@ mass chosen with <a href="struct.SpinSum.html#method.with_mass" title="method fe
 <p>Dirac spinor slots retain dimension four. Vector state counts become
 <code>D - 2</code> for massless particles and <code>D - 1</code> for massive particles.</p>
 </div></details><details class="toggle method-toggle" open><summary><section id="method.averaged" class="method"><h4 class="code-header">pub fn <a href="#method.averaged" class="fn">averaged</a>(self, average: <a class="primitive" href="https://doc.rust-lang.org/1.98.1/std/primitive.bool.html">bool</a>) -&gt; <a class="struct" href="struct.SpinSum.html" title="struct feynkit::SpinSum">SpinSum</a></h4></section></summary><div class="docblock"><p>Divide by the number of physical states in the chosen dimension.
-Dirac fermions retain two states and scalars one.</p>
+Dirac fermions retain two states and scalars one. The states of a vector are not
+counted in a subspace <code>slice(D, offset, length)</code>: an average over them is refused.</p>
 </div></details><details class="toggle method-toggle" open><summary><section id="method.covariant" class="method"><h4 class="code-header">pub fn <a href="#method.covariant" class="fn">covariant</a>(self, covariant: <a class="primitive" href="https://doc.rust-lang.org/1.98.1/std/primitive.bool.html">bool</a>) -&gt; <a class="struct" href="struct.SpinSum.html" title="struct feynkit::SpinSum">SpinSum</a></h4></section></summary><div class="docblock"><p>Use <code>-g</code> for vector sums, including massive vectors in Feynman gauge.</p>
 </div></details><details class="toggle method-toggle" open><summary><section id="method.expression" class="method"><h4 class="code-header">pub fn <a href="#method.expression" class="fn">expression</a>(
     &amp;self,
@@ -52,7 +53,10 @@ vector selects one physical state, with <code>p.s = 0</code> and <code>s.s = -1<
 by the caller. It uses <code>(slash(p) +/- m)(1 + gamma5 slash(s))/2</code> for
 particles and antiparticles alike, requires four Lorentz dimensions, and
 cannot be combined with averaging.</p>
-</div></details><section id="method.averaging_factor" class="method"><h4 class="code-header">pub fn <a href="#method.averaging_factor" class="fn">averaging_factor</a>(&amp;self) -&gt; Atom</h4></section><details class="toggle method-toggle" open><summary><section id="method.apply" class="method"><h4 class="code-header">pub fn <a href="#method.apply" class="fn">apply</a>(
+</div></details><details class="toggle method-toggle" open><summary><section id="method.averaging_factor" class="method"><h4 class="code-header">pub fn <a href="#method.averaging_factor" class="fn">averaging_factor</a>(&amp;self) -&gt; <a class="enum" href="https://doc.rust-lang.org/1.98.1/core/result/enum.Result.html" title="enum core::result::Result">Result</a>&lt;Atom, <a class="enum" href="enum.SpinSumError.html" title="enum feynkit::SpinSumError">SpinSumError</a>&gt;</h4></section></summary><div class="docblock"><p>The factor of the average: one over the number of states, or one without an average.</p>
+<h5 id="errors-1"><a class="doc-anchor" href="#errors-1">§</a>Errors</h5>
+<p>Returns <a href="enum.SpinSumError.html#variant.SubspaceAverage" title="variant feynkit::SpinSumError::SubspaceAverage"><code>SpinSumError::SubspaceAverage</code></a> for the average over a vector in a subspace.</p>
+</div></details><details class="toggle method-toggle" open><summary><section id="method.apply" class="method"><h4 class="code-header">pub fn <a href="#method.apply" class="fn">apply</a>(
     &amp;self,
     expression: &amp;Atom,
     momentum: &amp;Atom,
