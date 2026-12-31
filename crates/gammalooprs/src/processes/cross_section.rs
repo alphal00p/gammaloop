@@ -1290,7 +1290,7 @@ impl CrossSection {
             .find(|(pair, _, data)| pair.is_paired() && data.data.is_dummy)
         {
             return Err(eyre!(
-                "graph '{}' has a dummy line between two vertices (edge {edge}), which cross sections do not support",
+                "graph '{}' has a paired dummy line (edge {edge}), which cross sections do not support",
                 supergraph.name
             ));
         }

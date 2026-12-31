@@ -556,18 +556,16 @@ fn phase_quenching_does_not_connect_loops_by_a_dummy_line() -> Result<()> {
 }
 
 #[test]
-fn cross_sections_refuse_a_dummy_line_between_two_vertices() -> Result<()> {
+fn cross_sections_refuse_a_paired_dummy_line() -> Result<()> {
     let body = "ext -> a [id=0 is_cut=0]; b -> ext [id=1 is_cut=0];
         a -> b [id=2 lmb_id=0]; b -> a [id=3];";
     CrossSection::from_graph_list("without".to_owned(), vec![graph(body, "")?])?;
-    let graph = graph(body, ACROSS)?;
-    let error = CrossSection::from_graph_list("with".to_owned(), vec![graph])
-        .err()
-        .expect("a dummy line between two vertices")
-        .to_string();
-    assert!(
-        error.contains("a dummy line between two vertices"),
-        "{error}"
-    );
+    for dummy in [ACROSS, ON_ONE_VERTEX] {
+        let error = CrossSection::from_graph_list("with".to_owned(), vec![graph(body, dummy)?])
+            .err()
+            .expect("a paired dummy line")
+            .to_string();
+        assert!(error.contains("a paired dummy line"), "{error}");
+    }
     Ok(())
 }

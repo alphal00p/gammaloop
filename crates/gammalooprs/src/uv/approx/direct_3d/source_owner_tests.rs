@@ -366,8 +366,8 @@ fn with_numbered_dummies(atom: &Atom) -> Atom {
     atom.replace_multiple(names.iter().enumerate().map(number))
 }
 
-/// Beside a dummy line, a component with two of the three loops is a part of the graph, and one with
-/// all loops is the whole graph: for a part, the operation after one on a component inside is refused.
+/// Beside a dummy line, the two-loop component uses its own contour. The three-loop component with a
+/// two-loop prefix must still be recognized as the full domain by `on_shell_source`.
 #[test]
 fn a_dummy_line_is_no_part_of_the_graph_outside_an_on_shell_component() -> Result<()> {
     test_initialise()?;
@@ -386,6 +386,7 @@ fn a_dummy_line_is_no_part_of_the_graph_outside_an_on_shell_component() -> Resul
     for all_loops in [false, true] {
         let without = counterterm("", all_loops)?;
         let with = counterterm("v_mu -> v_nu [id=10 particle=H is_dummy=true];", all_loops)?;
+        assert!(without.iter().count() > 0);
         assert_eq!(without.iter().count(), with.iter().count());
         for ((cut, without), (other_cut, with)) in without.iter().zip(with.iter()) {
             assert!(!without.is_zero());
