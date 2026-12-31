@@ -631,6 +631,16 @@ pub enum DiagramError {
     UvPowerCounting(String),
     #[error(transparent)]
     Model(#[from] ModelError),
+    /// See [`FeynmanDiagram::validate_denominators`].
+    #[error(
+        "edge {edge} of diagram '{diagram}' is written over P^2 - M^2, and its line in the model file is not recognised as this: {source}. If the mass is zero, state it as `ZERO` or set it to zero with a restriction card"
+    )]
+    Denominator {
+        diagram: String,
+        edge: usize,
+        #[source]
+        source: Box<ModelError>,
+    },
     #[error("vertex {vertex} is outside a diagram with {vertices} vertices")]
     UnknownVertex { vertex: usize, vertices: usize },
     #[error("edge {edge} is outside a diagram with {edges} edges")]
@@ -5955,6 +5965,121 @@ mod tests {
                 .unwrap(),
             logarithmic
         );
+    }
+
+    /// Without a numerator of the caller, the expansion takes the one that belongs over the
+    /// denominator of the model file.
+    #[test]
+    fn uv_expansion_needs_the_power_of_a_line_with_another_denominator() {
+        let bubble = |denominator: Option<&str>| {
+            let mut model = serde_json::from_str::<serde_json::Value>(PHI3).unwrap();
+            match denominator {
+                Some(denominator) => model["propagators"][0]["denominator"] = denominator.into(),
+                None => model["propagators"] = serde_json::json!([]),
+            }
+            one_loop_in(Arc::new(Model::from_json(&model.to_string()).unwrap()))
+        };
+        let mass = Atom::var(symbol!("feynkit_graph::test_mUV"));
+        let expand = |bubble: &FeynmanDiagram, numerator: Option<&Atom>, power: Option<isize>| {
+            let region = bubble.internal_subgraph();
+            let lines = bubble.graph.iter_edges_of(&region);
+            let powers = lines
+                .filter_map(|(_, edge, _)| Some((EdgeId(edge.0), power?)))
+                .collect();
+            bubble.uv_expansion_of(&region, &mass, 6, numerator, &powers)
+        };
+        let standard = one_loop();
+        for (denominator, reason) in [
+            (
+                Some("(P^2-M^2)^2"),
+                "propagator 'phi_prop' for the line of particle 'phi' has the denominator",
+            ),
+            (
+                None,
+                "neither particle 'phi' nor its antiparticle has a propagator",
+            ),
+        ] {
+            let other = bubble(denominator);
+            let error = expand(&other, None, None).unwrap_err().to_string();
+            assert!(error.contains(reason), "{error}");
+            // the denominator is stated
+            assert_eq!(
+                expand(&other, None, Some(2)).unwrap(),
+                expand(&standard, None, Some(2)).unwrap()
+            );
+            // the numerator is the one of the caller
+            assert_eq!(
+                expand(&other, Some(&Atom::one()), None).unwrap(),
+                expand(&standard, None, None).unwrap()
+            );
+        }
+    }
+
+    /// All half-edges at a vertex hold one half of a line to another vertex. It enters neither the
+    /// numerator nor the denominator of this region. A sewn external line has no denominator.
+    #[test]
+    fn uv_expansion_does_not_ask_half_lines_and_external_lines() {
+        let mass = Atom::var(symbol!("feynkit_graph::test_mUV"));
+        for bridge in ["P^2-M^2", "(P^2-M^2)^2"] {
+            let mut model = serde_json::from_str::<serde_json::Value>(PHI3).unwrap();
+            let mut chi = model["particles"][0].clone();
+            chi["pdg_code"] = 35.into();
+            for name in ["name", "antiname", "texname", "antitexname"] {
+                chi[name] = "chi".into();
+            }
+            model["particles"].as_array_mut().unwrap().push(chi);
+            model["propagators"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!(
+                    {"name": "chi_prop", "particle": "chi", "numerator": "1", "denominator": bridge}
+                ));
+            model["vertex_rules"][0]["particles"][2] = "chi".into();
+            let model = Arc::new(Model::from_json(&model.to_string()).unwrap());
+            let dot = r#"digraph two_tadpoles {
+                a -> a [id=0, particle="phi"];
+                a -> b [id=1, particle="chi"];
+                b -> b [id=2, particle="phi"];
+            }"#;
+            let forward = r#"digraph forward {
+                ext [style=invis];
+                ext -> a [id=0, particle="chi", is_cut=0];
+                a -> b [id=1, particle="phi"];
+                a -> b [id=2, particle="phi"];
+                b -> ext [id=3, particle="chi", is_cut=0];
+            }"#;
+            let forward = FeynmanDiagram::from_dot(model.clone(), forward).unwrap();
+            let [all, internal] = [forward.graph.full_filter(), forward.internal_subgraph()];
+            assert_eq!((all.n_included(), internal.n_included()), (6, 4));
+            let [all, internal] = [all, internal].map(|region| {
+                (forward.uv_expansion_of(&region, &mass, 4, None, &BTreeMap::new())).unwrap()
+            });
+            assert_ne!(internal, Atom::Zero, "{bridge}");
+            assert_eq!(all, internal, "{bridge}");
+            let diagram = FeynmanDiagram::from_dot(model, dot).unwrap();
+            let expand = |region: &SuBitGraph| {
+                diagram.uv_expansion_of(region, &mass, 4, None, &BTreeMap::new())
+            };
+            let pair = diagram.graph[&EdgeIndex(0)].1;
+            let HedgePair::Paired { source, .. } = pair else {
+                panic!("{pair:?}");
+            };
+            let mut line = diagram.graph.empty_subgraph::<SuBitGraph>();
+            line.add(pair);
+            let mut vertex = diagram.graph.empty_subgraph::<SuBitGraph>();
+            for half in diagram.graph.iter_crown(diagram.graph.node_id(source)) {
+                vertex.add(half);
+            }
+            assert_eq!((line.n_included(), vertex.n_included()), (2, 3));
+            assert_ne!(expand(&line).unwrap(), Atom::Zero, "{bridge}");
+            assert_eq!(expand(&vertex).unwrap(), expand(&line).unwrap(), "{bridge}");
+            let whole = expand(&diagram.internal_subgraph());
+            assert_eq!(whole.is_ok(), bridge == "P^2-M^2", "{bridge}");
+            if let Err(error) = whole {
+                let start = "edge 1 of diagram 'two_tadpoles' is written over P^2 - M^2";
+                assert!(error.to_string().starts_with(start), "{error}");
+            }
+        }
     }
 
     #[test]

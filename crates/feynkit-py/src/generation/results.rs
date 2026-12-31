@@ -1580,6 +1580,10 @@ impl PyFeynmanDiagramSet {
     /// diagram's operator are checked immediately; remaining diagrams' symbolic
     /// terms are constructed lazily when indexed, rendered, or summed via
     /// ``terms``, ``expression``, or ``squared``.
+    /// Every line has the denominator ``P^2 - M^2``; the term ``i M Gamma`` of its particle in
+    /// the model file is not used. The term of a diagram is refused if the model file gives an
+    /// internal line any other denominator, or no propagator while the edge has only the
+    /// generated numerator: 1, on a colored line the color identity.
     ///
     /// Examples
     /// --------

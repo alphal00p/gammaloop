@@ -33,6 +33,9 @@ impl FeynmanDiagram {
     /// zero omits a denominator and negative powers move it to the numerator.
     /// Powers do not change the selected region or its independent loop momenta.
     /// Entries outside the selected internal edges are ignored, as in `denominator_of`.
+    /// Without a supplied numerator, a line that [`Self::validate_denominators`] refuses is an error.
+    /// State its power here if its denominator in the model file is a power of `P^2 - M^2`; otherwise
+    /// supply the numerator.
     /// Projectors, overall factors and numerator prefactors are not added.
     /// Empty and tree regions return zero. This is one simultaneous UV limit,
     /// not a recursive forest subtraction or an integrated pole counterterm.
@@ -70,7 +73,8 @@ impl FeynmanDiagram {
     ///
     /// # Errors
     /// Returns invalid selections, tensor transport errors, unsupported tensor
-    /// derivatives, or errors from the scalar series expansion.
+    /// derivatives, errors from the scalar series expansion, and, without a supplied
+    /// numerator, a line that [`Self::validate_denominators`] refuses.
     pub fn uv_expansion_tensor_of(
         &self,
         subgraph: &SuBitGraph,
@@ -97,6 +101,7 @@ impl FeynmanDiagram {
         let numerator = match numerator {
             Some(numerator) => numerator,
             None => {
+                self.validate_denominators(&expansion.selected, edge_powers)?;
                 local_numerator = self.numerator_of(
                     &expansion.selected,
                     &self.graph.empty_subgraph::<SuBitGraph>(),

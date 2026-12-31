@@ -937,7 +937,10 @@ anchor = "pub struct FeynmanDiagram {"
 # attributes. Graph ownership, serialization and fingerprints are unchanged.
 # Reviewed 2026-12-30 (pending owner confirmation): ColorRepresentation comes unchanged from feynkit-amplitude, which
 # still exports it. Graph ownership, validation of a diagram and serialization are unchanged.
-digest = "ccad2018496becdf3abf56ef5e35b180b012bb3c"
+# Reviewed 2026-12-30 (pending owner confirmation): DiagramError names a line whose model denominator is not P^2 - m^2;
+# architecture-current records FeynmanDiagram::validate_denominators in routing.rs. Graph ownership, validation of a
+# diagram and serialization are unchanged.
+digest = "42d24f7f0ee1c4b8eb0145ecf1543b97bb35ef8b"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"

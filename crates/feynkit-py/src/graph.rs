@@ -4018,6 +4018,11 @@ impl PyFeynmanDiagram {
     /// Move rational propagator factors out of a prepared numerator into these
     /// powers so they receive the same auxiliary-mass expansion. Powers do not
     /// change the selected region or its loop integration measure.
+    /// Without ``numerator``, an internal line of a region with a loop is refused if its
+    /// propagator in the model file has another denominator than ``P^2 - M^2`` (the term
+    /// ``i M Gamma`` of its particle is not used), or if it has none and the edge has only
+    /// the generated numerator: 1, on a colored line the color identity. If the denominator
+    /// is a power of ``P^2 - M^2``, give this power; otherwise give ``numerator``.
     /// Empty, tree and UV-convergent regions return zero. This performs one UV
     /// limit; it does not enumerate forests or integrate the counterterm.
     ///
@@ -4068,7 +4073,14 @@ impl PyFeynmanDiagram {
                 )
                 .map_err(error::diagram)?,
             },
-            None => self.local_numerator(None)?,
+            None => {
+                // A region without a loop gives zero, whatever its lines are.
+                if self.loop_count()? > 0 {
+                    (self.inner.validate_denominators(&selected, &powers))
+                        .map_err(error::diagram)?;
+                }
+                self.local_numerator(None)?
+            }
         };
         let expanded = self
             .inner
@@ -4577,7 +4589,8 @@ impl PyFeynmanDiagram {
     /// stored local numerators; excludes external legs, projectors, and global
     /// prefactors. Vertex momenta scale together, before tensor cancellations.
     /// Zero is logarithmic, positive is power divergent, and negative is
-    /// superficially convergent. Subdivergences are not tested.
+    /// superficially convergent. Subdivergences are not tested. A line with another
+    /// denominator in the model file is counted with minus two as well.
     ///
     /// Examples
     /// --------
@@ -6604,14 +6617,15 @@ impl PyFeynmanDiagram {
 mod tests {
     use feynkit_generator::FeynmanDiagramRulesExt;
     use pyo3::Python;
-    use pyo3::prelude::PyDictMethods;
+    use pyo3::prelude::{IntoPyObject, PyAnyMethods, PyDictMethods};
 
-    use super::{DiagramSelection, PyFeynmanDiagram};
+    use super::{BTreeMap, ConvertibleToExpression, DiagramSelection, PyFeynmanDiagram};
     use crate::display::tests as display_tests;
     use feynkit_graph::FeynmanDiagram;
     use feynkit_kinematics::symbols as kinematics_symbols;
     use feynkit_model::Model;
-    use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
+    use linnet::half_edge::involution::EdgeIndex;
+    use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubSetLike};
     use pyo3::types::PyDict;
     use pyo3::types::PyModule;
     use std::ptr;
@@ -6660,6 +6674,69 @@ mod tests {
         assert!(Arc::ptr_eq(&retained, &diagram.inner));
         drop(diagram);
         retained.validate().unwrap();
+    }
+
+    /// Python builds the numerator of the diagram before the expansion, so it asks for the
+    /// denominators itself.
+    #[test]
+    fn uv_expansion_needs_the_power_of_a_line_with_another_denominator() {
+        let mut model = serde_json::to_value(Model::phi4()).unwrap();
+        model["propagators"][0]["denominator"] = "(P^2-mass^2)^2".into();
+        let model = Model::from_json(&model.to_string()).unwrap();
+        let dot = r#"digraph { a -> a [particle="phi"]; a -> a [particle="phi"]; }"#;
+        let diagram =
+            PyFeynmanDiagram::from(Arc::new(FeynmanDiagram::from_dot(model, dot).unwrap()));
+        Python::initialize();
+        Python::attach(|py| {
+            let one = 1_i64.into_pyobject(py).unwrap().into_any();
+            let expand = |numerator, powers: Option<[(usize, isize); 2]>| {
+                let mass = one.extract::<ConvertibleToExpression>().unwrap();
+                diagram.uv_expansion(py, mass, 8, numerator, powers.map(BTreeMap::from))
+            };
+            let error = expand(None, None).unwrap_err().to_string();
+            assert!(
+                error.contains(
+                    "propagator 'phi_prop' for the line of particle 'phi' has the denominator"
+                ),
+                "{error}"
+            );
+            expand(None, Some([(0, 2), (1, 2)])).unwrap();
+            expand(Some(&one), None).unwrap();
+        });
+    }
+
+    /// The expansion of a region without a loop is zero, also if one of its lines has another
+    /// denominator.
+    #[test]
+    fn uv_expansion_of_a_tree_region_is_zero_for_every_denominator() {
+        let mut model = serde_json::to_value(Model::phi3()).unwrap();
+        model["propagators"][0]["denominator"] = "(P^2-mass^2)^2".into();
+        let model = Model::from_json(&model.to_string()).unwrap();
+        let dot =
+            r#"digraph { edge [particle="phi"]; a -> a [id=0]; a -> b [id=1]; b -> b [id=2]; }"#;
+        let mut diagram =
+            PyFeynmanDiagram::from(Arc::new(FeynmanDiagram::from_dot(model, dot).unwrap()));
+        Python::initialize();
+        Python::attach(|py| {
+            let mass = || {
+                let one = 1_i64.into_pyobject(py).unwrap().into_any();
+                one.extract::<ConvertibleToExpression>().unwrap()
+            };
+            assert!(diagram.uv_expansion(py, mass(), 4, None, None).is_err());
+            let graph = diagram.inner.underlying();
+            let mut line = SuBitGraph::empty(graph.n_hedges());
+            line.add(graph[&EdgeIndex(1)].1);
+            diagram.selected_region = Some(DiagramSelection {
+                hedges: line,
+                isolated: Default::default(),
+            });
+            for result in [
+                diagram.uv_expansion(py, mass(), 4, None, None),
+                diagram.uv_counterterm(py, mass(), 4, None, None),
+            ] {
+                assert!(result.unwrap().borrow(py).structured().is_zero());
+            }
+        });
     }
 
     #[test]

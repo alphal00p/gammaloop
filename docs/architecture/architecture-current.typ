@@ -393,7 +393,10 @@ denominator and no propagator. A line of a particle is one of its
 antiparticle running backwards, so both have the later of their two forms in this list, and the
 constructor refuses a pair with two masses. Numerators of a pair are not compared.
 `Model::validate_denominator` refuses the last two forms by name,
-for a program that puts the numerator of the file over `P^2 - m^2`. A parameter, coupling,
+for a program that puts the numerator of the file over `P^2 - m^2`. `FeynmanDiagram::validate_denominators`
+asks it for the terms of an `Amplitude` and for a UV expansion that takes the numerator of the diagram
+and no power for the line. Without a propagator the numerator has to be stated: 1 and the colour
+identity, which generation writes then, do not count. A parameter, coupling,
 function or form factor cannot have the name `P` or `UFO::P`, which are reserved for the momentum
 in propagators and vertices. A propagator whose numerator is not finite once every parameter that
 is exactly zero is replaced by zero is refused.

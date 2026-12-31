@@ -13969,6 +13969,64 @@ mod tests {
         );
     }
 
+    /// On a coloured line without a propagator in the model file, generation writes the colour
+    /// identity. The user has not given this numerator, also if it comes from `num=1`.
+    #[test]
+    fn a_generated_colour_identity_does_not_state_the_numerator_of_a_line() {
+        let mut definition = serde_json::to_value(standard_model()).unwrap();
+        let lines = ["ghG", "ghG~", "b", "b~", "g"].map(serde_json::Value::from);
+        let entries = definition["propagators"].as_array_mut().unwrap();
+        entries.retain(|entry| !lines.contains(&entry["particle"]));
+        for particle in definition["particles"].as_array_mut().unwrap() {
+            if lines.contains(&particle["name"]) {
+                particle["propagator"] = json!(null);
+            }
+        }
+        let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        for particle in ["ghG", "b", "b~"] {
+            for (attributes, stated) in
+                [("", false), (r#", num="1""#, false), (r#", num="𝑖""#, true)]
+            {
+                let dot = format!(
+                    r#"digraph loop {{
+                        ext [style=invis];
+                        ext -> a [particle="g"];
+                        a -> b [particle="{particle}"{attributes}];
+                        b -> a [particle="{particle}"{attributes}];
+                        b -> ext [particle="g"];
+                    }}"#
+                );
+                let dot = DotDiagram::from_dot(Arc::clone(&model), &dot).unwrap();
+                let ruled = dot.apply_feynman_rules().unwrap();
+                // GammaLoop asks in this way.
+                let own = ruled.explicit_factors().unwrap().edges;
+                assert_eq!(own.len(), if stated { 2 } else { 0 });
+                // Without the rules, an edge has the numerator 1.
+                for diagram in [ruled, dot.diagram] {
+                    let lines = diagram.internal_subgraph();
+                    match diagram.validate_denominators(&lines, &BTreeMap::new()) {
+                        Ok(()) => assert!(stated, "{particle}{attributes}"),
+                        Err(error) => {
+                            assert!(!stated, "{particle}{attributes}: {error}");
+                            let reason =
+                                format!("neither particle '{particle}' nor its antiparticle has");
+                            assert!(error.to_string().contains(&reason), "{error}");
+                        }
+                    }
+                }
+            }
+        }
+        // Between vertices without color the 1 is not completed. It is another numerator than the
+        // generated one, but only `explicit_factors` compares the two.
+        let dot = r#"digraph { node [num=1]; A -> A [particle="g", mass=1, num=1]; }"#;
+        let dot = DotDiagram::from_dot(Arc::clone(&model), dot).unwrap();
+        let ruled = dot.apply_feynman_rules().unwrap();
+        assert_eq!(ruled.explicit_factors().unwrap().edges.len(), 1);
+        let lines = ruled.internal_subgraph();
+        let refused = ruled.validate_denominators(&lines, &BTreeMap::new());
+        assert!(refused.unwrap_err().to_string().contains("particle 'g'"));
+    }
+
     #[test]
     fn colour_completion_requires_each_endpoint_to_carry_its_own_port() {
         let model = Arc::new(standard_model());

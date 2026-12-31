@@ -348,6 +348,7 @@ impl FeynmanDiagram {
 
     /// Local superficial degree for a half-edge selection, including its
     /// boundary vertices and excluding physical external momentum carriers.
+    /// A line with another denominator in the model file is counted with minus two as well.
     pub fn superficial_degree_of_divergence_of(
         &self,
         subgraph: &linnet::half_edge::subgraph::SuBitGraph,
