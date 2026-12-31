@@ -37,6 +37,25 @@ def readme(package, version="0.1.0", prose=""):
     return f"# {package.name}\n\n```typ\n{quickstart(package, version)}```\n{prose}"
 
 
+def xmp(*titles):
+    items = "".join(
+        f'<dc:title><rdf:Alt><rdf:li xml:lang="x-default">{title}</rdf:li></rdf:Alt></dc:title>'
+        for title in titles
+    )
+    return (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        f"{items}</rdf:Description></rdf:RDF></x:xmpmeta>"
+    ).encode()
+
+
+def manual_pdf(package, version="0.1.0"):
+    """A PDF with the metadata that Typst writes for the package's manual."""
+    title = f"{package.name.capitalize()} Manual {version}"
+    return b"%PDF-1.7\n\xff\n" + xmp(title) + b"\n%%EOF\n"
+
+
 class TypstFixture:
     """A repository root holding a valid copy of every registered Typst package."""
 
@@ -79,14 +98,18 @@ class TypstFixture:
         lines += ["", "[tool.fixture]", 'version = "9.9.9"', ""]
         self.write(package.manifest_path, "\n".join(lines))
 
+    def manual(self, package, version: str) -> None:
+        self.write(package.source / package.manual_pdf, manual_pdf(package, version))
+
     def package(self, package, version: str) -> None:
         self.cargo_version(package, version)
         self.manifest(package, version)
+        self.manual(package, version)
         files = {
             "LICENSE": "MIT License\n",
             "README.md": readme(package, version),
             "src/lib.typ": "#let answer = 42\n",
-            "docs/manual.typ": "= Manual\n",
+            package.manual: "= Manual\n",
             "examples/basic.typ": '#import "../src/lib.typ": *\n',
             "tests/case.typ": "#assert(true)\n",
             "benches/run.sh": "exit 0\n",
@@ -155,6 +178,15 @@ class RegistryTests(unittest.TestCase):
         for package in PACKAGES:
             with self.subTest(package=package.name):
                 package.validate(ROOT)
+
+    def test_the_kurvst_readme_describes_its_cetz_dependency(self):
+        directory = ROOT / KURVST.source
+        self.assertIn(
+            '#import "@preview/cetz:', (directory / "src/impl.typ").read_text()
+        )
+        readme = (directory / "README.md").read_text()
+        self.assertNotIn("CeTZ is optional", readme)
+        self.assertIn("Typst fetches its CeTZ dependency automatically", readme)
 
 
 class ValidateTests(FixtureTestCase):
@@ -243,7 +275,9 @@ class ValidateTests(FixtureTestCase):
         self.assertInvalid(LINNEST, "linnest has no src/curve.typ")
 
     def test_checks_the_bundle_and_archive_sizes(self):
-        self.fixture.write(KURVST.source / "docs/manual.pdf", bytes(1000))
+        self.fixture.write(
+            KURVST.source / "docs/manual.pdf", manual_pdf(KURVST) + bytes(1000)
+        )
         files = KURVST.files(self.root / KURVST.source, KURVST.manifest(self.root))
         bundle = sum(file.size for file in files if not file.excluded)
         archive = sum(file.size for file in files)
@@ -265,6 +299,50 @@ class ValidateTests(FixtureTestCase):
         with mock.patch.object(typst_packages, "ARCHIVE_LIMIT", archive):
             self.assertInvalid(KURVST, "kurvst archive is 0.0 MiB")
 
+    def test_requires_a_manual_compiled_for_the_package_version(self):
+        self.fixture.cargo_version(KURVST, "0.1.1")
+        KURVST.sync_versions(self.root)
+        self.assertInvalid(
+            KURVST,
+            re.escape(
+                "crates/kurvst/typst/docs/manual.pdf has the title "
+                "'Kurvst Manual 0.1.0', not 'Kurvst Manual 0.1.1'; run `typst compile "
+                "--ignore-system-fonts --creation-timestamp 0 --root . "
+                "crates/kurvst/typst/docs/manual.typ`"
+            ),
+        )
+        with self.assertRaisesRegex(TypstPackageError, "Kurvst Manual 0.1.0"):
+            typst_packages.stage(
+                self.root, [KURVST], self.temporary / "packages", "preview", {}
+            )
+        self.fixture.manual(KURVST, "0.1.1")
+        KURVST.validate(self.root)
+
+    def test_requires_one_readable_manual_title(self):
+        path = KURVST.source / KURVST.manual_pdf
+        for content, message in [
+            (b"%PDF-1.7\n%%EOF\n", "must have one title in its XMP metadata"),
+            (xmp(), "must have one title in its XMP metadata"),
+            (xmp("Kurvst Manual 0.1.0", "Other"), "must have one title"),
+            (xmp("Kurvst Manual 0.1.0") + xmp("Other"), "must have one title"),
+            (xmp("Kurvst & Manual 0.1.0"), "cannot read the metadata of"),
+            (xmp("Kurvst Manual"), "has the title 'Kurvst Manual', not"),
+        ]:
+            with self.subTest(content=content):
+                self.fixture.write(path, content)
+                self.assertInvalid(KURVST, message)
+        for package in PACKAGES:
+            for name in (package.manual, package.manual_pdf):
+                with self.subTest(package=package.name, name=name):
+                    fixture = TypstFixture(
+                        self.temporary / f"{package.name}{name.suffix}"
+                    )
+                    (fixture.root / package.source / name).unlink()
+                    with self.assertRaisesRegex(
+                        TypstPackageError, f"{package.name} has no manual {name}"
+                    ):
+                        package.validate(fixture.root)
+
 
 class ReadmeTests(FixtureTestCase):
     def write(self, prose):
@@ -284,9 +362,43 @@ class ReadmeTests(FixtureTestCase):
                     '#import "@preview/kurvst:0.1.0"',
                 )
 
+    def test_requires_a_quickstart_that_imports_the_package(self):
+        line = '#import "@preview/kurvst:0.1.0": *'
+        text = '"text"'
+        for code, imports in [
+            (f"// {line}", False),
+            (f"/* {line} */", False),
+            (f"/* outer /* inner */\n{line}\n*/", False),
+            (f"/* unterminated\n{line}", False),
+            (f"#let x = 1 // {text} {line}", False),
+            (f"`{line}`", False),
+            (f"````typ\n```\n{line}\n````", False),
+            (line, True),
+            (f"// A comment.\n{line} // Another.", True),
+            (f"/* outer /* inner */ */\n{line}", True),
+            (f'#let x = "/* text \\" //"\n{line}', True),
+            (f"See https://example.test/*\n{line}", True),
+            (f"\\`{line}", True),
+        ]:
+            with self.subTest(code=code):
+                self.assertEqual(line in typst_packages.typst_code(code), imports)
+                self.fixture.write(
+                    KURVST.source / "README.md", f"`````typ\n{code}\n`````\n"
+                )
+                if imports:
+                    KURVST.validate(self.root)
+                else:
+                    self.assertInvalid(KURVST, "README.md must show a Typst code block")
+
     def test_accepts_links_that_the_archive_resolves(self):
         # The manifest excludes docs and examples from the bundle only.
-        for name in ["docs/showcase.png", "manual.pdf", "docs/a (b).pdf"]:
+        for name in [
+            "docs/showcase.png",
+            "manual.pdf",
+            "docs/a (b).pdf",
+            "docs/a(b(c)).md",
+            "docs/a(b.md",
+        ]:
             self.fixture.write(KURVST.source / name, b"binary")
         for prose in [
             "![Showcase](docs/showcase.png)",
@@ -296,7 +408,11 @@ class ReadmeTests(FixtureTestCase):
             "[manual](docs/manual.typ?raw=true#usage)",
             "[a](<docs/a (b).pdf>) [b](docs/a%20(b).pdf)",
             "[manual][m]\n\n[m]: manual.pdf",
+            "[a](docs/a(b(c)).md) ![b](docs/a\\(b.md 'A title') [c](<docs/a(b.md>)",
+            "[m]: docs/a\\(b.md",
             '<a href="manual.pdf"><img alt="x" src="docs/showcase.png"></a>',
+            "<a href=manual.pdf><img alt=x src=docs/showcase.png /></a>",
+            "<a title='src=missing.png' href = 'manual.pdf'>x</a>",
             "[usage](#usage)",
             "[a](https://example.test/tests/x) [b](http://example.test/../x)",
             "[mail](mailto:someone@example.test)",
@@ -330,6 +446,17 @@ class ReadmeTests(FixtureTestCase):
             ("[x]()", "", missing),
             ("[x][m]\n\n[m]: missing.md", "missing.md", missing),
             ('<img src="missing.png">', "missing.png", missing),
+            ("<img src='missing.png'>", "missing.png", missing),
+            ("<img src=docs/absent.png>", "docs/absent.png", missing),
+            ("<IMG\n  alt='a > b'\n  SRC=missing.png/>", "missing.png/", missing),
+            ('<a href="LICENSE" src=missing.png>', "missing.png", missing),
+            ("<a href=tests/case.typ>test</a>", "tests/case.typ", "which is in tests/"),
+            ("[x](docs/a(b).md)", "docs/a(b).md", missing),
+            ("[x](docs/a(b(c)d).md)", "docs/a(b(c)d).md", missing),
+            ("![x](docs/((a)).png (A title))", "docs/((a)).png", missing),
+            ("[x](docs/a\\)b.md)", "docs/a)b.md", missing),
+            ("[x](<docs/a(b.md>)", "docs/a(b.md", missing),
+            ("[x](tests/a(b(c)).typ)", "tests/a(b(c)).typ", "which is in tests/"),
             ("A stray ` first.\n\n[x](missing.md) `", "missing.md", missing),
             ("[x](tests/case.typ)", "tests/case.typ", "which is in tests/"),
             ("[x](./benches/)", "./benches/", "which is in benches/"),
@@ -621,8 +748,50 @@ class SyncVersionTests(FixtureTestCase):
         )
         self.assertEqual(TYDENSO.version(self.root), "1.0.0")
         self.assertEqual(LINNEST.sync_versions(self.root), [])
+        self.fixture.manual(KURVST, "0.2.0")
+        self.fixture.manual(TYDENSO, "1.0.0")
         for package in PACKAGES:
             package.validate(self.root)
+
+    def test_refuses_malformed_specifications_without_changing_files(self):
+        self.fixture.cargo_version(KURVST, "0.2.0")
+        self.fixture.cargo_version(TYDENSO, "0.2.0")
+        prose = '\n\nKeep this paragraph and its "quoted" words.\n'
+        for package, name in [
+            (KURVST, "README.md"),
+            (TYDENSO, "README.md"),
+            (TYDENSO, LOCAL_EXAMPLE),
+        ]:
+            path = self.root / package.source / name
+            manifest = self.root / package.manifest_path
+            valid, before = path.read_text(), manifest.read_text()
+            at = f"@preview/{package.name}:"
+            for text in [
+                f'#import "{at}0.1.0',
+                f'#import "{at}0.1.0: *',
+                f'#import {at}0.1.0": *',
+                f'#import "{at}0.1.0 ": *',
+                f'#import "{at}\n0.1.0": *',
+                f'#import "{at}": *',
+                f'#import "{at}0.1": *',
+                f"Install `{at}0.1.0`.",
+            ]:
+                with self.subTest(package=package.name, name=name, text=text):
+                    path.write_text(valid + text + prose)
+                    line = valid.count("\n") + 1
+                    message = re.escape(
+                        f"{package.source / name}:{line} has the malformed package "
+                        f"specification '{at}"
+                    )
+                    with self.assertRaisesRegex(TypstPackageError, message):
+                        package.sync_versions(self.root)
+                    self.assertEqual(path.read_text(), valid + text + prose)
+                    self.assertEqual(manifest.read_text(), before)
+                    # The manifest version matches Cargo's again.
+                    self.fixture.cargo_version(package, "0.1.0")
+                    self.assertInvalid(package, message)
+                    self.fixture.cargo_version(package, "0.2.0")
+            path.write_text(valid)
 
     def test_keeps_imports_of_the_package_itself_current(self):
         example = self.root / TYDENSO.source / LOCAL_EXAMPLE
@@ -709,6 +878,8 @@ class SyncVersionTests(FixtureTestCase):
         )
         code, output, _ = run_main("sync-versions", "--root", str(self.root))
         self.assertEqual((code, output), (0, ""))
+        self.fixture.manual(LINNEST, "0.2.0")
+        self.fixture.manual(TYDENSO, "0.3.0")
         LINNEST.validate(self.root)
         TYDENSO.validate(self.root)
 
@@ -749,6 +920,7 @@ class StageTests(FixtureTestCase):
             [
                 "LICENSE",
                 "README.md",
+                "docs/manual.pdf",
                 "docs/manual.typ",
                 "examples/basic.typ",
                 "kurvst.wasm",
@@ -859,33 +1031,39 @@ class RewriteImportsTests(FixtureTestCase):
 
 
 # A Typst stand-in that records its arguments and the compiled document. It
-# resolves the document's package import in the package path and follows the
-# relative imports from the package entrypoint, failing on a missing file as
-# Typst does.
+# resolves the document's package import in the package path and follows the file
+# imports from the package entrypoint, or from a document that imports no package.
+# An absolute path starts at the package or project root, and a missing file
+# fails as in Typst.
 FAKE_TYPST = """\
 import json, pathlib, re, sys, tomllib
 arguments = sys.argv[1:]
-document = pathlib.Path(arguments[-2]).read_text()
+document_path = pathlib.Path(arguments[-2])
+document = document_path.read_text()
 with pathlib.Path(__file__).with_suffix(".log").open("a") as log:
     log.write(json.dumps([arguments, document]) + "\\n")
 package_path = pathlib.Path(arguments[arguments.index("--package-path") + 1])
-namespace, name, version = re.match(r'#import "@(\\w+)/([\\w-]+):([\\d.]+)"', document).groups()
-package = package_path / namespace / name / version
-if not (package / "typst.toml").is_file():
-    print(f"error: package not found (searching for {name}-{version})", file=sys.stderr)
-    sys.exit(1)
+root = pathlib.Path(arguments[arguments.index("--root") + 1])
+pending = [document_path]
+if package := re.match(r'#import "@(\\w+)/([\\w-]+):([\\d.]+)"', document):
+    namespace, name, version = package.groups()
+    root = package_path / namespace / name / version
+    if not (root / "typst.toml").is_file():
+        print(f"error: package not found (searching for {name}-{version})", file=sys.stderr)
+        sys.exit(1)
+    manifest = tomllib.loads((root / "typst.toml").read_text())["package"]
+    pending = [root / manifest["entrypoint"]]
 if "#fail" in document:
     print("error: unknown variable: fail", file=sys.stderr)
     sys.exit(1)
-manifest = tomllib.loads((package / "typst.toml").read_text())["package"]
-pending = [package / manifest["entrypoint"]]
 while pending:
     source = pending.pop()
     if not source.is_file():
         print(f"error: file not found (searched at {source})", file=sys.stderr)
         sys.exit(1)
     for target in re.findall(r'#import "([^@"][^"]*)"', source.read_text()):
-        pending.append(source.parent / target)
+        absolute = target.startswith("/")
+        pending.append(root / target[1:] if absolute else source.parent / target)
 sys.exit(EXIT_CODE)
 """
 
@@ -917,26 +1095,63 @@ class SmokeTests(FixtureTestCase):
             self.root, [KURVST, LINNEST], "preview", packages, str(typst)
         )
         calls = self.calls(typst)
-        # Each package compiles its smoke document and its README quickstart.
-        self.assertEqual(len(calls), 8)
+        # Each package compiles its smoke document and its README quickstart with
+        # both trees, and then its manual with the staged files.
+        self.assertEqual(len(calls), 10)
         package_paths = [
             arguments[arguments.index("--package-path") + 1] for arguments, _ in calls
         ]
-        self.assertEqual(package_paths[0::2], [str(packages.resolve())] * 4)
         bundle = Path(package_paths[1])
-        self.assertEqual(package_paths[1::2], [str(bundle)] * 4)
+        staged = str(packages.resolve())
+        self.assertEqual(
+            package_paths, [staged, str(bundle), staged, str(bundle), staged] * 2
+        )
         # The bundle leaves out the documentation that the archive submits.
         self.assertTrue((packages / "preview/kurvst/0.1.0/docs/manual.typ").is_file())
         self.assertFalse(bundle.exists())
-        arguments, document = calls[5]
+        arguments, document = calls[6]
         self.assertTrue(arguments[-2].endswith("linnest.typ"))
         self.assertEqual(
             document,
             '#import "@preview/linnest:0.1.0" as linnest\n' + LINNEST.smoke,
         )
-        arguments, document = calls[7]
+        arguments, document = calls[8]
         self.assertTrue(arguments[-2].endswith("linnest-readme-1.typ"))
         self.assertEqual(document, quickstart(LINNEST))
+
+    def test_compiles_each_manual_inside_its_staged_package(self):
+        self.fixture.write(LINNEST.source / "examples/style.typ", "#let style = 1\n")
+        for package, target, fails in [
+            (LINNEST, "../examples/style.typ", False),
+            (LINNEST, "/examples/style.typ", False),
+            # This path only exists below the repository root.
+            (LINNEST, "/crates/linnest/typst/examples/style.typ", True),
+            (TYDENSO, "src/lib.typ", False),
+            (TYDENSO, "/tydenso/typst/src/lib.typ", True),
+        ]:
+            with self.subTest(package=package.name, target=target):
+                shutil.rmtree(self.temporary / "packages", ignore_errors=True)
+                self.fixture.write(
+                    package.source / package.manual, f'#import "{target}": *\n'
+                )
+                packages = self.staged("local")
+                typst = self.fake_typst(0)
+                arguments = (self.root, [package], "local", packages, str(typst))
+                if fails:
+                    with self.assertRaisesRegex(
+                        TypstPackageError,
+                        f"@local/{package.name} {package.manual} failed in its staged "
+                        "package:\nerror: file not found",
+                    ):
+                        typst_packages.smoke_test(*arguments)
+                    continue
+                typst_packages.smoke_test(*arguments)
+                call, _ = self.calls(typst)[-1]
+                directory = packages.resolve() / "local" / package.name / "0.1.0"
+                self.assertEqual(call[call.index("--root") + 1], str(directory))
+                self.assertEqual(call[-2], str(directory / package.manual))
+                # The PDF of the staged package stays as it was submitted.
+                self.assertFalse(Path(call[-1]).is_relative_to(packages.resolve()))
 
     def test_compiles_the_readme_quickstarts_of_the_namespace(self):
         blocks = [
@@ -951,6 +1166,7 @@ class SmokeTests(FixtureTestCase):
             ),
             # These are not Typst documents that import the package.
             ("typ", '#import "@preview/kurvst:0.1.0"\n'),
+            ("typ", '// #import "@preview/linnest:0.1.0": *\n'),
             ("sh", '#import "@preview/linnest:0.1.0"\n'),
         ]
         self.fixture.write(
@@ -961,7 +1177,8 @@ class SmokeTests(FixtureTestCase):
         typst_packages.smoke_test(
             self.root, [LINNEST], "local", self.staged("local"), str(typst)
         )
-        documents = [document for _, document in self.calls(typst)]
+        # The last call compiles the manual.
+        documents = [document for _, document in self.calls(typst)[:-1]]
         # Only the repository's packages come from the tested namespace.
         self.assertEqual(
             documents[2::2],

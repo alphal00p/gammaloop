@@ -1455,7 +1455,8 @@ rather than leaving all cleanup until the final handoff.
 - `PACKAGES` in `.github/scripts/typst_packages.py` describes every Typst
   package: its source, version manifest, plugins, releasing crates and mirror.
   Change a package version through its Cargo manifest and run
-  `typst_packages.py sync-versions`.
+  `typst_packages.py sync-versions`. Then recompile the package's `manual.pdf`
+  with the command that `typst_packages.py validate` prints.
 
 == Internal API Policy
 

@@ -88,7 +88,9 @@ jobs:
       # The version bumps also change the versioned package IDs that
       # nix/dyndrv-ci-graph.json records and NixCI compares byte for byte.
       # Regenerating it needs Nix on x86_64-linux, which this job does not run.
-      - name: Ask the release pull request to regenerate the CI graphs
+      # The Typst manuals show their package version, and this job, which holds
+      # a write token, does not install Typst to recompile them either.
+      - name: Ask the release pull request to regenerate the CI graphs and Typst manuals
         if: steps.release-plz.outputs.prs_created == 'true'
         shell: bash
         env:
@@ -106,10 +108,23 @@ jobs:
           {
             echo "${marker}"
             cat <<'BODY'
-          The version bumps change the versioned package IDs in `nix/dyndrv-ci-graph.json`,
-          which NixCI compares byte for byte. Once the versions of this pull request are
-          final, run `just ci-update` on its branch on an `x86_64-linux` host and push the
-          regenerated files before merging. Only `x86_64-linux` regenerates
-          `nix/dyndrv-ci-graph.json`; on macOS, `just ci-update` leaves it unchanged.
+          Once the versions of this pull request are final, regenerate these files on its
+          branch and push them before merging:
+
+          - [ ] **CI graph.** Run `just ci-update` on an `x86_64-linux` host. The version bumps
+            change the versioned package IDs in `nix/dyndrv-ci-graph.json`, which NixCI
+            compares byte for byte. On macOS, `just ci-update` leaves that file unchanged.
+          - [ ] **Typst manuals.** With Typst 0.15.1, recompile the `manual.pdf` of every package
+            whose `typst.toml` version changed:
+
+            ```sh
+            typst compile --ignore-system-fonts --creation-timestamp 0 --root . crates/kurvst/typst/docs/manual.typ
+            typst compile --ignore-system-fonts --creation-timestamp 0 --root . crates/linnest/typst/docs/manual.typ
+            typst compile --ignore-system-fonts --creation-timestamp 0 --root . tydenso/typst/manual.typ
+            ```
+
+            Then run `python3 .github/scripts/typst_packages.py validate --all`. The release
+            workflow's `Validate release source` job runs the same check, so it rejects a
+            manual of another version before anything is tagged.
           BODY
           } | gh pr comment "${number}" --repo "${GITHUB_REPOSITORY}" --body-file -

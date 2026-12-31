@@ -8,8 +8,9 @@ which public crates release it, which standalone repository mirrors it, and
 which sibling package sources it imports.
 
 - ``validate`` checks packages against their Cargo versions and the Typst
-  Universe submission rules, and that every ``README.md`` shows an import of
-  the current version and links only to files that the submission keeps.
+  Universe submission rules, that every ``README.md`` shows an import of the
+  current version and links only to files that the submission keeps, and that
+  every ``manual.pdf`` was compiled for the current version.
 - ``sync-versions`` copies every Cargo version into its ``typst.toml`` and
   into the files that import the package by its own version, such as its
   ``README.md``, and prints the changed paths.
@@ -24,7 +25,8 @@ which sibling package sources it imports.
 - ``smoke-test`` compiles, for each package, a document that imports the
   staged package and calls its plugin, and every quickstart of its
   ``README.md``, once with the staged files and once with only the files of
-  the bundle that the compiler downloads.
+  the bundle that the compiler downloads. It also compiles the staged manual
+  with the package directory as the project root.
 - ``universe-plan`` stages packages into a checkout of ``typst/packages`` and
   prints, as JSON, which are ready to submit, already published or waiting for
   a dependency to be published, with the digest of every staged file.
@@ -71,6 +73,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
+from xml.etree import ElementTree
 
 NAMESPACES = ("local", "preview")
 STABLE_SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -106,6 +109,12 @@ READY = "ready"
 ALREADY_PUBLISHED = "already-published"
 BLOCKED = "blocked-on-dependency"
 PLAN = "plan.json"
+# The XMP metadata that Typst writes uncompressed into every PDF.
+XMP_METADATA = re.compile(rb"<x:xmpmeta\b.*?</x:xmpmeta>", re.DOTALL)
+XMP_TITLE = (
+    ".//{http://purl.org/dc/elements/1.1/}title"
+    "//{http://www.w3.org/1999/02/22-rdf-syntax-ns#}li"
+)
 
 
 class TypstPackageError(RuntimeError):
@@ -126,6 +135,24 @@ def _load_toml(path: Path) -> dict[str, Any]:
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def pdf_title(path: Path) -> str:
+    """Return the document title in the XMP metadata of a PDF that Typst wrote."""
+    metadata = XMP_METADATA.findall(path.read_bytes())
+    try:
+        titles = [
+            title.text or ""
+            for packet in metadata
+            for title in ElementTree.fromstring(packet).iterfind(XMP_TITLE)
+        ]
+    except ElementTree.ParseError as error:
+        raise TypstPackageError(
+            f"cannot read the metadata of {path}: {error}"
+        ) from None
+    if len(titles) != 1:
+        raise TypstPackageError(f"{path} must have one title in its XMP metadata")
+    return titles[0]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -354,17 +381,106 @@ def exclude_patterns(
 CODE_FENCE = re.compile(r"(?P<indent>\s*)(?P<fence>`{3,}|~{3,})(?P<info>.*)")
 # A code span cannot contain a blank line.
 CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`)(?:(?!\n\s*\n).)+?(?<!`)\1(?!`)", re.DOTALL)
-MARKDOWN_LINK = re.compile(
-    # An inline link or image, with an optional title.
-    r"\]\(\s*(?:<([^<>\n]*)>|((?:[^\s()]|\([^\s()]*\))*))"
-    r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
-    # A reference definition.
-    r"|^ {0,3}\[[^\]\n]+\]:\s*(?:<([^<>\n]*)>|(\S+))"
-    # An HTML link or image.
-    r"""|<[a-z][^<>]*?\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')""",
-    re.MULTILINE | re.IGNORECASE,
+INLINE_LINK = re.compile(r"\]\(\s*")
+# The optional title and the end of an inline link or image.
+INLINE_LINK_END = re.compile(
+    r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)""",
 )
+ANGLE_DESTINATION = re.compile(r"<((?:\\.|[^<>\\\n])*)>")
+# A run of a bare destination without parentheses, which must balance.
+BARE_DESTINATION = re.compile(r"(?:\\[!-/:-@\[-`{-~]|[^\s()])+")
+BACKSLASH_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+REFERENCE_DEFINITION = re.compile(
+    r"^ {0,3}\[[^\]\n]+\]:\s*(?:<([^<>\n]*)>|(\S+))", re.MULTILINE
+)
+HTML_TAG = re.compile(
+    r"""<[a-z][a-z0-9-]*(?=\s)((?:"[^"]*"|'[^']*'|[^"'<>])*)>""", re.IGNORECASE
+)
+# An attribute with a double-quoted, single-quoted or unquoted value, if any.
+HTML_ATTRIBUTE = re.compile(
+    r"""([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?"""
+)
+LINK_ATTRIBUTES = frozenset({"href", "src"})
 EXTERNAL_LINK = re.compile(r"(?:https?://|mailto:)", re.IGNORECASE)
+
+
+def _inline_destination(text: str, position: int) -> str | None:
+    """Return the destination of an inline link that starts at `position`.
+
+    The parentheses of a bare destination must balance unless a backslash
+    escapes them. Text that Markdown does not read as a link has none.
+    """
+    if angle := ANGLE_DESTINATION.match(text, position):
+        destination, position = angle[1], angle.end()
+    else:
+        start, depth = position, 0
+        while position < len(text):
+            if run := BARE_DESTINATION.match(text, position):
+                position = run.end()
+                continue
+            if text[position] == "(":
+                depth += 1
+            elif text[position] == ")" and depth:
+                depth -= 1
+            else:
+                break
+            position += 1
+        if depth:
+            return None
+        destination = text[start:position]
+    if not INLINE_LINK_END.match(text, position):
+        return None
+    return BACKSLASH_ESCAPE.sub(r"\1", destination)
+
+
+def _link_targets(prose: str) -> Iterator[str]:
+    """Yield the link targets of Markdown text without code."""
+    for opening in INLINE_LINK.finditer(prose):
+        destination = _inline_destination(prose, opening.end())
+        if destination is not None:
+            yield destination
+    for destination in REFERENCE_DEFINITION.findall(prose):
+        yield BACKSLASH_ESCAPE.sub(r"\1", "".join(destination))
+    for tag in HTML_TAG.finditer(prose):
+        for name, *values in HTML_ATTRIBUTE.findall(tag[1]):
+            if name.lower() in LINK_ATTRIBUTES:
+                yield "".join(values)
+
+
+# The parts of Typst markup that may hold the text of an import without
+# importing anything, and the escapes and strings that may hold their delimiters.
+TYPST_TOKEN = re.compile(
+    r"""(?P<kept>\\.|"(?:\\.|[^"\\\n])*")"""
+    r"|//[^\n]*"
+    r"|(?P<comment>/\*)"
+    r"|``(?!`)|`(?!`)[^`]*`|(?P<raw>`{3,}).*?(?P=raw)",
+    re.DOTALL,
+)
+BLOCK_COMMENT_EDGE = re.compile(r"/\*|\*/")
+
+
+def typst_code(source: str) -> str:
+    """Return Typst markup without its comments and raw text.
+
+    Block comments nest, and an unterminated one extends to the end.
+    """
+    kept = []
+    position = 0
+    while token := TYPST_TOKEN.search(source, position):
+        kept.append(source[position : token.start()])
+        position = token.end()
+        if token["kept"]:
+            kept.append(token["kept"])
+        elif token["comment"]:
+            depth = 1
+            while depth:
+                edge = BLOCK_COMMENT_EDGE.search(source, position)
+                if not edge:
+                    return "".join(kept)
+                depth += 1 if edge[0] == "/*" else -1
+                position = edge.end()
+    kept.append(source[position:])
+    return "".join(kept)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -405,10 +521,7 @@ class Markdown:
             language = re.match(r"[\w+-]*", opening["info"].strip())
             blocks.append((language.group().lower(), "\n".join(code) + "\n"))
             prose.append("")
-        links = tuple(
-            next((target for target in match.groups() if target is not None), "")
-            for match in MARKDOWN_LINK.finditer(CODE_SPAN.sub("", "\n".join(prose)))
-        )
+        links = tuple(_link_targets(CODE_SPAN.sub("", "\n".join(prose))))
         return cls(links, tuple(blocks))
 
 
@@ -461,6 +574,8 @@ class TypstPackage:
     plugins: tuple[str, ...]
     # Typst code that calls the plugin, with the package imported under its name.
     smoke: str
+    # The manual, relative to the package root. Its PDF lies beside it.
+    manual: PurePosixPath
     # The public crate that builds the plugin, if any; its release submits the package.
     crate: str | None = None
     # Other public crates whose published packages embed this package.
@@ -477,43 +592,74 @@ class TypstPackage:
         return self.source / "typst.toml"
 
     @property
+    def manual_pdf(self) -> PurePosixPath:
+        return self.manual.with_suffix(".pdf")
+
+    @property
+    def manual_command(self) -> str:
+        """The command that compiles the committed manual from the repository root."""
+        return (
+            "typst compile --ignore-system-fonts --creation-timestamp 0 --root . "
+            f"{self.source / self.manual}"
+        )
+
+    @property
+    def unversioned(self) -> str:
+        """A pattern of this package's specification up to its version."""
+        return rf"@(?:{'|'.join(NAMESPACES)})/{re.escape(self.name)}:"
+
+    @property
     def self_import(self) -> re.Pattern[str]:
         """A quoted package specification of this package, with its version."""
-        namespaces = "|".join(NAMESPACES)
         return re.compile(
-            rf'(?P<spec>"@(?:{namespaces})/{re.escape(self.name)}:)(?P<version>[^"]*)"'
+            rf'(?P<spec>"{self.unversioned})(?P<version>{STABLE_SEMVER.pattern})"'
         )
 
     def self_import_versions(self, root: Path) -> dict[PurePosixPath, list[str]]:
-        """Return the versions that each self-importing file names."""
+        """Return the versions that each self-importing file names.
+
+        Every specification of the package must be complete, so that updating
+        its version cannot change any text after an unterminated one.
+        """
         versions = {}
         for name in (README, *self.self_imports):
             path = _checked(root, self.source / name)
             if not path.is_file():
                 raise TypstPackageError(f"{self.name} has no {name}")
             text = path.read_text(encoding="utf-8")
-            versions[name] = [
-                match.group("version") for match in self.self_import.finditer(text)
-            ]
+            imports = list(self.self_import.finditer(text))
+            # A specification starts with a quote, one character before its `@`.
+            complete = {match.start() + 1 for match in imports}
+            for match in re.finditer(rf'{self.unversioned}[^\s"]*', text):
+                if match.start() not in complete:
+                    line = text.count("\n", 0, match.start()) + 1
+                    raise TypstPackageError(
+                        f"{self.source / name}:{line} has the malformed package "
+                        f'specification {match[0]!r}; write "@preview/{self.name}:X.Y.Z" '
+                        "with both quotes"
+                    )
+            versions[name] = [match["version"] for match in imports]
         return versions
 
     def quickstarts(self, readme: Markdown, namespace: str) -> list[str]:
         """Return the Typst code blocks of the README that import the package.
 
-        They import the repository's packages from `@preview`, as users do.
+        An import in a comment or in raw text does not count. The blocks
+        import the repository's packages from `@preview`, as users do.
         Those imports change to `namespace`, while other packages, such as
         CeTZ, keep their `@preview` import.
         """
         names = "|".join(re.escape(candidate.name) for candidate in PACKAGES)
         own_import = re.compile(
             rf'#import\s+"@{re.escape(namespace)}/{re.escape(self.name)}:'
+            rf'{STABLE_SEMVER.pattern}"'
         )
         blocks = [
             re.sub(rf'(?<="@)preview(?=/(?:{names}):)', namespace, code)
             for language, code in readme.blocks
             if language in TYPST_LANGUAGES
         ]
-        return [code for code in blocks if own_import.search(code)]
+        return [code for code in blocks if own_import.search(typst_code(code))]
 
     def check_links(self, readme: Markdown, files: Iterable[PurePosixPath]) -> None:
         """Require every relative README link to name one of the staged `files`.
@@ -600,6 +746,16 @@ class TypstPackage:
         """List the files that staging copies from a package directory."""
         return package_files(directory, exclude_patterns(manifest, self.manifest_path))
 
+    def check_manual(self, directory: Path, version: str) -> None:
+        """Require a manual PDF that was compiled for the package version."""
+        path = _checked(directory, self.manual_pdf)
+        title, expected = pdf_title(path), f"{self.name.capitalize()} Manual {version}"
+        if title != expected:
+            raise TypstPackageError(
+                f"{self.source / self.manual_pdf} has the title {title!r}, not "
+                f"{expected!r}; run `{self.manual_command}`"
+            )
+
     def check_size(self, files: Sequence[PackageFile]) -> None:
         bundle = sum(file.size for file in files if not file.excluded)
         archive = sum(file.size for file in files)
@@ -662,6 +818,9 @@ class TypstPackage:
                 raise TypstPackageError(
                     f"{self.manifest_path} must not exclude its {role} {path}"
                 )
+        for path in (self.manual, self.manual_pdf):
+            if path not in by_path:
+                raise TypstPackageError(f"{self.name} has no manual {path}")
         for name in self.plugins:
             path = directory / name
             size = by_path[PurePosixPath(name)].size
@@ -703,6 +862,7 @@ class TypstPackage:
                 f'#import "@preview/{self.name}:{version}"'
             )
         self.check_links(readme, by_path)
+        self.check_manual(directory, version)
         self.check_size(files)
 
     def sync_versions(self, root: Path) -> list[PurePosixPath]:
@@ -710,15 +870,18 @@ class TypstPackage:
 
         The manifest and the files that import the package by its version
         change. Only the `version` line of the manifest's `[package]` table
-        changes, so formatting and comments elsewhere stay as they are.
+        changes, so formatting and comments elsewhere stay as they are. A file
+        that does not import the package correctly fails before any change.
         """
         target = self.cargo_version(root)
-        changed = [self.manifest_path] if self._sync_manifest(root, target) else []
-        for name, versions in self.self_import_versions(root).items():
+        imports = self.self_import_versions(root)
+        for name, versions in imports.items():
             if not versions:
                 raise TypstPackageError(
                     f"{self.source / name} must import {self.name} by its version"
                 )
+        changed = [self.manifest_path] if self._sync_manifest(root, target) else []
+        for name, versions in imports.items():
             if set(versions) == {target}:
                 continue
             path = _checked(root, self.source / name)
@@ -845,6 +1008,7 @@ PACKAGES = (
             "#assert(kurvst.length(path) > 3.3)\n"
             "#kurvst.parallel(path, distance: 0.18)\n"
         ),
+        manual=PurePosixPath("docs/manual.typ"),
         crate="kurvst",
         embedded_by=("clinnet", "gammaloop-api"),
         mirror="lcnbr/kurvst",
@@ -860,6 +1024,7 @@ PACKAGES = (
             "  linnest.draw(linnest.layout(g))\n"
             "}\n"
         ),
+        manual=PurePosixPath("docs/manual.typ"),
         crate="linnest",
         embedded_by=("clinnet", "gammaloop-api"),
         mirror="lcnbr/linnest",
@@ -882,6 +1047,7 @@ PACKAGES = (
             '#let p = tydenso.vector("p")\n'
             "$ #tydenso.to-typst(p(tydenso.slot(V, 1))) $\n"
         ),
+        manual=PurePosixPath("manual.typ"),
         self_imports=(PurePosixPath("examples/local-package.typ"),),
     ),
 )
@@ -988,11 +1154,13 @@ def smoke_test(
     package_path: Path,
     typst: str,
 ) -> None:
-    """Compile each staged package's plugin call and README quickstarts.
+    """Compile each staged package's plugin call, README quickstarts and manual.
 
     Each document compiles against the staged files, as submitted, and again
     against their bundles. A package that excludes a file it needs from its
-    bundle therefore fails here instead of for the users who download it.
+    bundle therefore fails here instead of for the users who download it. The
+    manual, which the bundle leaves out, compiles inside the staged package,
+    so it cannot depend on files elsewhere in the repository.
     """
     with tempfile.TemporaryDirectory() as directory:
         workdir = Path(directory)
@@ -1002,29 +1170,34 @@ def smoke_test(
         documents.mkdir()
         trees = (("staged files", package_path.resolve()), ("bundle", bundles))
 
+        def compile_source(
+            source: Path, project: Path, packages: Path, label: str
+        ) -> None:
+            result = subprocess.run(
+                [
+                    typst,
+                    "compile",
+                    "--package-path",
+                    str(packages),
+                    "--root",
+                    str(project),
+                    str(source),
+                    str(documents / f"{source.stem}.pdf"),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode:
+                raise TypstPackageError(f"{label}:\n{result.stderr.strip()}")
+
         def compile_document(name: str, label: str, text: str) -> None:
             document = documents / f"{name}.typ"
             document.write_text(text, encoding="utf-8")
             for tree, path in trees:
-                result = subprocess.run(
-                    [
-                        typst,
-                        "compile",
-                        "--package-path",
-                        str(path),
-                        "--root",
-                        str(documents),
-                        str(document),
-                        str(document.with_suffix(".pdf")),
-                    ],
-                    check=False,
-                    capture_output=True,
-                    text=True,
+                compile_source(
+                    document, documents, path, f"{label} failed with its {tree}"
                 )
-                if result.returncode:
-                    raise TypstPackageError(
-                        f"{label} failed with its {tree}:\n{result.stderr.strip()}"
-                    )
 
         for candidate in packages:
             specification = f"@{namespace}/{candidate.name}"
@@ -1043,6 +1216,13 @@ def smoke_test(
                     f"{specification} {README} quickstart {number}",
                     snippet,
                 )
+            directory = package_path.resolve() / staged
+            compile_source(
+                _checked(directory, candidate.manual),
+                directory,
+                package_path.resolve(),
+                f"{specification} {candidate.manual} failed in its staged package",
+            )
 
 
 def _tree_paths(directory: Path) -> list[PurePosixPath]:

@@ -3522,7 +3522,10 @@ end_anchor = "def find("
 # Reviewed 2026-12-27 (pending owner confirmation): Tydenso lists
 # examples/local-package.typ, which imports it by version and which sync-versions
 # keeps current; releasing documents the self-import.
-digest = "4ee1fa9b9f52a59633b7abf389d4e868361cbc5a"
+# Reviewed 2026-12-31 (pending owner confirmation): every package names its manual,
+# whose PDF validate checks against the package version and whose source smoke-test
+# compiles; releasing documents both and how to recompile the manuals.
+digest = "db90a0ec596e93d55a149f826aec725231d26b52"
 
 [[section.note.scope]]
 path = ".github/scripts/strip_workspace_hack.py"
