@@ -5,8 +5,10 @@
 
 #import "impl/legend.typ" as _impl
 
-/// Wrap custom CeTZ drawing commands inside a fixed-size inline legend swatch
-/// box aligned to surrounding text baselines.
+/// Draws a fixed-size inline sample from your CeTZ commands.
+///
+/// The sample aligns with the surrounding text baseline, so you can also
+/// use it in a sentence.
 ///
 /// ```example
 /// #import "@preview/cetz:0.5.1" as cetz
@@ -16,7 +18,7 @@
 /// ```
 /// -> content
 #let swatch(
-  /// CeTZ drawing commands rendered inside `[-width, width] x [-height, height]`. -> content
+  /// CeTZ commands to draw inside `[-width, width] x [-height, height]`. -> content
   body,
   /// Half-width of the invisible bounding frame in canvas units. -> int | float
   width: 2.0,
@@ -34,9 +36,10 @@
   baseline: baseline,
 )
 
-/// Render a canonical horizontal edge swatch directly through `linnest.draw`
-/// using the same `edge-style`, `source-style`, or `sink-style` callback used
-/// for full diagrams so legends stay synchronized with figure styling.
+/// Draws a horizontal sample edge with `linnest.draw`.
+///
+/// Pass the same `edge-style`, `source-style`, or `sink-style` callback you
+/// use in the figure. When you change the style, the key follows along.
 ///
 /// ```example
 /// #legend.edge-swatch(
@@ -45,13 +48,14 @@
 /// ```
 /// -> content
 #let edge-swatch(
-  /// Optional unified edge-style callback passed to `draw`. -> auto | function | dictionary | array
+  /// Style for the whole sample edge. Use a callback, dictionary, or
+  /// array of layers as in `draw`. -> auto | function | dictionary | array
   edge-style: auto,
-  /// Optional source-half style callback passed to `draw`. -> auto | function | dictionary | array
+  /// Style for just the source half, passed to `draw`. -> auto | function | dictionary | array
   source-style: auto,
-  /// Optional sink-half style callback passed to `draw`. -> auto | function | dictionary | array
+  /// Style for just the sink half, passed to `draw`. -> auto | function | dictionary | array
   sink-style: auto,
-  /// Edge data dictionary attached to the sample edge (e.g. `(particle: "g")`). -> dictionary
+  /// Data for your style callback to read, for example `(particle: "g")`. -> dictionary
   edge-data: (:),
   /// Edge orientation (`"default"`, `"reversed"`, or `"undirected"`). -> string
   orientation: "default",
@@ -63,7 +67,8 @@
   padding: 0.08,
   /// Vertical baseline shift passed to `box`. -> length | ratio
   baseline: 22%,
-  /// Emit SVG/HTML interactive graph-inspector links (disabled by default for swatches). -> auto | bool
+  /// Whether to link to the SVG or HTML graph inspector. Swatches leave
+  /// these links off by default. -> auto | bool
   identity-targets: false,
   /// Optional `draw-after` callback for annotating the swatch edge. -> none | function
   draw-after: none,
@@ -81,8 +86,10 @@
   draw-after: draw-after,
 )
 
-/// Render a canonical over/under crossing swatch using a true transparent
-/// arc-length gap via `overlays.under-path`.
+/// Draws a pair of crossing lines with one passing under the other.
+///
+/// `overlays.under-path` cuts a transparent gap along the lower line,
+/// so the background shows through.
 ///
 /// ```example
 /// #legend.under-crossing-swatch() over/under crossing
@@ -110,15 +117,7 @@
   length: length,
 )
 
-/// Render a frameless top/bottom-ruled multi-column visual vocabulary table
-/// separated by thin hairlines.
-///
-/// Each entry in `sections` is a dictionary with:
-/// - `title`: optional section heading content,
-/// - `width`: optional column track size (default `1fr`),
-/// - `items`: array of `(swatch, label)` pairs (or `blocks`: array of
-///   `(items: ..., columns: ..., column-gutter: ..., row-gutter: ...)` groups),
-/// - `columns`: number of `(swatch, label)` pair columns (default `1`).
+/// Builds a key from labeled swatches in one or more sections.
 ///
 /// ```example
 /// #legend.key(
@@ -141,11 +140,25 @@
 ///   ),
 /// )
 /// ```
+///
+/// Here the two sections share the width equally. Thin vertical lines
+/// separate the columns, with rules at the top and bottom and no outer frame.
+///
+/// Give each section a dictionary with the following fields.
+///
+/// - `items` holds an array of `(swatch, label)` pairs.
+/// - `columns` sets how many pairs fit in a row. With the default `1`,
+///   pairs stack vertically. With `2` you get two pairs per row.
+/// - For groups with different spacing or column counts, supply `blocks`
+///   in place of `items`. Each block takes `(items: ..., columns: ...,
+///   column-gutter: ..., row-gutter: ...)`.
+/// - `title` adds an optional section heading.
+/// - `width` sets the section's column track size and defaults to `1fr`.
 /// -> content
 #let key(
-  /// Array of column-section dictionaries. -> array
+  /// One dictionary per section, in column order. -> array
   sections,
-  /// Optional overall title; pass `none` to omit the title bar. -> none | content
+  /// The title above all sections. Use `none` to omit the title bar. -> none | content
   title: [Visual Vocabulary],
   /// Accent paint for the title, section headings, and top rule. -> color
   accent: rgb("#1b4965"),
@@ -159,7 +172,7 @@
   header-size: 7.6pt,
   /// Horizontal gutter between columns and hairline dividers. -> length
   column-gutter: 7pt,
-  /// Vertical divider height; `auto` uses native full-height `grid.vline`. -> auto | length
+  /// Height of the dividers. With `auto` each `grid.vline` spans the full height. -> auto | length
   divider-height: auto,
   /// Vertical space above the key block. -> length
   above: 6pt,

@@ -1,15 +1,17 @@
 # Linnest
 
-Build half-edge graphs or parse DOT, lay them out automatically, and draw them with CeTZ,
-complete with cuts, overlays, and legends. The Rust
-[`linnet`](https://crates.io/crates/linnet) graph library does the work inside Typst as a
-WebAssembly plugin.
+Linnest lets you draw graphs in Typst. Start with a DOT string or build a graph one
+half-edge at a time. Linnest lays it out for you, and you can add labels, cuts,
+overlays, and a legend to the CeTZ drawing.
+
+The Rust library [`linnet`](https://crates.io/crates/linnet) runs right inside Typst
+as a WebAssembly plugin.
 
 ![Linnest graph layout, diagrams, and overlays](docs/showcase.png)
 
 ## Quickstart
 
-Parse a DOT graph, lay it out, and draw it:
+Let's draw a triangle with one more node attached to it.
 
 ```typ
 #import "@preview/linnest:0.1.0": *
@@ -18,8 +20,11 @@ Parse a DOT graph, lay it out, and draw it:
 #draw(layout(g))
 ```
 
-Or build the graph from Typst values and style it. An edge with one endpoint is an external
-leg:
+Why `.first()`? You can give `graph.parse` several DOT graphs at once, so even a single
+graph comes back in an array. Here we pick the first graph, let `layout` place it, and
+pass the result to `draw`.
+
+Now let's build a diagram directly in Typst so we can use math for the labels.
 
 ```typ
 #import "@preview/linnest:0.1.0": *
@@ -41,8 +46,11 @@ leg:
 )
 ```
 
-The wildcard import also binds `layout` and `curve`, which replace Typst's own functions of
-those names. Import only the names you need if your document uses both.
+Notice how the two edges between *a* and *b* make a loop. Each has a source and a sink.
+The incoming and outgoing edges each have just one endpoint, giving us two external legs.
+
+> The wildcard import brings `layout` and `curve` into scope. If you also use Typst's
+> functions of the same names, import just the Linnest names you need.
 
 ## Features
 
@@ -55,7 +63,8 @@ those names. Import only the names you need if your document uses both.
 | `overlays` | Add cut curves, punctures, counterterms, and annulus embeddings |
 | `legend` | Build diagram keys from the figure's own styles |
 
-`layout(g, layout-algo: ..)` selects the algorithm:
+You can try another layout on the same graph by changing `layout-algo` in
+`layout(g, layout-algo: ..)`.
 
 | Algorithm | Choose it for |
 | --- | --- |
@@ -68,35 +77,34 @@ those names. Import only the names you need if your document uses both.
 
 ## Documentation and examples
 
-- [Linnest Typst guide](https://alphal00p.github.io/gammaloop/products/linnet/latest/guides/linnest/):
-  concepts and workflow, with live examples
-- [Linnest Typst API reference](https://alphal00p.github.io/gammaloop/products/linnet/latest/reference/typst/):
-  every function and option
-- [`docs/manual.pdf`](docs/manual.pdf): guide and reference in one file, from
-  [`docs/manual.typ`](docs/manual.typ)
-- [`examples/`](examples/): complete drawings to start from
+- Try the live examples in the [Linnest Typst guide](https://alphal00p.github.io/gammaloop/products/linnet/latest/guides/linnest/).
+- Look up a function or option in the [Linnest Typst API reference](https://alphal00p.github.io/gammaloop/products/linnet/latest/reference/typst/).
+- Read both in [`docs/manual.pdf`](docs/manual.pdf), compiled from [`docs/manual.typ`](docs/manual.typ).
+- Pick a complete drawing from [`examples/`](examples/) and adapt it to your graph.
 
 ## Interactive SVG
 
-HTML output links nodes, edges, and half-edges to inspection data. PDF and PNG leave the
-links out, and so does a standalone SVG unless you ask for them:
+In HTML, you can follow links from nodes, edges, and half-edges to their inspection
+data. By default, PDF, PNG, and standalone SVG output omit these links. To include
+them in an SVG, compile your figure with the following option.
 
 ```sh
 typst compile --input linnest-identity-targets=true figure.typ figure.svg
 ```
 
-`draw(g, identity-targets: true)` or `false` sets this for one drawing.
+For a single drawing, turn the links on with `draw(g, identity-targets: true)` or
+off with `identity-targets: false`.
 
 ## Compatibility and license
 
-Linnest requires Typst 0.15.0 or newer. It draws curves with its sibling package
-[Kurvst](https://github.com/alphal00p/gammaloop/tree/main/crates/kurvst/typst), which Typst
-fetches automatically.
+You'll need Typst 0.15.0 or newer. Typst automatically downloads
+[Kurvst](https://github.com/alphal00p/gammaloop/tree/main/crates/kurvst/typst),
+the companion package Linnest uses to draw curves.
 
-Linnest is available under the [MIT license](LICENSE). The bundled `ec-layout.wasm` planar
-embedding plugin includes OGDF (GPL version 2 or 3) and other components; their terms are in
-[`LICENSE.ec-layout`](LICENSE.ec-layout).
+Linnest is available under the [MIT license](LICENSE). The bundled `ec-layout.wasm`
+plugin for planar embeddings includes OGDF (GPL version 2 or 3) and other components.
+See [`LICENSE.ec-layout`](LICENSE.ec-layout) for their terms.
 
-Linnest is developed in [GammaLoop](https://github.com/alphal00p/gammaloop), which also covers
-the Clinnet renderer and the standalone mirror; see
+We develop Linnest in [GammaLoop](https://github.com/alphal00p/gammaloop). If you'd like
+to contribute to Linnest, the Clinnet renderer, or the standalone mirror, see
 [`CONTRIBUTING.typ`](https://github.com/alphal00p/gammaloop/blob/main/CONTRIBUTING.typ).

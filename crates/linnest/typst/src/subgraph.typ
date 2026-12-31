@@ -7,7 +7,7 @@
 
 #let _plugin = plugin("../linnest.wasm")
 
-/// Construct a subgraph object from a base62 label.
+/// Builds a half-edge selection from a base62 label.
 ///
 /// ```example
 /// #let g = graph.build({
@@ -33,7 +33,7 @@
   topology: _impl.topology(graph),
 )
 
-/// Construct a subgraph object from a boolean hedge array.
+/// Builds a half-edge selection from an array of booleans.
 ///
 /// ```example
 /// #let g = graph.build({
@@ -48,7 +48,8 @@
 #let bits(
   /// Graph object whose half-edge order defines the bit array. -> dictionary
   graph,
-  /// Boolean array selecting half edges by graph half-edge index. -> array
+  /// One boolean per half-edge in graph order. A `true` at index `i`
+  /// selects half-edge `i`. -> array
   bits,
 ) = _impl.wrap(
   _plugin.graph_archived_subgraph(
@@ -58,8 +59,7 @@
   topology: _impl.topology(graph),
 )
 
-/// Construct a subgraph object from a DOT compass point such as `"n"` or
-/// `"s"`.
+/// Selects half-edges with a given DOT compass point, such as `"n"` or `"s"`.
 ///
 /// ```example
 /// #let g = graph.build({
@@ -83,9 +83,10 @@
   topology: _impl.topology(graph),
 )
 
-/// Convert a subgraph object to its base62 label.
+/// Encodes the selected half-edges in a base62 label.
 ///
-/// The label encodes only membership, not topology or annotations.
+/// Use @label to recover membership on a graph. Keep the subgraph itself
+/// if you also need its topology signature or annotations.
 ///
 /// ```example
 /// #let g = graph.build({
@@ -101,7 +102,7 @@
   subgraph,
 ) = cbor(_plugin.subgraph_label(_impl.subgraph-bytes(subgraph)))
 
-/// Return the hedge indices included in a subgraph object.
+/// Lists the half-edge indices in a selection.
 ///
 /// ```example
 /// #let g = graph.build({
@@ -117,7 +118,7 @@
   subgraph,
 ) = cbor(_plugin.subgraph_hedges(_impl.subgraph-bytes(subgraph)))
 
-/// Test whether a subgraph object includes a hedge.
+/// Checks whether a selection contains a given half-edge.
 ///
 /// ```example
 /// #let g = graph.build({
@@ -161,12 +162,7 @@
   count
 }
 
-/// Select the union of node incidences, whole edges, edge halves, and exact hedges.
-///
-/// Node and edge references are Typst label names or numeric IDs. `source` and
-/// `sink` refer to the structural halves, independently of drawing orientation.
-/// Missing references or absent requested halves are errors. An isolated node
-/// contributes no hedges: subgraphs represent half-edge sets, not node sets.
+/// Selects half-edges by node, edge, endpoint, or half-edge ID.
 ///
 /// ```example
 /// #let g = graph.build({
@@ -177,6 +173,15 @@
 /// #let left = subgraph.select(g, source: (<D1>,), sink: (<D6>,))
 /// #subgraph.hedges(left)
 /// ```
+///
+/// Here we take the source of `<D1>` and the sink of `<D6>`. Combining
+/// arguments gives you the union of their selections.
+///
+/// - Give node and edge references as Typst labels or numeric IDs.
+/// - `source` and `sink` follow the graph's structure even if you reverse a
+///   drawn arrow.
+/// - An isolated node adds nothing because a selection holds half-edges.
+///   Unknown references and missing requested halves raise errors.
 /// -> dictionary
 #let select(
   /// Graph whose records define names and IDs. -> dictionary
@@ -262,16 +267,23 @@
   bits(g, range(all-hedges.len()).map(i => str(i) in selected))
 }
 
-/// Attach arbitrary Typst data without serializing it through Wasm.
+/// Annotates a selection without sending your Typst values through WebAssembly.
 ///
-/// `data: auto` preserves subgraph-wide data; `hedge: none` preserves annotations.
-/// A hedge callback receives the original endpoint record plus numeric `edge`,
-/// label-valued `edge-name` (or `none`), and `flow` (`"source"` or `"sink"`).
-/// Its `data` is the existing subgraph annotation; `graph-data` holds the original
-/// half-edge data. The return value replaces the annotation, including `none`.
-/// Other non-function hedge values replace every selected hedge's annotation.
-/// Only selected hedges retain annotations; callback values are never evaluated
-/// unless supplied as the `hedge` updater itself.
+/// Use `data` for a value shared by the entire selection. For an annotation
+/// on each selected half-edge, choose one of these forms for `hedge`.
+///
+/// - `none` keeps the existing annotations.
+/// - A callback computes a new value for each selected half-edge. Its result
+///   replaces the annotation, even when you return `none`.
+/// - Any other value replaces all selected annotations with the same value.
+///
+/// The callback receives the original endpoint record plus the numeric `edge`
+/// ID, `edge-name` (a Typst label or `none`), and `flow` (`"source"` or `"sink"`).
+/// Read `data` for the current annotation and `graph-data` for the half-edge's
+/// original data.
+///
+/// Only selected half-edges retain annotations. To store a callback as data,
+/// return it from the updater. Only the function passed as `hedge` runs.
 /// -> dictionary
 #let with-data(
   /// Compatible graph supplying endpoint records and graph data. -> dictionary
@@ -318,8 +330,9 @@
   )
 }
 
-/// Return a selected hedge's annotation, or `none` when it has no annotation.
-/// Unselected and out-of-range half-edge IDs are errors.
+/// Returns a selected half-edge's annotation, or `none` if it has none.
+///
+/// The ID must be in range and belong to the selection.
 /// -> any
 #let hedge-data(
   /// Subgraph whose annotation is read. -> dictionary
@@ -334,9 +347,10 @@
   s.hedge-data.at(str(h), default: none)
 }
 
-/// Return the complement of a subgraph's selected half edges.
+/// Selects all half-edges outside the given subgraph.
 ///
-/// Subgraph-wide data is preserved; newly selected hedges have no annotations.
+/// The result keeps the shared data. Its newly selected half-edges start
+/// without annotations.
 /// -> dictionary
 #let complement(
   /// Graph object whose half-edge order defines the result. -> dictionary
@@ -354,7 +368,7 @@
   result
 }
 
-/// Test whether either half-edge of an edge record is selected.
+/// Checks whether the selection contains either half of an edge record.
 /// -> bool
 #let contains-edge(
   /// Subgraph object to inspect. -> dictionary
@@ -371,7 +385,7 @@
   )
 }
 
-/// Compute breadth-first node depths inside a selected edge set.
+/// Computes node depths by breadth-first traversal of the selected edges.
 /// -> dictionary
 #let node-depths(
   /// Graph object to inspect. -> dictionary

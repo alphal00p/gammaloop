@@ -211,11 +211,11 @@
   subgraph-module.select(graph, nodes: value)
 }
 
-/// Construct reusable semantic layout options or sparsely update existing ones.
+/// Builds a reusable set of layout options or updates an existing one.
 ///
-/// Each option group is a plain dictionary. Supplying `base` preserves every
-/// field not mentioned by a patch, including fields inside a patched group.
-/// Pass the result to @layout with argument spreading.
+/// Each group is a plain dictionary. To try a longer spring with otherwise
+/// identical spring settings, supply the original options as `base` and change
+/// just `spring.length`.
 ///
 /// ```example
 /// #let g = build({
@@ -241,9 +241,13 @@
 /// #spacious.spring
 /// #draw(g)
 /// ```
+///
+/// Notice that `spacious.spring` still has `strength: 8`. Fields you leave
+/// out keep their values, even inside a group you update. Spread the result
+/// into @layout as in `layout(g, ..spacious)`.
 /// -> dictionary
 #let options(
-  /// Semantic option-group patches. -> arguments
+  /// The groups and fields you want to change. -> arguments
   ..patches,
   /// Existing option dictionary to update. -> dictionary
   base: (:),
@@ -266,10 +270,10 @@
   result
 }
 
-/// Place the nodes, edges, and labels of a graph object.
+/// Lays out the nodes, edges, and labels of a graph.
 ///
-/// Layout is its own step: build or parse a graph, call `layout`, then pass the
-/// result to `draw`. `layout-algo` selects how the graph is placed:
+/// Build or parse a graph, give it to `layout`, then pass the result to
+/// `draw`. You can reuse the same graph to compare several layouts.
 ///
 /// ```example
 /// #let g = graph.parse(
@@ -287,6 +291,9 @@
 /// )
 /// ```
 ///
+/// All three pictures use the same edges. The last one uses ranks and a
+/// larger drawing unit. Choose a placement with `layout-algo`.
+///
 /// *Algorithms*
 /// - `"force"` (default) integrates deterministic spring and repulsion forces.
 /// - `"impred"` planarizes the graph, then relaxes it without changing the
@@ -299,13 +306,13 @@
 /// - `"stable-layered"` (alias `"railroad"`) places ranked layers that preserve
 ///   the input order.
 ///
-/// `"force"`, `"anneal"`, and `"stochastic-fire"` are the *force solvers* of the
-/// parameter descriptions. They share one spring energy and the same arguments.
-/// The latter two also price every crossing at `crossing-penalty`, so they
-/// untangle drawings that `"force"` leaves crossed.
+/// We call `"force"`, `"anneal"`, and `"stochastic-fire"` the *force solvers*
+/// below. They use the same spring energy and arguments. The last two also
+/// weigh crossings in their Metropolis tests using `crossing-penalty`. Try
+/// them if a force layout leaves a crossing.
 ///
-/// Passes combine. Here `"tree"` places the edges that leave their source to the
-/// south, while `layout-nodes: "fixed"` keeps the nodes where `"force"` put them:
+/// You can combine passes, too. Let's change the routing of just the edges
+/// that leave their source to the south.
 ///
 /// ```example
 /// #let g = graph.parse(
@@ -321,7 +328,10 @@
 /// #grid(columns: 2, column-gutter: 2cm, draw(relaxed), draw(south))
 /// ```
 ///
-/// A `subgraph` can also be a spanning forest, which `"tree"` then follows:
+/// The second pass uses `"tree"` on the selected edges. With
+/// `layout-nodes: "fixed"`, nodes stay where `"force"` put them.
+///
+/// You can also give `"tree"` a spanning forest as its `subgraph`.
 ///
 /// ```example
 /// #let g = graph.parse(
@@ -331,30 +341,35 @@
 /// #draw(layout(g, layout-algo: "tree", subgraph: tree), unit: 2)
 /// ```
 ///
-/// *Iteration budget.* `"force"` and `"stochastic-fire"` run `steps` iterations
-/// in each of `epochs` epochs, on one cooling schedule. `"anneal"` instead makes
-/// `steps` planar hops and spreads the cooling of `epochs` over them.
+/// *Counting iterations*
 ///
-/// *Auxiliary depth.* `"force"` and `"stochastic-fire"` may use a third
-/// coordinate to move points past each other before the drawing settles flat:
-/// - The effective depth is a scale times the raw depth. The scale falls smoothly
-///   from `depth-scale` to zero over the first `flattening-end` fraction of the
-///   budget.
-/// - The remaining iterations are planar. They continue the same `step` and
-///   cooling, and only there can `early-tol` stop the run.
-/// - Free raw depths stay bounded, and pinned raw depths keep their value.
-/// - Output positions stay 2D, and depth does not change the draw order. Labels
-///   are placed once, after the graph pass.
+/// - `"force"` and `"stochastic-fire"` run up to `steps` iterations in each
+///   of `epochs` epochs on one cooling schedule.
+/// - `"anneal"` makes `steps` planar hops in total and spreads the cooling
+///   of `epochs` over them.
+///
+/// *Starting in three dimensions*
+///
+/// With `"force"` and `"stochastic-fire"` you can give points room to move
+/// past one another in depth. The effective depth is the raw depth times
+/// a scale. Over the first `flattening-end` fraction of the budget this
+/// scale falls smoothly from `depth-scale` to zero.
+///
+/// The remaining iterations continue in the plane with the same `step` and
+/// cooling schedule. Only then can `early-tol` stop the run. Free raw depths
+/// stay bounded and pinned ones stay fixed. You still get 2D positions and
+/// the same drawing order. Labels are placed once after the graph pass.
 /// -> dictionary
 #let layout(
   /// Graph object returned by `graph.build` or `graph.parse`.
   /// -> dictionary
   graph,
-  /// Spring options, as one group:
-  /// - `strength`: stiffness (`k-spring`).
-  /// - `length`: natural length, which sets the size of the drawing
+  /// How strongly the springs pull and how long they prefer to be.
+  ///
+  /// - `strength` sets the stiffness (`k-spring`).
+  /// - `length` sets the natural length and thus the scale of the drawing
   ///   (`length-scale`).
-  /// - `rest-length-scale`: rest-length multiplier (`spring-length-scale`).
+  /// - `rest-length-scale` multiplies just the rest lengths (`spring-length-scale`).
   ///
   /// ```example
   /// #let g = graph.parse("digraph { a -> b; b -> c; c -> a; c -> d }").first()
@@ -367,41 +382,44 @@
   /// )
   /// ```
   ///
-  /// The name in parentheses is the flat parameter with the same meaning. In
-  /// every group, a field overrides its flat parameter. For `"impred"`, an
-  /// explicit `impred-*` parameter overrides the group.
+  /// The second layout doubles `length`. In each group the names in parentheses
+  /// are the equivalent flat options. A group field overrides its flat option,
+  /// except that explicit `impred-*` settings take precedence for `"impred"`.
   /// -> none | dictionary
   spring: none,
-  /// Repulsion options, as one group:
-  /// - `strength`: vertex-vertex repulsion, which scales all others (`beta`).
-  /// - `centering`: pull toward the center (`g-center`).
-  /// - `edge-node`, `edge-edge`: repulsion of edges from nodes and from other
-  ///   edges (`gamma-ev`, `gamma-ee`).
-  /// - `edge-clearance`: node-to-edge clearance of `"impred"`
+  /// How points repel one another and move toward the center.
+  ///
+  /// - `strength` sets vertex repulsion and scales the other terms (`beta`).
+  /// - `centering` pulls points toward the center (`g-center`).
+  /// - `edge-node` and `edge-edge` push edges away from nodes and other edges
+  ///   (`gamma-ev` and `gamma-ee`).
+  /// - `edge-clearance` sets node-to-edge clearance for `"impred"`
   ///   (`impred-edge-clearance`).
-  /// - `dangling`, `dangling-centroid`: repulsion of dangling endpoints, and of
-  ///   those endpoints from the node centroid (`gamma-dangling`,
+  /// - `dangling` pushes dangling endpoints apart and `dangling-centroid`
+  ///   pushes them away from the node centroid (`gamma-dangling` and
   ///   `gamma-dangling-centroid`).
-  /// - `softening`: softening of the inverse-square terms (`eps`).
+  /// - `softening` softens the inverse-square terms (`eps`).
   /// -> none | dictionary
   repulsion: none,
-  /// Constraint options, as one group.
+  /// Constraints on external legs, nodes, and ranks.
   ///
-  /// External legs:
-  /// - `external-length`: preferred length multiplier (`external-length`).
-  /// - `external-pull`: outward pull (`external-pull`).
-  /// - `external-pull-balance`, `external-pull-attachment`: how that pull adapts
-  ///   to the topology and to shared coordinates (flat parameters of the same
-  ///   names).
+  /// *External legs*
   ///
-  /// Nodes and ranks:
-  /// - `side-strength`: bias toward pin and port directions
-  ///   (`directional-force`).
-  /// - `node-movement`: `"layout"` or `"fixed"` (`layout-nodes`).
-  /// - `direction`: `"down"` or `"right"` (`layout-direction`).
-  /// - `rank-alignment`: node alignment inside a rank (`rank-align`).
-  /// - `roots`: preferred root node indices (`layout-roots`).
-  /// - `same-rank`: groups of nodes that share a rank (`rank-same`).
+  /// - `external-length` multiplies the preferred length.
+  /// - `external-pull` sets the outward pull.
+  /// - `external-pull-balance` and `external-pull-attachment` adapt the pull
+  ///   to the topology and to shared coordinates.
+  ///
+  /// These four fields have flat parameters of the same names.
+  ///
+  /// *Nodes and ranks*
+  ///
+  /// - `side-strength` favors pin and port directions (`directional-force`).
+  /// - `node-movement` chooses `"layout"` or `"fixed"` (`layout-nodes`).
+  /// - `direction` chooses `"down"` or `"right"` (`layout-direction`).
+  /// - `rank-alignment` aligns nodes inside a rank (`rank-align`).
+  /// - `roots` lists preferred root indices (`layout-roots`).
+  /// - `same-rank` groups nodes that should share a rank (`rank-same`).
   ///
   /// ```example
   /// #let g = graph.parse("digraph { a -> b; a -> c; b -> d; c -> d }").first()
@@ -411,107 +429,110 @@
   ///   constraints: (direction: "right", same-rank: ((1, 2),)),
   /// ))
   /// ```
+  ///
+  /// Here the ranks run to the right, with nodes `1` and `2` in the same rank.
   /// -> none | dictionary
   constraints: none,
-  /// Label-layout options, as one group:
-  /// - `room`: reserve room for measured labels (`label-room`).
-  /// - `model`: relaxation model (`label-layout`).
-  /// - `internal-distance`, `external-distance`: target offsets of paired and
-  ///   dangling labels (`internal-label-length-scale`,
+  /// Where labels should sit and how to find space for them.
+  ///
+  /// - `room` reserves space for measured labels (`label-room`).
+  /// - `model` chooses how to relax them (`label-layout`).
+  /// - `internal-distance` and `external-distance` set independent targets for
+  ///   paired and dangling edges (`internal-label-length-scale` and
   ///   `external-label-length-scale`).
-  /// - `spring`, `repulsion`: pull to the target and push from graph points
-  ///   (`label-spring`, `label-charge`).
-  /// - `steps`, `step`, `tolerance`, `max-movement`: relaxation budget and limits
-  ///   (`label-steps`, `label-step`, `label-early-tol`,
+  /// - `spring` pulls labels toward their target and `repulsion` pushes them
+  ///   away from graph points (`label-spring` and `label-charge`).
+  /// - `steps`, `step`, `tolerance`, and `max-movement` control the budget
+  ///   and limits (`label-steps`, `label-step`, `label-early-tol`, and
   ///   `label-max-delta-scale`).
   /// -> none | dictionary
   labels: none,
-  /// Solver options, as one group:
-  /// - `algorithm`: layout algorithm (`layout-algo`).
-  /// - `steps`, `epochs`, `seed`: iteration budget and random seed (flat
-  ///   parameters of the same names).
-  /// - `step`, `cooling`, `max-movement`, `tolerance`: movement size, its decay,
-  ///   its clamp, and the early stop (`step`, `cool`, `delta`, `early-tol`).
-  /// - `temperature`, `crossing-penalty`: thermal kicks and the price of a
-  ///   crossing (`temp`, `crossing-penalty`).
-  /// - `initial-repulsion`, `repulsion-growth`: repulsion continuation (flat
-  ///   parameters of the same names).
-  /// - `depth-scale`, `flattening-end`: auxiliary depth (flat parameters of the
-  ///   same names).
-  /// - `subgraph-mode`: `"fixed-boundary"` or `"isolated"`, explained under
-  ///   `subgraph`. It has no flat parameter.
+  /// Which algorithm to run and how it should move the points.
+  ///
+  /// - `algorithm` selects the layout (`layout-algo`).
+  /// - `steps`, `epochs`, and `seed` set the budget and random seed.
+  /// - `step`, `cooling`, `max-movement`, and `tolerance` set the movement
+  ///   scale, its decay, its cap, and the early stopping threshold
+  ///   (`step`, `cool`, `delta`, and `early-tol`).
+  /// - `temperature` and `crossing-penalty` control thermal kicks and the
+  ///   cost of a crossing (`temp` and `crossing-penalty`).
+  /// - `initial-repulsion` and `repulsion-growth` let you start with weaker repulsion.
+  /// - `depth-scale` and `flattening-end` let you start with auxiliary depth.
+  /// - `subgraph-mode` chooses `"fixed-boundary"` or `"isolated"` as described
+  ///   under `subgraph`. It has no flat equivalent.
+  ///
+  /// Unless otherwise indicated, the flat parameters have the same names.
   /// -> none | dictionary
   solver: none,
-  /// Route-refinement options of `"impred"`, as one group. Each field sets the
-  /// flat parameter named `impred-` plus the field name.
-  /// - `parallel-balance`: correction for parallel edges.
-  /// - `edge-clearance`, `edge-repulsion`: clearance from nodes, and repulsion
-  ///   between edge points.
-  /// - `external-max-points`: intermediate points on each external route.
-  /// - `split-length-ratio`, `contract-chord-ratio`: when a route gains or loses
-  ///   a point.
-  /// - `level`: rotate the drawing to level its external legs.
-  /// - `step-scale`: largest virtual-iteration stride.
+  /// How `"impred"` refines routes. Prefix a field name with `impred-` to
+  /// get its flat equivalent.
+  ///
+  /// - `parallel-balance` adjusts attraction for parallel edges.
+  /// - `edge-clearance` sets the clearance from nodes and `edge-repulsion`
+  ///   sets the repulsion between edge points.
+  /// - `external-max-points` limits intermediate points on each external route.
+  /// - `split-length-ratio` and `contract-chord-ratio` determine when to add
+  ///   or remove a route point.
+  /// - `level` rotates the drawing to level its external legs.
+  /// - `step-scale` sets the largest stride in virtual iterations.
   /// -> none | dictionary
   routing: none,
-  /// Short name for `layout-algo`, with the same values. `solver.algorithm`
-  /// overrides it, and it overrides `layout-algo`. -> auto | string
+  /// A shorter spelling of `layout-algo` with the same choices.
+  /// `solver.algorithm` takes precedence over `algorithm`, which in turn
+  /// takes precedence over `layout-algo`. -> auto | string
   algorithm: auto,
-  /// Unified dimensionless edge-spacing multiplier relative to the active
-  /// solver's default (`1.0` keeps baseline spacing; `1.3` adds 30% room).
-  /// Applies across `"impred"`, `"force"`, `"anneal"`, `"stochastic-fire"`,
-  /// `"tree"`, `"dot"`, and `"stable-layered"`. -> auto | float
+  /// How far apart to place edges relative to the solver's default.
+  /// With `1.0` you keep the usual spacing. With `1.3` you get 30% more room.
+  /// This dimensionless factor works with `"impred"`, `"force"`, `"anneal"`,
+  /// `"stochastic-fire"`, `"tree"`, `"dot"`, and `"stable-layered"`. -> auto | float
   spacing: auto,
-  /// Unified preferred-length multiplier for external (dangling) half-edges
-  /// (`1.0` keeps baseline length; `2.0` doubles external stub length without
-  /// increasing core tension). Applies across `"impred"`, `"force"`,
-  /// `"anneal"`, and `"stochastic-fire"`. -> auto | float
+  /// The preferred length of external legs relative to the default.
+  /// With `1.0` you keep the usual length. With `2.0` you double it without
+  /// tightening the core. Works with `"impred"` and the three force solvers. -> auto | float
   external-length: auto,
-  /// Unified dimensionless edge-attraction / spring-stiffness multiplier
-  /// relative to the active solver's baseline. Applies across `"impred"`,
-  /// `"force"`, `"anneal"`, and `"stochastic-fire"`. -> auto | float
+  /// How strongly edges attract or springs pull, as a dimensionless factor
+  /// of the `"impred"` or force solver's usual strength. -> auto | float
   attraction: auto,
-  /// Unified dimensionless repulsion / node-spread multiplier relative to the
-  /// active solver's baseline. Applies across `"impred"`, `"force"`,
-  /// `"anneal"`, and `"stochastic-fire"`. -> auto | float
+  /// How strongly nodes repel one another, as a dimensionless factor of
+  /// the `"impred"` or force solver's usual strength. -> auto | float
   spread: auto,
-  /// Unified dimensionless outward pull multiplier on external legs relative
-  /// to the active solver's baseline. Applies across `"impred"`, `"force"`,
-  /// `"anneal"`, and `"stochastic-fire"`. -> auto | float
+  /// How strongly external legs pull outward, as a dimensionless factor of
+  /// the `"impred"` or force solver's usual pull. -> auto | float
   pull: auto,
-  /// Unified dimensionless node-to-edge clearance / avoidance multiplier
-  /// relative to the active solver's baseline. Applies across `"impred"`,
-  /// `"force"`, `"anneal"`, and `"stochastic-fire"`. -> auto | float
+  /// How much clearance to leave between nodes and edges, as a dimensionless
+  /// factor of the `"impred"` or force solver's usual setting. -> auto | float
   edge-clearance: auto,
-  /// Unified dimensionless edge-edge repulsion multiplier relative to the
-  /// active solver's baseline (`1.0` keeps it). It sets how strongly edges
-  /// push one another apart: the bulge of parallel edges (bubbles) and the
-  /// angular spread of edges and legs around a vertex, independently of
-  /// `spread` (vertex-vertex) and `edge-clearance` (vertex-edge). `0`
-  /// disables edge-edge repulsion. Scales `impred-edge-repulsion` on
-  /// `"impred"` and `gamma-ee` on `"force"`, `"anneal"`, and
-  /// `"stochastic-fire"`. -> auto | float
+  /// How strongly edges push one another apart. Increase this dimensionless
+  /// factor to widen parallel bubbles or spread edges and legs around a node.
+  /// With `1.0` you keep the usual repulsion. With `0` you switch it off.
+  ///
+  /// This scales `impred-edge-repulsion` for `"impred"` and `gamma-ee` for
+  /// `"force"`, `"anneal"`, and `"stochastic-fire"`. You can still tune
+  /// `spread` between vertices and `edge-clearance` between vertices and
+  /// edges independently. -> auto | float
   edge-repulsion: auto,
-  /// Unified toggle to reserve layout room for measured labels (`impred-labels`
-  /// on `"impred"`, post-layout label relaxation on the force solvers).
+  /// Whether to reserve space for measured labels. This controls
+  /// `impred-labels` for `"impred"` and label relaxation after a force layout.
   /// -> auto | bool
   label-room: auto,
-  /// Unified iteration budget (`impred-steps` on `"impred"`, `steps` on the
-  /// force solvers: steps per epoch of `"force"` and `"stochastic-fire"`, and
-  /// the hops of `"anneal"`). -> auto | int
-  iterations: auto,
-  /// Optional subgraph object to lay out. Its effect depends on the algorithm:
-  /// - `"tree"` places the selected edges and draws the others from the resulting
-  ///   node positions.
-  /// - `"dot"` and `"stable-layered"` take rank constraints from the subgraph. All
-  ///   paired edges between included nodes still get dummy routing vertices and
-  ///   edge positions.
-  /// - The force solvers follow `solver.subgraph-mode`. `"fixed-boundary"` (the
-  ///   default) keeps outside points fixed but interacting. `"isolated"` excludes
-  ///   them from the solver and from label layout.
+  /// The iteration budget for the chosen algorithm.
   ///
-  /// The selection must have compatible topology, and isolated selections cannot
-  /// cross grouped coordinates. -> none | dictionary
+  /// - `"impred"` uses it for `impred-steps`.
+  /// - `"force"` and `"stochastic-fire"` use it for `steps` per epoch.
+  /// - `"anneal"` uses it for the total number of hops (`steps`). -> auto | int
+  iterations: auto,
+  /// Which part of the graph to lay out. The selection must match the graph's
+  /// topology. For `"impred"`, leave this out and use the complete graph.
+  ///
+  /// - `"tree"` places the selected edges. The others follow the resulting
+  ///   node positions.
+  /// - `"dot"` and `"stable-layered"` take rank constraints from the selection.
+  ///   All paired edges between included nodes still get dummy routing
+  ///   vertices and edge positions.
+  /// - The force solvers use `solver.subgraph-mode`. With `"fixed-boundary"`
+  ///   (the default), outside points stay fixed but still interact.
+  ///   With `"isolated"`, both the solver and label layout ignore them.
+  ///   An isolated selection can't split a coordinate group. -> none | dictionary
   subgraph: none,
   /// Width of the layout viewport used to derive the natural spring length.
   /// Applies to the force solvers. -> float
@@ -525,27 +546,30 @@
   /// Vertical spacing multiplier for traversal-tree and layered placement.
   /// For the force solvers, this scales the initial placement. -> float
   tree-dy: 1.2,
-  /// Iterations per epoch. In `"force"` and `"stochastic-fire"` modes this is
-  /// the number of force integration steps per epoch of the single
-  /// depth-flattening schedule; in `"anneal"` mode it is the total number of
-  /// hops, each relaxing a perturbed layout before a Metropolis test. -> int
+  /// How many steps to take.
+  ///
+  /// - `"force"` and `"stochastic-fire"` count integration steps per epoch
+  ///   across one depth-flattening schedule.
+  /// - `"anneal"` counts hops in total. Each hop relaxes a perturbed layout
+  ///   before a Metropolis test. -> int
   steps: 100,
   /// Seed for deterministic initialization, force-mode jitter, thermal kicks,
   /// and Metropolis tests. Applies to the force solvers. -> int
   seed: 2,
-  /// Initial movement scale. `"force"` and `"stochastic-fire"` multiply
-  /// computed forces by this value, with no restart when depth reaches zero;
-  /// `"anneal"` uses it as the starting size of its thermal kicks in natural
-  /// spring-length units. -> float
+  /// The initial movement scale. `"force"` and `"stochastic-fire"` multiply
+  /// forces by this value and keep the schedule when depth reaches zero.
+  /// For `"anneal"` it sets the initial kick size in natural spring lengths. -> float
   step: 0.81,
-  /// Cooling factor applied once per epoch. `"force"` shrinks `step`;
-  /// `"stochastic-fire"` shrinks `step` and `temp`; `"anneal"` cools `temp`
-  /// by `cool^(epochs / steps)` after every hop. -> float
+  /// How much to cool each epoch.
+  ///
+  /// - `"force"` reduces `step`.
+  /// - `"stochastic-fire"` reduces both `step` and `temp`.
+  /// - `"anneal"` multiplies `temp` by `cool^(epochs / steps)` after each hop. -> float
   cool: 0.85,
-  /// Early stop threshold of `"force"` and `"stochastic-fire"` for the maximum
-  /// movement in one step, as a multiple of the natural spring length, eligible
-  /// only after effective depth scale reaches zero and repulsion reaches its
-  /// final strength. `"anneal"` stops early by its own energy test. -> float
+  /// Stop when the largest movement in a step falls below this fraction of
+  /// the natural spring length. For `"force"` and `"stochastic-fire"` this
+  /// requires zero effective depth and final repulsion strength. `"anneal"`
+  /// uses its own energy test to stop early. -> float
   early-tol: 1e-6,
   /// Initial temperature of `"anneal"` and `"stochastic-fire"`, in units of
   /// the natural spring length squared, the scale of `crossing-penalty`. It
@@ -563,11 +587,12 @@
   /// Spring stiffness for node-to-edge incidence lengths. Applies to the
   /// force solvers. -> float
   k-spring: 11.0,
-  /// Rest-length multiplier, independent of drawing scale and repulsive strengths.
-  /// Multiplies each edge's `spring-length` value. -> float
+  /// A positive, finite multiplier for spring rest lengths, independent of
+  /// drawing scale and repulsion. It multiplies each edge's `spring-length`. -> float
   spring-length-scale: 1.0,
-  /// Initial fraction of final repulsion for force layout. It grows monotonically
-  /// without resetting positions; 1 disables continuation. -> float
+  /// The fraction of final repulsion to start with in `"force"`. Repulsion
+  /// grows monotonically without resetting positions. With `1` you start
+  /// at full strength. -> float
   initial-repulsion: 1.0,
   /// Fraction of the iteration budget spent growing repulsion to its final value.
   /// Remaining iterations settle at full repulsion. -> float
@@ -575,16 +600,14 @@
   /// Centering strength relative to `beta`. Applies to the force solvers.
   /// -> float
   g-center: 0.002,
-  /// Number of epochs. `"force"` and `"stochastic-fire"` run up to `steps`
-  /// iterations inside each epoch and share this budget and its cooling
-  /// schedule across depth flattening and the remaining planar relaxation;
-  /// `"anneal"` spreads the epochs' cooling over its `steps` hops. -> int
+  /// How many epochs to run. For `"force"` and `"stochastic-fire"` each has
+  /// up to `steps` iterations. Flattening and planar relaxation share this
+  /// budget and cooling schedule. `"anneal"` spreads the cooling over `steps` hops. -> int
   epochs: 30,
-  /// Fixed energy penalty per detected edge crossing, in units of the natural
-  /// spring length squared. `"anneal"` and `"stochastic-fire"` weigh crossings
-  /// by it in their Metropolis tests; every force solver also uses it when
-  /// choosing swaps along constrained lines during planar relaxation. It does
-  /// not add a continuous crossing force. -> float
+  /// Energy cost per detected crossing, in natural spring lengths squared.
+  /// `"anneal"` and `"stochastic-fire"` use it in their Metropolis tests.
+  /// All force solvers use it to choose swaps along constrained lines during
+  /// planar relaxation. Crossings exert no continuous force. -> float
   crossing-penalty: 30.0,
   /// Repulsion for dangling half edges, relative to `beta`. Applies to the
   /// force solvers through the shared spring energy. -> float
@@ -593,28 +616,30 @@
   /// relative to `beta`. The equal-and-opposite reaction is shared over the
   /// nodes, avoiding translational drift. Applies to the force solvers. -> float
   gamma-dangling-centroid: 0.0,
-  /// Constant outward pull on external legs, scaled by `k-spring` and the natural
-  /// spring length. Zero disables it. Applies to the force solvers.
-  /// - Legs with one momentum direction spread radially, at the base force.
-  /// - Mixed directions pull left and right. The total pull balances across the
-  ///   two sides and is normalized by the largest unit-flow spring load,
-  ///   including dangling springs. A series chain with one leg at each end keeps
-  ///   its pull regardless of length, and parallel routes share the load.
-  /// - Distributed owners sharing an external X coordinate receive extra pull to
-  ///   clear their outermost owner, which can exceed the base force.
+  /// How strongly to pull external legs outward. The force solvers scale this
+  /// by `k-spring` and the natural spring length. With zero there's no pull.
   ///
-  /// These topology weights are fixed and apply identically to force and energy.
-  /// The nodes share the reaction, which preserves translation and respects pins.
+  /// - With one momentum direction, legs spread radially at the base force.
+  /// - With both directions, legs pull left and right. The solver balances
+  ///   the two sides using the largest unit-flow load on any spring, including
+  ///   dangling springs. A series chain with a leg at each end keeps its pull
+  ///   regardless of length. Parallel routes share the load.
+  /// - If several endpoints share an x coordinate but attach at different
+  ///   nodes, extra pull helps their line clear the outermost attachment.
+  ///   The result can exceed the base force.
+  ///
+  /// Force and energy use the same fixed topology weights. The nodes share the
+  /// reaction to avoid drift, and pins stay fixed.
   /// -> float
   external-pull: 0.0,
-  /// Non-negative exponent on topology weights: 0 gives uniform per-endpoint
-  /// pull, 1 keeps the default balancing, and values above 1 strengthen it.
-  /// One-direction radial pull is unaffected. -> float
+  /// How strongly to balance the pull. The exponent must be non-negative.
+  /// With `0` each endpoint gets the same pull. With `1` you keep the default
+  /// balance. Larger values strengthen it. Radial pull stays the same. -> float
   external-pull-balance: 1.0,
-  /// Non-negative multiplier on the extra demand from distributed owners
-  /// sharing an external X coordinate. Zero uses only bottleneck load sharing;
-  /// 1 keeps the default correction, and larger values increase that demand.
-  /// Terminal groups and one-direction radial pull are unaffected. -> float
+  /// How much extra pull to give a shared external x coordinate with
+  /// distributed attachments. Use a non-negative factor. With `0` only
+  /// bottleneck load sharing applies. With `1` you keep the default correction.
+  /// Larger values increase it. Terminal groups and radial pull stay unchanged. -> float
   external-pull-attachment: 1.0,
   /// Local edge-edge repulsion, relative to `beta`. Applies to the force
   /// solvers. -> float
@@ -638,7 +663,7 @@
   /// Maximum number of post-layout label relaxation steps. Set to `0` to
   /// skip label placement. Applies after the force solvers. -> int
   label-steps: 20,
-  /// Edge-label relaxation model:
+  /// How to place edge labels.
   /// - `"normal"` offsets labels perpendicular to their edge.
   /// - `"dangling-tangent"` places the labels of dangling half-edges along the
   ///   edge direction, and offsets the others perpendicularly.
@@ -648,8 +673,9 @@
   ///   clearance, sliding along the rendered curve to avoid overlaps. Dangling
   ///   labels relax along the outward tangent.
   ///
-  /// `"impred"` relaxes no labels: in every model, the drawing's annotation
-  /// search places its internal labels clear of coil and wave bands. -> string
+  /// By default `"impred"` leaves internal labels to the drawing's annotation
+  /// search, which clears coil and wave bands in every model. For measured
+  /// labels you can also enable `impred-labels`. -> string
   label-layout: "normal",
   /// Label relaxation step size. Applies after the force solvers. -> float
   label-step: 0.15,
@@ -668,33 +694,37 @@
   /// `"stochastic-fire"`, `"tree"`, `"dot"`, or `"stable-layered"` (or
   /// `"railroad"`). The list above compares them. -> string
   layout-algo: "force",
-  /// Node movement policy. `"layout"` lets the layout algorithm move nodes.
-  /// `"fixed"` keeps every node at its current position for this layout pass
-  /// and only moves edge control points. With `subgraph`, only edges in the
-  /// subgraph are moved; other edge control points stay at their current
-  /// positions. -> string
+  /// Which points may move during this pass.
+  ///
+  /// - `"layout"` allows the algorithm to move nodes.
+  /// - `"fixed"` leaves all nodes in place and moves only edge control points.
+  ///   With `subgraph` only the selected edges can move. Other control points
+  ///   keep their current positions. -> string
   layout-nodes: "layout",
-  /// Direction for traversal-tree and layered rank placement. `"down"` places
-  /// increasing ranks downward; `"right"` swaps the layout axes so increasing
-  /// ranks go left-to-right and measured node/label widths reserve rank-axis
-  /// space. -> string
+  /// Which way traversal-tree levels and layered ranks increase.
+  ///
+  /// - `"down"` places successive ranks below one another.
+  /// - `"right"` swaps the axes to run left to right. Measured node and
+  ///   label widths then reserve space along the rank axis. -> string
   layout-direction: "down",
-  /// Alignment of real nodes inside a rank along the rank axis. `"center"` keeps
-  /// node centers aligned, while `"start"` / `"left"` and `"end"` / `"right"`
-  /// align the corresponding measured node-box side. -> string
+  /// How to align real nodes along the rank axis within a rank.
+  ///
+  /// - `"center"` lines up their centers.
+  /// - `"start"` or `"left"` lines up the leading sides of measured node boxes.
+  /// - `"end"` or `"right"` lines up the trailing sides. -> string
   rank-align: "center",
   /// Ordered node indices used as preferred roots for `"tree"`, `"dot"`, and
   /// `"stable-layered"`. Roots outside the selected node set are ignored.
   /// Remaining components are laid out afterward in graph order. -> array
   layout-roots: (),
-  /// Subgraph objects whose incident nodes should share a dot/stable-layered
-  /// rank; node-index arrays and callbacks receiving the graph are also accepted.
-  /// These are layout hints supplied by Typst rather than parsed graph
-  /// structure.
+  /// Which nodes should share a rank in `"dot"` or `"stable-layered"`.
+  /// Give each group as a subgraph of incident nodes, an array of node
+  /// indices, or a callback receiving the graph. These hints come from Typst
+  /// and leave the parsed graph structure intact.
   ///
-  /// These algorithms also honor a node statement `layout-rank` as an exact
-  /// non-negative integer rank. Nodes with the same `layout-rank` share a
-  /// layer, and larger ranks are placed further along `layout-direction`.
+  /// For an exact rank, give the node a non-negative integer `layout-rank`
+  /// statement. Equal ranks share a layer and larger ranks lie farther
+  /// along `layout-direction`.
   /// -> array
   rank-same: (),
   /// Relative layout weight for paired edges outside the dot/stable-layered
@@ -711,28 +741,30 @@
   /// Maximum non-rank dummy label width as a multiple of `tree-dx`. Set to
   /// `0` or a negative value to disable the cap. -> float
   route-label-width-cap: 2.0,
-  /// Initial multiplier of raw auxiliary depth in `"force"` and
-  /// `"stochastic-fire"`, finite and >= 0.
-  /// Effective z is this smoothly decreasing scale times raw z, not a spring
-  /// pulling raw coordinates toward the plane. A value of 0 starts in 2D;
-  /// flattening preserves hard raw-depth pins while removing their invisible
-  /// separation from the visible 2D force calculation. -> float
+  /// The initial scale of auxiliary depth in `"force"` and `"stochastic-fire"`.
+  /// Use a finite, non-negative number. With `0` you start in 2D.
+  ///
+  /// Effective depth is raw depth times a smoothly decreasing scale. There
+  /// is no spring pulling raw coordinates toward the plane. Even a fixed raw
+  /// depth loses its invisible separation as the scale reaches zero. -> float
   depth-scale: 1.0,
-  /// Fraction of the total `steps` × `epochs` iteration budget of `"force"`
-  /// and `"stochastic-fire"` over which the depth scale reaches zero by
-  /// smoothstep, finite and in 0..=1. Zero starts in 2D; 1 still evaluates the
-  /// final iteration on the exact plane. Neither value adds a phase or restarts
-  /// the cooling schedule. -> float
+  /// The fraction of the `steps` × `epochs` budget over which `"force"` and
+  /// `"stochastic-fire"` reduce the depth scale to zero by smoothstep. Use
+  /// a finite value in `0..=1`.
+  ///
+  /// With `0` you start in 2D. With `1` the last iteration still runs exactly
+  /// in the plane. Neither adds a phase or restarts cooling. -> float
   flattening-end: 0.5,
   /// Natural spring-length multiplier. This scales the graph's preferred edge
   /// length and dimensional force/energy terms so changing only this value
   /// mostly zooms the result instead of retuning the force ratios. Applies to the
   /// force solvers. -> float
   length-scale: 0.35,
-  /// ImPrEd nominal cooling budget; accelerated integration can use fewer solves. -> auto | int
+  /// The nominal cooling budget for ImPrEd. Longer strides can reduce
+  /// the actual number of solves. -> auto | int
   impred-steps: auto,
-  /// Maximum virtual-iteration stride after the first 20% of fine steps.
-  /// Must be positive; 1 retains the reference integration schedule. -> auto | int
+  /// The largest stride in virtual iterations after the first 20% of fine
+  /// steps. Use a positive value. With `1` you get the reference schedule. -> auto | int
   impred-step-scale: auto,
   /// Rotate the drawing to its external-pull optimum at every refinement
   /// checkpoint, levelling mixed incoming/outgoing legs. Pinned or aligned
@@ -768,9 +800,9 @@
   /// external anchors), relative to vertex repulsion. Larger values widen
   /// bubbles and spread incident edges apart. -> auto | float
   impred-edge-repulsion: auto,
-  /// Opt-in label-aware layout: lay out each measured internal label as a
-  /// point tethered beside its carrier, so the drawing makes room for it; the
-  /// annotation search then prefers that side. Off by default. -> auto | bool
+  /// Whether to make room for measured internal labels during ImPrEd layout.
+  /// If enabled, each label acts as a point tethered beside its carrier, and
+  /// the annotation search prefers that side. Off by default. -> auto | bool
   impred-labels: auto,
   // Normalize the same options without moving geometry.
   _snapshot: false,
@@ -1135,10 +1167,10 @@
   graph-module.with-bytes(graph, graph-bytes)
 }
 
-/// Apply multiple layout passes in order.
+/// Applies a sequence of layout passes to the same graph.
 ///
-/// Each pass is a dictionary of named arguments accepted by `layout`, excluding
-/// the graph itself.
+/// Give each pass as a dictionary of named arguments to `layout`, leaving
+/// out the graph. Each pass starts with the result of the previous one.
 /// -> dictionary
 #let sequence(
   /// Graph object returned by `graph.build` or `graph.parse`. -> dictionary
