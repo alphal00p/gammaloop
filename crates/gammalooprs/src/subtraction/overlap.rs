@@ -148,13 +148,14 @@ impl OverlapStructure {
 }
 /// Helper struct to construct the socp problem
 struct PropagatorConstraint<'a> {
-    mass_pointer: Option<usize>, // pointer to value of unique mass
+    /// Graph-group members can share routing while carrying different propagator masses.
+    mass: F<f64>,
     signature: &'a LoopExtSignature,
 }
 
 impl PropagatorConstraint<'_> {
     fn get_dimension(&self) -> usize {
-        let mass_value = if self.mass_pointer.is_some() { 1 } else { 0 };
+        let mass_value = if self.mass.is_zero() { 0 } else { 1 };
 
         3 + mass_value + 1
     }
@@ -196,8 +197,6 @@ fn construct_solver(
     // first we study the structure of the problem
     let mut propagator_constraints: Vec<PropagatorConstraint> = Vec::with_capacity(20);
 
-    let mut inequivalent_masses: Vec<F<f64>> = vec![];
-
     let mut esurface_constraints: Vec<Vec<usize>> = Vec::with_capacity(esurfaces_to_consider.len());
     let local_esurfaces_to_consider = esurfaces_to_consider
         .iter()
@@ -227,38 +226,16 @@ fn construct_solver(
         let mut esurface_constraint_indices: Vec<usize> = Vec::with_capacity(6);
 
         for &edge_id in &esurface.energies {
-            if let Some(edge_position) = propagator_constraints
+            let mass = edge_masses[edge_id];
+            let signature = &lmb.edge_signatures[edge_id];
+            let position = propagator_constraints
                 .iter()
-                .position(|constraint| *constraint.signature == lmb.edge_signatures[edge_id])
-            {
-                esurface_constraint_indices.push(edge_position);
-            } else {
-                let mass_pointer = if edge_masses[edge_id].is_zero() {
-                    None
-                } else {
-                    Some(
-                        if let Some(mass_position) = inequivalent_masses
-                            .iter()
-                            .position(|&x| x == edge_masses[edge_id])
-                        {
-                            mass_position
-                        } else {
-                            inequivalent_masses.push(edge_masses[edge_id]);
-                            inequivalent_masses.len() - 1
-                        },
-                    )
-                };
-
-                let signature = &lmb.edge_signatures[edge_id];
-
-                let propagator_constraint = PropagatorConstraint {
-                    mass_pointer,
-                    signature,
-                };
-
-                propagator_constraints.push(propagator_constraint);
-                esurface_constraint_indices.push(propagator_constraints.len() - 1);
-            };
+                .position(|constraint| constraint.mass == mass && constraint.signature == signature)
+                .unwrap_or_else(|| {
+                    propagator_constraints.push(PropagatorConstraint { mass, signature });
+                    propagator_constraints.len() - 1
+                });
+            esurface_constraint_indices.push(position);
         }
 
         esurface_constraints.push(esurface_constraint_indices);
@@ -309,8 +286,9 @@ fn construct_solver(
             .zip(esurface_constraints.iter())
             .enumerate()
     {
+        // Repeated energies share one cone, and each of them counts.
         for prop_index in esurface_constraint {
-            a_matrix[constraint_index + 1][*prop_index + propagator_index_offset] = 1.0;
+            a_matrix[constraint_index + 1][*prop_index + propagator_index_offset] += 1.0;
         }
         let esurface_id = representative_local_esurface_id(
             &overlap_input.graph_data[*graph_group_pos],
@@ -352,8 +330,8 @@ fn construct_solver(
 
         vertical_offset += 3;
 
-        if let Some(mass_index) = propagator_constraint.mass_pointer {
-            b_vector[vertical_offset] = inequivalent_masses[mass_index].0;
+        if !propagator_constraint.mass.is_zero() {
+            b_vector[vertical_offset] = propagator_constraint.mass.0;
             vertical_offset += 1;
         }
     }
@@ -1290,6 +1268,124 @@ mod tests {
                 edge_masses,
             }
         }
+    }
+
+    /// Asserts that the overlap solver finds one center inside all of the `surfaces`
+    /// `Σ_i sqrt(|q - s_i e_x|² + m_i²) - E` of one loop momentum `q`, each given by the pairs
+    /// `(s_i, m_i)` of its energies and by `E`, whose interiors share the point `interior · e_x`.
+    fn assert_common_center(surfaces: &[(&[(f64, f64)], f64)], interior: f64) {
+        // One external momentum for each shift, then one for each total energy.
+        let lines = surfaces
+            .iter()
+            .flat_map(|(energies, _)| energies.iter().copied())
+            .collect_vec();
+        let mut shifts: Vec<f64> = vec![];
+        for &(shift, _) in &lines {
+            if !shifts.contains(&shift) {
+                shifts.push(shift);
+            }
+        }
+        let external_momenta: ExternalFourMomenta<F<f64>> = shifts
+            .iter()
+            .map(|&shift| FourMomentum::from_args(F(0.0), F(shift), F(0.0), F(0.0)))
+            .chain(
+                surfaces
+                    .iter()
+                    .map(|&(_, total)| FourMomentum::from_args(F(total), F(0.0), F(0.0), F(0.0))),
+            )
+            .collect();
+        let num_externals = shifts.len() + surfaces.len();
+        let external = |index: usize, sign: isize| {
+            let mut signature = vec![0; num_externals];
+            signature[index] = sign;
+            signature
+        };
+        let signatures = (0..num_externals)
+            .map(|index| LoopExtSignature::from((vec![0], external(index, 1))))
+            .chain(lines.iter().map(|(shift, _)| {
+                let index = shifts.iter().position(|other| other == shift).unwrap();
+                LoopExtSignature::from((vec![1], external(index, -1)))
+            }))
+            .collect_vec();
+        let graph = dummy_hedge_graph(signatures.len());
+        let lmb = LoopMomentumBasis {
+            tree: SuBitGraph::empty(0),
+            ext_edges: vec![].into(),
+            loop_edges: ti_vec![EdgeIndex::from(num_externals)],
+            edge_signatures: graph.new_edgevec_from_iter(signatures).unwrap(),
+        };
+        let masses = vec![0.0; num_externals]
+            .into_iter()
+            .chain(lines.iter().map(|&(_, mass)| mass))
+            .map(F)
+            .collect_vec();
+        let edge_masses = graph.new_edgevec_from_iter(masses).unwrap();
+        let mut next_edge = num_externals;
+        let esurfaces: EsurfaceCollection = surfaces
+            .iter()
+            .enumerate()
+            .map(|(index, (energies, _))| {
+                let first = next_edge;
+                next_edge += energies.len();
+                Esurface {
+                    energies: (first..next_edge).map(EdgeIndex::from).collect(),
+                    external_shift: vec![(EdgeIndex::from(shifts.len() + index), -1)],
+                    vertex_set: VertexSet::dummy(),
+                }
+            })
+            .collect_vec()
+            .into();
+        let values = |center: &LoopMomenta<F<f64>>| {
+            esurfaces
+                .iter()
+                .map(|esurface| {
+                    esurface.compute_from_momenta(&lmb, &edge_masses, center, &external_momenta)
+                })
+                .collect_vec()
+        };
+        let interior = LoopMomenta::from_iter([ThreeMomentum::new(F(interior), F(0.0), F(0.0))]);
+        assert!(values(&interior).iter().all(|value| value.0 < 0.0));
+
+        let raised_data = trivial_raised_data(surfaces.len());
+        let overlap_input = OverlapInput {
+            graph_data: ti_vec![SingleGraphOverlapData {
+                lmb: &lmb,
+                esurfaces: &esurfaces,
+                raised_data: &raised_data,
+                edge_masses: edge_masses.clone(),
+            }],
+            settings: &RuntimeSettings::default(),
+            group_esurface_map: (0..surfaces.len())
+                .map(|index| ti_vec![Some(RaisedEsurfaceId::from(index))])
+                .collect(),
+            local_esurface_exists: ti_vec![ti_vec![true; surfaces.len()]],
+        };
+        let existing = (0..surfaces.len()).map(GroupEsurfaceId::from).collect();
+        let overlap = find_maximal_overlap(&overlap_input, &existing, &external_momenta).unwrap();
+        assert_eq!(overlap.overlap_groups.len(), 1);
+        assert!(overlap.overlap_groups[0].complement.is_empty());
+        for value in values(&overlap.overlap_groups[0].center) {
+            assert!(value.0 < 0.0, "the center lies outside a surface: {value}");
+        }
+    }
+
+    /// Lines of the same routing but different masses have different energies, in either order of
+    /// the surfaces: `|q| + |q + e_x| - 4.5` and `sqrt(|q|² + 4) + |q - 3 e_x| - 4`.
+    #[test]
+    fn overlap_centers_respect_the_masses_of_equally_routed_lines() {
+        let massless: (&[_], _) = (&[(0.0, 0.0), (-1.0, 0.0)], 4.5);
+        let massive: (&[_], _) = (&[(0.0, 2.0), (3.0, 0.0)], 4.0);
+        assert_common_center(&[massless, massive], 1.6);
+        assert_common_center(&[massive, massless], 1.6);
+    }
+
+    /// Every occurrence of a repeated energy counts: `2|q| - 2` and
+    /// `|q - 2 e_x| + |q - 3 e_x| - 3.5`, whose center would otherwise be `7/6 e_x`.
+    #[test]
+    fn overlap_centers_count_repeated_energies() {
+        let repeated: (&[_], _) = (&[(0.0, 0.0), (0.0, 0.0)], 2.0);
+        let distinct: (&[_], _) = (&[(2.0, 0.0), (3.0, 0.0)], 3.5);
+        assert_common_center(&[repeated, distinct], 0.9);
     }
 
     #[test]
