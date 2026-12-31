@@ -7,9 +7,10 @@ use crate::momentum::sample::ExternalIndex;
 use crate::momentum::{FourMomentum, Rotatable, RotationMethod};
 use crate::utils::hyperdual_utils::{mixed_derivative_shape, new_constant, simple_n_deriv_shape};
 use crate::utils::newton_solver::{RadialRootDiagnostics, RadialRootIdentity};
-use crate::utils::{ArbPrec, f128};
+use crate::utils::{ArbPrec, SamplingFloat, f128};
 use linnet::half_edge::involution::EdgeIndex;
 use symbolica::domains::dual::HyperDual;
+use symbolica::domains::float::Numeric;
 use typed_index_collections::ti_vec;
 
 #[test]
@@ -800,7 +801,7 @@ fn multichanneling_weights_are_independent_of_the_energy_unit() {
         }
         value * F(unit)
     };
-    for power in 0..=5 {
+    for power in [0, 2, 4, 6] {
         for group in 0..3 {
             let scalar_weight = |unit: f64| {
                 multichanneling_weight(
@@ -833,7 +834,7 @@ fn multichanneling_weights_are_independent_of_the_energy_unit() {
 }
 
 #[test]
-fn multichanneling_weights_match_their_definition_for_every_power() {
+fn multichanneling_weights_match_their_definition_for_every_even_power() {
     let overlap = overlap_covering(3, &[&[0, 1], &[2]]);
     let values = [120.0, -35.0, 80.0];
     let root_mean_square = (values.iter().map(|value| value * value).sum::<f64>() / 3.0).sqrt();
@@ -846,7 +847,7 @@ fn multichanneling_weights_match_their_definition_for_every_power() {
             &F(1.0),
         )
     };
-    for power in 0..=5 {
+    for power in [0, 2, 4, 6] {
         let [a, b, c] = values.map(|value| (value / root_mean_square).powi(power as i32));
         assert_close(weight(values, 0, power), F(c / (c + a * b)), 1.0e-13);
         assert_close(weight(values, 1, power), F(a * b / (c + a * b)), 1.0e-13);
@@ -908,7 +909,7 @@ fn degenerate_multichanneling_weights_keep_the_plain_powers() {
     // A center without a complement next to one that omits a surface.
     let nested = overlap_covering(2, &[&[0, 1], &[0]]);
     let disjoint = overlap_covering(2, &[&[0], &[1]]);
-    for power in 1..=4 {
+    for power in [2, 4] {
         for overlap in [&single, &nested] {
             assert_eq!(
                 multichanneling_weight(overlap, &zeros, 0, power, &F(1.0)),
@@ -1070,7 +1071,7 @@ fn unequal_complements_resolve_extreme_values() {
         let shape = HyperDual::new(simple_n_deriv_shape(3));
         let unit = F::<T>::from_f64(1.0);
         let one = new_constant(&shape, &unit);
-        for power in 1..=5 {
+        for power in [2, 4, 6] {
             for group in 0..2 {
                 let weight = |exponent: i32| {
                     let scale = F(T::from_f64_exact_binary(2.0_f64.powi(exponent)));
@@ -1098,4 +1099,678 @@ fn unequal_complements_resolve_extreme_values() {
     check::<f64>();
     check::<f128>();
     check::<ArbPrec>();
+}
+
+/// The coefficients of the weights of the groups which omit the second and the third of three
+/// `values`, for the fourth power that raised thresholds take.
+fn disjoint_pair_weights<T: FloatLike>(
+    shape: &HyperDual<F<f64>>,
+    values: &[Vec<f64>; 3],
+) -> [Vec<F<T>>; 2] {
+    let float = |value: &f64| F(T::from_f64_exact_binary(*value));
+    let like = HyperDual::<F<T>>::new(shape.monomials().into_iter().map(<[_]>::to_vec).collect());
+    let values = values
+        .iter()
+        .map(|coefficients| {
+            let mut value = like.clone();
+            value.values = coefficients.iter().map(float).collect();
+            value
+        })
+        .collect();
+    let overlap = overlap_covering(3, &[&[0, 2], &[0, 1]]);
+    let one = new_constant(&like, &float(&1.0));
+    [0, 1].map(|group| multichanneling_weight(&overlap, &values, group, 4, &one).values)
+}
+
+/// A product far below the other one in the denominator still decides derivatives of order one.
+/// Along the values `[0, x, 2^-150]` with `x = 2^-120 + t`, the weights are `1/(1 + ρ)` and
+/// `ρ/(1 + ρ)` for `ρ = (2^-150/x)^4 = 2^-120 (1 - 4·2^120 t + 10·2^240 t² - …)`. A denominator
+/// rounded to `x^4` leaves the first weight without derivatives.
+#[test]
+fn multichanneling_weights_keep_small_products_in_every_derivative() {
+    let pow2 = |exponent: i32| 2.0_f64.powi(exponent);
+    fn check<T: FloatLike>(values: &[Vec<f64>; 3], expected: &[f64; 3]) {
+        let shape = HyperDual::new(simple_n_deriv_shape(2));
+        let [first, second] = disjoint_pair_weights::<T>(&shape, values);
+        for (order, &expected) in expected.iter().enumerate() {
+            let sum = first[order].clone() + &second[order];
+            let unit = if order == 0 { 1.0 } else { 0.0 };
+            assert_eq!(sum.into_ff64(), F(unit), "order {order}");
+            let first = first[order].into_ff64().0;
+            assert!(
+                (first / expected - 1.0).abs() < 1.0e-15,
+                "order {order}: {first} instead of {expected}"
+            );
+        }
+        let ratio = second[0].into_ff64().0;
+        assert!((ratio / 2.0_f64.powi(-120) - 1.0).abs() < 1.0e-15);
+    }
+    let values = [
+        vec![0.0; 3],
+        vec![pow2(-120), 1.0, 0.0],
+        vec![pow2(-150), 0.0, 0.0],
+    ];
+    let expected = [1.0, 4.0, -10.0 * pow2(120)];
+    check::<f64>(&values, &expected);
+    check::<f128>(&values, &expected);
+    check::<ArbPrec>(&values, &expected);
+}
+
+/// Surfaces of a constant ratio leave constant weights, whatever the scale of their derivatives
+/// and in several variables. The values `[0, x, c x]` with `x = 2^-540 + t + …` and `c = 2^-13`
+/// have the weights `1/(1 + c^4)` and `c^4/(1 + c^4)`, where the derivatives of a rounded
+/// denominator leave the binary64 range at the second order.
+#[test]
+fn multichanneling_weights_of_proportional_surfaces_are_constant() {
+    fn check<T: FloatLike>(shape: &HyperDual<F<f64>>, coefficients: &[f64], ratio: f64) {
+        let values = [
+            vec![0.0; coefficients.len()],
+            coefficients.to_vec(),
+            coefficients.iter().map(|x| ratio * x).collect(),
+        ];
+        let weights = disjoint_pair_weights::<T>(shape, &values);
+        let power = ratio.powi(4);
+        for (weight, expected) in weights
+            .iter()
+            .zip([1.0 / (1.0 + power), power / (1.0 + power)])
+        {
+            assert_close(weight[0].into_ff64(), F(expected), 1.0e-15);
+            for derivative in &weight[1..] {
+                assert_eq!(*derivative, derivative.zero());
+            }
+        }
+    }
+    let one_variable = HyperDual::new(simple_n_deriv_shape(3));
+    let two_variables = HyperDual::new(mixed_derivative_shape(&[2, 2]));
+    // Every `ratio * x` below is exact.
+    for ratio in [2.0_f64.powi(-13), 3.0, -0.75] {
+        for shape in [&one_variable, &two_variables] {
+            let coefficients = (0..shape.values.len())
+                .map(|slot| match slot {
+                    0 => 2.0_f64.powi(-540),
+                    1 => 1.0,
+                    _ => slot as f64 - 3.5,
+                })
+                .collect_vec();
+            check::<f64>(shape, &coefficients, ratio);
+            check::<f128>(shape, &coefficients, ratio);
+            check::<ArbPrec>(shape, &coefficients, ratio);
+        }
+    }
+}
+
+/// The weights of all groups for the Taylor `coefficients` of the values, in the variables of
+/// `shape`.
+fn weights_of<T: FloatLike>(
+    overlap: &OverlapStructure,
+    shape: Vec<Vec<usize>>,
+    coefficients: &[Vec<F<T>>],
+    power: usize,
+) -> Vec<Vec<F<T>>> {
+    let like = HyperDual::<F<T>>::new(shape);
+    let values = coefficients
+        .iter()
+        .map(|coefficients| {
+            let mut value = like.clone();
+            value.values.clone_from_slice(coefficients);
+            value
+        })
+        .collect();
+    let one = new_constant(&like, &F(T::from_f64_exact_binary(1.0)));
+    (0..overlap.overlap_groups.len())
+        .map(|group| multichanneling_weight(overlap, &values, group, power, &one).values)
+        .collect()
+}
+
+/// `value` in the precision `T`, without the decimal rounding of [`F::from_f64`].
+fn native<T: FloatLike>(value: f64) -> F<T> {
+    F(T::from_f64_exact_binary(value))
+}
+
+/// Coefficients of moderate size with digits of their own, for the constant exponents `scales` of
+/// the surfaces.
+fn mixed_coefficients(slots: usize, scales: &[i32], seed: usize) -> Vec<Vec<f64>> {
+    scales
+        .iter()
+        .enumerate()
+        .map(|(surface, &scale)| {
+            (0..slots)
+                .map(|slot| {
+                    let digits = 0.7 + ((5 * surface + 3 * slot + seed) % 7) as f64 / 3.0;
+                    let sign = if (surface + slot) % 3 == 1 { -1.0 } else { 1.0 };
+                    let exponent = if slot == 0 { scale } else { 0 };
+                    sign * digits * 2.0_f64.powi(exponent)
+                })
+                .collect_vec()
+        })
+        .collect_vec()
+}
+
+/// Every coefficient of every weight has the accuracy of the precision at hand, whatever cancels
+/// in it, and the weights add up to one at every order: for three groups with one, two and two
+/// omitted surfaces, in two variables, at surface values and derivatives of very different scales.
+/// The exact weights round once, also in binary64, where the certified ones take the ordinary
+/// points.
+#[test]
+fn multichanneling_weights_add_up_to_one_at_every_order() {
+    let shape = || mixed_derivative_shape(&[2, 1]);
+    let overlap = overlap_covering(3, &[&[0, 1], &[2], &[1]]);
+    let check = |weights: &[Vec<f64>], reference: &[Vec<f64>], tolerance: f64| {
+        for slot in 0..reference[0].len() {
+            let largest = weights
+                .iter()
+                .map(|weight| weight[slot].abs())
+                .fold(0.0, f64::max);
+            assert!(largest.is_finite());
+            let start = if slot == 0 { -1.0 } else { 0.0 };
+            let residual = weights.iter().fold(start, |sum, weight| sum + weight[slot]);
+            assert!(
+                residual.abs() <= tolerance * largest,
+                "slot {slot}: {residual} beside {largest}"
+            );
+            for (actual, reference) in weights.iter().zip(reference) {
+                let [actual, reference] = [actual[slot], reference[slot]];
+                assert!(
+                    (actual - reference).abs() <= tolerance * reference.abs(),
+                    "slot {slot}: {actual} instead of {reference}"
+                );
+            }
+        }
+    };
+    fn rounded<T: FloatLike>(weights: Vec<Vec<F<T>>>) -> Vec<Vec<f64>> {
+        weights
+            .into_iter()
+            .map(|weight| weight.iter().map(|value| value.into_ff64().0).collect())
+            .collect()
+    }
+    fn lift<T: FloatLike>(coefficients: &[Vec<f64>]) -> Vec<Vec<F<T>>> {
+        coefficients
+            .iter()
+            .map(|values| values.iter().map(|&value| native(value)).collect())
+            .collect()
+    }
+    for scales in [[0, 0, 0], [-40, 0, 30], [-120, -150, 0], [10, -300, -290]] {
+        let coefficients = mixed_coefficients(shape().len(), &scales, 0);
+        for power in [0, 2, 4, 6] {
+            let reference = rounded(weights_of::<ArbPrec>(
+                &overlap,
+                shape(),
+                &lift(&coefficients),
+                power,
+            ));
+            check(&reference, &reference, 1.0e-15);
+            let quad = weights_of::<f128>(&overlap, shape(), &lift(&coefficients), power);
+            check(&rounded(quad), &reference, 1.0e-15);
+            let double = weights_of::<f64>(&overlap, shape(), &lift(&coefficients), power);
+            check(&rounded(double), &reference, 1.2e-13);
+
+            if power > 0 {
+                let like = HyperDual::<F<f64>>::new(shape());
+                let taylor = TaylorShape::new(&like);
+                let values = lift::<f64>(&coefficients)
+                    .into_iter()
+                    .map(|values| HyperDual::from_values(shape(), values))
+                    .collect();
+                let exact = (0..3)
+                    .map(|group| {
+                        OverlapGroup::exact_weight(
+                            &overlap.overlap_groups,
+                            group,
+                            &values,
+                            power,
+                            &taylor,
+                        )
+                        .unwrap()
+                    })
+                    .collect_vec();
+                // Correct rounding makes binary64 the rounded reference, up to its own rounding.
+                check(&rounded(exact), &reference, 6.0e-16);
+            }
+        }
+    }
+}
+
+/// Binary64 arithmetic certifies the weights of ordinary points, scalar ones and those with
+/// derivatives, but not the constant weights of proportional surfaces.
+#[test]
+fn ordinary_multichanneling_weights_are_certified() {
+    let overlaps = [
+        overlap_covering(3, &[&[0, 1], &[0, 2]]),
+        overlap_covering(3, &[&[0, 1], &[2], &[1]]),
+        overlap_covering(5, &[&[0, 1], &[2, 3, 4], &[1, 2]]),
+    ];
+    for (order, share) in [(0, 1.0), (1, 0.9), (2, 0.9), (3, 0.8)] {
+        let like = HyperDual::<F<f64>>::new(simple_n_deriv_shape(order));
+        let shape = TaylorShape::new(&like);
+        let mut certified = 0;
+        let mut total = 0;
+        for overlap in &overlaps {
+            for seed in 0..7 {
+                let scales = [6, 9, 7, 5, 8];
+                let values: TiVec<ExistingEsurfaceId, _> = mixed_coefficients(
+                    like.values.len(),
+                    &scales[..overlap.existing_esurfaces.len()],
+                    seed,
+                )
+                .into_iter()
+                .map(|values| {
+                    let mut value = like.clone();
+                    value.values = values.into_iter().map(F).collect();
+                    value
+                })
+                .collect();
+                for group in 0..overlap.overlap_groups.len() {
+                    for power in [2, 4] {
+                        let groups = &overlap.overlap_groups;
+                        let exact =
+                            OverlapGroup::exact_weight(groups, group, &values, power, &shape)
+                                .unwrap();
+                        let fast =
+                            OverlapGroup::certified_weight(groups, group, &values, power, &shape);
+                        total += 1;
+                        let Some(fast) = fast else { continue };
+                        certified += 1;
+                        for (fast, exact) in fast.iter().zip(&exact) {
+                            assert!((fast - exact.0).abs() <= 1.2e-13 * exact.0.abs());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            f64::from(certified) >= share * f64::from(total),
+            "order {order}: {certified} of {total}"
+        );
+    }
+    let like = HyperDual::<F<f64>>::new(simple_n_deriv_shape(1));
+    let proportional = [[0.0, 0.0], [1.0, 1.0], [3.0, 3.0]]
+        .map(|values| HyperDual::from_values(simple_n_deriv_shape(1), values.map(F).to_vec()))
+        .to_vec()
+        .into();
+    let weight = OverlapGroup::certified_weight(
+        &overlaps[0].overlap_groups,
+        0,
+        &proportional,
+        4,
+        &TaylorShape::new(&like),
+    );
+    assert!(weight.is_none());
+}
+
+/// Each coefficient rounds once from its exact value, at both ends of the binary64 range:
+/// - along `x = 2^-1024 + 50133480.74999999 t` beside `y = 119·2^-1024`, the derivative of
+///   `x⁴/(x⁴ + y⁴)` is the largest number but one, where a separately rounded numerator and
+///   denominator leave an infinite quotient;
+/// - at `x = 131836323·2^-538` and `y = 93222358`, the weight `x²/(x² + y²)` lies slightly above
+///   `2^-1075`, the tie between zero and the smallest subnormal number.
+#[test]
+fn multichanneling_weights_round_once_at_the_ends_of_the_exponent_range() {
+    fn check<T: FloatLike>() {
+        let overlap = overlap_covering(3, &[&[0, 2], &[0, 1]]);
+        let unit = 2.0_f64.powi(-1023) / 2.0;
+        let values = [[0.0, 0.0], [unit, 50133480.74999999], [119.0 * unit, 0.0]]
+            .map(|values| values.map(native::<T>).to_vec());
+        let [first, second] = &weights_of(&overlap, simple_n_deriv_shape(1), &values, 4)[..] else {
+            panic!("there are two groups");
+        };
+        assert_eq!(first[1].into_ff64().0, 1.7976931348623155e308);
+        assert_eq!(second[1].into_ff64().0, -1.7976931348623155e308);
+
+        let values = [0.0, 131836323.0 * 2.0_f64.powi(-538), 93222358.0]
+            .map(native::<T>)
+            .to_vec()
+            .into();
+        let weight = multichanneling_weight(&overlap, &values, 0, 2, &native(1.0));
+        assert_eq!(weight.into_ff64().0, f64::from_bits(1));
+    }
+    check::<f64>();
+    check::<f128>();
+}
+
+/// The common scale of the surfaces drops out, and the gaps between them cost nothing, also beyond
+/// every binary64 exponent: surfaces `K` of `2^(±(2^20 + 1))` share equally, and those of
+/// `2^(±2^20)` give everything to one center, even in the power 2048, whose products lie `2^32`
+/// binary orders apart, and with a denominator that a derivative order of 60 could raise to the
+/// power 61.
+#[test]
+fn multichanneling_weights_hold_at_any_exponent() {
+    fn far<T: FloatLike>(step: f64) -> F<T> {
+        (0..20).fold(native(step), |power: F<T>, _| power.clone() * &power)
+    }
+    fn check<T: FloatLike>() {
+        let one = native::<T>(1.0);
+        let equal = overlap_covering(3, &[&[0, 2], &[0, 1]]);
+        let unequal = overlap_covering(3, &[&[0, 1], &[2]]);
+        for step in [2.0, 0.5] {
+            let scale = far::<T>(step) * native(step);
+            for power in [2, 4] {
+                let values = vec![one.zero(), scale.clone(), scale.clone()].into();
+                for group in 0..2 {
+                    assert_eq!(
+                        multichanneling_weight(&equal, &values, group, power, &one),
+                        native(0.5)
+                    );
+                }
+                let moderate = [[3.0, 1.0], [-2.0, 0.5], [1.5, 2.0]]
+                    .map(|values| values.map(native::<T>).to_vec());
+                let scaled = moderate
+                    .clone()
+                    .map(|values| values.into_iter().map(|value| value * &scale).collect_vec());
+                let shape = || simple_n_deriv_shape(1);
+                assert_eq!(
+                    weights_of(&unequal, shape(), &moderate, power),
+                    weights_of(&unequal, shape(), &scaled, power)
+                );
+            }
+        }
+        for power in [4, 2048] {
+            for order in [0, 1, 60] {
+                let values = [one.zero(), far(2.0), far(0.5)].map(|value| {
+                    let mut coefficients = vec![one.zero(); order + 1];
+                    coefficients[0] = value;
+                    coefficients
+                });
+                for overlap in [&equal, &unequal] {
+                    let weights = weights_of(overlap, simple_n_deriv_shape(order), &values, power);
+                    // The second center omits the smallest or the vanishing surface.
+                    for (weight, expected) in weights.iter().zip([1.0, 0.0]) {
+                        assert!((weight[0].clone() - native::<T>(expected)).into_ff64().0 == 0.0);
+                        assert!(weight[1..].iter().all(|value| *value == one.zero()));
+                    }
+                }
+            }
+        }
+    }
+    check::<SamplingFloat>();
+    check::<ArbPrec>();
+}
+
+/// Powers whose exact value would take more memory than there is leave the correctly rounded
+/// weights, from an enclosure of their leading bits:
+/// - at the values `[0, 1, 2^4096, 2^4194304]` in the power 2048, the mean enters as `S^1024` with
+///   `S = 1 + 2^8192 + 2^8388608`, more than half a million limbs;
+/// - at `[1 + t, a, b, 2ab]` with `a = 2^-4096` and `b = 2^-4194304`, the ratio of the products is
+///   `S^1024` with `S = (1 + t)² + a² + b² + (2ab)²`, next to one, so the weights are `1/2 ∓ 512 t`
+///   up to terms of order `2^-8180`;
+/// - in the power `2^34`, `(1 + 2^-34)^(2^34)` takes `2^39` bits.
+///
+/// A common factor `1 + t` of all surfaces leaves exactly vanishing derivatives, whose cancellation
+/// no enclosure resolves. The weights are then undefined.
+#[test]
+fn multichanneling_weights_of_huge_powers_take_little_memory() {
+    fn check<T: FloatLike>() {
+        let float = |exponent: i32| native::<T>(2.0).pow(exponent.unsigned_abs().into());
+        let power = |exponent: i32| {
+            if exponent < 0 {
+                native::<T>(1.0) / float(exponent)
+            } else {
+                float(exponent)
+            }
+        };
+        let zero = native::<T>(0.0);
+        let one = native::<T>(1.0);
+        let overlap = overlap_covering(4, &[&[0, 1, 2], &[0, 3]]);
+        let values = [zero.clone(), one.clone(), power(4096), power(4_194_304)];
+        let scalars = values.to_vec().into();
+        for (group, expected) in [1.0, 0.0].into_iter().enumerate() {
+            let weight = multichanneling_weight(&overlap, &scalars, group, 2048, &one);
+            assert_eq!(weight, native(expected));
+        }
+        let proportional = values.map(|value| vec![value.clone(), value]);
+        for weight in weights_of(&overlap, simple_n_deriv_shape(1), &proportional, 2048) {
+            assert!(weight.iter().all(|value| value.is_nan()));
+        }
+
+        let overlap = overlap_covering(4, &[&[0, 3], &[0, 1, 2]]);
+        let product = power(1 - 4096 - 4_194_304);
+        let values = [one.clone(), power(-4096), power(-4_194_304), product];
+        let along = |slopes: [F<T>; 4]| {
+            let coefficients = values.clone().into_iter().zip(slopes);
+            let coefficients = coefficients.map(|(value, slope)| vec![value, slope]);
+            weights_of(
+                &overlap,
+                simple_n_deriv_shape(1),
+                &coefficients.collect_vec(),
+                2048,
+            )
+        };
+        let slopes = [one.clone(), zero.clone(), zero.clone(), zero];
+        let expected = [[0.5, -512.0], [0.5, 512.0]].map(|weight| weight.map(native::<T>).to_vec());
+        assert_eq!(along(slopes), expected);
+    }
+    check::<SamplingFloat>();
+    check::<ArbPrec>();
+
+    fn check_long<T: FloatLike>() {
+        let overlap = overlap_covering(2, &[&[1], &[0]]);
+        let step = 2.0_f64.powi(-34);
+        let ratio = (step.ln_1p() / step).exp();
+        let weights = |slopes: [f64; 2]| {
+            let values = [[1.0 + step, slopes[0]], [1.0, slopes[1]]];
+            let values = values.map(|values| values.map(native::<T>).to_vec());
+            weights_of(&overlap, simple_n_deriv_shape(1), &values, 1 << 34)
+        };
+        // The logarithm of the ratio of the products has the slope `-2^34 step = -1`.
+        let slope = -ratio / (1.0 + ratio).powi(2);
+        let expected = [
+            [ratio / (1.0 + ratio), slope],
+            [1.0 / (1.0 + ratio), -slope],
+        ];
+        for (weight, expected) in weights([0.0, step]).iter().zip(expected) {
+            for (actual, expected) in weight.iter().zip(expected) {
+                assert_close(actual.into_ff64(), F(expected), 1.0e-15);
+            }
+        }
+        for weight in weights([1.0 + step, 1.0]) {
+            assert!(weight.iter().all(|value| value.is_nan()));
+        }
+    }
+    check_long::<f64>();
+    check_long::<f128>();
+    check_long::<ArbPrec>();
+}
+
+/// The derivatives of a weight next to one are those of its small remainder, whose digits survive
+/// where the product of the group itself takes more bits than its enclosure, and which keeps its
+/// sign where it rounds to zero:
+/// - along `a = 3(1 + 2^s t)` beside `1`, the slope `p 2^s 3^p/(3^p + 1)²` has order one for
+///   `p = 2^20, s = 1661933` and for `p = 658990, s = 1044455`;
+/// - in the power 2, for the complements `{A}` and `{B_0, …, B_5}` with `A = 1 + 2^76439533 t` and
+///   `B_i = 2^(-4096·6^i)` beside a vanishing surface, the slope is 3/4 up to terms of order
+///   `2^-8000`, although the mean enters in the fifth power of a sum of far summands;
+/// - along `a = 3(1 - t)` beside `1` in the power 65536, the slope is negative and far below the
+///   binary64 range.
+#[test]
+fn dominant_multichanneling_weights_keep_small_derivatives() {
+    let power_of_two = |exponent: i32| {
+        let power = native::<ArbPrec>(2.0).pow(exponent.unsigned_abs().into());
+        if exponent < 0 {
+            native::<ArbPrec>(1.0) / power
+        } else {
+            power
+        }
+    };
+    let pair = overlap_covering(2, &[&[1], &[0]]);
+    let one = native::<ArbPrec>(1.0);
+    let zero = native::<ArbPrec>(0.0);
+    let three = native::<ArbPrec>(3.0);
+    for (power, shift, approximate) in [
+        (1_u32 << 20, 1_661_933, 0.6420883878428455),
+        (658_990, 1_044_455, 0.927582053466057),
+    ] {
+        let values = [
+            vec![three.clone(), three.clone() * power_of_two(shift)],
+            vec![one.clone(), zero.clone()],
+        ];
+        let weights = weights_of(&pair, simple_n_deriv_shape(1), &values, power as usize);
+        // `3^-p`, up to `9^-p` of it beyond every precision here.
+        let slope =
+            native::<ArbPrec>(f64::from(power)) * power_of_two(shift) / three.pow(u64::from(power));
+        assert_close(slope.into_ff64(), F(approximate), 1.0e-14);
+        assert_eq!(weights[0][0], one);
+        for (weight, expected) in weights.iter().zip([slope.clone(), -slope]) {
+            let error = (weight[1].clone() - &expected) / &expected;
+            assert!(error.abs() < native(1.0e-290));
+        }
+    }
+
+    let overlap = overlap_covering(8, &[&[0, 2, 3, 4, 5, 6, 7], &[0, 1]]);
+    let mut values = vec![
+        vec![zero.clone(), zero.clone()],
+        vec![one.clone(), power_of_two(76_439_533)],
+    ];
+    values.extend((0..6).map(|i| vec![power_of_two(-4096 * 6_i32.pow(i)), zero.clone()]));
+    let weights = weights_of(&overlap, simple_n_deriv_shape(1), &values, 2);
+    assert_eq!(weights[0], [one, native(0.75)]);
+    assert_eq!(weights[1][1], native(-0.75));
+
+    fn check_sign<T: FloatLike>(pair: &OverlapStructure) {
+        let values = [[3.0, -3.0], [1.0, 0.0]].map(|values| values.map(native::<T>).to_vec());
+        let weights = weights_of(pair, simple_n_deriv_shape(1), &values, 65_536);
+        let bits = |value: &F<T>| {
+            let limbs = value.0.double_double_limbs();
+            limbs.unwrap_or([value.into_ff64().0; 2]).map(f64::to_bits)
+        };
+        assert_eq!(bits(&weights[0][1]), [(-0.0_f64).to_bits(); 2]);
+        assert_eq!(bits(&weights[1][1]), [0.0_f64.to_bits(); 2]);
+        assert_eq!(weights[0][0], native(1.0));
+    }
+    check_sign::<f64>(&pair);
+    check_sign::<f128>(&pair);
+}
+
+/// Two equal centers `a = b = 3(1 + 2^1661933 t)` beside `c = 1` share the weight in the power
+/// `p = 2^20`. Their slopes are small differences of large products beyond the storage budget, which
+/// leaves both weights undefined. The slope `-p 2^1661933 3^-p/2` of the third one does not cancel.
+#[test]
+fn weights_split_between_equal_centers_are_undefined_beyond_the_budget() {
+    let overlap = overlap_covering(3, &[&[1, 2], &[0, 2], &[0, 1]]);
+    let power = 1_u32 << 20;
+    let one = native::<ArbPrec>(1.0);
+    let three = native::<ArbPrec>(3.0);
+    let scale = native::<ArbPrec>(2.0).pow(1_661_933);
+    let equal = vec![three.clone(), three.clone() * &scale];
+    let values = [equal.clone(), equal, vec![one, native(0.0)]];
+    let weights = weights_of(&overlap, simple_n_deriv_shape(1), &values, power as usize);
+    for weight in &weights[..2] {
+        assert!(weight.iter().all(|value| value.is_nan()));
+    }
+    // Up to terms of the relative order `3^-p`.
+    let value = three.pow(u64::from(power)).inv() * native(0.5);
+    let slope = -value.clone() * native(f64::from(power)) * scale;
+    assert_close(slope.into_ff64(), F(-0.6420883878428455 / 2.0), 1.0e-14);
+    for (actual, expected) in weights[2].iter().zip([value, slope]) {
+        let error = (actual.clone() - &expected) / &expected;
+        assert!(error.abs() < native(1.0e-290));
+    }
+}
+
+/// The exponents of the products exceed 64 bits without wrapping: the surfaces `2^(±2^29)` in the
+/// power `2^34` have products `2^(±2^63)`, whose larger one takes everything.
+#[test]
+fn multichanneling_weights_hold_beyond_64_bit_exponents() {
+    fn check<T: FloatLike>() {
+        let one = native::<T>(1.0);
+        let huge = native::<T>(2.0).pow(1 << 29);
+        let tiny = one.clone() / &huge;
+        let overlap = overlap_covering(2, &[&[1], &[0]]);
+        for power in [1 << 34, 1 << 62] {
+            for (values, expected) in [([&huge, &tiny], [1.0, 0.0]), ([&tiny, &huge], [0.0, 1.0])] {
+                let values = values.map(F::clone).to_vec().into();
+                for (group, expected) in expected.into_iter().enumerate() {
+                    let weight = multichanneling_weight(&overlap, &values, group, power, &one);
+                    assert_eq!(weight, native(expected));
+                }
+            }
+        }
+    }
+    check::<SamplingFloat>();
+    check::<ArbPrec>();
+}
+
+/// The certified binary64 weights are accurate to `1.2·10^-13` in every coefficient, but not
+/// correctly rounded: along `[0, 1 + 20t, 1 + 20t, 1 + 21t]` with one omitted surface each, their
+/// slopes `[-2/9, -2/9, 4/9]` add up to zero only within that bound, while the exact weights round
+/// each slope once.
+#[test]
+fn certified_weights_are_accurate_rather_than_correctly_rounded() {
+    let overlap = overlap_covering(4, &[&[0, 2, 3], &[0, 1, 3], &[0, 1, 2]]);
+    let groups = &overlap.overlap_groups;
+    let like = HyperDual::<F<f64>>::new(simple_n_deriv_shape(1));
+    let shape = TaylorShape::new(&like);
+    let values = [[0.0, 0.0], [1.0, 20.0], [1.0, 20.0], [1.0, 21.0]]
+        .map(|values| HyperDual::from_values(simple_n_deriv_shape(1), values.map(F).to_vec()))
+        .to_vec()
+        .into();
+    let mut sum = 0.0;
+    for (group, slope) in [-2.0 / 9.0, -2.0 / 9.0, 4.0 / 9.0].into_iter().enumerate() {
+        let certified = OverlapGroup::certified_weight(groups, group, &values, 2, &shape).unwrap();
+        assert!((certified[1] - slope).abs() <= 1.2e-13 * slope.abs());
+        sum += certified[1];
+        let exact = OverlapGroup::exact_weight(groups, group, &values, 2, &shape).unwrap();
+        assert_eq!(exact, [F(1.0 / 3.0), F(slope)]);
+    }
+    assert!(sum.abs() <= 1.2e-13);
+}
+
+/// Only the surfaces that matter need a finite value. Where all groups omit equally many surfaces,
+/// the mean drops out, and a surface that every center covers has no influence. A single center
+/// takes everything in any case.
+#[test]
+fn multichanneling_weights_ignore_surfaces_that_do_not_matter() {
+    fn check<T: FloatLike>() {
+        // The complements are {2} and {3}.
+        let overlap = overlap_covering(4, &[&[0, 1, 3], &[0, 1, 2]]);
+        let coefficients = |other: f64| [[0.0, 0.0], [-2.0, other], [0.25, 1.0], [1.25, 1.0]];
+        for other in [f64::NAN, f64::INFINITY] {
+            let values = coefficients(other).map(|values| values.map(native::<T>).to_vec());
+            let weights = weights_of(&overlap, simple_n_deriv_shape(1), &values, 4);
+            for (weight, [value, slope]) in weights.iter().zip([
+                [1.0 / 626.0, 0.02041462095152548],
+                [625.0 / 626.0, -0.02041462095152548],
+            ]) {
+                assert_close(weight[0].into_ff64(), F(value), 1.0e-15);
+                assert_close(weight[1].into_ff64(), F(slope), 1.0e-15);
+            }
+            // Groups of different sizes take the mean of all surfaces.
+            let unequal = overlap_covering(4, &[&[0, 1, 3], &[2]]);
+            for weight in weights_of(&unequal, simple_n_deriv_shape(1), &values, 4) {
+                assert!(weight.iter().all(|value| value.is_nan()));
+            }
+            let single = overlap_covering(4, &[&[0, 2, 3]]);
+            for power in [0, 2] {
+                assert_eq!(
+                    weights_of(&single, simple_n_deriv_shape(1), &values, power),
+                    [[1.0, 0.0].map(native::<T>).to_vec()]
+                );
+            }
+        }
+    }
+    check::<f64>();
+    check::<f128>();
+    check::<ArbPrec>();
+}
+
+/// The weights take no odd powers. The values `[1, 1, -1, 1 + 2^-52]` would leave products of
+/// opposite signs, whose sum is proportional to the difference of one and a root of the mean next
+/// to one.
+#[test]
+#[should_panic(expected = "even power")]
+fn multichanneling_weights_reject_odd_powers() {
+    // The complements are {2} and {0, 1}.
+    let overlap = overlap_covering(4, &[&[0, 1, 3], &[2, 3]]);
+    let values = vec![F(1.0), F(1.0), F(-1.0), F(1.0 + f64::EPSILON)].into();
+    multichanneling_weight(&overlap, &values, 0, 1, &F(1.0));
+}
+
+/// Values without a finite number have no weight, in any precision.
+#[test]
+fn multichanneling_weights_of_non_finite_values_are_undefined() {
+    let overlap = overlap_covering(2, &[&[0], &[1]]);
+    for value in [f64::NAN, f64::INFINITY] {
+        let values = vec![F(1.0), F(value)].into();
+        for group in 0..2 {
+            assert!(multichanneling_weight(&overlap, &values, group, 2, &F(1.0)).is_nan());
+        }
+    }
 }

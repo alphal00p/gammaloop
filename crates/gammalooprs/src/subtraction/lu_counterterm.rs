@@ -4629,6 +4629,10 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
     fn non_dual_multichanneling_factor(&self, rstar_sample: &MomentumSample<T>) -> Complex<F<T>> {
         let builder = self.esurface_ct_builder.overlap_builder;
         let group = builder.shared_group;
+        // A single center takes everything, whatever the values of the surfaces.
+        if group.overlap.overlap_groups.len() == 1 {
+            return Complex::new_re(rstar_sample.one());
+        }
         let native_lmb = self
             .subspace()
             .get_lmb(builder.counterterm_builder.all_lmbs);
@@ -4663,6 +4667,11 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
     fn dual_multichanneling_factor(&self, geometry: &DualRstarGeometry<T>) -> HyperDual<F<T>> {
         let builder = self.esurface_ct_builder.overlap_builder;
         let group = builder.shared_group;
+        let one = new_constant(&geometry.radius, &geometry.radius.values[0].one());
+        // A single center takes everything, whatever the values of the surfaces.
+        if group.overlap.overlap_groups.len() == 1 {
+            return one;
+        }
         let native_lmb = self
             .subspace()
             .get_lmb(builder.counterterm_builder.all_lmbs);
@@ -4711,7 +4720,7 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             builder.shared_center,
             &values,
             group.prefactor_power,
-            &new_constant(&geometry.radius, &geometry.radius.values[0].one()),
+            &one,
         )
     }
 

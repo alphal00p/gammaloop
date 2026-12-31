@@ -15,10 +15,14 @@ use crate::momentum::signature::LoopExtSignature;
 use crate::momentum::{Rotation, ThreeMomentum};
 use crate::settings::RuntimeSettings;
 use crate::subtraction::DamperNumber;
-use crate::subtraction::wide_float::{TaylorShape, WideSeries};
+use crate::subtraction::dyadic::Dyadic;
+use crate::subtraction::dyadic_ball::BUDGETS;
+use crate::subtraction::ring_series::{BoundedSeries, EnclosedSeries, RingElement, RingSeries};
+use crate::subtraction::wide_float::TaylorShape;
 use crate::utils::F;
 use crate::utils::FloatLike;
 use crate::utils::Length;
+use crate::utils::SamplingPrecision;
 use crate::utils::compute_shift_part_subspace;
 use crate::{GammaLoopContext, debug_tags};
 use ahash::HashMap;
@@ -36,6 +40,7 @@ use clarabel::solver::{ExponentialConeT, ZeroConeT};
 use eyre::{Result, eyre};
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeVec;
+use smallvec::{SmallVec, smallvec};
 use spenso::algebra::algebraic_traits::IsZero;
 #[cfg(test)]
 use std::collections::BTreeMap;
@@ -66,8 +71,8 @@ pub struct OverlapGroup {
 impl OverlapGroup {
     /// The share of its counterterms that the center of `groups[group_index]` takes, from the
     /// `values` of the existing surfaces at the projected point: the product of the values outside
-    /// the group, each raised to `power`, over the sum of these products of all groups. For
-    /// `power = 0`, all groups share equally.
+    /// the group, each raised to the even `power`, over the sum of these products of all groups.
+    /// For `power = 0`, all groups share equally, and a single group takes everything.
     ///
     /// The values enter relative to their quadratic mean. Groups can leave out different numbers
     /// of surfaces, and products of values in GeV would then have different dimensions: the group
@@ -75,14 +80,26 @@ impl OverlapGroup {
     /// not cover would be damped only right next to them. The relative values make the weights
     /// invariant under a common rescaling of all surfaces. The largest number of omitted surfaces
     /// is a common power of the mean, so each product only takes the mean for every surface that
-    /// its group omits less.
+    /// its group omits less. Where all groups omit equally many surfaces, only the values which
+    /// some group omits matter.
     ///
     /// The mean vanishes only where all surfaces do. There the plain powers decide, so a group
     /// without a complement keeps the unit product, and the weights are undefined if every group
     /// has one.
     ///
-    /// The products keep binary exponents of their own up to the final weight, so neither extreme
-    /// values nor high powers overflow or underflow in between.
+    /// The weights are accurate in every Taylor coefficient, although a product far below another
+    /// one can have derivatives of order one, and constant ratios of the surfaces leave none. In
+    /// binary64, [`Self::certified_weight`] takes the ordinary points. The others and every other
+    /// precision take the [`Self::exact_weight`].
+    ///
+    /// Without a finite value of every surface that matters, all coefficients are NaN. So are they
+    /// where even the largest enclosures of the exact products leave a coefficient open, which takes
+    /// products beyond the last of the [`BUDGETS`].
+    ///
+    /// # Panics
+    ///
+    /// Panics for an odd `power`. The powers exceed the pole orders and are always even, so that
+    /// the products are positive and take no root of the mean.
     pub(crate) fn multichanneling_weight<T: FloatLike, X: DamperNumber<T>>(
         groups: &[Self],
         group_index: usize,
@@ -90,49 +107,166 @@ impl OverlapGroup {
         power: usize,
         one: &X,
     ) -> X {
+        assert!(
+            power.is_multiple_of(2),
+            "multichannel weights take an even power of the surfaces, not {power}"
+        );
+        if groups.len() == 1 {
+            return one.clone();
+        }
         if power == 0 {
             return one.clone() / one.from_usize(groups.len());
         }
         let shape = TaylorShape::new(one);
-        let unit = WideSeries::from_floats(&shape, one.coefficients());
-        let zero = WideSeries::constant(&shape, unit.value().zero());
-        let values: TiVec<ExistingEsurfaceId, _> = values
-            .iter()
-            .map(|value| WideSeries::from_floats(&shape, value.coefficients()))
+        let mut weight = one.clone();
+        let coefficients = weight.coefficients_mut();
+        if T::sampling_precision() == SamplingPrecision::Double
+            && let Some(certified) =
+                Self::certified_weight(groups, group_index, values, power, &shape)
+        {
+            for (coefficient, value) in coefficients.iter_mut().zip(certified) {
+                *coefficient = F(T::from_f64_exact_binary(value));
+            }
+        } else if let Some(exact) = Self::exact_weight(groups, group_index, values, power, &shape) {
+            coefficients.clone_from_slice(&exact);
+        } else {
+            coefficients.fill(F(T::from_f64_exact_binary(f64::NAN)));
+        }
+        weight
+    }
+
+    /// The coefficients of the [`Self::multichanneling_weight`], each rounded once from its exact
+    /// value, or `None` if a surface that matters is not finite.
+    ///
+    /// Exact products grow with the `power`, by their bits or by the number of their far summands.
+    /// Beyond the size of ordinary ones, they are enclosed, and the result is also `None` if the
+    /// largest enclosures leave the rounding of a coefficient or the sign of its zero open, see
+    /// [`DyadicBall::ratio`](super::dyadic_ball::DyadicBall::ratio).
+    ///
+    /// The derivatives of a weight above one half are those of the remainder `1 - w`, which takes
+    /// the products of the other groups only: in those of `w` itself, the product of the group
+    /// cancels, down to a difference that its enclosure may not resolve.
+    fn exact_weight<T: FloatLike, X: DamperNumber<T>>(
+        groups: &[Self],
+        group_index: usize,
+        values: &TiVec<ExistingEsurfaceId, X>,
+        power: usize,
+        shape: &TaylorShape<'_>,
+    ) -> Option<Vec<F<T>>> {
+        BUDGETS.into_iter().find_map(|budget| {
+            let products = Self::complement_products(groups, values.len(), power, shape, |id| {
+                EnclosedSeries::from_floats(shape, values[id].coefficients(), budget)
+            })?;
+            let (product, others, denominator) = Self::share(products, group_index)?;
+            let mut fractions = if product.value().exceeds(others.value()) {
+                RingSeries::integer(shape, 0)
+                    .difference(others)
+                    .fractions(&denominator)
+            } else {
+                product.fractions(&denominator)
+            };
+            fractions[0] = (product.value().clone(), denominator.value().clone());
+            fractions
+                .iter()
+                .map(|(numerator, denominator)| numerator.ratio(denominator, Dyadic::ratio))
+                .collect()
+        })
+    }
+
+    /// The coefficients of the [`Self::multichanneling_weight`] in binary64 arithmetic, or `None`
+    /// unless its error bounds certify every one of them, see
+    /// [`BoundedFloat::certified`](super::bounded_float::BoundedFloat::certified).
+    ///
+    /// The derivatives of a weight close to one are those of the small remainder, which would
+    /// cancel in its own quotient.
+    fn certified_weight<T: FloatLike, X: DamperNumber<T>>(
+        groups: &[Self],
+        group_index: usize,
+        values: &TiVec<ExistingEsurfaceId, X>,
+        power: usize,
+        shape: &TaylorShape<'_>,
+    ) -> Option<SmallVec<[f64; 4]>> {
+        let products = Self::complement_products(groups, values.len(), power, shape, |id| {
+            let coefficients = values[id].coefficients().iter();
+            BoundedSeries::from_binary64(
+                shape,
+                coefficients.map(|coefficient| coefficient.into_ff64().0),
+            )
+        })?;
+        let (product, others, denominator) = Self::share(products, group_index)?;
+        if product.value().exceeds(others.value()) {
+            RingSeries::integer(shape, 1)
+                .difference(others.quotient(&denominator))
+                .certified()
+        } else {
+            product.quotient(&denominator).certified()
+        }
+    }
+
+    /// The product of the group `group_index` among the `products`, the sum of those of the other
+    /// groups and the sum of all, or `None` without another group.
+    fn share<'s, R: RingElement>(
+        mut products: SmallVec<[RingSeries<'s, R>; 4]>,
+        group_index: usize,
+    ) -> Option<(RingSeries<'s, R>, RingSeries<'s, R>, RingSeries<'s, R>)> {
+        let product = products.swap_remove(group_index);
+        let others = products.into_iter().reduce(RingSeries::sum)?;
+        let denominator = product.clone().sum(others.clone());
+        Some((product, others, denominator))
+    }
+
+    /// The product of the omitted surfaces of each group, each raised to the even `power`, in units
+    /// common to all groups, or `None` if one of the `count` surfaces that matter has no `value`.
+    fn complement_products<'s, R: RingElement>(
+        groups: &[Self],
+        count: usize,
+        power: usize,
+        shape: &'s TaylorShape<'s>,
+        value: impl Fn(ExistingEsurfaceId) -> Option<RingSeries<'s, R>>,
+    ) -> Option<SmallVec<[RingSeries<'s, R>; 4]>> {
+        let omitted = || groups.iter().map(|group| group.complement.len());
+        let most_omitted = omitted().max().unwrap_or(0);
+        let takes_mean = omitted().any(|omitted| omitted < most_omitted);
+        let mut squares: SmallVec<[_; 8]> = smallvec![None; count];
+        for id in (0..count).map(ExistingEsurfaceId::from) {
+            if takes_mean || groups.iter().any(|group| group.complement.contains(&id)) {
+                squares[usize::from(id)] = Some(value(id)?.powi(2));
+            }
+        }
+        let sum_of_squares = takes_mean
+            .then(|| squares.iter().flatten().cloned().reduce(RingSeries::sum))
+            .flatten()
+            .filter(|sum| !sum.value().is_zero());
+        let powers: SmallVec<[_; 8]> = squares
+            .into_iter()
+            .map(|square| square.map(|square| square.powi(power / 2)))
             .collect();
-        let mean_square = values
-            .iter()
-            .fold(zero.clone(), |sum, value| sum + &(value.clone() * value))
-            / &unit.value().integer(values.len().max(1));
-        let powers: TiVec<ExistingEsurfaceId, _> =
-            values.iter().map(|value| value.powi(power)).collect();
-        let most_omitted = groups
-            .iter()
-            .map(|group| group.complement.len())
-            .max()
-            .unwrap_or(0);
-        let products = groups
-            .iter()
-            .map(|group| {
-                let product = group
-                    .complement
-                    .iter()
-                    .fold(unit.clone(), |product, &id| product * &powers[id]);
-                let mean_power = power * (most_omitted - group.complement.len());
-                if mean_power == 0 || mean_square.value().is_zero() {
-                    return product;
-                }
-                let product = product * &mean_square.powi(mean_power / 2);
-                // Only an odd power needs the root of the mean.
-                if mean_power.is_multiple_of(2) {
+        // The powers of the mean `sum_of_squares / count` of one omitted surface.
+        let mean_powers = sum_of_squares.map(|sum_of_squares| {
+            [sum_of_squares, RingSeries::integer(shape, count)].map(|base| base.powi(power / 2))
+        });
+        Some(
+            groups
+                .iter()
+                .map(|group| {
+                    let product = group
+                        .complement
+                        .iter()
+                        .filter_map(|&id| powers[usize::from(id)].clone())
+                        .reduce(|product, power| product.product(&power))
+                        .unwrap_or_else(|| RingSeries::integer(shape, 1));
+                    let Some([squares, counts]) = &mean_powers else {
+                        return product;
+                    };
+                    // The common factor `count^(power/2 · most_omitted)` leaves only integer
+                    // powers.
+                    let missing = most_omitted - group.complement.len();
                     product
-                } else {
-                    product * &mean_square.sqrt()
-                }
-            })
-            .collect_vec();
-        let denominator = products.iter().fold(zero, |sum, product| sum + product);
-        (products[group_index].clone() / &denominator).to_damper(one)
+                        .product(&squares.powi(missing))
+                        .product(&counts.powi(group.complement.len()))
+                })
+                .collect(),
+        )
     }
 }
 

@@ -1457,8 +1457,34 @@ to the quadratic mean of all surfaces in the group. Centers can leave out differ
 surfaces, so products of values in GeV would favor the center with the fewest factors almost
 everywhere. The relative values make the weights independent of the energy unit.
 `overlap_subspace::OverlapGroup::multichanneling_weight` evaluates them for cross sections and for
-all amplitudes. Its series coefficients keep binary exponents of their own up to the final weight,
-so neither extreme surface values nor high powers overflow or underflow in between.
+all amplitudes. Two evaluations with different guarantees share this work:
+
+- The exact path takes every precision beyond binary64, and the binary64 points that the shortcut
+  below leaves. It treats the products, their sum and the numerator and denominator of every Taylor
+  coefficient as dyadic numbers, and rounds each ratio once to the precision and exponent range at
+  hand. A double-double ratio rounds its leading limb, then the exact rest. High powers can take more
+  memory than there is, so every number has a storage budget of $2^16$ bits. It counts the
+  significant bits of each limb and an overhead of 4096 bits per limb, where limbs are the parts of
+  a number that long runs of zero bits separate. A budget thus holds fewer significant bits than its
+  size, and at most 16 limbs. Beyond it, a number keeps its leading limbs, at any distance from each
+  other, with an error bound. A coefficient is accepted only if all ends of the bounds round to the
+  identical number, including the sign of a zero. Otherwise the evaluation repeats with a budget of
+  $2^20$ bits, or at most 256 limbs. If this leaves any coefficient open, all coefficients of the
+  weight are undefined (NaN), never an approximation. This happens next to an exact tie or if a
+  derivative cancels below the bounds, for example to zero for proportional surfaces, and only for
+  products beyond the larger budget. The derivatives of a weight $w$ above one half are those of
+  $-(1 - w)$, so the product of a dominant center does not cancel in them.
+- The binary64 shortcut takes the ordinary points in floating-point arithmetic with error bounds. It
+  applies if these certify a relative error below $1.2 dot 10^(-13)$ for every coefficient. The
+  coefficients are not correctly rounded, so their sum over the centers matches one, or zero for a
+  derivative, only within that relative error of the individual coefficients.
+
+The exact path stores exponents in 128-bit integers. It checks the exponent of every sum, product
+and error bound against the limit $2^125$. The exponents of the surface values stay below $2^31$, so
+no intermediate overflow or underflow occurs for any power below $2^64$ and any realistic number of
+surfaces. Beyond the limit, the weights would be undefined (NaN) rather than wrong. Only the surfaces
+that matter need a finite value: all of them where the centers leave out different numbers,
+otherwise those which some center leaves out, and none for a single center.
 
 The groups which share a weight must be maximal: no group may cover a subset of the surfaces of
 another. The nested group would keep a finite share where the surfaces that it omits coincide with

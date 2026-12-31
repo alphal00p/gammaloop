@@ -286,25 +286,35 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
     let dual = |value, derivative| {
         HyperDual::from_values(simple_n_deriv_shape(1), vec![F(value), F(derivative)])
     };
-    let mut dual_momenta = dualize_loop_momenta(&dual(0.0, 0.0), root_sample.loop_moms());
-    dual_momenta[LoopIndex(1)].px = dual(4.0, 1.0);
-    dual_momenta[LoopIndex(0)].px = dual(17.0, 7.0);
-    let geometry = DualRstarGeometry {
-        radius: dual(1.0, 0.0),
-        radius_star: dual(2.0, 1.0),
-        esurface_derivative: dual(1.0, 0.0),
-        rstar_loop_momenta: dual_momenta,
-        external_moms: dualize_external_momenta(&dual(0.0, 0.0), root_sample.external_moms()),
+    let geometry = |active| {
+        let mut dual_momenta = dualize_loop_momenta(&dual(0.0, 0.0), root_sample.loop_moms());
+        dual_momenta[LoopIndex(1)].px = dual(active, 1.0);
+        dual_momenta[LoopIndex(0)].px = dual(17.0, 7.0);
+        DualRstarGeometry {
+            radius: dual(1.0, 0.0),
+            radius_star: dual(2.0, 1.0),
+            esurface_derivative: dual(1.0, 0.0),
+            rstar_loop_momenta: dual_momenta,
+            external_moms: dualize_external_momenta(&dual(0.0, 0.0), root_sample.external_moms()),
+        }
     };
-    for (index, expected, derivative) in [(0, 0.9, -0.12), (1, 0.1, 0.12)] {
-        let overlap_builder = builder.new_overlap_builder(index, EsurfaceID(0));
+    let mut undefined_sample = root_sample.clone();
+    undefined_sample.sample.loop_moms[LoopIndex(1)].px = F(f64::NAN);
+    // The single center of the independent group takes everything without a look at its surfaces.
+    for (index, surface, sample, active, expected, derivative) in [
+        (0, 0, &root_sample, 4.0, 0.9, -0.12),
+        (1, 0, &root_sample, 4.0, 0.1, 0.12),
+        (2, 1, &undefined_sample, f64::NAN, 1.0, 0.0),
+    ] {
+        let overlap_builder = builder.new_overlap_builder(index, EsurfaceID(surface));
         assert_eq!(
             overlap_builder.center[LoopIndex(1)].px,
             F(if index == 0 { 2.0 } else { 0.0 })
         );
         assert_eq!(overlap_builder.center[LoopIndex(0)].px, F(0.0));
         let solution = RstarSolution {
-            esurface_ct_builder: overlap_builder.new_esurface_builder(ExistingEsurfaceId::from(0)),
+            esurface_ct_builder: overlap_builder
+                .new_esurface_builder(ExistingEsurfaceId::from(surface)),
             solution: NewtonIterationResult {
                 solution: F(2.0),
                 derivative_at_solution: F(1.0),
@@ -315,9 +325,9 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
             alpha_t_dependence: None,
             leading_star: OnceCell::new(),
         };
-        let weight = solution.non_dual_multichanneling_factor(&root_sample);
+        let weight = solution.non_dual_multichanneling_factor(sample);
         assert!((weight.re.0 - expected).abs() < 1e-12);
-        let weight = solution.dual_multichanneling_factor(&geometry);
+        let weight = solution.dual_multichanneling_factor(&geometry(active));
         assert!((weight.values[0].0 - expected).abs() < 1e-12);
         assert!((weight.values[1].0 - derivative).abs() < 1e-12);
     }
