@@ -1170,7 +1170,8 @@ anchor = "impl Graph {"
 # remaining hedge-poset paths are unchanged.
 # Reviewed 2026-12-31 (pending owner confirmation): the validation of the local schemes
 # reads its spinneys and the whole graph without dummy lines, as the forest does. Graphs
-# without a dummy line are admitted and refused as before; the UV note is unchanged.
+# without a dummy line and without a loose vertex are admitted and refused as before; the UV
+# note is unchanged.
 digest = "f6c8b4d3eaada5c797f31baf0056e1ba1e1ebdfc"
 
 [[section.note.scope]]
