@@ -214,9 +214,9 @@ interpreted as vectors. Labeled names such as `Q(1)` work in the same way.
 
 For dimensional regularization, construct `Kinematics(D)` with a Symbolica
 dimension symbol and set individual products with `with_scalar_product`.
-These assumptions do not match four-dimensional slots. Substitute
-`D = 4 - 2 eps` after contraction, since Spenso dimensions are symbols or
-nonnegative integers rather than compound expressions.
+These assumptions do not match four-dimensional slots. A native composite
+dimension such as `Kinematics(4 - 2*eps)` also works, but must then match every
+slot exactly; with a symbol, substitute `D = 4 - 2 eps` after contraction.
 
 The installed-host test `crates/feynkit-py/tests/installed_feyncalc_tree.py`
 combines particle spin sums, Idenso Dirac traces, and Mandelstam substitutions

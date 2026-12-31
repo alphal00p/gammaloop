@@ -43,9 +43,7 @@ impl RenormalizationPart {
 
     /// Recover the producer's tensor boundary without inferring the assembled sum.
     pub fn cooked_tensor(&self) -> Result<SymbolicTensor<IndexedStructure>> {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         Ok(SymbolicTensor::from_produced_indexed_parts(
             cooking.try_cook(self.expression.as_view())?,
             self.structure.clone(),
@@ -93,9 +91,7 @@ mod tests {
     #[test]
     fn cooked_tensor_recovers_the_producer_open_ports() -> Result<()> {
         initialisation::test_initialise()?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let start = bis!(4, Atom::from(Aind::Hedge(0, 0)));
         let end = bis!(4, Atom::from(Aind::Hedge(1, 0)));
         // An integration's private contraction, owned by its producer scope.

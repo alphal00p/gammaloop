@@ -133,7 +133,8 @@ impl PyKinematics {
     /// Parameters
     /// ----------
     /// dimension : Expression | None
-    ///     Integer or symbolic Lorentz dimension; defaults to four.
+    ///     Integer, symbolic or composite Lorentz dimension, such as
+    ///     ``4 - 2*eps``; defaults to four.
     /// momenta : list[Expression] | None
     ///     Momentum names used in linear combinations with scalar coefficients.
     #[new]
@@ -153,7 +154,7 @@ impl PyKinematics {
         Ok(Self { inner })
     }
 
-    /// Lorentz dimension as a Symbolica integer or symbol.
+    /// Lorentz dimension as a Symbolica integer, symbol or composite expression.
     ///
     /// Examples
     /// --------

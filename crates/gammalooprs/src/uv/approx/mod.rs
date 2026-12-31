@@ -1178,9 +1178,7 @@ mod tests {
                 .with(W_.prop_)
                 .replace(function!(GS.on_shell_energy, W_.a_, W_.prop_))
                 .with(Atom::var(W_.prop_).pow((1, 2)));
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let value = SymbolicTensor::infer_indexed(
                 cooking
                     .try_cook(expression.as_view())
@@ -1456,9 +1454,7 @@ mod tests {
                     .with(W_.prop_)
                     .replace(function!(GS.on_shell_energy, W_.a_, W_.prop_))
                     .with(Atom::var(W_.prop_).pow((1, 2)));
-                let cooking = CookSettings::indices()
-                    .with_mode(CookMode::ReversibleEncoding)
-                    .with_representation_payloads(true, true);
+                let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                 let value = SymbolicTensor::infer_indexed(
                     cooking
                         .try_cook(expression.as_view())
@@ -1759,9 +1755,7 @@ mod tests {
                     .to_atom()
                     .replace(GS.rescale)
                     .with(Atom::one());
-                let cooking = CookSettings::indices()
-                    .with_mode(CookMode::ReversibleEncoding)
-                    .with_representation_payloads(true, true);
+                let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                 let explicit_taylor_sum = SymbolicTensor::infer_indexed(
                     cooking.try_cook(explicit_taylor_sum.as_view())?,
                 )?
@@ -1848,9 +1842,7 @@ mod tests {
             };
             let rescale_expression = |mut expression: Atom| -> Result<Atom> {
                 expression = expression.replace(GS.dim).with(4);
-                let cooking = CookSettings::indices()
-                    .with_mode(CookMode::ReversibleEncoding)
-                    .with_representation_payloads(true, true);
+                let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                 let value = SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view())?)?
                     .contract(ContractSettings {
                         collect_chains: false,
@@ -2103,9 +2095,7 @@ mod tests {
                     .replace(function!(GS.on_shell_energy, W_.a_, W_.prop_))
                     .with(Atom::var(W_.prop_).pow((1, 2)));
                 // Realize finite components without distributing the numerator.
-                let cooking = CookSettings::indices()
-                    .with_mode(CookMode::ReversibleEncoding)
-                    .with_representation_payloads(true, true);
+                let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
                 let value = SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view())?)?
                     .contract(ContractSettings {
                         collect_chains: false,

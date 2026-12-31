@@ -202,10 +202,10 @@ impl PyParticle {
     ///     Divide by two for Dirac fermions, D-2 for massless vectors, or D-1
     ///     for massive vectors. Scalars have one state.
     /// dimension : Expression | int | None
-    ///     Integer or symbolic Lorentz dimension; defaults to four. Dirac
-    ///     spinor slots and their trace dimension stay four. To use a fixed
-    ///     two-state vector average at symbolic D, leave average=False and
-    ///     divide the result by two.
+    ///     Integer, symbolic or composite Lorentz dimension, such as
+    ///     ``4 - 2*eps``; defaults to four. Dirac spinor slots and their trace
+    ///     dimension stay four. To use a fixed two-state vector average at
+    ///     symbolic D, leave average=False and divide the result by two.
     /// reference : Expression | None
     ///     Axial reference momentum for a massless vector; need not be null.
     /// covariant : bool
@@ -220,7 +220,8 @@ impl PyParticle {
     ///     If ``spin_vector`` is used with averaging, a massless particle, or
     ///     a particle other than a Dirac fermion, non-four-dimensional Lorentz
     ///     slots, or is not an unindexed name. Also raised for an invalid
-    ///     dimension or a concrete dimension with no physical vector states.
+    ///     dimension, a concrete dimension with no physical vector states, or
+    ///     ``average=True`` for a vector particle in a subspace ``slice(D, offset, length)``.
     #[pyo3(signature = (momentum, left, right, *, average=false, reference=None, covariant=false, spin_vector=None, dimension=None))]
     #[allow(clippy::too_many_arguments)]
     fn spin_sum(
@@ -291,10 +292,10 @@ impl PyParticle {
     ///     Divide by two for Dirac fermions, D-2 for massless vectors, or D-1
     ///     for massive vectors. Scalars have one state.
     /// dimension : Expression | int | None
-    ///     Integer or symbolic Lorentz dimension; defaults to four. Dirac
-    ///     spinor slots and their trace dimension stay four. To use a fixed
-    ///     two-state vector average at symbolic D, leave average=False and
-    ///     divide the result by two.
+    ///     Integer, symbolic or composite Lorentz dimension, such as
+    ///     ``4 - 2*eps``; defaults to four. Dirac spinor slots and their trace
+    ///     dimension stay four. To use a fixed two-state vector average at
+    ///     symbolic D, leave average=False and divide the result by two.
     /// reference : Expression | None
     ///     Axial reference for a massless vector; need not be null.
     /// covariant : bool
@@ -309,7 +310,8 @@ impl PyParticle {
     ///     If ``spin_vector`` is used with averaging, a massless particle, or
     ///     a particle other than a Dirac fermion, non-four-dimensional Lorentz
     ///     slots, or is not an unindexed name. Also raised for an invalid
-    ///     dimension or a concrete dimension with no physical vector states.
+    ///     dimension, a concrete dimension with no physical vector states, or
+    ///     ``average=True`` for a vector particle in a subspace ``slice(D, offset, length)``.
     #[pyo3(signature = (expression, momentum, *, edge, average=false, reference=None, covariant=false, spin_vector=None, dimension=None))]
     #[allow(clippy::too_many_arguments)]
     fn sum_spins(

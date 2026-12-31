@@ -227,6 +227,11 @@ sum branches reuse the same written index. External-vector syntax is retained
 inside `pure_scalar` metadata, so it does not add an extra tensor port and can
 be restored after projection.
 
+The adapter replaces the dimension written in a Lorentz slot by the integration dimension
+`4 - 2ε`. A slice such as `slice(4 - 2ε, 0, 4)` is kept, because it names some of the components
+only. The reducer then refuses vectors in it, whose average has a factor that the integration
+dimension alone does not give, and leaves metrics and other tensors in it as they are.
+
 The raw Vakint adapter uses `TensorReducer::admit` to admit each converted
 selected numerator once as a `SymbolicTensor<PartialStructure>`, then calls
 `TensorReducer::reduce` with that retained value. Rejected source expressions

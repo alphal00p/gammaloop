@@ -939,9 +939,8 @@ impl<E> FnMapEntry<E> {
 impl NumeratorDefinition {
     /// Materialize a replacement only for consumers requesting an explicit expression.
     pub fn replacement(&self) -> Replacement {
-        let cooking = idenso::CookSettings::indices()
-            .with_mode(idenso::CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking =
+            idenso::CookSettings::indices().with_mode(idenso::CookMode::ReversibleEncoding);
         self.with_rhs(cooking.uncook(self.rhs.expression().as_view()))
             .replacement()
     }
@@ -951,9 +950,8 @@ impl TryFrom<FnMapEntry> for NumeratorDefinition {
     type Error = eyre::Report;
 
     fn try_from(entry: FnMapEntry) -> Result<Self, Self::Error> {
-        let cooking = idenso::CookSettings::indices()
-            .with_mode(idenso::CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking =
+            idenso::CookSettings::indices().with_mode(idenso::CookMode::ReversibleEncoding);
         let tensor =
             idenso::tensor::SymbolicTensor::infer_indexed(cooking.try_cook(entry.rhs.as_view())?)?;
         Ok(entry.with_rhs(tensor))
