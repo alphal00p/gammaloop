@@ -1148,7 +1148,10 @@ impl Model {
         Self::with_parameter_display_transaction(|| Self::build(definition))
     }
 
-    fn build(definition: ModelDefinition) -> Result<Self, ModelError> {
+    fn build(mut definition: ModelDefinition) -> Result<Self, ModelError> {
+        if definition.schema_version != FIRST_VERSION {
+            names::remove_namespaces(&mut definition);
+        }
         let indexes = ModelIndexes::build(&definition)?;
         // Declare every parameter before parsing any expression: a parameter
         // can reference a later entry, and Symbolica fixes printers at creation.

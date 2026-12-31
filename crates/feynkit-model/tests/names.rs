@@ -307,6 +307,16 @@ fn a_name_of_two_entries_is_refused() {
             "a model function and a form factor have the name 'double'",
             factor("UFO::double"),
         ),
+        (
+            "functions",
+            "duplicate model function name 'double'",
+            function("UFO::double", "x", Some("x")),
+        ),
+        (
+            "form_factors",
+            "duplicate form factor name 'FF'",
+            factor("UFO::FF"),
+        ),
     ] {
         let mut definition = definition();
         push(&mut definition, list, new);
@@ -351,7 +361,7 @@ fn a_name_without_its_own_symbol_is_refused() {
     }
     for (name, target) in [
         ("gamma", "gamma"),
-        ("symbolica::gamma", "symbolica::gamma"),
+        ("symbolica::gamma", "gamma"),
         ("UFO::sec", "sec"),
     ] {
         let factor = factor(name, Some("2"));
@@ -380,10 +390,9 @@ fn a_name_without_its_own_symbol_is_refused() {
     let reason = "stands twice among the arguments";
     cases.push(("functions", "model function", twice, "x", reason));
     for (list, kind, new, target, reason) in cases {
-        let expected = format!(
-            "{kind} '{}': the name '{target}' {reason}",
-            new["name"].as_str().unwrap()
-        );
+        // The error has the name without its namespace. `g` has an argument with this name.
+        let owner = if new["name"] == "g" { "g" } else { target };
+        let expected = format!("{kind} '{owner}': the name '{target}' {reason}");
         let mut definition = definition();
         push(&mut definition, list, new);
         assert_refused(definition, &[&expected]);
@@ -442,17 +451,44 @@ fn a_declared_name_is_accepted() {
     read(&with(PARAMETER, "complexconjugate(ee)")).unwrap();
 }
 
-/// Grouping compares the names with symbols. Another spelling would give other groups.
+/// Grouping and the Python binding compare the names of a model with symbols.
 #[test]
-fn a_name_is_listed_as_it_is_declared() {
-    let mut definition = serde_json::to_value(Model::phi4()).unwrap();
-    definition["functions"] = json!([function("UFO::myF", "x", Some("x"))]);
-    let model = read(&definition).unwrap();
-    let names: Vec<_> = model.scalar_names().map(|(_, name)| name).collect();
-    assert_eq!(
-        names,
-        ["ZERO", "mass", "lam", "SCALAR_COUPLING", "UFO::myF"]
-    );
+fn a_model_of_version_2_has_the_names_of_its_symbols() {
+    let file = |version: u32, [library, function_name, argument, factor]: [&str; 4]| {
+        let mut definition = serde_json::to_value(Model::phi4()).unwrap();
+        definition["schema_version"] = json!(version);
+        definition["functions"] = json!([
+            function(library, "z", None),
+            function(function_name, argument, Some("2*x")),
+        ]);
+        definition["form_factors"] = json!([{"name": factor, "type": "real", "value": "1"}]);
+        read(&definition).unwrap()
+    };
+    let names = |model: &Model| -> Vec<String> {
+        let functions = model.functions().iter();
+        let arguments = functions.flat_map(|it| it.arguments.clone());
+        (model.scalar_names().map(|(_, name)| name.to_owned()))
+            .chain(arguments)
+            .collect()
+    };
+    let bare = file(2, ["sec", "myF", "x", "FF"]);
+    let parameters = ["ZERO", "mass", "lam", "SCALAR_COUPLING"];
+    let own = ["sec", "myF", "FF", "z", "x"];
+    assert_eq!(names(&bare), [&parameters[..], &own].concat());
+    for prefixed in [
+        ["UFO::sec", "UFO::myF", "UFO::x", "UFO::FF"],
+        ["symbolica::sec", "myF", "UFO::x", "FF"],
+    ] {
+        let model = file(2, prefixed);
+        assert_eq!(names(&model), names(&bare));
+        assert_eq!(model.fingerprint(), bare.fingerprint());
+        assert_eq!(model.function("myF").unwrap().arguments, ["x"]);
+        assert_eq!(model.form_factor("FF").unwrap().name, "FF");
+    }
+    // Version 1 keeps them as they are.
+    let version_1 = file(1, ["UFO::sec", "UFO::myF", "UFO::x", "UFO::FF"]);
+    let own = ["UFO::sec", "UFO::myF", "UFO::FF", "z", "UFO::x"];
+    assert_eq!(names(&version_1), [&parameters[..], &own].concat());
 }
 
 /// The built-in models as files of version 2.

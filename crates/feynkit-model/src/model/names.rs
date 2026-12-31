@@ -1,13 +1,14 @@
 //! The names in the expressions of a model file.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter::once;
 
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::coefficient::CoefficientView;
 use symbolica::state::State;
 
 use super::format::FIRST_VERSION;
-use super::{Model, parse_expression};
+use super::{Model, ModelDefinition, parse_expression};
 use crate::{EntityKind, ModelError, ModelValidationError};
 
 /// The names of the tensors in the Lorentz and color structures of a model. The momentum `P` is not
@@ -45,6 +46,22 @@ pub(super) fn is_indexed(name: &str) -> bool {
 
 fn bare(name: &str) -> &str {
     name.strip_prefix("UFO::").unwrap_or(name)
+}
+
+/// Write the names of functions, of their arguments and of form factors as those of parameters are
+/// written, so that all code finds them by the name of their symbol. Such a name can have `UFO::` in
+/// a file, and that of a built-in function `symbolica::`.
+pub(super) fn remove_namespaces(definition: &mut ModelDefinition) {
+    let functions = definition.functions.iter_mut();
+    let form_factors = definition.form_factors.iter_mut();
+    let names = functions
+        .flat_map(|it| once(&mut it.name).chain(&mut it.arguments))
+        .chain(form_factors.map(|it| &mut it.name));
+    for name in names {
+        let built_in = name.strip_prefix("symbolica::");
+        let built_in = built_in.filter(|it| State::is_builtin(it));
+        *name = built_in.unwrap_or_else(|| bare(name)).to_owned();
+    }
 }
 
 fn symbol_of(name: &str) -> Option<Symbol> {
@@ -203,12 +220,7 @@ impl Model {
         let not_plain = "is built in, such as `pi` and `gamma`, or not plain, such as `a::b` and \
                          `x_`: choose another one";
         let mut names = BTreeMap::new();
-        for (kind, entry) in self.scalar_names() {
-            let name = if is_callable(kind) {
-                bare(entry)
-            } else {
-                entry
-            };
+        for (kind, name) in self.scalar_names() {
             if let Some(other) = names.insert(name, kind) {
                 let name = name.to_owned();
                 return Err(ModelValidationError::NameOfTwoEntries { kind, other, name }.into());
@@ -216,7 +228,7 @@ impl Model {
             let mut functions = self.functions.iter();
             let library = functions.find(|it| {
                 let own = |symbol| is_built_in(symbol) && has_value(symbol, it.arguments.len());
-                it.name == entry && symbol_of(name).is_some_and(own)
+                it.name == name && symbol_of(name).is_some_and(own)
             });
             let reason = match library {
                 Some(function) if function.expression.is_none() => continue,
@@ -227,11 +239,11 @@ impl Model {
                 }
                 None => continue,
             };
-            return refused(kind, entry, name, reason);
+            return refused(kind, name, name, reason);
         }
         for function in &self.functions {
             let mut arguments = BTreeSet::new();
-            for name in function.arguments.iter().map(|it| bare(it)) {
+            for name in function.arguments.iter().map(String::as_str) {
                 let reason = if !arguments.insert(name) {
                     "stands twice among the arguments: choose another one"
                 } else if !is_symbol_name(name) {
@@ -336,11 +348,11 @@ impl Model {
                 let mut functions = self.functions.iter();
                 kind == ModelFunction
                     && (functions.find(|function| function.name == entry))
-                        .is_some_and(|it| it.arguments.iter().any(|it| bare(it) == target))
+                        .is_some_and(|it| it.arguments.iter().any(|it| it == target))
             };
             let is_function = |target: &str, arguments: usize| {
                 let mut functions = self.functions.iter();
-                functions.any(|it| bare(&it.name) == target && it.arguments.len() == arguments)
+                functions.any(|it| it.name == target && it.arguments.len() == arguments)
             };
             for (target, form) in names_in(expression.as_view(), tensors) {
                 let declared_kind = declared.get(target.as_str()).copied();
