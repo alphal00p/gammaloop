@@ -383,8 +383,16 @@ every mass that is exactly `X^(1/2)`. The value of `sqrt_X` is the root of the v
 the file states for `X`, or 0 if `X` is proven to be zero.
 
 `Propagator::has_squared_mass` is the one comparison of a propagator with `P^2 - m^2`, for the
-grouping of diagrams, for the check of cross sections and, with `X`, for this key. The members of
-a covariant-cut multiplet are compared with each other in the same way. A parameter, coupling,
+grouping of diagrams, for the check of cross sections and, with `X`, for this key. `P^2` is the
+square of `P` or of `P` with one index, and the line may stand behind the index, as in
+`P(dummy(1),idx(1,1))` or `P('mu',id)`. The members of a covariant-cut multiplet are compared with
+each other in the same way. `Model::line_form` asks the same for the mass of the particle, which the
+file may write as `Mass(id)`, and tells apart the mass, the mass with the width of the particle
+unless it is exactly zero, another denominator and no propagator. A line of a particle is one of its
+antiparticle running backwards, so both have the later of their two forms in this list, and the
+constructor refuses a pair with two masses. Numerators of a pair are not compared.
+`Model::validate_denominator` refuses the last two forms by name,
+for a program that puts the numerator of the file over `P^2 - m^2`. A parameter, coupling,
 function or form factor cannot have the name `P` or `UFO::P`, which are reserved for the momentum
 in propagators and vertices. A propagator whose numerator is not finite once every parameter that
 is exactly zero is replaced by zero is refused.

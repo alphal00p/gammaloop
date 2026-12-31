@@ -26,6 +26,7 @@ use crate::{
 
 mod builtins;
 mod format;
+mod line_form;
 mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
@@ -33,6 +34,8 @@ mod squared_mass;
 mod tex_label;
 
 use format::{FIRST_VERSION, Written};
+pub use line_form::LineForm;
+use line_form::same_denominator;
 pub use parameter_print::ParameterMathMl;
 use tex_label::TexLabel;
 
@@ -79,41 +82,27 @@ fn export_expression(expression: &Atom) -> String {
     )
 }
 
-/// Whether a propagator denominator is unchanged by reversing its momentum,
-/// written either as `P` or as `P(...)`.
-fn is_even_in_momentum(denominator: &Atom) -> bool {
-    let momentum = Atom::var(symbol!("UFO::P"));
-    let indexed = symbolica::function!(
-        symbol!("UFO::P"),
-        symbol!("feynkit_model::momentum_args___")
-    );
-    let reversed = denominator.replace_multiple(&[
-        Replacement::new(momentum.to_pattern(), -&momentum),
-        Replacement::new(indexed.to_pattern(), -&indexed),
-    ]);
-    (reversed - denominator).expand().is_zero()
+impl Propagator {
+    /// Whether the denominator is unchanged by reversing its momentum, written either as `P` or
+    /// as `P(...)`.
+    #[must_use]
+    pub fn is_even_in_momentum(&self) -> bool {
+        let momentum = Atom::var(symbol!("UFO::P"));
+        let indexed = symbolica::function!(
+            symbol!("UFO::P"),
+            symbol!("feynkit_model::momentum_args___")
+        );
+        let reversed = self.denominator.replace_multiple(&[
+            Replacement::new(momentum.to_pattern(), -&momentum),
+            Replacement::new(indexed.to_pattern(), -&indexed),
+        ]);
+        same_denominator(&reversed, &self.denominator)
+    }
 }
 
 /// The denominator `P^2 - squared_mass`.
 fn standard_denominator(squared_mass: &Atom) -> Atom {
     function!(symbol!("UFO::P"), 1).pow(2) - squared_mass
-}
-
-/// Whether two denominators are equal, with the momentum written as `P`, `P(1)` or `P(idx(1, 1))`
-/// and the parameter `ZERO` as zero.
-fn same_denominator(left: &Atom, right: &Atom) -> bool {
-    let momentum = symbol!("UFO::P");
-    let line = function!(momentum, 1);
-    let indexed = function!(momentum, function!(symbol!("UFO::idx"), 1, 1));
-    let literal = |from: Atom, to: &Atom| Replacement::new(Pattern::Literal(from), to.clone());
-    (left - right)
-        .replace_multiple(&[
-            literal(Atom::var(momentum), &line),
-            literal(indexed, &line),
-            literal(Atom::var(symbol!("UFO::ZERO")), &Atom::Zero),
-        ])
-        .expand()
-        .is_zero()
 }
 
 /// The UFO convention stores twice the spin plus one (scalar = 1, spinor = 2,
@@ -643,29 +632,6 @@ pub struct Propagator {
     pub particle: ParticleId,
     pub numerator: Atom,
     pub denominator: Atom,
-}
-
-impl Propagator {
-    /// Whether the denominator is `P^2 - squared_mass`. All spellings of the momentum are the
-    /// same: `P`, `P(1)` and `P(idx(1, 1))`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use feynkit_model::Model;
-    /// use symbolica::atom::AtomCore;
-    /// let model = Model::standard_model();
-    /// let z = model.particle("Z").expect("a Z boson");
-    /// let photon = model.particle("a").expect("a photon");
-    /// let (line, _) = model.particle_propagator(z).unwrap().expect("a propagator");
-    /// let line = model.propagator_by_id(line).unwrap();
-    /// assert!(line.has_squared_mass(&z.symbolic_mass(&model).pow(2)));
-    /// assert!(!line.has_squared_mass(&photon.symbolic_mass(&model).pow(2)));
-    /// ```
-    #[must_use]
-    pub fn has_squared_mass(&self, squared_mass: &Atom) -> bool {
-        same_denominator(&self.denominator, &standard_denominator(squared_mass))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1392,7 +1358,21 @@ impl Model {
                     .as_ref()
                     .map(|name| indexes.propagators[name]),
             })
-            .collect();
+            .collect::<Vec<_>>();
+        for particle in &particles {
+            let antiparticle = &particles[particle.antiparticle.index()];
+            let [mass, other] =
+                [particle, antiparticle].map(|particle| &parameters[particle.mass.index()]);
+            if mass.name != other.name && !(mass.is_zero() && other.is_zero()) {
+                return Err(ModelValidationError::DifferentMasses {
+                    particle: particle.name.clone(),
+                    mass: mass.name.clone(),
+                    antiparticle: antiparticle.name.clone(),
+                    antiparticle_mass: other.name.clone(),
+                }
+                .into());
+            }
+        }
         let propagators = definition
             .propagators
             .iter()
@@ -1611,19 +1591,22 @@ impl Model {
         }
     }
 
+    /// Whether the file declares a function or a form factor `name`, with or without `UFO::`.
+    fn declares_function(&self, name: &str) -> bool {
+        (self.functions.iter().map(|function| &function.name))
+            .chain(self.form_factors.iter().map(|factor| &factor.name))
+            .any(|declared| declared.strip_prefix("UFO::").unwrap_or(declared) == name)
+    }
+
     /// Refuse `Bar(...)` and `Hat(...)` in structures and propagators. Other programs write the
     /// four-dimensional and the remaining part of an index in this way. This is not the notation for
     /// a part of an index here, so the call would be read as the name of an index, and contracted
     /// without a split.
     fn validate_split_indices(&self) -> Result<(), ModelError> {
-        let declared = (self.functions.iter().map(|function| &function.name))
-            .chain(self.form_factors.iter().map(|factor| &factor.name))
-            .map(|name| name.strip_prefix("UFO::").unwrap_or(name))
-            .collect::<Vec<_>>();
         // A symbol that does not exist yet is in no expression.
         let heads = ["Bar", "Hat"]
             .into_iter()
-            .filter(|head| !declared.contains(head))
+            .filter(|head| !self.declares_function(head))
             .filter_map(|head| {
                 let name = format!("UFO::{head}");
                 Some((head, Symbol::get_symbol(NamespacedSymbol::parse(&name))?))
@@ -1695,16 +1678,16 @@ impl Model {
                 let (id, reversed) = self
                     .particle_propagator(particle)?
                     .ok_or_else(|| invalid("a quartet member has no propagator"))?;
-                let denominator = &self.propagator_by_id(id)?.denominator;
+                let propagator = self.propagator_by_id(id)?;
                 // A conjugate's template is oriented along the conjugate's momentum.
                 // Comparing it unchanged is sound only for denominators even in P.
-                if reversed && !is_even_in_momentum(denominator) {
+                if reversed && !propagator.is_even_in_momentum() {
                     return Err(invalid(
                         "a member using its conjugate's propagator needs a denominator even in the momentum P",
                     )
                     .into());
                 }
-                Ok(denominator)
+                Ok(&propagator.denominator)
             };
             let pole = denominator(vector)?;
             // Structural masslessness governs graph construction. A declared
@@ -2736,6 +2719,51 @@ impl Model {
             }
         }
         Ok(None)
+    }
+
+    /// Refuse a particle whose numerator in the model file does not belong over `P^2 - M^2`.
+    ///
+    /// An amplitude takes every line as its numerator over `P^2 - M^2` with the mass of the
+    /// particle, whatever denominator the model file has. [`LineForm::Mass`] and
+    /// [`LineForm::MassAndWidth`] pass, and the width is not used. `particle` has to be one of this
+    /// model, as for [`Model::line_form`], which also takes the entry of the antiparticle.
+    ///
+    /// # Errors
+    ///
+    /// [`ModelError::OtherDenominator`], also for `P^2` beside a mass that has the value zero but
+    /// can be changed, or [`ModelError::MissingPropagator`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::{Model, ModelError};
+    ///
+    /// let model = Model::phi4();
+    /// model.validate_denominator(model.particle("phi")?)?;
+    ///
+    /// let mut file: serde_json::Value = serde_json::from_str(&model.to_json()?)?;
+    /// file["propagators"][0]["denominator"] = "(P(1)^2-mass^2)^2".into();
+    /// let model = Model::from_json(&file.to_string())?;
+    /// let refused = model.validate_denominator(model.particle("phi")?);
+    /// assert!(matches!(refused, Err(ModelError::OtherDenominator { .. })));
+    /// # Ok::<(), ModelError>(())
+    /// ```
+    pub fn validate_denominator(&self, particle: &Particle) -> Result<(), ModelError> {
+        match self.line_form(particle)? {
+            LineForm::Mass | LineForm::MassAndWidth { .. } => Ok(()),
+            LineForm::Other {
+                propagator,
+                denominator,
+            } => Err(ModelError::OtherDenominator {
+                particle: particle.name.clone(),
+                propagator,
+                denominator,
+                expected: export_expression(&particle.standard_denominator(self)),
+            }),
+            LineForm::Missing => Err(ModelError::MissingPropagator {
+                particle: particle.name.clone(),
+            }),
+        }
     }
 
     pub fn propagator_id_at(&self, index: usize) -> Result<PropagatorId, ModelError> {
@@ -3974,6 +4002,14 @@ mod tests {
             drop_propagators(definition, &["W-"]);
         }));
         assert!(reversed.contains("even in the momentum"), "{reversed}");
+
+        // The difference of two ways to write the momentum is no odd term.
+        load_sm_with(|definition| {
+            let spelled = "P(1)^2-MW^2+MW*(P-P(idx(1,1)))";
+            set_denominators(definition, &W_SECTOR, spelled);
+            drop_propagators(definition, &["W-"]);
+        })
+        .unwrap();
     }
 
     #[test]

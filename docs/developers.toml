@@ -762,7 +762,10 @@ anchor = "pub struct Model {"
 # parameter, coupling, function or form factor, and so is a numerator that is infinite once every
 # parameter that is exactly zero is replaced by zero. The architecture records these rules; model
 # ownership is unchanged.
-digest = "fb7eb42f95bed7f89aa7a8b4008ab21a3c83c612"
+# Reviewed 2026-12-29 (pending owner confirmation): the comparison of a denominator with P^2 - m^2 moves to
+# model/line_form.rs; architecture-current records Model::line_form and Model::validate_denominator. Model ownership,
+# persistence and fingerprints are unchanged.
+digest = "c90aa19cc21a687bd9e72c465bd692f1c6a5a499"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

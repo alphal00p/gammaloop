@@ -11350,7 +11350,14 @@ mod tests {
 
     #[test]
     fn every_spelling_of_the_standard_denominator_is_the_mass_class() {
-        for momentum in ["P", "P(1)", "P(idx(1,1))"] {
+        for momentum in [
+            "P",
+            "P(1)",
+            "P(idx(1,1))",
+            "P(dummy(1))",
+            "P(dummy(1),idx(1,1))",
+            "P('mu',id)",
+        ] {
             let phi = |mass: &str| {
                 let model = model_with_propagators(&format!(
                     r#"{{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"{momentum}^2-{mass}^2"}}"#
