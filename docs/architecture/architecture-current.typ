@@ -383,12 +383,12 @@ every mass that is exactly `X^(1/2)`. The value of `sqrt_X` is the root of the v
 the file states for `X`, or 0 if `X` is proven to be zero.
 
 `Propagator::has_squared_mass` is the one comparison of a propagator with `P^2 - m^2`, for the
-grouping of diagrams, for the check of cross sections and, with `X`, for this key. `P^2` is the
-square of `P` or of `P` with one index, and the line may stand behind the index, as in
-`P(dummy(1),idx(1,1))` or `P('mu',id)`. The members of a covariant-cut multiplet are compared with
-each other in the same way. `Model::line_form` asks the same for the mass of the particle, which the
-file may write as `Mass(id)`, and tells apart the mass, the mass with the width of the particle
-unless it is exactly zero, another denominator and no propagator. A line of a particle is one of its
+check of cross sections and, with `X`, for this key. `P^2` is the square of `P` or of `P` with
+one index, and the line may stand behind the index, as in `P(dummy(1),idx(1,1))` or
+`P('mu',id)`. The members of a covariant-cut multiplet are compared with each other in the same way.
+`Model::line_form` asks the same for the mass of the particle, which the file may write as
+`Mass(id)`, for the grouping of diagrams. It tells apart the mass, the mass with the width of the
+particle unless it is exactly zero, another denominator and no propagator. A line of a particle is one of its
 antiparticle running backwards, so both have the later of their two forms in this list, and the
 constructor refuses a pair with two masses. Numerators of a pair are not compared.
 `Model::validate_denominator` refuses the last two forms by name,
@@ -1478,10 +1478,17 @@ of two. Generation parses and validates the original graph before grouping.
 For uncut diagrams, the skeleton may colour internal lines by their propagator
 denominator alone (`GraphGroupingOptions::identify_equal_denominators`), so lines of
 different species with equal denominators, such as a W and its Goldstone boson or massless
-gluons, ghosts and quarks, can share a class; numerators are still compared. A medium
-weights each line by its statistics and chemical potential, which the denominator does not
-record, so GammaLoop turns the option off for non-vacuum generations. Their lines are then
-coloured by mass and spin.
+gluons, ghosts and quarks, can share a class; numerators are still compared. The class is the
+mass for `P^2 - m^2`, the mass and the width with the width of the particle, and for another
+denominator its text with both, which the text may call `Mass(id)` and `Width(id)`. A particle
+without a propagator has a class of its own. If the entries of a particle and its antiparticle are
+not one and the same denominator, even in the momentum, the class is the particle itself, and its
+line is compared in its own direction only. So lines of one class have equal denominators and the
+same form of `Model::line_form`, and a check of the masters of the groups sees every line that has to
+be refused. A medium weights each
+line by its statistics and chemical potential, which the denominator does not record, so GammaLoop
+turns the option off for non-vacuum generations. Their lines are then coloured by propagator class,
+spin and chemical potential.
 When flow normalization leaves its ordered vertices, edge IDs, particle data
 and directions unchanged, the normalized graph reuses that parsed state.
 Changed flows receive a separate parse with their own momentum chart.
