@@ -20,6 +20,9 @@ runs 1 to 3 and the first three graphs of run 4 (GL286, GL302, GL638), still con
 | `data/sobol.json` | direction numbers of the quasi-random sequences |
 | `data/runs.tar.xz` | sums per channel and scrambling of the four runs |
 | `data/product_bias.json` | bias of the products of counterterms: draws per channel and results |
+| `plans/uv_mass_1.json`, `uv_mass_2.json`, `uv_mass_repeat.json` | points of the tests with another UV mass and another scale |
+| `data/tests.tar.xz` | sums per channel and scrambling of these tests |
+| `data/graph_kinds.json` | loop in a gluon line and kind of two-loop UV counterterm of every graph |
 | `data/channel_lists.tar.xz` | channels before any fit |
 | `reference.json` | value, error and the 8 independent estimates of every graph |
 | `first_sampler.patch` | turns the sampler of this branch into its first version, which computed about 70 % of the points |
@@ -91,6 +94,41 @@ Tests of these statements (scripts not included):
 - shared - exact = bias holds point by point to rounding, and `product_bias.py` with the program of this branch gives the stored result of GL612.
 - With GammaLoop's default settings, where the start point is the origin if it lies inside all thresholds, the bias of GL297 is
   +1.5(3)e-7 pb. GL168, GL568 and GL638 have none within 4e-9 pb there.
+
+## Tests with another UV mass and another scale
+
+    python uv_mass.py
+    python scale.py
+
+evaluate the stored sums (31 December, new random numbers). 140 graphs have UV counterterms; the other 26 depend neither on the UV
+mass nor on the scale. The core-hours include the check of the largest samples in arbitrary precision.
+
+| test | result |
+|---|---|
+| UV mass 100 instead of 50 GeV, same points (229 core-hours) | the sum changes by -5.2(4.6)e-8 pb, zero is expected; the 72 graphs with a two-loop UV counterterm by -2.8(3.1)e-8, the other 68 by -2.4(3.4)e-8 |
+| repeat of five graphs that stood out, with new random numbers (18 core-hours) | GL009, GL056, GL232 and GL248 (top loop in the gluon line of a top self-energy) changed by -1.71(43)e-8 pb in the first test and by +0.17(8)e-8 in the repeat: the deviation was a fluctuation |
+| scale 182.4 instead of 91.2 GeV, same points (75 core-hours with the next one) | +94.88(7)e-6 pb, the renormalisation group requires +94.79(1)e-6 |
+| scale 45.6 instead of 91.2 GeV | -59.49(7)e-6 pb, required -59.39(1)e-6 |
+
+The graphs with a light-quark loop, a top loop, a gluon or ghost loop in a gluon line and all others agree with the renormalisation
+group separately, within 1.5 sigma. The NLO correction needed for this comparison comes from MadGraph5_aMC, see `scale.py`.
+
+Neither test sees a wrong constant in a UV counterterm, because such a constant depends neither on the UV mass nor on the scale.
+
+To repeat the tests, run the same plans with other settings:
+
+    for part in uv_mass_1 uv_mass_2 uv_mass_repeat; do
+        python produce.py plans/$part.json $TTH_WORK/$part/uv50
+        python produce.py plans/$part.json $TTH_WORK/$part/uv100 --setting general.m_uv=100.0
+    done
+    python uv_mass.py $TTH_WORK/uv_mass_1 $TTH_WORK/uv_mass_2
+    python produce.py plans/uv_mass_1.json $TTH_WORK/mu182 --setting general.mu_r=182.376
+    python produce.py plans/uv_mass_1.json $TTH_WORK/mu46 --setting general.mu_r=45.594
+    python scale.py $TTH_WORK/uv_mass_1/uv50 $TTH_WORK/mu182 $TTH_WORK/mu46
+
+`check_run.py scale/mu46 --graphs GL612` repeats a part of a stored test. Done on 31 December for GL086, GL236, GL448 and GL612 with the
+UV mass 100 GeV and the scale 45.6 GeV: the same points are accepted, the sums of the channels agree to 3e-12 (largest median of a graph;
+largest single difference 1.2e-4, in a small channel of GL448).
 
 ## Go on from here
 

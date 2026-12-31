@@ -1,7 +1,10 @@
 """Run a plan: one JSON file per graph in OUT; finished graphs are skipped.
 
 produce.py plans/run1.json OUT [--graphs GL134,GL638] [--workers 3] [--threads 15]
+           [--setting general.m_uv=100.0]
 
+--setting changes a setting of the run card and can be repeated. The points stay the same, so runs of
+one plan with different settings can be compared point by point, see uv_mass.py and scale.py.
 A file OUT/STOP ends the run after the graphs that are being computed.
 """
 
@@ -28,7 +31,7 @@ def tasks_of(entry):
     ]
 
 
-def produce(graph, entry, out, threads):
+def produce(graph, entry, out, threads, settings=()):
     result = run(
         graph,
         entry["sampler"],
@@ -36,6 +39,7 @@ def produce(graph, entry, out, threads):
         tasks_of(entry),
         entry["seed"],
         threads,
+        settings=settings,
     )
     result["corrected"] = [
         [result["top"][index][0], old, new] for index, old, new in result["corrected"]
@@ -58,6 +62,9 @@ def main():
         "--workers", type=int, default=3, help="graphs at the same time"
     )
     parser.add_argument("--threads", type=int, default=15, help="threads per graph")
+    parser.add_argument(
+        "--setting", action="append", default=[], help="key=value, for all graphs"
+    )
     arguments = parser.parse_args()
     plan = json.loads(arguments.plan.read_text())["graphs"]
     arguments.out.mkdir(parents=True, exist_ok=True)
@@ -73,7 +80,13 @@ def main():
             except queue.Empty:
                 return
             try:
-                line = produce(graph, plan[graph], arguments.out, arguments.threads)
+                line = produce(
+                    graph,
+                    plan[graph],
+                    arguments.out,
+                    arguments.threads,
+                    arguments.setting,
+                )
             except Exception:  # noqa: BLE001 -- the other graphs go on
                 line = f"{graph} FAILED {traceback.format_exc()[-1500:]}"
             with lock:

@@ -123,14 +123,25 @@ def card(graph):
     return path
 
 
-def call(version, graph, commands, environment, damper="default", read_only=True):
-    """Run GammaLoop commands on the state of a graph; returns the output without colours."""
+def call(
+    version,
+    graph,
+    commands,
+    environment,
+    damper="default",
+    read_only=True,
+    settings=(),
+):
+    """Run GammaLoop commands on the state of a graph; returns the output without colours.
+
+    `settings` are changes to the run card, such as `general.m_uv=100.0`.
+    """
     setup = [
         "run set_model_parameters configure_runtime",
         f"set process {INTEGRAND} defaults",
     ]
-    if DAMPERS[damper]:
-        setup.append(f"set process {INTEGRAND} kv {' '.join(DAMPERS[damper])}")
+    if changes := [*DAMPERS[damper], *settings]:
+        setup.append(f"set process {INTEGRAND} kv {' '.join(changes)}")
     setup += [f"set process {INTEGRAND} string '{setting}'" for setting in RUNTIME]
     argv = [str(program(version))]
     if read_only:
@@ -163,8 +174,8 @@ def scratch():
     return tempfile.TemporaryDirectory(dir=folder)
 
 
-def run(graph, sampler, version, tasks, seed, threads, top=100, **options):
-    """Integrate with recorded evaluations.
+def run(graph, sampler, version, tasks, seed, threads, top=100, settings=(), **options):
+    """Integrate with recorded evaluations. `settings` are changes to the run card.
 
     `tasks` are lists [channel, scrambling, first point, number of points]. The result holds for
     every task: accepted points, sum, sum of squares, sum of absolute values, largest weight,
@@ -198,7 +209,12 @@ def run(graph, sampler, version, tasks, seed, threads, top=100, **options):
         }
         point = " ".join(["0.5"] * 12)
         code, log = call(
-            version, graph, [f"inspect {INTEGRAND} -m -x {point}"], environment, damper
+            version,
+            graph,
+            [f"inspect {INTEGRAND} -m -x {point}"],
+            environment,
+            damper,
+            settings=settings,
         )
         if not output.exists():
             raise RuntimeError(f"{graph}: exit status {code}\n{log[-2500:]}")
@@ -214,6 +230,8 @@ def run(graph, sampler, version, tasks, seed, threads, top=100, **options):
             "probably one channel got far too many draws"
         )
     result.update(sampler=str(sampler), program=version, seed=seed)
+    if settings:
+        result["settings"] = list(settings)
     return result
 
 
@@ -295,7 +313,7 @@ class Estimate:
             runs[0]["sampler"],
             runs[0]["program"],
         )
-        self.seed = runs[0]["seed"]
+        self.seed, self.settings = runs[0]["seed"], runs[0].get("settings", [])
         self.weights = np.array(
             json.loads(sampler_file(self.sampler, graph).read_text())["weights"]
         )
@@ -303,6 +321,8 @@ class Estimate:
         for item in runs:
             if (item["sampler"], item["seed"]) != (self.sampler, self.seed):
                 raise ValueError(f"{graph}: runs with different sequences")
+            if item.get("settings", []) != self.settings:
+                raise ValueError(f"{graph}: runs with different settings")
             for channel, scrambling, first, count in item["tasks"]:
                 if reached.get((channel, scrambling), 0) != first:
                     raise ValueError(f"{graph}: the sequences do not continue")
@@ -318,6 +338,7 @@ class Estimate:
             draws[row] = np.bincount(tasks[chosen, 0], tasks[chosen, 3], size)
             totals[row] = np.bincount(tasks[chosen, 0], sums[chosen, 1], size)
         means = np.where(draws > 0, totals / np.maximum(draws, 1), 0)
+        self.parts = means * self.weights  # per scrambling and channel
         # per channel: draws, variance of the mean (scramblings), variance of one draw
         self.draws = draws.sum(0)
         self.variance = means.var(0, ddof=1) / self.scramblings
@@ -349,6 +370,18 @@ class Estimate:
         )
 
 
+def run_folder(name):
+    """Folder with the results of a run: a path, a stored run (`run1`) or test (`scale/mu182`)."""
+    folder = Path(name)
+    if not folder.exists():
+        for archive in ("runs", "tests"):
+            stored = unpack(f"{archive}.tar.xz", WORK / f"stored_{archive}") / name
+            folder = stored if stored.exists() else folder
+    if not folder.exists():
+        raise SystemExit(f"no runs in {name}")
+    return folder
+
+
 def read_runs(sources):
     """{graph: {(sampler, seed): Estimate}} of run folders or stored runs (`run1`, ...).
 
@@ -357,12 +390,7 @@ def read_runs(sources):
     collected = {}
     for source in sources:
         name, _, graphs = str(source).partition(":")
-        folder = Path(name)
-        if not folder.exists() and re.fullmatch(r"run\d+", name):
-            folder = unpack("runs.tar.xz", WORK / "stored_runs") / name
-        if not folder.exists():
-            raise SystemExit(f"no runs in {name}")
-        for path in sorted(folder.glob("GL*.json")):
+        for path in sorted(run_folder(name).glob("GL*.json")):
             if graphs and path.stem not in graphs.split(","):
                 continue
             item = json.loads(path.read_text())

@@ -2,6 +2,8 @@
 
 check_run.py run1 [--graphs GL134,GL612] [--draws 200000] [--threads 15]
 
+run1 can be any stored run or test, for example scale/mu182.
+
 The smallest channels of the first scrambling are repeated until the number of draws is used up.
 The same points must be accepted. Differences of the sums are printed relative to the sum of the
 absolute weights of a channel; they come from rounding, because a new state evaluates its
@@ -13,7 +15,7 @@ import json
 
 import numpy as np
 
-from common import WORK, run, unpack
+from common import run, run_folder
 
 
 def check(path, draws, threads):
@@ -29,6 +31,7 @@ def check(path, draws, threads):
         [stored["tasks"][index] for index in chosen],
         stored["seed"],
         threads,
+        settings=stored.get("settings", []),
     )
     old = np.array([stored["sums"][index] for index in chosen], float)
     new = np.array(result["sums"], float)
@@ -44,13 +47,12 @@ def check(path, draws, threads):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run", help="run1, run2, ...")
+    parser.add_argument("run", help="run1, run2, ..., uv_mass_1/uv50, scale/mu182, ...")
     parser.add_argument("--graphs", help="comma-separated, default: all of the run")
     parser.add_argument("--draws", type=int, default=200_000)
     parser.add_argument("--threads", type=int, default=15)
     arguments = parser.parse_args()
-    folder = unpack("runs.tar.xz", WORK / "stored_runs") / arguments.run
-    paths = sorted(folder.glob("GL*.json"))
+    paths = sorted(run_folder(arguments.run).glob("GL*.json"))
     if arguments.graphs:
         wanted = arguments.graphs.split(",")
         missing = set(wanted) - {path.stem for path in paths}
