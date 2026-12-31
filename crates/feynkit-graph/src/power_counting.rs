@@ -50,9 +50,7 @@ pub(crate) fn expose_scale_from_brackets(
     if !atom.contains_symbol(SPENSO_TAG.bracket) || !atom.contains_symbol(scale) {
         return Ok(atom.to_owned());
     }
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let mut error = None;
     let rewritten = atom.replace_map(|node, _, output| {
         if error.is_some() {
@@ -105,9 +103,7 @@ pub(crate) fn expand_shorthands(atom: AtomView<'_>) -> Result<Atom, DiagramError
     if !has_tensor_shorthand(atom) {
         return Ok(atom.to_owned());
     }
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     let cooked = cooking
         .try_cook(atom)
         .map_err(|error| DiagramError::UvPowerCounting(error.to_string()))?;

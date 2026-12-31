@@ -904,9 +904,7 @@ pub mod test {
             bis.to_symbolic([function!(label, 3)]),
             bis.to_symbolic([function!(label, 3, 1)])
         );
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let native = cooking.try_cook(raw.as_view()).unwrap();
         assert_eq!(native, raw, "valid native index labels are preserved");
         let inferred = SymbolicTensor::infer(native).unwrap();

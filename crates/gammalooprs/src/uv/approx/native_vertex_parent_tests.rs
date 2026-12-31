@@ -278,9 +278,7 @@ impl QcdMassReference {
     fn explicit_momenta(
         tensor: &SymbolicTensor<IndexedStructure>,
     ) -> Result<SymbolicTensor<IndexedStructure>> {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let explicit = cooking
             .uncook(tensor.expression().as_view())
             .parse_to_symbolic_net::<Aind>(&ParseSettings {
@@ -373,9 +371,7 @@ impl QcdMassReference {
         label: &str,
         difference: &SymbolicTensor<IndexedStructure>,
     ) -> Result<()> {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         debug_tags!(#uv, #integrated, #inspect;
             stage = "native_vertex_parent_exact_input", label,
             file.difference = %cooking.uncook(difference.expression().as_view()).to_canonical_string(),
@@ -431,9 +427,7 @@ impl QcdMassReference {
         label: &str,
         difference: &SymbolicTensor<IndexedStructure>,
     ) -> Result<SymbolicTensor<IndexedStructure>> {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let source_tensor = difference;
         let source_expression = cooking.uncook(source_tensor.expression().as_view());
         let difference = &source_expression;
@@ -1179,9 +1173,7 @@ impl QcdMassReference {
         // signed analytic sector before any physical diagnostic copy below.
         // Keep serialization inside the existing filtered debug event.
         {
-            let raw_cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let raw_cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             for (sector_ordinal, sector) in local.active_sectors().iter().enumerate() {
                 let vacuum = sector.integration_atom();
                 debug_tags!(#uv, #integrated, #inspect;
@@ -3653,9 +3645,7 @@ impl QcdMassReference {
         );
         eyre::ensure!(ctx.settings.generate_integrated && !ctx.settings.add_marker);
         eyre::ensure!(child.subgraph().is_empty() || graph.n_loops(child.subgraph()) == 1);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let exact_zero = Self::certify_parent_tensor_zero;
         let frame_zero =
             |label: &str, difference: &SymbolicTensor<IndexedStructure>| -> Result<()> {
@@ -4541,9 +4531,7 @@ impl QcdMassReference {
         use crate::uv::Spinney;
         let (parent, local, _) = actual;
         let graph = ctx.graph;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         eyre::ensure!(diagram.name() == Some("D09") && graph.name == "D09");
         eyre::ensure!(parent.renormalization_scheme() == ApproximationType::OS);
         eyre::ensure!(parent.dod() == 1 && graph.n_loops(parent.subgraph()) == 2);
@@ -4659,9 +4647,7 @@ impl QcdMassReference {
 
             ensure!(diagram.name() == Some("D09"));
             ensure!(actual_open.rank() == 4);
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let (projector, reference_p) = self.mass_projector(diagram, &Atom::var(GS.dim))?;
             let projector = projector
                 .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))?;
@@ -5834,9 +5820,7 @@ impl QcdMassReference {
             .expr;
         let full_global_factor = projection_graph.global_numerator()?;
         let cograph = reduced_numerator.clone().try_mul(&full_global_factor)?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         crate::debug_tags!(#uv, #local, #four_d, #cff, #integrated, #inspect;
             stage = "native_d09_finite_cograph_source_weights",
             rank = cograph.rank(), scalar = cograph.is_scalar(),
@@ -6091,9 +6075,7 @@ impl QcdMassReference {
                 tree = Some(current_tree);
             }
             let delta = left_matrix.try_sub(&right_matrix)?;
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let mut dual_rows = [Atom::Zero, Atom::Zero];
             for (index, dual) in frame.closing_duals.iter().enumerate() {
                 let trace = dual.try_mul(&delta)?;

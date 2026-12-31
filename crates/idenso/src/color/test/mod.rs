@@ -34,10 +34,11 @@ use super::*;
 use crate::test_support::{TestReps, test_initialize};
 
 // Main's formal-color references retain their original mathematical
-// dimensions. Admit them through the existing reversible payload interface,
-// then restore the notation after the typed algebra operation.
+// dimensions, which slots parse natively. Admit their opaque index labels
+// through reversible index cooking, then restore the notation after the typed
+// algebra operation.
 fn simplify_formal_color(expression: &Atom, settings: ColorSimplifySettings) -> Atom {
-    let cooking = crate::CookSettings::reversible().with_representation_payloads(true, true);
+    let cooking = crate::CookSettings::reversible().with_index_payload_filter(None);
     let admitted = cooking.try_cook(expression.as_view()).unwrap();
     let simplified = SymbolicTensor::infer(admitted)
         .unwrap()
@@ -127,18 +128,7 @@ fn test_color_simplification() {
         ) ^ 2,
         default_namespace = "spenso"
     );
-    let dimension_value = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-    let dimension = Atom::var(symbol!("test_color_simplification_dimension"));
-    let admitted = atom
-        .replace(dimension_value.to_pattern())
-        .with(dimension.to_pattern());
-    assert_eq!(
-        admitted
-            .replace(dimension.to_pattern())
-            .with(dimension_value.to_pattern()),
-        atom
-    );
-    let simplified = crate::tensor::SymbolicTensor::infer(admitted)
+    let simplified = crate::tensor::SymbolicTensor::infer(atom)
         .unwrap()
         .simplify_algebra(&crate::tensor::AlgebraSettings {
             color: Some(crate::color::ColorSimplifySettings::default()),
@@ -151,9 +141,7 @@ fn test_color_simplification() {
             ..Default::default()
         })
         .unwrap()
-        .into_expression()
-        .replace(dimension.to_pattern())
-        .with(dimension_value.to_pattern());
+        .into_expression();
 
     assert_snapshot!(simplified.to_bare_ordered_string(), @"(-1+Nc^2)*cas(2,coad(-1+Nc^2))");
 }
@@ -1505,20 +1493,9 @@ fn kaapo_gl34_color_input_simplifies_to_zero() {
         ",
         default_namespace = "spenso"
     );
-    let dimension_value = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-    let dimension = Atom::var(symbol!("kaapo_gl34_adjoint_dimension"));
-    let indexed = input
-        .replace(dimension_value.to_pattern())
-        .with(dimension.to_pattern());
     let cooking = crate::CookSettings::indices().with_mode(crate::CookMode::ReversibleEncoding);
-    let admitted = cooking.try_cook_indices(indexed.as_view()).unwrap();
-    assert_eq!(
-        cooking
-            .uncook(admitted.as_view())
-            .replace(dimension.to_pattern())
-            .with(dimension_value.to_pattern()),
-        input
-    );
+    let admitted = cooking.try_cook_indices(input.as_view()).unwrap();
+    assert_eq!(cooking.uncook(admitted.as_view()), input);
     let color_zero_candidate = crate::tensor::SymbolicTensor::infer(admitted)
         .unwrap()
         .simplify_algebra(&crate::tensor::AlgebraSettings {
@@ -2396,20 +2373,9 @@ fn test_val() {
 
     println!("{expr}");
     println!("Simplify_color");
-    let dimension_value = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-    let dimension = Atom::var(symbol!("color_test_val_adjoint_dimension"));
-    let indexed = expr
-        .replace(dimension_value.to_pattern())
-        .with(dimension.to_pattern());
     let cooking = crate::CookSettings::indices().with_mode(crate::CookMode::ReversibleEncoding);
-    let admitted = cooking.try_cook_indices(indexed.as_view()).unwrap();
-    assert_eq!(
-        cooking
-            .uncook(admitted.as_view())
-            .replace(dimension.to_pattern())
-            .with(dimension_value.to_pattern()),
-        expr
-    );
+    let admitted = cooking.try_cook_indices(expr.as_view()).unwrap();
+    assert_eq!(cooking.uncook(admitted.as_view()), expr);
     let metric_result = crate::tensor::SymbolicTensor::infer(admitted.clone())
         .unwrap()
         .contract(crate::tensor::ContractSettings::default().without_rank_one_tensors())
@@ -2417,10 +2383,7 @@ fn test_val() {
         .into_expression();
     println!(
         "Simplify_metrics: {}",
-        cooking
-            .uncook(metric_result.as_view())
-            .replace(dimension.to_pattern())
-            .with(dimension_value.to_pattern())
+        cooking.uncook(metric_result.as_view())
     );
     let simplified = crate::tensor::SymbolicTensor::infer(admitted)
         .unwrap()
@@ -2455,12 +2418,7 @@ fn test_val() {
         .into_expression();
     println!(
         "{:>}",
-        cooking
-            .uncook(contracted.as_view())
-            .replace(dimension.to_pattern())
-            .with(dimension_value.to_pattern())
-            .expand()
-            .to_dots()
+        cooking.uncook(contracted.as_view()).expand().to_dots()
     );
 }
 
@@ -2527,22 +2485,9 @@ fn structure_pair_with_closed_generator_chain_matches_form() {
         default_namespace = "spenso"
     );
 
-    let dimension_value = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-    let dimension = Atom::var(symbol!(
-        "structure_pair_with_closed_generator_chain_matches_form_dimension"
-    ));
-    let admitted = expr
-        .replace(dimension_value.to_pattern())
-        .with(dimension.to_pattern());
-    assert_eq!(
-        admitted
-            .replace(dimension.to_pattern())
-            .with(dimension_value.to_pattern()),
-        expr
-    );
     assert_snapshot!(
-        crate::tensor::SymbolicTensor::infer(admitted).unwrap().simplify_algebra(&crate::tensor::AlgebraSettings { color: Some(crate::color::ColorSimplifySettings::default()), ..Default::default() }).unwrap().contract(crate::tensor::ContractSettings { collect_chains: false, collect_traces: false, ..Default::default() }).unwrap().into_expression().replace(dimension.to_pattern()).with(dimension_value.to_pattern()).to_bare_ordered_string(),
-        @"(-1+Nc^2)*-1*cas(2,coad(-1+Nc^2))*idx(2,cof(Nc))"
+        crate::tensor::SymbolicTensor::infer(expr).unwrap().simplify_algebra(&crate::tensor::AlgebraSettings { color: Some(crate::color::ColorSimplifySettings::default()), ..Default::default() }).unwrap().contract(crate::tensor::ContractSettings { collect_chains: false, collect_traces: false, ..Default::default() }).unwrap().into_expression().to_bare_ordered_string(),
+        @"(-1*Nc^2+1)*cas(2,coad(-1+Nc^2))*idx(2,cof(Nc))"
     );
 }
 
@@ -2713,42 +2658,22 @@ mod failing {
                     * g(cof(Nc, 4), dind(cof(Nc, 1)))",
             default_namespace = "spenso"
         );
-        // Network dimensions are integers or symbols. Previously the compound
-        // adjoint dimension was silently discarded as metadata by the parser.
-        // Admit it explicitly for index tooling, then restore the original algebra.
-        let adjoint_dimension = Atom::var(symbol!("matrix_element_adjoint_dimension"));
-        let dimension_value = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-        let indexed_color = amplitude_color
-            .replace(dimension_value.clone())
-            .with(adjoint_dimension.clone());
-        assert_eq!(
-            indexed_color
-                .replace(adjoint_dimension.clone())
-                .with(dimension_value.clone()),
-            amplitude_color
-        );
-        // Scope while dimensions are admitted: compound dimensions would leave
-        // adjoint-color indices untouched and collide between the two amplitudes.
-        let amplitude_color_left = indexed_color
-            .wrap_indices(symbol!("spenso::left"))
-            .replace(adjoint_dimension.clone())
-            .with(dimension_value.clone());
-        let amplitude_color_right = indexed_color
+        // The native composite adjoint dimension `Nc^2 - 1` scopes its indices
+        // directly, so the two amplitudes cannot share adjoint-color indices.
+        let amplitude_color_left = amplitude_color.wrap_indices(symbol!("spenso::left"));
+        let amplitude_color_right = amplitude_color
             .dirac_adjoint::<AbstractIndex>(false)
             .unwrap()
-            .wrap_indices(symbol!("spenso::right"))
-            .replace(adjoint_dimension.clone())
-            .with(dimension_value.clone());
+            .wrap_indices(symbol!("spenso::right"));
         println!("left{amplitude_color_left}");
 
         println!("right{amplitude_color_right}");
         let amp_squared_color = amplitude_color_left * spin_sum_rule * amplitude_color_right;
         let cooking = crate::CookSettings::indices().with_mode(crate::CookMode::ReversibleEncoding);
-        let indexed = amp_squared_color
-            .replace(dimension_value.to_pattern())
-            .with(adjoint_dimension.to_pattern());
-        let admitted = cooking.try_cook_indices(indexed.as_view()).unwrap();
-        assert_eq!(cooking.uncook(admitted.as_view()), indexed);
+        let admitted = cooking
+            .try_cook_indices(amp_squared_color.as_view())
+            .unwrap();
+        assert_eq!(cooking.uncook(admitted.as_view()), amp_squared_color);
         let simplified_color = crate::tensor::SymbolicTensor::infer(admitted)
             .unwrap()
             .contract(crate::tensor::ContractSettings::default().without_rank_one_tensors())
@@ -2765,9 +2690,7 @@ mod failing {
                 ..Default::default()
             })
             .unwrap()
-            .into_expression()
-            .replace(adjoint_dimension.to_pattern())
-            .with(dimension_value.to_pattern());
+            .into_expression();
         println!("simplified_color={}", simplified_color);
 
         let spin_sum_rule_src = parse_lit!(
@@ -2802,19 +2725,7 @@ mod failing {
 
         let (amplitude, tgt) = colored_matrix_element();
 
-        let indexed_amplitude = amplitude
-            .replace(dimension_value.clone())
-            .with(adjoint_dimension.clone());
-        assert_eq!(
-            indexed_amplitude
-                .replace(adjoint_dimension.clone())
-                .with(dimension_value.clone()),
-            amplitude
-        );
-        let amplitude_left = indexed_amplitude
-            .wrap_indices(symbol!("spenso::left"))
-            .replace(adjoint_dimension.clone())
-            .with(dimension_value.clone());
+        let amplitude_left = amplitude.wrap_indices(symbol!("spenso::left"));
 
         println!("Amplitude left:\n{}", amplitude_left.collect_factors());
 
@@ -2822,29 +2733,13 @@ mod failing {
             "Amplitude left cooked:\n{}",
             amplitude_left.collect_factors().cook_indices()
         );
-        let amplitude_right = indexed_amplitude
-            .wrap_indices(symbol!("spenso::right"))
-            .replace(adjoint_dimension.clone())
-            .with(dimension_value.clone());
+        let amplitude_right = amplitude.wrap_indices(symbol!("spenso::right"));
 
         println!("Amplitude right:\n{}", amplitude_right.factor());
 
-        // The full amplitude needs the same explicit dimension admission as
-        // its color-only part above. Reuse the checked result for both consumers.
-        let indexed_right = amplitude_right
-            .replace(dimension_value.clone())
-            .with(adjoint_dimension.clone());
-        assert_eq!(
-            indexed_right
-                .replace(adjoint_dimension.clone())
-                .with(dimension_value.clone()),
-            amplitude_right
-        );
-        let amplitude_right_adjoint = indexed_right
+        let amplitude_right_adjoint = amplitude_right
             .dirac_adjoint::<AbstractIndex>(false)
-            .unwrap()
-            .replace(adjoint_dimension.to_pattern())
-            .with(dimension_value.to_pattern());
+            .unwrap();
         println!(
             "Amplitude right conj:\n{}",
             amplitude_right_adjoint.factor()
@@ -2865,17 +2760,8 @@ mod failing {
 
         println!("Amplitude squared spin-summed:\n{}", amp_squared);
 
-        let indexed = amp_squared
-            .replace(dimension_value.to_pattern())
-            .with(adjoint_dimension.to_pattern());
-        let cooked = cooking.try_cook_indices(indexed.as_view()).unwrap();
-        assert_eq!(
-            cooking
-                .uncook(cooked.as_view())
-                .replace(adjoint_dimension.to_pattern())
-                .with(dimension_value.to_pattern()),
-            amp_squared
-        );
+        let cooked = cooking.try_cook_indices(amp_squared.as_view()).unwrap();
+        assert_eq!(cooking.uncook(cooked.as_view()), amp_squared);
         let admitted = cooked.chainify(crate::representations::Bispinor {}.into());
         assert_eq!(
             admitted
@@ -2919,10 +2805,7 @@ mod failing {
             })
             .unwrap()
             .into_expression();
-        let mut simplified_amp_squared = cooking
-            .uncook(gamma.as_view())
-            .replace(adjoint_dimension.to_pattern())
-            .with(dimension_value.to_pattern());
+        let mut simplified_amp_squared = cooking.uncook(gamma.as_view());
         println!(
             "Gamma+color-simplified amplitude squared:\n{}",
             simplified_amp_squared
@@ -2966,32 +2849,15 @@ mod failing {
 
         let (amplitude, tgt) = colored_matrix_element();
 
-        // Keep the supported symbolic-dimension boundary explicit, without
-        // losing the original Nc dependence or omitting adjoint ports.
-        let adjoint_dimension = Atom::var(symbol!("matrix_element_two_adjoint_dimension"));
-        let dimension_value = parse_lit!(Nc ^ 2 - 1, default_namespace = "spenso");
-        let indexed_amplitude = amplitude
-            .replace(dimension_value.clone())
-            .with(adjoint_dimension.clone());
-        assert_eq!(
-            indexed_amplitude
-                .replace(adjoint_dimension.clone())
-                .with(dimension_value.clone()),
-            amplitude
-        );
-        let amplitude_left = indexed_amplitude
+        let amplitude_left = amplitude
             .wrap_dummies::<AbstractIndex>(symbol!("spenso::left"))
-            .unwrap()
-            .replace(adjoint_dimension.clone())
-            .with(dimension_value.clone());
+            .unwrap();
 
         println!("Amplitude left:\n{}", amplitude_left.collect_factors());
 
-        let amplitude_right = indexed_amplitude
+        let amplitude_right = amplitude
             .wrap_dummies::<AbstractIndex>(symbol!("spenso::right"))
-            .unwrap()
-            .replace(adjoint_dimension.clone())
-            .with(dimension_value.clone());
+            .unwrap();
 
         println!("Amplitude right:\n{}", amplitude_right.conj().factor());
 
@@ -3004,17 +2870,8 @@ mod failing {
         assert_eq!(spin_summed, amp_squared);
 
         let cooking = crate::CookSettings::indices().with_mode(crate::CookMode::ReversibleEncoding);
-        let indexed = spin_summed
-            .replace(dimension_value.to_pattern())
-            .with(adjoint_dimension.to_pattern());
-        let cooked = cooking.try_cook_indices(indexed.as_view()).unwrap();
-        assert_eq!(
-            cooking
-                .uncook(cooked.as_view())
-                .replace(adjoint_dimension.to_pattern())
-                .with(dimension_value.to_pattern()),
-            spin_summed
-        );
+        let cooked = cooking.try_cook_indices(spin_summed.as_view()).unwrap();
+        assert_eq!(cooking.uncook(cooked.as_view()), spin_summed);
         let admitted = cooked.chainify(crate::representations::Bispinor {}.into());
         // conj(Q(slot)) is an opaque scalar function at the typed boundary.
         // Its surrounding metric summands therefore have different interfaces;
@@ -3136,14 +2993,14 @@ fn symmetric_color_trace_with_contracted_pair_reuses_casimir_rules() {
 }
 
 #[test]
-fn cooked_dimensions_preserve_color_invariants_and_zero() {
-    use crate::{CookMode, CookSettings};
+fn native_composite_dimensions_preserve_color_invariants_and_zero() {
     test_initialize();
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
     let n = Atom::var(CS.nc);
     let adjoint = n.clone().pow(Atom::num(2)) - Atom::num(1);
+    assert!(matches!(
+        Dimension::try_from(adjoint.as_view()),
+        Ok(Dimension::Expr(_))
+    ));
     let cof = ColorFundamental {}.to_symbolic([n.clone()]);
     let coad = ColorAdjoint {}.to_symbolic([adjoint.clone()]);
     let supported = [
@@ -3154,14 +3011,12 @@ fn cooked_dimensions_preserve_color_invariants_and_zero() {
         color_gram!(4, cof.clone(), cof),
     ];
     for source in supported {
-        let encoded = cooking.cook(source.as_view());
-        let actual = cooking.uncook(encoded.to_cof_dimension_invariants().as_view());
         let expected = source.to_cof_dimension_invariants();
-        assert_eq!(actual, expected);
-        assert_eq!(actual.to_cof_dimension_invariants(), expected);
+        assert_eq!(expected.to_cof_dimension_invariants(), expected);
     }
+    // C_A = N_c: a ranked-zero result keeps no stale composite-dimension ports.
     let source = color_cas!(2, coad) - n;
-    let result = SymbolicTensor::infer(cooking.cook(source.as_view()))
+    let result = SymbolicTensor::infer(source)
         .unwrap()
         .simplify_algebra(&crate::tensor::AlgebraSettings {
             color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
@@ -3175,32 +3030,18 @@ fn cooked_dimensions_preserve_color_invariants_and_zero() {
         })
         .unwrap();
     assert!(result.expression().is_zero());
-    assert_eq!(cooking.uncook(result.expression().as_view()), Atom::Zero);
-    for source in [
-        parse_lit!(cas(2, coad(8)), default_namespace = "spenso"),
-        parse_lit!(cas(2, cof(3)), default_namespace = "spenso"),
-    ] {
-        assert_eq!(cooking.cook(source.as_view()), source);
-        assert_eq!(
-            cooking.cook(source.as_view()).to_cof_dimension_invariants(),
-            source.to_cof_dimension_invariants()
-        );
-    }
+    assert!(result.is_scalar());
 }
 
 #[test]
-fn cooked_compound_dimension_color_contraction_matches_raw_invariant_identity() {
-    use crate::{CookMode, CookSettings};
+fn native_compound_dimension_color_contraction_matches_raw_invariant_identity() {
     test_initialize();
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
     let source = parse!(
         "f(coad(Nc^2-1,a),coad(Nc^2-1,b),coad(Nc^2-1,c))^2",
         default_namespace = "spenso"
     );
     let expected = Atom::var(CS.nc) * (Atom::var(CS.nc).pow(Atom::num(2)) - Atom::num(1));
-    let result = SymbolicTensor::infer(cooking.cook(source.as_view()))
+    let result = SymbolicTensor::infer(source)
         .unwrap()
         .simplify_algebra(&crate::tensor::AlgebraSettings {
             color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
@@ -3213,8 +3054,10 @@ fn cooked_compound_dimension_color_contraction_matches_raw_invariant_identity() 
             ..Default::default()
         })
         .unwrap();
-    let decoded = cooking.uncook(result.expression().as_view());
-    assert_eq!((decoded - expected).together().cancel(), Atom::Zero);
+    assert_eq!(
+        (result.expression() - expected).together().cancel(),
+        Atom::Zero
+    );
     assert_eq!(
         result
             .clone()

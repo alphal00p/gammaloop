@@ -84,17 +84,25 @@ impl TensorReducer {
         let rows = indexed
             .coefficient_list_with(|value| {
                 match self.indexed_vector(value) {
-                    Ok(Some(vector)) => !self.is_integrated(&vector),
+                    Ok(Some(indexed)) => !self.is_integrated(&indexed.vector),
                     Err(error) => {
                         admission_error = Some(error);
                         false
                     }
-                    Ok(None) => {
-                        // Metrics rotate covariantly with the loop block. Other
-                        // Lorentz tensors (including spin matrices) stay fixed.
-                        matches!(value, AtomView::Fun(f) if f.get_symbol() != ETS.metric && f.get_symbol() != SPENSO_TAG.dot)
-                            && value.contains_symbol(Minkowski::selfless_symbol())
-                    }
+                    Ok(None) => match value {
+                        // Metrics of the reducer's own space rotate covariantly with the
+                        // loop block. Those of another space and other Lorentz tensors
+                        // (including spin matrices) stay fixed.
+                        AtomView::Fun(f) if f.get_symbol() == ETS.metric => f
+                            .iter()
+                            .filter_map(minkowski_dimension)
+                            .any(|dimension| dimension != self.dimension.as_view()),
+                        AtomView::Fun(f) => {
+                            f.get_symbol() != SPENSO_TAG.dot
+                                && value.contains_symbol(Minkowski::selfless_symbol())
+                        }
+                        _ => false,
+                    },
                 }
             })
             .map_err(|e| TensorReductionError::TensorAlgebra(e.to_string()))?;
