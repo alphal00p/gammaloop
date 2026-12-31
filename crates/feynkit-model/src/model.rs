@@ -3168,6 +3168,9 @@ fn validate_couplings(
                     order: order.clone(),
                 });
             }
+        }
+        // The first unknown order in the order of the names, however the file has them.
+        for order in names {
             reference(
                 EntityKind::Coupling,
                 &coupling.name,

@@ -452,6 +452,21 @@ fn a_repeated_order_is_refused() {
     assert!(refusals(&file)[0].contains("has the order 'SCALAR' twice"));
 }
 
+/// The message does not depend on the order in the file.
+#[test]
+fn the_first_unknown_order_is_named() {
+    for version in [1, 2] {
+        for orders in [json!([["Z", 1], ["A", 1]]), json!([["A", 1], ["Z", 1]])] {
+            let mut file = serde_json::to_value(Model::phi4()).unwrap();
+            file["schema_version"] = json!(version);
+            file["couplings"][0]["orders"] = orders;
+            for error in refusals(&file) {
+                assert!(error.contains("'A'") && !error.contains("'Z'"), "{error}");
+            }
+        }
+    }
+}
+
 /// A tree rule may state the power 0. Its orders are those of a rule that does not.
 #[test]
 fn a_stated_zero_is_no_power() {
