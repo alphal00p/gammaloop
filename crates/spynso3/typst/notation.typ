@@ -992,9 +992,13 @@
     )),
     tags: (
       "spenso::index": ctx => {
+        // This tag renderer takes precedence over `fallback-head`, so a symbol
+        // index must resolve its portable math display here. Otherwise its
+        // internal `spenso_index_<hash>` identifier would be printed.
+        if ctx.kind != "function" { return _payload-head(ctx, settings) }
         let settings = _portable-settings(ctx, settings)
         let registered = settings.index-labels.at(ctx.symbol.at("name", default: "?"), default: none)
-        if ctx.kind != "function" or registered == none {
+        if registered == none {
           (ctx.default)()
         } else {
           let label = registered.label

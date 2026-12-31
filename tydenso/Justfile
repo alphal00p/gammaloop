@@ -56,8 +56,9 @@ check-wasm-features:
     fi
 
 # Rebuild the deterministic user manual after the plugin assets have changed.
+# System fonts would change its fallback glyphs, and `check` compares the bytes.
 manual: build
-    cd "{{ justfile_directory() }}/tydenso" && typst compile --creation-timestamp 0 --root . typst/manual.typ typst/manual.pdf
+    cd "{{ justfile_directory() }}/tydenso" && typst compile --ignore-system-fonts --creation-timestamp 0 --root . typst/manual.typ typst/manual.pdf
 
 # Compile the full package surface. Interop checks use a sibling Symbolica Typst plugin
 # checkout by default; override TYMBOLICA_CHECKOUT for a differently placed tree.
@@ -126,10 +127,10 @@ check: build check-wasm-features
     package_root="$check_dir/xdg/typst/packages/local"
     mkdir -p \
       "$package_root/tydenso/$tydenso_version" \
-      "$package_root/symbolica/0.1.0"
+      "$package_root/symbolica/0.2.0"
     cp -R typst/. "$package_root/tydenso/$tydenso_version/"
-    cp "$tymbolica_checkout/typst.toml" "$package_root/symbolica/0.1.0/typst.toml"
-    cp -R "$tymbolica_checkout/symbolica" "$package_root/symbolica/0.1.0/symbolica"
+    cp "$tymbolica_checkout/typst.toml" "$package_root/symbolica/0.2.0/typst.toml"
+    cp -R "$tymbolica_checkout/symbolica" "$package_root/symbolica/0.2.0/symbolica"
 
     for source in typst/examples/*.typ typst/tests/*.typ; do
       case "$source" in
@@ -166,5 +167,5 @@ check: build check-wasm-features
     test -s "$check_dir/basic.svg"
 
     XDG_DATA_HOME="$check_dir/xdg" typst compile --package-cache-path "$check_dir/typst-cache" \
-      --creation-timestamp 0 --root . typst/manual.typ "$check_dir/manual.pdf"
+      --ignore-system-fonts --creation-timestamp 0 --root . typst/manual.typ "$check_dir/manual.pdf"
     cmp typst/manual.pdf "$check_dir/manual.pdf"

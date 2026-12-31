@@ -891,6 +891,14 @@
 /// atoms in canonical storage order, `gamma(bispinor, bispinor, lorentz)`, or
 /// use `#gamma(a, b, mu)` for the typed constructor.
 ///
+/// ```example
+/// #let V = mink(4)
+/// #let p = vector("p")
+/// #let m = symbol("m", namespace: "model")
+/// #let shell = math($#p(slot(V, 1))^2 - #m^2$)
+/// #to-typst(shell)
+/// ```
+///
 /// -> bytes
 #let math(
   /// Math content, normally written as `$...$`.
@@ -998,6 +1006,13 @@
 /// compact Schoonschip form. Thus `dot(p(M), q(M))` emits exactly
 /// `dot(p(mink(4)),q(mink(4)))` when `M = mink(4)`.
 ///
+/// ```example
+/// #let M = mink(4)
+/// #let p = vector("p")
+/// #let q = vector("q")
+/// #to-typst(dot(p(1, M), q(2, M)))
+/// ```
+///
 /// -> content
 #let dot(left, right) = (_default-engine().dot)(left, right)
 
@@ -1056,6 +1071,14 @@
 /// Factors such as `gamma(mu)` already contain Spenso's `in` and `out`
 /// placeholders.
 ///
+/// ```example
+/// #let B = bis(4)
+/// #let u = vector("u")
+/// #let v = vector("v")
+/// #let mu = slot(mink(4), 1)
+/// #to-typst(chain(u(1, B), v(2, B), gamma(mu)))
+/// ```
+///
 /// -> content
 #let chain(start, end, ..factors) = (
   _default-engine().chain
@@ -1090,6 +1113,11 @@
 
 /// Construct a symbolic scalar with exact Atom metadata.
 ///
+/// ```example
+/// #let m = symbol("m", namespace: "model")
+/// #to-typst(math($#m^2 + 1$))
+/// ```
+///
 /// -> content
 #let symbol(
   /// Symbol name.
@@ -1108,6 +1136,11 @@
 /// This is distinct from `symbol`: a Typst content value is not callable.
 /// Calling the returned function annotates the complete function call.
 ///
+/// ```example
+/// #let f = function("f", namespace: "model")
+/// #to-typst(f(symbol("x"), 2))
+/// ```
+///
 /// -> function
 #let function(
   /// Function-head name.
@@ -1125,6 +1158,16 @@
 ///
 /// The returned dictionary is inspectable Typst data. Its `slot`, `metric`,
 /// `identity`, `flat`, and `dual` fields are functions.
+///
+/// ```example
+/// #let R = representation(
+///   "R", 3,
+///   namespace: "model",
+///   indices: ($r$, $s$),
+/// )
+/// #let T = tensor("T", namespace: "model")
+/// #to-typst(T(slot(R, 1), slot(R, 2, dual: true)))
+/// ```
 ///
 /// -> dictionary
 #let representation(
@@ -1241,6 +1284,16 @@
 /// The result is an ordinary dictionary, so its representation, index, and
 /// variance remain visible to Typst before an expression is constructed.
 ///
+/// ```example
+/// #let V = lor(4)
+/// #let T = tensor("T")
+/// #to-typst(T(
+///   slot(V, 1),             // palette
+///   slot(V, $rho_2$),       // written notation
+///   slot(V, 2, dual: true), // lowered
+/// ))
+/// ```
+///
 /// -> dictionary
 #let slot(
   /// Representation dictionary.
@@ -1263,6 +1316,10 @@
 ///
 /// Index labels are converted to slots automatically; existing slots pass
 /// through unchanged.
+///
+/// ```example
+/// #to-typst(metric(mink(4), 1, 2))
+/// ```
 ///
 /// -> content
 #let metric(representation, first, second) = (
@@ -1361,6 +1418,18 @@
 /// the complete arguments through their context; exact Atom metadata is added
 /// after they return.
 ///
+/// ```example
+/// #let L = lor(4)
+/// #let p = vector("p")
+/// #let A = tensor("A", namespace: "layout")
+/// #let expression = A(slot(L, 1), p(1, L))
+/// #let scripts = notation(
+///   tensor-layout: "schoonschip",
+/// )
+/// #to-typst(expression) \
+/// #to-typst(expression, notation: scripts)
+/// ```
+///
 /// -> dictionary
 #let notation(
   /// Reusable notation settings. Directly named options override this layer.
@@ -1455,6 +1524,11 @@
 
 /// Print an expression in Spenso's compact Symbolica notation.
 ///
+/// ```example
+/// #let p = vector("p")
+/// #to-string(p(1, slot(mink(4), 1)))
+/// ```
+///
 /// -> str
 #let to-string(
   /// Atom payload or constructor value.
@@ -1470,6 +1544,13 @@
 /// `sum`, `product`, and `power`. Function nodes include their name, arguments,
 /// and symmetry flags. This view is ordinary Typst data; transforming the
 /// expression still uses its lossless Atom payload.
+///
+/// ```example
+/// #let F = tensor("F", antisymmetric: true)
+/// #let V = euc(3)
+/// #let tree = inspect(F(slot(V, 1), slot(V, 2)))
+/// #tree.short-name: #tree.antisymmetric
+/// ```
 ///
 /// -> dictionary
 #let inspect(expression) = (_default-engine().inspect)(expression)
@@ -1491,30 +1572,84 @@
 
 /// Return the dangling indices as compatible Atom payloads.
 ///
+/// ```example
+/// #let V = mink(4)
+/// #let p = vector("p")
+/// #let e = mul(metric(V, 1, 2), p(slot(V, 2)))
+/// #list-dangling(e).map(to-string).join(", ")
+/// ```
+///
 /// -> array
 #let list-dangling(expression) = (_default-engine().list-dangling)(expression)
 
 /// Simplify color tensors.
+///
+/// Generators, structure constants, and color traces reduce to metrics and the
+/// invariants $C_F$, $C_A$, and $T_R$.
+///
+/// ```example
+/// #let t = function("t")
+/// #let a = slot(coad(8), 1)
+/// #let b = slot(coad(8), 2)
+/// #let loop = trace(
+///   cof(3),
+///   cyclic(t(a, "in", "out"), t(b, "in", "out")),
+/// )
+/// #to-typst(simplify-color(loop))
+/// ```
 ///
 /// -> bytes
 #let simplify-color(expression) = (_default-engine().simplify-color)(expression)
 
 /// Simplify gamma-matrix expressions.
 ///
+/// Closed traces are evaluated, and repeated Lorentz indices inside an open
+/// chain are contracted.
+///
+/// ```example
+/// #let M = mink(4)
+/// #let loop = trace(
+///   bis(4),
+///   cyclic(gamma(slot(M, 1)), gamma(slot(M, 2))),
+/// )
+/// #to-typst(simplify-gamma(loop))
+/// ```
+///
 /// -> bytes
 #let simplify-gamma(expression) = (_default-engine().simplify-gamma)(expression)
 
 /// Contract and simplify metric tensors.
+///
+/// ```example
+/// #let V = mink(4)
+/// #let p = vector("p")
+/// #let e = mul(metric(V, 1, 2), p(slot(V, 2)))
+/// #to-typst(contract(e))
+/// ```
 ///
 /// -> bytes
 #let contract(expression) = (_default-engine().contract)(expression)
 
 /// Render compact metric products as dots; use `contract` for indexed contractions.
 ///
+/// ```example
+/// #let mu = slot(mink(4), 1)
+/// #let p = vector("p")
+/// #let q = vector("q")
+/// #to-typst(to-dots(contract(mul(p(mu), q(mu)))))
+/// ```
+///
 /// -> bytes
 #let to-dots(expression) = (_default-engine().to-dots)(expression)
 
 /// Open dots into symbolic indexed contractions without expanding the numerator.
+///
+/// ```example
+/// #let M = mink(4)
+/// #let p = vector("p")
+/// #let q = vector("q")
+/// #to-typst(undo-dots(dot(p(M), q(M))))
+/// ```
 ///
 /// -> bytes
 #let undo-dots(expression) = (_default-engine().undo-dots)(expression)

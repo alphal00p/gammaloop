@@ -27,11 +27,16 @@
     }
   },
 )
-#set text(font: "Libertinus Serif", size: 10.5pt)
+#let body-font = "Libertinus Serif"
+#let body-size = 10.5pt
+#set text(font: body-font, size: body-size)
 #set par(justify: true, leading: 0.65em)
 #set heading(numbering: "1.1.1")
-#show heading: set text(font: "Libertinus Serif", fill: accent)
+#show heading: set text(font: body-font, fill: accent)
+#show heading: set block(above: 1.5em, below: 0.8em)
+// Tidy sets "Parameters" at level 4 and each parameter name at level 5.
 #show heading.where(level: 4): set heading(numbering: none)
+#show heading.where(level: 5): set heading(numbering: none)
 #show link: set text(fill: accent)
 #show raw: set text(font: "DejaVu Sans Mono")
 
@@ -48,6 +53,19 @@
 ]
 
 #let example-preamble = "#import tydenso: *\n"
+#let example-layout(code, preview, ..options) = tidy.show-example.default-layout-example(
+  // Worked examples are raw blocks themselves, so their code and result would
+  // inherit the raw style twice. Restore the body text style for both.
+  text(size: 0.9 * body-size, code),
+  {
+    set text(font: body-font, size: body-size)
+    set table(stroke: 0.4pt + rgb("#d7cfda"))
+    preview
+  },
+  code-block: block.with(radius: 3pt, stroke: 0.5pt + rgb("#d7cfda")),
+  preview-block: block.with(radius: 3pt, fill: pale-accent),
+  ..options,
+)
 #let docs = tidy.parse-module(
   read("lib.typ"),
   name: "tydenso",
@@ -57,19 +75,20 @@
 #let reference-style = {
   let style = tidy.utilities.get-style-functions(tidy.styles.default)
   style.show-example = (..args) => block(
-    tidy.styles.default.show-example(..args),
+    tidy.show-example.show-example(..args, layout: example-layout),
     breakable: false,
   )
   style
 }
-#let worked-example(code) = tidy.styles.default.show-example(
+#let worked-example(code) = block(breakable: false, tidy.show-example.show-example(
   raw(code.text, lang: "typ", block: true),
   scope: (tydenso: tydenso),
   preamble: example-preamble,
   mode: "markup",
+  layout: example-layout,
   dir: ttb,
   scale-preview: 100%,
-)
+))
 #show raw.where(lang: "worked"): worked-example
 
 #align(center)[
@@ -118,7 +137,7 @@ dictionary; `vector` creates a callable rank-one tensor name.
 
 $
   #to-typst(before)
-  quad arrow.r.long
+  quad arrow.r.long quad
   #to-typst(after)
 $
 ```
@@ -131,8 +150,18 @@ renders transformed results.
 
 == Installation
 
-Until Tydenso is published separately, install the `tydenso/typst` directory
-from this repository as its own local package. On Linux, place or symlink it at:
+Import Tydenso from Typst Universe. Typst 0.15 or newer downloads the package
+and its engine on first use; there is nothing else to install:
+
+#raw(
+  "#import \"@preview/tydenso:" + package-version + "\": *",
+  lang: "typ",
+  block: true,
+)
+
+To develop Tydenso itself, or to use a revision that is not on Universe, place
+or symlink the repository's `tydenso/typst` directory in the local package
+namespace. On Linux that is
 
 #raw(
   "~/.local/share/typst/packages/local/tydenso/" + package-version,
@@ -140,16 +169,9 @@ from this repository as its own local package. On Linux, place or symlink it at:
   block: true,
 )
 
-Then import it independently:
-
-#raw(
-  "#import \"@local/tydenso:" + package-version + "\": *",
-  lang: "typ",
-  block: true,
-)
-
-From a checkout, `#import "path/to/gammaloop/tydenso/typst/lib.typ": *` works as
-well. The package directory already contains its compressed engine and loader.
+and the import becomes #raw("@local/tydenso:" + package-version). A document
+inside a checkout can also import `tydenso/typst/lib.typ` by path. The
+directory already contains the compressed engine and its loader.
 
 == How this corresponds to the Python API
 
@@ -343,21 +365,13 @@ placeholders for a chain factor.
 ```worked
 #let M = mink(4)
 #let B = bis(4)
-#let mu = slot(M, 1)
-#let nu = slot(M, 2)
-
-#let p = vector("p")
-#let q = vector("q")
-#let u = vector("u")
-#let v = vector("v")
+#let (mu, nu) = (slot(M, 1), slot(M, 2))
+#let (p, q, u, v) = ("p", "q", "u", "v").map(vector)
 
 #let scalar = dot(p(1, M), q(2, M))
 #let open = chain(
-  u(1, B),
-  v(2, B),
-  gamma(mu),
-  gamma(p(1, M)),
-  gamma(nu),
+  u(1, B), v(2, B),
+  gamma(mu), gamma(p(1, M)), gamma(nu),
 )
 #let closed = trace(
   B,
@@ -436,13 +450,92 @@ eliminates both contracted dummy indices in one pass.
 
 $
   #to-typst(chain)
-  quad arrow.r.long
+  quad arrow.r.long quad
   #to-typst(reduced)
 $
 ```
 
 `list-dangling` returns the free indices as Atom payloads. Pass an element to
 `to-typst`, `to-string`, or `inspect` just like any other expression.
+
+== Evaluate Dirac traces and chains
+
+`simplify-gamma` applies the Clifford algebra. It evaluates a closed `trace`
+and contracts repeated Lorentz indices inside an open `chain`, whose bispinor
+endpoints stay free.
+
+```worked
+#let M = mink(4)
+#let B = bis(4)
+#let (mu, nu, rho, sigma) = range(1, 5).map(n => slot(M, n))
+
+#let closed = trace(
+  B,
+  cyclic(gamma(mu), gamma(nu), gamma(rho), gamma(sigma)),
+)
+#let open = chain(
+  slot(B, 1),
+  slot(B, 2),
+  gamma(mu), gamma(nu), gamma(mu),
+)
+
+$ #to-typst(closed) = #to-typst(simplify-gamma(closed)) $
+$ #to-typst(open) = #to-typst(simplify-gamma(open)) $
+```
+
+The second line is $gamma^mu gamma^nu gamma_mu = (2 - D) gamma^nu$ at $D = 4$.
+The dimension comes from the representation, so `mink("D")` keeps it symbolic.
+
+== Reduce color structures
+
+The generator `t` and the structure constant `f` are Idenso's built-in color
+tensors, so `function` is enough to call them. A generator takes one adjoint
+slot, one fundamental slot, and one dual fundamental slot.
+
+```worked
+#let A = coad(8)
+#let F = cof(3)
+#let (a, b, c, d) = range(1, 5).map(n => slot(A, n))
+#let upper(n) = slot(F, n)
+#let lower(n) = slot(F, n, dual: true)
+#let t = function("t")
+#let f = function("f")
+
+#let line = mul(t(a, upper(1), lower(2)), t(a, upper(2), lower(3)))
+#let loop = mul(t(a, upper(1), lower(2)), t(b, upper(2), lower(1)))
+#let gluon = mul(f(a, c, d), f(b, c, d))
+
+$ #to-typst(line) &= #to-typst(simplify-color(line)) \
+  #to-typst(loop) &= #to-typst(simplify-color(loop)) \
+  #to-typst(gluon) &= #to-typst(simplify-color(gluon)) $
+```
+
+Results are expressed in the invariants $C_F$, $C_A$, and $T_R$ rather than
+their numerical values for one gauge group.
+
+== Move between indices and dots
+
+`contract` pairs repeated indices, and `to-dots` writes the resulting compact
+metrics as scalar products. `undo-dots` goes the other way: it opens every dot
+over a fresh dummy index, leaving the rest of the numerator unexpanded.
+
+```worked
+#let M = mink(4)
+#let mu = slot(M, 1)
+#let p = vector("p")
+#let q = vector("q")
+
+#let indexed = mul(p(mu), q(mu))
+#let compact = to-dots(contract(indexed))
+#let opened = undo-dots(compact)
+
+$ #to-typst(indexed)
+  quad arrow.r.long quad #to-typst(compact)
+  quad arrow.r.long quad #to-typst(opened) $
+
+// Contracting the opened form recovers the same scalar product.
+#assert.eq(inspect(to-dots(contract(opened))), inspect(compact))
+```
 
 == Know which family to call
 
@@ -459,10 +552,8 @@ $
   [Color generators and structure constants.],
   [`cook-function`, `cook-indices`, `wrap-dummies`, `wrap-indices`],
   [Canonical index organization and explicit wrappers.],
-  [`to-dots`],
-  [Render compact metric products as dots; call `contract` first for explicit indices.],
-  [`undo-dots`],
-  [Open dots into symbolic indexed contractions without expanding the numerator.],
+  [`to-dots`, `undo-dots`],
+  [Scalar products from compact metrics, and back to indexed contractions.],
 )
 
 The mathematical conventions and supported identities track
@@ -607,8 +698,8 @@ algebraic operation. Custom representations keep the information Tydenso needs
 to use them again, including their index palette.
 
 #let symbolica-example = ```typst
-#import "@local/tydenso:{version}" as tensors
-#import "@local/symbolica:0.1.0" as algebra
+#import "@preview/tydenso:{version}" as tensors
+#import "@local/symbolica:0.2.0" as algebra
 
 #let V = tensors.representation(
   "M",
@@ -629,8 +720,21 @@ to use them again, including their index palette.
   block: true,
 )
 
-Keep package versions aligned. Matrix payloads from Symbolica are a different
-format and are not Tydenso inputs.
+#callout(
+  [Match the Symbolica release],
+  [
+    The payload is Symbolica's native format, so both engines must be built on
+    the same Symbolica release. Tydenso #package-version uses Symbolica 3.1,
+    while `@preview/symbolica:0.1.0` uses Symbolica 3.0: each rejects the
+    other's expressions with an `unsupported Symbolica format version` error
+    instead of misreading them. The example therefore imports version 0.2.0 of
+    the #link("https://github.com/symbolica-dev/symbolica-typst-plugin")[Symbolica
+    package], built against Symbolica 3.1, from the local namespace.
+  ],
+)
+
+Matrix payloads from Symbolica are a different format and are not Tydenso
+inputs.
 
 = API reference
 
