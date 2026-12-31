@@ -751,6 +751,7 @@ anchor = "pub struct Model {"
 # model ownership, serialization and fingerprints are unchanged.
 # Reviewed 2026-12-27: the reader refuses an unknown schema_version and unknown or repeated keys, and
 # check_json_keys makes the same check on text for the UFO adapter. The architecture records the rule;
+# model ownership, serialization and fingerprints are unchanged.
 digest = "6fceb764cb8ff5668ba281b5ebafc68ae2c78d59"
 
 [[section.note.scope]]
