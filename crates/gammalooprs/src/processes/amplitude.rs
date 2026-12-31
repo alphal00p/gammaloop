@@ -61,7 +61,8 @@ use crate::uv::approx::integrated::{Integrated, to_vakint_integrand};
 use crate::uv::approx::{CutStructure, OrientationProjection};
 use crate::uv::settings::VakintSettings;
 use crate::uv::{
-    Integrands, PrivateIndexOwner, RenormalizationPart, UVgenerationSettings, UltravioletGraph,
+    Integrands, PrivateIndexOwner, RenormalizationPart, RenormalizationParts, RenormalizationScope,
+    UVgenerationSettings, UltravioletGraph,
 };
 use crate::{GammaLoopContext, GammaLoopContextContainer};
 use eyre::{Context, eyre};
@@ -968,11 +969,58 @@ impl AmplitudeGraph {
 }
 
 impl AmplitudeGraph {
+    /// The value of the graph; see [`Self::renormalization_parts`].
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Self::renormalization_parts`] does.
     pub fn renormalization_part(
         &mut self,
         model: &Model,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
+        Ok(self
+            .renormalization_parts(model, settings, RenormalizationScope::Graph)?
+            .graph)
+    }
+
+    /// The value of the graph and, if `scope` asks for them, the counterterm of each
+    /// of its subtracted subgraphs, all from one 4D forest.
+    ///
+    /// # Errors
+    ///
+    /// Fails if an integral over loop energies does not converge, if the
+    /// prescription is not supported for this graph, or if an integral cannot be
+    /// evaluated. Fails too if the subgraphs are requested while `subtract_uv` or
+    /// `generate_integrated` is off, because every value would be zero.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// # use gammalooprs::model::Model;
+    /// # use gammalooprs::processes::AmplitudeGraph;
+    /// # use gammalooprs::uv::{RenormalizationScope, UVgenerationSettings};
+    /// # fn poles(
+    /// #     graph: &mut AmplitudeGraph,
+    /// #     model: &Model,
+    /// #     settings: &UVgenerationSettings,
+    /// # ) -> color_eyre::Result<()> {
+    /// let scope = RenormalizationScope::GraphAndSubgraphs;
+    /// let parts = graph.renormalization_parts(model, settings, scope)?;
+    /// for (edges, part) in parts.subgraphs.iter().flatten() {
+    ///     for (power, coefficient) in part.laurent_coefficients()? {
+    ///         println!("{edges:?}: ε^{power}: {coefficient}");
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn renormalization_parts(
+        &mut self,
+        model: &Model,
+        settings: &UVgenerationSettings,
+        scope: RenormalizationScope,
+    ) -> Result<RenormalizationParts> {
         if self.derived_data.representations.is_empty() {
             // Preserve the source-energy gate formerly run by generate_cff,
             // without requiring energy integration for this 4D-only operation.
@@ -983,7 +1031,7 @@ impl AmplitudeGraph {
                     .subtract(&self.graph.initial_state_cut),
             )?;
         }
-        self.graph.renormalization_part(model, settings)
+        self.graph.renormalization_parts(model, settings, scope)
     }
 
     #[allow(dead_code)]

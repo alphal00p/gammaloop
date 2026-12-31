@@ -1611,6 +1611,43 @@ impl Forests {
         self.sum_of_nodes(ends, Some(&prefactor), graph, settings)
     }
 
+    /// The internal edges of the subgraph at which the history of `node` ends.
+    fn support(&self, node: NodeIndex, graph: &Graph) -> BTreeSet<EdgeIndex> {
+        graph
+            .paired_edges(self.source_spinney(node).filter())
+            .into_iter()
+            .collect()
+    }
+
+    /// The nodes of every subgraph in the wood, one for each history of
+    /// subtractions that ends there.
+    fn histories(&self, graph: &Graph) -> BTreeMap<BTreeSet<EdgeIndex>, Vec<NodeIndex>> {
+        let mut histories = BTreeMap::<_, Vec<_>>::new();
+        for (node, _, _) in self.graph.iter_nodes() {
+            histories
+                .entry(self.support(node, graph))
+                .or_default()
+                .push(node);
+        }
+        // The root subtracts nothing.
+        histories.remove(&BTreeSet::new());
+        histories
+    }
+
+    /// The counterterm of every subgraph in the wood, by its edges: the sum over
+    /// its histories. It belongs to the subgraph alone, so the graph's own factors
+    /// do not enter.
+    pub(crate) fn renormalization_parts_of_subgraphs(
+        &self,
+        graph: &Graph,
+        settings: &UVgenerationSettings,
+    ) -> Result<BTreeMap<BTreeSet<EdgeIndex>, RenormalizationPart>> {
+        self.histories(graph)
+            .into_iter()
+            .map(|(edges, nodes)| Ok((edges, self.sum_of_nodes(nodes, None, graph, settings)?)))
+            .collect()
+    }
+
     /// The sum of the counterterms of `nodes`, written in the loop momenta of
     /// `graph`. A `prefactor` completes each term to a term of the whole graph.
     fn sum_of_nodes(

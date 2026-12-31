@@ -30,8 +30,8 @@ use crate::uv::hedge_poset::Wood;
 use crate::uv::marker::UvMarker;
 use crate::uv::settings::FinalIntegrandDimension;
 use crate::uv::{
-    ApproximationType, Integrands, RenormalizationPart, Spinney, UVgenerationSettings,
-    UltravioletGraph,
+    ApproximationType, Integrands, RenormalizationPart, RenormalizationPartError,
+    RenormalizationParts, RenormalizationScope, Spinney, UVgenerationSettings, UltravioletGraph,
 };
 
 #[derive(Clone, Encode, Decode)]
@@ -165,12 +165,19 @@ impl Graph {
             .collect()
     }
 
-    /// Build the uncut 4D forest and project its terminal counterterms.
-    pub(crate) fn renormalization_part(
+    /// Build the uncut 4D forest once and project its terminal counterterms and,
+    /// if `scope` asks for them, the counterterms of its subgraphs.
+    pub(crate) fn renormalization_parts(
         &mut self,
         model: &Model,
         settings: &UVgenerationSettings,
-    ) -> Result<RenormalizationPart> {
+        scope: RenormalizationScope,
+    ) -> Result<RenormalizationParts> {
+        let generated = settings.subtract_uv && settings.generate_integrated;
+        if scope == RenormalizationScope::GraphAndSubgraphs && !generated {
+            let part = format!("graph {}", self.name);
+            return Err(RenormalizationPartError::NotGenerated { part }.into());
+        }
         // UV construction reads `model` and `graph.model` interchangeably.
         self.ensure_bound_to(model)?;
         let generation_settings = GenerationSettings {
@@ -185,9 +192,23 @@ impl Graph {
         validate_local_counterterm_schemes(self, &cuts, settings)?;
         let mut forest = Wood::new(cuts, self, model, &generation_settings)?.unfold();
         forest.integrate(self, model, utils::vakint()?, settings)?;
-        let mut result = forest.renormalization_part_of_ends(self, settings)?;
-        result.expression = UvMarker::new(settings).finish(&result.expression);
-        Ok(result)
+        let marker = UvMarker::new(settings);
+        let finish = |mut part: RenormalizationPart| {
+            part.expression = marker.finish(&part.expression);
+            part
+        };
+        let graph = finish(forest.renormalization_part_of_ends(self, settings)?);
+        let subgraphs = match scope {
+            RenormalizationScope::Graph => None,
+            RenormalizationScope::GraphAndSubgraphs => Some(
+                forest
+                    .renormalization_parts_of_subgraphs(self, settings)?
+                    .into_iter()
+                    .map(|(edges, part)| (edges, finish(part)))
+                    .collect(),
+            ),
+        };
+        Ok(RenormalizationParts { graph, subgraphs })
     }
 }
 

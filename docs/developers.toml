@@ -1168,7 +1168,11 @@ anchor = "impl Graph {"
 # main (with #414, #452, #457, #456 and #443, without #438); the legacy comparison code
 # that #457 moved to `try_*` arithmetic is removed with the legacy forest, and the
 # remaining hedge-poset paths are unchanged.
-digest = "145861abb7b7a4a5c689a2185e45ed5ddb71b5a3"
+# Reviewed 2026-12-29 (pending owner confirmation): Graph::renormalization_parts
+# replaces Graph::renormalization_part. It builds the same forest once and also reads
+# the counterterms of the subgraphs off it on request; the UV note describes both sums.
+# A request for subgraphs without the subtraction or its integrated counterterms is an error.
+digest = "76ae3fa7135f511d1f93263e3aa6f9711576605f"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
