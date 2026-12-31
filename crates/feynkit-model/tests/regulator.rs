@@ -261,6 +261,7 @@ fn a_regularization_that_says_too_little_is_refused() {
     let taken = "is also the name of a parameter, a coupling, a function or a form factor";
     let symbol = "is built in, such as `gamma`, or not plain, such as `a::b` and `x_`";
     let structure = "is that of a tensor or an index";
+    let graph = "has a meaning of its own in the text of a graph";
     for (name, reason) in [
         ("ee", taken),
         ("GC_FINITE", taken),
@@ -268,6 +269,19 @@ fn a_regularization_that_says_too_little_is_refused() {
         ("Metric", structure),
         ("Epsilon", structure),
         ("P", structure),
+        ("ZERO", "is that of the parameter that is zero"),
+        ("Slash", "is read as a matrix in `Slash(P)`"),
+        ("complex", "is read as a complex number"),
+        ("complexconjugate", "is that of the conjugate"),
+        ("dim", graph),
+        ("dim_hat", graph),
+        ("Nc", graph),
+        ("mUV", graph),
+        ("eid", graph),
+        ("source", graph),
+        ("sink", graph),
+        ("in", graph),
+        ("out", graph),
         ("pi", symbol),
         ("sqrt", symbol),
         ("eps_", symbol),

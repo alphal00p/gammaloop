@@ -75,8 +75,8 @@ impl Regularization {
             )
         } else if self.symbol().has_attributes() {
             self.refused("has attributes in this process: choose another one")
-        } else if names::is_indexed(&self.epsilon) {
-            self.refused("is that of a tensor or an index: choose another one")
+        } else if let Some(reason) = names::regulator_read_elsewhere(&self.epsilon) {
+            self.refused(reason)
         } else {
             Ok(())
         }

@@ -53,7 +53,7 @@ fn is_tensor(name: &str) -> bool {
 }
 
 /// Whether this name in a structure is that of a tensor or of an index.
-pub(super) fn is_indexed(name: &str) -> bool {
+fn is_indexed(name: &str) -> bool {
     is_tensor(name) || ["idx", "dummy"].contains(&name)
 }
 
@@ -83,6 +83,17 @@ fn read_elsewhere(kind: EntityKind, name: &str) -> Option<&'static str> {
         ),
         _ if is_indexed(name) => Some("is that of a tensor or an index: choose another one"),
         _ => None,
+    }
+}
+
+/// The same for the regulator, which is as strict as for a function. Text of a graph would have the
+/// regulator where it means the dimension or the UV mass, and `eid` in the place of the regulator.
+pub(super) fn regulator_read_elsewhere(name: &str) -> Option<&'static str> {
+    match name {
+        "dim" | "dim_hat" | "Nc" | "mUV" | "eid" | "source" | "sink" | "in" | "out" => {
+            Some("has a meaning of its own in the text of a graph: choose another one")
+        }
+        _ => read_elsewhere(EntityKind::ModelFunction, name),
     }
 }
 

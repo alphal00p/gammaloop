@@ -767,8 +767,9 @@ assert rules == ["V_CT", "V_POLE"]
 - Only the expression of a coupling can have $epsilon$: not a parameter, a function, a form factor,
   a structure or a propagator.
 - The name of $epsilon$ is plain, not built in, and not that of a tensor or an index, such as
-  `Epsilon` or `d`. No parameter, coupling, function or form factor has it, and no argument of a
-  function.
+  `Epsilon` or `d`. It has no other meaning, as `ZERO`, `Slash`, `complex` and `complexconjugate`
+  have, nor in the text of a graph, as `dim`, `dim_hat`, `Nc`, `mUV`, `eid`, `source`, `sink`, `in`
+  and `out`. No parameter, coupling, function or form factor has it, and no argument of a function.
 - A term that expands to zero, with the parameters as independent symbols, a power that stands
   twice, `laurent` without `regularization` or with another `variable`, and a `value` beside a pole
   are errors. The definitions and the values of the parameters are not used, so a term that they
