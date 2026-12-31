@@ -5,14 +5,15 @@
 #let quickstart-typst = [
 = Using Linnet from Typst
 
-Let's draw two nodes and label the edge between them with a momentum $p$.
-We'll use Linnest, which brings Linnet's graph model, layout algorithms, and
-drawing styles into Typst through a bundled WebAssembly plugin.
+Linnest provides Linnet's graph model and layout algorithms in Typst
+through a bundled WebAssembly plugin. This example draws a propagator
+with momentum $p$ between two labeled vertices.
 
 == Create the document
 
-You'll need Typst `0.15.0` or newer. Once version #raw(linnest-version) is available
-on Typst Universe, start a new file called `linnest-quickstart.typ` with this import.
+Linnest requires Typst `0.15.0` or later. If version #raw(linnest-version)
+is available on Typst Universe, start `linnest-quickstart.typ` with the
+following import.
 
 #raw(
   "#import \"@preview/linnest:" + linnest-version + "\": draw, graph, layout",
@@ -20,13 +21,16 @@ on Typst Universe, start a new file called `linnest-quickstart.typ` with this im
   block: true,
 )
 
-The first time you compile the file, Typst downloads Linnest, its WebAssembly plugins,
-and Kurvst, the package that draws the curves. If this version hasn't reached Typst
-Universe yet, for example just after a version bump on `main`, follow _Use a GammaLoop
-checkout instead_ below.
+On first compilation, Typst downloads Linnest, its WebAssembly plugins,
+and Kurvst for curve rendering. If this version is awaiting publication
+on Typst Universe, use the instructions under _Local GammaLoop checkout_
+below.
 
-Now add the two nodes below the import. To join them, give `graph.edge` a source
-at `<left>` and a sink at `<right>`.
+== Define the graph
+
+Add the following definition after the import. The edge name
+`<propagator>` identifies the edge in queries, while `label` specifies
+its visible content.
 
 // docs-example: syntax linnet-typst-quickstart
 ```typ
@@ -47,36 +51,34 @@ at `<left>` and a sink at `<right>`.
 }
 ```
 
-Notice that `<propagator>` gives the edge a name, while `label` gives it the text
-you'll see. We use `graph.style` inside `context` so Linnest can measure the label
-in your document's text style before placing it.
+Calling `graph.style` inside `context` measures the label in the document's
+text style before layout. The original graph `g` remains available for
+queries and subgraph selection.
 
-#callout("Try another label", [
-  Click the example and change `$p$` to `$p - k$`. Press Play or Ctrl/Cmd+Enter to
-  see the result in your browser. The import is already in place. Press Reset to
-  restore the example, or open the #link("playground/")[Linnet playground] to
-  edit a DOT graph and watch its layout change.
+#callout("Live example", [
+  The editor includes the import. Edit the code and press Play or
+  Ctrl/Cmd+Enter to recompile. Reset restores the original example.
+  The #link("playground/")[Linnet playground] accepts DOT input and
+  displays the resulting layout.
 ])
 
-To make a PDF, compile your file from the command line.
+== Compile the PDF
 
 // docs-example: syntax
 ```sh
 typst compile linnest-quickstart.typ
 ```
 
-You should see two labeled nodes with $p$ on the edge between them. Since we built
-`g` separately, you can also query it or select a subgraph before you call `layout`
-and `draw`.
-
-#callout("Use a GammaLoop checkout instead", [
-  Save the file in the repository root, replace the package path in the import with
-  `"crates/linnest/typst/src/lib.typ"`, and run `typst compile --root . linnest-quickstart.typ`.
-  Keep both `crates/linnest/typst/` and `crates/kurvst/typst/` intact so the sources can
-  load the `.wasm` plugins alongside them.
+#callout("Local GammaLoop checkout", [
+  Save the file in the repository root and replace the package path in
+  the import with `"crates/linnest/typst/src/lib.typ"`. Compile with
+  `typst compile --root . linnest-quickstart.typ`. Keep both
+  `crates/linnest/typst/` and `crates/kurvst/typst/` intact so the source
+  files can load the adjacent `.wasm` plugins.
 ])
 
-Next, try parsing DOT, styling your graph, or drawing a subgraph in the
-#link("guides/linnest/")[Linnest guide]. The #link("reference/typst/")[Typst API reference]
-covers graph construction, layout, drawing, subgraphs, and composing application templates.
+The #link("guides/linnest/")[Linnest guide] covers DOT input, styling,
+and subgraph selection. The #link("reference/typst/")[Typst API reference]
+documents graph construction, layout, drawing, subgraphs, and application
+templates.
 ]

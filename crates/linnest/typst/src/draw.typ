@@ -19,12 +19,12 @@
 /// route points in reverse. Consecutive repeated points collapse for drawing.
 /// With no gap, the halves join smoothly at the edge point.
 ///
-/// The result has four fields.
+/// The result contains four fields.
 ///
-/// - `source` and `sink` give the two half-edge paths.
-/// - `curve` gives the full carrier.
-/// - `split-gap` gives the effective gap. Check it if the requested half-gap
-///   might be longer than either half-edge.
+/// - `source` and `sink` are the two half-edge paths.
+/// - `curve` is the full carrier.
+/// - `split-gap` is the effective gap, which can be smaller than requested
+///   if either half-edge is shorter than half the gap.
 ///
 /// ```illustration
 /// >>>#let g = samples.link-graph(rise: 1)
@@ -67,9 +67,8 @@
 
 /// Draws the two halves of a laid-out edge with CeTZ.
 ///
-/// Give the halves different colors with `source-style` and `sink-style`.
-/// The first runs from the source node to the edge layout point. The
-/// second continues from there to the sink.
+/// The `source-style` applies from the source node to the edge layout
+/// point, and `sink-style` applies from that point to the sink.
 ///
 /// ```illustration
 /// >>>#let g = samples.link-graph(rise: 1)
@@ -98,9 +97,9 @@
   split-gap: 0,
   /// Arc-length accuracy used while trimming. -> float
   accuracy: 0.001,
-  /// CeTZ style for the source half edge. -> dictionary
+  /// CeTZ style for the source half-edge. -> dictionary
   source-style: (:),
-  /// CeTZ style for the sink half edge. -> dictionary
+  /// CeTZ style for the sink half-edge. -> dictionary
   sink-style: (:),
 ) = {
   _impl-to-cetz-edge-halves(
@@ -121,8 +120,8 @@
 
 /// Draws a graph with CeTZ.
 ///
-/// Use the positions from `layout` or supply `pos` on nodes and edges
-/// yourself. Here we can draw the graph as soon as we've built it.
+/// Positions can come from `layout` or from explicit `pos` fields on
+/// nodes and edges.
 ///
 /// ```example
 /// #let g = build({
@@ -134,12 +133,11 @@
 /// #draw(g, unit: 1.6)
 /// ```
 ///
-/// Notice that the paired edge needs no position of its own. It uses the
-/// midpoint of its two nodes. The dangling edge gets an explicit free end.
+/// A paired edge without an explicit position uses the midpoint of its two
+/// nodes. A dangling edge needs a position for its free end.
 ///
-/// You can style nodes and edges with dictionaries or pass callbacks that
-/// receive each record. Let's give the two halves different strokes and
-/// highlight the half-edges that point east.
+/// Node and edge styles accept dictionaries or callbacks on individual
+/// records. The source and sink halves can have independent strokes.
 ///
 /// ```example
 /// >>>#let g = samples.diamond
@@ -150,8 +148,8 @@
 ///     pattern: if e.eid == 0 { "wave" } else { "zigzag" }))
 /// ```
 ///
-/// The sink callback uses `eid` to put a wave on just the first edge.
-/// Now let's draw a short arrow next to a coil.
+/// The `eid` field identifies the edge in a style callback. Returning an
+/// array of layers combines several strokes on one edge.
 ///
 /// ```example
 /// >>>#let g = samples.link-graph()
@@ -162,9 +160,9 @@
 ///   sink-style: (coil, arrow + (mark: (end: ">"),)))
 /// ```
 ///
-/// Both halves share the gray coil and the green offset layer. Only the
-/// sink adds an end mark. To let the graph choose which half carries a
-/// mark, give both halves the same style and use `mark-orientation: "edge"`.
+/// A mark specified only on the sink layer stays on that half. To orient
+/// a mark according to the edge, give both halves the same style and set
+/// `mark-orientation: "edge"`.
 ///
 /// ```example
 /// >>>#let g = build({
@@ -179,24 +177,24 @@
 /// #draw(g, unit: 1.7, source-style: oriented-arrow, sink-style: oriented-arrow)
 /// ```
 ///
-/// Here `<ac>` gets its mark on the source half. The reversed edge `<ad>`
-/// gets a flipped mark on the sink half.
+/// Default orientation places the mark on the source half. Reversing the
+/// edge moves the mark to the sink half and reverses its direction.
 ///
 /// *Crossings*
 ///
-/// To draw one edge under another, set these fields on the interrupted layer.
+/// Two fields on the interrupted layer control gaps at crossings.
 ///
 /// - `crossing-under` identifies the visible upper edge by integer ID or Typst
 ///   label, independently of edge order. Self-references, unknown edges, and
 ///   invisible targets raise errors.
 /// - `crossing-gap` (default `0.55`) gives the total arc length to hide around
-///   each proper centerline intersection. Without an intersection the edges
-///   stay as they are.
+///   each proper centerline intersection. A shared endpoint alone creates
+///   no gap.
 ///
-/// Patterns keep their phase across a gap. Marks appear once on the uncut
-/// carrier. Use a dangling layer or a continuous paired layer whose halves
-/// share carrier and pattern geometry, target, and gap. A cut layer can't
-/// participate in a subgraph underlay.
+/// Patterns retain their phase across a gap. Marks appear once on the
+/// uncut carrier. The interrupted layer can be dangling or paired. In a
+/// pair, both halves must share carrier and pattern geometry, target, and
+/// gap. Layers with crossing gaps cannot participate in a subgraph underlay.
 ///
 /// ```illustration
 /// >>>#let g = build({
@@ -214,8 +212,8 @@
 ///
 /// *Inspecting a drawing*
 ///
-/// SVG links use the IDs in the drawn graph. To customize the inspector,
-/// give a node or edge an `inspection` dictionary.
+/// SVG links use IDs from the drawn graph. An `inspection` dictionary
+/// on a node or edge customizes the inspector.
 ///
 /// - `summary` supplies the hover text and `title` names the click inspector.
 /// - `properties` lists detail rows as `(label, value)` string pairs.
@@ -249,8 +247,8 @@
   /// ```
   /// -> dictionary
   scope: (:),
-  /// The length of one graph unit. Numbers count ems. With `auto` you get
-  /// the unit saved by `graph.style`, or `1em` if you didn't set one.
+  /// Length of one graph unit. Numeric values are multiples of `1em`.
+  /// With `auto`, the unit comes from `graph.style` and defaults to `1em`.
   ///
   /// ```illustration
   /// >>>#let g = samples.link-graph()
@@ -268,10 +266,10 @@
   /// ```
   /// -> none | auto | content | string
   title: none,
-  /// Which half-edges to shade. Give one subgraph or an array of selections
-  /// compatible with the graph's topology. Each array entry can be a subgraph
-  /// or a record such as `(subgraph: sg, edge-style: (stroke: red + 2pt))`
-  /// to choose a highlight for just that selection.
+  /// A subgraph or array of subgraphs to highlight. Each selection must match
+  /// the graph's topology. Array entries can also be records of the form
+  /// `(subgraph: sg, edge-style: (stroke: red + 2pt))` to override the
+  /// highlight style for an individual selection.
   ///
   /// ```illustration
   /// >>>#let g = samples.diamond
@@ -284,11 +282,10 @@
   subgraph: none,
   /// Whether to link nodes, edges, and half-edges to inspection data.
   ///
-  /// With `auto`, HTML and SVG bundle documents with an explicit format
-  /// enable links. A standalone SVG shares Typst's paged target with PDF and
-  /// PNG. Use `--input linnest-identity-targets=true` to enable its links.
-  ///
-  /// In an SVG, follow the link on either numbered half to inspect it.
+  /// With `auto`, links are enabled in HTML and in SVG bundle documents
+  /// with an explicit format. Standalone SVG shares Typst's paged target
+  /// with PDF and PNG. Enable links in standalone SVG with
+  /// `--input linnest-identity-targets=true`.
   ///
   /// ```illustration
   /// >>>#let g = samples.link-graph()
@@ -297,7 +294,7 @@
   /// ```
   /// -> auto | bool
   identity-targets: auto,
-  /// With `1` you see CeTZ canvas debugging. With `2` you also see edge positions.
+  /// Debug level `1` displays CeTZ canvas diagnostics and `2` adds edge positions.
   ///
   /// ```illustration
   /// >>>#let g = samples.link-graph(rise: 0.8)
@@ -330,12 +327,12 @@
   /// -> bool
   debug-label-collisions: false,
   /// Extra space on every side of a label collision box, in canvas units.
-  /// With `0` you get the base clearances between labels and around obstacles.
-  /// This changes where labels slide and which side they choose. The normal
-  /// gap and the text–edge intersection test stay the same.
+  /// At `0`, only the base clearances between labels and around obstacles
+  /// apply. Extra padding affects displacement along the path and side
+  /// selection, independently of the normal gap and text–edge intersection test.
   ///
-  /// An arrow slides with its text. Moving neighboring annotations together
-  /// helps them pass one another in crowded drawings.
+  /// An arrow moves with its label. The search can move neighboring annotations
+  /// together to resolve overlaps.
   ///
   /// With `auto`, the padding is `0.6`, or the compact `0.15` when the drawing
   /// shows half-edge labels, so that particle labels stay by their curves.
@@ -350,9 +347,9 @@
   /// ```
   /// -> auto | int | float
   label-collision-padding: auto,
-  /// How far the nearest side of an automatic label's box should clear a
-  /// dangling endpoint. Measure along the outward tangent in canvas units.
-  /// Explicit positions and labels attached to paths keep their placement.
+  /// Minimum clearance from a dangling endpoint to the nearest side of an
+  /// automatic label box, measured along the outward tangent in canvas units.
+  /// Explicit positions and labels attached to paths take precedence.
   ///
   /// ```illustration
   /// >>>#let g = build({
@@ -508,9 +505,8 @@
   /// ```
   /// -> auto | content | string | function | none
   node-label: auto,
-  /// How to draw a node. With `auto` you get a circle and its label.
-  /// For a custom shape, give a callback that takes `(node, box)` and returns
-  /// CeTZ drawing elements.
+  /// Node rendering. The default `auto` draws a circle and its label.
+  /// A custom callback takes `(node, box)` and returns CeTZ elements.
   ///
   /// The box contains `name`, `center`, `width`, `height`, `unit`, `label`,
   /// `label-style`, `style`, `radius`, and `node`. Generated cut boundary
@@ -528,7 +524,7 @@
   /// ```
   /// -> auto | function
   draw-node: auto,
-  /// What to add to the same canvas after drawing edges, labels, and nodes.
+  /// Overlay rendered on the same canvas after edges, labels, and nodes.
   ///
   /// - Pass an array of CeTZ elements for a fixed overlay.
   /// - Pass `(graph, bounds) => ...` to place elements relative to the drawing.
@@ -552,8 +548,8 @@
   /// ```
   /// -> none | array | function
   draw-after: none,
-  /// What labels should avoid. Use this to leave space for cut rays,
-  /// punctures, flags, or reserved disks before label relaxation.
+  /// Obstacles for label placement, such as cut rays, punctures, flags,
+  /// or reserved disks.
   ///
   /// - Give an array of CeTZ elements, for example from `overlays.cut-through`
   ///   or `overlays.seam-cuts`.
@@ -561,10 +557,8 @@
   ///   in graph coordinates.
   /// - Pass a callback `(graph, bounds) => ...` returning either form.
   ///
-  /// You can reuse the callback from `draw-after`. The obstacles affect
-  /// label placement without moving the graph.
-  ///
-  /// Look at the labels where the dashed cut passes through both routes.
+  /// The same callback can also serve as `draw-after`. The obstacles affect
+  /// label placement without changing the graph geometry.
   ///
   /// ```illustration
   /// >>>#let g = layout(samples.bubble, algorithm: "impred", impred-steps: 120)
@@ -584,9 +578,9 @@
   /// ```
   /// -> any
   edge-stroke: 0.1em,
-  /// The style of the whole edge. Give a dictionary, an array of layers,
-  /// or a callback that receives edge data. You can use all the options of
-  /// `source-style`. A callback shared by both halves runs once.
+  /// Style for the entire edge. A dictionary, an array of layers, or a callback
+  /// on edge data can specify any of the `source-style` options. A callback
+  /// shared by both halves runs once.
   ///
   /// Styles combine in the following order, with later settings taking priority.
   ///
@@ -605,8 +599,8 @@
   /// ```
   /// -> dictionary | array | function | none
   edge-style: (:),
-  /// Default normal offset for edge paths. Applied to the base edge geometry
-  /// before patterns; node outsets then trim the shifted path.
+  /// Default normal offset of the base edge path before pattern application.
+  /// Node outsets trim the shifted path.
   ///
   /// ```illustration
   /// >>>#let g = samples.link-graph(rise: 0.8)
@@ -638,7 +632,7 @@
   /// ```
   /// -> none | int | float
   edge-ratio: none,
-  /// How to combine `edge-length` and `edge-ratio`.
+  /// Rule for combining `edge-length` and `edge-ratio`.
   ///
   /// - `"min"` or `"shorter"` takes the shorter result.
   /// - `"max"` or `"longer"` takes the longer one.
@@ -657,7 +651,7 @@
   edge-resolve-length: "min",
   /// Arc-length accuracy for fitted parallel edge paths. -> float
   edge-accuracy: 0.001,
-  /// Let Kurbo optimize the fitted parallel path. -> bool
+  /// Whether Kurbo optimizes the fitted parallel path. -> bool
   edge-optimize: true,
   /// Total arc-length gap centered on the source/sink split at the edge layout
   /// point. A per-layer `split-gap` overrides this value.
@@ -670,9 +664,10 @@
   /// ```
   /// -> int | float
   edge-split-gap: 0,
-  /// How to approach the free end of a dangling edge. Choose `"horizontal"`
-  /// or `"vertical"` for an exact tangent while keeping `bend`, or `auto`
-  /// for the usual route. Override it on one layer with `dangling-tangent`.
+  /// Tangent at the free end of a dangling edge. The values `"horizontal"`
+  /// and `"vertical"` constrain the tangent while preserving `bend`. The
+  /// default `auto` leaves the route unconstrained. The layer override is
+  /// `dangling-tangent`.
   ///
   /// ```illustration
   /// >>>#let g = build({
@@ -685,10 +680,9 @@
   /// ```
   /// -> auto | string
   edge-dangling-tangent: auto,
-  /// How to draw the source half. You can pass a single dictionary, an
-  /// array of layer dictionaries in drawing order, or a callback that
-  /// receives edge data. Each layer accepts CeTZ's `stroke`, `fill`, and
-  /// `mark` plus the following options.
+  /// Style for the source half. Accepts a dictionary, an array of layers
+  /// in drawing order, or a callback on edge data. Each layer supports
+  /// the CeTZ fields `stroke`, `fill`, and `mark` and the options below.
   ///
   /// *Marks and orientation*
   ///
@@ -704,15 +698,15 @@
   /// - If both halves share a centered or numeric mark, it appears once
   ///   on the full derived layer and follows `shift`.
   ///
-  /// A head spans a chord of the full carrier. Triangle and straight heads
-  /// use the tip and the center of the back. Other marks use their declared
-  /// tip and base anchors. A centered head straddles its arc position, so
-  /// the chord midpoint can lie off the curve.
+  /// An arrowhead spans a chord of the full carrier. Triangle and straight
+  /// heads use the tip and the center of the base. Other marks use their
+  /// declared tip and base anchors. A centered head straddles its arc
+  /// position, so the chord midpoint can lie off the curve.
   ///
-  /// Near an endpoint the chord moves inward. The head fits it lengthwise
-  /// while keeping its width. Interior marks sit on the unshortened curve.
-  /// With shortening, a filled end head meets the shaft at its contact
-  /// point and a straight open head keeps the shaft up to its tip.
+  /// Near an endpoint the chord shifts inward. The head compresses lengthwise
+  /// if necessary, retaining its width. Interior marks use the unshortened
+  /// curve. With shortening enabled, the shaft ends at the inner contact
+  /// of a filled head or at the tip of a straight open head.
   ///
   /// ```illustration
   /// >>>#let g = samples.link-graph()
@@ -768,8 +762,8 @@
   ///   Half-integer periods give full amplitude and exact endpoints without
   ///   taper, stubs, or connectors. This overrides `pattern-phase`, `pattern-fit`,
   ///   and `pattern-endpoint-slope`. Other patterns ignore it. The default is `false`.
-  /// - A fitted `kurvst.coil` dictionary also works directly as `pattern`, without that
-  ///   flag. The Path Patterns section of the Kurvst manual gives its settings.
+  /// - A fitted `kurvst.coil` dictionary can serve as `pattern` directly.
+  ///   The Kurvst manual describes its settings under Path Patterns.
   ///
   /// Without a fit, anchored coils taper over 75% of a wavelength, capped at half the
   /// path length, with a squared longitudinal envelope.
@@ -778,10 +772,10 @@
   /// and patterns the edge once, then splits it at the edge layout point.
   /// This keeps the coil continuous through a color change.
   ///
-  /// Other split-style halves and partially anchored paths such as crossing-gap
-  /// fragments keep their requested wavelength. Neither fit applies, and only
-  /// anchored endpoints taper. On a path with gaps each continuous run carries
-  /// the phase on across the gap.
+  /// For halves with incompatible styles and partially anchored paths,
+  /// including crossing-gap fragments, neither fit applies. The requested
+  /// wavelength remains unchanged, only anchored endpoints taper, and
+  /// the pattern phase continues across gaps.
   ///
   /// ```illustration
   /// >>>#let g = samples.link-graph()
@@ -803,8 +797,8 @@
   /// *Offsets and shifts*
   ///
   /// - `offset` draws the layer on a fitted parallel path, positive to the left.
-  ///   `offset-side: "label"` chooses the side of the edge label instead. If the layout
-  ///   gives no label direction yet, offset and label both follow the sign of `offset`.
+  ///   `offset-side: "label"` places the layer on the edge label's side.
+  ///   Without a label direction, the sign of `offset` determines both sides.
   /// - `length`, `ratio`, and `resolve-length` shorten the layer around its midpoint, as
   ///   `edge-length`, `edge-ratio`, and `edge-resolve-length` do for every edge.
   /// - `shift` moves a shortened layer along the logical edge, positive toward its end.
@@ -826,7 +820,7 @@
   ///   `label: auto` reuses the ordinary label and its style. Attached labels add no
   ///   collision constraints before layout.
   /// - `label-shift` (default `0`) moves the label's reference point by signed arc
-  ///   length on the derived path, clamped to its endpoints. The layer itself stays put.
+  ///   length on the derived path, clamped to its endpoints. The stroke remains fixed.
   /// - For `label-side`, choose `"left"`, `"right"`, or a signed number to
   ///   keep the side fixed as the label slides. With `auto` the label prefers
   ///   the layout's side but can flip to avoid overlaps.
@@ -867,10 +861,9 @@
   /// ```
   /// -> dictionary | array | function | none
   source-style: (:),
-  /// How to draw the sink half. Pass a dictionary, an array of layer
-  /// dictionaries, or a callback on edge data. Use the same options as
-  /// `source-style`, with `sink-anchor` to route this end into an anchor
-  /// on the measured node box.
+  /// Style for the sink half. Accepts a dictionary, an array of layers,
+  /// or a callback on edge data. The options match `source-style`, with
+  /// `sink-anchor` specifying the anchor on the measured sink node box.
   ///
   /// ```illustration
   /// >>>#let g = samples.link-graph(rise: 1.5)
@@ -892,9 +885,9 @@
   /// ```
   /// -> content | string | function | none
   edge-label: none,
-  /// Style to pass to `cetz.draw.content`, or a callback on edge data.
-  /// Use `anchor` to choose which point of the label sits at the position
-  /// computed by layout.
+  /// Style passed to `cetz.draw.content`, or a callback on edge data.
+  /// The `anchor` field specifies which point on the label coincides with
+  /// the position computed by layout.
   ///
   /// ```illustration
   /// >>>#let g = samples.link-graph(rise: 1)

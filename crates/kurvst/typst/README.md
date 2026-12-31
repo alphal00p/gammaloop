@@ -1,14 +1,14 @@
 # Kurvst
 
-Draw Bézier curves and Hobby splines in Typst. You can trim a curve, run a wave
-along it, or draw a second curve alongside it, all from the same path.
+Kurvst uses Rust's [Kurbo](https://github.com/linebender/kurbo) in WebAssembly to bring fast path patterns to Typst.
+Join curves, cut by arc length, find intersections, and draw parallel offsets.
 
-![Kurvst curves, patterns, and parallel paths](docs/showcase.png)
+![A woven cinquefoil knot beside a fitted coil, a wave, a custom pulse and a momentum arrow](docs/showcase.png)
 
 ## Quickstart
 
-Let's draw a wave and a parallel line that follow the same bends. We only need
-to give `hobby-spline` four points. Kurvst takes care of the control points.
+`hobby-spline` fits a smooth curve through the given points. The same spline
+can serve as the baseline for a wave and the reference for a parallel path.
 
 ```typ
 #import "@preview/cetz:0.5.1"
@@ -24,12 +24,10 @@ to give `hobby-spline` four points. Kurvst takes care of the control points.
 })
 ```
 
-Notice how the blue wave follows the spline even as it changes direction.
-The wavelength of `0.5` is measured along the spline. Try changing the last
-point and both curves will follow it.
+The wavelength is measured along the spline, so the spacing stays uniform
+through bends. The parallel path is offset along the local normal.
 
-To see the spline itself, you can draw it as a native Typst curve without a
-CeTZ canvas.
+Use `to-native` to draw a path as a Typst `curve` outside a CeTZ canvas.
 
 ```typ
 #import "@preview/kurvst:0.1.0" as kurvst
@@ -38,13 +36,13 @@ CeTZ canvas.
 #kurvst.to-native(spline, unit: 1cm, stroke: 1pt)
 ```
 
-Here, one path unit is `1cm`. Positive y points down in native Typst and up
-in CeTZ, so the bends appear flipped.
+`unit` sets the physical length of one path unit. The positive y axis
+points down in native Typst and up in CeTZ.
 
 ## Working with paths
 
-A path is a plain Typst dictionary. Each transform gives you a new path, so
-you can trim the spline first and then pass the result to `pattern`.
+Each transform returns a new path dictionary. For example, pass the result
+of `trim` directly to `pattern` to start a wave at the trimmed endpoint.
 
 | Task | Functions |
 | --- | --- |
@@ -55,29 +53,26 @@ you can trim the spline first and then pass the result to `pattern`.
 | Measure | `length`, `intersections`, `frames` |
 | Draw | `to-native`, `to-cetz`, `to-cetz-data` |
 
-- **Measure along the curve.** Trims, wavelengths, and shifts use arc length.
-  To trim a quarter off the start, use `start-outset: kurvst.length(spline) / 4`.
-- **Choose how a coil ends.** Taper the ends, let them meet the path at an
-  angle, or fit the turns to the whole path with `coil(fit-length: ..)`.
-- **Change colors mid-turn.** Use `split-at` to cut the finished pattern.
-  You can even leave a gap and the wave will pick up in phase on the other side.
-
-Kurvst uses [Kurbo](https://github.com/linebender/kurbo) for the geometry,
-compiled into a small WebAssembly plugin.
+- To remove the first quarter of a spline, set
+  `start-outset: kurvst.length(spline) / 4`.
+- A periodic coil tapers at anchored ends. Use `coil(fit-length: L)` to
+  fit full-amplitude turns to a path of length `L`.
+- `split-at` subdivides the fitted pattern at distances along the original
+  path. Omitting a section leaves a gap without a phase shift.
 
 ## Documentation and examples
 
-Read the [online guide](https://alphal00p.github.io/gammaloop/products/gammaloop/latest/guides/kurvst/)
-or open the [PDF manual](docs/manual.pdf) to see each example alongside its
-drawing. You can also browse the [manual source](docs/manual.typ) and adapt a
-[complete drawing](examples/) for your document.
+The [online guide](https://alphal00p.github.io/gammaloop/products/gammaloop/latest/guides/kurvst/)
+and [PDF manual](docs/manual.pdf) pair each example with its drawing.
+The [manual source](docs/manual.typ) and [standalone examples](examples/)
+include the complete Typst code.
 
 ## Compatibility and license
 
-You'll need Typst 0.15.0 or newer. Typst fetches Kurvst's CeTZ dependency
-automatically, even if you only draw native curves.
+Kurvst requires Typst 0.15.0 or newer. Typst downloads CeTZ automatically,
+including for documents that use only `to-native`.
 
 Kurvst is part of [GammaLoop](https://github.com/alphal00p/gammaloop) and is
-available under the [MIT license](LICENSE). Contributions are welcome!
-See the [contributor guide](https://github.com/alphal00p/gammaloop/blob/main/CONTRIBUTING.typ)
-to get started.
+available under the [MIT license](LICENSE). See the
+[contributor guide](https://github.com/alphal00p/gammaloop/blob/main/CONTRIBUTING.typ)
+for development instructions.

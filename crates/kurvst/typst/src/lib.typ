@@ -52,12 +52,10 @@
   zigzag as _impl-zigzag,
 )
 
-/// Samples the point and tangent at each arc distance along a path.
-///
-/// Each stop gives you a `point` and a `tangent`. The tangent tells you
-/// which way you're heading, but its length can vary. Here we've drawn
-/// the tangents in blue, all the same length. Rotate a blue arrow 90°
-/// to the left and you get its red partner.
+/// Samples a path at specified arc distances. Each record contains a
+/// `point` and an unnormalized `tangent`. For a constant offset, normalize
+/// the tangent to `(x, y)` (blue) and use `(-y, x)` as the left unit
+/// normal (red).
 ///
 /// ```example
 /// #let steps = (0.3, 1.1, 1.9, 2.7)
@@ -66,10 +64,9 @@
 /// >>>#sketch(base, vectors: arrows, normals: true)
 /// ```
 ///
-/// Need the samples as bytes? Use `"cbor"` and decode them when you're
-/// ready to draw. Try a deliberately loose tolerance, then tighten it
-/// and watch the first two dots move. The last one stays at the tip
-/// because `4` takes us past the end.
+/// With `format: "cbor"`, decode the returned bytes with `cbor` to obtain
+/// the same records. The arc-length tolerance affects interior samples.
+/// Distances beyond the path length always select the endpoint.
 ///
 /// ```example
 /// #let marks(tol) = {
@@ -84,17 +81,17 @@
 ///
 /// -> array | bytes
 #let frames(
-  /// Kurvst path to follow. An empty path gives you `none` at every stop. -> dictionary
+  /// Path to sample. An empty path returns `none` for each distance. -> dictionary
   path,
-  /// Arc lengths measured from the start, in path units. Kurvst uses
-  /// the same measurements as `trim` and keeps your stops in order.
-  /// Distances outside the path land on the nearest endpoint. -> array
+  /// Arc distances from the start in the same units as `trim`. Results
+  /// preserve the input order. Distances outside the path are clamped
+  /// to the nearest endpoint. -> array
   distances,
-  /// Positive tolerance for measuring arc lengths. Smaller values
-  /// locate each stop more precisely. -> int | float
+  /// Positive tolerance for arc-length calculations. Smaller values
+  /// increase the precision of interior samples. -> int | float
   accuracy: 0.001,
-  /// Choose `"array"` for the records or `"cbor"` for the same records
-  /// encoded as bytes. -> string
+  /// Return format, either `"array"` for the records or `"cbor"` for
+  /// the encoded bytes. -> string
   format: "array"
 ) = _impl-frames(
   path, distances, accuracy: accuracy, format: format,
@@ -107,8 +104,9 @@
 /// Each trimmed cubic includes both endpoints, so adjacent samples can
 /// share a point.
 ///
-/// Watch the dots get closer as we halve the step. Each color covers
-/// one third of the distance along the curve.
+/// The result contains a `(region, points)` pair for each overlap of a
+/// visible part with a region. The `step` option bounds the spacing of
+/// samples after scaling. Each color marks one region.
 ///
 /// ```example
 /// #let parts = ((
@@ -127,8 +125,8 @@
 /// >>>}))
 /// ```
 ///
-/// What if the middle span is hidden? Keep it in `parts` to leave
-/// a gap in the samples without moving the region boundaries.
+/// Set `visible: false` on a span to omit its samples while preserving
+/// the region boundaries.
 ///
 /// ```example
 /// #let p = kurvst.hobby-spline(knots)
@@ -145,7 +143,7 @@
 #let region-samples(
   /// Parts with cubic `segments` and a boolean `visible` field. -> array
   parts,
-  /// How many regions to sample. With `4`, each covers a quarter of the total length. -> int
+  /// Number of equal intervals along the full path. -> int
   regions: 4,
   /// Coordinate scale applied before the maximum sampling step. -> int | float
   unit: 1,
@@ -172,8 +170,8 @@
   y,
 ) = _impl-point(x, y)
 
-/// The default geometry options for `layer`. You can override individual
-/// entries and pass the dictionary to `layer` with the spread operator.
+/// Default geometry options for `layer`. Merge overrides into the dictionary
+/// and pass the result to `layer` with the spread operator.
 ///
 /// ```example
 /// #let style = kurvst.layer-defaults
@@ -185,10 +183,8 @@
 /// -> dictionary
 #let layer-defaults = _impl-layer-defaults
 
-/// Builds one smooth sine wave for `pattern`.
-///
-/// The dots show the samples in one period. Try a small count first
-/// so you can see how the spline runs through them.
+/// Samples one period of a sine wave for `pattern`. The smooth interpolant
+/// passes through the sampled points, marked in red.
 ///
 /// ```example
 /// #let wave(n) = kurvst.wave(samples-per-period: n)
@@ -221,11 +217,11 @@
 
 /// Builds a smooth coil for `pattern`.
 ///
-/// For a repeating coil, use `kurvst.coil()`. To fit the turns to a particular
-/// path, pass its length as `fit-length`.
+/// By default the coil repeats along the path. Pass the carrier length
+/// as `fit-length` to fit the turns to a specific path.
 ///
-/// Start at zero to get a wave. As the longitudinal scale grows,
-/// each turn reaches farther back over the one before it.
+/// `longitudinal-scale` controls the displacement along the tangent.
+/// At zero, the periodic coil reduces to a sine wave.
 ///
 /// ```example
 /// #let loops(scale) = kurvst.coil(
@@ -238,8 +234,8 @@
 /// >>>), guide: rail))
 /// ```
 ///
-/// Compare the tapered ends of a repeating coil with a full set of
-/// turns fitted to the same three units.
+/// A periodic coil tapers at anchored ends. A fitted coil retains full
+/// amplitude over the same interval.
 ///
 /// ```example
 /// #let size = (amplitude: 0.23, wavelength: 0.65)
@@ -260,10 +256,10 @@
 #let coil(
   /// Number of samples used to approximate one coil period. -> int
   samples-per-period: 16,
-  /// How far each turn reaches along the tangent. Use a finite, nonnegative
-  /// value when fitting. -> int | float
+  /// Scale of the tangential displacement. Fitting requires a finite,
+  /// nonnegative value. -> int | float
   longitudinal-scale: 1.25,
-  /// How to finish the coil.
+  /// Carrier length for fitting the turns.
   ///
   /// - With `none` the coil repeats and tapers at anchored ends.
   /// - A positive, finite length fits a half-integer number of periods
@@ -289,11 +285,9 @@
   )
 }
 
-/// Moves a point by the given distance in the direction of a target.
-/// The point stops at the target. Coincident points stay put.
-///
-/// Where will we land after one unit? After five? The second step
-/// would take us past the end, so we stop there.
+/// Displaces the initial point along the line toward the target.
+/// Distances greater than the separation return the target. If the
+/// points coincide, the result is their common position.
 ///
 /// ```example
 /// #let step(d) = kurvst.outset-point(
@@ -304,17 +298,16 @@
 ///
 /// -> array
 #let outset-point(
-  /// Point to move. -> array
+  /// Initial point. -> array
   from,
-  /// The point to move toward. -> array
+  /// Target point. -> array
   toward,
-  /// Distance to move from `from` toward `toward`. -> int | float
+  /// Displacement along the line from the initial point to the target. -> int | float
   distance: 0,
 ) = _impl-outset-point(from, toward, distance: distance)
 
-/// Starts a new subpath with a `move` element.
-///
-/// Lift the pen between the two strokes.
+/// Starts a new subpath at the given point without drawing a connecting
+/// segment.
 ///
 /// ```example
 /// #let pair = kurvst.path(
@@ -389,9 +382,9 @@
 
 /// Builds a `close` element that returns to the start of the subpath.
 ///
-/// Look at the lower edge. Typst's native renderer can follow the
-/// tangents at both ends to close the curve smoothly. CeTZ and the
-/// geometry operations close it with a straight segment.
+/// Typst's native `"smooth"` mode uses the endpoint tangents to close
+/// the curve. CeTZ and Kurvst's geometry operations always use a straight
+/// closing segment.
 ///
 /// ```example
 /// #let dome = kurvst.cubic(
@@ -439,19 +432,16 @@
 /// >>>#sketch(path, dots: (kurvst.points(path).at(1),))
 /// ```
 ///
-/// The fragments meet at `(1, 0)`, so Kurvst skips the second `move`.
-/// If you start elsewhere, you get a new subpath.
+/// Kurvst omits a fragment's leading `move` if its start coincides with
+/// the previous endpoint. Otherwise the fragment starts a new subpath.
 /// -> dictionary
 #let path(
   /// Path fragments, path elements, or element arrays to concatenate. -> any
   ..parts,
 ) = _impl-path(..parts)
 
-/// Adds fragments or elements to a path and returns the extended path.
-/// The same rules for joining fragments apply as in `path`.
-///
-/// Add a tail at the last point. The original path is still available
-/// if we want to draw it in a different color.
+/// Appends fragments or elements using the same joining rules as `path`.
+/// The result is a new path dictionary. The input path remains unchanged.
 ///
 /// ```example
 /// #let tail = kurvst.line-to((3.7, 0.25))
@@ -482,9 +472,8 @@
   end,
 ) = _impl-line(start, end)
 
-/// Builds a quadratic Bézier path with one control point.
-///
-/// Move the control point to the right. The ends stay put.
+/// Builds a quadratic Bézier path. The single control point determines
+/// both endpoint tangents.
 ///
 /// ```example
 /// #let arch(x) = kurvst.quad(
@@ -504,10 +493,8 @@
   end,
 ) = _impl-quad(start, control, end)
 
-/// Builds a cubic Bézier path with two control points.
-///
-/// Follow the dashed lines at either end to see which way the curve
-/// leaves the first dot and arrives at the last one.
+/// Builds a cubic Bézier path with two control points. The first and
+/// last edges of the control polygon determine the endpoint tangents.
 ///
 /// ```example
 /// #let s = kurvst.cubic(
@@ -529,9 +516,9 @@
 ) = _impl-cubic(start, control-start, control-end, end)
 
 /// Approximates a circular arc with cubic segments of at most 90° each.
-/// For a semicircle, try `kurvst.arc((0, 0), 1, 0deg, 180deg)`.
-///
-/// Both arcs start on the right. The smaller one goes clockwise.
+/// In CeTZ coordinates, increasing angles trace a counterclockwise arc
+/// from the positive x axis. For a semicircle, use
+/// `kurvst.arc((0, 0), 1, 0deg, 180deg)`.
 ///
 /// ```example
 /// #let a = kurvst.arc((0, 0), 1, 0deg, 150deg)
@@ -547,11 +534,11 @@
   radius,
   /// Start angle, measured counterclockwise from the positive x axis. -> angle
   start,
-  /// End angle. Use `stop < start` to go clockwise. -> angle
+  /// End angle. A clockwise arc requires `stop < start`. -> angle
   stop,
 ) = _impl-arc(center, radius, start, stop)
 
-/// Turns a cubic segment dictionary into a path you can trim or draw.
+/// Converts a cubic segment dictionary to a path for drawing or transformation.
 ///
 /// ```example
 /// #let p = kurvst.from-cubic(segment)
@@ -565,9 +552,8 @@
   segment,
 ) = _impl-from-cubic(segment)
 
-/// Represents a straight line as a cubic segment dictionary.
-///
-/// A straight segment has control points too. Here they lie on the line.
+/// Represents a straight line as a cubic segment with control points at
+/// one third and two thirds of the distance between its endpoints.
 ///
 /// ```example
 /// #let s = kurvst.line-segment((0, 0), (3, 0.7))
@@ -583,9 +569,8 @@
   end,
 ) = _impl-line-segment(start, end)
 
-/// Returns the path's drawing commands in order.
-///
-/// Keep the move and the two strokes but drop the closing edge.
+/// Returns the path's drawing commands in order. Removing a final `close`
+/// element opens the last subpath.
 ///
 /// ```example
 /// #let hood = kurvst.path(
@@ -605,8 +590,8 @@
   path,
 ) = _impl-elements(path)
 
-/// Returns the points the path visits, including moves and closing points.
-/// Control points stay out of the list.
+/// Returns subpath starts and segment endpoints, including closing points.
+/// The result excludes Bézier control points.
 ///
 /// ```example
 /// #let p = kurvst.append(
@@ -622,11 +607,9 @@
   path,
 ) = _impl-points(path)
 
-/// Evaluates a cubic Bézier segment at `t`.
-/// With `0` you get its start point and with `1` its endpoint.
-///
-/// Mark three equally spaced parameters. How far apart are they
-/// on the curve?
+/// Evaluates a cubic Bézier segment at parameter `t`, from `0` at the start
+/// to `1` at the end. Equal parameter steps generally correspond to unequal
+/// arc distances.
 ///
 /// ```example
 /// #let ts = (0.25, 0.5, 0.75)
@@ -644,11 +627,8 @@
   t,
 ) = _impl-cubic-point(segment, t)
 
-/// Evaluates the tangent vector of a cubic segment at `t`.
-/// The vector is unnormalized.
-///
-/// The arrows show direction. We've given them the same length so
-/// it's easy to compare their slopes.
+/// Evaluates the unnormalized tangent vector of a cubic segment at `t`.
+/// The diagram scales the vectors to equal length to show their directions.
 ///
 /// ```example
 /// #let arrows = (0.25, 0.5, 0.75).map(t => (
@@ -666,9 +646,9 @@
   t,
 ) = _impl-cubic-tangent(segment, t)
 
-/// Returns the drawable parts of a path as cubic segment dictionaries.
-///
-/// Draw each cubic in its own color.
+/// Returns the drawable segments as cubic Bézier dictionaries. Lines,
+/// quadratic curves, and straight closing segments are converted to
+/// equivalent cubics.
 ///
 /// ```example
 /// #let p = kurvst.hobby-spline(knots)
@@ -683,10 +663,8 @@
   path,
 ) = _impl-segments(path)
 
-/// Measures the distance along a path.
-///
-/// Stretch a thread along the curve, then compare it with a straight
-/// line between the same two points.
+/// Measures the arc length of a path. For a curved segment this exceeds
+/// the length of the chord between its endpoints.
 ///
 /// ```example
 /// #let size(p) = calc.round(
@@ -708,9 +686,9 @@
 
 /// Finds transverse crossings in order of increasing distance along `a`.
 ///
-/// Each crossing gives you `point`, the arc distances `distance-a` and
+/// Each record contains the `point`, arc distances `distance-a` and
 /// `distance-b`, segment indices `segment-a` and `segment-b`, and local
-/// parameters `t-a` and `t-b`. Tangencies and path endpoints are skipped.
+/// parameters `t-a` and `t-b`. Tangencies and path endpoints are excluded.
 ///
 /// ```example
 /// #let a = kurvst.hobby-spline(knots)
@@ -734,12 +712,13 @@
 
 /// Chooses a visible length from a fixed distance and a fraction of the path.
 ///
-/// For example, `kurvst.resolve-length(10, length: 6, ratio: 0.5)` returns
-/// `5`. With a named method, a single positive target wins by itself, and
-/// no positive targets give `none`.
+/// The default method selects the shorter target. For example,
+/// `kurvst.resolve-length(10, length: 6, ratio: 0.5)` returns `5`.
+/// Named methods use the sole positive target if only one is specified
+/// and return `none` if neither is positive.
 ///
-/// The colored bar starts at zero. Compare a fixed two units with
-/// half of our three-unit line, then try a rule of your own.
+/// The dots mark the two target distances. The custom `mean` method
+/// returns their arithmetic mean.
 ///
 /// ```example
 /// #let target(method) = kurvst.resolve-length(
@@ -760,7 +739,7 @@
   length: none,
   /// Relative target length as a fraction of `base-length`. -> none | int | float
   ratio: none,
-  /// How to choose between two positive targets.
+  /// Rule for combining two positive targets.
   ///
   /// - `"min"` or `"shorter"` takes the shorter distance.
   /// - `"max"` or `"longer"` takes the longer distance.
@@ -768,10 +747,10 @@
   /// - `"ratio"` or `"relative"` takes the relative distance.
   /// - `"none"` or `"full"` returns `none`.
   ///
-  /// You can also supply a function. It receives one dictionary with
-  /// `base-length`, `length`, and `ratio`, even if a target is missing.
-  /// Here `ratio` is already a distance. Missing or nonpositive targets
-  /// appear as `none`. -> string | function
+  /// A custom function receives a dictionary with `base-length`,
+  /// `length`, and `ratio`, even if a target is missing. The `ratio`
+  /// field already contains the relative distance in path units.
+  /// Missing or nonpositive targets appear as `none`. -> string | function
   method: "min",
 ) = {
   _impl-resolve-length(
@@ -782,11 +761,9 @@
   )
 }
 
-/// Computes how much more to trim from each end to center a shorter layer.
-/// If the target already covers the available length, the result is `0`.
-///
-/// The upper piece is what's left after the first trim. The lower
-/// piece sits in its middle. Try making the first trim longer.
+/// Returns the additional trim at each end needed to center a layer
+/// between the existing outsets. The result is half the excess length,
+/// or `0` if the target is absent or covers the available interval.
 ///
 /// ```example
 /// #let extra = kurvst.center-outset(
@@ -830,10 +807,9 @@
   end-outset: end-outset,
 )
 
-/// Trims a path by distance along the curve from either or both ends.
-///
-/// Compare removing one unit at the start, at the end, and half
-/// a unit from each.
+/// Removes the specified arc lengths from the start and end of a path.
+/// Redistributing a fixed total trim between the ends changes the position
+/// of the visible section while preserving its length.
 ///
 /// ```example
 /// #let part(a, b) = kurvst.trim(
@@ -865,11 +841,9 @@
   )
 }
 
-/// Fits a smooth, open Hobby curve through three points.
-/// Its two cubic segments meet at `through`.
-///
-/// All three curves visit the same red dots. Watch the direction
-/// in which the curve leaves the first one.
+/// Fits an open Hobby curve through three points. The two cubic segments
+/// share a tangent direction at `through`. Varying `omega` changes the
+/// endpoint curl while preserving all three interpolation points.
 ///
 /// ```example
 /// #let arch(w) = kurvst.hobby-through(
@@ -888,18 +862,17 @@
   through,
   /// Endpoint. -> array
   end,
-  /// Hobby curl/tension parameter. -> float
+  /// Nonnegative Hobby curl parameter at both endpoints. -> float
   omega: 1.0,
-  /// How closely the Rust geometry engine approximates the curve. -> float
+  /// Positive tolerance. The Hobby fit is independent of its value. -> float
   accuracy: 0.001,
 ) = {
   _impl-hobby-through(start, through, end, omega: omega, accuracy: accuracy)
 }
 
-/// Fits an open Hobby spline through the points in the order you give them.
-///
-/// Compare `omega` values of `0.2` (green), `1.0` (gray) and `2.0` (blue).
-/// Watch the turns near the outer knots.
+/// Fits an open Hobby spline through the knots in the specified order.
+/// The gray curve uses the default `omega: 1.0`. Green and blue show
+/// `omega: 0.2` and `omega: 2.0`, respectively.
 ///
 /// ```example
 /// #let fit(w) = kurvst.hobby-spline(
@@ -912,9 +885,9 @@
 #let hobby-spline(
   /// Two or more points for the open spline to pass through. -> array
   points,
-  /// Hobby curl/tension parameter. -> float
+  /// Nonnegative Hobby curl parameter at both endpoints. -> float
   omega: 1.0,
-  /// How closely the Rust geometry engine approximates the curve. -> float
+  /// Positive tolerance. The Hobby fit is independent of its value. -> float
   accuracy: 0.001,
 ) = {
   _impl-hobby-spline(points, omega: omega, accuracy: accuracy)
@@ -922,8 +895,8 @@
 
 /// Repeats a pattern along a path, keeping its phase across segment boundaries.
 ///
-/// Start with the same line and change just the pattern. The coil
-/// has an extra control for the reach of each turn.
+/// Waves and zigzags displace points along the normal. Coils add a
+/// tangential displacement controlled by `coil-longitudinal-scale`.
 ///
 /// ```example
 /// #let draw(kind) = kurvst.pattern(
@@ -934,9 +907,9 @@
 /// >>>#swatches(("wave", "zigzag", "coil"), kind => sketch(draw(kind), guide: rail))
 /// ```
 ///
-/// What happens if we round off the zigzag? Four steps per period
-/// put a sample right at each peak and valley. Compare the straight
-/// lines between them with the spline through the same points.
+/// For a point pattern, `"linear"` connects samples with straight
+/// segments and `"smooth"` fits a cubic spline through them. Four
+/// intervals per period include both extrema of this zigzag.
 ///
 /// ```example
 /// #let motif(style) = (
@@ -950,7 +923,8 @@
 /// >>>#swatches(("linear", "smooth"), s => sketch(repeat(s), guide: rail))
 /// ```
 ///
-/// Back to the wave. First double its height, then double the spacing.
+/// `amplitude` scales the offsets, while `wavelength` sets the arc
+/// distance between successive periods.
 ///
 /// ```example
 /// #let ripple(a, w) = kurvst.pattern(
@@ -960,8 +934,8 @@
 /// >>>  (a, w) => sketch(ripple(a, w), guide: rail))
 /// ```
 ///
-/// A quarter turn moves the crest to the start. Leave the ends free
-/// to see the full displacement.
+/// An initial phase of $pi / 2$ places a wave crest at the start of
+/// the carrier when the start is unanchored.
 ///
 /// ```example
 /// #let shifted(angle) = kurvst.pattern(
@@ -972,8 +946,8 @@
 /// >>>  sketch(shifted(angle), guide: rail, dots: kurvst.points(rail)))
 /// ```
 ///
-/// Which end should meet its red dot? Here we anchor just the start,
-/// just the end, then both.
+/// Each anchor constrains one end of the pattern to the corresponding
+/// carrier endpoint.
 ///
 /// ```example
 /// #let anchored(a, b) = kurvst.pattern(
@@ -985,8 +959,8 @@
 /// >>>  (a, b) => sketch(anchored(a, b), guide: rail, dots: kurvst.points(rail)))
 /// ```
 ///
-/// Look closely at the first turn. The slope changes how it leaves
-/// the line while keeping the tip in place.
+/// `endpoint-slope` changes the initial slope of the taper without
+/// moving the anchor.
 ///
 /// ```example
 /// #let taper(s) = kurvst.pattern(
@@ -997,8 +971,8 @@
 /// >>>#swatches((0, 1, 2.5), s => sketch(taper(s), guide: rail, dots: kurvst.points(rail)))
 /// ```
 ///
-/// Change color twice or leave a gap. Follow the last crest across
-/// the two rows to check that the phase hasn't moved.
+/// `split-at` subdivides the fitted path. A color change or gap between
+/// parts preserves the phase on both sides.
 ///
 /// ```example
 /// #let wave = kurvst.pattern(
@@ -1009,20 +983,20 @@
 /// >>>#stack(dir: ttb, spacing: 8pt, sketch(a, b, gap), sketch(a, b))
 /// ```
 ///
-/// Try changing the cuts. The untouched `wave.path` is still available.
+/// The complete pattern remains available as `wave.path`.
 /// -> dictionary
 #let pattern(
   /// Base Kurvst path dictionary. -> dictionary
   path,
-  /// What to repeat along the path. You can pass
+  /// Pattern specification, in one of the following forms.
   ///
   /// - a name such as `"wave"`, `"zigzag"`, or `"coil"`,
   /// - a pattern dictionary from `wave`, `zigzag`, or `coil`,
-  /// - your own `kind: "points"` dictionary with `"linear"` or `"smooth"`
+  /// - a custom `kind: "points"` dictionary with `"linear"` or `"smooth"`
   ///   interpolation, or
   /// - a `kind: "fitted-coil"` dictionary for native fitting. -> string | dictionary
   pattern: "wave",
-  /// Normal amplitude of the pattern in path units. -> int | float
+  /// Scale of the normal and tangential offsets in path units. -> int | float
   amplitude: 0.1,
   /// Distance along the base path covered by one period. -> int | float
   wavelength: 1.0,
@@ -1030,24 +1004,24 @@
   phase: 0,
   /// Samples per period for built-in names and smooth point patterns. -> int
   samples-per-period: 16,
-  /// How far the turns reach along the path when you pass `"coil"`. -> int | float
+  /// Tangential scale for the built-in `"coil"` pattern. -> int | float
   coil-longitudinal-scale: 1.25,
   /// Force the generated path to start on the base path. -> bool
   anchor-start: true,
   /// Force the generated path to end on the base path. -> bool
   anchor-end: true,
-  /// The initial slope of the taper at an anchored end, from `0` to `3`.
-  /// With `0` the pattern leaves the path tangentially. A positive slope
-  /// can give an angled end if the lateral offset at that phase is nonzero.
-  /// The slope doesn't specify an angle. It has no effect on unanchored
-  /// ends or patterns without a ramp, including fitted coils. -> int | float
+  /// Initial slope of the taper at an anchored end, from `0` to `3`.
+  /// A zero slope gives a tangential join. With a nonzero normal offset
+  /// at the endpoint phase, a positive slope gives an angled join.
+  /// This option has no effect on unanchored ends or patterns without
+  /// a ramp, including fitted coils. -> int | float
   endpoint-slope: 0,
-  /// Finite distances along the base path at which to cut the finished
-  /// pattern. For example, `(1, 2)` gives you three drawable `parts` and
-  /// leaves the full `path` intact. Kurvst sorts the cuts and clamps them
-  /// to the path. Duplicate cuts and endpoint cuts keep empty parts. -> array
+  /// Finite arc distances along the carrier at which to subdivide the
+  /// finished pattern. For example, `(1, 2)` produces three `parts` and
+  /// preserves the full `path`. Kurvst sorts and clamps the distances.
+  /// Duplicate cuts and endpoint cuts produce empty parts. -> array
   split-at: (),
-  /// How closely the Rust geometry engine approximates the curve. -> float
+  /// Tolerance for the geometry calculation. -> float
   accuracy: 0.001,
 ) = _impl-pattern(
   path,
@@ -1064,9 +1038,8 @@
   accuracy: accuracy,
 )
 
-/// Draws a pattern directly on a CeTZ canvas.
-/// Pass geometry options as you would to `pattern` and put the drawing
-/// options in `style`.
+/// Draws a pattern on a CeTZ canvas. Pass geometry options directly as
+/// in `pattern` and group drawing options in `style`.
 ///
 /// ```example
 /// #cetz.canvas({
@@ -1091,9 +1064,7 @@
 ) = _impl-pattern-to-cetz(path, unit: unit, style: style, ..options.named())
 
 /// Fits a parallel path at a fixed normal distance, then trims its ends.
-///
-/// The green curve goes left as you follow the path. Trim it at
-/// both ends and leave the blue one at full length.
+/// Both outsets are measured along the offset path.
 ///
 /// ```example
 /// #let left = kurvst.parallel(
@@ -1104,9 +1075,9 @@
 /// >>>#sketch(left, right, guide: base, dots: kurvst.points(left))
 /// ```
 ///
-/// For a closer look at fitting, mark the ends of the fitted cubics.
-/// Tightening `accuracy` adds pieces. The last two rows match because
-/// the current engine accepts `optimize` without changing the fit.
+/// The dots mark the endpoints of the fitted cubics. A smaller `accuracy`
+/// tolerance can increase the number of segments. The current engine
+/// accepts `optimize` but uses the same fit for either value.
 ///
 /// ```example
 /// #let fit(tol, opt) = kurvst.parallel(
@@ -1124,14 +1095,15 @@
 #let parallel(
   /// Base Kurvst path dictionary. -> dictionary
   path,
-  /// Signed distance along the normal. Positive values go left as you
-  /// follow the path and negative values go right. -> int | float
+  /// Signed normal distance. In y-up coordinates, positive values
+  /// offset to the left of the directed path and negative values
+  /// to the right. -> int | float
   distance: 0,
   /// Arc length removed from the start of the offset path. -> int | float
   start-outset: 0,
   /// Arc length removed from the end of the offset path. -> int | float
   end-outset: 0,
-  /// How closely the Rust geometry engine approximates the curve. -> float
+  /// Tolerance for the geometry calculation. -> float
   accuracy: 0.001,
   /// Reserved for fit optimization. Both values currently give the same path. -> bool
   optimize: true,
@@ -1146,12 +1118,11 @@
   )
 }
 
-/// Turns a stroke into a closed outline you can fill.
-/// An open subpath gives you one contour. A closed one gives you an outer
-/// and an inner contour for the default non-zero fill rule.
+/// Converts a stroke into a closed outline. Each open subpath produces
+/// one contour. Each closed subpath produces an outer and an inner
+/// contour for use with the default non-zero fill rule.
 ///
-/// Look at the peak and the two feet. Each row uses the same
-/// setting for both caps.
+/// `join` sets the corner shape, and `cap` sets both ends of an open path.
 ///
 /// ```example
 /// #let roof = kurvst.path(
@@ -1170,8 +1141,8 @@
 /// >>>})
 /// ```
 ///
-/// Try a tighter miter limit on a sharp corner. We've rounded
-/// just the left end to make it easy to tell the ends apart.
+/// A miter longer than `miter-limit` stroke widths becomes a bevel.
+/// `start-cap` and `end-cap` override `cap` independently.
 ///
 /// ```example
 /// #let peak = kurvst.path(
@@ -1193,11 +1164,11 @@
   path,
   /// Stroke width in path units. -> int | float
   width: 0.1,
-  /// How corners meet. Choose `"miter"`, `"round"`, or `"bevel"`. -> string
+  /// Corner style, either `"miter"`, `"round"`, or `"bevel"`. -> string
   join: "miter",
   /// Maximum miter length in stroke widths. Longer miters become bevels. -> int | float
   miter-limit: 4,
-  /// How to finish both ends. Choose `"butt"`, `"square"`, or `"round"`. -> string
+  /// Default cap for both ends, either `"butt"`, `"square"`, or `"round"`. -> string
   cap: "butt",
   /// Cap at the start of each subpath. With `auto`, this follows `cap`. -> auto | string
   start-cap: auto,
@@ -1222,7 +1193,8 @@
 /// even for an empty result. Reuse it with `side-point: none` to keep
 /// fragments on the same side of the original path.
 ///
-/// Compare a fixed length above the curve with a fraction below it.
+/// `length` specifies an absolute distance and `ratio` a fraction of the
+/// full offset path.
 ///
 /// ```example
 /// #let a = kurvst.layer(base, offset: 0.25, length: 1)
@@ -1230,8 +1202,8 @@
 /// >>>#sketch(a, b, guide: base)
 /// ```
 ///
-/// Which length wins? The fixed target is two units. The relative one
-/// is just one unit on this line.
+/// When both targets are positive, `resolve-length` selects the visible
+/// length. On this three-unit path, the relative target is one unit.
 ///
 /// ```example
 /// #let window(rule) = kurvst.layer(
@@ -1242,8 +1214,8 @@
 /// >>>  sketch(window(rule), guide: rail, dots: kurvst.points(window(rule))))
 /// ```
 ///
-/// Slide the short piece as far as it will go in either direction.
-/// The red dots mark the stops.
+/// The outsets bound the range of `shift`. The red dots indicate the
+/// limits of the available interval.
 ///
 /// ```example
 /// #let slide(s) = kurvst.layer(
@@ -1253,7 +1225,7 @@
 /// >>>#swatches((-1, 0, 1), s => sketch(slide(s), guide: rail, dots: ((0.4, 0), (2.8, 0))))
 /// ```
 ///
-/// Let the dot choose the side. Both calls use the same positive offset.
+/// `side-point` sets the sign of the offset before the path is trimmed.
 ///
 /// ```example
 /// #let near(y) = kurvst.layer(
@@ -1268,8 +1240,9 @@
 #let layer(
   /// Base Kurvst path dictionary. -> dictionary
   path,
-  /// Signed distance along the normal. Positive values go left as you
-  /// follow the path and negative values go right. -> int | float
+  /// Signed normal distance. In y-up coordinates, positive values
+  /// offset to the left of the directed path and negative values
+  /// to the right. -> int | float
   offset: 0,
   /// Fixed target visible length. -> none | int | float
   length: none,
@@ -1277,16 +1250,17 @@
   ratio: none,
   /// How to combine `length` and `ratio`. See `method` in `resolve-length`. -> string | function
   resolve-length: "min",
-  /// How far to slide the layer along the offset path. Positive values
-  /// move it toward the end, up to the outsets. -> int | float
+  /// Arc distance from the centered position. Positive values shift
+  /// the layer toward the end, within the outsets. -> int | float
   shift: 0,
   /// Arc length removed from the start. -> int | float
   start-outset: 0,
   /// Arc length removed from the end. -> int | float
   end-outset: 0,
-  /// A point on the original path's desired side. It sets the sign of `offset`. -> none | array
+  /// Point whose position relative to the original path determines
+  /// the sign of `offset`. -> none | array
   side-point: none,
-  /// How closely the Rust geometry engine approximates the curve. -> float
+  /// Tolerance for the geometry calculation. -> float
   accuracy: 0.001,
   /// Reserved for fit optimization. Both values currently give the same path. -> bool
   optimize: true,
@@ -1304,11 +1278,9 @@
   optimize: optimize,
 )
 
-/// Builds several shifted layers from one path, preparing the carrier once.
-/// Offset and length work just as in @layer.
-///
-/// Place three short strokes in one go. The outer two stop at the
-/// outsets even if you ask for a larger shift.
+/// Computes several layers from a single offset path. The offset and
+/// length follow the rules of @layer. Each shift is clamped independently
+/// to the interval between the outsets.
 ///
 /// ```example
 /// #let marks = kurvst.layers(
@@ -1323,8 +1295,8 @@
 /// >>>#sketch(..marks.map(m => m.path), guide: base, dots: ((1.5, 0.3),))
 /// ```
 ///
-/// Decode a multi-segment footprint. Doubling `unit` doubles the
-/// coordinates in the footprint while the layer stays the same size.
+/// For multi-segment footprints, `unit` scales the encoded coordinates
+/// independently of the layer geometry.
 ///
 /// ```example
 /// #let spline = kurvst.hobby-spline(knots)
@@ -1348,8 +1320,9 @@
   path,
   /// Arc-length displacements, clamped as in @layer. -> array
   shifts,
-  /// Signed distance along the normal. Positive values go left as you
-  /// follow the path and negative values go right. -> int | float
+  /// Signed normal distance. In y-up coordinates, positive values
+  /// offset to the left of the directed path and negative values
+  /// to the right. -> int | float
   offset: 0,
   /// Fixed target visible length. -> none | int | float
   length: none,
@@ -1367,12 +1340,12 @@
   accuracy: 0.001,
   /// Reserved for fit optimization. Both values currently give the same path. -> bool
   optimize: true,
-  /// Which results to return.
+  /// Return format for the computed layers.
   ///
-  /// - `"array"` gives you each layer's `path` dictionary and drawable
+  /// - `"array"` returns each layer's `path` dictionary and drawable
   ///   cubic `segments`.
-  /// - `"cbor"` gives you encoded native `layers` and `footprints`, together
-  ///   with `count`, `nonzero`, `supported`, `all-single`, and the shared
+  /// - `"cbor"` returns encoded `layers` and `footprints`, together with
+  ///   `count`, `nonzero`, `supported`, `all-single`, and the shared
   ///   `offset`. The encoded paths omit that shared field. -> string
   format: "array",
   /// Scale for multi-segment footprints only. Single-segment Bézier
@@ -1417,8 +1390,7 @@
 /// A line is `("l", end)` and a cubic is
 /// `("c", control-start, control-end, end)`.
 ///
-/// Use the scaled endpoints to place the dots. The cubic command
-/// also gives you two Bézier handles.
+/// The scale applies to endpoints and control points alike.
 ///
 /// ```example
 /// #let (start, closed, commands) = kurvst.to-cetz-data(
@@ -1463,11 +1435,9 @@
   ..style,
 ) = _impl-to-cetz(path, unit: unit, ..style)
 
-/// Fits a Hobby spline and returns one path for each consecutive pair of
-/// points. The result contains the original `curve` and its `parts`.
-/// Only the first and last ends are trimmed.
-///
-/// Leave the two interior joins alone and shorten just the outer spans.
+/// Fits a Hobby spline and returns the original `curve` and its `parts`,
+/// one path per consecutive pair of knots. Trimming affects only the
+/// outer endpoints, preserving the joins at interior knots.
 ///
 /// ```example
 /// #let spans = kurvst.split-through(
@@ -1482,13 +1452,13 @@
 #let split-through(
   /// Two or more points for the curve to pass through. -> array
   points,
-  /// Hobby curl/tension parameter. -> float
+  /// Nonnegative Hobby curl parameter at both endpoints. -> float
   omega: 1.0,
   /// Arc length removed from the first span start. -> int | float
   start-outset: 0,
   /// Arc length removed from the last span end. -> int | float
   end-outset: 0,
-  /// How closely the Rust geometry engine approximates the curve. -> float
+  /// Tolerance for the geometry calculation. -> float
   accuracy: 0.001,
 ) = {
   _impl-split-through(

@@ -5,8 +5,8 @@
 
 #import "impl/graph.typ" as _impl
 
-/// Returns the archived layout and topology. Save the graph too if you
-/// need its native Typst labels when you restore these bytes.
+/// Returns the archived layout and topology. Native Typst data, including
+/// labels, remains in the graph object and must be retained separately.
 ///
 /// ```illustration
 /// >>>#let g = samples.link-graph()
@@ -16,8 +16,8 @@
 /// -> bytes
 #let graph-bytes(graph) = _impl.graph-bytes(graph)
 
-/// Replaces the archive while keeping the graph's native data. Use matching
-/// topologies so the indices still refer to the same nodes and edges.
+/// Replaces the archive while preserving native Typst data. The topology
+/// must match so indices continue to identify the same nodes and edges.
 ///
 /// ```illustration
 /// >>>#let g = samples.link-graph()
@@ -42,13 +42,12 @@
 
 /// Builds a graph from a sequence of nodes and edges.
 ///
-/// Create the nodes with @node and join them with @edge. Give each edge a
-/// @source, a @sink, or both. You can pass the items as separate arguments
-/// or collect them in a Typst code block.
+/// Each @edge specifies a @source, a @sink, or both. Supply @node and
+/// @edge items as separate arguments or in a Typst code block.
 /// -> dictionary
 #let build(
-  /// The items to include. In a code block you can write one @node or @edge
-  /// per line and Typst collects them for you.
+  /// A sequence of @node and @edge items. A code block can contain
+  /// one item per line.
   ///
   /// ```example
   /// #let g = build({
@@ -63,7 +62,7 @@
   /// ```
   /// -> array
   ..items,
-  /// The name you'll see in `info(g).name`.
+  /// Graph name returned by `info(g).name`.
   /// ```example
   /// #let g = build(name: "Exchange", {
   ///   node(<a>); node(<b>)
@@ -73,7 +72,7 @@
   /// ```
   ///  -> none | string
   name: none,
-  /// Data to keep on the graph. You can use any Typst value, even a nested dictionary.
+  /// Native graph data of any Typst type, including nested dictionaries.
   ///
   /// ```example
   /// #let g = build(data: (run: (id: 3,)), node(<a>))
@@ -89,7 +88,7 @@
   /// ```
   ///  -> dictionary
   statements: (:),
-  /// Flat DOT statements shared by all nodes. Values can't nest.
+  /// Flat dictionary of default DOT statements for nodes.
   ///
   /// ```illustration
   /// #let g = build(node(<a>), node(<b>),
@@ -98,7 +97,7 @@
   /// ```
   /// -> dictionary
   default-node-statements: (:),
-  /// Flat DOT statements shared by all edges. Values can't nest.
+  /// Flat dictionary of default DOT statements for edges.
   /// ```example
   /// #let g = build(default-edge-statements: (mass: 1), {
   ///   node(<a>); edge(source(<a>)); edge(sink(<a>))
@@ -166,8 +165,8 @@
 
 /// Parses one or more DOT graphs and returns them in an array.
 ///
-/// Use `.first()` to pick out a single graph. Let's see where a DOT label
-/// ends up before we ask Typst to evaluate it.
+/// For a single graph, `.first()` extracts the graph object. A DOT label
+/// remains a string in `statements` until evaluated into native `data`.
 ///
 /// ````example
 /// #let src = ```dot
@@ -178,8 +177,8 @@
 /// #repr(n.data)
 /// ````
 ///
-/// Use `dir` to change the direction of a mark. For an open end, give the
-/// corresponding DOT node `style=invis`.
+/// The `dir` attribute controls mark orientation. A DOT node with
+/// `style=invis` represents the free end of an external edge.
 ///
 /// ```illustration
 /// #let g = parse("digraph {
@@ -190,19 +189,19 @@
 ///   unit: 2, edge-style: (mark: (end: ">"), mark-orientation: "edge", stroke: navy))
 /// ```
 ///
-/// Linnet's DOT parser gives a few attributes special meanings. The rest
-/// stay as flat string statements. You can read them with @info, @nodes,
-/// @edges, @map, and @eval-fields. To turn them into native Typst `data`,
-/// supply the corresponding `eval-*` argument.
+/// Linnet interprets the attributes described below and preserves other
+/// attributes as flat string statements. The statements are available to
+/// @info, @nodes, @edges, @map, and @eval-fields. The `eval-*` arguments
+/// select fields to evaluate into native Typst `data`.
 ///
-/// Linnest applies defaults before evaluation. This lets a default string
-/// use parsed fields such as `#str(name)`. A parsed field takes precedence,
-/// so `label="..."` overrides `default-node-data: (label: ...)`.
+/// Defaults apply before evaluation, so a default expression such as
+/// `#str(name)` can reference parsed fields. Parsed values take precedence
+/// over defaults, including `label` in `default-node-data`.
 ///
 /// *Graph names and defaults*
 ///
-/// - You'll find the graph name in `graph.info(g).name`. A `name` attribute
-///   can name an anonymous graph. Here the `graph` or `digraph` header wins.
+/// - `graph.info(g).name` returns the name in the `graph` or `digraph`
+///   header. For an anonymous graph, the `name` attribute supplies the name.
 ///
 /// ````example
 /// #let src = ```dot
@@ -211,10 +210,11 @@
 /// #info(parse(src.text).first()).name
 /// ````
 ///
-/// - Look in `graph.info(g).global-statements` for top-level `key=value`
-///   statements and `graph [key=value]` attributes, except the consumed `name`.
-///   Even a key that looks like a layout option stays metadata. Give your
-///   layout options directly to #api-link("layout-", "layout").
+/// - `graph.info(g).global-statements` contains top-level `key=value`
+///   statements and `graph [key=value]` attributes, excluding the consumed
+///   `name`. These attributes are metadata, even when their names match
+///   options of #api-link("layout-", "layout"). Pass layout options directly
+///   to the layout function.
 ///
 /// ````example
 /// #let src = ```dot
@@ -226,8 +226,8 @@
 /// ````
 ///
 /// - `node [key=value]` and `edge [key=value]` set `default-node-statements`
-///   and `default-edge-statements`. Linnest merges these into each parsed
-///   node or edge first, so a local attribute wins.
+///   and `default-edge-statements`. Local node or edge attributes override
+///   these defaults.
 ///
 /// ````example
 /// #let src = ```dot
@@ -250,8 +250,8 @@
 /// #nodes(parse(src.text).first()).map(n => n.name)
 /// ````
 ///
-/// - You can also set the index with `id=<n>`. Explicit indices must be
-///   unique and in bounds after parsing.
+/// - An explicit `id=<n>` sets the index independently of the name.
+///   Indices must be unique and in bounds after parsing.
 ///
 /// ````example
 /// #let src = ```dot
@@ -260,8 +260,8 @@
 /// #nodes(parse(src.text).first()).map(n => n.name)
 /// ````
 ///
-/// - Use `style=invis` for the free end of an external edge. The node drops
-///   out of @nodes. Linnest consumes `style` and `id` and copies the remaining
+/// - A node with `style=invis` denotes a free endpoint and is absent from
+///   @nodes. Linnest consumes `style` and `id` and copies the remaining
 ///   attributes to the external edge, except for `shape` and `label`.
 ///
 /// ````example
@@ -274,9 +274,8 @@
 /// #repr(edges(g).first().statements.at("label", default: none))
 /// ````
 ///
-/// - The parser consumes `style` on every node, even though only `style=invis`
-///   changes its behavior. Pick a different attribute name to keep your own
-///   styling information.
+/// - The parser consumes `style` on every node, although only `style=invis`
+///   affects parsing. Store custom styling information under another key.
 ///
 /// ````example
 /// #let src = ```dot
@@ -285,12 +284,12 @@
 /// #nodes(parse(src.text).first()).first().statements
 /// ````
 ///
-/// - Use `pos` for placement. Simple coordinates appear in `node.pos` and
-///   #api-link("layout-", "layout") resolves extended placements. The `pin`
-///   constraint stays out of public statements.
-/// - To see which coordinates you supplied, check `pos-x-set` and `pos-y-set`.
-///   Even a partial placement can have both coordinates in its resolved `pos`.
-///   @dot writes these flags as canonical Linnest DOT extension attributes.
+/// - Simple `pos` coordinates appear in `node.pos`. The
+///   #api-link("layout-", "layout") function resolves extended placements.
+///   Public statements omit the `pin` constraint.
+/// - The flags `pos-x-set` and `pos-y-set` identify the supplied coordinates,
+///   even when a partial placement resolves to a complete `pos`. The @dot
+///   function preserves these flags as Linnest DOT extension attributes.
 ///
 /// ````example
 /// #let src = ```dot
@@ -316,10 +315,10 @@
 ///
 /// *Edges*
 ///
-/// - To refer to an edge by index later, give it an explicit `id=<n>`.
-///   Indices must be unique and in bounds. The parser consumes `id` and
-///   drawing callbacks expose the stable index as `eid`. Without IDs the
-///   parser determines the order, which can differ from DOT input order.
+/// - Explicit `id=<n>` values assign stable edge indices and must be unique
+///   and in bounds. The parser consumes `id` and drawing callbacks expose
+///   the index as `eid`. Without explicit IDs, indices may differ from DOT
+///   input order.
 ///
 /// ````example
 /// #let src = ```dot
@@ -343,9 +342,9 @@
 /// ````
 ///
 /// - `source="..."` and `sink="..."` set the corresponding endpoint's
-///   `statement` and drop out of the edge statements. Choose the attached
-///   end of an external edge. Use `sink=...` for `ext -> a` and `source=...`
-///   for `a -> ext`.
+///   `statement` and are absent from the edge statements. External edges
+///   accept only the attached endpoint, `sink=...` for `ext -> a` and
+///   `source=...` for `a -> ext`.
 ///
 /// ````example
 /// #let src = ```dot
@@ -360,10 +359,10 @@
 ///
 /// - Place the edge control point with `pos` or constrain it with `pin`.
 ///   Linnest reads `shift`, `label-pos`, `label-angle`, and `bend` into the
-///   edge geometry. Only `pin` drops out of these statements. Other edge
-///   attributes stay available as statements.
-/// - As on nodes, `pos-x-set` and `pos-y-set` tell you which axes you supplied,
-///   even for partial placements. @dot preserves the flags as canonical
+///   edge geometry. Of these attributes, only `pin` is absent from the
+///   resulting statements.
+/// - As on nodes, `pos-x-set` and `pos-y-set` identify the supplied axes,
+///   even for partial placements. The @dot function preserves the flags as canonical
 ///   Linnest DOT extension attributes.
 /// - The flag `label-pos-set` is `true` when you supplied `label-pos` and `false`
 ///   when layout computed it. @dot preserves it the same way.
@@ -394,9 +393,9 @@
 ///
 /// *Ports and half-edges*
 ///
-/// - Look on the source or sink record for a port written as `node:port` or
-///   `node:port:compass`. A numeric port also sets the half-edge ID. Other
-///   ports appear only as `port-label`.
+/// - Ports written as `node:port` or `node:port:compass` appear on the
+///   source or sink record as `port-label`. A numeric port also sets the
+///   half-edge ID.
 ///
 /// ````example
 /// #let src = ```dot
@@ -421,9 +420,9 @@
 /// #e.sink.compass
 /// ````
 ///
-/// - Numeric ports must give unique, in-bounds half-edge IDs. They determine
-///   half-edge order and let you @join with `key: "id"`. Query and evaluation
-///   records expose the resulting index as `hedge`.
+/// - Numeric ports must specify unique, in-bounds half-edge IDs. They
+///   determine half-edge order and support @join with `key: "id"`. Query
+///   and evaluation records expose the resulting index as `hedge`.
 ///
 /// ````example
 /// #let src = ```dot
@@ -449,8 +448,8 @@
 /// ````
 ///
 /// - To place an item relative to another, use `pos="ref(node:<id>)+dx,dy!"`
-///   or `pos="ref(edge:<id>)+dx,dy!"`. Supply an explicit DOT ID here.
-///   Neither names nor implicit parse order can identify a reference.
+///   or `pos="ref(edge:<id>)+dx,dy!"`. References require an explicit
+///   DOT ID. Names and implicit parse order are invalid.
 ///
 /// ````example
 /// #let src = ```dot
@@ -462,7 +461,7 @@
 /// ````
 ///
 /// - In axis form, `!` applies to the individual `x:<coord>` or `y:<coord>`
-///   entry. For example, `pos="x:2!,y:0"` pins x and only suggests y.
+///   entry. For example, `pos="x:2!,y:0"` fixes x at 2 and initializes y at 0.
 ///
 /// ````example
 /// #let src = ```dot
@@ -497,7 +496,7 @@
 /// #edges(g).slice(0, 2).map(e => calc.round(e.pos.x, digits: 3))
 /// ````
 ///
-/// You can also give both ends a default stroke when you read the graph.
+/// Source and sink defaults can supply independent strokes during import.
 ///
 /// ```illustration
 /// #let g = parse("digraph { a:e -> b:w }",
@@ -511,8 +510,8 @@
 #let parse(
   /// DOT source text containing one or more `graph` or `digraph` definitions. -> string | bytes
   input,
-  /// Data to merge into each node. Local data wins. To turn a DOT statement
-  /// into a data field, select it with `eval-node-fields`.
+  /// Default node data. Local fields take precedence. Use `eval-node-fields`
+  /// to evaluate DOT statements into native data.
   ///
   /// ````example
   /// #let a = ```dot
@@ -540,14 +539,14 @@
   /// ````
   /// -> string | array
   eval-node-fields: (),
-  /// Data to merge into each edge. Local data wins. To turn a DOT statement
-  /// into a data field, select it with `eval-edge-fields`.
+  /// Default edge data. Local fields take precedence. Use `eval-edge-fields`
+  /// to evaluate DOT statements into native data.
   ///
   /// -> any
   default-edge-data: none,
-  /// Fields to evaluate into `graph.edges(g).at(i).data`. You can refer to
+  /// Fields to evaluate into `graph.edges(g).at(i).data`. The scope includes
   /// edge statements, `edge`, `orientation`, endpoints, placement fields,
-  /// and existing edge data. Drawing callbacks use `eid` for the edge index.
+  /// and existing edge data. Drawing callbacks expose the edge index as `eid`.
   ///
   /// ````example
   /// #let src = ```dot
@@ -631,15 +630,15 @@
 
 /// Creates a node for @build.
 ///
-/// Give the node a Typst label so you can refer to it in @source, @sink,
-/// and @pos. The optional numeric `id` fixes its graph index.
+/// A Typst label identifies the node in @source, @sink, and @pos.
+/// The optional numeric `id` fixes its graph index.
 ///
 /// Extra named arguments become node data. For example,
 /// `node(<a>, label: [A], color: red)` stores `(label: [A], color: red)`.
 /// The default drawing style uses `data.label` for the visible label when present.
 ///
-/// Give both nodes the same `y` coordinate. Even with zero solver steps,
-/// `layout` shifts the drawing of `b` up by one unit.
+/// The `shift` field offsets the drawing relative to the specified position,
+/// even when layout runs with zero solver steps.
 ///
 /// ```illustration
 /// #let g = build({
@@ -663,7 +662,7 @@
   pos: none,
   /// Drawing shift stored as a statement. -> none | string | array | dictionary
   shift: none,
-  /// Additional DOT statements. Values can't nest. -> dictionary
+  /// Flat dictionary of additional DOT statements. -> dictionary
   statements: (:),
 ) = _impl.node(
   (
@@ -678,11 +677,11 @@
 
 /// Creates the source half of an edge.
 ///
-/// Use `source(<a>)` for the node named `<a>`, or give its numeric index.
-/// Use `name` for the half-edge's own Typst label and `id` to choose its
-/// index in the half-edge order. Extra named arguments become source data.
+/// The node reference accepts a Typst label or numeric index. The optional
+/// `name` and `id` identify the half-edge itself. Extra named arguments
+/// become source data.
 ///
-/// List route points from the node towards the middle of the edge.
+/// List route points from the source node toward the central edge point.
 ///
 /// ```illustration
 /// >>>#let g = build({
@@ -722,11 +721,11 @@
 
 /// Creates the sink half of an edge.
 ///
-/// Use `sink(<b>)` for the node named `<b>`, or give its numeric index.
-/// Use `name` for the half-edge's own Typst label and `id` to choose its
-/// index in the half-edge order. Extra named arguments become sink data.
+/// The node reference accepts a Typst label or numeric index. The optional
+/// `name` and `id` identify the half-edge itself. Extra named arguments
+/// become sink data.
 ///
-/// List route points from the node towards the middle of the edge.
+/// List route points from the sink node toward the central edge point.
 ///
 /// ```illustration
 /// >>>#let g = build({
@@ -766,9 +765,9 @@
 
 /// Creates a paired edge or an external leg for @build.
 ///
-/// Pass one @source and one @sink to join two nodes, or just one of them
-/// to leave an end open. You can include one Typst label as the edge name
-/// and use the numeric `id` to choose the edge order.
+/// A @source and a @sink form a paired edge. A single endpoint creates an
+/// external leg. A Typst label names the edge and the numeric `id` sets
+/// its position in the edge order.
 ///
 /// Extra named arguments become edge data. For example,
 /// `edge(source(<a>), sink(<b>), weight: 3)` stores `(weight: 3)`.
@@ -827,12 +826,13 @@
   /// ```
   /// -> none | int | float | string
   bend: none,
-  /// A positive, finite, dimensionless factor for each incidence spring's
-  /// preferred length in the force and annealing solvers. With `2` you double
-  /// even the already doubled rest length of a dangling edge. This leaves
-  /// global `spring.length` alone and doesn't fix the length on the page.
+  /// Positive, finite, dimensionless scale for incidence spring rest lengths
+  /// in force and annealing layouts. A factor of `2` also doubles the longer
+  /// rest length used for dangling edges. The factor preserves the global
+  /// `spring.length` and imposes no fixed length on the rendered edge.
   ///
-  /// With `none` Linnest uses local or default statements, or `1` if absent.
+  /// With `none`, the local statement takes precedence over the default
+  /// statement. The fallback factor is `1`.
   ///
   /// ```illustration
   /// >>>#let panel(k) = {
@@ -846,13 +846,13 @@
   /// ```
   /// -> none | int | float
   spring-length: none,
-  /// How to draw the whole edge.
+  /// Drawing style for the complete edge.
   ///
   /// - `auto` uses the configured or default style from `draw`.
   /// - A dictionary, array of layers, or callback customizes that style.
   /// - `none` hides the paint and keeps the edge in the graph. -> auto | dictionary | array | function | none
   style: auto,
-  /// Additional DOT statements. Values can't nest. -> dictionary
+  /// Flat dictionary of additional DOT statements. -> dictionary
   statements: (:),
 ) = _impl.edge(
   (
@@ -871,22 +871,21 @@
   ..args,
 )
 
-/// Links positions along one axis.
+/// Constrains positions to share one coordinate during layout.
 ///
-/// Give nodes or edge points the same group name and side to keep them
-/// aligned throughout layout. Groups are constraints, so use the default
-/// pin mode of @pos.
+/// Nodes and edge points with the same group name and side remain aligned.
+/// Groups require the default pin mode of @pos.
 ///
 /// - `side: "+"` keeps the shared coordinate non-negative.
 /// - `side: "-"` keeps it non-positive.
-/// - `start` suggests a value without fixing it. If several members give
-///   starting values, their mean initializes the group.
+/// - `start` specifies a movable initial coordinate. If several members
+///   specify values, their mean initializes the group.
 ///
 /// ```example
 /// #group("right", side: "+", start: 4)
 /// ```
 ///
-/// Give the two left nodes the negative side and the two right nodes the positive side.
+/// Opposite sides define separate groups even with the same group name.
 ///
 /// ```illustration
 /// #let column(side) = group("rail", side: side)
@@ -926,7 +925,7 @@
   value,
 ) = _impl.pin(value)
 
-/// Gives one coordinate a starting value that layout can change.
+/// Sets an initial coordinate that can change during layout.
 ///
 /// ```illustration
 /// >>>#let g = build({
@@ -944,22 +943,22 @@
 
 /// Places a node or an edge control point.
 ///
-/// You can mix fixed and movable coordinates in one position.
+/// Fixed and movable coordinates can coexist in one position.
 ///
 /// ```example
 /// #pos(x: group("right", side: "+"), y: start(10), z: pin(2))
 /// ```
 ///
-/// By default `mode: "pin"` fixes numeric coordinates. With both x and y
-/// pinned you can draw that position immediately. For a movable initial
-/// value, use @start. With `mode: "start"`, use @pin to fix a single axis.
+/// The default `mode: "pin"` fixes numeric coordinates. A position with
+/// both x and y pinned is available for drawing before layout. Use @start
+/// for a movable initial value or @pin to fix one axis in `mode: "start"`.
 /// A group always constrains its axis.
 ///
 /// *Auxiliary depth*
 ///
 /// Both @build and @map accept `z` on nodes and edge points. Use finite
 /// numbers in the same layout units as x and y. Typst lengths, depth groups,
-/// relative depth references, and `dz` aren't supported.
+/// relative depth references, and `dz` are unsupported.
 ///
 /// - `pos(z: pin(2))` fixes the raw depth at `2`.
 /// - `pos(z: start(2))` lets the solver move it from `2`.
@@ -968,8 +967,8 @@
 /// Force layout scales raw depth down to zero effective depth, even for a
 /// fixed raw value. Other backends ignore depth. Positions in `pos` and the
 /// drawing stay two-dimensional. The statements `"pos-z"` (finite numeric
-/// text) and `"pos-z-mode"` (`"pin"` or `"start"`) retain your original pin
-/// or seed, even if the solver changes a free depth.
+/// text) and `"pos-z-mode"` (`"pin"` or `"start"`) retain the original pin
+/// or initial depth, even if the solver changes a free depth.
 ///
 /// Setting only `z` keeps x and y placements and constraints, including
 /// automatic edge midpoint seeds. Leaving out `z` preserves existing depth
@@ -998,15 +997,15 @@
   dx: none,
   /// Relative y offset from `ref`. -> none | int | float
   dy: none,
-  /// Use `"pin"` to fix coordinates or `"start"` to suggest them. -> string
+  /// Use `"pin"` for fixed coordinates or `"start"` for initial values. -> string
   mode: "pin",
 ) = {
   _impl.pos((x: x, y: y, z: z, ref: ref, dx: dx, dy: dy, mode: mode))
 }
 
-/// Updates data and structural fields while keeping the graph's topology.
+/// Updates data and structural fields while preserving graph topology.
 ///
-/// For example, let's replace the data on a node.
+/// A callback can replace native data by returning a `data` field.
 ///
 /// ```example
 /// #let g = build({ node(<a>) })
@@ -1014,9 +1013,8 @@
 /// #nodes(g).first().data.label
 /// ```
 ///
-/// To change just a few named records, give `node` or `edge` a dictionary.
-/// Here we label `<a>`, leave `<b>` alone, and increase the weight of `<D1>`
-/// from `2` to `3`.
+/// For selective updates, `node` and `edge` accept dictionaries keyed by
+/// record name. Patches and callbacks can appear in the same dictionary.
 ///
 /// ```example
 /// #let g = build({
@@ -1041,35 +1039,34 @@
 ///
 /// Every supplied name must exist, even with `none`. Unknown names and invalid
 /// mappers, entries, or callback results raise errors. Numeric ID keys, arrays
-/// of selectors, wildcards, and default selectors aren't supported.
+/// of selectors, wildcards, and default selectors are unsupported.
 ///
-/// Both forms of callback receive the same full decoded record. Its `fields`
-/// combines native dictionary data, statements, and direct record fields in
-/// that order. Later values win.
+/// Both callback forms receive the full decoded record. Its `fields`
+/// dictionary merges native data, statements, and direct record fields
+/// in that order. Later values take precedence.
 ///
 /// *Applying a patch*
 ///
-/// Constant patches and callback results follow the same rules. A mapper or
-/// entry of `none`, an empty name map, an empty patch, or a callback returning
-/// `none` leaves the corresponding records unchanged.
+/// Constant patches and callback results have the same semantics.
+/// A `none` mapper, entry, or callback result leaves the corresponding
+/// records unchanged, as does an empty name map or patch.
 ///
 /// - On nodes, use `pos`, `shift`, and `statements` for structural changes.
-/// - On edges you can also set `label-pos`, `label-angle`, `bend`, and
-///   `spring-length`. Linnest checks that the spring multiplier is positive
-///   and finite and stores it as a statement for layout.
+/// - Edge patches also accept `label-pos`, `label-angle`, `bend`, and
+///   `spring-length`. Linnest validates the spring multiplier as positive
+///   and finite before storing it as a layout statement.
 /// - On sources and sinks, patch `statement`, `port-label`, `compass`, or
 ///   `route-points` before selecting a subgraph or running layout. An empty
 ///   array clears the interior route.
 ///
-/// A `pos` patch changes only the axes you supply. Omitted coordinates keep
-/// their values, modes, and groups. If you return a full record, Linnest skips
-/// unchanged fields, so updating depth or data preserves partial x and y positions.
+/// A `pos` patch preserves values, modes, and groups on omitted axes.
+/// When a callback returns a full record, Linnest skips unchanged fields.
+/// Updates to depth or data therefore preserve partial x and y positions.
 ///
 /// *Keeping or replacing data*
 ///
-/// - Without `data`, other keys merge into the native dictionary one level
-///   deep. There's no recursive merge. If the current data isn't a dictionary,
-///   the patch replaces it.
+/// - Without `data`, other keys merge into a native dictionary one level
+///   deep. For any other data type, the patch replaces the current value.
 /// - With `(data: value)`, the value replaces the native data. Other
 ///   non-structural keys are ignored. Use `data: none` to keep the data.
 ///
@@ -1108,12 +1105,12 @@
   ))
 }
 
-/// Measures nodes and edge labels and saves drawing styles for later.
+/// Measures nodes and edge labels and stores styles for rendering.
 ///
-/// Call this before layout to leave room for your labels. Linnest stores
-/// node sizes in `layout-width` and `layout-height` statements, and edge
-/// label sizes in `label-width` and `label-height`. By default `draw` reuses
-/// the stored node, edge, endpoint, and label styles.
+/// Call this function in `context` before layout to reserve space for labels.
+/// The statements `layout-width` and `layout-height` record node sizes,
+/// while `label-width` and `label-height` record edge label sizes. By default
+/// `draw` reuses the stored node, edge, endpoint, and label styles.
 ///
 /// ```illustration
 /// >>>#let g = samples.bubble
@@ -1369,7 +1366,7 @@
 
 /// Opens paired edges along a weighted directed cut and returns a new graph.
 ///
-/// Let's open one edge that crosses the seam twice.
+/// The winding number counts passages through the seam in one direction.
 ///
 /// ```example
 /// >>>#let g = build({
@@ -1388,7 +1385,8 @@
 /// >>>  captions: ("one crossing", "two crossings"))
 /// ```
 ///
-/// With two crossings you get three edges. The original graph still has one.
+/// Two crossings divide one edge into three segments in the cut view.
+/// The original graph remains unchanged.
 ///
 /// *Choosing the sides*
 ///
@@ -1396,14 +1394,14 @@
 /// `left` and `right`. These names identify boundary sides. The underlying
 /// source and sink and the orientation of drawn arrows are separate choices.
 ///
-/// Annotate either half with `(winding: n)` to request `n` passages in the
-/// same direction. The default is one. If you supply both windings, they
-/// must agree. A net count of canceling recrossings isn't supported.
+/// The annotation `(winding: n)` on either half specifies `n` passages in
+/// the same direction. The positive integer `n` defaults to one. If both
+/// halves specify a winding, the values must agree.
 ///
 /// *Finding the fragments*
 ///
-/// - Each opened edge gives you a source stub, a sink stub, and `n - 1`
-///   middle segments on auxiliary unpainted boundary nodes.
+/// - Each opened edge produces a source stub, a sink stub, and `n - 1`
+///   intermediate segments attached to invisible auxiliary boundary nodes.
 /// - Names run from `<original.0>` through `<original.n>` in source-to-sink
 ///   order. Unnamed edges use `__linnest_cut_edge_ID` as their prefix.
 ///   A name collision raises an error.
@@ -1417,7 +1415,7 @@
 /// Node, edge, and half-edge records carry an `origin` relative to the
 /// immediate input. An edge origin contains `(edge, name, segment, winding)`.
 /// Uncut edges have `segment: none` and `winding: 0`. Generated nodes have
-/// no original node.
+/// `origin: none`.
 ///
 /// Boundary nodes and dangling cut edges also carry `boundary`.
 ///
@@ -1444,10 +1442,11 @@
 
 /// Opens a periodic cut from a list or dictionary of edges.
 ///
-/// This builds mirrored `left` and `right` selections with @subgraph.select,
-/// adds `winding`, `group`, and `y` metadata, and pins boundary positions via
-/// @cut. By default each sink goes on the left and each source on the right.
-/// Use `reverse: true` for all edges or just one entry to swap sides.
+/// The function builds mirrored `left` and `right` selections with
+/// @subgraph.select, adds `winding`, `group`, and `y` metadata, and pins
+/// boundary positions via @cut. By default, sinks lie on the left and
+/// sources on the right. Set `reverse: true` globally or on an individual
+/// entry to exchange sides.
 ///
 /// ```example
 /// >>>#let g = build({
@@ -1464,7 +1463,7 @@
 #let cut-edges(
   /// Graph to open, without modifying it. -> dictionary
   graph_,
-  /// The edges to open. You can use either form.
+  /// Edges to open, in either of two forms.
   ///
   /// - An array of edge names or IDs.
   /// - A dictionary keyed by edge name strings. Each entry gives a crossing
@@ -1488,7 +1487,7 @@
 /// - A dangling endpoint has `node: none` and uses its edge position.
 /// - A middle segment uses the position of its auxiliary node.
 ///
-/// You can use `pos` to annotate either kind of endpoint in the same way.
+/// The same annotation callback can use `pos` for both endpoint types.
 ///
 /// ```illustration
 /// >>>#let g = samples.strip
@@ -1510,8 +1509,8 @@
 /// key. Unmatched half-edges stay open. Each identity must be unique within
 /// a flow, and node and edge names must be distinct across the inputs.
 ///
-/// The join keeps native Typst data. When both sides supply dictionaries,
-/// the left value wins a conflict and fields found only on the right survive.
+/// The join preserves native Typst data. When both sides supply dictionaries,
+/// the result includes all keys, with left values taking precedence.
 ///
 /// ```example
 /// #let l = build(node(<a>), edge(source(<a>, statement: "j")))
@@ -1531,8 +1530,8 @@
 
 /// Joins graphs by matching a statement on each dangling edge.
 ///
-/// Use @join for metadata on a half-edge. Both functions allow partial joins
-/// and follow the same rules for name collisions and merging data.
+/// Use @join for half-edge metadata. Both functions support partial joins
+/// and apply identical name-collision and data-merging rules.
 ///
 /// ```illustration
 /// #let l = build(node(<a>), edge(source(<a>), statements: (wire: "j")))

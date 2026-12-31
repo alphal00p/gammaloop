@@ -4,34 +4,33 @@
 #let linnest = [
 = Build and draw with Linnest
 
-In this guide we'll build a graph, lay it out, and draw it in Typst. Then we'll
-pick out just one end of an edge and see what we can learn about it. You can
-look up each function and its options in the #link("reference/typst/")[Typst API reference].
+Linnest renders half-edge graphs in Typst from DOT or native Typst input.
+This guide covers graph construction, layout, and styling individual
+half-edges. The #link("reference/typst/")[Typst API reference] documents
+each function and its options.
 
-#boundary("Where will you use the graph?", [
-  If you're building graphs and running algorithms in an application, use Linnet
-  from Rust or Python. If you want to work on the graph, its layout, or the drawing
-  in your Typst document, use Linnest. Its WebAssembly plugin gives you access to
-  Linnet's graph model, DOT parser, layout algorithms, queries, and drawing styles.
+#boundary("Linnet and Linnest", [
+  Linnet provides graph data structures and algorithms for Rust and Python
+  applications. Linnest exposes the graph model, DOT parser, layout algorithms,
+  and selected queries in Typst through WebAssembly. Drawing styles are
+  defined in Typst.
 ])
 
 #callout("Live examples", [
-  Try adding an edge to the first DOT graph. Click the code, edit it, and press
-  Play or Ctrl/Cmd+Enter to compile in your browser. Reset restores both the
-  original code and the drawing.
+  Click the code to edit it, then press Play or Ctrl/Cmd+Enter to compile
+  in the browser. Reset restores the original code and drawing.
 
-  Each example starts with the imports shown under _Choose an import path_.
-  You can also watch the layout change as you edit DOT in the
-  #link("playground/")[Linnet playground].
+  Each example includes the imports listed under _Choose an import path_.
+  The #link("playground/")[Linnet playground] also supports direct DOT
+  editing with a live layout preview.
 ])
 
 #linnest-guide
 
-== Continue into the API
+== API reference
 
-To change what connects to what, start with the #link("reference/typst/graph/")[graph module].
-It also shows you how to query the result. For positions, see the
-#link("reference/typst/layout/")[layout functions]. For the final CeTZ picture, see the
-#link("reference/typst/drawing/")[drawing functions]. You'll find separate reference pages
-for subgraphs and for composing your own domain templates.
+The #link("reference/typst/graph/")[graph module] covers topology, data, and
+queries. The #link("reference/typst/layout/")[layout functions] compute positions
+and the #link("reference/typst/drawing/")[drawing functions] render the result
+with CeTZ. Separate reference pages cover subgraphs and domain-specific templates.
 ]

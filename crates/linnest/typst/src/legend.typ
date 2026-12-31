@@ -5,10 +5,8 @@
 
 #import "impl/legend.typ" as _impl
 
-/// Draws a fixed-size inline sample from your CeTZ commands.
-///
-/// The sample aligns with the surrounding text baseline, so you can also
-/// use it in a sentence.
+/// Renders CeTZ elements in a fixed-size inline box aligned to the
+/// surrounding text baseline.
 ///
 /// ```example
 /// #legend.swatch(width: 0.8, height: 0.6, length: 5mm, baseline: 22%, {
@@ -38,8 +36,8 @@
 
 /// Draws a horizontal sample edge with `linnest.draw`.
 ///
-/// Pass the same `edge-style`, `source-style`, or `sink-style` callback you
-/// use in the figure. When you change the style, the key follows along.
+/// Reusing the diagram's `edge-style`, `source-style`, or `sink-style`
+/// callback keeps the swatch consistent with the rendered edge.
 ///
 /// ```example
 /// #legend.edge-swatch(unit: 1.3, length: 2.5,
@@ -51,11 +49,11 @@
   /// Style for the whole sample edge. Use a callback, dictionary, or
   /// array of layers as in `draw`. -> auto | function | dictionary | array
   edge-style: auto,
-  /// Style for just the source half, passed to `draw`. -> auto | function | dictionary | array
+  /// Style for the source half, passed to `draw`. -> auto | function | dictionary | array
   source-style: auto,
-  /// Style for just the sink half, passed to `draw`. -> auto | function | dictionary | array
+  /// Style for the sink half, passed to `draw`. -> auto | function | dictionary | array
   sink-style: auto,
-  /// Data for your style callback to read, for example `(particle: "g")`.
+  /// Edge data passed to the style callback, such as `(particle: "g")`.
   ///
   /// ```illustration
   /// #legend.edge-swatch(edge-data: (particle: "g"), length: 3,
@@ -85,8 +83,8 @@
   padding: 0.08,
   /// Vertical baseline shift passed to `box`. -> length | ratio
   baseline: 22%,
-  /// Whether to link to the SVG or HTML graph inspector. Swatches leave
-  /// these links off by default. -> auto | bool
+  /// Whether to link to the SVG or HTML graph inspector. Links are disabled
+  /// by default for swatches. -> auto | bool
   identity-targets: false,
   /// Optional `draw-after` callback for annotating the swatch edge.
   ///
@@ -111,10 +109,8 @@
   draw-after: draw-after,
 )
 
-/// Draws a pair of crossing lines with one passing under the other.
-///
-/// `overlays.under-path` cuts a transparent gap along the lower line,
-/// so the background shows through.
+/// Draws two crossing lines with a transparent gap in the lower line.
+/// The gap uses `overlays.under-path` and preserves the background color.
 ///
 /// ```example
 /// #let crossing(gap) = legend.under-crossing-swatch(
@@ -160,14 +156,14 @@
 /// >>>]
 /// ```
 ///
-/// Here the two sections share the width equally. Thin vertical lines
-/// separate the columns, with rules at the top and bottom and no outer frame.
+/// Sections share the available width equally by default. Vertical rules
+/// separate columns, with horizontal rules above and below the key.
 ///
-/// Give each section a dictionary with the following fields.
+/// Each section is a dictionary with the following fields.
 ///
 /// - `items` holds an array of `(swatch, label)` pairs.
-/// - `columns` sets how many pairs fit in a row. With the default `1`,
-///   pairs stack vertically. With `2` you get two pairs per row.
+/// - `columns` sets the number of pairs per row. The default `1` stacks
+///   pairs vertically.
 /// - For groups with different spacing or column counts, supply `blocks`
 ///   in place of `items`. Each block takes `(items: ..., columns: ...,
 ///   column-gutter: ..., row-gutter: ...)`.

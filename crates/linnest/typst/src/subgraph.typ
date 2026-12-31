@@ -74,8 +74,8 @@
 
 /// Encodes the selected half-edges in a base62 label.
 ///
-/// Use @label to recover membership on a graph. Keep the subgraph itself
-/// if you also need its topology signature or annotations.
+/// The @label function restores membership on a graph. Only the original
+/// subgraph retains its topology signature and annotations.
 ///
 /// ```example
 /// >>>#let g = samples.link-graph()
@@ -154,27 +154,27 @@
 /// #draw(g, subgraph: left, unit: 1.7)
 /// ```
 ///
-/// Here we take the crown of `a`, the source of `bd` and the sink of `cd`. Combining
-/// arguments gives you the union of their selections.
+/// The result is the union of all selections. In this example it includes
+/// the crown of `a`, the source half of `bd`, and the sink half of `cd`.
 ///
-/// - Give node and edge references as Typst labels or numeric IDs.
-/// - `source` and `sink` follow the graph's structure even if you reverse a
-///   drawn arrow.
-/// - An isolated node adds nothing because a selection holds half-edges.
-///   Unknown references and missing requested halves raise errors.
+/// - Node and edge references accept Typst labels or numeric IDs.
+/// - `source` and `sink` refer to structural endpoints, independently of
+///   drawn arrow orientation.
+/// - An isolated node contributes no half-edges. Unknown references and
+///   requests for missing halves raise errors.
 /// -> dictionary
 #let select(
   /// Graph whose records define names and IDs. -> dictionary
   g,
-  /// Select all half edges incident to these nodes. -> array
+  /// All half-edges incident to the specified nodes. -> array
   nodes: (),
-  /// Select both available halves of these edges. -> array
+  /// All available halves of the specified edges. -> array
   edges: (),
-  /// Select only the source half of these edges. -> array
+  /// Source halves of the specified edges. -> array
   source: (),
-  /// Select only the sink half of these edges. -> array
+  /// Sink halves of the specified edges. -> array
   sink: (),
-  /// Select these exact numeric half-edge IDs. -> array
+  /// Exact numeric half-edge IDs. -> array
   hedges: (),
 ) = {
   let node-records = graph-module.nodes(g)
@@ -247,23 +247,24 @@
   bits(g, range(all-hedges.len()).map(i => str(i) in selected))
 }
 
-/// Annotates a selection without sending your Typst values through WebAssembly.
+/// Annotates a selection with native Typst values without WebAssembly
+/// serialization.
 ///
-/// Use `data` for a value shared by the entire selection. For an annotation
-/// on each selected half-edge, choose one of these forms for `hedge`.
+/// The `data` argument applies to the entire selection. The `hedge` argument
+/// determines the annotations on individual half-edges.
 ///
 /// - `none` keeps the existing annotations.
-/// - A callback computes a new value for each selected half-edge. Its result
-///   replaces the annotation, even when you return `none`.
-/// - Any other value replaces all selected annotations with the same value.
+/// - A callback replaces each selected annotation with its return value,
+///   including `none`.
+/// - Any other value applies uniformly to all selected half-edges.
 ///
 /// The callback receives the original endpoint record plus the numeric `edge`
 /// ID, `edge-name` (a Typst label or `none`), and `flow` (`"source"` or `"sink"`).
-/// Read `data` for the current annotation and `graph-data` for the half-edge's
-/// original data.
+/// The `data` field contains the current annotation and `graph-data` contains
+/// the original half-edge data.
 ///
-/// Only selected half-edges retain annotations. To store a callback as data,
-/// return it from the updater. Only the function passed as `hedge` runs.
+/// Only selected half-edges retain annotations. To store a function as data,
+/// return it from the updater. Only the function supplied as `hedge` runs.
 ///
 /// ```illustration
 /// >>>#let g = samples.diamond
@@ -318,9 +319,8 @@
   )
 }
 
-/// Returns a selected half-edge's annotation, or `none` if it has none.
-///
-/// The ID must be in range and belong to the selection.
+/// Returns the annotation of a selected half-edge, or `none` for an
+/// unannotated half-edge. The ID must be in range and in the selection.
 ///
 /// ```illustration
 /// >>>#let g = samples.link-graph()
@@ -345,8 +345,8 @@
 
 /// Selects all half-edges outside the given subgraph.
 ///
-/// The result keeps the shared data. Its newly selected half-edges start
-/// without annotations.
+/// The complement retains the shared data. Newly selected half-edges
+/// have no annotations.
 ///
 /// ```illustration
 /// >>>#let g = samples.diamond
@@ -371,9 +371,10 @@
   result
 }
 
-/// Checks whether the selection contains either half of an edge record.
+/// Tests whether either half of an edge belongs to the selection.
 ///
-/// Follow the teal strokes. A single highlighted half is enough to color the entire edge.
+/// The predicate applies to the complete edge, so a style callback can
+/// highlight both halves even when only one is selected.
 ///
 /// ```illustration
 /// >>>#let g = samples.diamond
@@ -401,7 +402,8 @@
 
 /// Computes node depths by breadth-first traversal of the selected edges.
 ///
-/// Count only the highlighted edges on your way from the root.
+/// Each depth counts edges along a shortest path from the root using
+/// only the selected edges.
 ///
 /// ```illustration
 /// >>>#let g = samples.diamond
@@ -414,7 +416,7 @@
 #let node-depths(
   /// Graph object to inspect. -> dictionary
   graph,
-  /// Subgraph whose selected half edges define the traversal edges. -> dictionary
+  /// Subgraph whose selected half-edges define the traversal edges. -> dictionary
   selected,
   /// Root node index. -> int
   root: 0,

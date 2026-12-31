@@ -1,148 +1,72 @@
-// README showcase. Render it from the repository root with:
-// typst compile --root . -f png --ppi 220 \
+// From the repository root:
+// typst compile --ignore-system-fonts --font-path docs/assets/fonts --creation-timestamp 0 --root . -f png --ppi 220 \
 //   crates/kurvst/typst/docs/showcase.typ crates/kurvst/typst/docs/showcase.png
 #import "../src/lib.typ" as kurvst
 #import "@preview/cetz:0.5.1" as cetz
+#import "rosette.typ": night, paper, rule, subtitle, rosette
 
-#let green = rgb("#1f6f50")
-#let blue = rgb("#355c9a")
-#let red = rgb("#d72638")
-#let guide = luma(175) + 0.6pt
-#let muted = rgb("#5d6863")
+#let emerald = rgb("#087860")
+#let amber = rgb("#b4601d")
+#let blue = rgb("#27597f")
+#let mono = text.with(font: "DejaVu Sans Mono", size: 8.8pt)
 
 #set document(title: "Kurvst showcase")
-#set page(width: 160mm, height: auto, margin: 4mm, fill: white)
-#set text(font: "Libertinus Serif", size: 9pt)
-#show raw: set text(font: "DejaVu Sans Mono", size: 0.92em)
+#set page(width: 523.6pt, height: 301pt, margin: 0.6pt, fill: none)
+#set text(font: "Libertinus Serif", fill: night)
+#set par(leading: 0pt)
 
-#let panel(title, caption, body) = block(
-  width: 100%,
-  height: 44mm,
-  inset: 3.5mm,
-  radius: 1.5mm,
-  stroke: 0.6pt + rgb("#cfe0d8"),
-  {
-    text(weight: "bold", size: 10.5pt, fill: green, title)
-    linebreak()
-    text(size: 8pt, fill: muted, caption)
-    align(center + horizon, block(height: 1fr, body))
-  },
+#let rail = kurvst.hobby-spline(((0, 0), (1.4, 0.38), (3.75, -0.34), (5.4, 0.07)))
+#let L = kurvst.length(rail)
+#let loops = kurvst.coil(fit-length: L, amplitude: 0.185, wavelength: 0.41)
+#let pulse = (
+  kind: "points", interpolation: "linear",
+  points: (0, 0, 0.25, -0.2, 1, -0.65, 0, 0, 0).map(y => (x: 0, y: y)),
 )
 
-// Hobby spline, trimmed by arc length, with its transverse crossings.
-#let splines = cetz.canvas(length: 11mm, {
-  let points = ((0, 0.3), (1.2, 1.6), (2.7, 0.1), (4.1, 1.5), (5.4, 0.5))
-  let spline = kurvst.hobby-spline(points)
-  let trimmed = kurvst.trim(spline, start-outset: 0.7, end-outset: 0.7)
-  let line = kurvst.cubic((0, 1.4), (1.8, 0.9), (3.4, 1.0), (5.4, 1.5))
-  kurvst.to-cetz(spline, stroke: guide)
-  kurvst.to-cetz(line, stroke: blue + 1.1pt)
-  kurvst.to-cetz(trimmed, stroke: green + 1.8pt)
-  for point in points {
-    cetz.draw.circle(point, radius: 0.055, fill: white, stroke: muted + 0.7pt)
-  }
-  for hit in kurvst.intersections(trimmed, line) {
-    cetz.draw.circle(hit.point, radius: 0.085, fill: red, stroke: white + 0.8pt)
+// Keep the same spline visible behind each pattern to show how the
+// spacing and orientation follow the bend.
+#let sample(pattern, amplitude, wavelength, samples, ink) = cetz.canvas(length: 32pt, {
+  let path = kurvst.pattern(
+    rail, pattern: pattern, amplitude: amplitude, wavelength: wavelength,
+    samples-per-period: samples,
+  )
+  kurvst.to-cetz(rail, stroke: rgb("#b3c7c2") + 0.55pt)
+  kurvst.to-cetz(path, stroke: (paint: ink, thickness: 1.35pt, cap: "round", join: "round"))
+  for end in (kurvst.points(rail).first(), kurvst.points(rail).last()) {
+    cetz.draw.circle(end, radius: 0.07, fill: paper, stroke: night + 0.95pt)
   }
 })
 
-// Built-in patterns, a fitted coil, and a custom point pattern.
-#let patterns = cetz.canvas(length: 11mm, {
-  let base = kurvst.cubic((0, 0), (1.3, 0.35), (2.7, -0.35), (4, 0))
-  let L = kurvst.length(base)
-  let coil = kurvst.coil(fit-length: L, amplitude: 0.17, wavelength: 0.4)
-  let pulse = (
-    kind: "points",
-    interpolation: "linear",
-    points: (
-      (at: 0, x: 0, y: 0),
-      (at: 0.4, x: 0, y: 0),
-      (at: 0.5, x: 0, y: 1),
-      (at: 0.7, x: 0, y: -1),
-      (at: 0.8, x: 0, y: 0),
-      (at: 1, x: 0, y: 0),
-    ),
-  )
-  let rows = (
-    ("wave", blue, kurvst.pattern(base, pattern: "wave", amplitude: 0.13, wavelength: 0.5)),
-    ("zigzag", red, kurvst.pattern(base, pattern: "zigzag", amplitude: 0.13, wavelength: 0.4)),
-    ("coil", green, kurvst.pattern(
-      base,
-      pattern: coil,
-      amplitude: 0.17,
-      wavelength: L,
-      samples-per-period: coil.points.len() - 1,
-    )),
-    ("custom", muted, kurvst.pattern(base, pattern: pulse, amplitude: 0.18, wavelength: 0.8)),
-  )
-  for (row, (name, paint, path)) in rows.enumerate() {
-    cetz.draw.group({
-      cetz.draw.translate(y: -0.65 * row)
-      cetz.draw.content((-0.2, 0), raw(name), anchor: "east")
-      kurvst.to-cetz(path, stroke: paint + 1.2pt)
-    })
+#let momentum = cetz.canvas(length: 32pt, {
+  for i in range(1, 4) {
+    kurvst.to-cetz(kurvst.parallel(rail, distance: -0.11 * i),
+      stroke: emerald.lighten(i * 18%) + 0.9pt)
   }
+  kurvst.to-cetz(rail, stroke: night + 1.45pt)
+  let label = (3.55, 0.44)
+  let arrow = kurvst.layer(rail, offset: 0.31, length: 2.45, shift: 0.68, side-point: label)
+  kurvst.to-cetz(arrow, stroke: amber + 1.3pt, mark: (end: ">", fill: amber, scale: 0.85))
+  cetz.draw.content(label, text(fill: amber, size: 12pt, $k$))
 })
 
-// Fitted offsets on both sides, and a layer on the side of its label.
-#let layers = cetz.canvas(length: 11mm, {
-  let base = kurvst.hobby-spline(((0, 0.2), (1.5, 1.2), (3.4, 0.2), (5.2, 1.1)))
-  for step in range(1, 4) {
-    let paint = green.lighten(22% * (step - 1))
-    kurvst.to-cetz(kurvst.parallel(base, distance: -0.16 * step), stroke: paint + 1.1pt)
-  }
-  kurvst.to-cetz(base, stroke: black + 1.4pt)
-  let label = (3.55, 1.05)
-  kurvst.to-cetz(
-    kurvst.layer(base, offset: 0.24, length: 1.7, shift: 0.55, side-point: label),
-    stroke: red + 1.3pt,
-    mark: (end: ">", fill: red, scale: 0.8),
-  )
-  cetz.draw.content(label, text(fill: red, size: 11pt, $k$))
+#let plate = block(width: 100%, height: 100%, fill: night, radius: (left: 12pt), {
+  place(center + horizon, rosette(196pt))
 })
 
-// One motif drawn with native curves and with CeTZ.
-#let petal(angle) = {
-  let turn(x, y) = (
-    x * calc.cos(angle) - y * calc.sin(angle),
-    x * calc.sin(angle) + y * calc.cos(angle),
-  )
-  kurvst.hobby-spline((
-    turn(0.4, 0), turn(0.9, 0.36), turn(1.35, 0), turn(0.9, -0.36), turn(0.4, 0),
+#let specimens = block(width: 100%, height: 100%, inset: (x: 19pt, y: 16pt), {
+  let title = text.with(font: ("Hanken Grotesk", "Libertinus Serif"))
+  place(top + left, title(size: 36pt, weight: 800, tracking: -0.015em)[kurvst])
+  place(top + left, dy: 37pt, title(size: 14pt, weight: 500, fill: emerald, subtitle))
+  place(top + left, dy: 61pt, line(length: 100%, stroke: rule + 0.6pt))
+  place(bottom + left, dy: 6pt, grid(
+    columns: (1fr, auto), rows: (52pt,) * 4, align: (left + horizon, center + horizon),
+    mono[coil], sample(loops, 0.185, L, loops.points.len() - 1, emerald),
+    mono[wave], sample("wave", 0.18, L / 9, 24, blue),
+    mono[points], sample(pulse, 0.23, L / 7, 8, amber),
+    mono[layer], momentum,
   ))
-}
-#let angles = range(0, 8).map(index => index * 45deg)
-#let output = grid(
-  columns: 2,
-  column-gutter: 9mm,
-  row-gutter: 1.5mm,
-  box(width: 24mm, height: 24mm, {
-    for angle in angles {
-      place(center + horizon, place(kurvst.to-native(
-        petal(angle),
-        unit: 8.6mm,
-        stroke: blue + 1.1pt,
-      )))
-    }
-  }),
-  box(width: 24mm, height: 24mm, align(center + horizon, cetz.canvas(length: 8.6mm, {
-    for angle in angles {
-      kurvst.to-cetz(
-        petal(angle),
-        fill: green.transparentize(72%),
-        stroke: green + 1.1pt,
-      )
-    }
-  }))),
-  align(center, `to-native`),
-  align(center, `to-cetz`),
-)
+})
 
-#grid(
-  columns: (1fr, 1fr),
-  gutter: 4mm,
-  panel([Splines by arc length], [`hobby-spline` · `trim` · `intersections`], splines),
-  panel([Path patterns], [`wave` · `zigzag` · fitted `coil` · custom points], patterns),
-  panel([Parallel paths], [`parallel` · `layer` with `side-point`], layers),
-  panel([Native or CeTZ output], [one path dictionary, two renderers], output),
+#block(width: 100%, height: 100%, radius: 12pt, fill: paper, stroke: 0.85pt + rule,
+  grid(columns: (240pt, 1fr), rows: (1fr,), plate, specimens),
 )
