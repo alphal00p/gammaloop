@@ -5,13 +5,22 @@ use feynkit_generator::{
     Restrict, Run, TopologyRules,
 };
 use feynkit_graph::{
-    DotDiagram, DotDialect, DotKeys, DotSetWriter, FeynmanDiagram, NumeratorSource,
-    SourceNotationCache,
+    DotDiagram, DotDialect, DotKeys, DotSetWriter, FeynmanDiagram, NumeratorInterface,
+    NumeratorSource, SourceNotationCache, symbols,
 };
+use feynkit_kinematics::symbols as kinematics;
 use feynkit_model::Model;
+use idenso::dirac::{AGS, BmhvSpaces, GammaScheme, GammaSimplifySettings};
+use idenso::tensor::AlgebraSettings;
+use idenso::{bis, cof};
+use spenso::network::library::symbolic::ETS;
+use spenso::structure::representation::{Minkowski, Representation};
+use spenso::{dind, mink};
 use std::fmt::Write;
 use std::fs;
 use std::sync::Arc;
+use symbolica::atom::{Atom, AtomCore};
+use symbolica::{function, symbol};
 
 fn model(fixture: &str) -> Arc<Model> {
     let path = format!(
@@ -197,4 +206,94 @@ fn feynman_rules_and_dot_set_writer_round_trip_sm_qcd_higgs() {
             want.to_dot_with(&mut cache).unwrap()
         );
     }
+}
+
+/// A quark self-energy from the hatted components of a photon with an axial coupling at one end,
+/// `gamma^mu (k + m) gamma_mu gamma5` with a hatted `mu`, is stored and simplified.
+///
+/// By hand: `gamma^mu gamma_mu = dh`, the hatted dimension, so
+/// `gamma^mu k gamma_mu = (2 - dh) hat(k) - dh bar(k)`. `gamma5` commutes with hatted matrices and
+/// anticommutes with barred ones, so the trace with `p gamma5` is
+/// `4 ((2 - dh) hat(p).hat(k) + dh bar(p).bar(k))`.
+#[test]
+fn split_indices_are_stored_and_simplified() {
+    let self_energy = DotDiagram::from_dot(
+        model("sm.json"),
+        r#"digraph self_energy {
+            ext [style=invis];
+            ext -> a:0 [particle="d"];
+            a -> b [particle="d"];
+            a -> b [particle="a"];
+            b:1 -> ext [particle="d"];
+        }"#,
+    )
+    .unwrap()
+    .apply_feynman_rules()
+    .unwrap();
+
+    // Hatted slots at both ends of the photon. Its hedges are 4 and 5, those of the legs 0 and 1.
+    let hat_dimension = symbol!("split_indices_test::dim_hat");
+    let spaces = BmhvSpaces::new(symbols::dimension(), hat_dimension).unwrap();
+    let hedge = |id: i64| symbols::hedge_index().call((id, 1));
+    let [i, j, mu, s, nu] = ["i__", "j__", "mu__", "s", "nu"].map(|name| Atom::var(symbol!(name)));
+    let hatted = |numerator: &Atom, chiral: bool| {
+        let mut numerator = numerator.clone();
+        for end in [4, 5].map(hedge) {
+            numerator = numerator
+                .replace(mink!(4, &end))
+                .with(spaces.hat_rep().to_symbolic([end]));
+        }
+        if chiral {
+            numerator = numerator.replace(function!(AGS.gamma, &i, &j, &mu)).with(
+                function!(AGS.gamma, &i, bis!(4, &s), &mu) * function!(AGS.gamma5, bis!(4, &s), &j),
+            );
+        }
+        Arc::new(NumeratorInterface::admit(numerator, None).unwrap())
+    };
+    let vertices = (self_energy.vertices().enumerate())
+        .map(|(position, (id, vertex))| (id, hatted(vertex.numerator.expression(), position == 0)))
+        .collect::<Vec<_>>();
+    let edges = (self_energy.edges())
+        .filter(|(_, _, edge)| edge.external.is_none())
+        .map(|(id, _, edge)| (id, hatted(edge.numerator.expression(), false)))
+        .collect::<Vec<_>>();
+    let [p, k] = [2, 0].map(|edge| move |slot: Atom| kinematics::momentum().call((edge, slot)));
+    let projector = p(mink!(4, &nu))
+        * function!(AGS.gamma, bis!(4, hedge(0)), bis!(4, &s), mink!(4, &nu))
+        * function!(AGS.gamma5, bis!(4, &s), bis!(4, hedge(1)))
+        * function!(ETS.metric, cof!(3, hedge(1)), dind!(cof!(3, hedge(0))));
+    let split = self_energy
+        .with_numerator_fragments(vertices, edges)
+        .unwrap()
+        .with_projector(NumeratorInterface::admit(projector, None).unwrap());
+
+    // Stored and read back in every format.
+    split.validate().unwrap();
+    let json = split.to_json().unwrap();
+    let restored = FeynmanDiagram::from_json(split.model_arc(), &json).unwrap();
+    assert_eq!(restored.to_json().unwrap(), json);
+    assert_short_round_trip(&split);
+
+    let settings = AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces))),
+        ..AlgebraSettings::hep()
+    };
+    let value = (restored.numerator().unwrap().try_mul(restored.projector()))
+        .and_then(|value| value.with_lorentz_dimension(spaces.full_dim()))
+        .unwrap()
+        .simplify_algebra(&settings)
+        .unwrap();
+    let product = |space: Representation<Minkowski>| {
+        function!(
+            ETS.metric,
+            k(space.to_symbolic([])),
+            p(space.to_symbolic([]))
+        )
+    };
+    let dh = Atom::var(spaces.hat());
+    let by_hand = (product(spaces.hat_rep()) * (Atom::num(2) - &dh) + product(spaces.bar_rep()) * dh)
+        * 4
+        * 3 // The trace of the color matrix.
+        * Atom::var(symbol!("UFO::GC_1")).pow(2);
+    assert!((value.expression() - by_hand).expand().is_zero());
 }

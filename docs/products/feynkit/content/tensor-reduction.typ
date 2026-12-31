@@ -6,8 +6,10 @@
 FeynKit reduces Lorentz-covariant tensor numerators to scalar Spenso invariants, retaining
 metric tensors when free Lorentz indices remain. Vectors carry `spenso::mink(D,index)` slots;
 compact vectors omit the index, and scalar contractions are represented by `spenso::dot`.
-The reducer's dimension must match every Lorentz slot; native encoded dimensions
-are interpreted through their scalar source payloads.
+The reducer's dimension must match every indexed vector and every scalar product exactly,
+including native composite dimensions such as `4 - 2*epsilon`; metrics and other tensors may
+have slots in other spaces. A slice such as `spenso::slice(D, 4, D - 4)`
+identifies its slots, while projector coefficients use its length `D - 4`.
 Without an external basis, the denominator must have vacuum rotational symmetry.
 
 == Select what is integrated
@@ -67,13 +69,14 @@ under that symbol is integrated. Pass a `TensorName` or a bare Symbolica `Expres
 `S("Loop::k")`. Compact vectors may be `Expression` or `TensorExpression` objects.
 Ordinary generated FeynKit rules carry dimension `4`;
 a Taylor-expanded expression whose slots carry symbolic `D` requires that same `D` instead.
+The reducer refuses a compact vector of another dimension than its own. Give the vector without
+an index: with one it selects nothing.
 
 Exact compact selectors are source inputs. The constructor admits each selector
-once into the same native index and dimension encoding used by retained
-numerators. This matters for a compound dimension such as `4 - 2*epsilon`:
-`Q(0,mink(4 - 2*epsilon))` must match the native vector for edge zero while
-leaving edge one under the same `Q` head unselected. Comparing the raw selector
-to an encoded numerator by Atom spelling would silently miss that selection.
+once into the same native index encoding used by retained numerators; composite
+dimensions such as `4 - 2*epsilon` stay native slot dimensions. Thus
+`Q(0,mink(4 - 2*epsilon))` matches the native vector for edge zero while
+leaving edge one under the same `Q` head unselected.
 This admission does not decode or re-admit the numerator passed to `reduce`.
 
 == Denominators with external momenta
@@ -119,7 +122,8 @@ four-dimensional Lorentz slots in the numerator and projector to `D`, and return
 `TensorExpression`. Dimension promotion uses the retained tensor's dimension
 mapper, including for a compound `D`, preserving logical axis order and ranked
 zero. The scalar dimension in projector coefficients remains the supplied
-expression. External edge momenta remain projector vectors; they do not automatically define
+expression, or for a subspace `slice(D, offset, length)` its length.
+External edge momenta remain projector vectors; they do not automatically define
 the denominator's external basis. Use a configured `TensorReducer` for a
 non-vacuum denominator. The scalar numerator
 prefactor remains separate, and at least one internal edge is required.
@@ -157,11 +161,43 @@ and evaluation remain available directly. The tensor overrides of `replace`,
 incompatible changes. Other inherited methods keep Symbolica's return types.
 Use `to_expression()` to deliberately discard the tensor interface, for example before a
 rank-changing rewrite. It returns an ordinary `Expression` without tensor metadata.
-The expression can still contain interned index or dimension symbols;
-`to_expression()` does not decode those source labels.
+The expression can still contain interned index symbols; `to_expression()` does not
+decode those source labels. Representation dimensions are always native.
 Use `tensor.with_lorentz_dimension(D)` before contracting indices to promote four-dimensional
 Lorentz slots, including compact representations. Spinor/color dimensions, scalar coefficients,
 and Lorentz slots already in other dimensions remain unchanged.
+
+A `TensorReducer` averages a loop momentum only with an index or in a scalar product of two vectors
+without one. Any vector of another space, an external one too, is refused there with a dimension
+mismatch. Inside a slash such as `gamma(i, j, k(1, mink(dim)))`, a Levi-Civita tensor, an embedding
+into a larger space, an exponent, a function, a negative or fractional power or a scalar product
+with an index, such as `dot(k(1, mink(dim, m)), p(1, mink(dim, m)))`, the loop momentum counts as a
+constant, and so does a fixed component such as `k(1, cind(0))`. It is refused there if its space
+or that of the reducer is a slice, such as the barred `mink(slice(dim, 0, 4))` or the hatted
+`mink(slice(dim, 4, dim - 4))`, even if the two agree. Only its scalar product with a loop momentum
+or a vector of the `external` basis, in the slice of the reducer, may stand in a function, an
+exponent or such a power, because the average does not change it.
+
+Without a slice it passes there without a message, and the result can be wrong: the slash above
+times `k(1, mink(dim, n))` gives zero. In either case write it as
+`gamma(i, j, mink(dim, m)) * k(1, mink(dim, m))`, with the slice in place of `dim` for a reducer in
+a slice, and a Levi-Civita tensor or an embedding likewise; `contract()` and
+`simplify_algebra()` undo this, `contract(rank_one=False)` does not. In a function this does not
+help: `dot(k, k)` in the dimension of the reducer is right there, `dot(k, p)` can be wrong unless
+`p` belongs to the `external` basis.
+
+If the numerator has a sum with a Lorentz slot, even inside a function, the scalar products in
+its functions are checked like any other. One of external momenta in another space is then
+refused there, and passes without such a sum. Multiply by such a function after the reduction.
+
+In the full dimension write a barred or hatted momentum as an embedding (`TensorExpression.proj`)
+times the full one, with a label such as the `1` above, and reduce a sum term by term; else it
+can be refused. A hatted slash is `gamma(i, j, mink(slice(dim, 4, dim - 4), a))` times the
+embedding of `a` into a full index `m` times `k(1, mink(dim, m))`.
+A metric in another space than that of the reducer, for example a hatted one, does not take part
+in the average. A reducer in a subspace divides by its number of components. If a fixed
+dimension or length is not positive, it refuses an average over an even number of loop momenta
+not contracted with each other.
 
 `reducer.reduce(expression)` transforms a numerator without a graph.
 `diagram.reduce_tensor_numerator(reducer)` multiplies the stored numerator by its external-state

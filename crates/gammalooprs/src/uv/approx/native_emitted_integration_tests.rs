@@ -170,9 +170,7 @@ impl EmittedVectorIntegral {
 
         // Build the finite native closing word from the source's own external
         // spin/color metric. It is independent of all counterterm coefficients.
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let (mass_dual, external_p) = reference.mass_projector(&diagram, &Atom::var(GS.dim))?;
         let mass_dual = mass_dual
             .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))?;

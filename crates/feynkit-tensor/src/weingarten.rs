@@ -13,10 +13,9 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use symbolica::{
-    atom::{Atom, AtomCore},
-    symbol,
-};
+use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::domains::integer::Integer;
+use symbolica::symbol;
 use thiserror::Error;
 
 /// The coset type of two perfect matchings.
@@ -224,7 +223,8 @@ impl OrthogonalWeingarten {
     /// at fixed positive integer dimension `d < pair_count`, the labeled
     /// metric basis is redundant and this constructor returns
     /// [`WeingartenError::SingularDimension`]. The all-equal isotropic formula
-    /// does not require this inverse.
+    /// does not require this inverse. A fixed dimension `d <= 0` is not
+    /// admissible and returns [`WeingartenError::NonPositiveDimension`].
     ///
     /// # Examples
     ///
@@ -364,8 +364,9 @@ impl OrthogonalWeingarten {
         if pair_count == 0 {
             return Ok(());
         }
+        Self::validate_isotropic_dimension(pair_count, dimension)?;
         if let Ok(fixed_dimension) = i64::try_from(dimension.as_view())
-            && (fixed_dimension <= 0 || fixed_dimension < pair_count as i64)
+            && fixed_dimension < pair_count as i64
         {
             return Err(WeingartenError::SingularDimension {
                 rank: 2 * pair_count,
@@ -373,6 +374,28 @@ impl OrthogonalWeingarten {
             });
         }
         Ok(())
+    }
+
+    /// Averaging requires a positive fixed dimension: there is nothing to
+    /// average over in a zero-length slice, and a negative fixed dimension is
+    /// not a number of coordinates. The isotropic coefficient also divides by
+    /// `D (D + 2) ... (D + 2k - 2)`, which vanishes at `D = 0`.
+    pub(crate) fn validate_isotropic_dimension(
+        pair_count: usize,
+        dimension: &Atom,
+    ) -> Result<(), WeingartenError> {
+        if pair_count > 0 && Self::is_nonpositive_integer(dimension.as_view()) {
+            return Err(WeingartenError::NonPositiveDimension {
+                rank: 2 * pair_count,
+                dimension: dimension.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether `dimension` is a fixed integer `d <= 0`, of any magnitude.
+    fn is_nonpositive_integer(dimension: AtomView<'_>) -> bool {
+        Integer::try_from(dimension).is_ok_and(|value| value.is_zero() || value.is_negative())
     }
 }
 
@@ -439,10 +462,15 @@ pub enum WeingartenError {
         table_rank: usize,
         coset_rank: usize,
     },
-    /// At low fixed integer dimension, metric pairings obey dimension-specific
-    /// identities and the universal Gram matrix has no inverse.
+    /// A fixed dimension that is zero or negative is not admissible for averaging.
     #[error(
-        "rank-{rank} metric-pairing Gram matrix is singular in fixed dimension {dimension}; keep the dimension symbolic or use the all-equal isotropic projector"
+        "rank-{rank} tensor averaging requires a positive dimension, but the fixed dimension is {dimension}"
+    )]
+    NonPositiveDimension { rank: usize, dimension: Atom },
+    /// At low fixed positive integer dimension, metric pairings obey
+    /// dimension-specific identities and the universal Gram matrix has no inverse.
+    #[error(
+        "rank-{rank} metric-pairing Gram matrix is singular in fixed positive dimension {dimension}; keep the dimension symbolic, or use the isotropic projector if all pairings are equal"
     )]
     SingularDimension { rank: usize, dimension: Atom },
     /// Symbolica could not solve the reduced recurrence system.
@@ -599,7 +627,10 @@ mod tests {
         parse,
     };
 
-    use super::{CosetType, OrthogonalWeingarten, partitions, reference_matching, representative};
+    use super::{
+        CosetType, OrthogonalWeingarten, WeingartenError, partitions, reference_matching,
+        representative,
+    };
 
     #[test]
     fn partition_system_sizes_reach_only_42_at_rank_twenty() {
@@ -694,6 +725,37 @@ mod tests {
         // does not invert the redundant labeled-pairing basis.
         let isotropic = OrthogonalWeingarten::isotropic_pairing_coefficient(10, Atom::num(4));
         assert!(!isotropic.is_zero());
+    }
+
+    #[test]
+    fn nonpositive_fixed_dimensions_of_any_magnitude_are_rejected() {
+        for dimension in [Atom::num(0), Atom::num(-3), parse!("-2^70")] {
+            assert!(matches!(
+                OrthogonalWeingarten::new(1, dimension.clone()),
+                Err(WeingartenError::NonPositiveDimension { rank: 2, dimension: rejected })
+                    if rejected == dimension
+            ));
+            assert!(matches!(
+                OrthogonalWeingarten::validate_isotropic_dimension(1, &dimension),
+                Err(WeingartenError::NonPositiveDimension { rank: 2, .. })
+            ));
+        }
+        // Large positive, non-integer, complex, floating-point and symbolic
+        // dimensions remain admissible here.
+        for dimension in [
+            parse!("2^70"),
+            parse!("-1/2"),
+            parse!("-2^70/3"),
+            Atom::i(),
+            Atom::num(-2) * Atom::i(),
+            Atom::num(-2.0),
+            parse!("D"),
+        ] {
+            assert!(
+                OrthogonalWeingarten::validate_isotropic_dimension(1, &dimension).is_ok(),
+                "{dimension}"
+            );
+        }
     }
 
     #[test]

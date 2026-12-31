@@ -1670,9 +1670,7 @@ impl Forests {
                 .as_ref()
                 .expect("initialized user prefactor")
                 .clone();
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let reduced = physical
                 .try_mul(&prefactor)?
                 .simplify_algebra(&idenso::tensor::AlgebraSettings {
@@ -1704,9 +1702,7 @@ impl Forests {
                 IndexedStructure::identity(OrderedStructure::scalar_structure()),
             )?,
         };
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         Ok(RenormalizationPart::new(
             cooking
                 .uncook(sum.expression().as_view())
@@ -3306,9 +3302,7 @@ mod tests {
         let wild = Atom::var(W_.x___);
         let replacements =
             graph.integrand_replacement(&graph.full_filter(), &graph.loop_momentum_basis, &[wild]);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let expected = expected
             .simplify_algebra(&idenso::tensor::AlgebraSettings {
                 color: Some(ColorSimplifySettings::default()),
@@ -4225,9 +4219,7 @@ mod tests {
                 .replace(GS.den(W_.a_, W_.mom_, W_.mass_, W_.prop_))
                 .with(W_.prop_)
                 .replace_multiple(&replacements);
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let expression = SymbolicTensor::infer_indexed(
                 cooking.try_cook(expression.as_view())?,
             )?
@@ -4480,9 +4472,7 @@ mod tests {
                 .replace(GS.den(W_.a_, W_.mom_, W_.mass_, W_.prop_))
                 .with(W_.prop_)
                 .replace_multiple(&replacements);
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let mixed_remainder =
                 SymbolicTensor::infer_indexed(cooking.try_cook(mixed_remainder.as_view())?)?
                     .contract(ContractSettings {
@@ -4587,9 +4577,7 @@ mod tests {
                 .replace(GS.den(W_.a_, W_.mom_, W_.mass_, W_.prop_))
                 .with(W_.prop_)
                 .replace_multiple(&replacements);
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let expression =
                 SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view())?)?
                     .contract(ContractSettings {
@@ -4605,9 +4593,7 @@ mod tests {
             Ok(cooking.uncook(expression.expression().as_view()))
         });
         let (actual, expected) = (actual?, expected?);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let actual = SymbolicTensor::infer_indexed(cooking.try_cook(actual.as_view())?)?;
         let expected = SymbolicTensor::infer_indexed(cooking.try_cook(expected.as_view())?)?;
         // This independent diagnostic selects tensor factors whose individual

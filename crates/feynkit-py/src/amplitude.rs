@@ -228,11 +228,7 @@ impl PyAmplitude {
                 .expr
                 .as_view()
                 .try_into()
-                .map_err(|_| {
-                    error::AmplitudeError::new_err(
-                        "dimension must be a positive integer or a symbol",
-                    )
-                })?;
+                .map_err(error::amplitude_dimension)?;
         }
         options.real = real
             .unwrap_or_default()
