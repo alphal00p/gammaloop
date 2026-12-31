@@ -44,6 +44,9 @@ pub(super) fn is_indexed(name: &str) -> bool {
     is_tensor(name) || ["idx", "dummy"].contains(&name)
 }
 
+/// An expression of a model file, with the kind and the name of its entry and with its key.
+pub(super) type Parsed = (EntityKind, String, &'static str, Atom);
+
 /// The function of UFO for the conjugate.
 const CONJUGATE: &str = "complexconjugate";
 
@@ -350,38 +353,31 @@ impl Model {
         Ok(names)
     }
 
-    /// Check every expression, with the kind and the name of its entry and with its key.
-    fn try_for_each_expression(
-        &self,
-        check: impl Fn(EntityKind, &str, &'static str, &Atom) -> Result<(), ModelError>,
-    ) -> Result<(), ModelError> {
+    /// The structures and propagators of a model.
+    fn structures(&self) -> Vec<Parsed> {
         use EntityKind as Kind;
-        for entry in &self.propagators {
-            let (numerator, denominator) = (&entry.numerator, &entry.denominator);
-            check(Kind::Propagator, &entry.name, "numerator", numerator)?;
-            check(Kind::Propagator, &entry.name, "denominator", denominator)?;
-        }
-        for entry in &self.lorentz_structures {
-            let structure = &entry.structure;
-            check(Kind::LorentzStructure, &entry.name, "structure", structure)?;
-        }
-        for entry in &self.vertex_rules {
-            for color in &entry.color_structures {
-                check(Kind::VertexRule, &entry.name, "color_structures", color)?;
-            }
-        }
-        let couplings = (self.couplings.iter())
-            .map(|entry| (Kind::Coupling, &entry.name, Some(&entry.expression)));
-        let parameters = (self.parameters.iter())
-            .map(|entry| (Kind::Parameter, &entry.name, entry.expression.as_ref()));
-        let functions = (self.functions.iter())
-            .map(|entry| (Kind::ModelFunction, &entry.name, entry.expression.as_ref()));
-        for (kind, name, expression) in couplings.chain(parameters).chain(functions) {
-            (expression.iter()).try_for_each(|&it| check(kind, name, "expression", it))?;
-        }
-        (self.form_factors.iter())
-            .filter_map(|entry| Some((&entry.name, entry.value.as_ref()?)))
-            .try_for_each(|(name, value)| check(Kind::FormFactor, name, "value", value))
+        let propagators = self.propagators.iter().flat_map(|entry| {
+            [
+                ("numerator", &entry.numerator),
+                ("denominator", &entry.denominator),
+            ]
+            .map(|(field, it)| (Kind::Propagator, entry.name.clone(), field, it.clone()))
+        });
+        let lorentz = self.lorentz_structures.iter().map(|entry| {
+            let kind = Kind::LorentzStructure;
+            (
+                kind,
+                entry.name.clone(),
+                "structure",
+                entry.structure.clone(),
+            )
+        });
+        let color = self.vertex_rules.iter().flat_map(|entry| {
+            let field = "color_structures";
+            (entry.color_structures.iter())
+                .map(move |it| (Kind::VertexRule, entry.name.clone(), field, it.clone()))
+        });
+        propagators.chain(lorentz).chain(color).collect()
     }
 
     /// Refuse `Bar(...)` and `Hat(...)` in structures and propagators. Other programs write the
@@ -395,7 +391,11 @@ impl Model {
     /// of indices. No name is hidden in a number, and none gets another meaning when the model is
     /// written. A propagator can have a number without a value, because a mass in the denominator of
     /// its numerator can become zero.
-    pub(super) fn validate_names(&self) -> Result<(), ModelError> {
+    ///
+    /// `parsed` has the expressions of a file of version 2 as they were parsed. They can lose a name
+    /// later: a parameter that is zero takes a term away. In version 1, those of the model are
+    /// checked.
+    pub(super) fn validate_names(&self, parsed: &[Parsed]) -> Result<(), ModelError> {
         use EntityKind::{
             Coupling, FormFactor, LorentzStructure, ModelFunction, Parameter, Propagator,
             VertexRule,
@@ -410,7 +410,15 @@ impl Model {
         } else {
             self.declared_names()?
         };
-        self.try_for_each_expression(|kind, entry, field, expression| {
+        let structures;
+        let expressions = if version_1 {
+            structures = self.structures();
+            &structures
+        } else {
+            parsed
+        };
+        for (kind, entry, field, expression) in expressions {
+            let (kind, field) = (*kind, *field);
             let tensors = matches!(kind, LorentzStructure | VertexRule | Propagator);
             let mut found = None;
             if tensors {
@@ -423,7 +431,7 @@ impl Model {
                     found.is_none()
                 });
             }
-            let name = entry.to_owned();
+            let name = entry.clone();
             if let Some(&function) = found {
                 return Err(ModelValidationError::SplitIndex {
                     kind,
@@ -433,12 +441,12 @@ impl Model {
                 .into());
             }
             if version_1 {
-                return Ok(());
+                continue;
             }
             let is_argument = |target: &str| {
                 let mut functions = self.functions.iter();
                 kind == ModelFunction
-                    && (functions.find(|function| function.name == entry))
+                    && (functions.find(|function| function.name == *entry))
                         .is_some_and(|it| it.arguments.iter().any(|it| it == target))
             };
             let is_function = |target: &str, arguments: usize| {
@@ -475,6 +483,14 @@ impl Model {
                         continue;
                     }
                     Form::Call(_) if declared_kind == Some(FormFactor) => continue,
+                    // The reader replaces it by `conj`.
+                    Form::Call(1)
+                        if target == CONJUGATE
+                            && declared_kind.is_none()
+                            && matches!(kind, Parameter | Coupling) =>
+                    {
+                        continue;
+                    }
                     _ if declared_kind.is_some() || is_argument(&target) => {
                         "it is declared in another form: a function needs its arguments, and a \
                          parameter has none"
@@ -494,7 +510,7 @@ impl Model {
                 }
                 .into());
             }
-            Ok(())
-        })
+        }
+        Ok(())
     }
 }

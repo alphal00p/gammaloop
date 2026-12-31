@@ -673,6 +673,75 @@ fn a_built_in_function_has_one_entry() {
     }
 }
 
+/// The names are checked before a parameter that is zero takes them away.
+#[test]
+fn a_name_that_vanishes_is_checked() {
+    let zero = |name: &str| {
+        let mut parameter = external(name, 0.0);
+        parameter["nature"] = json!("internal");
+        parameter["value"] = Value::Null;
+        parameter["expression"] = json!("0");
+        parameter
+    };
+    for (text, reason) in [
+        ("MV*GC", "'GC', but no expression can have a coupling"),
+        ("MV*coeff(1/ee)", "a number hides the names in it"),
+        ("MV*UFO::pi", "this name is built in"),
+        ("MV*Bar(1)", "Bar"),
+    ] {
+        let mut definition = with(PROPAGATOR, &format!("1𝑖*(1+{text})"));
+        push(&mut definition, "parameters", zero("MV"));
+        entry(&mut definition, "particles", "a")["mass"] = json!("MV");
+        assert_refused(definition, &["a_propFeynman", reason]);
+    }
+    // Without a parameter `ZERO`, an internal parameter that is zero has the expression 0.
+    let missing = "but the file does not declare it";
+    let text = definition().to_string().replace("\"ZERO\"", "\"W0\"");
+    let mut definition: Value = serde_json::from_str(&text).unwrap();
+    *entry(&mut definition, "parameters", "W0") = zero("W0");
+    let half = entry(&mut definition, "parameters", "half");
+    half["expression"] = json!("W0*typo");
+    assert_refused(
+        definition,
+        &["`expression` of parameter 'half' has 'typo'", missing],
+    );
+    // The reader replaces the first one by the second one.
+    for place in [COUPLING, PARAMETER] {
+        let definition = with(place, "ee+complexconjugate(typo)-conj(typo)");
+        assert_refused(definition, &[place[1], "'typo'", missing]);
+    }
+}
+
+/// An earlier model with a parameter of this name gives the symbol a printer. This does not change how
+/// a later file is read.
+#[test]
+fn the_conjugate_does_not_depend_on_an_earlier_model() {
+    Model::register_parameter_display("complexconjugate", None, None, None).unwrap();
+    let model = read(&with(COUPLING, "1𝑖*complexconjugate(ee)")).unwrap();
+    let expected = read(&with(COUPLING, "1𝑖*conj(ee)")).unwrap();
+    let expression = |model: &Model| model.coupling("GC").unwrap().expression.clone();
+    assert_eq!(expression(&model), expression(&expected));
+}
+
+/// Then the file has no function of this name.
+#[test]
+fn a_parameter_can_have_the_name_of_the_conjugate() {
+    // The Standard Model can call the function.
+    let text = definition()
+        .to_string()
+        .replace("complexconjugate(", "conj(");
+    let mut definition: Value = serde_json::from_str(&text).unwrap();
+    push(
+        &mut definition,
+        "parameters",
+        external("complexconjugate", 1.0),
+    );
+    read(&definition).unwrap();
+    entry(&mut definition, "couplings", "GC")["expression"] = json!("1𝑖*complexconjugate(ee)");
+    let error = read(&definition).unwrap_err().to_string();
+    assert!(error.contains("it is declared in another form"), "{error}");
+}
+
 /// Names that are declared or built in, and those of indices. Propagators and form factors can have
 /// any name.
 #[test]

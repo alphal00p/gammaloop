@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
@@ -1183,6 +1184,18 @@ impl Model {
                 }
             })?;
         }
+        // The names of a file of version 2 are checked as they were parsed: at a parameter that is
+        // zero, `1+M*typo` loses one.
+        let is_first_version = definition.schema_version == FIRST_VERSION;
+        let parsed = RefCell::new(Vec::new());
+        let parse = |kind, name: &str, field: &'static str, source: &str| {
+            let expression = parse_expression(kind, name, field, source)?;
+            if !is_first_version {
+                let mut parsed = parsed.borrow_mut();
+                parsed.push((kind, name.to_owned(), field, expression.clone()));
+            }
+            Ok::<_, ModelError>(expression)
+        };
         // Match the UFO importer's standard helper lowering for scalar data.
         // Explicit model functions and customized symbol definitions keep their
         // own semantics; tensor/form-factor expressions are outside this boundary.
@@ -1194,7 +1207,7 @@ impl Model {
         });
         let parse_scalar =
             |kind, name: &str, field: &'static str, source: &str| -> Result<Atom, ModelError> {
-                let expression = parse_expression(kind, name, field, source)?;
+                let expression = parse(kind, name, field, source)?;
                 if declared_conjugate {
                     return Ok(expression);
                 }
@@ -1203,13 +1216,16 @@ impl Model {
                 else {
                     return Ok(expression);
                 };
-                if helper.has_attributes()
-                    || !helper.get_aliases().is_empty()
-                    || !matches!(helper.get_data(), UserData::None)
-                    || !helper.is_exportable()
-                    // Static displays are process-local customisations that
-                    // `is_exportable` deliberately ignores.
-                    || helper.get_display().is_some()
+                // A parameter of this name in an earlier model customizes the symbol too. Version 2
+                // does not depend on that.
+                if is_first_version
+                    && (helper.has_attributes()
+                        || !helper.get_aliases().is_empty()
+                        || !matches!(helper.get_data(), UserData::None)
+                        || !helper.is_exportable()
+                        // Static displays are process-local customisations that
+                        // `is_exportable` deliberately ignores.
+                        || helper.get_display().is_some())
                 {
                     return Ok(expression);
                 }
@@ -1302,7 +1318,7 @@ impl Model {
         // Without that identity, retain the exact zero proof on the parameter.
         let has_zero = indexes.parameters.contains_key("ZERO");
         for parameter in &mut parameters {
-            if definition.schema_version != FIRST_VERSION {
+            if !is_first_version {
                 names::validate_zero(parameter)?;
             }
             if !has_zero
@@ -1379,14 +1395,14 @@ impl Model {
                 Ok(Propagator {
                     name: propagator.name.clone(),
                     particle: indexes.particles[&propagator.particle],
-                    numerator: parse_expression(
+                    numerator: parse(
                         EntityKind::Propagator,
                         &propagator.name,
                         "numerator",
                         &propagator.numerator,
                     )?
                     .replace_multiple(&zero_mass_replacements),
-                    denominator: parse_expression(
+                    denominator: parse(
                         EntityKind::Propagator,
                         &propagator.name,
                         "denominator",
@@ -1403,7 +1419,7 @@ impl Model {
                 Ok(LorentzStructure {
                     name: lorentz.name.clone(),
                     spins: lorentz.spins.clone(),
-                    structure: parse_expression(
+                    structure: parse(
                         EntityKind::LorentzStructure,
                         &lorentz.name,
                         "structure",
@@ -1444,7 +1460,7 @@ impl Model {
                         .color_structures
                         .iter()
                         .map(|expression| {
-                            parse_expression(
+                            parse(
                                 EntityKind::VertexRule,
                                 &vertex.name,
                                 "color_structures",
@@ -1483,7 +1499,7 @@ impl Model {
                         .expression
                         .as_deref()
                         .map(|expression| {
-                            parse_expression(
+                            parse(
                                 EntityKind::ModelFunction,
                                 &function.name,
                                 "expression",
@@ -1505,12 +1521,7 @@ impl Model {
                         .value
                         .as_deref()
                         .map(|value| {
-                            parse_expression(
-                                EntityKind::FormFactor,
-                                &form_factor.name,
-                                "value",
-                                value,
-                            )
+                            parse(EntityKind::FormFactor, &form_factor.name, "value", value)
                         })
                         .transpose()?,
                 })
@@ -1541,7 +1552,7 @@ impl Model {
         model.validate_covariant_cut_multiplets()?;
         model.validate_grassmann_orders()?;
         model.validate_counterterms()?;
-        model.validate_names()?;
+        model.validate_names(&parsed.into_inner())?;
         Ok(model)
     }
 
