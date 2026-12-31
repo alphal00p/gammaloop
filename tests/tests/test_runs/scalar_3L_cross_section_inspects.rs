@@ -475,9 +475,7 @@ helicities = [0]
     // Keep every momentum-dependent probe on the graph element that owns it.
     // Splitting a dot product across its two edges preserves the shared Lorentz
     // contraction while allowing each UV subgraph to retain only its own factor.
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
     for (process_name, integrand_name, numerator) in owned_numerators {
         let (process_id, canonical_integrand_name) = cli.state.find_integrand_ref(
             Some(&ProcessRef::Unqualified((*process_name).to_string())),
@@ -694,9 +692,7 @@ fn run_scalar_3l_cross_section_case_impl(
             .into_iter()
             .filter(|(owner, _)| *owner == edge.0)
             .fold(Atom::one(), |product, (_, factor)| product * factor);
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let original = cooking.uncook(graph.underlying[edge].num.value.expression().as_view());
         let coefficient = (&original / &expected).collect_factors();
         // Check the stored original owner, not just the requested probe label.

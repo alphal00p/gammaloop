@@ -2297,9 +2297,7 @@ fn scalar_three_loop_generator_preserves_the_fixed_acceptance_inventory() -> col
     // Scalar rule legs are interchangeable. Compare the colored physics graph,
     // its local factors, both sides of every initial/physical/threshold cut and its
     // overall coefficient; omit only labels, routing coordinates and UFO slots.
-    let cooking = idenso::CookSettings::indices()
-        .with_mode(idenso::CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
+    let cooking = idenso::CookSettings::indices().with_mode(idenso::CookMode::ReversibleEncoding);
     let key = |graph: &Graph,
                cuts: &[FinalizedCut],
                thresholds: &[FinalizedTopologyThresholdCandidate]| {

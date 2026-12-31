@@ -436,9 +436,7 @@ impl GlobalPrefactor {
         let mut pols = Vec::new();
         // Polarization parameters use the component parser's source index
         // syntax. This observation does not replace either retained tensor.
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let scoped_projector = self.scoped_projector()?;
         let scoped_num = self.scoped_num()?;
         let (left, right) = SymbolicTensor::resolve_private_collisions_between(
@@ -668,9 +666,7 @@ pub trait UnexpandedNumerator: NumeratorState + GetSingleAtom {
 
 impl<E: ExpressionState> GetSingleAtom for SymbolicExpression<E> {
     fn get_single_atom(&self) -> Result<Atom, NumeratorStateError> {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         Ok(cooking.uncook(self.expr.expression().as_view()))
     }
 }
@@ -728,9 +724,7 @@ pub trait ExpressionState:
     fn forget_type(data: SymbolicExpression<Self>) -> PythonState;
 
     fn new(expression: Atom) -> Result<SymbolicExpression<Self>> {
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         Ok(SymbolicExpression::from_tensor(
             SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view())?)?,
         ))

@@ -65,7 +65,7 @@ pub trait NumeratorAtomExt {
     /// outside other functions and inverses. Their definitions and all dependent
     /// energy arguments remain the caller's responsibility; this method never
     /// makes a Taylor-dependent numerator opaque. Dirac reduction preserves the
-    /// caller's existing index and dimension encoding.
+    /// caller's existing index encoding and native slot dimensions.
     fn series_preserving_factors(
         &self,
         variable: Symbol,
@@ -1189,9 +1189,8 @@ impl NumeratorAtomExt for AtomView<'_> {
         .into_iter()
         .any(|head| dependent.contains_symbol(head))
         {
-            let cooking = idenso::CookSettings::indices()
-                .with_mode(idenso::CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking =
+                idenso::CookSettings::indices().with_mode(idenso::CookMode::ReversibleEncoding);
             let cooked = cooking.try_cook(dependent.as_view())?;
             let already_native = cooked == dependent;
             let reduced = idenso::tensor::SymbolicTensor::infer_indexed(cooked)?.simplify_algebra(
@@ -1380,7 +1379,7 @@ mod tests {
         },
     };
     use symbolica::{
-        atom::{Atom, AtomCore},
+        atom::{Atom, AtomCore, AtomView},
         function, parse_lit, symbol,
     };
 
@@ -1395,29 +1394,34 @@ mod tests {
         let variable = Atom::var(t);
         let spectator = parse_lit!((dirac_index_a + dirac_index_b) ^ 7);
         let dimension = parse_lit!(4 - 2 * dirac_index_epsilon);
-        let raw_left = Minkowski {}.to_symbolic([dimension.clone(), Atom::from(Aind::Hedge(7, 1))]);
-        let raw_right = Minkowski {}.to_symbolic([dimension, Atom::from(Aind::Hedge(9, 1))]);
-        let cooking = idenso::CookSettings::indices()
-            .with_mode(idenso::CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        // An untagged function label is not a native index, so reversible
+        // cooking replaces it by an encoded index variable.
+        let label = |hedge: i64| function!(symbol!("dirac_index_series_label"), hedge, 1);
+        let raw_left = Minkowski {}.to_symbolic([dimension.clone(), label(7)]);
+        let raw_right = Minkowski {}.to_symbolic([dimension, label(9)]);
+        let cooking =
+            idenso::CookSettings::indices().with_mode(idenso::CookMode::ReversibleEncoding);
         let native_left = cooking.try_cook(raw_left.as_view()).unwrap();
         let native_right = cooking.try_cook(raw_right.as_view()).unwrap();
-        let symbolica::atom::AtomView::Fun(native_slot) = native_right.as_view() else {
-            panic!("cooked Minkowski slot")
-        };
-        let native_dimension = native_slot.iter().next().unwrap().to_owned();
-        let mixed_left =
-            Minkowski {}.to_symbolic([native_dimension.clone(), Atom::from(Aind::Hedge(7, 1))]);
-        let mixed_right =
-            Minkowski {}.to_symbolic([native_dimension, Atom::from(Aind::Hedge(9, 1))]);
+        for (raw, native) in [(&raw_left, &native_left), (&raw_right, &native_right)] {
+            let (AtomView::Fun(raw_slot), AtomView::Fun(native_slot)) =
+                (raw.as_view(), native.as_view())
+            else {
+                panic!("Minkowski slots")
+            };
+            // The native composite dimension is kept; only the label is encoded.
+            assert_eq!(native_slot.get(0), raw_slot.get(0));
+            assert!(matches!(native_slot.get(1), AtomView::Var(_)));
+            assert_ne!(native_slot.get(1), raw_slot.get(1));
+            assert_eq!(&cooking.uncook(native.as_view()), raw);
+        }
 
         for (left, right, native) in [
             (&raw_left, &raw_right, false),
             (&native_left, &native_right, true),
-            (&native_left, &mixed_right, false),
-            (&mixed_left, &mixed_right, false),
+            (&native_left, &raw_right, false),
         ] {
-            let symbolica::atom::AtomView::Fun(right_slot) = right.as_view() else {
+            let AtomView::Fun(right_slot) = right.as_view() else {
                 panic!("Minkowski slot")
             };
             let compact = Minkowski {}.to_symbolic([right_slot.iter().next().unwrap()]);

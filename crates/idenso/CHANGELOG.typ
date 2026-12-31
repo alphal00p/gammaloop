@@ -7,6 +7,18 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- Representation-dimension cooking is retired: Spenso parses composite
+  (`Dimension::Expr`, such as `Nc^2 - 1`) and slice (`Dimension::Slice`)
+  dimensions natively. `CookSettings::with_representation_payloads`,
+  `CookSettings::dimension_payload`, the `idenso::cooked_dimension_v1_*`
+  encoding, `CookingError::{DimensionRequiresReversibleEncoding,
+  DimensionCallback, UnsupportedDimensionPayload}` and
+  `TensorInferenceError::MappedDimensionEncoding` are removed.
+  `CookSourceFilter::RepresentationPayload` becomes
+  `CookSourceFilter::IndexPayload(filter)`, which cooks only non-native index
+  payloads, and `map_representation_dimensions` reads mapped dimensions natively.
+  The bincode tensor archive format advances from version 4 to version 5, so archives
+  that can hold encoded dimensions are rejected.
 - Unified typed Rust arithmetic across `SymbolicTensor<PartialStructure>` and
   `SymbolicTensor<IndexedStructure>`: all fallible operations borrow their
   operands and return `Result<Self, TensorInferenceError>` under a consistent
