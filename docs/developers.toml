@@ -2413,7 +2413,11 @@ anchor = "pub struct Vakint {"
 # Reviewed 2026-12-30 (pending owner confirmation): Vakint::unexpanded_masters lists the
 # master integrals that a result keeps by name, and VakintTerm::evaluate_integral no longer
 # cuts their coefficients; topologies, backend dispatch and expanded results are unchanged.
-digest = "711184e1a1a53b1d02a01495d9d2859446cd0a54"
+# Reviewed 2026-12-31 (pending owner confirmation):
+# NumericalEvaluationResult::epsilon_coefficients is public and documented. It also refuses
+# an epsilon inside a rational polynomial stored as one number, which its numerical callers
+# refused one step later; topologies, precision and backend contracts are unchanged.
+digest = "5c6c9d8764b421171db682b28420c38f68de848d"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"

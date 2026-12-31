@@ -4251,7 +4251,39 @@ impl fmt::Display for NumericalEvaluationResult {
 }
 
 impl NumericalEvaluationResult {
-    fn epsilon_coefficients(
+    /// The exact coefficients of `input` by their power of `epsilon_symbol`.
+    ///
+    /// Only the powers that occur are given, in no particular order. A coefficient
+    /// is not expanded, so terms can still cancel in it.
+    ///
+    /// # Errors
+    ///
+    /// Fails if `input` is not written as a Laurent polynomial: if `epsilon_symbol` stands
+    /// in a denominator with other terms, in a non-integer power, inside a function or
+    /// inside a rational polynomial that is stored as one number. An infinite or undefined
+    /// number is not refused: it comes back in a coefficient, and the power of ε beside it
+    /// can be lost.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use symbolica::{atom::AtomCore, parse, symbol};
+    /// use vakint::NumericalEvaluationResult;
+    ///
+    /// let split = |value: &str| {
+    ///     let value = parse!(value);
+    ///     NumericalEvaluationResult::epsilon_coefficients(value.as_view(), symbol!("ep"))
+    /// };
+    /// let mut coefficients = split("a/ep + b + a*ep")?;
+    /// coefficients.sort_by_key(|(power, _)| *power);
+    /// assert_eq!(
+    ///     coefficients,
+    ///     [(-1, parse!("a")), (0, parse!("b")), (1, parse!("a"))]
+    /// );
+    /// assert!(split("a/(1 + ep)").is_err());
+    /// # Ok::<(), vakint::VakintError>(())
+    /// ```
+    pub fn epsilon_coefficients(
         input: AtomView,
         epsilon_symbol: Symbol,
     ) -> Result<Vec<(i64, Atom)>, VakintError> {
@@ -4281,7 +4313,8 @@ impl NumericalEvaluationResult {
                         monomial.to_canonical_string(),
                     ))
                 })?;
-                if coefficient.contains_symbol(epsilon_symbol) {
+                // This also looks into a rational polynomial that is stored as one number.
+                if coefficient.get_all_symbols(true).contains(&epsilon_symbol) {
                     return Err(VakintError::EvaluationError(
                         "Laurent coefficient still depends on epsilon".into(),
                     ));
