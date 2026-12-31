@@ -1528,9 +1528,9 @@ fn typed_momenta_outside_the_full_space_are_refused_by_name() {
     let mut accepted = Vec::new();
     for (numerator, projector, momentum) in [
         (
-            "spenso::dot(Q(3,spenso::mink(spenso::slice(dim,0,4))),Q(3,spenso::mink(spenso::slice(dim,0,4))))",
+            "spenso::dot(Q(3,spenso::mink(3)),Q(3,spenso::mink(3)))",
             "1",
-            "loop momentum vakint::k(0,spenso::mink(spenso::slice(gammalooprs::dim,0,4)))",
+            "loop momentum vakint::k(0,spenso::mink(3))",
         ),
         (
             "Q(3,spenso::mink(3,x))*Q(3,spenso::mink(3,x))",

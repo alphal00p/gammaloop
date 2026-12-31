@@ -1755,14 +1755,15 @@ impl Integrated<'_> {
 
     /// Refuse a momentum whose Lorentz space the tensor reduction would lose.
     ///
-    /// Vakint projects in `d` dimensions and reads every slot of `numerator`,
-    /// written in its own notation, as a full one. The square of a loop momentum
-    /// in `mink(slice(d, 0, 4))` would come back as `k^2` instead of `4/d k^2`.
-    /// [`LorentzCtx::embed_loop_momenta`] writes such a vector through its full
-    /// components. External momenta outside `mink(d)` are refused too, compact or
-    /// indexed, because the tensor reduction expands dots and replaces every
-    /// slot's space with `d`. A bare index, as in `k(0, 1)`, belongs to Vakint and
-    /// has no space to lose.
+    /// Vakint projects in `d` dimensions and reads a slot of `numerator`, written
+    /// in its own notation, as a full one even in `mink(3)`. The square of a loop
+    /// momentum there would come back as `k^2` instead of `3/d k^2`. A momentum in
+    /// a slice of `d` is also refused; [`LorentzCtx::embed_loop_momenta`] has
+    /// written those of the BMHV scheme through full components before. External
+    /// momenta outside `mink(d)` are refused too, compact or indexed, because the
+    /// tensor reduction expands dots and replaces a space such as `mink(3)` with
+    /// `mink(d)`. A bare index, as in `k(0, 1)`, belongs to Vakint and has no space
+    /// to lose.
     ///
     /// # Errors
     ///

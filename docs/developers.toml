@@ -1200,7 +1200,7 @@ end_anchor = "\n#[debug_instrument]\npub(crate) fn to_vakint_integrand<"
 # refuses a loop or external momentum outside mink(dim) at the hand-over to
 # Vakint, after the BMHV embedding. The check leaves accepted expressions
 # unchanged in all four Lorentz schemes.
-digest = "b292c0ace51ffc3cad0811db346006b225cbe8e5"
+digest = "901dfba86f20a0c84101464569e9653e38d08874"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
