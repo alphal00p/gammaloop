@@ -17,6 +17,7 @@ use color_eyre::Result;
 use colored::Colorize;
 use gammalooprs::settings::RuntimeSettings;
 use idenso::tensor::SymbolicTensor;
+use linnet::half_edge::subgraph::SubSetLike;
 use spenso::structure::IndexedStructure;
 use symbolica::atom::{Atom, AtomCore};
 use tracing::{info, warn};
@@ -106,19 +107,26 @@ impl Evaluate {
 
         for graph_term in amplitude.graphs.iter() {
             let g = &graph_term.graph;
+            // A dummy line carries no momentum: it is no propagator and connects nothing.
+            let lines = g.no_dummy();
             if self.number_of_terms_in_epsilon_expansion.is_none() {
-                true_settings.number_of_terms_in_epsilon_expansion =
-                    g.n_loops(&g.no_dummy()) as i64 + 1;
+                true_settings.number_of_terms_in_epsilon_expansion = g.n_loops(&lines) as i64 + 1;
             }
             let mut complete_evaluation_for_this_graph =
                 SymbolicTensor::infer_indexed(Atom::one())?;
-            if g.n_externals() != 0 {
+            if !g.internal_crown(&lines).is_empty() {
                 return Err(color_eyre::eyre::eyre!(
                     "Graph named: {} has external legs. Analytical evaluation in gammaloop only supports vacuum graphs.",
                     graph_term.graph.name
                 ));
             }
-            let connected_components = g.connected_components(&g.full_filter());
+            let connected_components = g.connected_components(&lines);
+            if connected_components.is_empty() {
+                return Err(color_eyre::eyre::eyre!(
+                    "Graph named: {} has no line to integrate over.",
+                    graph_term.graph.name
+                ));
+            }
             if connected_components.len() > 1 && !g.global_prefactor.num.expression().is_one() {
                 warn!(
                     "Graph named: {} has more than one ({}) connected components and its expression contains a global numerator ({}), which will only be applied to the first connected component. Make sure this is intended.",
@@ -465,6 +473,225 @@ mod tests {
             "{error:#}"
         );
         Ok(())
+    }
+
+    const RING: &str = "a -> b [id=0 lmb_id=0]; b -> a [id=1];";
+    const RINGS: &str =
+        "a -> b [id=0 lmb_id=0]; b -> a [id=1]; c -> d [id=2 lmb_id=1]; d -> c [id=3];";
+
+    /// `RINGS` with `num` on the line 0 or 2.
+    fn rings_with(num: &str, line: usize) -> String {
+        RINGS.replacen(
+            &format!("[id={line} "),
+            &format!("[id={line} num=\"{num}\" "),
+            1,
+        )
+    }
+
+    #[test]
+    fn evaluate_does_not_integrate_over_dummy_lines() -> color_eyre::Result<()> {
+        // One line twice around a loop gives, in MSbar and with the logarithm l of m^2/mu_r^2,
+        // i/(16 pi^2) exp(eps gamma) Gamma(eps) exp(-eps l), here to the order that the number of
+        // loops asks for. The momentum squared of the line in the numerator adds the factor
+        // m^2 (2-eps)/(1-eps), by integration by parts.
+        let one = series("1i/(16*pi^2)*(1/eps-log(2))");
+        let ring = "1i/(16*pi^2)*(1/eps-log(2)+eps*(log(2)^2/2+pi^2/12))";
+        let two = series(&format!("({ring})^2"));
+        let squared = series("1i/(16*pi^2)*(2/eps-2*log(2)+1)");
+        let two_squared = series(&format!(
+            "{ring}*1i/(16*pi^2)*(2/eps-2*log(2)+1+eps*(log(2)^2-log(2)+1+pi^2/6))"
+        ));
+        // The same with the mass 2 in the ring c-d, whose momentum is squared.
+        let two_masses = series(&format!(
+            "{ring}*4i/(16*pi^2)*(2/eps-2*log(8)+1+eps*(log(8)^2-log(8)+1+pi^2/6))"
+        ));
+
+        let q = |line| squared_momentum("Q", line);
+        let on_line = |line: usize, momentum: usize| {
+            RING.replacen(
+                &format!("[id={line}"),
+                &format!("[id={line} num=\"{}\"", q(momentum)),
+                1,
+            )
+        };
+        let masses = |head| {
+            rings_with(&squared_momentum(head, if head == "K" { 1 } else { 2 }), 2)
+                .replace("[id=2 ", "[id=2 particle=scalar_2 ")
+                .replace("[id=3]", "[id=3 particle=scalar_2]")
+        };
+        for (graph, factor, value) in [
+            (RING.to_owned(), 1, &one),
+            (RINGS.to_owned(), 1, &two),
+            // A line between two vertices of the loop, one that begins and ends at the same vertex,
+            // and one with a numerator of its own, which counts.
+            (format!("{RING} a -> b [id=2 is_dummy=true];"), 1, &one),
+            (format!("{RING} a -> a [id=2 is_dummy=true];"), 1, &one),
+            (format!("{RING} a -> b [id=2 is_dummy=true num=3];"), 3, &one),
+            (
+                format!("{RING} c [num=5]; a -> c [id=2 is_dummy=true num=3];"),
+                15,
+                &one,
+            ),
+            // Several that close cycles among themselves.
+            (
+                format!("{RING} a -> a [id=2 is_dummy=true]; a -> a [id=3 is_dummy=true]; a -> b [id=4 is_dummy=true]; b -> a [id=5 is_dummy=true];"),
+                1,
+                &one,
+            ),
+            // One without a second vertex, which is no external leg.
+            (
+                format!("{RING} ext [style=invis]; ext -> a [id=2 is_dummy=true];"),
+                1,
+                &one,
+            ),
+            (
+                format!("{RINGS} e [num=5]; ext [style=invis]; ext -> e [id=4 is_dummy=true];"),
+                5,
+                &two,
+            ),
+            // Its momentum is zero too.
+            (
+                format!("{RING} a [num=\"{}\"]; ext [style=invis]; ext -> a [id=2 is_dummy=true];", q(2)),
+                0,
+                &one,
+            ),
+            (
+                format!("{RING} a [num=\"1+{}\"]; ext [style=invis]; ext -> a [id=2 is_dummy=true];", q(2)),
+                1,
+                &one,
+            ),
+            (
+                "a -> b [id=0 lmb_id=0]; b -> a [id=1 num=\"Q(1,spenso::mink(4,11))\"]; a -> b [id=2 is_dummy=true num=\"Q(0,spenso::mink(4,11))\"];".to_owned(),
+                1,
+                &squared,
+            ),
+            // The momentum of each line is the loop momentum alone, without one of the dummy line,
+            // whose own momentum is zero.
+            (
+                format!("{} a -> b [id=2 is_dummy=true];", on_line(0, 0)),
+                1,
+                &squared,
+            ),
+            (
+                format!("{} a -> b [id=2 is_dummy=true];", on_line(1, 1)),
+                1,
+                &squared,
+            ),
+            (
+                format!("{RING} a -> b [id=2 is_dummy=true num=\"{}\"];", q(2)),
+                0,
+                &one,
+            ),
+            (
+                format!("{RINGS} a -> c [id=4 is_dummy=true num=\"{}\"];", q(4)),
+                0,
+                &two,
+            ),
+            // Two loops joined by a dummy line only are two components. Each factor counts once, also
+            // that of a vertex which only the dummy line joins to another component, or to none.
+            (format!("{RINGS} a -> c [id=4 is_dummy=true];"), 1, &two),
+            (
+                format!("{RINGS} c [num=5]; a -> c [id=4 is_dummy=true num=3];"),
+                15,
+                &two,
+            ),
+            (format!("{RINGS} c -> d [id=4 is_dummy=true num=3];"), 3, &two),
+            (
+                format!("{RINGS} e [num=5]; e -> e [id=4 is_dummy=true num=3];"),
+                15,
+                &two,
+            ),
+            (
+                format!("{RINGS} num=7; c -> d [id=4 is_dummy=true num=3];"),
+                21,
+                &two,
+            ),
+            // A momentum in a numerator of its own component. The graph and its dummy lines are
+            // evaluated with the first one.
+            (rings_with(&q(2), 2), 1, &two_squared),
+            (
+                format!("{} a -> c [id=4 is_dummy=true];", rings_with(&q(2), 2)),
+                1,
+                &two_squared,
+            ),
+            (masses("Q"), 1, &two_masses),
+            (masses("K"), 1, &two_masses),
+            (
+                format!("{RINGS} c -> d [id=4 is_dummy=true num=\"{}\"];", q(0)),
+                1,
+                &two_squared,
+            ),
+            (format!("{RINGS} num=\"{}\";", q(0)), 1, &two_squared),
+            // A vertex without any line, whose factor belongs to the graph.
+            (format!("{RING} e [num=5];"), 5, &one),
+            (format!("{RINGS} e;"), 1, &two),
+            (format!("{RINGS} num=5; e;"), 5, &two),
+        ] {
+            let found = vacuum_value(&graph)?;
+            assert!(
+                (&found - value * Atom::num(factor)).expand().is_zero(),
+                "{graph}: {found}, not {factor} times {value}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn evaluate_refuses_factors_without_a_component() {
+        let q = |line| squared_momentum("Q", line);
+        let spatial = |line, other| {
+            format!("spenso::dot(Q3({line},spenso::mink(4)),Q({other},spenso::mink(4)))")
+        };
+        let line_2 = "contains the momentum of line 2, which belongs to another one";
+        for (graph, message) in [
+            (
+                "a -> b [id=0 is_dummy=true]; b -> a [id=1 is_dummy=true];".to_owned(),
+                "has no line to integrate over",
+            ),
+            (
+                format!("{RING} ext [style=invis]; ext -> a [id=2];"),
+                "has external legs",
+            ),
+            // The momentum of the second loop in a factor that is evaluated with the first one.
+            (rings_with(&q(2), 0), line_2),
+            (
+                format!("{} a -> c [id=4 is_dummy=true];", rings_with(&q(2), 0)),
+                line_2,
+            ),
+            (rings_with(&squared_momentum("K", 1), 0), line_2),
+            (
+                rings_with(&spatial(2, 0), 0).replace("[id=2 ", &format!("[id=2 num=\"{}\" ", spatial(0, 2))),
+                line_2,
+            ),
+            (format!("{RINGS} a [num=\"{}\"];", q(2)), line_2),
+            (format!("{RINGS} num=\"{}\";", q(2)), line_2),
+            (
+                format!("{RINGS} num=\"{}+{}\";", q(0), q(2)),
+                line_2,
+            ),
+            (
+                format!("{RINGS} c -> d [id=4 is_dummy=true num=\"Q(2,spenso::mink(4,1))*Q(3,spenso::mink(4,1))\"];"),
+                line_2,
+            ),
+            (
+                rings_with(&squared_momentum("K", 0), 2),
+                "contains the momentum of line 0, which belongs to another one",
+            ),
+            (
+                format!("{RINGS} e [num=5];"),
+                "a vertex without any line has a numerator",
+            ),
+            (
+                format!("{RINGS} e [num=5]; a -> c [id=4 is_dummy=true];"),
+                "a vertex without any line has a numerator",
+            ),
+        ] {
+            let error = match vacuum_value(&graph) {
+                Ok(value) => panic!("{graph}: {value} instead of a refusal"),
+                Err(error) => format!("{error:#}"),
+            };
+            assert!(error.contains(message), "{graph}: {error}");
+        }
     }
 
     #[test]
