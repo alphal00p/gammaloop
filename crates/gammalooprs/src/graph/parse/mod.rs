@@ -229,6 +229,7 @@ impl Graph {
                 diagram.name().unwrap_or("<unnamed>")
             )
         })?;
+        diagram.refuse_split_indices("a GammaLoop graph", None)?;
 
         parsed.validate_feynkit_frame(diagram)?;
         let model = diagram.model();
@@ -623,9 +624,7 @@ impl Graph {
         open: impl Fn(&Atom) -> bool,
     ) -> Result<()> {
         // Tensor structures keep their indices encoded; compare their source spelling.
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
         let dangling = full_numerator
             .structure()
             .logical_slots()

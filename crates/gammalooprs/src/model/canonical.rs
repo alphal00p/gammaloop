@@ -1102,6 +1102,28 @@ mod tests {
     use spenso::structure::TensorStructure;
     use spenso::tensors::data::HasTensorData;
 
+    /// Graphs keep a coupling as a parameter with one value, so nothing expands a definition with
+    /// barred or hatted momenta after a graph is checked for them. The model has no value for it.
+    #[test]
+    fn couplings_defined_through_momenta_have_no_value() {
+        let json = include_str!("../../../feynkit-model/tests/fixtures/sm.json");
+        let coupling = r#""expression": "1𝑖*UFO::{}::G","#;
+        assert_eq!(json.matches(coupling).count(), 1);
+        Model::from_json(json)
+            .unwrap()
+            .recompute_dependents()
+            .unwrap();
+        for dimension in ["4", "spenso::slice(gammalooprs::dim,0,4)"] {
+            let momentum = format!("gammalooprs::Q(0,spenso::mink({dimension}))");
+            let split = json.replace(
+                coupling,
+                &format!(r#""expression": "spenso::dot({momentum},{momentum})","#),
+            );
+            let mut model = Model::from_json(&split).unwrap();
+            assert!(model.recompute_dependents().is_err(), "{dimension}");
+        }
+    }
+
     #[test]
     fn runtime_color_ports_match_shared_completeness_for_both_flows() {
         let model = Model::from_json(include_str!(

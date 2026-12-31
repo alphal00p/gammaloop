@@ -102,6 +102,7 @@ use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::abstract_index::AbstractIndexError;
+use spenso::structure::dimension::DIMENSION_SYMBOLS;
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{Minkowski, RepName};
 use spenso::structure::slot::SlotError;
@@ -757,6 +758,13 @@ pub enum DiagramError {
     TensorComposition(#[from] TensorCompositionError),
     #[error("cannot replace the numerator of a diagram without an interaction vertex")]
     MissingNumeratorAnchor,
+    /// See [`FeynmanDiagram::refuse_split_indices`].
+    #[error("{step} has no value for the split dimension in {place} of diagram '{diagram}'")]
+    SplitIndices {
+        diagram: String,
+        place: String,
+        step: &'static str,
+    },
     #[error("diagram invariant failed while {operation}: {message}")]
     Invariant {
         operation: &'static str,
@@ -881,6 +889,16 @@ struct DiagramEdgeSerde {
     num_interface: Option<Vec<String>>,
     source_slot: VertexSlot,
     target_slot: VertexSlot,
+}
+
+/// A factor beside the numerators of a diagram that a step may not read; see
+/// [`FeynmanDiagram::refuse_split_indices`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagramFactor {
+    /// The external-state projector.
+    Projector,
+    /// The overall factor.
+    Overall,
 }
 
 /// A derived aggregate is computed only at an explicit expression boundary.
@@ -1238,6 +1256,131 @@ impl FeynmanDiagram {
     /// External-state projector applied to the generated numerator.
     pub fn projector(&self) -> &SymbolicTensor<PartialStructure> {
         &self.projector
+    }
+
+    /// Refuse the diagram for `step` if a stored numerator or the overall factor has a slot in a
+    /// subspace of its dimension, such as `mink(slice(dim, 4, dim - 4), i)`.
+    ///
+    /// Diagrams store, export and simplify numerators with barred and hatted indices, which stand
+    /// for the first four and for the other Lorentz components. A step that gives every Lorentz
+    /// index the same number of components has no value for them and calls this function first.
+    /// It leaves out the factor `unread` that the step does not read or keeps as a weight.
+    ///
+    /// ```
+    /// # use feynkit_graph::{DiagramError, DiagramFactor, FeynmanDiagram, NumeratorInterface};
+    /// # use feynkit_model::Model;
+    /// # use symbolica::parse;
+    /// # fn main() -> Result<(), DiagramError> {
+    /// let diagram = FeynmanDiagram::from_dot(
+    ///     Model::phi3(),
+    ///     "digraph { ext [style=invis]; ext -> a [particle=phi]; a -> b [particle=phi]; \
+    ///      b -> a [particle=phi]; b -> ext [particle=phi]; }",
+    /// )?;
+    /// diagram.refuse_split_indices("my step", None)?;
+    /// let metric = parse!("spenso::g(spenso::mink(spenso::slice(8,0,4),1),spenso::mink(spenso::slice(8,0,4),2))");
+    /// let split = diagram.with_projector(NumeratorInterface::admit(metric, None)?);
+    /// assert!(split.refuse_split_indices("my step", None).is_err());
+    /// split.refuse_split_indices("my step", Some(DiagramFactor::Projector))?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// [`DiagramError::SplitIndices`] names the first such expression and `step`.
+    pub fn refuse_split_indices(
+        &self,
+        step: &'static str,
+        unread: Option<DiagramFactor>,
+    ) -> Result<(), DiagramError> {
+        let split = |numerator: &SymbolicTensor<PartialStructure>| {
+            NumeratorInterface::has_slice(numerator, |_| true)
+        };
+        let refuse = |place: String| Err(self.split_indices(place, step));
+        for (_, vertex) in self.vertices() {
+            if split(&vertex.numerator)? {
+                let rule = match vertex.interaction {
+                    Some(rule) => {
+                        format!(" with rule '{}'", self.model.vertex_rule_by_id(rule)?.name)
+                    }
+                    None => String::new(),
+                };
+                return refuse(format!("the numerator of vertex '{}'{rule}", vertex.name));
+            }
+        }
+        for (id, _, edge) in self.edges() {
+            if split(&edge.numerator)? {
+                return refuse(format!("the numerator of edge {}", id.0));
+            }
+        }
+        if split(&self.numerator_prefactor)? {
+            return refuse("the numerator prefactor".to_owned());
+        }
+        if let DiagramNumerator::Explicit(numerator) = &self.numerator
+            && split(numerator)?
+        {
+            return refuse("the aggregate numerator".to_owned());
+        }
+        if unread != Some(DiagramFactor::Projector) && split(&self.projector)? {
+            return refuse("the projector".to_owned());
+        }
+        if unread != Some(DiagramFactor::Overall) {
+            let factor = expressions::evaluate_overall_factor(self.overall_factor.as_view());
+            // A factor without a slice need not be a tensor expression.
+            if factor.contains_symbol(DIMENSION_SYMBOLS.slice)
+                && split(&SymbolicTensor::infer(factor)?)?
+            {
+                return refuse("the overall factor".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuse the diagram for `step` if `expanded`, a product of its factors with the couplings of
+    /// the model written out, has a slot in a subspace of its dimension.
+    ///
+    /// Stored numerators name their couplings, so [`Self::refuse_split_indices`] does not see a
+    /// scalar product of barred or hatted momenta in the definition of one. A step that expands
+    /// couplings calls this function afterwards.
+    ///
+    /// ```
+    /// # use feynkit_graph::{DiagramError, FeynmanDiagram, NumeratorInterface};
+    /// # use feynkit_model::Model;
+    /// # use symbolica::parse;
+    /// # fn main() -> Result<(), DiagramError> {
+    /// # let diagram = FeynmanDiagram::from_dot(
+    /// #     Model::phi3(),
+    /// #     "digraph { ext [style=invis]; ext -> a [particle=phi]; a -> b [particle=phi]; \
+    /// #      b -> a [particle=phi]; b -> ext [particle=phi]; }",
+    /// # )?;
+    /// let numerator = diagram.numerator()?;
+    /// let expanded = diagram.model().expand_couplings(numerator.expression());
+    /// let expanded = numerator.with_checked_expression(expanded)?;
+    /// diagram.refuse_split_couplings(&expanded, "my step")?;
+    /// let momentum = "gammalooprs::Q(0,spenso::mink(spenso::slice(8,0,4)))";
+    /// let square = parse!(format!("spenso::dot({momentum},{momentum})"));
+    /// let split = NumeratorInterface::admit(square, None)?;
+    /// assert!(diagram.refuse_split_couplings(&split, "my step").is_err());
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// [`DiagramError::SplitIndices`] names `step`.
+    pub fn refuse_split_couplings(
+        &self,
+        expanded: &SymbolicTensor<PartialStructure>,
+        step: &'static str,
+    ) -> Result<(), DiagramError> {
+        if NumeratorInterface::has_slice(expanded, |_| true)? {
+            return Err(self.split_indices("the expanded couplings".to_owned(), step));
+        }
+        Ok(())
+    }
+
+    fn split_indices(&self, place: String, step: &'static str) -> DiagramError {
+        DiagramError::SplitIndices {
+            diagram: self.name().unwrap_or("<unnamed>").to_owned(),
+            place,
+            step,
+        }
     }
 
     /// The routing selected during diagram finalization.
@@ -3861,7 +4004,8 @@ mod tests {
     use feynkit_kinematics::SignOrZero;
     use feynkit_kinematics::symbols as kinematics_symbols;
     use feynkit_model::{ComplexValue, ParameterCard};
-    use idenso::representations::ColorFundamental;
+    use idenso::color_cas;
+    use idenso::representations::{ColorAdjoint, ColorFundamental};
     use idenso::tensor::SymbolicNetParse;
     use linnet::half_edge::remap::HedgeRemap;
     use linnet::half_edge::subgraph::{InternalSubGraph, ModifySubSet};
@@ -3869,8 +4013,10 @@ mod tests {
     use serde_json::json;
     use spenso::network::library::symbolic::ETS;
     use spenso::network::parsing::ParseSettings as TensorParseSettings;
+    use spenso::network::tags::SPENSO_TAG;
     use spenso::structure::abstract_index::AbstractIndex;
-    use spenso::structure::representation::Euclidean;
+    use spenso::structure::dimension::Dimension;
+    use spenso::structure::representation::{Euclidean, Representation};
     use spenso::{mink, tensor_symbol};
     use std::iter;
     use std::slice;
@@ -6155,6 +6301,111 @@ mod tests {
         );
         let from_dot = FeynmanDiagram::from_dot(diagram.model_arc(), &dot).unwrap();
         assert_eq!(from_dot.to_json().unwrap(), json);
+    }
+
+    /// Numerators with barred and hatted indices are stored as they are, and a step without
+    /// a value for them is told where they stand.
+    #[test]
+    fn split_indices_round_trip_and_are_found_in_every_numerator() {
+        let dimension = Dimension::from(symbols::dimension());
+        let hat_dimension = symbol!("split_indices_test::dim_hat");
+        let [bar, hat] = [dimension.slice(0, 4), dimension.slice(4, hat_dimension)]
+            .map(|subspace| Minkowski {}.new_rep(subspace.unwrap()));
+        let momentum = kinematics_symbols::momentum();
+        let split = |space: Representation<Minkowski>| {
+            let slot = space.to_symbolic([Atom::num(1)]);
+            momentum.call((0, slot.clone())) * momentum.call((1, slot))
+        };
+        let numerator = split(bar) + split(hat) * 2;
+        let numerator = NumeratorInterface::admit(numerator, None).unwrap();
+        // A zero whose only trace of the hatted space is its declared port.
+        let port = hat.to_symbolic([Atom::num(1)]);
+        let zero = NumeratorInterface::admit(Atom::Zero, Some(NumeratorInterface(vec![port])));
+        let zero = zero.unwrap();
+        let diagram = one_loop();
+        diagram.refuse_split_indices("a test", None).unwrap();
+        // A slice that is the argument of a scalar is no index, but a slot in one is.
+        let label = symbol!("slice_label"; Scalar);
+        let subspace = Dimension::Concrete(8).slice(1, 2).unwrap();
+        let scalar = |value| NumeratorInterface::admit(value, None).unwrap();
+        let labelled = diagram.clone();
+        let labelled = labelled.with_projector(scalar(function!(label, subspace.to_symbolic())));
+        labelled.refuse_split_indices("a test", None).unwrap();
+        let label = scalar(function!(label, hat.to_symbolic([Atom::num(1)])));
+        let subspace = ColorAdjoint {}.new_rep(subspace).to_symbolic([]);
+        let casimir = scalar(color_cas!(2, subspace));
+        let hatted = |edge: i64| momentum.call((edge, hat.to_symbolic([])));
+        let product = scalar(function!(SPENSO_TAG.dot, hatted(0), hatted(1)));
+        let (vertex, _) = diagram.vertices().nth(1).unwrap();
+        let (edge, ..) = (diagram.edges())
+            .find(|(_, _, edge)| edge.external.is_none())
+            .unwrap();
+        let shared = || Arc::new(numerator.clone());
+        let on_vertex = diagram
+            .clone()
+            .with_numerator_fragments([(vertex, shared())], []);
+        let on_edge = diagram
+            .clone()
+            .with_numerator_fragments([], [(edge, shared())]);
+        for (place, split) in [
+            (
+                "the numerator of vertex 'v1' with rule 'V_1'",
+                on_vertex.unwrap(),
+            ),
+            (
+                &*format!("the numerator of edge {}", edge.0),
+                on_edge.unwrap(),
+            ),
+            (
+                "the numerator prefactor",
+                diagram.clone().with_numerator_prefactor(numerator.clone()),
+            ),
+            (
+                "the projector",
+                diagram.clone().with_projector(numerator.clone()),
+            ),
+            ("the projector", diagram.clone().with_projector(zero)),
+            ("the projector", diagram.clone().with_projector(label)),
+            ("the projector", diagram.clone().with_projector(casimir)),
+            (
+                "the numerator prefactor",
+                diagram.clone().with_numerator_prefactor(product),
+            ),
+            (
+                "the overall factor",
+                (diagram.clone()).with_overall_factor(split(hat)),
+            ),
+        ] {
+            let json = split.to_json().unwrap();
+            let dot = split.to_dot().unwrap();
+            for restored in [
+                FeynmanDiagram::from_json(split.model_arc(), &json).unwrap(),
+                FeynmanDiagram::from_dot(split.model_arc(), &dot).unwrap(),
+            ] {
+                assert_eq!(restored.to_json().unwrap(), json);
+                assert_eq!(
+                    restored
+                        .refuse_split_indices("a test", None)
+                        .unwrap_err()
+                        .to_string(),
+                    format!(
+                        "a test has no value for the split dimension in {place} of diagram 'bubble'"
+                    )
+                );
+                // A step that does not read this factor takes the diagram.
+                for (unread, name) in [
+                    (DiagramFactor::Projector, "the projector"),
+                    (DiagramFactor::Overall, "the overall factor"),
+                ] {
+                    let outcome = restored.refuse_split_indices("a test", Some(unread));
+                    assert_eq!(outcome.is_ok(), place == name, "{place}: {unread:?}");
+                }
+            }
+        }
+        let mut explicit = diagram;
+        explicit.numerator = DiagramNumerator::Explicit(numerator);
+        let error = explicit.refuse_split_indices("a test", None).unwrap_err();
+        assert!(error.to_string().contains("in the aggregate numerator of"));
     }
 
     #[test]

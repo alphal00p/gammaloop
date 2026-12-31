@@ -33,7 +33,9 @@ pub(super) const TENSOR_ARCHIVE_MAGIC: [u8; 8] = [0xd9, b'I', b'D', b'E', b'N', 
 /// indices (`AbstractIndex::Scoped`), and factored branch occurrence counts.
 /// Version 4 removes the persisted occurrence history: a tensor's live
 /// payload and public interface are its only index metadata.
-pub(super) const TENSOR_ARCHIVE_VERSION: u8 = 4;
+/// Version 5 retires the `idenso::cooked_dimension_v1_*` encoding: composite and
+/// slice slot dimensions are native (`Dimension::Expr`, `Dimension::Slice`).
+pub(super) const TENSOR_ARCHIVE_VERSION: u8 = 5;
 
 /// Public Symbolica stream fragments. Payload bytes occur once in the archive;
 /// every fact refers to the exact borrowed subtree bytes written by Symbolica.
@@ -1254,10 +1256,11 @@ mod tests {
 
     #[test]
     fn tensor_archive_rejects_unknown_version_before_atom_decode() {
-        // Version 4 removes the occurrence history which version 3 stored
-        // after its interface; no earlier layout decodes.
-        assert_eq!(TENSOR_ARCHIVE_VERSION, 4);
-        for version in [1, 2, 3, TENSOR_ARCHIVE_VERSION + 1] {
+        // Version 4 removed the occurrence history which version 3 stored after
+        // its interface, and version 5 retires cooked slot dimensions, which would
+        // decode as opaque symbols; no earlier version decodes.
+        assert_eq!(TENSOR_ARCHIVE_VERSION, 5);
+        for version in [1, 2, 3, 4, TENSOR_ARCHIVE_VERSION + 1] {
             let bytes = bincode::encode_to_vec((TENSOR_ARCHIVE_MAGIC, version), config::standard())
                 .unwrap();
             let error = bincode::decode_from_slice_with_context::<
@@ -1275,7 +1278,7 @@ mod tests {
                 panic!("version {version} must be rejected by its tag: {error:?}");
             };
             assert_eq!(type_name, "symbolic tensor archive version");
-            assert_eq!(allowed, &AllowedEnumVariants::Allowed(&[4]));
+            assert_eq!(allowed, &AllowedEnumVariants::Allowed(&[5]));
             assert_eq!(found, u32::from(version));
         }
     }

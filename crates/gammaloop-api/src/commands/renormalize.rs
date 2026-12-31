@@ -117,9 +117,7 @@ impl Renormalize {
         for (index, graph_term) in amplitude.graphs.iter_mut().enumerate() {
             let part = graph_term.renormalization_part(&state.model, &settings)?;
 
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
+            let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
             let simplified = part
                 .cooked_tensor()?
                 .simplify_algebra(&idenso::tensor::AlgebraSettings {
