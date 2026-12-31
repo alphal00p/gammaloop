@@ -323,8 +323,9 @@ updates both the denominator and the model numerator, or as
 `chain(bis(4,sink(1)),bis(4,source(1)),gamma(in,out,Q(eid,mink(4))))`): an
 explicit `num` replaces only the numerator, so the denominator needs the `mass`
 too.
-Bare scalar names resolve `dim` (`gammalooprs::dim`), `Nc`
-(`spenso::Nc`), and parameters or couplings of the loaded model unless shadowed
+Bare scalar names resolve `dim` (`gammalooprs::dim`), `dim_hat`
+(`gammalooprs::dim_hat`), `Nc` (`spenso::Nc`), and
+parameters or couplings of the loaded model unless shadowed
 by a graph-local `params` declaration or an edge-local `eid`, `source`, or
 `sink`. An explicit namespace such as `example::GC_11` or `UFO::MT` always
 selects that exact symbol. CLI generation prefactors and projectors resolve the
