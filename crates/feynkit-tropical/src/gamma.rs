@@ -1,6 +1,5 @@
 use std::ops::Range;
 
-use statrs::consts::EULER_MASCHERONI;
 use statrs::function::gamma::{gamma, gamma_lr, gamma_ur};
 use thiserror::Error;
 
@@ -25,21 +24,38 @@ const MAX_RELATIVE_ERROR: f64 = 1.0e-12;
 /// for infinite arguments and treat arguments below about 1e-15 as zero.
 const BINARY64_QUANTILES: Range<f64> = 1.0e-14..f64::INFINITY;
 
-/// Largest shape for which [`leading_quantile`] is used. Larger shapes do not amplify rounding
-/// errors much.
-const MAX_LEADING_SHAPE: f64 = 1.0 / 64.0;
+/// One minus the Euler-Mascheroni constant.
+const ONE_MINUS_EULER_MASCHERONI: f64 = 0.422_784_335_098_467_13;
 
-/// Coefficients `(-1)^k zeta(k) / k` of the Taylor series of `ln(gamma(1 + a))` for `k` from 2 to 8.
-/// The coefficient of `a` is minus [`EULER_MASCHERONI`]. At [`MAX_LEADING_SHAPE`], the remainder is
-/// less than `1e-15 a`.
-const LN_GAMMA_COEFFICIENTS: [f64; 7] = [
-    0.822_467_033_424_113_2,
-    -0.400_685_634_386_531_43,
-    0.270_580_808_427_784_54,
-    -0.207_385_551_028_673_98,
-    0.169_557_176_997_408_2,
-    -0.144_049_896_768_846_1,
-    0.125_509_669_524_743_04,
+/// Coefficients `(-1)^k (zeta(k) - 1) / k` of `z^k` in the Taylor series of `ln(gamma(2 + z))` for
+/// `k` from 2 to 26. The coefficient of `z` is [`ONE_MINUS_EULER_MASCHERONI`]. The remainder is less
+/// than `1e-17 |z|` for `|z| <= 1/2`.
+const LN_GAMMA_COEFFICIENTS: [f64; 25] = [
+    0.322_467_033_424_113_2,
+    -0.067_352_301_053_198_1,
+    0.020_580_808_427_784_546,
+    -0.007_385_551_028_673_986,
+    0.002_890_510_330_741_523_4,
+    -0.001_192_753_911_703_261,
+    0.000_509_669_524_743_042_5,
+    -0.000_223_154_758_453_579_39,
+    9.945_751_278_180_853e-5,
+    -4.492_623_673_813_314e-5,
+    2.050_721_277_567_069e-5,
+    -9.439_488_275_268_397e-6,
+    4.374_866_789_907_488e-6,
+    -2.039_215_753_801_366e-6,
+    9.551_412_130_407_42e-7,
+    -4.492_469_198_764_566e-7,
+    2.120_718_480_555_466_5e-7,
+    -1.004_322_482_396_809_9e-7,
+    4.769_810_169_363_980_4e-8,
+    -2.271_109_460_894_316_4e-8,
+    1.083_865_921_489_695_5e-8,
+    -5.183_475_041_970_047e-9,
+    2.483_674_543_802_478_5e-9,
+    -1.192_140_140_586_091_2e-9,
+    5.731_367_241_678_862e-10,
 ];
 
 /// Compute the inverse lower gamma function. Used to sample from the gamma distribution by the inverse CDF method.
@@ -48,12 +64,13 @@ const LN_GAMMA_COEFFICIENTS: [f64; 7] = [
 /// for `a > 0` and `p` strictly between zero and one. The result has the precision of `T` and is
 /// positive and finite.
 ///
-/// Binary64 has closed forms for `a = 1` and for tiny quantiles of small `a`. Otherwise, a
-/// binary64 iteration first takes at most `max_n_iter` steps. It converges once its error in `p`
-/// is below `epsilon_tolerance` times [`f64::EPSILON`] and both its remaining step and the rounding
-/// error of the probability are negligible for the quantile. If it does not converge, or if `T`
-/// resolves more than binary64, a second iteration starts from its result. This one also takes at
-/// most `max_n_iter` steps and only converges to the precision of `T`, whatever the value of
+/// Binary64 has a closed form for `a = 1`. Otherwise, a binary64 iteration first takes at most
+/// `max_n_iter` steps. For `a < 1` and quantiles up to one, it solves for the logarithm of the
+/// quantile and converges to the precision of binary64. Elsewhere, it converges once its error in
+/// `p` is below `epsilon_tolerance` times [`f64::EPSILON`] and both its remaining step and the
+/// rounding error of the probability are negligible for the quantile. If it does not converge, or if
+/// `T` resolves more than binary64, a second iteration starts from its result. This one also takes
+/// at most `max_n_iter` steps and only converges to the precision of `T`, whatever the value of
 /// `epsilon_tolerance`.
 ///
 /// The precision matters because the Jacobian of a sample does not depend on `x`. It assumes that
@@ -433,7 +450,9 @@ fn estimate_quantile(
         };
     }
 
-    if let Some(quantile) = leading_quantile(a, p) {
+    if a < 1.0
+        && let Some(quantile) = quantile_below_one(a, p, max_n_iter)
+    {
         return QuantileEstimate {
             quantile,
             converged: true,
@@ -490,27 +509,93 @@ fn estimate_quantile(
     }
 }
 
-/// Solution `(p gamma(a + 1))^(1/a)` of `x^a / gamma(a + 1) = p`, if `a` is small and this is the
-/// quantile up to rounding.
+/// Binary64 quantile for `a < 1`, if it is at most one and the iteration converges within
+/// `max_n_iter` steps. It is zero if it underflows.
 ///
-/// `P(a, x)` is this leading term times `1 - O(a x)`. A rounding error of a probability changes the
-/// quantile by up to `1/a` times as much. Here, only the one of `ln(p)` is amplified, by `1/a`, to
-/// less than `ln(1/x)` units in the last place of the quantile.
-fn leading_quantile(a: f64, p: f64) -> Option<f64> {
-    if a > MAX_LEADING_SHAPE {
-        return None;
-    }
+/// A rounding error of a probability changes the quantile by up to `1/a` times as much. To avoid
+/// this, the iteration solves `P(a, x) = x^a (1 - a E(x)) / gamma(a + 1) = p` in the form
+/// `ln(x) = ln(p) / a + ln(gamma(a + 1)) / a - ln(1 - a E(x)) / a`, where each term is computed
+/// without amplified rounding errors. This holds for all `a < 1`, so that the quantiles increase
+/// with `a` and `p` without steps between different approximations.
+///
+/// As a function of `ln(x)`, the difference of both sides is increasing and concave. The Newton
+/// iteration therefore increases monotonically from the solution for `E = 0`.
+fn quantile_below_one(a: f64, p: f64, max_n_iter: usize) -> Option<f64> {
     let ln_p = p.ln();
     let ln_power = ln_p / a;
+    if ln_power.exp() == 0.0 {
+        // The other terms only matter for the quantile if they reduce it.
+        return Some(0.0);
+    }
     let division_error = (-ln_power).mul_add(a, ln_p) / a;
-    // ln(gamma(a + 1)) / a
-    let ln_gamma_factor = LN_GAMMA_COEFFICIENTS
-        .iter()
-        .rev()
-        .fold(0.0, |sum, coefficient| (sum + coefficient) * a)
-        - EULER_MASCHERONI;
-    let quantile = ln_power.exp() * (division_error + ln_gamma_factor).exp();
-    (quantile < f64::EPSILON / 4.0).then_some(quantile)
+    // ln(x) - ln_power, and its value for E = 0.
+    let leading_offset = division_error + ln_gamma_over_shape(a);
+    let mut offset = leading_offset;
+
+    for _ in 0..max_n_iter {
+        let x = (ln_power + offset).exp();
+        if x > 1.0 {
+            return None;
+        }
+        let correction = a * lower_gamma_reduction(a, x);
+        let residual = leading_offset - (-correction).ln_1p() / a - offset;
+        let step = residual * (1.0 - correction) * x.exp();
+        offset += step;
+        // Bounds the second-order term.
+        if x * step * step < f64::EPSILON / 4.0 {
+            return Some(exp_of_sum(ln_power, offset));
+        }
+    }
+
+    None
+}
+
+/// Return `E(x)` in `P(a, x) = x^a (1 - a E(x)) / gamma(a + 1)` for `x <= 1`, from its power series
+/// `x/(a+1) - x^2/(2! (a+2)) + x^3/(3! (a+3)) - ...`. Its first 20 terms suffice for binary64.
+fn lower_gamma_reduction(a: f64, x: f64) -> f64 {
+    let mut index = 1.0;
+    let mut power = x;
+    let mut sum = 0.0;
+    for _ in 0..20 {
+        let next = sum + power / (a + index);
+        if next == sum {
+            break;
+        }
+        sum = next;
+        index += 1.0;
+        power *= -x / index;
+    }
+    sum
+}
+
+/// Return `ln(gamma(a + 1)) / a` for `0 < a <= 1` without amplifying rounding errors for small `a`.
+fn ln_gamma_over_shape(a: f64) -> f64 {
+    // ln(gamma(2 + z)) / z
+    let series = |z: f64| {
+        LN_GAMMA_COEFFICIENTS
+            .iter()
+            .rev()
+            .fold(0.0, |sum, coefficient| (sum + coefficient) * z)
+            + ONE_MINUS_EULER_MASCHERONI
+    };
+    if a <= 0.5 {
+        series(a) - a.ln_1p() / a
+    } else {
+        let z = a - 1.0;
+        z * series(z) / a
+    }
+}
+
+/// Return `exp(x + y)` including the rounding error of the sum.
+///
+/// A subnormal result is only rounded once, by the exponential function. The product of two
+/// exponentials would be rounded twice.
+fn exp_of_sum(x: f64, y: f64) -> f64 {
+    let sum = x + y;
+    let rounded_y = sum - x;
+    let rounding_error = (x - (sum - rounded_y)) + (y - rounded_y);
+    let exponential = sum.exp();
+    exponential + exponential * rounding_error
 }
 
 /// Estimate of the rounding error of the smaller one of the probabilities `p` and `q` at `x`, as
@@ -654,11 +739,13 @@ fn initial_estimate(a: f64, p: f64, q: f64) -> f64 {
 mod tests {
     use std::f64::consts::FRAC_PI_4;
 
+    use itertools::Itertools;
     use rug::Float;
     use rug::ops::Pow;
     use statrs::function::gamma::gamma_lr;
 
     use crate::assert_approx_eq;
+    use crate::float::MomTropFloat;
     use crate::test_float::TestFloat;
 
     use super::{GammaError, inverse_gamma_lr};
@@ -740,18 +827,22 @@ mod tests {
     #[test]
     fn test_binary64_quantiles_of_small_shapes_are_accurate() {
         // The first two shapes are 0.001 and the degree of divergence of a bubble with weights 1
-        // and 0.501. The closed form of tiny quantiles does not apply to those with a larger
-        // tolerance.
-        for (a, p, tolerance) in [
-            (0.001, 0.5, 1.0e-13),
-            (1.0 + 0.501 - 1.5, 0.5, 1.0e-13),
-            (0.001, 0.75, 1.0e-13),
-            (0.001, 0.95, 1.0e-13),
-            (0.001, 0.97, 1.0e-12),
-            (1.0e-5, 0.9999, 1.0e-13),
-            (0.01, 0.01, 1.0e-13),
-            (0.015, 0.5, 1.0e-13),
-            (0.016, 0.5, 1.0e-12),
+        // and 0.501.
+        for (a, p) in [
+            (0.001, 0.5),
+            (1.0 + 0.501 - 1.5, 0.5),
+            (0.001, 0.75),
+            (0.001, 0.95),
+            (0.001, 0.97),
+            (0.001, 0.9997),
+            (1.0e-5, 0.9999),
+            (0.01, 0.01),
+            (0.015, 0.5),
+            (0.016, 0.5),
+            (0.1, 0.9),
+            (0.49, 1.0e-3),
+            (0.51, 1.0e-3),
+            (0.99, 0.6),
         ] {
             let x = inverse_gamma_lr(&a, &p, NITER_FOR_TEST, &EPSILON_TOLERANCE).unwrap();
             let error = relative_error(
@@ -759,7 +850,63 @@ mod tests {
                 &Float::with_val(53, p),
                 &Float::with_val(53, x),
             );
-            assert!(error < tolerance, "a {a}, p {p}: relative error {error:e}");
+            assert!(error < 1.0e-13, "a {a}, p {p}: relative error {error:e}");
+        }
+    }
+
+    #[test]
+    fn test_quantiles_increase_across_small_shapes() {
+        let quantile = |a, p| inverse_gamma_lr(&a, &p, NITER_FOR_TEST, &EPSILON_TOLERANCE).unwrap();
+        for center in [1.0_f64 / 64.0, 1.0 / 16.0] {
+            for p in [1.0e-3, 0.1, 0.475, 0.5, 0.75] {
+                // Adjacent shapes on both sides of the center.
+                let shapes = (-200..=200_i64)
+                    .map(|ulps| f64::from_bits(center.to_bits().checked_add_signed(ulps).unwrap()));
+                for (a, next_a) in shapes.tuple_windows() {
+                    let (x, next_x) = (quantile(a, p), quantile(next_a, p));
+                    assert!(
+                        x < next_x,
+                        "p {p}: x({a}) = {x:e}, x({next_a}) = {next_x:e}"
+                    );
+
+                    let next_p = p * (1.0 + 16.0 * f64::EPSILON);
+                    let next_x = quantile(a, next_p);
+                    assert!(
+                        x < next_x,
+                        "a {a}: x({p}) = {x:e}, x({next_p}) = {next_x:e}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_subnormal_quantiles_are_rounded_once() {
+        let smallest = f64::from_bits(1);
+        for (p, expected) in [
+            // The quantile is 1.4 times the smallest positive number.
+            (0.475_44, Ok(smallest)),
+            // The quantile is less than half of the smallest positive number.
+            (0.474_9, Err(GammaError {})),
+        ] {
+            let x = inverse_gamma_lr(&0.001, &p, NITER_FOR_TEST, &EPSILON_TOLERANCE);
+            assert_eq!(x, expected, "p {p}");
+        }
+
+        // MPFR has a much larger exponent range, so that only the conversion rounds to a subnormal.
+        for step in 0..=1000 {
+            let p = 0.4749 + 1.0e-5 * f64::from(step);
+            let [wide_a, wide_p, tolerance] =
+                [0.001, p, EPSILON_TOLERANCE].map(|value| TestFloat::new(113, value));
+            let reference = inverse_gamma_lr(&wide_a, &wide_p, NITER_FOR_TEST, &tolerance)
+                .unwrap()
+                .to_f64();
+            let x = inverse_gamma_lr(&0.001, &p, NITER_FOR_TEST, &EPSILON_TOLERANCE);
+            if reference == 0.0 {
+                assert_eq!(x, Err(GammaError {}), "p {p}");
+            } else {
+                assert_approx_eq(&x.unwrap(), &reference, &1.0e-13);
+            }
         }
     }
 

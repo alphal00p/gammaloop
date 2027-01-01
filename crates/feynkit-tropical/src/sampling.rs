@@ -482,8 +482,8 @@ fn compute_loop_momenta<T: MomTropFloat, const D: usize>(
     u_vectors: &[Vector<T, D>],
 ) -> Vec<Vector<T, D>> {
     let num_loops = q_t_inverse.get_dim();
-    // For small `lambda`, even sqrt(v / (2 lambda)) can overflow although its products with the
-    // Gaussian variates do not. The factor sqrt(1 / (2 lambda)) is finite and comes last.
+    // For small `lambda`, sqrt(v / (2 lambda)) can overflow although its products with the Gaussian
+    // variates do not. For small `v`, products without sqrt(1 / (2 lambda)) can underflow.
     let sqrt_v = v.sqrt();
     let inverse_width = (lambda.from_isize(2) * lambda).sqrt().inv();
 
@@ -491,17 +491,48 @@ fn compute_loop_momenta<T: MomTropFloat, const D: usize>(
         .map(|l| {
             let (gaussian, shift) = q_vectors.iter().zip(u_vectors.iter()).enumerate().fold(
                 (q_vectors[0].new(), q_vectors[0].new()),
-                |(gaussian, shift), (l_prime, (q, u))| {
-                    let q_part: Vector<T, D> = q * sqrt_v.ref_mul(&q_t_inverse[(l, l_prime)]);
+                |(mut gaussian, shift), (l_prime, (q, u))| {
+                    for component in 0..D {
+                        gaussian[component] += &balanced_product([
+                            &q[component],
+                            &q_t_inverse[(l, l_prime)],
+                            &sqrt_v,
+                            &inverse_width,
+                        ]);
+                    }
                     let u_part: Vector<T, D> = u * &l_inverse[(l, l_prime)];
 
-                    (&gaussian + &q_part, &shift + &u_part)
+                    (gaussian, &shift + &u_part)
                 },
             );
 
-            &(&gaussian * &inverse_width) - &shift
+            &gaussian - &shift
         })
         .collect_vec()
+}
+
+/// Multiply `factors` in an order whose intermediate results only overflow or underflow if the
+/// product does.
+///
+/// Factors below and above one are applied in turn, so that the intermediate results stay within the
+/// range of the factors until only one kind is left. From then on, they approach the product
+/// monotonically.
+#[inline]
+fn balanced_product<T: MomTropFloat, const N: usize>(factors: [&T; N]) -> T {
+    let one = factors[0].one();
+    let is_large = |factor: &&&T| factor.abs() > one;
+    let mut large = factors.iter().filter(is_large);
+    let mut small = factors.iter().filter(|factor| !is_large(factor));
+
+    let mut product = one.clone();
+    while let Some(factor) = if product.abs() > one {
+        small.next().or_else(|| large.next())
+    } else {
+        large.next().or_else(|| small.next())
+    } {
+        product *= factor;
+    }
+    product
 }
 
 fn compute_only_shift<T: MomTropFloat, const D: usize>(
@@ -531,6 +562,7 @@ mod tests {
     use rand::Rng;
     use rand::rngs::mock::StepRng;
 
+    use super::balanced_product;
     use crate::float::MomTropFloat;
     use crate::test_float::TestFloat;
     use crate::vector::Vector;
@@ -802,6 +834,45 @@ mod tests {
             assert_approx_eq(&momentum, &expected, &1.0e-5);
             assert_approx_eq(&momentum, &reference.loop_momenta[0][0].to_f64(), &1.0e-14);
         }
+    }
+
+    #[test]
+    fn test_momenta_do_not_underflow_for_tiny_masses_and_lambda() {
+        let sampler = massive_bubble([1.0, 1.5])
+            .build_sampler::<3>(vec![vec![1]; 2])
+            .unwrap();
+        let mut point = vec![0.5; sampler.get_dimension()];
+        point[2] = 1.0e-310;
+        // The angle of the first Box-Muller transform, which makes the second variate tiny.
+        point[4] = 1.0e-180;
+        let edge_data = vec![(Some(1.0e-150), Vector::new_from_num(&0.0)); 2];
+        let sample = sampler
+            .generate_sample_from_x_space_point(&point, edge_data, &METADATA, None)
+            .unwrap();
+        assert_finite(&sample, 1);
+        assert_approx_eq(
+            &sample.loop_momenta[0][1],
+            &5.231_094_900_251e-175,
+            &1.0e-12,
+        );
+    }
+
+    #[test]
+    fn test_balanced_product_only_overflows_or_underflows_with_the_result() {
+        for factors in [
+            [1.0e-200, 1.0e-200, 1.0e200, 1.0e200],
+            [1.0e-300, 1.0e-10, 1.0e150, 1.0e160],
+            [-1.0e300, 1.0e-150, 1.0e10, -1.0e-160],
+        ] {
+            for [a, b, c, d] in factors.iter().permutations(4).map(|permutation| {
+                <[&f64; 4]>::try_from(permutation).expect("a permutation has all four factors")
+            }) {
+                assert_approx_eq(&balanced_product([a, b, c, d]), &1.0, &1.0e-14);
+            }
+        }
+        assert_eq!(balanced_product([&1.0e200, &1.0e200]), f64::INFINITY);
+        assert_eq!(balanced_product([&1.0e-200, &1.0e-200]), 0.0);
+        assert!(balanced_product([&f64::NAN, &0.0, &2.0]).is_nan());
     }
 
     #[test]
