@@ -112,8 +112,9 @@ impl Evaluate {
 
         for source in amplitude.graphs.iter() {
             refuse_fixed_slots(&source.graph)?;
-            // The projector and the overall factor are integrated with the rest of the numerator. Without
-            // any momentum of a line or a loop, they are simplified in their own dimensions before.
+            // The projector and the overall factor are integrated with the rest of the numerator. Only if
+            // their product is a scalar without any momentum of a line or a loop, it is simplified in its
+            // own dimensions first.
             let mut graph_term = source.clone();
             let num = &source.graph.global_prefactor.num;
             graph_term.graph.global_prefactor.num = SymbolicTensor::infer_indexed(Atom::one())?;
@@ -897,7 +898,8 @@ mod tests {
         Ok(())
     }
 
-    /// These are not integrated: the result was zero, or kept a part of the numerator.
+    /// These are not integrated. Before, the result was zero or kept a part of the numerator, or the
+    /// reduction failed.
     #[test]
     fn evaluate_refuses_spatial_momenta_and_single_components() {
         let dot = |a: &str, b: &str| {
