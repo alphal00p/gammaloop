@@ -54,6 +54,9 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 === Fixed
 
+- `BmhvSpaces::physical_projection` keeps the index pairs of different sums apart
+  when it multiplies them out. With one index name in several sums it returned
+  `(k.p)^2 - k^2 p^2` as zero.
 - The default Dirac scheme no longer moves `gamma5` through gammas of symbolic or
   unknown Lorentz dimension to cancel a pair of `gamma5` in a trace, which applied
   the naive anticommuting prescription without being asked. The pair is reduced

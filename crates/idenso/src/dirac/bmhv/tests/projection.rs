@@ -417,6 +417,32 @@ fn the_physical_projection_drops_hatted_ports_without_an_index() {
     );
 }
 
+/// `(k.p)^2 - k^2 p^2 + 4`, where every sum closes its own pairs. Multiplied out as
+/// a scalar with one index name for all of them, the first two terms are equal.
+#[test]
+fn the_physical_projection_tells_sums_with_one_index_name_apart() {
+    test_initialize();
+    let [k, p] = ["k", "p"].map(|name| native(&vector(name, Bar)));
+    let dot = |left: &Atom, right: &Atom| ETS.metric_literal(left.clone(), right.clone());
+    let expected = dot(&k, &p).pow(2) - dot(&k, &k) * dot(&p, &p) + 4;
+    for space in [spaces().bar_rep(), four()] {
+        for names in [["x", "x"], ["x", "y"]] {
+            let pairs = |sum: usize| {
+                [("k", "p"), ("k", "k"), ("p", "p")].map(|(left, right)| {
+                    component(left, space, names[sum]) * component(right, space, names[sum])
+                })
+            };
+            let ([a, b, c], [a2, _, c2]) = (pairs(0), pairs(1));
+            for input in [
+                (&a + 1) * (&a2 + 2) - (&b + 1) * &c2 - &a * 3 + &c + 2,
+                (&a + 1).pow(2) - (&b + 1) * &c2 - &a * 2 + &c + 3,
+            ] {
+                assert_same(&project(&input), &expected);
+            }
+        }
+    }
+}
+
 /// The fixed coordinate vector of `port` with the given local component.
 fn basis(component: i64, port: Atom) -> Atom {
     FunctionBuilder::new(ETS.delta)

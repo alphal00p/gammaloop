@@ -1824,8 +1824,8 @@ impl BmhvSpaces {
         // Per expanded term (a product of sums repeats a free index once per
         // term): a term with a hatted external object vanishes, whatever else
         // it contains; a remaining summed full or hatted index is refused.
-        let expanded = tensor.expression.expand();
-        let terms = match expanded.as_view() {
+        let expanded = tensor.expanded(None, false)?;
+        let terms = match expanded.expression.as_view() {
             AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
             view => vec![view],
         };
@@ -1856,7 +1856,7 @@ impl BmhvSpaces {
             kept.push(term);
         }
         let projected = Atom::sum(&kept);
-        let projected = tensor.with_identity_result(projected, None)?;
+        let projected = expanded.with_identity_result(projected, None)?;
         // The full and the barred space become the native four-space, in the
         // payload and the ports, and a slice within the barred space the same
         // coordinates of the native one.
