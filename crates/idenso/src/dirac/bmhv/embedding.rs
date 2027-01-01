@@ -49,8 +49,9 @@ impl LinearPort {
         position: usize,
         argument: AtomView<'_>,
     ) -> bool {
-        let port = spaces.representation_space(argument).is_some()
-            || spaces.vector_space(argument).is_some();
+        let port = spaces.slot_parts(argument).is_some()
+            || spaces.compact_space(argument).is_some()
+            || spaces.compact_vector_space(argument).is_some();
         Self::at(head, position).is_some()
             || head == SPENSO_TAG.bracket
             || port && InterfaceInference::structural_port_position(head, position)

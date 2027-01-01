@@ -3,7 +3,7 @@
 use super::*;
 use spenso::structure::abstract_index::AIND_SYMBOLS;
 use spenso::structure::representation::Representation;
-use spenso::{broadcast_symbol, tensor_symbol};
+use spenso::{broadcast_symbol, shadowing::sym, tensor_symbol};
 use symbolica::function;
 
 fn four() -> Representation<Minkowski> {
@@ -492,7 +492,7 @@ fn the_physical_projection_drops_hatted_factors_and_refuses_them_in_scalar_argum
     let other = gamma!(vector("q", Bar));
     assert_same(
         &project(&open(vec![sum.clone(), other.clone()])),
-        &project(&open(vec![letter(Bar), other.clone()])),
+        &native(&open(vec![letter(Bar), other.clone()])),
     );
     // A trace keeps the sum in its word.
     let closed = SymbolicTensor::infer(closed(vec![sum, other])).unwrap();
@@ -539,44 +539,221 @@ fn the_physical_projection_drops_hatted_objects_at_linear_places_only() {
         let tensor = SymbolicTensor::infer(input.clone()).unwrap();
         spaces.physical_projection(&tensor).unwrap_err()
     };
-    for input in [
+    let matrix = function!(tensor, SPENSO_TAG.chain_in, SPENSO_TAG.chain_out);
+    let [k, q] = ["k", "q"].map(|name| vector(name, Full));
+    let bar = spaces.bar_rep();
+    let third = Minkowski {}.new_rep(spaces.full_dim().slice(0, 3).unwrap());
+    for (factor, place) in [
         // The label of a tensor and the operand of a broadcast are scalar arguments.
-        function!(tensor, &s),
-        function!(tensor, &s, slot(Bar, "mu")),
-        function!(vector_symbol("k"), &s, slot(Bar, "mu")),
-        function!(broadcast_symbol!("bmhv_test::shift"), &s),
-        function!(call, &khat),
-        function!(call, &one + &khat),
-        function!(call, &one + embedding(Hat, "mu", "y")),
-        (&one + &a).pow(-1),
-        Atom::num(2).pow(&a),
-        square("q") / &s,
-        khat.pow(-2),
-        (&one + projection(slot(Full, "mu"), vector("k", Hat)).pow(2)).pow(-1),
-        // The identity of the hatted space has the trace `dh`.
-        trace!(port(hat); Vec::<Atom>::new()),
+        (&one, function!(tensor, &s)),
+        (&one, function!(tensor, &s, slot(Bar, "mu"))),
+        (&one, function!(vector_symbol("k"), &s, slot(Bar, "mu"))),
+        (&one, function!(broadcast_symbol!("bmhv_test::shift"), &s)),
+        (&one, function!(call, &khat)),
+        (&one, function!(call, &one + &khat)),
+        (&one, function!(call, &one + embedding(Hat, "mu", "y"))),
+        (&one, (&one + &a).pow(-1)),
+        (&one, Atom::num(2).pow(&a)),
+        (&square("q"), s.pow(-1)),
+        // The argument of a coordinate vector is a coordinate.
+        (&one, function!(ETS.delta, s.pow(-1), slot(Bar, "mu"))),
+        (&one, function!(ETS.delta, s.pow(-1), &a)),
     ] {
-        let error = refusal(&input);
+        match refusal(&(factor * &place)) {
+            BmhvError::HattedScalarArgument(named) => {
+                assert_eq!(named, place.to_canonical_string());
+            }
+            error => panic!("{factor} * {place}: {error}"),
+        }
+    }
+    let other = function!(vector_symbol("q"), port(third));
+    let labelled = function!(vector_symbol("k"), s.pow(-1), port(hat));
+    for (factor, place) in [
+        (&one, khat.pow(-2)),
+        (
+            &one,
+            (&one + projection(slot(Full, "mu"), vector("k", Hat)).pow(2)).pow(-1),
+        ),
+        // Summed slots do not vanish, also beside a factor which does.
+        (&one, (&one + khat.pow(2)).pow(-1)),
+        (&s, (khat.pow(2) + component("q", hat, "b").pow(2)).pow(-1)),
+        (&s, function!(SPENSO_TAG.bracket, khat.pow(2)).pow(-1)),
+        // A full index sums over the hatted directions, `g(mu, nu)^-2` is `1 / d`.
+        (&one, metric(Full, "mu", "nu").pow(-2)),
+        (&one, function!(tensor, slot(Full, "mu")).pow(-2)),
+        (&s, (component("q", full, "b").pow(2) + 1).pow(-1)),
+        (&s, (trace!(port(full); Vec::<Atom>::new()) - 4).pow(-1)),
+        (
+            &s,
+            chain!(&k, &q; vec![matrix.clone(), matrix.clone()]).pow(-1),
+        ),
+        // Another slice of the full space.
+        (&one, (&one + component("q", third, "b").pow(2)).pow(-1)),
+        (&one, (&one + ETS.metric_literal(&other, &other)).pow(-1)),
+        // The label of a vector without an index.
+        (&one, projection(slot(Full, "mu"), labelled)),
+        (
+            &one,
+            ETS.metric_literal(
+                function!(vector_symbol("k"), &s, port(bar)),
+                vector("q", Bar),
+            ),
+        ),
+    ] {
+        let error = refusal(&(factor * &place));
         assert!(
             matches!(error, BmhvError::HattedScalarArgument(_)),
-            "{input}: {error}"
+            "{factor} * {place}: {error}"
         );
     }
     let [start, end] = ["mu", "nu"].map(|name| slot(Full, name));
-    let matrix = function!(tensor, SPENSO_TAG.chain_in, SPENSO_TAG.chain_out);
+    for [start, end] in [[&start, &end], [&k, &q]] {
+        let word = chain!(start, end; vec![matrix.clone()]);
+        let [full, four] = [Atom::var(spaces.full()), Atom::num(4)].map(|atom| atom.to_pattern());
+        assert_same(&project(&word), &word.replace(full).with(four));
+    }
+    // The coordinate 0 of the hatted space is the coordinate 4 of the full one. Two
+    // coordinate vectors can have a product which is not zero, here -1.
+    let also_fifth = compact_basis(0, Hat);
+    let many = ["k", "q", "p", "r"].map(|name| {
+        ETS.metric_literal(&fifth, vector(name, Full))
+            .pow(1_i64 << 62)
+    });
     for input in [
-        (&one + khat.pow(2)).pow(-1),
-        // Coordinate vectors are numbers, here with the product -1.
+        ETS.metric_literal(&fifth, &fifth),
+        projection(fifth.clone(), also_fifth.clone()),
+        open(vec![letter(fifth.clone()), letter(fifth.clone())]),
+        open(vec![letter(fifth.clone()), letter(compact_basis(5, Full))]),
+        closed(vec![letter(fifth.clone()), letter(also_fifth)]),
+        many.into_iter()
+            .fold(Atom::one(), |product, factor| product * factor),
+    ] {
+        let error = refusal(&input);
+        assert!(
+            matches!(error, BmhvError::CoordinateProduct),
+            "{input}: {error}"
+        );
+    }
+    // One index in two spellings.
+    let head = symbol!("bmhv_test::h", tags = [SPENSO_TAG.index.clone()]);
+    let [short, long] =
+        [function!(head, 7), function!(head, 7, 0)].map(|index| hat.to_symbolic([index]));
+    for input in [
+        function!(vector_symbol("k"), &short) * function!(vector_symbol("q"), &long),
+        open(vec![letter(short), letter(long)]),
         basis(4, slot(Full, "mu")).pow(2),
         projection(slot(Hat, "y"), fifth.clone()) * basis(0, slot(Hat, "y")),
-        ETS.metric_literal(&fifth, &fifth),
-        open(vec![letter(fifth.clone()), letter(fifth.clone())]),
         // A word over the full space sums over its indices.
         trace!(port(full); Vec::<Atom>::new()),
-        chain!(start, end; vec![matrix.clone(), matrix]),
+        trace!(port(hat); Vec::<Atom>::new()),
+        chain!(&start, &end; vec![matrix.clone(), matrix.clone()]),
+        chain!(&start, &end; vec![sym([matrix.clone(), matrix.clone()])]),
+        chain!(&k, &q; vec![matrix.clone(), matrix]),
     ] {
         let error = refusal(&input);
         assert!(matches!(error, BmhvError::OpenDummy(_)), "{input}: {error}");
+    }
+}
+
+/// A place that is not linear passes if it holds no Lorentz object, only full vectors
+/// without an index, or only barred and native objects. `q^2 - qbar^2` is `qhat^2`, so
+/// `qhat^2 / (q^2 - qbar^2)` is 1 and `1 / (q^2 - qbar^2)` has no limit.
+#[test]
+fn the_physical_projection_admits_places_with_a_known_limit_only() {
+    test_initialize();
+    let spaces = spaces();
+    let [full, bar] = [spaces.full_rep(), spaces.bar_rep()];
+    let square = |name, space| ETS.metric_literal(vector(name, space), vector(name, space));
+    let [q, barred, hatted] = [Full, Bar, Hat].map(|space| square("q", space));
+    let native_square = native(&barred);
+    let summed = |space, name| component("q", space, name).pow(2);
+    let trace = closed(vec![gamma!(vector("q", Full)), gamma!(vector("q", Full))]);
+    let pair = |left, right, space| component(left, space, "x") * component(right, space, "x");
+    let (one, n, other) = (Atom::one(), index("n"), component("k", full, "nu"));
+    let call = symbol!("bmhv_test::form_factor");
+    let tensor = tensor_symbol!("bmhv_test::unresolved");
+    let places = |argument: &Atom| {
+        [
+            argument.pow(-1),
+            argument.pow(&n),
+            Atom::num(2).pow(argument),
+            argument.log(),
+            function!(call, argument),
+            function!(call, &n, argument),
+            function!(tensor, argument, slot(Bar, "mu")),
+        ]
+    };
+    for argument in [
+        &q - &barred,
+        &q - &native_square,
+        &q - &barred + 1,
+        &trace - &barred * 4,
+        (&q + 1).pow(-1) - (&barred + 1).pow(-1),
+        summed(full, "x") - summed(bar, "y"),
+        // Two indices of one name, `(k.p)^2 - k^2 p^2`.
+        pair("k", "p", four()) * pair("k", "p", bar) - pair("k", "k", four()) * pair("p", "p", bar),
+        // This sum does not vanish. Its refusal is the price of the rule.
+        &q + square("p", Bar),
+    ] {
+        for place in places(&argument) {
+            for factor in [&one, &hatted, &other] {
+                let input = factor * &place;
+                let result =
+                    spaces.physical_projection(&SymbolicTensor::infer(input.clone()).unwrap());
+                assert!(
+                    matches!(result, Err(BmhvError::HattedScalarArgument(_))),
+                    "{input}"
+                );
+            }
+        }
+    }
+    let dot = |left, right| native(&ETS.metric_literal(vector(left, Bar), vector(right, Bar)));
+    // The projection writes some of the closed pairs as a metric.
+    let closed_pair = |value: &Atom| {
+        value
+            .replace(pair("k", "p", four()).to_pattern())
+            .with(dot("k", "p").to_pattern())
+    };
+    // The dimensions are numbers here, and only a representation is an object.
+    let [d, dh] = [spaces.full(), spaces.hat()].map(Atom::var);
+    let (mass, scale) = (index("m").pow(2), index("scale").pow(2));
+    let momentum = |left, right| ETS.metric_literal(vector(left, Bar), vector(right, Bar));
+    let numbers = [
+        &n + 1,
+        &d - 4,
+        d,
+        &dh / (&dh + 4),
+        dh,
+        (&mass / scale).log(),
+    ];
+    let numbers = numbers.map(|number| (number.clone(), number));
+    let others = [
+        (momentum("p", "p") - &mass, dot("p", "p") - &mass),
+        (
+            momentum("p", "p") + momentum("p", "k") * 2 + momentum("k", "k") - &mass,
+            dot("p", "p") + dot("p", "k") * 2 + dot("k", "k") - &mass,
+        ),
+        (&q - square("p", Full), &native_square - dot("p", "p")),
+        (&barred + &native_square * 2, &native_square * 3),
+        (pair("k", "p", bar) + 1, pair("k", "p", four()) + 1),
+        (
+            pair("k", "p", four()) + &barred,
+            pair("k", "p", four()) + &native_square,
+        ),
+    ];
+    for (argument, value) in numbers.into_iter().chain(others) {
+        for (place, value) in places(&argument).into_iter().zip(places(&value)) {
+            assert_eq!(project(&(&hatted * &place)), Atom::Zero, "{place}");
+            assert_eq!(
+                project(&(metric(Hat, "mu", "rho") * &place)),
+                Atom::Zero,
+                "{place}"
+            );
+            let projected = value
+                .replace(slot(Bar, "mu").to_pattern())
+                .with(four().to_symbolic([index("mu")]).to_pattern());
+            assert_same(&closed_pair(&project(&place)), &closed_pair(&projected));
+        }
     }
 }
 
