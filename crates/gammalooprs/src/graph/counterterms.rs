@@ -421,73 +421,91 @@ mod tests {
         }
     }
 
+    /// An amplitude and a cross section, with these attributes of the first vertex.
+    fn starts(vertex: &str) -> [(GenerationType, String); 2] {
+        let decay = format!(
+            r#"digraph decay {{
+                ext [style=invis]; final_state="phi,phi,phi";
+                a [{vertex}];
+                ext -> a [particle=phi is_cut=0]; b -> ext [particle=phi is_cut=0];
+                a -> b [particle=phi]; a -> b [particle=phi]; a -> b [particle=phi];
+            }}"#
+        );
+        [
+            (GenerationType::Amplitude, tree(vertex, "")),
+            (GenerationType::CrossSection, decay),
+        ]
+    }
+
+    fn settings(subtract_uv: bool) -> GlobalSettings {
+        let mut settings = GlobalSettings::default();
+        settings.generation.uv.subtract_uv = subtract_uv;
+        settings.generation.evaluator.compile = false;
+        settings
+    }
+
+    /// The first step of a generation for this graph, and its error if there is one.
+    fn prepare(
+        graph: Graph,
+        kind: GenerationType,
+        model: &Model,
+        subtract_uv: bool,
+    ) -> (Process, Option<String>) {
+        let (name, graphs) = ("counterterms".to_owned(), vec![graph]);
+        let mut process =
+            Process::from_graph_list(name.clone(), name, graphs, kind, None, None, model).unwrap();
+        let pool = ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let runtime = &RuntimeSettings::default();
+        let started = process.preprocess(model, &settings(subtract_uv), &runtime.into(), &pool);
+        (process, started.err().map(|error| format!("{error:?}")))
+    }
+
+    /// The second step.
+    fn finish(process: &mut Process, model: &Model, subtract_uv: bool) {
+        let pool = ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let runtime = &RuntimeSettings::default();
+        (process.generate_integrands(model, &settings(subtract_uv), runtime.into(), &pool))
+            .unwrap();
+    }
+
+    /// The error of an export of the UV forests, if there is one.
+    fn export(process: &Process, model: &Model) -> Option<String> {
+        let settings = UVForestExportSettings { computed: false };
+        (process.export_uv_forest_graph(model, "counterterms", 0, &settings))
+            .err()
+            .map(|error| format!("{error:?}"))
+    }
+
     /// The same at the start of a generation, and of an export of the UV forests. A line has two
     /// masses: that of its particle, and the source of the number.
     #[test]
     fn a_generation_starts_with_the_check() {
         test_initialise().unwrap();
         let model = read(&phi4(None, 0));
-        let pool = ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-        let runtime = RuntimeSettings::default();
         let factor = |graph: &mut Graph| graph.overall_factor = symbolica::parse!("UFO::POLE");
         let mass = |graph: &mut Graph| {
             let pole = EdgeMass::ModelVar(symbolica::symbol!("UFO::POLE"));
             graph.underlying[EdgeIndex::from(0)].mass = pole;
         };
-        let decay = r#"digraph decay {
-            ext [style=invis]; final_state="phi,phi,phi";
-            ext -> a [particle=phi is_cut=0]; b -> ext [particle=phi is_cut=0];
-            a -> b [particle=phi]; a -> b [particle=phi]; a -> b [particle=phi];
-        }"#;
-        let refused = |result: Result<()>| match result {
-            Ok(()) => false,
-            Err(error) => {
-                let error = format!("{error:?}");
-                assert!(
-                    error.contains("GammaLoop has no value for graph"),
-                    "{error}"
-                );
-                true
-            }
+        let refused = |error: Option<String>| {
+            let error = error.expect("no error");
+            assert!(
+                error.contains("GammaLoop has no value for graph"),
+                "{error}"
+            );
         };
-        for (kind, text) in [
-            (GenerationType::Amplitude, tree("", "")),
-            (GenerationType::CrossSection, decay.to_owned()),
-        ] {
+        for (kind, text) in starts("") {
             for subtract_uv in [true, false] {
-                let mut settings = GlobalSettings::default();
-                settings.generation.uv.subtract_uv = subtract_uv;
-                settings.generation.evaluator.compile = false;
-                let prepare = |change: &dyn Fn(&mut Graph)| {
-                    let mut graph = import(&text, &model).unwrap();
+                let clean = import(&text, &model).unwrap();
+                for change in [&factor as &dyn Fn(&mut Graph), &mass] {
+                    let mut graph = clean.clone();
                     change(&mut graph);
-                    let (name, graphs) = ("counterterms".to_owned(), vec![graph]);
-                    let mut process = Process::from_graph_list(
-                        name.clone(),
-                        name,
-                        graphs,
-                        kind,
-                        None,
-                        None,
-                        &model,
-                    )
-                    .unwrap();
-                    let started = process.preprocess(&model, &settings, &(&runtime).into(), &pool);
-                    (process, refused(started.map(|_| ())))
-                };
-                assert!(prepare(&factor).1, "{kind:?} {subtract_uv}");
-                assert!(prepare(&mass).1, "{kind:?} {subtract_uv}");
-                let (mut process, clean) = prepare(&|_| {});
-                assert!(!clean, "{kind:?} {subtract_uv}");
-                (process.generate_integrands(&model, &settings, (&runtime).into(), &pool)).unwrap();
-                let export = |process: &Process| {
-                    let settings = UVForestExportSettings { computed: false };
-                    refused(
-                        (process.export_uv_forest_graph(&model, "counterterms", 0, &settings))
-                            .map(|_| ()),
-                    )
-                };
-                assert!(!export(&process), "{kind:?} {subtract_uv}");
+                    refused(prepare(graph, kind, &model, subtract_uv).1);
+                }
+                let (mut process, error) = prepare(clean, kind, &model, subtract_uv);
+                assert_eq!(error, None);
+                finish(&mut process, &model, subtract_uv);
+                assert_eq!(export(&process, &model), None);
                 factor(match process.get_integrand_mut("counterterms").unwrap() {
                     ProcessIntegrand::Amplitude(integrand) => {
                         &mut integrand.data.graph_terms[0].graph
@@ -496,8 +514,34 @@ mod tests {
                         &mut integrand.data.graph_terms[0].graph
                     }
                 });
-                assert!(export(&process), "{kind:?} {subtract_uv}");
+                refused(export(&process, &model));
             }
+        }
+    }
+
+    /// There, a counterterm of a stated scheme is refused only with a subtraction.
+    #[test]
+    fn a_generation_with_a_subtraction_looks_at_the_scheme() {
+        test_initialise().unwrap();
+        let mut model = read(&phi4(Some("BMHV"), 0));
+        // The coupling of the counterterm gets its number.
+        model.recompute_dependents().unwrap();
+        let refused = |error: Option<String>| {
+            let error = error.expect("no error");
+            assert!(
+                error.contains("has a counterterm of the scheme BMHV"),
+                "{error}"
+            );
+        };
+        for (kind, text) in starts("int_id=V_FINITE") {
+            let graph = import(&text, &model).unwrap();
+            refused(prepare(graph.clone(), kind, &model, true).1);
+            let (mut process, error) = prepare(graph, kind, &model, false);
+            assert_eq!(error, None);
+            finish(&mut process, &model, false);
+            assert_eq!(export(&process, &model), None);
+            process.settings_history = Some(settings(true));
+            refused(export(&process, &model));
         }
     }
 
