@@ -1868,8 +1868,8 @@ impl BmhvSpaces {
     /// [`BmhvError::OpenDummy`] for a surviving term with an unresolved full or
     /// hatted contraction, since the projection does not commute with contractions. A
     /// tensor with such an index in the place of an index or a vector is one too, as in
-    /// `g(T(mink(d)), U(mink(d)))`. Only a metric can have one, beside an index or a vector
-    /// that is not hatted;
+    /// `g(T(mink(d)), U(mink(d)))`. Only a metric or a scalar product can have one, beside
+    /// an index or a vector that is not hatted;
     /// [`BmhvError::CoordinateProduct`] for two hatted coordinate vectors in such a term;
     /// [`BmhvError::HattedScalarArgument`] for a place that is not linear and has no
     /// known limit, even if another factor vanishes, for a hatted object in a sum that is
@@ -2061,13 +2061,15 @@ impl BmhvSpaces {
     }
 
     /// The space of an index, a compact representation or a compact vector, also of a
-    /// vector with factors. `None` for a tensor and for a sum with one.
+    /// vector with factors; hatted for a hatted coordinate vector in the full space. `None`
+    /// for a tensor and for a sum with one.
     fn argument_space(&self, argument: AtomView<'_>) -> Option<Option<LorentzSpace>> {
         let space = |part| self.argument_space(part);
         let vector = self.compact_vector_space(argument);
         match argument {
             AtomView::Add(sum) => sum.iter().map(space).reduce(Option::and)?,
             AtomView::Mul(product) => product.iter().find_map(space),
+            _ if self.is_hatted_basis_vector(argument) => vector.map(|_| Some(LorentzSpace::Hat)),
             _ => self.representation_space(argument).or(vector),
         }
     }
@@ -2117,7 +2119,9 @@ impl BmhvSpaces {
             let space = space.or(sliced.then_some(LorentzSpace::Bar));
             objects.spaces.insert((space, true));
             let hatted = space == Some(LorentzSpace::Hat);
-            if self.slot_parts(node).is_none() && repeated < LorentzObjects::SUMMED {
+            // A hatted port without a name that is written twice is summed.
+            let once = repeated == 1 || !hatted && repeated < LorentzObjects::SUMMED;
+            if self.slot_parts(node).is_none() && once {
                 objects.hatted_vectors += usize::from(hatted);
             } else if hatted || space == Some(LorentzSpace::Full) {
                 let index = Self::slot_key(node);
@@ -2127,7 +2131,7 @@ impl BmhvSpaces {
             return Ok(());
         }
         let hatted = objects.hatted();
-        let products = [ETS.metric, ETS.proj, SPENSO_TAG.dot].map(Some);
+        let products = [ETS.metric, SPENSO_TAG.dot].map(Some);
         let product = products.contains(&node.get_symbol());
         let parts: Vec<_> = match node {
             AtomView::Mul(product) => product.iter().map(|part| (part, repeated, true)).collect(),
@@ -2164,7 +2168,8 @@ impl BmhvSpaces {
                 // The space of a compact vector or a trace is no object of its own.
                 let typed = vector.is_some() || head == SPENSO_TAG.trace;
                 // Contraction leaves one tensor in a metric. What stands beside it fills its
-                // port, but a hatted coordinate vector there could meet another one.
+                // port, but a hatted coordinate vector there could meet another one. A
+                // projector can join two spaces, so it does not say which port is filled.
                 let mut spaces = function.iter().filter_map(|port| self.argument_space(port));
                 let filled = product && spaces.any(|space| space != Some(LorentzSpace::Hat));
                 let arguments = function.iter().enumerate();

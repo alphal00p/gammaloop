@@ -861,6 +861,22 @@ fn the_physical_projection_refuses_sums_over_ports_without_a_name() {
         )
         .pow(2),
         ETS.metric_literal(basis(0, slot(Hat, "a")), compact_basis(0, Hat)),
+        // A projector can close a hatted port with a full vector or a full index.
+        projection(basis(0, slot(Hat, "a")), compact_basis(4, Full)),
+        projection(
+            projection(slot(Full, "mu"), port(Hat)),
+            compact_basis(4, Full),
+        )
+        .pow(2),
+        projection(matrix("i", "j", Hat), compact_basis(4, Full))
+            * projection(matrix("j", "i", Hat), compact_basis(4, Full)),
+        projection(first(Hat), slot(Full, "mu")) * function!(second_head, slot(Full, "mu")),
+        // A hatted coordinate vector in the full space closes a hatted port too.
+        ETS.metric_literal(
+            projection(slot(Full, "mu"), compact_basis(0, Hat)),
+            compact_basis(4, Full),
+        ),
+        ETS.metric_literal(first(Full), compact_basis(4, Full)),
     ] {
         let error = spaces()
             .physical_projection(&SymbolicTensor::infer(sum.clone()).unwrap())
@@ -868,6 +884,9 @@ fn the_physical_projection_refuses_sums_over_ports_without_a_name() {
         assert!(matches!(error, BmhvError::OpenDummy(_)), "{sum}: {error}");
         assert_eq!(project(&(&hatted * &sum)), Atom::Zero, "{sum}");
     }
+    let squared = SymbolicTensor::infer(scalar(slot(Full, "mu"), port(Hat)).pow(2)).unwrap();
+    let error = spaces().physical_projection(&squared).unwrap_err();
+    assert!(matches!(error, BmhvError::OpenDummy(_)), "{error}");
     // A vector takes the port of a tensor, and two factors leave their ports open.
     for input in [
         ETS.metric_literal(first(Hat), vector("q", Hat)),
